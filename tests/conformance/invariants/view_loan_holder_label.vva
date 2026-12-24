@@ -1,0 +1,27 @@
+// expect: value 125
+// A callee stores a shared reference in the holder. It cannot replace the
+// exclusive one beside it.
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+struct Row { percent: Percent, count: usize }
+fn row() -> Row { Row { percent: Percent::new(5usize), count: 1usize } }
+struct Named<'a> { n: &'a mut usize, label: &'a str }
+impl<'a> Named<'a> { fn rename(&mut self, label: &'a str) { self.label = label; } }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn change(rows: &mut [Row], pick: usize) {
+        let (left, right) = rows.split_at_mut(1);
+        let mut named = Named { n: &mut right[0].count, label: "one" };
+        named.rename("x");
+        *named.n += named.label.len();
+    }
+}
+
+pub fn probe() -> usize {
+    let mut rows = [row(), row()];
+    Percent::change(&mut rows, 1usize);
+    rows[0].count * 100usize + rows[1].count * 10usize + rows[0].percent.read()
+}

@@ -1,0 +1,36 @@
+// expect: value 114
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+
+struct Outer { percent: Percent, count: usize }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn set(&mut self, value: usize) {
+        if value <= 100usize { self.value = value; }
+    }
+}
+fn update(outer: &mut Outer) { outer.count = outer.count + 1usize; }
+
+pub fn probe() -> usize {
+    let mut all = [
+        Outer { percent: Percent::new(50usize), count: 1usize },
+        Outer { percent: Percent::new(60usize), count: 2usize },
+    ];
+    {
+        let (left, right) = all.split_at_mut(1);
+        left[0].percent.set(70usize);
+        left[0].count = 3usize;
+        right[0].percent = Percent::new(30usize);
+        update(&mut right[0]);
+    }
+    let mut owners = vec![Percent::new(1usize), Percent::new(2usize)];
+    {
+        let (first, second) = owners.split_at_mut(1);
+        first[0].set(4usize);
+        second[0].set(4usize);
+    }
+    all[0].percent.read() + all[1].percent.read() + all[0].count + all[1].count + owners[0].read() + owners[1].read()
+}

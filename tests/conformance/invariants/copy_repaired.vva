@@ -1,0 +1,23 @@
+// expect: value 42
+// A part of an unchecked owner can be copied, and the owner once it holds.
+use std::marker::Invariant;
+
+#[derive(Clone, Copy)]
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn change(&mut self, next: usize) -> Percent {
+        self.value = next;
+        let seen = self.value;
+        self.value = seen - 158usize;
+        *self
+    }
+}
+
+pub fn probe() -> usize {
+    let mut p = Percent::new(1usize);
+    let copy = p.change(200usize);
+    copy.read()
+}

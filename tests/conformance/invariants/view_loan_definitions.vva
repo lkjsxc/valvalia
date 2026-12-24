@@ -1,0 +1,83 @@
+// expect: value 2305
+// Each loan reaches the count, whichever definition made it and whatever held it.
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+struct Row { percent: Percent, count: usize }
+struct Loans<'a> { first: &'a mut usize, second: &'a mut usize }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+}
+
+fn joined(rows: &mut [Row]) {
+    let (l, r) = rows.split_at_mut(1);
+    let n = if l[0].count > 3usize { &mut l[0].count } else { &mut r[0].count };
+    *n += 1usize;
+}
+fn rebound(rows: &mut [Row]) {
+    let (l, r) = rows.split_at_mut(1);
+    let mut n = &mut l[0].count;
+    *n += 1usize;
+    n = &mut r[0].count;
+    *n += 2usize;
+}
+fn held(rows: &mut [Row]) {
+    let (l, r) = rows.split_at_mut(1);
+    let held = Loans { first: &mut l[0].count, second: &mut r[0].count };
+    *held.first += 1usize;
+    *held.second += *held.first;
+}
+fn replaced(rows: &mut [Row]) {
+    let (l, r) = rows.split_at_mut(1);
+    let mut spare = 0usize;
+    let mut held = Loans { first: &mut spare, second: &mut r[0].count };
+    *held.first += 1usize;
+    held.first = &mut l[0].count;
+    *held.first += 1usize;
+    *held.second += 1usize;
+}
+fn tuple(rows: &mut [Row]) {
+    let (l, r) = rows.split_at_mut(1);
+    let (a, b) = (&mut l[0].count, &mut r[0].count);
+    *a += *b;
+    *b += 1usize;
+}
+fn payload(rows: &mut [Row]) {
+    let (l, _r) = rows.split_at_mut(1);
+    let found = if l[0].count > 1usize { Some(&mut l[0].count) } else { None };
+    if let Some(n) = found { *n += 6usize; }
+}
+fn raise(held: Loans) { *held.first += 1usize; *held.second += 1usize; }
+fn perhaps(count: Option<&mut usize>) { if let Some(n) = count { *n += 1usize; } }
+fn passed(rows: &mut [Row]) {
+    let (l, r) = rows.split_at_mut(1);
+    raise(Loans { first: &mut l[0].count, second: &mut r[0].count });
+    perhaps(Some(&mut l[0].count));
+}
+fn walk(rows: &mut [Row]) {
+    let (l, r) = rows.split_at_mut(1);
+    let mut n = &mut l[0].count;
+    if r[0].count == 0usize { n = &mut r[0].count; }
+    let mut step = 0usize;
+    while step < 2usize {
+        let next = n;
+        *next += 1usize;
+        n = next;
+        step += 1usize;
+    }
+}
+
+pub fn probe() -> usize {
+    let mut rows = [Row { percent: Percent::new(5usize), count: 1usize }, Row { percent: Percent::new(6usize), count: 1usize }];
+    joined(&mut rows);
+    rebound(&mut rows);
+    held(&mut rows);
+    replaced(&mut rows);
+    tuple(&mut rows);
+    payload(&mut rows);
+    passed(&mut rows);
+    walk(&mut rows);
+    rows[0].count * 100usize + rows[1].count * 10usize + rows[0].percent.read()
+}

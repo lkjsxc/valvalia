@@ -1,0 +1,22 @@
+// expect: trap R0009 13
+// entry: probe
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+
+struct Late<'a> { slot: &'a mut usize }
+impl<'a> Drop for Late<'a> { fn drop(&mut self) { *self.slot = 200usize; } }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn change(&mut self) {
+        let _late = Late { slot: &mut self.value };
+    }
+}
+
+pub fn probe() -> usize {
+    let mut percent = Percent::new(50usize);
+    percent.change();
+    percent.read()
+}

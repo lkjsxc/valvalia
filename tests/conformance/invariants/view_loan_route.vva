@@ -1,0 +1,34 @@
+// expect: value 32
+// A loan of a part beside the owner keeps the path its borrow named, although
+// the owner has a part of the same type.
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+struct Row { percent: Percent, count: usize, name: [usize; 2], last: Option<usize> }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+}
+
+fn bump(count: &mut usize) { *count += 1usize; }
+fn pass(all: &mut [Row; 2]) { let (l, r) = all.split_at_mut(1); bump(&mut l[0].count); r[0].count += 1usize; }
+fn slice(all: &mut [Row]) { let (l, _r) = all.split_at_mut(1); bump(&mut l[0].count); }
+fn local(all: &mut [Row; 2]) { let (l, r) = all.split_at_mut(1); let n = &mut l[0].count; *n = r[0].count + 1usize; }
+fn again(all: &mut [Row; 2]) { let (l, _r) = all.split_at_mut(1); let row = &mut l[0]; let n = &mut row.count; *n += 1usize; }
+fn whole(all: &mut [Row; 2]) { let (l, _r) = all.split_at_mut(1); l[0].name = [2usize, 3usize]; }
+fn payload(all: &mut [Row; 2]) { let (l, _r) = all.split_at_mut(1); if let Some(n) = &mut l[0].last { *n = 4usize; } }
+
+pub fn probe() -> usize {
+    let mut all = [
+        Row { percent: Percent::new(9usize), count: 1usize, name: [1usize, 1usize], last: Some(1usize) },
+        Row { percent: Percent::new(9usize), count: 1usize, name: [1usize, 1usize], last: None },
+    ];
+    pass(&mut all);
+    slice(&mut all);
+    local(&mut all);
+    again(&mut all);
+    whole(&mut all);
+    payload(&mut all);
+    all[0].percent.read() + all[1].percent.read() + all[0].count + all[0].name[0] + all[0].name[1] + all[0].last.unwrap() + 1usize
+}

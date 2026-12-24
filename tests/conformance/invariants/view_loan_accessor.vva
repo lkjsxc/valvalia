@@ -1,0 +1,43 @@
+// expect: value 84
+// A write beside an owner keeps its path through accessors, ranges and splits,
+// and a helper that receives the whole row checks the owner itself.
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize, note: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+struct Row { percent: Percent, count: usize, name: [usize; 3], cells: Vec<usize> }
+
+impl Percent {
+    fn new(value: usize) -> Self { Self { value, note: 0usize } }
+    fn read(&self) -> usize { self.value + self.note }
+    fn set(&mut self, next: usize) { if next <= 100usize { self.value = next; } }
+    fn note_mut(&mut self) -> &mut usize { &mut self.note }
+}
+impl Row {
+    fn new() -> Self { Self { percent: Percent::new(9usize), count: 1usize, name: [1usize, 1usize, 1usize], cells: vec![1usize, 2usize, 3usize, 4usize] } }
+    fn count_mut(&mut self) -> &mut usize { &mut self.count }
+    fn cells_mut(&mut self) -> &mut [usize] { self.cells.as_mut_slice() }
+}
+fn update(row: &mut Row) { row.percent.set(7usize); }
+fn reset(row: &mut Row) { row.percent = Percent::new(20usize); }
+fn halves(rows: &mut [Row]) {
+    let (l, r) = rows.split_at_mut(1);
+    update(&mut l[0]);
+    reset(&mut r[0]);
+    let part = &mut l[0].name[1..3];
+    part[0] = 5usize;
+    let row = &mut r[0];
+    let (a, b) = row.cells.split_at_mut(2);
+    a[0] += b[1];
+}
+
+pub fn probe() -> usize {
+    let mut row = Row::new();
+    *row.count_mut() += 1usize;
+    { let cells = row.cells_mut(); cells[0] = 30usize; }
+    *row.percent.note_mut() = 5usize;
+    let mut rows = [Row::new(), Row::new()];
+    halves(&mut rows);
+    row.count + row.cells[0] + row.percent.read() + rows[0].percent.read() + rows[1].percent.read()
+        + rows[0].count + rows[0].name[1] + rows[1].cells[0]
+}

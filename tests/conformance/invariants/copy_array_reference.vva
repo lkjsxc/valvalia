@@ -1,0 +1,23 @@
+// expect: trap R0009
+// A reference in an array leads to the owner that the copy duplicates.
+use std::marker::Invariant;
+
+#[derive(Clone, Copy)]
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn change(&mut self, next: usize) -> Percent {
+        self.value = next;
+        let views = [&*self, &*self];
+        let bad = *views[0];
+        self.value = 1usize;
+        bad
+    }
+}
+
+pub fn probe() -> usize {
+    let mut p = Percent::new(5usize);
+    p.change(200usize).read()
+}

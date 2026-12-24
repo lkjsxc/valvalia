@@ -1,6 +1,6 @@
 //! Require the live predicate before owner observations and on normal exits.
 use super::super::*;
-use super::access::Access;
+use super::access::{Access, Enclosed, Referent};
 use super::{Declaration, GuardSite, Observation, Predicate, failure, flow};
 use crate::facts::scalar;
 
@@ -50,22 +50,62 @@ fn contains(outer: &Origin, inner: &Origin) -> bool {
     outer.root == inner.root && is_prefix(&outer.projections, &inner.projections)
 }
 
-fn contains_invariant(types: &[Type], ty: usize, declarations: &BTreeMap<usize, Declaration>) -> bool {
+// Types whose storage an exclusive loan of `ty` can change, except `ty`.
+// The result has `ty` only when it holds a value of its own type.
+pub(super) fn inside(types: &[Type], ty: usize) -> BTreeSet<usize> {
     let mut seen = BTreeSet::new();
     let mut pending = vec![ty];
     while let Some(ty) = pending.pop() {
-        if !seen.insert(ty) { continue; }
-        if declarations.contains_key(&ty) { return true; }
         let kind = &types[ty].kind;
-        pending.extend_from_slice(&direct_children(kind));
+        let mut children = direct_children(kind);
         match kind {
-            TypeKind::Ref { inner, mutable: true } | TypeKind::Slice { inner, mutable: true }
-            | TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } => pending.push(*inner),
+            // Only an exclusive reference leads to a slice here, and the
+            // slice type itself does not repeat that.
+            TypeKind::Ref { inner, mutable: true } | TypeKind::Slice { inner, .. }
+            | TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } => children.push(*inner),
             TypeKind::Guard { reference, mutable: true } => {
-                if let TypeKind::Ref { inner, .. } = types[*reference].kind { pending.push(inner); }
+                if let TypeKind::Ref { inner, .. } = types[*reference].kind { children.push(inner); }
             }
             _ => {}
         }
+        for child in children {
+            if seen.insert(child) { pending.push(child); }
+        }
+    }
+    seen
+}
+
+fn contains_invariant(types: &[Type], ty: usize, declarations: &BTreeMap<usize, Declaration>) -> bool {
+    declarations.contains_key(&ty) || inside(types, ty).iter().any(|ty| declarations.contains_key(ty))
+}
+
+// Whether a write may change part of an owner strictly below the origin that
+// encloses it. The route enters that owner toward a part that its predicate
+// reads, or the owner may lie between the origin and the loan. `prefixes` names an
+// owner at the origin or above it.
+fn enters_owner(program: &Program, function: &Function, write: &Enclosed, declarations: &BTreeMap<usize, Declaration>)
+    -> bool {
+    if write.origin.root == Root::Static { return false; }
+    let types = &program.types;
+    let mut part = write.referent;
+    while let Referent::Lent(ty) = part {
+        let (TypeKind::Slice { inner, .. } | TypeKind::Array { inner, .. }) = &types[ty].kind else { break; };
+        part = Referent::Lent(*inner);
+    }
+    let held = origin_type(program, function, &write.origin).map(|ty| inside(types, ty));
+    let start = Origin { root: write.origin.root.clone(), projections: Vec::new() };
+    for (owner, declaration) in declarations {
+        // An origin with no known type may hold every owner, and a loan with
+        // no known type may lend any part of one.
+        if held.as_ref().is_some_and(|held| !held.contains(owner)) { continue; }
+        if write.crossed.iter().any(|(ty, path)| ty == owner
+            && declaration.predicate.overlaps(&start, &start.project(path))) { return true; }
+        let around = match part {
+            Referent::Lent(part) => inside(types, *owner).contains(&part),
+            Referent::Whole => false,
+            Referent::Unknown => true,
+        };
+        if around { return true; }
     }
     false
 }
@@ -99,6 +139,18 @@ fn owner_place(owner: &Origin, access: &Access) -> Option<Place> {
     if let Some(place) = access.anchors.get(owner) { return Some(place.clone()); }
     if let Root::Local(local) = owner.root {
         return Some(Place { local, projections: owner.projections.clone() });
+    }
+    // The owner may be a field of what a live loan names.
+    let mut length = owner.projections.len();
+    while length > 0usize {
+        length -= 1usize;
+        if !matches!(owner.projections[length], Projection::Field(_)) { break; }
+        let around = Origin { root: owner.root.clone(), projections: owner.projections[..length].to_vec() };
+        if let Some(place) = access.anchors.get(&around) {
+            let mut place = place.clone();
+            place.projections.extend_from_slice(&owner.projections[length..]);
+            return Some(place);
+        }
     }
     None
 }
@@ -174,7 +226,11 @@ impl Placement<'_> {
             let removing = matches!(op, Op::Drop { .. } | Op::DropIf { .. } | Op::Read { moving: true, .. }
                 | Op::Intrinsic { name: IntrinsicOp::Replace, .. })
                 && access.effects.iter().any(|effect| contains(&effect.origin, &owner.origin));
-            if observed || ending || removing { required.push((owner.clone(), owner_place(&owner.origin, &access))); }
+            // A copy is a new owner, which starts as checked. An index may name
+            // the slot of the owner. Copying a part below the owner stays free.
+            let copying = access.copied.iter().any(|target| target.projections.len() <= owner.origin.projections.len()
+                && overlaps(target, &owner.origin));
+            if observed || ending || removing || copying { required.push((owner.clone(), owner_place(&owner.origin, &access))); }
         }
         let mut invalidated = BTreeSet::new();
         for effect in &access.effects {
@@ -185,11 +241,12 @@ impl Placement<'_> {
                 if access.full_inputs.iter().any(|(origin, ty): &(Origin, usize)| {
                     self.declarations.contains_key(ty) && contains(origin, &effect.origin)
                 }) { continue; }
-                if let Some(ty) = origin_type(self.program, self.function, &effect.origin) {
-                    if contains_invariant(&self.program.types, ty, self.declarations) {
-                        return Err(failed_escape(self.function, site));
-                    }
-                }
+                // Callers rely on this, so an origin with no known type counts as an owner.
+                let safe = match origin_type(self.program, self.function, &effect.origin) {
+                    Some(ty) => !contains_invariant(&self.program.types, ty, self.declarations),
+                    None => effect.origin.root == Root::Static,
+                };
+                if !safe { return Err(failed_escape(self.function, site)); }
             }
             for owner in prefixes(self.program, self.function, &effect.origin, self.declarations) {
                 if !visible(self.declarations, &owner, &effect.origin) { continue; }
@@ -203,6 +260,11 @@ impl Placement<'_> {
         }
         for owner in &invalidated {
             if owner.origin.projections.iter().any(|step| matches!(step, Projection::Index(_))) {
+                return Err(failure(self.function, site, "an invariant update requires an exact owner projection"));
+            }
+        }
+        for write in &access.enclosed {
+            if enters_owner(self.program, self.function, write, self.declarations) {
                 return Err(failure(self.function, site, "an invariant update requires an exact owner projection"));
             }
         }

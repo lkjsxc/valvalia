@@ -1,0 +1,26 @@
+// expect: reject E_CONTRACT
+// A store through a loan of the holder puts the loan of an owner there.
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+struct Row { percent: Percent, count: usize }
+struct Cursor<'a> { n: &'a mut usize }
+impl<'a> Cursor<'a> { fn bump(&mut self) { *self.n += 1usize; } }
+fn row() -> Row { Row { percent: Percent::new(5usize), count: 1usize } }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn change(rows: &mut [Row]) {
+        let (left, right) = rows.split_at_mut(1);
+        let mut cursor = Cursor { n: &mut right[0].count };
+        { let holder = &mut cursor; holder.n = &mut left[0].percent.value; }
+        *cursor.n = 200usize;
+    }
+}
+
+pub fn probe() -> usize {
+    let mut rows = [row(), row()];
+    Percent::change(&mut rows);
+    rows[0].percent.read()
+}

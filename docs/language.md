@@ -1353,7 +1353,10 @@ temporarily violate it while it has exclusive access. Before a boundary,
 the checker proves the current predicate or requires a runtime guard. A
 known violation produces `E_CONTRACT`. An unknown predicate can trap with
 `R0009` at the boundary. An exclusive loan of the owner or an invariant
-dependency may be used locally. Escaping it produces `E_SEAL`.
+dependency may be used locally. Escaping it produces `E_SEAL`. A write to
+part of an owner through an array element or a slice view produces
+`E_CONTRACT`. Call a method on the element, or replace the whole owner through
+a [split view](../tests/conformance/invariants/view_members.vva).
 
 The checker follows actual loan origins through calls and treats replacement
 of a slice descriptor as a possible change to its length. The ordinary

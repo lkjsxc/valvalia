@@ -1124,13 +1124,34 @@ selector addresses initialized fields starting at the shared receiver.
 The checker derives live facts on incoming ownership edges. A whole owner
 is valid at construction and at an admitted typed input. Writes and
 destructive operations invalidate overlapping facts, including transitive
-direct-call effects substituted onto the actual loan origins. A guard
+direct-call effects substituted onto the actual loan origins. Destructors that
+an assignment or a drop runs, and input operations, count as writes through
+every exclusive loan they receive. A slice view encloses its elements without
+naming one, so a write through it may reach an owner that its origin does not
+name. The checker refuses such a write when its path enters an owner toward a part
+that the predicate reads, or when the storage behind the view holds an owner
+with a part of the lent type. The path includes every borrow, range and split
+between the view and the write. Where a reference has several definitions, or
+was held in a struct, a tuple or a variant, each definition gives a path and
+every path has to pass. An exclusive loan of that holder changes nothing unless
+the function stores such a reference through a loan. A call that receives the owner whole checks the owner itself. A call
+may not return a loan that may reach a part that an owner depends on, so a write
+through a returned loan counts the paths of the exclusive arguments and the
+steps after the call. A copy of an owner is a new owner, so a `read` that copies
+an owner, or a larger value that holds one, is a boundary for that owner. An index
+may name any slot. A copy of a part below the owner is not a boundary.
+A guard
 evaluates `holds` on this owner and passes the result to an ordinary call
 with `requires(Param(0))`. Only the success edge establishes the predicate.
 A guard for another owner, a different method, or an invalidated
 comparison supplies no coverage. The producer may insert guards at an
 unknown observation, construction or normal exit. Raw IR must prove each
 boundary or contain a valid guard.
+
+Three gaps are open. A write or a copy through a reference that a loop replaces
+counts only for the storage that holds the reference. A static initializer is
+not checked against the predicate. A reference lent from an array or a recursive
+value does not count as an observation of the owner behind it.
 
 Inferred facts are local to checking. The [authenticated unit
 interface](units.md#function-specifications) carries the nominal declaration's

@@ -1,0 +1,26 @@
+// expect: reject E_CONTRACT
+// A later loan of the value replaces the one in the field.
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+struct Row { percent: Percent, count: usize }
+struct Loans<'a> { first: &'a mut usize, second: &'a mut usize }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn change(rows: &mut [Row]) {
+        let (l, r) = rows.split_at_mut(1);
+        let mut spare = 0usize;
+        let mut held = Loans { first: &mut spare, second: &mut r[0].count };
+        *held.first = 2usize;
+        held.first = &mut l[0].percent.value;
+        *held.first = 200usize;
+    }
+}
+
+pub fn probe() -> usize {
+    let mut rows = [Row { percent: Percent::new(5usize), count: 1usize }, Row { percent: Percent::new(6usize), count: 1usize }];
+    Percent::change(&mut rows);
+    rows[0].percent.read()
+}

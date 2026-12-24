@@ -1,0 +1,28 @@
+// expect: value 208
+// The predicate does not read these parts of the owner.
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize, note: usize, cells: [usize; 3] }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+struct Row { percent: Percent, count: usize }
+fn row() -> Row { Row { percent: Percent::new(5usize), count: 0usize } }
+fn put(n: &mut usize) { *n += 1usize; }
+
+impl Percent {
+    fn new(value: usize) -> Self { Self { value, note: 0usize, cells: [0usize; 3] } }
+    fn change(rows: &mut [Row]) {
+        let (l, r) = rows.split_at_mut(1);
+        let part = &mut l[0].percent.cells[0..1];
+        part[0] = 200usize;
+        r[0].percent.note = 2usize;
+        put(&mut r[0].percent.note);
+    }
+    fn note(&self) -> usize { self.note }
+    fn sum(&self) -> usize { self.value + self.note + self.cells[0] }
+}
+
+pub fn probe() -> usize {
+    let mut rows = [row(), row()];
+    Percent::change(&mut rows);
+    rows[0].percent.sum() + rows[1].percent.note()
+}

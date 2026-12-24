@@ -1,0 +1,22 @@
+// expect: reject E_CONTRACT
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+
+struct Outer { percent: Percent, count: usize }
+fn write(value: &mut usize) { *value = 200usize; }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn change(all: &mut [Outer; 1]) {
+        let part = &mut all[0..1];
+        write(&mut part[0].percent.value);
+    }
+}
+
+pub fn probe() -> usize {
+    let mut all = [Outer { percent: Percent::new(50usize), count: 1usize }];
+    Percent::change(&mut all);
+    all[0].percent.read()
+}

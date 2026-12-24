@@ -1,0 +1,49 @@
+// expect: value 47575
+// The holder of a loan is lent to a method, a closure and a pattern. None of
+// them can put another reference in it.
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+struct Row { percent: Percent, count: usize }
+struct Cursor<'a> { n: &'a mut usize }
+impl<'a> Cursor<'a> { fn bump(&mut self) { *self.n += 1usize; } }
+fn row() -> Row { Row { percent: Percent::new(5usize), count: 1usize } }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+}
+fn change(rows: &mut [Row], pick: usize) {
+    let (left, right) = rows.split_at_mut(1);
+    let mut cursor = Cursor { n: &mut right[0].count };
+    cursor.bump();
+    cursor.bump();
+    *cursor.n += 1usize;
+    let n = &mut right[0].count;
+    let mut add = |more: usize| { *n += more; };
+    add(1usize);
+    add(2usize);
+    let mut held = Some(&mut left[0].count);
+    if let Some(n) = &mut held { **n += 2usize; }
+    if let Some(n) = held { *n += 1usize; }
+    let mut n = &mut left[0].count;
+    if pick == 2usize { n = &mut right[0].count; }
+    if pick == 3usize { n = &mut right[0].count; }
+    if pick == 4usize { n = &mut right[0].count; }
+    if pick == 5usize { n = &mut right[0].count; }
+    if pick == 6usize { n = &mut right[0].count; }
+    if pick == 7usize { n = &mut right[0].count; }
+    if pick == 8usize { n = &mut right[0].count; }
+    if pick == 9usize { n = &mut right[0].count; }
+    if pick == 10usize { n = &mut right[0].count; }
+    if pick == 11usize { n = &mut right[0].count; }
+    if pick == 12usize { n = &mut right[0].count; }
+    if pick == 13usize { n = &mut right[0].count; }
+    *n += 0usize;
+}
+
+pub fn probe() -> usize {
+    let mut rows = [row(), row()];
+    change(&mut rows, 1usize);
+    rows[0].count * 10000usize + rows[1].count * 1000usize + rows[0].percent.read() * 100usize + rows[1].percent.read() * 15usize
+}

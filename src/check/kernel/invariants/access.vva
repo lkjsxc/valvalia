@@ -1,6 +1,31 @@
 //! Observe the ordinary ownership flow before it consumes any operands.
 use super::super::*;
 use super::super::mutations::{self, ActualEffect, Kind, Summary};
+use super::placement::inside;
+
+type Crossed = (usize, Vec<Projection>);
+
+// What the path to a write says about the storage at its start.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Referent {
+    // An inexact loan of this type. An owner around it may be left out.
+    Lent(usize),
+    // A local of this function, so the path names every owner in it.
+    Whole,
+    // A loan that no type path names.
+    Unknown,
+}
+
+// A write whose origin only encloses it. The origin names no owner between
+// itself and the written part, so the route to that part has to.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Enclosed {
+    pub(super) origin: Origin,
+    pub(super) referent: Referent,
+    // Types below or at the loan whose interior the write enters, each with
+    // the path from there toward the written part.
+    pub(super) crossed: Vec<Crossed>,
+}
 
 #[derive(Clone, Default)]
 pub(super) struct Access {
@@ -10,7 +35,10 @@ pub(super) struct Access {
     pub(super) borrowed: Option<Origin>,
     pub(super) index: Option<(Origin, usize)>,
     pub(super) effects: BTreeSet<ActualEffect>,
+    pub(super) enclosed: BTreeSet<Enclosed>,
     pub(super) observed: BTreeSet<Origin>,
+    // Storage whose value this operation duplicates.
+    pub(super) copied: BTreeSet<Origin>,
     pub(super) ending: BTreeSet<Origin>,
     pub(super) full_inputs: BTreeSet<(Origin, usize)>,
     pub(super) anchors: BTreeMap<Origin, Place>,
@@ -31,10 +59,262 @@ fn read(state: &State, place: &Place) -> Option<Origin> {
     exact(&resolve_origin(state, place))
 }
 
-fn effect(ownership: &State, place: &Place, kind: Kind, row: &mut Access) {
+// The inexact loan on a path is at or above its last reference step. An owner
+// around the earlier referent also encloses the later one, so the last one
+// decides, while every type entered since the first may be the owner.
+fn route(types: &[Type], function: &Function, place: &Place) -> (Referent, Vec<Crossed>) {
+    let mut ty = function.locals[place.local].ty;
+    let mut referent = Referent::Whole;
+    let mut crossed = Vec::new();
+    let mut borrowed = false;
+    for (index, step) in place.projections.iter().enumerate() {
+        let next = place_step(types, function, ty, step).unwrap();
+        if *step == Projection::Deref && matches!(types[ty].kind, TypeKind::Ref { .. } | TypeKind::Guard { .. }) {
+            if !borrowed { crossed = Vec::new(); }
+            borrowed = true;
+            referent = Referent::Lent(next);
+        } else {
+            crossed.push((ty, place.projections[index..].to_vec()));
+        }
+        ty = next;
+    }
+    (referent, crossed)
+}
+
+// How one definition of a reference made it.
+enum Lender {
+    // The same reference at another place.
+    Renamed(Place),
+    // A loan of this place, or of its elements.
+    Lent(Place),
+    // A slice whose one element is this place.
+    Single(Place),
+    // The result of a call with these arguments.
+    Returned(Vec<usize>),
+}
+
+// The first step of a place through an exclusive or shared reference that a
+// local holds itself, below fields only, also those of a variant.
+fn first_loan(types: &[Type], function: &Function, place: &Place) -> Option<usize> {
+    let mut ty = function.locals[place.local].ty;
+    for (index, step) in place.projections.iter().enumerate() {
+        if *step == Projection::Deref { return if matches!(types[ty].kind, TypeKind::Ref { .. }) { Some(index) } else { None }; }
+        if !matches!(step, Projection::Field(_) | Projection::VariantField(_, _)) { return None; }
+        ty = place_step(types, function, ty, step)?;
+    }
+    None
+}
+
+fn holds(types: &[Type], storage: usize, ty: usize) -> bool {
+    storage == ty || inside(types, storage).contains(&ty)
+}
+
+// Whether an operation may store another reference of type `ty` through a loan.
+// A callee declares such a store, always of a shared reference, and a callable
+// has none. Undeclared, a call only moves a reference on within what it lent
+// before, a part of the same type.
+fn stored(program: &Program, function: &Function, ty: usize) -> bool {
+    let types = &program.types;
+    let shared = matches!(types[ty].kind, TypeKind::Ref { mutable: false, .. });
+    for row in &function.body {
+        match &row.op {
+            Op::Assign { place, .. } if place.projections.contains(&Projection::Deref) => {
+                let Some(target) = place_type(types, function, place) else { return true; };
+                if holds(types, target, ty) { return true; }
+            }
+            Op::Intrinsic { args, .. } => for arg in args {
+                if let TypeKind::Ref { inner, mutable: true } = types[function.locals[*arg].ty].kind {
+                    if holds(types, inner, ty) { return true; }
+                }
+            }
+            Op::Call { function: called, args, .. } if shared && has_stores(&program.functions[*called].return_source) => for arg in args {
+                if holds(types, function.locals[*arg].ty, ty) { return true; }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+// Every definition of the reference that `place` passes at step `at`, unless a
+// loan of its holder could replace it out of sight.
+fn lenders(program: &Program, function: &Function, place: &Place, at: usize) -> Option<Vec<Lender>> {
+    let types = &program.types;
+    let local = place.local;
+    if local < function.params { return None; }
+    let renamed = |from: &Place, passed: usize| {
+        let mut target = from.clone();
+        target.projections.extend_from_slice(&place.projections[passed..]);
+        Lender::Renamed(target)
+    };
+    let mut found = Vec::new();
+    let mut defined = false;
+    let mut lent = false;
+    for row in &function.body {
+        let next = match &row.op {
+            Op::Assign { place: target, src } if target.local == local => {
+                let path = &target.projections;
+                if path.contains(&Projection::Deref) { continue; }
+                if path.iter().any(|step| !matches!(step, Projection::Field(_) | Projection::VariantField(_, _))) { return None; }
+                // Replacing another field leaves this reference alone.
+                if !is_prefix(path, &place.projections) { continue; }
+                renamed(&Place::local(*src), path.len())
+            }
+            Op::Borrow { place: target, mutable: true, .. } | Op::SliceBorrow { place: target, mutable: true, .. }
+                | Op::ViewRange { place: target, mutable: true, .. }
+                if target.local == local && !target.projections.contains(&Projection::Deref) => { lent = true; continue; }
+            _ if row.op.destination() != Some(local) => continue,
+            Op::Read { place: source, .. } => renamed(source, 0usize),
+            Op::Struct { fields, .. } => {
+                let Some(Projection::Field(field)) = place.projections.first() else { return None; };
+                renamed(&Place::local(*fields.get(*field)?), 1usize)
+            }
+            Op::Variant { variant, fields, .. } => {
+                let Some(Projection::VariantField(tag, field)) = place.projections.first() else { return None; };
+                // A value of another variant has no such reference.
+                if tag != variant { defined = true; continue; }
+                renamed(&Place::local(*fields.get(*field)?), 1usize)
+            }
+            Op::Borrow { place: source, .. } | Op::ViewRange { place: source, .. } => Lender::Lent(source.clone()),
+            Op::SliceBorrow { place: source, .. } => {
+                let TypeKind::Ref { inner, .. } = types[function.locals[local].ty].kind else { return None; };
+                let TypeKind::Slice { inner, .. } = types[inner].kind else { return None; };
+                if place_type(types, function, source) == Some(inner) { Lender::Single(source.clone()) }
+                else { Lender::Lent(source.clone()) }
+            }
+            Op::Intrinsic { name: IntrinsicOp::SplitAtMut, args, .. } if at == 1usize =>
+                Lender::Lent(Place { local: args[0usize], projections: vec![Projection::Deref] }),
+            Op::Call { args, .. } => Lender::Returned(args.clone()),
+            Op::Invoke { callee, args, .. } | Op::DynCall { callee, args, .. } => {
+                let mut inputs = vec![*callee];
+                inputs.extend_from_slice(args);
+                Lender::Returned(inputs)
+            }
+            _ => return None,
+        };
+        found.push(next);
+    }
+    if found.is_empty() && !defined { return None; }
+    if lent {
+        let reference = Place { local, projections: place.projections[..at].to_vec() };
+        if stored(program, function, place_type(types, function, &reference)?) { return None; }
+    }
+    Some(found)
+}
+
+// Places that one search may go through, and steps in one of them. A loop that
+// moves a reference along makes ever longer ones. The type test decides for
+// the places left over.
+const PLACES: usize = 256;
+const STEPS: usize = 32;
+
+// Which index a step reads makes no difference to the types on the way.
+fn unindexed(place: &Place) -> Place {
+    let mut place = place.clone();
+    for at in 0usize..place.projections.len() {
+        if matches!(place.projections[at], Projection::Index(_)) { place.projections[at] = Projection::Index(0usize); }
+    }
+    place
+}
+
+// The referent of the last loan on the way to a place, and the types entered
+// since the first one. A loan keeps no field path below a bound, but the
+// borrow that made it does. Name the place through each borrow that may have
+// made it, as far back as they are known.
+fn routes(program: &Program, function: &Function, place: &Place) -> Vec<(Referent, Vec<Crossed>)> {
+    let mut left = PLACES;
+    follow(program, function, place, &mut left).into_iter().collect()
+}
+
+fn follow(program: &Program, function: &Function, place: &Place, left: &mut usize) -> BTreeSet<(Referent, Vec<Crossed>)> {
+    let types = &program.types;
+    let mut result = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![place.clone()];
+    while let Some(place) = pending.pop() {
+        if !seen.insert(unindexed(&place)) { continue; }
+        let mut made = None;
+        if *left != 0usize && place.projections.len() <= STEPS {
+            *left -= 1usize;
+            if let Some(at) = first_loan(types, function, &place) {
+                made = lenders(program, function, &place, at).map(|found| (at, found));
+            }
+        }
+        let Some((at, found)) = made else {
+            let (referent, crossed) = route(types, function, &place);
+            result.insert((referent, crossed));
+            continue;
+        };
+        for lender in found {
+            let (mut base, rest) = match lender {
+                Lender::Renamed(target) => { pending.push(target); continue; }
+                Lender::Lent(base) => (base, at + 1usize),
+                Lender::Single(base) => (base, (at + 2usize).min(place.projections.len())),
+                Lender::Returned(args) => {
+                    if let Some(found) = returned(program, function, &place, &args, left) {
+                        for way in found { result.insert(way); }
+                    } else {
+                        let (referent, crossed) = route(types, function, &place);
+                        result.insert((referent, crossed));
+                    }
+                    continue;
+                }
+            };
+            base.projections.extend_from_slice(&place.projections[rest..]);
+            pending.push(base);
+        }
+    }
+    if result.is_empty() {
+        let (referent, crossed) = route(types, function, place);
+        result.insert((referent, crossed));
+    }
+    result
+}
+
+// A returned loan lies in what an exclusive argument lends. The call itself is
+// refused when the result may reach a part that an owner depends on, also
+// through a reference stored in the argument. So only the way to the argument
+// and the steps after the call can enter one. A second reference on the way may
+// have been stored after the call.
+fn returned(program: &Program, function: &Function, place: &Place, args: &[usize], left: &mut usize)
+    -> Option<Vec<(Referent, Vec<Crossed>)>> {
+    let types = &program.types;
+    let mut ty = function.locals[place.local].ty;
+    let mut loans = 0usize;
+    for step in &place.projections {
+        if *step == Projection::Deref && matches!(types[ty].kind, TypeKind::Ref { .. } | TypeKind::Guard { .. }) { loans += 1usize; }
+        ty = place_step(types, function, ty, step)?;
+    }
+    if loans != 1usize { return None; }
+    let (_, after) = route(types, function, place);
+    let mut result = Vec::new();
+    for arg in args {
+        let ty = function.locals[*arg].ty;
+        if !is_view(types, ty) { continue; }
+        match types[ty].kind {
+            TypeKind::Ref { mutable: false, .. } => {}
+            TypeKind::Ref { mutable: true, .. } => {
+                let input = Place { local: *arg, projections: vec![Projection::Deref] };
+                for (referent, mut crossed) in follow(program, function, &input, left) {
+                    crossed.extend_from_slice(&after);
+                    result.push((referent, crossed));
+                }
+            }
+            _ => return None,
+        }
+    }
+    if result.is_empty() { None } else { Some(result) }
+}
+
+fn effect(program: &Program, function: &Function, ownership: &State, place: &Place, kind: Kind, row: &mut Access) {
     let resolved = resolve_origin(ownership, place);
     if kind == Kind::Write { row.write = exact(&resolved); }
     for source in resolved.sources {
+        if !source.exact {
+            for (referent, crossed) in routes(program, function, place) {
+                row.enclosed.insert(Enclosed { origin: source.origin.clone(), referent, crossed });
+            }
+        }
         row.effects.insert(ActualEffect { kind, origin: source.origin, mutable: true });
     }
 }
@@ -58,6 +338,103 @@ fn expose(ownership: &State, value: &Place, captured: bool, row: &mut Access) {
         }
         row.observed.insert(source.origin);
     }
+}
+
+fn lent(types: &[Type], function: &Function, holder: &Place) -> Option<usize> {
+    let mut ty = function.locals[holder.local].ty;
+    for step in &holder.projections {
+        ty = place_step(types, function, ty, step).or_else(|| projected_type(types, ty, &[step.clone()]))?;
+    }
+    match types[ty].kind {
+        TypeKind::Ref { inner, .. } => Some(inner),
+        _ => None,
+    }
+}
+
+// The routes to the storage that the reference in `holder` lends.
+fn lent_routes(program: &Program, function: &Function, holder: &Place) -> Vec<(Referent, Vec<Crossed>)> {
+    let Some(inner) = lent(&program.types, function, holder) else { return vec![(Referent::Unknown, Vec::new())]; };
+    // The class of an array or a recursive value names no single definition.
+    if holder.projections.iter().any(|step| !matches!(step, Projection::Field(_) | Projection::VariantField(_, _))) {
+        return vec![(Referent::Lent(inner), Vec::new())];
+    }
+    let mut place = holder.clone();
+    place.projections.push(Projection::Deref);
+    routes(program, function, &place)
+}
+
+// Every exclusive loan that these sources lead to, with the route to it.
+fn spread(program: &Program, function: &Function, ownership: &State, mut pending: Vec<(SourceBound, Referent, Vec<Crossed>)>,
+    write: bool, row: &mut Access) {
+    let mut seen: BTreeSet<(SourceBound, Referent, Vec<Crossed>)> = BTreeSet::new();
+    while let Some(next) = pending.pop() {
+        if !seen.insert(next.clone()) { continue; }
+        let (source, referent, crossed) = next;
+        if let Root::Local(local) = source.origin.root {
+            for holder in ownership.loans.for_holder(local) {
+                let nested = ownership.loans.get(&holder).unwrap();
+                if !nested.mutable || !is_prefix(&source.origin.projections, &holder.projections) { continue; }
+                for (inner, entered) in lent_routes(program, function, &holder) {
+                    for source in &nested.sources { pending.push((source.clone(), inner, entered.clone())); }
+                }
+            }
+        }
+        if write {
+            row.effects.insert(ActualEffect { kind: Kind::Write, origin: source.origin.clone(), mutable: true });
+        }
+        if !source.exact { row.enclosed.insert(Enclosed { origin: source.origin, referent, crossed }); }
+    }
+}
+
+// A destructor or an operation may write through every exclusive loan that
+// the value holds. It keeps none of them.
+fn writable(program: &Program, function: &Function, ownership: &State, value: &Place, row: &mut Access) {
+    let mut pending = Vec::new();
+    for holder in ownership.loans.for_holder(value.local) {
+        if !within(&holder, value) { continue; }
+        let loan = ownership.loans.get(&holder).unwrap();
+        if !loan.mutable || !loan_active(ownership, loan) { continue; }
+        for (referent, crossed) in lent_routes(program, function, &holder) {
+            for source in &loan.sources { pending.push((source.clone(), referent, crossed.clone())); }
+        }
+    }
+    spread(program, function, ownership, pending, true, row);
+}
+
+// The callee checks every owner that it receives whole. Only an owner around
+// its input is left to the caller.
+fn enclosed_calls(program: &Program, function: &Function, ownership: &State, args: &[usize], summary: &Summary,
+    row: &mut Access) {
+    for effect in summary {
+        if effect.kind == Kind::Escape { continue; }
+        let holder = Place { local: args[effect.input.index], projections: effect.input.projections.clone() };
+        let Some(loan) = ownership.loans.get(&holder) else { continue; };
+        if !loan.mutable || !loan_active(ownership, loan) { continue; }
+        let around = lent_routes(program, function, &holder);
+        let mut pending = Vec::new();
+        for source in &loan.sources {
+            let mut mapped = source.clone();
+            if mapped.exact { mapped.origin = mapped.origin.project(&effect.path); }
+            for (referent, crossed) in &around {
+                let mut entered = Vec::new();
+                for (ty, path) in crossed {
+                    let mut path = path.clone();
+                    path.extend_from_slice(&effect.path);
+                    entered.push((*ty, path));
+                }
+                pending.push((mapped.clone(), *referent, entered));
+            }
+        }
+        spread(program, function, ownership, pending, false, row);
+    }
+}
+
+// Dropping the old value of a place runs its destructors.
+fn cleanup(program: &Program, function: &Function, ownership: &State, place: &Place, row: &mut Access) {
+    if !cleanup_observes(program, place_type(&program.types, function, place).unwrap()) { return; }
+    let storage = resolve_origin(ownership, place).storage(place);
+    expose(ownership, &storage, false, row);
+    writable(program, function, ownership, &storage, row);
 }
 
 fn cleanup_observes(program: &Program, ty: usize) -> bool {
@@ -126,30 +503,34 @@ fn indexed_descriptor(program: &Program, function: &Function, state: &State, pla
 
 pub(super) fn observe(program: &Program, function: &Function, ownership: &State, op: &Op, summaries: &[Summary]) -> Access {
     let mut row = Access::default();
+    let types = &program.types;
     match op {
         Op::Read { place, moving, .. } => {
             row.read = read(ownership, place);
             if !*moving { row.index = indexed_descriptor(program, function, ownership, place); }
             if *moving {
-                effect(ownership, place, Kind::Extract, &mut row);
+                effect(program, function, ownership, place, Kind::Extract, &mut row);
+            } else if !matches!(types[place_type(types, function, place).unwrap()].kind, TypeKind::Unit | TypeKind::Bool
+                | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64 | TypeKind::Ref { .. }) {
+                // A reference in an array or a recursive value keeps its loan
+                // under the class of its path, which only the typed walk finds.
+                for source in resolve_place(ownership, types, function, place).sources { row.copied.insert(source.origin); }
             }
         }
         Op::Assign { place, src } => {
-            effect(ownership, place, Kind::Write, &mut row);
+            effect(program, function, ownership, place, Kind::Write, &mut row);
             if row.effects.iter().any(|effect: &mutations::ActualEffect| matches!(effect.origin.root, Root::Parameter(_))) {
                 visible(ownership, *src, true, &mut row);
             } else {
                 row.observed.insert(Origin::local(*src));
             }
+            if ownership.maybe_live.at(place.local) { cleanup(program, function, ownership, place, &mut row); }
         }
         Op::Drop { place } | Op::DropIf { place } => {
             if ownership.maybe_live.at(place.local) {
-                effect(ownership, place, Kind::Extract, &mut row);
+                effect(program, function, ownership, place, Kind::Extract, &mut row);
                 ending_alias(ownership, function, place, &mut row);
-                if cleanup_observes(program, place_type(&program.types, function, place).unwrap()) {
-                    let resolved = resolve_origin(ownership, place);
-                    expose(ownership, &resolved.storage(place), false, &mut row);
-                }
+                cleanup(program, function, ownership, place, &mut row);
             }
         }
         Op::Borrow { place, mutable: false, .. } => {
@@ -164,6 +545,7 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
             for mapped in mutations::actual_effects(ownership, args, &summaries[*called]) {
                 row.effects.insert(mapped);
             }
+            enclosed_calls(program, function, ownership, args, &summaries[*called], &mut row);
             for actual in args {
                 visible(ownership, *actual, false, &mut row);
                 let ty = function.locals[*actual].ty;
@@ -189,7 +571,7 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
             for value in args { visible(ownership, *value, true, &mut row); }
         }
         Op::Intrinsic { name: IntrinsicOp::Replace, args, .. } => {
-            effect(ownership, &Place { local: args[0usize], projections: vec![Projection::Deref] }, Kind::Write, &mut row);
+            effect(program, function, ownership, &Place { local: args[0usize], projections: vec![Projection::Deref] }, Kind::Write, &mut row);
             if row.effects.iter().any(|effect: &ActualEffect| matches!(effect.origin.root, Root::Parameter(_))) {
                 visible(ownership, args[1usize], true, &mut row);
             } else {
@@ -198,7 +580,7 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
         }
         Op::Intrinsic { name: IntrinsicOp::VecPush | IntrinsicOp::VecPop | IntrinsicOp::VecFill | IntrinsicOp::SliceCopy
             | IntrinsicOp::CellReplace | IntrinsicOp::RefCellTryBorrow | IntrinsicOp::RefCellTryBorrowMut, args, .. } => {
-            effect(ownership, &Place { local: args[0usize], projections: vec![Projection::Deref] }, Kind::Write, &mut row);
+            effect(program, function, ownership, &Place { local: args[0usize], projections: vec![Projection::Deref] }, Kind::Write, &mut row);
             row.write = None;
             for value in args { visible(ownership, *value, false, &mut row); }
         }
@@ -206,9 +588,17 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
         Op::Intrinsic { name: IntrinsicOp::BoxNew | IntrinsicOp::RcNew | IntrinsicOp::CellNew, args, .. } => {
             row.observed.insert(Origin::local(args[0usize]));
         }
+        // These only pass a loan on, or read through one.
+        Op::Intrinsic { name: IntrinsicOp::SplitAtMut | IntrinsicOp::DisjointMut | IntrinsicOp::Clone
+            | IntrinsicOp::RcClone | IntrinsicOp::RcStrongCount
+            | IntrinsicOp::VecLen | IntrinsicOp::CellGet | IntrinsicOp::StdoutWrite | IntrinsicOp::StderrWrite, .. } => {}
+        // An input operation fills the exclusive views it receives.
+        Op::Intrinsic { args, .. } => {
+            for value in args { writable(program, function, ownership, &Place::local(*value), &mut row); }
+        }
         _ => {}
     }
-    if !row.observed.is_empty() || !row.ending.is_empty() { probe_anchors(ownership, function, &mut row); }
+    if !row.observed.is_empty() || !row.ending.is_empty() || !row.copied.is_empty() { probe_anchors(ownership, function, &mut row); }
     row
 }
 
@@ -220,8 +610,10 @@ impl Access {
         if self.borrowed != other.borrowed { self.borrowed = None; }
         if self.index != other.index { self.index = None; }
         for effect in other.effects { self.effects.insert(effect); }
+        for write in other.enclosed { self.enclosed.insert(write); }
         for origin in other.observed { self.observed.insert(origin); }
         for origin in other.ending { self.ending.insert(origin); }
+        for origin in other.copied { self.copied.insert(origin); }
         let mut common = BTreeSet::new();
         for actual in &self.full_inputs {
             if other.full_inputs.contains(actual) { common.insert(actual.clone()); }

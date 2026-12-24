@@ -1,0 +1,16 @@
+// expect: reject E_CONTRACT
+// A range keeps the owner on the path.
+use std::marker::Invariant;
+
+sealed struct Percent { value: Pair, note: usize }
+struct Pair { low: usize, high: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value.low <= 100usize } }
+struct Row { percent: Percent, count: usize, name: [usize; 3], cells: Vec<usize> }
+
+impl Percent {
+    fn new(value: usize) -> Self { Self { value: Pair { low: value, high: 0usize }, note: 0usize } }
+    fn read(&self) -> usize { self.value.low }
+    fn change(rows: &mut [Row]) { let (l, _r) = rows.split_at_mut(1); let part = &mut l[0..1]; let pair = &mut part[0].percent.value; pair.low = 200usize; }
+}
+fn row() -> Row { Row { percent: Percent::new(1usize), count: 0usize, name: [0usize; 3], cells: Vec::new() } }
+pub fn probe() -> usize { let mut rows = [row(), row()]; Percent::change(&mut rows); rows[0].percent.read() }

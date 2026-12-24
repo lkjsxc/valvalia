@@ -1,0 +1,23 @@
+// expect: reject E_CONTRACT
+// The callee writes through a field that lends the value of the owner.
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+struct Row { percent: Percent, count: usize }
+struct Loans<'a> { first: &'a mut usize, second: &'a mut usize }
+fn raise(held: Loans) { *held.first += 1usize; *held.second = 200usize; }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn change(rows: &mut [Row]) {
+        let (l, r) = rows.split_at_mut(1);
+        raise(Loans { first: &mut r[0].count, second: &mut l[0].percent.value });
+    }
+}
+
+pub fn probe() -> usize {
+    let mut rows = [Row { percent: Percent::new(5usize), count: 1usize }, Row { percent: Percent::new(6usize), count: 1usize }];
+    Percent::change(&mut rows);
+    rows[0].percent.read()
+}
