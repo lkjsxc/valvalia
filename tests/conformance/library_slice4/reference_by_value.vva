@@ -1,0 +1,25 @@
+// expect: value 312
+// A by-value method of a blanket trait consumes an exclusive reference when the
+// reference has the bound, and the value behind it otherwise.
+trait Show { fn show(&self) -> i32; }
+impl Show for i32 { fn show(&self) -> i32 { *self } }
+trait Twice { fn twice(self) -> i32; }
+impl<T: Show + Copy> Twice for T { fn twice(self) -> i32 { self.show() * 2 } }
+trait Mark { fn mark(&self) -> i32; }
+impl Mark for i32 { fn mark(&self) -> i32 { 1 } }
+impl Mark for &mut i32 { fn mark(&self) -> i32 { 2 } }
+trait Take { fn eat(self) -> i32; }
+impl<T: Mark> Take for T { fn eat(self) -> i32 { self.mark() } }
+trait Pair: Iterator { fn pair(self) -> i32; }
+impl<I: Iterator<Item = i32>> Pair for I { fn pair(self) -> i32 { let mut s = self; s.next().unwrap_or(0) + s.next().unwrap_or(0) } }
+struct Own(i32);
+impl Iterator for Own { type Item = i32; fn next(&mut self) -> Option<i32> { self.0 += 1; Some(self.0) } }
+impl Own { fn take(self, n: i32) -> i32 { self.0 + n } }
+fn deep<I: Iterator<Item = i32>>(mut i: I) -> i32 { let r = &mut i; let q = &mut *r; let a = q.pair(); let b = r.map(|x| x * 100).next().unwrap_or(0); a + b + i.pair() }
+pub fn probe() -> i32 {
+    let mut n = 5; let r = &mut n; let a = r.twice(); let b = r.eat(); let c = n.eat();
+    let mut x = 1i32..20; let mut y = &mut x; let z = &mut y; let d = z.pair(); let e = z.skip(1).pair(); let f = x.next().unwrap_or(0);
+    let g = Own(3).take(4);
+    if (a, b, c, d, e, f, g) != (10, 2, 1, 3, 9, 6, 7) { return 1000 + a + b + c + d + e + f + g; }
+    deep(1i32..20)
+}

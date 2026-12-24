@@ -197,13 +197,7 @@ impl Infer<'_, '_> {
     /// target is exactly one of its own type parameters. Concrete heads and
     /// nested, repeated, alias or projection patterns cannot supply that fact.
     fn universal_trait_receiver(&self, index: usize) -> bool {
-        let implementation = &self.source.impls[index];
-        if implementation.trait_ty.is_none() { return false; }
-        let a::Type::Path(path) = &self.source.types[implementation.target].kind else { return false; };
-        if path.declaration.is_some() || path.qualification.is_some()
-            || !path.args.is_empty() || !path.bindings.is_empty() { return false; }
-        implementation.generics.iter().any(|parameter|
-            !parameter.lifetime && !parameter.constant && parameter.name == path.name)
+        crate::generics::blanket_parameter(self.source, &self.source.impls[index]).is_some()
     }
 
     /// A blanket implementation cannot apply to a nominal, scalar or sequence receiver
@@ -268,6 +262,28 @@ impl Infer<'_, '_> {
             }
         }
         Ok(false)
+    }
+
+    /// Each bound of a blanket implementation must have an implementation
+    /// written for an exclusive reference, as Iterator has.
+    pub(super) fn blanket_covers_reference(&mut self, index: usize, reference: Variable, referent: Variable) -> Result<bool> {
+        let implementation = self.source.impls[index].clone();
+        let Some(parameter) = crate::generics::blanket_parameter(self.source, &implementation) else { return Ok(false); };
+        let bounds = implementation.generics[parameter].bounds.clone();
+        if bounds.is_empty() { return Ok(false); }
+        for bound in bounds {
+            let a::Type::Path(path) = &self.source.types[bound].kind else { return Ok(false); };
+            let Some(declaration) = path.declaration else { return Ok(false); };
+            let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(false); };
+            let mut possible = false;
+            for candidate in self.implementations.trait_candidates_by_head(owner, None) {
+                if !matches!(self.source.types[self.source.impls[candidate].target].kind, a::Type::Ref { .. }) { continue; }
+                possible = !matches!(self.implementation_environment(candidate, reference)?, projection_equations::Match::No);
+                if possible { break; }
+            }
+            if !possible { return Ok(false); }
+        }
+        Ok(!self.blanket_excluded(index, referent)?)
     }
 
     /// A single visible structural candidate contributes conditional equations.

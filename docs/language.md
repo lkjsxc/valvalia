@@ -2902,6 +2902,16 @@ or the closure's captures. `peekable` remembers one item, including the end, for
 `peek`, `next_if` and `next_if_eq`; from the back that item comes last. `copied` and `cloned` follow any iterator of shared
 references. `FlatMap`, `Flatten` and `Peekable` take Rust's type parameters as
 aliases, because a field cannot yet name `I::Item`.
+From the back, `flat_map` and `flatten` keep a second inner sequence, and the two
+meet when the outer iterator ends; it is not asked again after its first `None`.
+`&mut I` is an iterator when `I` is one, so `by_ref` lends an iterator to an
+adapter and the rest stays with its owner. A method that takes `self` by value,
+from a trait implemented for every type with some bound, consumes such a
+reference and not the iterator behind it.
+A type that is not an iterator can still define `IntoIterator` for `&mut` of
+itself; [one that is](../tests/conformance/library_slice4/reference_conversion_overlap.vva) cannot, as in Rust.
+[Cases](../tests/conformance/library_slice4/iterator_ends.vva) ·
+[method choice](../tests/conformance/library_slice4/reference_by_value.vva)
 `skip_while`, `map_while`, `step_by`, `nth`, `last`, `reduce`, `partition`,
 `rposition`, `std::iter::once` and `std::iter::repeat` follow Rust. `step_by(0)`
 traps. [Cases](../tests/conformance/library_slice3/adapters.vva)

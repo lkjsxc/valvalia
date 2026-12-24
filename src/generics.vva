@@ -790,6 +790,55 @@ pub(crate) fn iterator_conversion(source: &Program, implementation: &Impl) -> bo
     bound_identity(source, path).declaration().is_some_and(|owner| source.traits[owner].name == "IntoIterator")
 }
 
+/// `impl<I: Iterator> Iterator for &mut I`, which holds only when I is one.
+fn forwards_iterator(source: &Program, implementation: &Impl, iterator: &TraitIdentity) -> bool {
+    let Type::Ref { inner, mutable, .. } = &source.types[implementation.target].kind else { return false; };
+    if !*mutable { return false; }
+    let Type::Path(target) = &source.types[*inner].kind else { return false; };
+    if target.declaration.is_some() || !target.args.is_empty() { return false; }
+    for parameter in &implementation.generics {
+        if parameter.name != target.name { continue; }
+        for bound in &parameter.bounds {
+            if let Type::Path(path) = &source.types[*bound].kind {
+                if bound_identity(source, path) == *iterator { return true; }
+            }
+        }
+    }
+    false
+}
+
+fn conversion_overlap(source: &Program, implementation: usize, previous: usize) -> Diagnostic {
+    let previous = source.impls[previous].span;
+    Diagnostic::new(source.impls[implementation].span, "E_TRAIT",
+        &format!("overlapping trait implementations; every Iterator already implements IntoIterator; previous implementation at {}:{}:{}",
+            source.files.get(previous.file).map(|file| file.path.as_str()).unwrap_or("<source>"),
+            previous.line, previous.column))
+}
+
+/// Whether the type behind the exclusive references of a conversion's target
+/// can be an Iterator. Any other target meets the conversion directly.
+fn referent_iterates(source: &Program, terms: &[Term], target: usize, iterator: &TraitIdentity,
+    normalized: &[(usize, usize, usize)]) -> bool {
+    let mut referent = target;
+    let mut followed = false;
+    loop {
+        let inner = match &terms[referent] {
+            Term::Named(name, values) if name == "&mut" && values.len() == 1 => values[0],
+            _ => break,
+        };
+        referent = inner;
+        followed = true;
+    }
+    if !followed { return true; }
+    for (other, _, index) in normalized {
+        let implementation = &source.impls[*index];
+        let Type::Path(path) = &source.types[implementation.trait_ty.unwrap()].kind else { continue; };
+        if bound_identity(source, path) != *iterator || forwards_iterator(source, implementation, iterator) { continue; }
+        if unify(source, terms, vec![(referent, *other)], &[0usize; 0]) { return true; }
+    }
+    false
+}
+
 fn coherence(source: &Program) -> Result<(), Diagnostic> {
     for declaration in &source.traits {
         let mut members = BTreeSet::<String>::new();
@@ -805,6 +854,8 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
     let mut next = 0;
     let mut normalized = Vec::<(usize, usize, usize)>::new();
     let mut sized_parameters = Vec::<Vec<usize>>::new();
+    // Conversions of `&mut X` that meet an Iterator for every `&mut I`.
+    let mut forwarded = Vec::<(usize, usize, usize)>::new();
     // Each Iterator already has the library's conversion.
     let mut protocols = None;
     for implementation in &source.impls {
@@ -849,10 +900,9 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
                     let mut required = sized.clone();
                     required.extend_from_slice(&sized_parameters[j]);
                     if unify(source, &terms, vec![(a, b)], &required) {
-                        return Err(Diagnostic::new(implementation.span, "E_TRAIT",
-                            &format!("overlapping trait implementations; every Iterator already implements IntoIterator; previous implementation at {}:{}:{}",
-                                source.files.get(previous.span.file).map(|file| file.path.as_str()).unwrap_or("<source>"),
-                                previous.span.line, previous.span.column)));
+                        let (owner, target) = if identity == *iterator { (implementation, b) } else { (previous, a) };
+                        if !forwards_iterator(source, owner, iterator) { return Err(conversion_overlap(source, i, previous_index)); }
+                        forwarded.push((target, i, previous_index));
                     }
                 }
             }
@@ -987,6 +1037,13 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
                         "implementation is missing an associated type",
                     ));
                 }
+            }
+        }
+    }
+    if let Some((iterator, _)) = &protocols {
+        for (target, implementation, previous) in forwarded {
+            if referent_iterates(source, &terms, target, iterator, &normalized) {
+                return Err(conversion_overlap(source, implementation, previous));
             }
         }
     }
@@ -2153,6 +2210,9 @@ pub(crate) struct ImplementationIndex {
     /// Traits with an implementation for every callable, and those implementations.
     callable_traits: BTreeSet<usize>,
     callable_blankets: BTreeSet<usize>,
+    /// Methods that take self by value in a trait implemented for every type
+    /// with some bound. An exclusive reference can have the bound too.
+    blanket_methods: BTreeSet<String>,
     conversion: Option<usize>,
 }
 
@@ -2160,6 +2220,22 @@ pub(crate) struct ImplementationIndex {
 pub(crate) fn authored_reference(source: &Program, implementation: &Impl) -> bool {
     implementation.trait_ty.is_some() && !implementation.module.starts_with("$std")
         && matches!(source.types[implementation.target].kind, Type::Ref { .. })
+}
+
+/// The type parameter that is the whole target, as in `impl<I: Iterator> Trait for I`.
+pub(crate) fn blanket_parameter(source: &Program, implementation: &Impl) -> Option<usize> {
+    if implementation.trait_ty.is_none() { return None; }
+    let Type::Path(path) = &source.types[implementation.target].kind else { return None; };
+    if path.declaration.is_some() || path.qualification.is_some()
+        || !path.args.is_empty() || !path.bindings.is_empty() { return None; }
+    implementation.generics.iter().position(|parameter|
+        !parameter.lifetime && !parameter.constant && parameter.name == path.name)
+}
+
+/// A method declared with plain `self`.
+pub(crate) fn takes_self(source: &Program, method: usize) -> bool {
+    source.functions[method].params.first().is_some_and(|parameter|
+        parameter.name == "self" && matches!(source.types[parameter.ty].kind, Type::Path(_)))
 }
 
 impl ImplementationIndex {
@@ -2171,6 +2247,7 @@ impl ImplementationIndex {
             reference_methods: BTreeSet::new(),
             callable_traits: BTreeSet::new(),
             callable_blankets: BTreeSet::new(),
+            blanket_methods: BTreeSet::new(),
             conversion: None,
         };
         for item in &source.structs {
@@ -2231,8 +2308,20 @@ impl ImplementationIndex {
     pub(crate) fn reference_method(&self, name: &str) -> bool {
         !self.reference_methods.is_empty() && self.reference_methods.contains(&name.to_string())
     }
+    pub(crate) fn blanket_method(&self, name: &str) -> bool {
+        self.blanket_methods.contains(&name.to_string())
+    }
     fn insert(&mut self, source: &Program, id: usize) -> Result<(), Diagnostic> {
         let implementation = &source.impls[id];
+        if blanket_parameter(source, implementation).is_some_and(|index| !implementation.generics[index].bounds.is_empty()) {
+            if let Type::Path(path) = &source.types[implementation.trait_ty.unwrap()].kind {
+                if let TraitIdentity::Declared(owner) = bound_identity(source, path) {
+                    for method in &source.traits[owner].methods {
+                        if takes_self(source, *method) { self.blanket_methods.insert(source.functions[*method].name.clone()); }
+                    }
+                }
+            }
+        }
         if authored_reference(source, implementation) {
             for method in &implementation.methods { self.reference_methods.insert(source.functions[*method].name.clone()); }
             if let Type::Path(path) = &source.types[implementation.trait_ty.unwrap()].kind {

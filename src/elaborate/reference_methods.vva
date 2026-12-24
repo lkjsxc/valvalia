@@ -4,6 +4,8 @@
 //! implementation for `&T` is weighed against the methods of `T` itself.
 //! Library implementations for references forward to their referent, so every
 //! form gives the same meaning and ordinary lookup keeps choosing among them.
+//! A method that takes self by value is different: `iterator.by_ref().take(2)`
+//! consumes the exclusive reference, not the iterator behind it.
 use super::{Builder, Result, a, box_methods, err, ir, methods};
 use super::generic_check::{BuiltinMethod, MethodSelection, MethodTarget};
 use super::primitive_methods::{Receiver, adapted_rank, candidates};
@@ -32,6 +34,17 @@ pub(super) fn supplied(kind: methods::Receiver, name: &str) -> Supplied {
         Some(methods::Direct::Slice | methods::Direct::Push | methods::Direct::Pop
             | methods::Direct::SplitAtMut | methods::Direct::Disjoint) => Supplied::Inherent(Receiver::Mutable),
         _ => Supplied::Always,
+    }
+}
+
+/// A blanket implementation with a bound, whose method takes self by value.
+pub(super) fn blanket_by_value(source: &a::Program, index: usize, name: &str) -> bool {
+    let implementation = &source.impls[index];
+    let Some(parameter) = crate::generics::blanket_parameter(source, implementation) else { return false; };
+    if implementation.generics[parameter].bounds.is_empty() { return false; }
+    match crate::generics::implementation_method(source, index, name) {
+        Some(method) => crate::generics::takes_self(source, method),
+        None => false,
     }
 }
 
@@ -87,7 +100,9 @@ impl Builder<'_, '_> {
 
     pub(super) fn reference_method_selection(&mut self, original: usize, name: &str, expression: a::ExprId,
         span: a::Span) -> Result<Option<MethodSelection>> {
-        if !self.compiler.implementations.reference_method(name) { return Ok(None); }
+        let blanket = matches!(self.compiler.types[original].kind, ir::TypeKind::Ref { .. })
+            && self.compiler.implementations.blanket_method(name);
+        if !blanket && !self.compiler.implementations.reference_method(name) { return Ok(None); }
         let mut owners = vec![original];
         let mut references = Vec::new();
         let mut base = original;
@@ -112,8 +127,10 @@ impl Builder<'_, '_> {
         let mut selected: Option<(usize, usize, Option<bool>, MethodTarget)> = None;
         let mut ambiguous = false;
         for (owner, depth, autoref) in variants {
+            let exclusive = blanket && autoref.is_none() && references[depth];
             for index in candidates(self.compiler.source, &self.compiler.implementations, None, name) {
-                if !authored(self.compiler.source, index) { continue; }
+                let written = authored(self.compiler.source, index);
+                if !written && !(exclusive && blanket_by_value(self.compiler.source, index, name)) { continue; }
                 let implementation = self.compiler.source.impls[index].clone();
                 let mut substitutions = BTreeMap::new();
                 if !self.infer_type_matches(implementation.target, owner, &mut substitutions)? { continue; }

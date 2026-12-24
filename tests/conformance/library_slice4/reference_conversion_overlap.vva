@@ -1,0 +1,13 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0119"}
+// An exclusive reference to an iterator is one too and already converts.
+struct Count(i32);
+impl<'a> IntoIterator for &'a mut Count {
+    type IntoIter = std::ops::Range<i32>;
+    fn into_iter(self) -> std::ops::Range<i32> { 0..self.0 }
+}
+impl Iterator for Count {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { self.0 += 1; Some(self.0) }
+}
+pub fn probe() -> i32 { 0 }
