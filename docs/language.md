@@ -2043,6 +2043,11 @@ Default nominal/tuple/scalar clone_from uses clone, replacement and old-owner cl
 `clone` on a reference follows Rust. On `&&T` it copies the inner reference
 ([case](../tests/conformance/nested_references/clone_inner.vva)); `(**value).clone()` clones the T. On `&T` it
 clones the T, or copies the reference when T [has no Clone](../tests/conformance/nested_references/clone_without_clone.vva).
+A method of a blanket implementation such as `impl<T: Clone> Own for T` applies to `&T` before `T` in the same way
+([case](../tests/conformance/nested_references/blanket_inner.vva)), so `to_owned` on `&&str`
+[gives the `&str`](../tests/conformance/nested_references/owned_inner.vva), not a String.
+A method that takes `self` by value [takes the reference itself](../tests/conformance/nested_references/blanket_value.vva),
+not [a copy of its target](../tests/conformance/nested_references/reject_blanket_value_bound.vva).
 Direct Box/array/Vec clone_from is unsupported pending forwarding/reuse/truncation/order contracts; general source trait-default execution is unfinished.
 
 Executables remain monomorphic. Generic definition evidence is not a complete independently replayable generic/witness IR contract and does not fully model arbitrary hidden reference content or external mutation effects.

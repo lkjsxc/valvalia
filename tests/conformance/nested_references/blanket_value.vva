@@ -1,0 +1,18 @@
+// expect: value 42225
+// A blanket method that takes self by value takes the reference, not a copy of its target.
+trait Kind { fn kind(self) -> usize; }
+impl Kind for usize { fn kind(self) -> usize { 1 } }
+impl Kind for &usize { fn kind(self) -> usize { 2 } }
+trait Rank { fn rank(self) -> usize; }
+impl<T: Kind> Rank for T { fn rank(self) -> usize { self.kind() } }
+trait Same: Sized { fn same(self) -> Self; }
+impl<T> Same for T { fn same(self) -> Self { self } }
+fn classify<T: Kind>(value: T) -> usize { value.kind() }
+fn passed(value: &usize) -> usize { classify(value.same()) }
+pub fn probe() -> usize {
+    let items = vec![3usize, 4];
+    let sum = items.iter().map(|item| item.rank()).sum::<usize>();
+    let n = 5usize;
+    let view: &usize = (&n).same();
+    sum * 10000 + (&n).rank() * 1000 + classify((&n).same()) * 100 + passed(&n) * 10 + *view
+}

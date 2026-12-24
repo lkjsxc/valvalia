@@ -91,6 +91,43 @@ impl Infer<'_, '_> {
             if path.declaration.is_none() && matches!(path.name.as_str(), "Clone" | "Copy"))
     }
 
+    /// Whether a blanket implementation may apply to this type, judged by the
+    /// bounds that rule out a reference, a type without Clone or one without a
+    /// size. The selector proves the others, which a reference has when its
+    /// referent has them.
+    fn reference_covered(&mut self, index: usize, owner: Variable) -> Result<bool> {
+        let implementation = self.source.impls[index].clone();
+        let Some(parameter) = crate::generics::blanket_parameter(self.source, &implementation) else { return Ok(true); };
+        let parameter = &implementation.generics[parameter];
+        let Some(shape) = self.shape(owner) else { return Ok(true); };
+        let exclusive = match &shape {
+            Shape::Slice(_) | Shape::Dyn(_) => return Ok(!crate::generics::parameter_requires_sized(self.source, parameter)),
+            Shape::Atom(name) if name == "str" =>
+                return Ok(!crate::generics::parameter_requires_sized(self.source, parameter)),
+            Shape::Ref(mutable, _) => *mutable,
+            Shape::Rigid(_) => {
+                let cloned = self.cloned_parameters.iter().any(|known| self.definition.root(*known) == self.definition.root(owner));
+                return Ok(cloned || !parameter.bounds.iter().any(|bound: &a::TypeId| self.clone_bound(*bound)));
+            }
+            _ => return Ok(!parameter.bounds.iter().any(|bound: &a::TypeId| self.clone_bound(*bound)) || !self.never_cloned(owner)?),
+        };
+        for bound in &parameter.bounds {
+            let a::Type::Path(path) = &self.source.types[*bound].kind else { continue; };
+            let Some(declaration) = path.declaration else {
+                if path.name == "Default" || exclusive && matches!(path.name.as_str(), "Clone" | "Copy") { return Ok(false); }
+                continue;
+            };
+            let a::Item::Trait(required) = self.source.declarations[declaration].item else { continue; };
+            let mut possible = false;
+            for candidate in self.implementations.trait_candidates_by_head(required, None) {
+                if possible { break; }
+                possible = !matches!(self.implementation_environment(candidate, owner)?, projection_equations::Match::No);
+            }
+            if !possible { return Ok(false); }
+        }
+        Ok(true)
+    }
+
     /// The forms of the referent's methods and whether each is the type's own.
     /// None while a match is undecided.
     fn referent_methods(&mut self, base: Variable, implementations: &[usize], name: &str, scope: a::ModuleId, span: a::Span)
@@ -151,7 +188,9 @@ impl Infer<'_, '_> {
 
     pub(super) fn reference_method_header(&mut self, receiver: Variable, name: &str, types: &[a::TypeId],
         arguments: &[Variable], result: Variable, location: (usize, a::ExprId, a::ModuleId, a::Span)) -> Result<Option<bool>> {
-        let blanket = matches!(self.shape(receiver), Some(Shape::Ref(..))) && self.implementations.blanket_method(name);
+        let referenced = matches!(self.shape(receiver), Some(Shape::Ref(..)));
+        let blanket = referenced && self.implementations.blanket_method(name);
+        let covering = referenced && self.implementations.covering_method(name);
         let (id, expression, scope, span) = location;
         let mut owners = vec![receiver];
         let mut references = Vec::new();
@@ -159,7 +198,7 @@ impl Infer<'_, '_> {
         while let Some(Shape::Ref(mutable, inner)) = self.shape(base) {
             references.push(mutable); owners.push(inner); base = inner;
         }
-        let written = blanket || self.implementations.reference_method(name);
+        let written = blanket || covering || self.implementations.reference_method(name);
         let Some(shape) = self.shape(base) else {
             if !written { return Ok(None); }
             self.watch(base, id);
@@ -212,7 +251,9 @@ impl Infer<'_, '_> {
             let considered = if direct { implementations.clone() } else { candidates(self.source, self.implementations, None, name) };
             for candidate in considered {
                 if self.source.impls[candidate].trait_ty.is_none() || !self.visible_trait(candidate, scope, span) { continue; }
-                if !contested && !authored(self.source, candidate) && !(blanket && autoref.is_none()
+                let covers = covering && crate::generics::covers_references(self.source, &self.source.impls[candidate]);
+                if covers && !self.reference_covered(candidate, owner)? { continue; }
+                if !contested && !covers && !authored(self.source, candidate) && !(blanket && autoref.is_none()
                     && depth < references.len() && (universal_by_value(self.source, candidate, name)
                         || references[depth] && blanket_by_value(self.source, candidate, name)
                             && self.blanket_covers_reference(candidate, owner, owners[depth + 1])?)) { continue; }
@@ -265,7 +306,8 @@ impl Infer<'_, '_> {
         }
         for index in implementations {
             if contested { break; }
-            if authored(self.source, index) || !self.visible_trait(index, scope, span) { continue; }
+            if authored(self.source, index) || !self.visible_trait(index, scope, span)
+                || covering && (self.blanket_excluded(index, base)? || !self.reference_covered(index, base)?) { continue; }
             let mut own = match self.implementation_environment(index, base)? {
                 projection_equations::Match::No => continue,
                 projection_equations::Match::Deferred => { self.watch_shape(receiver, id); return Ok(Some(false)); }

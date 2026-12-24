@@ -263,6 +263,9 @@ impl Infer<'_, '_> {
         let mut seen: Vec<(a::DeclarationId, Vec<Variable>)> = Vec::new();
         while let Some((bound, outer)) = pending.pop() {
             let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
+            if rigid && path.declaration.is_none() && matches!(path.name.as_str(), "Clone" | "Copy") {
+                self.cloned_parameters.push(receiver);
+            }
             let Some((declaration, arguments, mut declared)) = self.trait_application(receiver, &path, &outer)? else { continue; };
             if seen.iter().any(|(owner, previous)| *owner == declaration && self.same_trait_arguments(previous, &arguments)) { continue; }
             seen.push((declaration, arguments.clone()));

@@ -1,0 +1,9 @@
+// expect: reject E_TYPE 7
+// witness: {"rustCode":"E0308"}
+trait Same: Sized { fn same(self) -> Self; }
+impl<T> Same for T { fn same(self) -> Self { self } }
+pub fn probe() -> usize {
+    let n = 3usize;
+    let k: usize = (&n).same();
+    k
+}

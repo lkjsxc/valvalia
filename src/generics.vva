@@ -2241,6 +2241,8 @@ pub(crate) struct ImplementationIndex {
     /// Methods that take self by value in a trait implemented for every type, or
     /// for every one with some bound. A reference can be such a type.
     blanket_methods: BTreeSet<String>,
+    /// Methods of blanket implementations that also cover references.
+    covering_methods: BTreeSet<String>,
     conversion: Option<usize>,
 }
 
@@ -2260,6 +2262,16 @@ pub(crate) fn blanket_parameter(source: &Program, implementation: &Impl) -> Opti
         !parameter.lifetime && !parameter.constant && parameter.name == path.name)
 }
 
+/// A blanket implementation whose type a program can observe, so that a dot call
+/// must tell `&T` from `T`: every one that a program writes, and ToOwned, whose
+/// result names the type. The other library ones give the same result for both.
+pub(crate) fn covers_references(source: &Program, implementation: &Impl) -> bool {
+    if blanket_parameter(source, implementation).is_none() { return false; }
+    if !implementation.module.starts_with("$std") { return true; }
+    implementation.module == "$std::borrow" && matches!(&source.types[implementation.trait_ty.unwrap()].kind,
+        Type::Path(path) if path.declaration.is_some_and(|id| source.declarations[id].name == "$std::borrow::ToOwned"))
+}
+
 /// A method declared with plain `self`.
 pub(crate) fn takes_self(source: &Program, method: usize) -> bool {
     source.functions[method].params.first().is_some_and(|parameter|
@@ -2277,6 +2289,7 @@ impl ImplementationIndex {
             callable_traits: BTreeSet::new(),
             callable_blankets: BTreeSet::new(),
             blanket_methods: BTreeSet::new(),
+            covering_methods: BTreeSet::new(),
             conversion: None,
         };
         for item in &source.structs {
@@ -2360,6 +2373,9 @@ impl ImplementationIndex {
     pub(crate) fn blanket_method(&self, name: &str) -> bool {
         self.blanket_methods.contains(&name.to_string())
     }
+    pub(crate) fn covering_method(&self, name: &str) -> bool {
+        self.covering_methods.contains(&name.to_string())
+    }
     fn insert(&mut self, source: &Program, id: usize) -> Result<(), Diagnostic> {
         let implementation = &source.impls[id];
         if blanket_parameter(source, implementation).is_some() {
@@ -2367,6 +2383,15 @@ impl ImplementationIndex {
                 if let TraitIdentity::Declared(owner) = bound_identity(source, path) {
                     for method in &source.traits[owner].methods {
                         if takes_self(source, *method) { self.blanket_methods.insert(source.functions[*method].name.clone()); }
+                    }
+                }
+            }
+        }
+        if covers_references(source, implementation) {
+            if let Type::Path(path) = &source.types[implementation.trait_ty.unwrap()].kind {
+                if let TraitIdentity::Declared(owner) = bound_identity(source, path) {
+                    for method in &source.traits[owner].methods {
+                        self.covering_methods.insert(source.functions[*method].name.clone());
                     }
                 }
             }

@@ -1,0 +1,24 @@
+// expect: value 13265
+// `to_owned` on a `&&T` takes the implementation for `&T`, as `clone` does.
+trait Kind { fn kind(&self) -> i64; }
+impl Kind for &str { fn kind(&self) -> i64 { 1 } }
+impl Kind for String { fn kind(&self) -> i64 { 2 } }
+impl Kind for &String { fn kind(&self) -> i64 { 3 } }
+impl Kind for Vec<i64> { fn kind(&self) -> i64 { 5 } }
+impl Kind for &Vec<i64> { fn kind(&self) -> i64 { 6 } }
+fn classify<T: Kind>(value: T) -> i64 { value.kind() }
+struct Plain(i64);
+fn inner<T>(value: &T) -> &T { value.to_owned() }
+pub fn probe() -> i64 {
+    let words = vec!["a", "bc"];
+    let copies: Vec<&str> = words.iter().map(|word| word.to_owned()).collect();
+    let text = String::from("d");
+    let numbers = vec![1i64, 2];
+    let (word, view, list) = (&copies[1], &text, &numbers);
+    let mut all = 0;
+    for kind in [classify(word.to_owned()), classify((&view).to_owned()), classify(view.to_owned()),
+        classify((&list).to_owned()), classify(list.to_owned())] { all = all * 10 + kind; }
+    let plain = Plain(4);
+    let same: &Plain = (&plain).to_owned();
+    all + same.0 + inner(&plain).0 - 8
+}

@@ -1,0 +1,7 @@
+// expect: reject E_TYPE 5
+// witness: {"rustCode":"E0308"}
+pub fn probe() -> i64 {
+    let (word, text) = ("e", 0i64);
+    let copy: String = (&word).to_owned();
+    copy.len() as i64 + text
+}

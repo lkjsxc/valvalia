@@ -1,0 +1,30 @@
+// expect: value 32321922
+// A method of a program's blanket implementation applies to `&T` before `T`.
+trait Kind { fn kind(&self) -> i64; }
+impl Kind for String { fn kind(&self) -> i64 { 2 } }
+impl Kind for &String { fn kind(&self) -> i64 { 3 } }
+fn classify<T: Kind>(value: T) -> i64 { value.kind() }
+trait Own { fn own(&self) -> Self; }
+impl<T: Clone> Own for T { fn own(&self) -> T { self.clone() } }
+trait Provided: Sized + Clone { fn provided(&self) -> Self { self.clone() } }
+impl<T: Clone> Provided for T {}
+trait Number { fn number(&self) -> i64; }
+impl Number for i64 { fn number(&self) -> i64 { *self } }
+impl Number for &i64 { fn number(&self) -> i64 { 96 } }
+trait Twice { fn twice(&self) -> i64; }
+impl<T: Number> Twice for T { fn twice(&self) -> i64 { self.number() * 2 } }
+trait OnlyValue { fn only(&self) -> i64; }
+impl OnlyValue for i64 { fn only(&self) -> i64 { *self } }
+trait Reached { fn reached(&self) -> i64; }
+impl<T: OnlyValue> Reached for T { fn reached(&self) -> i64 { self.only() } }
+pub fn probe() -> i64 {
+    let text = String::from("a");
+    let view = &text;
+    let number = 1i64;
+    let digits = [classify((&view).own()), classify(view.own()),
+        classify((&view).provided()), classify(view.provided())];
+    let mut all = 0;
+    for digit in digits { all = all * 10 + digit; }
+    // No implementation of OnlyValue for a reference: the call reaches the number.
+    all * 10000 + (&&number).twice() * 10 + (&number).twice() + (&&number).reached() - 1
+}
