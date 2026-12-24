@@ -31,6 +31,8 @@ pub(super) struct Enclosed {
 pub(super) struct Access {
     pub(super) read: Option<Origin>,
     pub(super) write: Option<Origin>,
+    /// The places a swap exchanges whole, where they are known exactly.
+    pub(super) swapped: BTreeSet<Origin>,
     pub(super) receiver: Option<Origin>,
     pub(super) borrowed: Option<Origin>,
     pub(super) index: Option<(Origin, usize)>,
@@ -590,6 +592,15 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
                 row.observed.insert(Origin::local(args[1usize]));
             }
         }
+        // Placement checks every owner inside both values before the exchange.
+        Op::Intrinsic { name: IntrinsicOp::Swap, args, .. } => {
+            for value in args {
+                effect(program, function, ownership, &Place { local: *value, projections: vec![Projection::Deref] }, Kind::Write, &mut row);
+                if let Some(origin) = row.write.take() { row.swapped.insert(origin); }
+            }
+            // A guard on an owner that leaves has to go through its operand.
+            probe_anchors(ownership, function, &mut row);
+        }
         Op::Intrinsic { name: IntrinsicOp::VecPush | IntrinsicOp::VecPop | IntrinsicOp::VecFill | IntrinsicOp::SliceCopy
             | IntrinsicOp::CellReplace | IntrinsicOp::RefCellTryBorrow | IntrinsicOp::RefCellTryBorrowMut, args, .. } => {
             effect(program, function, ownership, &Place { local: args[0usize], projections: vec![Projection::Deref] }, Kind::Write, &mut row);
@@ -624,6 +635,11 @@ impl Access {
         if self.receiver != other.receiver { self.receiver = None; }
         if self.borrowed != other.borrowed { self.borrowed = None; }
         if self.index != other.index { self.index = None; }
+        let mut swapped = BTreeSet::new();
+        for origin in &self.swapped {
+            if other.swapped.contains(origin) { swapped.insert(origin.clone()); }
+        }
+        self.swapped = swapped;
         for effect in other.effects { self.effects.insert(effect); }
         for write in other.enclosed { self.enclosed.insert(write); }
         for origin in other.observed { self.observed.insert(origin); }

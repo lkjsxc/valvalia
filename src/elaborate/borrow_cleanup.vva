@@ -189,6 +189,8 @@ impl Builder<'_, '_> {
                 for field in fields { self.value(ir::Place::local(*field), &mut sources); }
                 ir::Place::local(*dst)
             }
+            // Swapped values hold no references.
+            ir::Op::Intrinsic { name: ir::IntrinsicOp::Swap, .. } => return flows,
             ir::Op::Intrinsic { dst, name, args } => {
                 if *name == ir::IntrinsicOp::Replace || *name == ir::IntrinsicOp::Clone {
                     let target = ir::Place { local: args[0], projections: vec![ir::Projection::Deref] };

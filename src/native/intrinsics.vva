@@ -891,6 +891,53 @@ impl Body<'_> {
         self.mark(dst);
     }
 
+    /// Both addresses are read before R8 or R9 changes, which may hold them.
+    fn intrinsic_swap(&mut self, dst: usize, args: &[usize]) -> Result<(), Diagnostic> {
+        let TypeKind::Ref { inner, .. } = self.program.types[self.ty(args[0])].kind else {
+            return Err(self.problem("swap operand is not a reference"));
+        };
+        let bytes = self.layout.storage(inner).bytes;
+        self.read(args[0], D);
+        self.read(args[1], C);
+        let mut rest = bytes as i64;
+        if bytes > DIRECT_COPY {
+            self.a.immediate(R9, bytes / 16);
+            self.a.immediate(R8, 1);
+            let again = self.a.label();
+            self.a.bind(again);
+            self.exchange(0, 16);
+            self.a.lea(D, D, 16);
+            self.a.lea(C, C, 16);
+            self.a.rr(0x29, R9, R8, true);
+            self.a.condition(5, again);
+            rest %= 16;
+        }
+        let mut offset = 0i64;
+        let mut width = if rest <= 32 { 8i64 } else { 16i64 };
+        while offset < rest {
+            if rest - offset < width { width /= 2; continue; }
+            self.exchange(offset, width);
+            offset += width;
+        }
+        self.intrinsic_unit(dst);
+        Ok(())
+    }
+
+    /// Exchanges `width` bytes at one offset from the addresses in D and C.
+    fn exchange(&mut self, offset: i64, width: i64) {
+        if width == 16 {
+            self.a.load128(0, D, offset);
+            self.a.load128(1, C, offset);
+            self.a.store128(D, offset, 1);
+            self.a.store128(C, offset, 0);
+        } else {
+            self.a.load_width(A, D, offset, width as u8, false);
+            self.a.load_width(R8, C, offset, width as u8, false);
+            self.a.store_width(D, offset, R8, width as u8);
+            self.a.store_width(C, offset, A, width as u8);
+        }
+    }
+
     fn intrinsic_array_repeat(&mut self, dst: usize, src: usize) -> Result<(), Diagnostic> {
         let (inner, len) = match self.program.types[self.ty(dst)].kind {
             TypeKind::Array { inner, len } => (inner, len),
@@ -1002,6 +1049,7 @@ impl Body<'_> {
             // A cell's address is its payload's address, so the exchange is
             // the same machine step as replace through an exclusive reference.
             IntrinsicOp::Replace | IntrinsicOp::CellReplace => self.intrinsic_replace(dst, args),
+            IntrinsicOp::Swap => self.intrinsic_swap(dst, args)?,
             IntrinsicOp::CellNew => {
                 let ty = self.ty(dst);
                 let inner = self.ty(args[0]);

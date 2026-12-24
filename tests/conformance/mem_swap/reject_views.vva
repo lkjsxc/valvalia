@@ -1,0 +1,7 @@
+// expect: reject E_UNSUPPORTED 5
+// Not implemented: exchanging owners that hold references. rustc accepts this.
+pub fn probe() -> i32 {
+    let (one, two) = (1, 2); let (mut a, mut b) = (vec![&one], vec![&two]);
+    std::mem::swap(&mut a, &mut b);
+    *a[0] - 2
+}

@@ -1,0 +1,49 @@
+valvalia-ir 1
+# expect: value 65
+# The accepted twin of the forged cases; swap of a Copy scalar is also valid IR.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Box" box 4
+type "&mut Box" ref mut 7
+type "&mut usize" ref mut 4
+fn "probe" 0 4
+local "n" 4 mut
+local "m" 4 mut
+local "a" 7 mut
+local "b" 7 mut
+local "p" 8 let
+local "q" 8 let
+local "u" 0 let
+local "r" 4 let
+local "s" 9 let
+local "t" 9 let
+local "x" 4 let
+local "y" 4 let
+local "ten" 4 let
+local "z" 4 let
+@1 int 0 5
+@2 int 1 6
+@3 borrow 8 mut 0
+@4 borrow 9 mut 1
+@5 intrinsic 6 "swap" 8 9
+@6 drop 6
+@7 intrinsic 2 "box_new" 0
+@8 intrinsic 3 "box_new" 1
+@9 borrow 4 mut 2
+@10 borrow 5 mut 3
+@11 intrinsic 6 "swap" 4 5
+@12 drop 6
+@13 read 10 copy 2 deref
+@14 read 11 copy 3 deref
+@15 int 12 10
+@16 binary 13 "*" 11 12
+@17 binary 7 "+" 13 10
+@18 drop 3
+@19 drop 2
+@20 return 7
+endfn

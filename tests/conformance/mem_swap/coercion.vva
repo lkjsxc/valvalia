@@ -1,0 +1,20 @@
+// expect: value 0
+// The first operand gives the type, and the second coerces to it.
+use std::cell::RefCell;
+struct Row { cells: Vec<i32> }
+fn trade(row: &mut Row, boxed: &mut Box<Row>) { std::mem::swap(row, boxed); }
+fn keep(a: &mut i32, b: &mut i32) { std::mem::swap(a, b); std::mem::swap(a, b); std::mem::swap(a, b); *a += *b; }
+pub fn probe() -> i32 {
+    let mut row = Row { cells: vec![1] };
+    let mut boxed = Box::new(Row { cells: vec![2, 3] });
+    trade(&mut row, &mut boxed);
+    if row.cells.len() != 2 || boxed.cells != vec![1] { return 1; }
+    let cell = RefCell::new("abc".to_string());
+    let mut text = "z".to_string();
+    std::mem::swap(&mut text, &mut *cell.borrow_mut());
+    if text != "abc" || *cell.borrow() != "z" { return 2; }
+    let (mut one, mut two) = (1, 2);
+    keep(&mut one, &mut two);
+    if one != 3 || two != 1 { return 3; }
+    0
+}

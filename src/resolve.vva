@@ -876,6 +876,8 @@ impl<'a> Resolver<'a> {
         if provider.is_none() && !core_only && matches!(
             path,
             "std::mem::replace"
+                | "std::mem::swap"
+                | "mem::swap"
                 | "std::fmt::__valvalia_invoke"
                 | "std::mem::drop"
                 | "mem::replace"
@@ -1021,6 +1023,8 @@ impl<'a> Resolver<'a> {
                         path,
                         "std::mem::replace"
                             | "mem::replace"
+                            | "std::mem::swap"
+                            | "mem::swap"
                             | "std::mem::drop"
                             | "scope"
                             | "std::thread::scope"

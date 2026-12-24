@@ -1,0 +1,19 @@
+// expect: value 47
+// Whole values that hold their invariant trade places; a repaired one also does.
+use std::marker::Invariant;
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn exchange(&mut self, other: &mut Percent) {
+        self.value = 101usize;
+        self.value = 7usize;
+        std::mem::swap(self, other);
+    }
+}
+pub fn probe() -> usize {
+    let (mut a, mut b) = (Percent::new(1usize), Percent::new(4usize));
+    a.exchange(&mut b);
+    a.read() * 10usize + b.read()
+}

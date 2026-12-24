@@ -1,0 +1,16 @@
+// expect: reject E_CONTRACT 13
+// A swap of a part of an owner is a write below the half, not an exchange of the owner.
+use std::marker::Invariant;
+struct Inner { count: usize, text: String }
+sealed struct Node { inner: Inner }
+impl Invariant for Node { fn holds(&self) -> bool { self.inner.count <= 100usize } }
+impl Node {
+    fn new() -> Self { Self { inner: Inner { count: 1usize, text: "a".to_string() } } }
+    fn read(&self) -> usize { self.inner.count }
+    fn spoil(items: &mut Vec<Node>) {
+        let mut other = Inner { count: 500usize, text: "e".to_string() };
+        let (head, _tail) = items.split_at_mut(1usize);
+        std::mem::swap(&mut head[0usize].inner, &mut other);
+    }
+}
+pub fn probe() -> usize { let mut v = vec![Node::new(), Node::new()]; Node::spoil(&mut v); v[0usize].read() }

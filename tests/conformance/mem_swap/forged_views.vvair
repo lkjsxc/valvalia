@@ -1,0 +1,36 @@
+valvalia-ir 1
+# expect: reject E_TYPE 28
+# The operands hold references, and the loan behind each would stay with its old place.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "&usize" ref shared 4
+type "&mut &usize" ref mut 7
+fn "probe" 0 4
+local "n" 4 let
+local "m" 4 let
+local "a" 7 mut
+local "b" 7 mut
+local "p" 8 let
+local "q" 8 let
+local "u" 0 let
+local "r" 4 let
+@1 int 0 5
+@2 int 1 6
+@3 borrow 2 shared 0
+@4 borrow 3 shared 1
+@5 borrow 4 mut 2
+@6 borrow 5 mut 3
+@7 intrinsic 6 "swap" 4 5
+@8 drop 6
+@9 read 7 copy 2 deref
+@10 drop 3
+@11 drop 2
+@12 drop 1
+@13 drop 0
+@14 return 7
+endfn

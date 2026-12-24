@@ -1,0 +1,4 @@
+// expect: reject E_BORROW 3
+// Views with unrelated lifetimes cannot trade places.
+fn f<'a, 'b>(x: &mut &'a i32, y: &mut &'b i32) { std::mem::swap(x, y); }
+pub fn probe() -> i32 { let (a, b) = (1, 2); let (mut x, mut y) = (&a, &b); f(&mut x, &mut y); *x }

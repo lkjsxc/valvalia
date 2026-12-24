@@ -1,0 +1,44 @@
+valvalia-ir 1
+# expect: reject E_BORROW 39
+# The second operand lies inside the first; the exchange would tie a cycle.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "R" enum move
+variant "None"
+variant "Some" "0" 9
+endtype
+type "Node" struct move "next" 7
+type "Box<Node>" box 8
+type "&mut R" ref mut 7
+fn "probe" 0 4
+local "n0" 7 let
+local "node" 8 let
+local "b" 9 let
+local "a" 7 mut
+local "c" 1 let
+local "p" 10 let
+local "q" 10 let
+local "u" 0 let
+local "r" 4 let
+@1 variant 0 0
+@2 struct 1 0
+@3 intrinsic 2 "box_new" 1
+@4 variant 3 1 2
+@5 borrow 5 mut 3
+@6 tag-test-place 4 1 5 deref
+@7 if 4
+@8 else
+@9 trap "none"
+@10 end
+@11 borrow 6 mut 5 deref variant 1 0 deref field 0
+@12 intrinsic 7 "swap" 5 6
+@13 drop 7
+@14 drop 3
+@15 int 8 0
+@16 return 8
+endfn

@@ -3188,6 +3188,39 @@ impl Builder<'_, '_> {
         if lasts { self.extended.insert(value.0); }
         Ok(value)
     }
+    /// `std::mem::swap`. Both operands are held before either place changes, as
+    /// arguments are, so operands that overlap are refused.
+    fn swap(&mut self, args: &[usize], span: a::Span) -> Result<(usize, usize)> {
+        if args.len() != 2 { return Err(err(span, "E_TYPE", "swap requires two exclusive references")); }
+        let first = self.inferred.expressions.get(&args[0]).copied();
+        let left = self.expr(args[0], first)?;
+        // The first operand gives T; the second coerces to it, as in a call.
+        let right = self.expr(args[1], Some(left.1))?;
+        let right_span = self.compiler.source.exprs[args[1]].span;
+        let right = self.coerce_value(right, Some(left.1), right_span)?;
+        let inner = match self.compiler.types[left.1].kind {
+            ir::TypeKind::Ref { inner, mutable: true } if left.1 == right.1 => inner,
+            _ => return Err(err(span, "E_TYPE", "swap requires two &mut T of one type")),
+        };
+        self.compiler.require_source_sized(inner, span)?;
+        let line = span.line;
+        if is_copy(&self.compiler.types, inner) {
+            let a = ir::Place { local: left.0, projections: vec![ir::Projection::Deref] };
+            let b = ir::Place { local: right.0, projections: vec![ir::Projection::Deref] };
+            let first = self.read(a.clone(), line)?;
+            let second = self.read(b.clone(), line)?;
+            self.emit(ir::Op::Assign { place: a, src: second.0 }, line);
+            self.emit(ir::Op::Assign { place: b, src: first.0 }, line);
+            return Ok(self.unit(line));
+        }
+        if crate::check::is_view(&self.compiler.types, inner) {
+            return Err(err(span, "E_UNSUPPORTED",
+                "swap of a value that holds references and is not Copy is not implemented"));
+        }
+        let dst = self.temp(ir::UNIT);
+        self.emit(ir::Op::Intrinsic { dst, name: ir::IntrinsicOp::Swap, args: vec![left.0, right.0] }, line);
+        Ok((dst, ir::UNIT))
+    }
     /// Whether removing reference layers from `have` leads to `want`, directly
     /// or by the conversions that `coerce_value` applies to a plain reference.
     fn referent_reaches(&self, mut have: usize, want: usize, span: a::Span) -> bool {
@@ -4901,6 +4934,9 @@ impl Builder<'_, '_> {
                 line,
             );
             return Ok((dst, inner));
+        }
+        if path.declaration.is_none() && (path.name == "std::mem::swap" || path.name == "mem::swap") {
+            return self.swap(args, span);
         }
         if path.declaration.is_none() && path.name == "std::fmt::__valvalia_invoke" {
             return self.invoke_format_arguments(args, span);

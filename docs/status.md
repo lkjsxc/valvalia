@@ -176,7 +176,7 @@
   Ordering predicates, BTreeMap entry/range and VecDeque rotation; Rust 1.97
   agrees on all 11 cases (tools/rust-value-parity.sh).
   [Cases](../tests/conformance/library_slice2/) · `chunks_exact_mut` and
-  `mem::swap` remain open.
+  `mem::swap` of owners that hold references remain open.
 - Primitive integers gain the bit family (`count_ones`, `leading_zeros`,
   `rotate_left`, `reverse_bits`, `BITS`, ...) and the arithmetic family (`abs`,
   `saturating_sub`/`_mul`, `overflowing_add`/`_sub`, `checked_shl`/`_shr`,

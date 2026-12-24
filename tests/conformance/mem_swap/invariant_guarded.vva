@@ -1,0 +1,18 @@
+// expect: value 556
+// An owner whose invariant is only known at run time is checked before it leaves.
+use std::marker::Invariant;
+sealed struct Small { value: usize, text: String }
+impl Invariant for Small { fn holds(&self) -> bool { self.value <= 9usize } }
+impl Small {
+    fn new(value: usize) -> Small { Small { value, text: "a".to_string() } }
+    fn read(&self) -> usize { self.value }
+    fn give(&mut self, n: usize, other: &mut Small) { self.value = n; std::mem::swap(self, other); }
+    fn local(n: usize, other: &mut Small) { let mut own = Small::new(1usize); own.value = n; std::mem::swap(&mut own, other); }
+}
+pub fn probe() -> usize {
+    let (mut a, mut b) = (Small::new(1usize), Small::new(5usize));
+    a.give(5usize, &mut b);
+    Small::local(6usize, &mut b);
+    let mut c = Small::new(5usize); c.give(2usize, &mut a);
+    c.read() * 100usize + 5usize * 10usize + b.read()
+}

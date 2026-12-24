@@ -1,0 +1,38 @@
+valvalia-ir 1
+# expect: reject E_BORROW 31
+# A loan of the box, taken through an operand, would move away with it.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Box" box 4
+type "&mut Box" ref mut 7
+type "&usize" ref shared 4
+fn "probe" 0 4
+local "n" 4 let
+local "m" 4 let
+local "a" 7 mut
+local "b" 7 mut
+local "p" 8 let
+local "q" 8 let
+local "u" 0 let
+local "r" 4 let
+local "k" 9 let
+@1 int 0 5
+@2 int 1 6
+@3 intrinsic 2 "box_new" 0
+@4 intrinsic 3 "box_new" 1
+@5 borrow 4 mut 2
+@6 borrow 8 shared 4 deref deref
+@7 borrow 5 mut 3
+@8 intrinsic 6 "swap" 4 5
+@9 drop 6
+@10 drop 3
+@11 read 7 copy 8 deref
+@12 drop 8
+@13 drop 2
+@14 return 7
+endfn

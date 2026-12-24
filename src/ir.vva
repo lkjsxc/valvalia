@@ -340,6 +340,7 @@ pub enum IntrinsicOp {
     VecPop,
     DisjointMut,
     SplitAtMut,
+    Swap,
     Replace,
     BoxNew,
     RcNew,
@@ -480,7 +481,7 @@ impl IntrinsicOp {
             | Self::F32Sqrt | Self::F64Sqrt
             | Self::ArrayRepeat | Self::StrLen | Self::StrAsBytes | Self::StrFromUtf8
             | Self::Assert | Self::VecNew | Self::VecLen | Self::VecPush | Self::VecPop | Self::VecFill | Self::SliceCopy | Self::DisjointMut | Self::SplitAtMut
-            | Self::Replace | Self::BoxNew | Self::RcNew | Self::RcClone | Self::RcStrongCount | Self::Cast | Self::Clone
+            | Self::Replace | Self::Swap | Self::BoxNew | Self::RcNew | Self::RcClone | Self::RcStrongCount | Self::Cast | Self::Clone
             | Self::CellNew | Self::CellIntoInner | Self::CellGet | Self::CellReplace
             | Self::RefCellTryBorrow | Self::RefCellTryBorrowMut | Self::ArenaIncarnation
             | Self::F32Dot | Self::F32Axpy | Self::F32Scale | Self::F32Add
@@ -511,6 +512,7 @@ impl IntrinsicOp {
             "split_at_mut" => Some(IntrinsicOp::SplitAtMut),
             "disjoint_mut" => Some(IntrinsicOp::DisjointMut),
             "replace" => Some(IntrinsicOp::Replace),
+            "swap" => Some(IntrinsicOp::Swap),
             "box_new" => Some(IntrinsicOp::BoxNew),
         "rc_new" => Some(IntrinsicOp::RcNew),
         "rc_clone" => Some(IntrinsicOp::RcClone),
@@ -666,6 +668,7 @@ impl IntrinsicOp {
             IntrinsicOp::SplitAtMut => "split_at_mut",
             IntrinsicOp::DisjointMut => "disjoint_mut",
             IntrinsicOp::Replace => "replace",
+            IntrinsicOp::Swap => "swap",
             IntrinsicOp::BoxNew => "box_new",
         IntrinsicOp::RcNew => "rc_new",
         IntrinsicOp::RcClone => "rc_clone",

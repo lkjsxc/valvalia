@@ -1,6 +1,7 @@
 //! Ownership operations are ordinary source wrappers over checked operations.
 pub fn drop<T>(value: T) { std::mem::drop(value); }
 pub fn replace<T>(destination: &mut T, value: T) -> T { std::mem::replace(destination, value) }
+pub fn swap<T>(a: &mut T, b: &mut T) { std::mem::swap(a, b); }
 pub fn take<T: crate::prelude::Default>(destination: &mut T) -> T {
     std::mem::replace(destination, T::default())
 }

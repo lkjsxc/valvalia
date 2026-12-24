@@ -1,0 +1,46 @@
+valvalia-ir 1
+# expect: reject E_TYPE 39
+# The variant known before the exchange belongs to the other value after it.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "E" enum move
+variant "Word" "0" 4
+variant "Own" "0" 8
+endtype
+type "Box" box 4
+type "&mut E" ref mut 7
+fn "probe" 0 4
+local "n" 4 let
+local "m" 4 let
+local "w" 8 let
+local "a" 7 mut
+local "b" 7 mut
+local "c" 1 let
+local "p" 9 let
+local "q" 9 let
+local "u" 0 let
+local "r" 4 let
+@1 int 0 5
+@2 int 1 6
+@3 intrinsic 2 "box_new" 1
+@4 variant 3 0 0
+@5 variant 4 1 2
+@6 tag-test-place 5 0 3
+@7 if 5
+@8 borrow 6 mut 3
+@9 borrow 7 mut 4
+@10 intrinsic 8 "swap" 6 7
+@11 drop 8
+@12 read 9 copy 3 variant 0 0
+@13 else
+@14 int 9 1
+@15 end
+@16 drop 4
+@17 drop 3
+@18 return 9
+endfn

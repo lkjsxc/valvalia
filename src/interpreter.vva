@@ -2658,7 +2658,7 @@ impl<H: Host> Interpreter<'_, H> {
             ir::IntrinsicOp::VecPop | ir::IntrinsicOp::DisjointMut | ir::IntrinsicOp::SplitAtMut
             | ir::IntrinsicOp::RefCellTryBorrow | ir::IntrinsicOp::RefCellTryBorrowMut =>
                 self.require_representation(frame.function, destination.ty)?,
-            ir::IntrinsicOp::Replace | ir::IntrinsicOp::Clone | ir::IntrinsicOp::BoxNew
+            ir::IntrinsicOp::Replace | ir::IntrinsicOp::Swap | ir::IntrinsicOp::Clone | ir::IntrinsicOp::BoxNew
             | ir::IntrinsicOp::RcNew | ir::IntrinsicOp::RcClone
             | ir::IntrinsicOp::VecNew | ir::IntrinsicOp::VecLen | ir::IntrinsicOp::VecPush
             | ir::IntrinsicOp::VecFill | ir::IntrinsicOp::SliceCopy
@@ -2936,6 +2936,25 @@ impl<H: Host> Interpreter<'_, H> {
                 let (_, replacement) = values.pop().unwrap();
                 self.put(access.cell, replacement)?;
                 old
+            }
+            ir::IntrinsicOp::Swap if values.len() == 2 => {
+                let left = self.intrinsic_reference(&values, 0)?;
+                let right = self.intrinsic_reference(&values, 1)?;
+                if !left.writable || !right.writable || left.ty != right.ty || destination.ty != ir::UNIT {
+                    return Err(self.invalid("invalid swap signature"));
+                }
+                if self.ancestor(left.cell, right.cell) || self.ancestor(right.cell, left.cell) {
+                    return Err(self.error(InterpreterError::ConflictingAccess, "swap requires two separate places"));
+                }
+                if !self.is_copy(left.ty)? {
+                    self.keep_lent_owner(&left)?;
+                    self.keep_lent_owner(&right)?;
+                }
+                let first = self.take_whole(&left)?;
+                let second = self.take_whole(&right)?;
+                self.put(left.cell, second)?;
+                self.put(right.cell, first)?;
+                Value::Unit
             }
             ir::IntrinsicOp::Clone if values.len() == 1 => {
                 let access = self.intrinsic_reference(&values, 0)?;

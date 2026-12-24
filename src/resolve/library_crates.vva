@@ -118,6 +118,7 @@ pub(super) fn library_intrinsic(owner: &str, tail: &str) -> Option<Resolved> {
         "boxed::Box" if std || alloc => "Box",
         "fmt::__valvalia_invoke" if std => "std::fmt::__valvalia_invoke",
         "mem::replace" if std => "std::mem::replace",
+        "mem::swap" if std => "std::mem::swap",
         "mem::drop" if std => "std::mem::drop",
         "thread::scope" if std => "std::thread::scope",
         "str::__valvalia_from_utf8" if std => "std::str::__valvalia_from_utf8",

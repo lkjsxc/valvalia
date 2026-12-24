@@ -1,0 +1,8 @@
+// expect: reject E_BORROW 6
+// The box behind a kept loan moves to the other owner.
+pub fn probe() -> i32 {
+    let (mut a, mut b) = (Some(Box::new(1)), None);
+    let inner = a.as_mut().unwrap();
+    std::mem::swap(&mut a, &mut b);
+    **inner = 2; 0
+}

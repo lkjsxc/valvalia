@@ -1,0 +1,4 @@
+// expect: reject E_BORROW 4
+// A value cannot trade places with a part of itself.
+struct Node { next: Option<Box<Node>> }
+pub fn probe() -> i32 { let mut a = Some(Box::new(Node { next: None })); if let Some(n) = &mut a { std::mem::swap(&mut a, &mut n.next); } 0 }

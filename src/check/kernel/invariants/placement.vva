@@ -224,7 +224,7 @@ impl Placement<'_> {
             let ending = access.ending.iter().any(|target| contains(target, &owner.origin))
                 || (matches!(op, Op::Return { .. }) && matches!(owner.origin.root, Root::Parameter(_)));
             let removing = matches!(op, Op::Drop { .. } | Op::DropIf { .. } | Op::Read { moving: true, .. }
-                | Op::Intrinsic { name: IntrinsicOp::Replace, .. })
+                | Op::Intrinsic { name: IntrinsicOp::Replace | IntrinsicOp::Swap, .. })
                 && access.effects.iter().any(|effect| contains(&effect.origin, &owner.origin));
             // A copy is a new owner, which starts as checked. An index may name
             // the slot of the owner. Copying a part below the owner stays free.
@@ -254,7 +254,8 @@ impl Placement<'_> {
                 // Replacing or transferring a complete checked value does not
                 // leave a partially written owner at the original place.
                 let whole_transfer = effect.origin == owner.origin && (matches!(op, Op::Drop { .. }
-                    | Op::DropIf { .. } | Op::Read { moving: true, .. }) || access.write.as_ref() == Some(&owner.origin));
+                    | Op::DropIf { .. } | Op::Read { moving: true, .. }) || access.write.as_ref() == Some(&owner.origin)
+                    || access.swapped.contains(&owner.origin));
                 if effect.kind != mutations::Kind::Escape && !whole_transfer { invalidated.insert(owner); }
             }
         }

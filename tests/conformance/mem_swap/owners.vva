@@ -1,0 +1,66 @@
+// expect: value 0
+// Sizes around each copy step, drops, erased owners, guards and receivers.
+use std::cell::RefCell;
+use std::mem;
+struct Block<const N: usize> { bytes: [u8; N], text: String }
+struct Counted { id: u32, log: std::rc::Rc<RefCell<Vec<u32>>> }
+impl Drop for Counted { fn drop(&mut self) { self.log.borrow_mut().push(self.id); } }
+trait Speak { fn speak(&self) -> u32; }
+struct Loud(u32);
+struct Quiet { word: String }
+impl Speak for Loud { fn speak(&self) -> u32 { self.0 } }
+impl Speak for Quiet { fn speak(&self) -> u32 { self.word.len() as u32 } }
+struct Buffers { front: Vec<u8>, back: Vec<u8> }
+impl Buffers {
+    fn flip(&mut self) { mem::swap(&mut self.front, &mut self.back); }
+    fn trade(&mut self, other: &mut Buffers) { mem::swap(self, other); self.flip(); }
+}
+struct Node { value: u32, left: Option<Box<Node>>, right: Option<Box<Node>> }
+fn invert(node: &mut Option<Box<Node>>) {
+    if let Some(n) = node { mem::swap(&mut n.left, &mut n.right); invert(&mut n.left); invert(&mut n.right); }
+}
+fn walk(node: &Option<Box<Node>>, out: &mut Vec<u32>) {
+    if let Some(n) = node { walk(&n.left, out); out.push(n.value); walk(&n.right, out); }
+}
+fn leaf(value: u32) -> Option<Box<Node>> { Some(Box::new(Node { value, left: None, right: None })) }
+fn block<const N: usize>() -> bool {
+    let (mut a, mut b) = (Block { bytes: [3u8; N], text: "a".to_string() }, Block { bytes: [5u8; N], text: "bb".to_string() });
+    for i in 0..N { a.bytes[i] = i as u8; b.bytes[i] = (i as u8) ^ 0x55; }
+    mem::swap(&mut a, &mut b);
+    for i in 0..N { if a.bytes[i] != (i as u8) ^ 0x55 || b.bytes[i] != i as u8 { return false; } }
+    a.text == "bb" && b.text == "a"
+}
+pub fn probe() -> i32 {
+    if !block::<0>() || !block::<1>() || !block::<7>() || !block::<8>() || !block::<9>() { return 1; }
+    if !block::<23>() || !block::<200>() || !block::<231>() || !block::<232>() || !block::<233>() || !block::<1023>() { return 2; }
+    let log = std::rc::Rc::new(RefCell::new(Vec::new()));
+    {
+        let mut one = Counted { id: 1, log: log.clone() };
+        { let mut two = Counted { id: 2, log: log.clone() }; mem::swap(&mut one, &mut two); if !log.borrow().is_empty() { return 3; } }
+        if *log.borrow() != vec![1] || one.id != 2 { return 4; }
+    }
+    if *log.borrow() != vec![1, 2] { return 5; }
+    let mut loud: Box<dyn Speak> = Box::new(Loud(9));
+    let mut quiet: Box<dyn Speak> = Box::new(Quiet { word: "four".to_string() });
+    mem::swap(&mut loud, &mut quiet);
+    if loud.speak() != 4 || quiet.speak() != 9 { return 6; }
+    let mut x = Buffers { front: vec![1], back: vec![2, 2] };
+    let mut y = Buffers { front: vec![3, 3, 3], back: Vec::new() };
+    x.trade(&mut y);
+    if !x.front.is_empty() || x.back.len() != 3 || y.front != vec![1] || y.back.len() != 2 { return 7; }
+    let mut tree = Some(Box::new(Node { value: 2, left: leaf(1), right: leaf(3) }));
+    invert(&mut tree);
+    let mut seen = Vec::new(); walk(&tree, &mut seen);
+    if seen != vec![3, 2, 1] { return 8; }
+    let (p, q) = (RefCell::new("p".to_string()), RefCell::new("q".to_string()));
+    mem::swap(&mut *p.borrow_mut(), &mut *q.borrow_mut());
+    if *p.borrow() != "q" || *q.borrow() != "p" { return 9; }
+    // A literal takes its type from the other operand.
+    let (mut small, mut plain) = (250u8, 6);
+    mem::swap(&mut small, &mut plain);
+    if small.wrapping_add(plain) != 0 || plain != 250 { return 10; }
+    let mut rows = vec![vec![1], vec![2, 2], vec![3]];
+    for i in 1..rows.len() { let (head, tail) = rows.split_at_mut(i); mem::swap(&mut head[i - 1], &mut tail[0]); }
+    if rows != vec![vec![2, 2], vec![3], vec![1]] { return 11; }
+    0
+}

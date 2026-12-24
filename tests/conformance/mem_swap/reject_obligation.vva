@@ -1,0 +1,9 @@
+// expect: reject E_OBLIGATION
+// A loan of a linear value cannot give its payload away.
+linear struct Token { list: Vec<i64> }
+impl Token {
+    fn new() -> Token { Token { list: vec![1] } }
+    fn steal(&mut self, out: &mut Vec<i64>) { std::mem::swap(&mut self.list, out); }
+    fn end(self) -> i64 { let l = self.list; l.len() as i64 }
+}
+pub fn probe() -> i64 { let mut t = Token::new(); let mut out = Vec::new(); t.steal(&mut out); t.end() }

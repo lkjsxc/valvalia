@@ -1224,10 +1224,17 @@ cannot vacate a slot: it clones each moved element once and requires
 limit and clones each element of its receiver once; Rust needs no `Clone` there.
 `copy_within` (for `T: Copy`, with overlap), `clone_from_slice` and `swap_with_slice`
 work on Vec, arrays and subslices and panic on the lengths and ranges that Rust
-rejects ([cases](../tests/conformance/library_slice4/slice_moves.vva)). `chunks_exact_mut` and
-`std::mem::swap` remain unavailable. Fixed arrays offer
+rejects ([cases](../tests/conformance/library_slice4/slice_moves.vva)). `chunks_exact_mut` remains
+unavailable. Fixed arrays offer
 `contains` and `iter` through their whole-array slice.
 [Cases](../tests/conformance/library_slice2/).
+
+`std::mem::swap(a, b)` exchanges two separate places in constant time, without a
+clone or a drop, for every Copy type, shared views included, and every sized owner
+that holds no references ([cases](../tests/conformance/mem_swap/)). An owner that
+does hold references, such as `Vec<&T>`, is refused with `E_UNSUPPORTED`
+([case](../tests/conformance/mem_swap/reject_views.vva)), as is `&mut T` itself.
+Import the module: `use std::mem::swap;` is refused, as it is for `replace` and `drop`.
 
 `Vec::swap(a, b)` exchanges two owners in constant time by passing one through
 the last slot; an index at or past the length panics. `Vec::with_capacity(n)`
@@ -2630,7 +2637,9 @@ exclusive borrow is live.
 `Ref<'b, T>` and `RefMut<'b, T>` are affine guards. They dereference to the
 payload wherever a reference or Box would: `*guard`, field and index
 selection, method calls and formatting; a `RefMut` in a mutable binding or
-behind `&mut` also assigns. A guard releases its borrow when it is destroyed,
+behind `&mut` also assigns. A reference to a guard does not become a reference to
+the payload: pass `&mut *cell.borrow_mut()`, not `&mut cell.borrow_mut()`.
+A guard releases its borrow when it is destroyed,
 at the same point Rust destroys it: the end of its binding's scope, the end of
 the statement that created a temporary guard, or `drop(guard)`. A match,
 `if let` or `while let` scrutinee keeps its temporaries through the arms; an

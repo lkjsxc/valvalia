@@ -1,0 +1,12 @@
+// expect: trap R0009 9
+// The run-time check refuses a broken owner before the exchange.
+use std::marker::Invariant;
+sealed struct Small { value: usize, text: String }
+impl Invariant for Small { fn holds(&self) -> bool { self.value <= 9usize } }
+impl Small {
+    fn new(value: usize) -> Small { Small { value, text: "a".to_string() } }
+    fn read(&self) -> usize { self.value }
+    fn give(&mut self, n: usize, other: &mut Small) { self.value = n; std::mem::swap(self, other); }
+    fn local(n: usize, other: &mut Small) { let mut own = Small::new(1usize); own.value = n; std::mem::swap(&mut own, other); }
+}
+pub fn probe() -> usize { let (mut a, mut b) = (Small::new(1usize), Small::new(5usize)); a.give(10usize, &mut b); b.read() }

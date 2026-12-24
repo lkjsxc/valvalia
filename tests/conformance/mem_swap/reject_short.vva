@@ -1,0 +1,3 @@
+// expect: reject E_BORROW 3
+// A view of an inner value cannot leave through a swap.
+pub fn probe() -> i32 { let long = 1; let mut out = &long; { let inner = 2; let mut view = &inner; std::mem::swap(&mut out, &mut view); } *out }

@@ -574,6 +574,15 @@ pub(super) fn observe(body: &mut Body, program: &Program, facts: &TypeFacts, fun
                 place_effect(body, facts, types, function, state, &place, Kind::Extract, line)?;
             }
         }
+        Op::Intrinsic { name: IntrinsicOp::Swap, args, .. } => {
+            for value in args {
+                let place = receiver(*value);
+                place_effect(body, facts, types, function, state, &place, Kind::Write, line)?;
+                if !is_copy(types, place_type(types, function, &place).unwrap()) {
+                    place_effect(body, facts, types, function, state, &place, Kind::Extract, line)?;
+                }
+            }
+        }
         Op::Intrinsic { name: IntrinsicOp::VecPop, args, .. } => {
             let place = receiver(args[0]);
             place_effect(body, facts, types, function, state, &place, Kind::Write, line)?;

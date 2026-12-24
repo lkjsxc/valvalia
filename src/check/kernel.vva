@@ -3234,6 +3234,13 @@ fn check_intrinsic(
                 && ts[1] == dt
                 && matches!(types[ts[0]].kind, TypeKind::Ref { inner, mutable: true } if inner == dt)
         }
+        // Exchanging values that hold references would also exchange their loans.
+        IntrinsicOp::Swap => {
+            ts.len() == 2 && ts[0] == ts[1] && dt == UNIT
+                && matches!(types[ts[0]].kind, TypeKind::Ref { inner, mutable: true }
+                    if !matches!(types[inner].kind, TypeKind::Slice { .. } | TypeKind::Str
+                        | TypeKind::Function { .. } | TypeKind::Dyn { .. }) && !is_view(types, inner))
+        }
         IntrinsicOp::BoxNew => {
             ts.len() == 1 && matches!(types[dt].kind, TypeKind::Box { inner } if inner == ts[0])
         }
@@ -3463,7 +3470,7 @@ fn seal_instruction(program: &Program, f: &Function, denied: &[bool], inst: &Ins
         Op::Intrinsic { dst, name, .. } => match name {
             // These move or copy existing whole elements. None constructs a
             // nominal payload or reveals a field of the element.
-            IntrinsicOp::Replace | IntrinsicOp::Clone | IntrinsicOp::ArrayRepeat
+            IntrinsicOp::Replace | IntrinsicOp::Swap | IntrinsicOp::Clone | IntrinsicOp::ArrayRepeat
             | IntrinsicOp::BoxNew | IntrinsicOp::RcNew | IntrinsicOp::RcClone | IntrinsicOp::RcStrongCount
             | IntrinsicOp::VecNew | IntrinsicOp::VecLen
             | IntrinsicOp::VecPush | IntrinsicOp::VecFill | IntrinsicOp::SliceCopy

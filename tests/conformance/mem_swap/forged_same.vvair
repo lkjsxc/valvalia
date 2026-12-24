@@ -1,0 +1,34 @@
+valvalia-ir 1
+# expect: reject E_BORROW 28
+# The second operand is a reborrow of the first.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Box" box 4
+type "&mut Box" ref mut 7
+fn "probe" 0 4
+local "n" 4 let
+local "m" 4 let
+local "a" 7 mut
+local "b" 7 mut
+local "p" 8 let
+local "q" 8 let
+local "u" 0 let
+local "r" 4 let
+@1 int 0 5
+@2 int 1 6
+@3 intrinsic 2 "box_new" 0
+@4 intrinsic 3 "box_new" 1
+@5 borrow 4 mut 2
+@6 borrow 5 mut 4 deref
+@7 intrinsic 6 "swap" 4 5
+@8 drop 6
+@9 read 7 copy 2 deref
+@10 drop 3
+@11 drop 2
+@12 return 7
+endfn

@@ -1,0 +1,41 @@
+// expect: value 0
+// std::mem::swap exchanges two places without copying or dropping either value.
+use std::mem;
+struct Pair { left: String, right: String }
+#[derive(Debug, PartialEq)]
+enum Shape { Empty, Named(String), Sized { width: u64, tags: Vec<u8> } }
+fn exchange<T>(a: &mut T, b: &mut T) { std::mem::swap(a, b); }
+fn fibonacci(n: u32) -> u64 { let (mut a, mut b) = (0u64, 1u64); for _ in 0..n { a += b; mem::swap(&mut a, &mut b); } a }
+pub fn probe() -> i32 {
+    let (mut a, mut b) = (1u8, 2u8);
+    mem::swap(&mut a, &mut b);
+    if (a, b) != (2, 1) || fibonacci(10) != 55 { return 1; }
+    let (mut wide, mut other) = ([1u64, 2, 3, 4, 5], [9u64; 5]);
+    std::mem::swap(&mut wide, &mut other);
+    if wide != [9; 5] || other != [1, 2, 3, 4, 5] { return 2; }
+    let (mut x, mut y) = (vec![1, 2], Vec::with_capacity(9));
+    mem::swap(&mut x, &mut y);
+    if !x.is_empty() || y != vec![1, 2] { return 3; }
+    // Two fields of one owner, and values of different variants.
+    let mut pair = Pair { left: "l".to_string(), right: "right".to_string() };
+    mem::swap(&mut pair.left, &mut pair.right);
+    if pair.left != "right" || pair.right != "l" { return 4; }
+    let (mut s, mut t) = (Shape::Sized { width: 7, tags: vec![1] }, Shape::Empty);
+    mem::swap(&mut s, &mut t);
+    if s != Shape::Empty || t != (Shape::Sized { width: 7, tags: vec![1] }) { return 5; }
+    s = Shape::Named("n".to_string());
+    exchange(&mut s, &mut t);
+    if t != Shape::Named("n".to_string()) { return 6; }
+    // Through references, and two halves of one slice.
+    let mut row = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+    { let (head, tail) = row.split_at_mut(1); mem::swap(&mut head[0], &mut tail[1]); }
+    if row != vec!["c".to_string(), "b".to_string(), "a".to_string()] { return 7; }
+    let (mut unit, mut none) = ((), ());
+    mem::swap(&mut unit, &mut none);
+    // Swapping two shared views swaps the views, not the text.
+    let (first, second) = ("one".to_string(), "two".to_string());
+    let (mut p, mut q) = (first.as_str(), second.as_str());
+    mem::swap(&mut p, &mut q);
+    if p != "two" || q != "one" { return 8; }
+    0
+}

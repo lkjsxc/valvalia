@@ -1,0 +1,8 @@
+// expect: trap R0003 7
+// A length known before the swap does not hold after it.
+pub fn probe() -> i32 {
+    let (mut a, mut b) = (vec![1, 2, 3], Vec::new());
+    if a.len() != 3 { return 0; }
+    std::mem::swap(&mut a, &mut b);
+    a[2]
+}

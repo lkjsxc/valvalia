@@ -1,0 +1,18 @@
+// expect: value 2154
+// Whole owners may change places through the halves of a slice.
+use std::marker::Invariant;
+sealed struct Small { value: usize, text: String }
+impl Invariant for Small { fn holds(&self) -> bool { self.value <= 9usize } }
+impl Small {
+    fn new(value: usize) -> Small { Small { value, text: "a".to_string() } }
+    fn read(&self) -> usize { self.value }
+}
+fn trade(items: &mut Vec<Small>) {
+    let (head, tail) = items.split_at_mut(2usize);
+    std::mem::swap(&mut head[1usize], &mut tail[1usize]);
+}
+pub fn probe() -> usize {
+    let mut items = vec![Small::new(2usize), Small::new(4usize), Small::new(5usize), Small::new(1usize)];
+    trade(&mut items);
+    items[0usize].read() * 1000usize + items[1usize].read() * 100usize + items[2usize].read() * 10usize + items[3usize].read()
+}
