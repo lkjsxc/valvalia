@@ -69,7 +69,7 @@ CASES
         fi
     done <<'CASES'
 generic_loan_escape|4:1: E_BORROW local conflicts with shared borrow held by the result of `lend` (created at 7:10)
-generic_static_input|2:20: E_UNSUPPORTED static lifetime constraints are implemented only for wholly static function outputs
+generic_static_input|4:16: E_BORROW named function item has a fixed input region
 named_abstract|5:16: E_BORROW named item input needs a concrete view-free referent
 named_alias|6:16: E_BORROW named function item has a fixed input region
 named_bound|5:16: E_BORROW named function item has a fixed input region

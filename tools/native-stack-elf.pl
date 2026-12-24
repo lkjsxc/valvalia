@@ -49,8 +49,8 @@ for my $path (@ARGV) {
                 # Seven scalar arguments in files.vva. Decode the padding,
                 # stacked word, register setup, call and exact restoration.
                 die "outgoing charge" unless $charge == 24;
-                $expect->($ready, 'b8080000004829c4488b45d8504889df4c89f64c89fa488b4df04c8b45e84c8b4de0e8');
-                $expect->($ready+39, '41bb100000004c01dc');
+                $expect->($ready, 'b8080000004829c4b806000000504889dfbe01000000ba02000000b90300000041b80400000041b905000000e8');
+                $expect->($ready+49, '41bb100000004c01dc');
                 $outgoing++;
             }
             next;
