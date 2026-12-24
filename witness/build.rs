@@ -160,7 +160,7 @@ fn rust_bindings(input: &Path, text: String) -> String {
     }
     if input.ends_with("src/check/driver.vva") {
         out.push_str("\nuse crate::host::{Child, Clock, Directory, File, Listener, Process, World};\n");
-        for module in ["structure", "units", "help", "uefi", "trace"] {
+        for module in ["structure", "units", "help", "uefi", "trace", "unnoticed"] {
             out = out.replace(&format!("\nmod {module};\n"),
                 &format!("\n#[path = \"driver/{module}.rs\"]\nmod {module};\n"));
         }
