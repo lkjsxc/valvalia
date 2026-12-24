@@ -177,12 +177,10 @@ done
 # A doc-only equal-length byte change must invalidate input identity and image reuse.
 # Keep each old/new history pair together; independent debug scenarios must
 # not share the disposable store eviction budget with each other or macro docs.
-# An index holds the facts of the whole library, about 140 MB: the default store
-# keeps only one, and the old one has to stay readable here.
 for setting in on off; do
     mkdir "$work/history-$setting"
     cache_args=(main.vva --source-dir "$work/source" --library-dir "$library" --entry probe
-        --store "$work/history-$setting" --store-key "$work/key" --store-bytes 1073741824)
+        --store "$work/history-$setting" --store-key "$work/key")
     printf 'Alpha\n' > "$work/source/guide.txt"
     "$compiler" build "${cache_args[@]}" --debug-assertions "$setting" --index --stats \
         -o "$work/image" > "$work/cold.index" 2> "$work/error"
