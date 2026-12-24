@@ -171,6 +171,14 @@ pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'s
     None
 }
 
+/// The implementation that a path names. A call on a value reaches some members
+/// of char directly, and the library declares those once more for a path.
+pub(super) fn path_provider(primitive: &str, name: &str) -> Option<(&'static str, &'static str)> {
+    let provider = provider(primitive, name);
+    if provider.is_none() && primitive == "char" && method(primitive, name).is_some() { return Some(("char", "CharPaths")); }
+    provider
+}
+
 /// First occurrence of the declared self type in T, &T, &mut T, then autoderef.
 /// Keeping this calculation shared prevents inference from choosing another tier.
 pub(super) fn rank(references: &[bool], depth: usize, receiver: Receiver) -> usize {

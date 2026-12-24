@@ -196,6 +196,54 @@ impl CharMethods for char {
     }
 }
 
+/// The members that the compiler provides for a call on a value, declared for a
+/// path: `char::is_alphabetic(c)`, `all(char::is_numeric)`.
+#[doc(hidden)]
+pub trait CharPaths {
+    fn len_utf8(self) -> usize;
+    fn len_utf16(self) -> usize;
+    fn is_alphabetic(self) -> bool;
+    fn is_numeric(self) -> bool;
+    fn is_alphanumeric(self) -> bool;
+    fn is_lowercase(self) -> bool;
+    fn is_uppercase(self) -> bool;
+    fn is_whitespace(self) -> bool;
+    fn is_control(self) -> bool;
+    fn to_digit(self, radix: u32) -> Option<u32>;
+    fn is_ascii(&self) -> bool;
+    fn is_ascii_digit(&self) -> bool;
+    fn is_ascii_hexdigit(&self) -> bool;
+    fn is_ascii_alphabetic(&self) -> bool;
+    fn is_ascii_alphanumeric(&self) -> bool;
+    fn is_ascii_lowercase(&self) -> bool;
+    fn is_ascii_uppercase(&self) -> bool;
+    fn is_ascii_whitespace(&self) -> bool;
+    fn to_ascii_lowercase(&self) -> char;
+    fn to_ascii_uppercase(&self) -> char;
+}
+impl CharPaths for char {
+    fn len_utf8(self) -> usize { self.len_utf8() }
+    fn len_utf16(self) -> usize { self.len_utf16() }
+    fn is_alphabetic(self) -> bool { self.is_alphabetic() }
+    fn is_numeric(self) -> bool { self.is_numeric() }
+    fn is_alphanumeric(self) -> bool { self.is_alphanumeric() }
+    fn is_lowercase(self) -> bool { self.is_lowercase() }
+    fn is_uppercase(self) -> bool { self.is_uppercase() }
+    fn is_whitespace(self) -> bool { self.is_whitespace() }
+    fn is_control(self) -> bool { self.is_control() }
+    fn to_digit(self, radix: u32) -> Option<u32> { self.to_digit(radix) }
+    fn is_ascii(&self) -> bool { self.is_ascii() }
+    fn is_ascii_digit(&self) -> bool { self.is_ascii_digit() }
+    fn is_ascii_hexdigit(&self) -> bool { self.is_ascii_hexdigit() }
+    fn is_ascii_alphabetic(&self) -> bool { self.is_ascii_alphabetic() }
+    fn is_ascii_alphanumeric(&self) -> bool { self.is_ascii_alphanumeric() }
+    fn is_ascii_lowercase(&self) -> bool { self.is_ascii_lowercase() }
+    fn is_ascii_uppercase(&self) -> bool { self.is_ascii_uppercase() }
+    fn is_ascii_whitespace(&self) -> bool { self.is_ascii_whitespace() }
+    fn to_ascii_lowercase(&self) -> char { self.to_ascii_lowercase() }
+    fn to_ascii_uppercase(&self) -> char { self.to_ascii_uppercase() }
+}
+
 /// A character or its escape, one to ten scalars in order. It also prints itself.
 #[derive(Clone)]
 pub struct Escape {

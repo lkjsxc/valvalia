@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+// Floating-point numbers have no total order.
+use std::cmp::Ordering;
+pub fn probe() -> bool { Ord::cmp(&1.5f64, &2.5) == Ordering::Less }

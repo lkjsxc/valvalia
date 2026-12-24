@@ -1,0 +1,23 @@
+// expect: value 47
+// witness: {}
+// The members of the two orders have paths, as calls and as values.
+use std::cmp::Ordering;
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Rank(i64);
+fn largest<T: Ord>(first: T, second: T) -> T { Ord::max(first, second) }
+pub fn probe() -> i64 {
+    let mut list = vec![5i64, 2, 9];
+    list.sort_by(Ord::cmp);
+    let mut words = vec!["b", "a"];
+    words.sort_by(|a, b| Ord::cmp(b, a));
+    let mut ranks = vec![Rank(4), Rank(3)];
+    ranks.sort_by(Ord::cmp);
+    let mut total = list[0] + ranks[0].0;
+    if words[0] == "b" { total += 1; }
+    if Ord::cmp(&1i64, &2) == Ordering::Less { total += 1; }
+    if PartialOrd::partial_cmp(&2.5f64, &1.5) == Some(Ordering::Greater) { total += 1; }
+    if PartialOrd::partial_cmp(&f64::NAN, &1.5).is_none() { total += 1; }
+    total += Ord::max(3i64, 4) + Ord::min(3i64, 4) + Ord::clamp(12i64, 0, 10);
+    total += largest(Rank(6), Rank(7)).0;
+    total + list.into_iter().reduce(Ord::max).unwrap() + 5
+}

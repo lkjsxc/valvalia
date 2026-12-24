@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// The view that a path returns keeps the loan of the vector.
+pub fn probe() -> i64 {
+    let mut list = vec![1i64];
+    let view = Vec::as_slice(&list);
+    Vec::push(&mut list, 2);
+    view[0]
+}

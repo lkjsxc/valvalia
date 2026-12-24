@@ -157,6 +157,12 @@ fn parameters(program: &Program, resolver: &Resolver<'_>, methods: &mut Methods,
         if name == entry.name.as_str() { return constructor(program, entry.item, None); }
         let member = name.strip_prefix(entry.name.as_str())?.strip_prefix("::")?;
         if let Some(count) = constructor(program, entry.item, Some(member)) { return Some(count); }
+        if let Item::Trait(index) = entry.item {
+            for method in &program.traits[index].methods {
+                let function = &program.functions[*method];
+                if function.name.as_str() == member { return Some(function.params.len()); }
+            }
+        }
         let owner = match entry.item {
             Item::Trait(_) => None,
             Item::Alias(index) => head(program, program.aliases[index].ty),

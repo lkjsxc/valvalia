@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0308"}
+// A member of text takes text, not the bytes of a vector.
+pub fn probe() -> usize { let bytes: Vec<u8> = vec![97]; str::len(&bytes) }

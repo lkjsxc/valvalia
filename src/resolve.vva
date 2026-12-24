@@ -1953,6 +1953,21 @@ impl Resolver<'_> {
         }
         if path.name.starts_with("__macro$") { let marked = path.name.clone(); path.name = crate::ast::macros::source_name(&marked).to_string(); }
         self.resolve_path(scope, &mut path, Namespace::Value, span)?;
+        if path.qualification.is_none() && path.declaration.is_none() {
+            // The library declares the members of the two orders that are not operators.
+            let provider = match path.name.as_str() {
+                "Ord::cmp" | "Ord::min" | "Ord::max" | "Ord::clamp" => Some("ScalarOrder"),
+                "PartialOrd::partial_cmp" => Some("ScalarPartialOrder"),
+                _ => None,
+            };
+            if let Some(provider) = provider {
+                let owner = self.library_type("integer", provider, span)?;
+                let at = path.name.rfind("::").unwrap();
+                let member = path.name[at..].to_string();
+                path.name = format!("{}{member}", owner.name);
+                path.declaration = owner.declaration;
+            }
+        }
         if !path.args.is_empty() && path.declaration.is_some_and(|declaration|
             matches!(self.declarations[declaration].item, Item::Constant(index)
                 if self.program.constants[index].owner.is_some())) {

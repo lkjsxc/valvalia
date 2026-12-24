@@ -1847,7 +1847,10 @@ as in `Pack::size(&pack)`. The receiver is then an ordinary first argument, so
 A destructor [cannot be called](../tests/conformance/trait_paths/reject_destructor.vva).
 `Clone::clone(&value)`, `T::clone(&value)`, `PartialEq::eq(&a, &b)` and their forms on
 a named type [work the same way](../tests/conformance/trait_paths/builtin_members.vva),
-also where the type derives the trait.
+also where the type derives the trait, and so do
+[the members of the two orders](../tests/conformance/trait_paths/order_members.vva),
+as in `sort_by(Ord::cmp)`, for a type
+[that has the order](../tests/conformance/trait_paths/reject_order_float.vva).
 
 The path of a method, an associated function or a tuple constructor
 [is a value](../tests/conformance/trait_paths/values.vva) where nothing calls it:
@@ -1856,6 +1859,11 @@ closure that calls the path. It takes
 [as many arguments](../tests/conformance/trait_paths/reject_value_count.vva) as the function,
 sees [no private one](../tests/conformance/trait_paths/reject_value_private.vva), and its result
 [borrows from its argument](../tests/conformance/trait_paths/reject_value_view.vva) as in the call.
+Members that the compiler provides
+[have paths too](../tests/conformance/trait_paths/provided_members.vva): `str::len`,
+`char::is_alphabetic`, `Vec::len`. They take
+[only their own type](../tests/conformance/trait_paths/reject_provided_owner.vva), and a view
+[keeps the loan](../tests/conformance/trait_paths/reject_provided_loan.vva).
 
 Const `usize` parameters are supported on structs, enums, free functions,
 inherent functions and implementation blocks whose receiver or trait arguments

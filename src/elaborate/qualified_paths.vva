@@ -452,7 +452,7 @@ impl super::Builder<'_, '_> {
             }
         } else { None };
         let provider_name = match self.compiler.primitive_name(receiver) {
-            Some(primitive) => super::primitive_methods::provider(primitive, name), None => None,
+            Some(primitive) => super::primitive_methods::path_provider(primitive, name), None => None,
         };
         let provider = match provider_name {
             Some((module, provider)) => match self.compiler.names.library_type(module, provider, span) {

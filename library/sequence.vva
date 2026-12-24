@@ -165,6 +165,22 @@ impl<T> VecAccess<T> for Vec<T> {
     }
 }
 
+/// The members that the compiler provides for a call on a vector, declared for
+/// a path: `map(Vec::len)`.
+#[doc(hidden)]
+pub trait VecPaths<T> {
+    fn len(&self) -> usize;
+    fn push(&mut self, value: T);
+    fn pop(&mut self) -> Option<T>;
+    fn as_slice<'a>(&'a self) -> &'a [T];
+}
+impl<T> VecPaths<T> for Vec<T> {
+    fn len(&self) -> usize { self.len() }
+    fn push(&mut self, value: T) { self.push(value); }
+    fn pop(&mut self) -> Option<T> { self.pop() }
+    fn as_slice<'a>(&'a self) -> &'a [T] { self.as_slice() }
+}
+
 /// Equality search borrows its elements and stops at the first match.
 pub trait VecContains<T: PartialEq> {
     fn contains(&self, value: &T) -> bool;

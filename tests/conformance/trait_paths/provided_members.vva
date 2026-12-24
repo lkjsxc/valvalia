@@ -1,0 +1,25 @@
+// expect: value 91
+// witness: {}
+// A path names the members that the compiler provides for text, characters and vectors.
+fn count<F: Fn(char) -> bool>(text: &str, test: F) -> usize { text.chars().filter(|c| test(*c)).count() }
+pub fn probe() -> usize {
+    let sizes: Vec<usize> = vec!["ab", "c"].into_iter().map(str::len).collect();
+    let empty = vec!["ab", ""].into_iter().map(str::is_empty).filter(|flag| *flag).count();
+    let owned = String::from("wxyz");
+    let text = str::len(&owned) + str::as_bytes("xyz").len() + str::repeat("ab", 3).len();
+    let case = str::to_ascii_uppercase("q").len() + str::eq_ignore_ascii_case("Ab", "aB") as usize;
+    let letters = count("ab1", char::is_alphabetic) + count("a1 2", char::is_numeric);
+    let digits = "7x8".chars().filter(char::is_ascii_digit).count();
+    let all = "ab1".chars().all(char::is_alphanumeric) as usize;
+    let parts = "a1b2c".split(char::is_numeric).count();
+    let digit = char::to_digit('7', 10).unwrap() as usize + char::len_utf8('é');
+    let upper = char::to_ascii_uppercase(&'a') as usize - 60;
+    let lengths: usize = vec![vec![1i64], vec![2, 3]].iter().map(Vec::len).sum();
+    let mut list = vec![4usize];
+    Vec::push(&mut list, 9);
+    let last = Vec::pop(&mut list).unwrap() + Vec::as_slice(&list)[0] + Vec::len(&list);
+    // The calls on a value keep their meaning.
+    list.push(6);
+    let calls = "four".len() + list.len() + 'z'.is_alphabetic() as usize + list.pop().unwrap();
+    sizes[0] * 10 + sizes[1] + empty + text + case + letters + digits + all + parts + digit + upper + lengths + last + calls
+}

@@ -1645,3 +1645,27 @@ pub fn trim_ascii(value: &str) -> &str {
     }
     &value[start..end]
 }
+
+/// The members that the compiler provides for a call on text, declared for a
+/// path: `str::len("abc")`, `map(str::is_empty)`.
+#[doc(hidden)]
+pub trait TextPaths {
+    fn len(&self) -> usize;
+    fn is_empty(&self) -> bool;
+    fn as_bytes<'a>(&'a self) -> &'a [u8];
+    fn is_ascii(&self) -> bool;
+    fn eq_ignore_ascii_case(&self, other: &str) -> bool;
+    fn to_ascii_lowercase(&self) -> String;
+    fn to_ascii_uppercase(&self) -> String;
+    fn repeat(&self, count: usize) -> String;
+}
+impl TextPaths for str {
+    fn len(&self) -> usize { self.len() }
+    fn is_empty(&self) -> bool { self.is_empty() }
+    fn as_bytes<'a>(&'a self) -> &'a [u8] { self.as_bytes() }
+    fn is_ascii(&self) -> bool { self.is_ascii() }
+    fn eq_ignore_ascii_case(&self, other: &str) -> bool { self.eq_ignore_ascii_case(other) }
+    fn to_ascii_lowercase(&self) -> String { self.to_ascii_lowercase() }
+    fn to_ascii_uppercase(&self) -> String { self.to_ascii_uppercase() }
+    fn repeat(&self, count: usize) -> String { self.repeat(count) }
+}
