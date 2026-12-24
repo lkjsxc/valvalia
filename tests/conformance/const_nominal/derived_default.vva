@@ -1,0 +1,16 @@
+// expect: value 7
+// A const parameter is a value: the derived Default asks no trait of it.
+#[derive(Default)]
+struct Grid<T, const W: usize> { cells: Vec<T>, name: String, origin: T }
+#[derive(Default, Clone, Copy, PartialEq)]
+struct Tag<const N: usize>;
+#[derive(Default)]
+struct Outer<const W: usize> { grid: Grid<u64, W>, tag: Tag<3> }
+fn made<T: Default>() -> T { T::default() }
+pub fn probe() -> u64 {
+    let grid: Grid<u64, 4> = Default::default();
+    let mut outer = made::<Outer<4>>();
+    outer.grid.cells.push(7);
+    let same = if outer.tag == Tag::<3>::default() { outer.grid.cells[0] } else { 0 };
+    same + grid.origin + grid.cells.len() as u64 + grid.name.len() as u64
+}

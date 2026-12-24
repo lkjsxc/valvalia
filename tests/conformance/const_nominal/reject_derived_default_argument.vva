@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+// The type parameter beside a const parameter still needs Default.
+struct Bare;
+#[derive(Default)]
+struct Grid<T, const W: usize> { cells: Vec<T> }
+pub fn probe() -> usize { let grid: Grid<Bare, 4> = Default::default(); grid.cells.len() }
