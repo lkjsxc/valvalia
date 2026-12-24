@@ -5657,6 +5657,12 @@ impl Builder<'_, '_> {
         let mut target = place;
         let mut dereferences = 0;
         if selection.is_none() {
+            selection = self.reference_clone(base, name)?;
+            if let (true, Some(selected)) = (self.compiler.contracts.is_some(), &selection) {
+                self.compiler.method_selections.insert(expression, selected.clone());
+            }
+        }
+        if selection.is_none() {
             while let Some((steps, inner)) = self.box_contents(base, name, expression, span)? {
                 for _ in 0..steps { target.projections.push(ir::Projection::Deref); }
                 dereferences += steps;

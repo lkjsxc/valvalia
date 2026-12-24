@@ -3298,6 +3298,8 @@ impl Infer<'_, '_> {
                 result,
                 span,
             } => {
+                if name == "clone" && types.is_empty() && arguments.is_empty()
+                    && self.reference_clone(receiver, result, span)? { return Ok(true); }
                 let Some(receiver) = self.box_contents(receiver, &name, (id, scope, span))? else { return Ok(false); };
                 if self.box_view(receiver, &name, &types, &arguments, result, scope, span)? { return Ok(true); }
                 if let Some(complete) = self.primitive_method_header(receiver, &name, &types,

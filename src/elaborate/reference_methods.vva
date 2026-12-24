@@ -98,6 +98,26 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// `clone` on a reference. Every `&T` has Clone, so Rust copies the inner
+    /// reference of a `&&T` and reaches T only through a single `&`. None leaves
+    /// ordinary lookup.
+    pub(super) fn reference_clone(&mut self, original: usize, name: &str) -> Result<Option<MethodSelection>> {
+        if name != "clone" { return Ok(None); }
+        let mut current = original;
+        let mut depth = 0usize;
+        while let ir::TypeKind::Ref { inner, mutable: true } = self.compiler.types[current].kind {
+            current = inner;
+            depth += 1usize;
+        }
+        let ir::TypeKind::Ref { inner, mutable: false } = self.compiler.types[current].kind else { return Ok(None); };
+        match self.compiler.types[inner].kind.clone() {
+            ir::TypeKind::Ref { mutable: false, .. } => depth += 1usize,
+            ir::TypeKind::Ref { mutable: true, .. } => {}
+            _ => return Ok(None),
+        }
+        Ok(Some(MethodSelection { autoref: None, dereferences: depth, target: MethodTarget::Builtin }))
+    }
+
     /// The earliest form at which the referent's own methods apply, and
     /// whether an inherent method is among them.
     pub(super) fn referent_rank(&mut self, base: usize, references: &[bool], name: &str, expression: a::ExprId,

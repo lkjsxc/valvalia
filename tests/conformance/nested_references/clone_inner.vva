@@ -1,0 +1,32 @@
+// expect: value 1111222
+// `clone` on a `&&W` copies the inner reference, so W's own clone does not run.
+use std::rc::Rc;
+struct W(i64);
+impl Clone for W { fn clone(&self) -> W { W(self.0 + 1) } }
+fn twice(w: &&W) -> i64 { w.clone().0 }
+fn thrice(w: &&&W) -> i64 { w.clone().0 }
+fn exclusive(w: &&mut W) -> i64 { w.clone().0 }
+fn target(w: &&W) -> i64 { (**w).clone().0 }
+fn once(w: &W) -> i64 { w.clone().0 }
+fn through(w: &mut &W) -> i64 { w.clone().0 }
+fn stored(items: &[W]) -> i64 {
+    let borrowed: Vec<&W> = items.iter().filter(|w| w.clone().0 == 1).collect();
+    let mut sum = 0;
+    for w in &borrowed { sum += w.clone().0; }
+    sum
+}
+pub fn probe() -> i64 {
+    let mut own = W(1);
+    let counted = Rc::new(0);
+    let handle = &counted;
+    let copy = (&handle).clone();
+    let count = Rc::strong_count(copy) as i64;
+    let first = exclusive(&&mut own);
+    let mut view = &own;
+    let views = [first, twice(&&own), thrice(&&&own), stored(&[W(1), W(5)])];
+    let owned = [through(&mut view), once(&own), target(&&own)];
+    let mut all = 0;
+    for value in views { all = all * 10 + value; }
+    for value in owned { all = all * 10 + value; }
+    all + count - 1
+}

@@ -1,0 +1,4 @@
+// expect: reject E_TYPE 3
+// witness: {"rustCode":"E0308"}
+fn owned<T: Clone>(value: &&T) -> T { value.clone() }
+pub fn probe() -> i64 { owned(&&1i64) }

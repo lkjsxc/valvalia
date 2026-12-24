@@ -18,6 +18,21 @@ impl Infer<'_, '_> {
         }
     }
 
+    /// The result of `clone` on a reference where it is a reference: the inner one
+    /// of a `&&T`.
+    pub(super) fn reference_clone(&mut self, receiver: Variable, result: Variable, span: a::Span) -> Result<bool> {
+        let mut current = receiver;
+        while let Some(Shape::Ref(true, inner)) = self.shape(current) { current = inner; }
+        let Some(Shape::Ref(false, inner)) = self.shape(current) else { return Ok(false); };
+        let copied = match self.shape(inner) {
+            Some(Shape::Ref(false, _)) => inner,
+            Some(Shape::Ref(true, _)) => current,
+            _ => return Ok(false),
+        };
+        self.unify(result, copied, span)?;
+        Ok(true)
+    }
+
     /// The forms of the referent's methods and whether each is the type's own.
     /// None while a match is undecided.
     fn referent_methods(&mut self, base: Variable, implementations: &[usize], name: &str, scope: a::ModuleId, span: a::Span)
