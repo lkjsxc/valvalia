@@ -93,24 +93,34 @@ fn contains(outer: a::Span, inner: a::Span) -> bool {
     outer.file == inner.file && outer.start <= inner.start && inner.end <= outer.end
 }
 
-pub(crate) fn declared(source: &a::Program, span: a::Span, name: &str) -> bool {
-    for item in &source.structs {
-        if contains(item.span, span) && item.generics.iter().any(|parameter|
-            parameter.constant && parameter.name == name) { return true; }
+/// Every const parameter by name, with the extents of the items that declare it.
+/// Programs name far more patterns and parameters than they have const
+/// parameters, so a lookup must not scan the items again.
+pub(crate) struct Parameters { extents: std::collections::BTreeMap<String, Vec<a::Span>> }
+
+impl Parameters {
+    pub(crate) fn new(source: &a::Program) -> Self {
+        let mut found = Parameters { extents: std::collections::BTreeMap::new() };
+        for item in &source.structs { found.add(item.span, &item.generics); }
+        for item in &source.enums { found.add(item.span, &item.generics); }
+        for function in &source.functions { found.add(function.span, &function.generics); }
+        for implementation in &source.impls { found.add(implementation.span, &implementation.generics); }
+        found
     }
-    for item in &source.enums {
-        if contains(item.span, span) && item.generics.iter().any(|parameter|
-            parameter.constant && parameter.name == name) { return true; }
+    fn add(&mut self, span: a::Span, generics: &[a::GenericParam]) {
+        for parameter in generics {
+            if !parameter.constant { continue; }
+            if !self.extents.contains_key(&parameter.name) { self.extents.insert(parameter.name.clone(), Vec::new()); }
+            self.extents.get_mut(&parameter.name).unwrap().push(span);
+        }
     }
-    for function in &source.functions {
-        if contains(function.span, span) && function.generics.iter().any(|parameter|
-            parameter.constant && parameter.name == name) { return true; }
+    pub(crate) fn is_empty(&self) -> bool { self.extents.is_empty() }
+    pub(crate) fn declared(&self, span: a::Span, name: &str) -> bool {
+        match self.extents.get(&name.to_string()) {
+            Some(extents) => extents.iter().any(|extent| contains(*extent, span)),
+            None => false,
+        }
     }
-    for implementation in &source.impls {
-        if contains(implementation.span, span) && implementation.generics.iter().any(|parameter|
-            parameter.constant && parameter.name == name) { return true; }
-    }
-    false
 }
 
 fn target_uses(source: &a::Program, target: a::TypeId, name: &str) -> bool {
@@ -149,6 +159,7 @@ fn nominal_target(source: &a::Program, mut id: a::TypeId) -> bool {
 
 fn validate_uses(source: &a::Program) -> Result<(), a::Diagnostic> {
 
+    let parameters = Parameters::new(source);
     let mut computed = false;
     for (id, node) in source.types.iter().enumerate() {
         if let a::Type::Path(path) = &node.kind {
@@ -165,19 +176,19 @@ fn validate_uses(source: &a::Program) -> Result<(), a::Diagnostic> {
                         coefficient = super::dimensions::multiply(coefficient, value).ok_or_else(||
                             a::Diagnostic::new(span, "E_CONST_OVERFLOW", "dimension product exceeds usize"))?;
                     }
-                } else if !declared(source, node.span, &part) {
+                } else if !parameters.declared(node.span, &part) {
                     return Err(a::Diagnostic::new(span, "E_TYPE",
                         "array length requires usize literals, const parameters, or a literal module constant"));
                 }
             }
         }
     }
-    if !computed && !has_parameters(source) { return Ok(()); }
+    if !computed && parameters.is_empty() { return Ok(()); }
     for node in &source.patterns {
         let shadowed = match &node.kind {
-            a::Pattern::Bind { name, .. } => declared(source, node.span, name),
+            a::Pattern::Bind { name, .. } => parameters.declared(node.span, name),
             a::Pattern::Path(path) if path.qualification.is_none() && path.args.is_empty() =>
-                declared(source, node.span, &path.name),
+                parameters.declared(node.span, &path.name),
             _ => false,
         };
         if shadowed {
@@ -186,7 +197,7 @@ fn validate_uses(source: &a::Program) -> Result<(), a::Diagnostic> {
     }
     for function in &source.functions {
         for parameter in &function.params {
-            if declared(source, parameter.span, &parameter.name) {
+            if parameters.declared(parameter.span, &parameter.name) {
                 return Err(a::Diagnostic::new(parameter.span, "E_GENERIC", "a value parameter cannot shadow a const parameter"));
             }
         }
