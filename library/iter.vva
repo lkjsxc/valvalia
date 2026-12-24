@@ -1812,6 +1812,61 @@ impl<A: NumericInput<f64>> Product<A> for f64 {
     }
 }
 
+// The first None or Err ends the items, and the source is not read past it.
+// What came before it has been added by then, so an overflow there still traps.
+struct Present<'a, I> { values: I, ended: &'a mut bool }
+impl<'a, A, I: Iterator<Item = Option<A>>> Iterator for Present<'a, I> {
+    type Item = A;
+    fn next(&mut self) -> Option<A> {
+        if *self.ended { return Option::None; }
+        match self.values.next() {
+            Option::Some(Option::Some(value)) => Option::Some(value),
+            Option::Some(Option::None) => { *self.ended = true; Option::None }
+            Option::None => Option::None,
+        }
+    }
+}
+struct Successful<'a, I, E> { values: I, error: &'a mut Option<E> }
+impl<'a, A, E, I: Iterator<Item = Result<A, E>>> Iterator for Successful<'a, I, E> {
+    type Item = A;
+    fn next(&mut self) -> Option<A> {
+        if self.error.is_some() { return Option::None; }
+        match self.values.next() {
+            Option::Some(Result::Ok(value)) => Option::Some(value),
+            Option::Some(Result::Err(error)) => { *self.error = Option::Some(error); Option::None }
+            Option::None => Option::None,
+        }
+    }
+}
+impl<A, V: Sum<A>> Sum<Option<A>> for Option<V> {
+    fn sum<I: Iterator<Item = Option<A>>>(values: I) -> Option<V> {
+        let mut ended = false;
+        let value = <V as Sum<A>>::sum(Present { values, ended: &mut ended });
+        if ended { Option::None } else { Option::Some(value) }
+    }
+}
+impl<A, E, V: Sum<A>> Sum<Result<A, E>> for Result<V, E> {
+    fn sum<I: Iterator<Item = Result<A, E>>>(values: I) -> Result<V, E> {
+        let mut error: Option<E> = Option::None;
+        let value = <V as Sum<A>>::sum(Successful { values, error: &mut error });
+        match error { Option::Some(error) => Result::Err(error), Option::None => Result::Ok(value) }
+    }
+}
+impl<A, V: Product<A>> Product<Option<A>> for Option<V> {
+    fn product<I: Iterator<Item = Option<A>>>(values: I) -> Option<V> {
+        let mut ended = false;
+        let value = <V as Product<A>>::product(Present { values, ended: &mut ended });
+        if ended { Option::None } else { Option::Some(value) }
+    }
+}
+impl<A, E, V: Product<A>> Product<Result<A, E>> for Result<V, E> {
+    fn product<I: Iterator<Item = Result<A, E>>>(values: I) -> Result<V, E> {
+        let mut error: Option<E> = Option::None;
+        let value = <V as Product<A>>::product(Successful { values, error: &mut error });
+        match error { Option::Some(error) => Result::Err(error), Option::None => Result::Ok(value) }
+    }
+}
+
 /// Construct an owned collection through ordinary item equality.
 pub trait FromIterator<A> {
     fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = A>;

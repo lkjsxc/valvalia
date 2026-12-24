@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT 6
+// witness: {"rustCode":"E0277"}
+// Option sums only Option items, and with the item type that its content sums.
+pub fn probe() -> bool {
+    let fine: Option<u64> = vec![Some(1u64)].into_iter().sum();
+    let total: Option<u64> = vec![Some(1u32)].into_iter().sum();
+    fine == total
+}

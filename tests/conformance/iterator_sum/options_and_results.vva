@@ -1,0 +1,42 @@
+// expect: value 0
+// witness: {}
+// A sum or product of Option or Result items stops at the first None or Err. The
+// items before it are combined by then, and the source is not read any further.
+use std::iter::Sum;
+#[derive(PartialEq)]
+struct Digits(i64);
+impl Sum<i64> for Digits {
+    fn sum<I: Iterator<Item = i64>>(items: I) -> Digits { let mut all = 0; for item in items { all = all * 10 + item; } Digits(all) }
+}
+struct First(i64);
+impl Sum<i64> for First {
+    fn sum<I: Iterator<Item = i64>>(mut items: I) -> First { First(items.next().unwrap_or(0)) }
+}
+fn parsed(text: &str) -> Result<i64, String> {
+    text.split(' ').map(|part| part.parse::<i64>().map_err(|_| part.to_string())).sum()
+}
+fn total<T: Sum<T>>(items: Vec<Option<T>>) -> Option<T> { items.into_iter().sum() }
+pub fn probe() -> i64 {
+    if parsed("1 2 3") != Ok(6) || parsed("1 x y") != Err("x".to_string()) { return 1; }
+    let none: Option<i64> = Vec::<Option<i64>>::new().into_iter().sum();
+    let one: Result<i64, u8> = Vec::<Result<i64, u8>>::new().into_iter().product();
+    if none != Some(0) || one != Ok(1) { return 2; }
+    let mut seen = 0;
+    let stopped: Option<u64> = [1u64, 2, 3, 4].iter().map(|x| { seen += 1; if *x < 3 { Some(*x) } else { None } }).product();
+    if stopped.is_some() || seen != 3 { return 3; }
+    let endless: Result<u64, u64> = (1u64..).map(|x| if x < 5 { Ok(x) } else { Err(x) }).sum();
+    if endless != Err(5) { return 4; }
+    let nested: Option<Result<u64, u8>> = vec![Some(Ok(1u64)), Some(Err(7u8)), None].into_iter().sum();
+    if nested != Some(Err(7)) { return 5; }
+    let digits: Option<Digits> = vec![Some(1i64), Some(2)].into_iter().sum();
+    if digits != Some(Digits(12)) { return 6; }
+    // An implementation that stops early never reaches the error.
+    let first: Result<First, u8> = vec![Ok(4i64), Err(1u8)].into_iter().sum();
+    match first { Ok(value) => if value.0 != 4 { return 7; }, Err(_) => return 8 }
+    if total(vec![Some(1i64), Some(5)]) != Some(6) || total(vec![Some(1u8), None]) != None { return 9; }
+    // The literals take their type from the result.
+    let wide: Option<u64> = [1i32, 2].iter().map(|x| if *x > 0 { Some(1 << 35) } else { None }).sum();
+    let power: Result<u64, String> = [1i32, 2].iter().map(|x| if *x < 9 { Ok(1 << 20) } else { Err("n".to_string()) }).product();
+    if wide != Some(1 << 36) || power != Ok(1 << 40) { return 10; }
+    0
+}

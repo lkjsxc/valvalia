@@ -3353,7 +3353,12 @@ f32 and f64, over owned and borrowed items. Empty input gives 0 and 1, and
 float sums start from -0.0 as in Rust 1.97. The result can differ
 from the item type. For example, `impl Sum<u8> for Count` supports both
 `values.sum::<Count>()` and `<Count as Sum<u8>>::sum(values)` for an
-iterator of bytes. Borrowed implementations such as
+iterator of bytes. `Option<T>` and `Result<T, E>` [sum and multiply](../tests/conformance/iterator_sum/options_and_results.vva)
+items of the same form wherever T does. The first `None` or `Err` is the result, the source
+is not read past it, and an overflow before it [still traps](../tests/conformance/iterator_sum/trap_before_error.vva).
+An error type that holds a view, `&'static str` among them, is refused here
+(`E_BORROW`), though Rust accepts it: use an owned error, or collect into
+`Result<Vec<_>, _>` and sum that. Borrowed implementations such as
 `impl<'a> Sum<&'a M> for M` refuse under the regional trait argument rule, and an
 unsuffixed integer range such as `(1..6).sum::<i64>()` still defaults its item to
 i32 before the bound is solved; write `1i64..6`. [Sum cases](../tests/conformance/iterator_sum/).

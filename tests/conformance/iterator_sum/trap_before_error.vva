@@ -1,0 +1,6 @@
+// expect: trap R0001
+// The items before an Err are added first, so their overflow traps as in Rust.
+pub fn probe() -> i64 {
+    let total: Result<u8, i64> = vec![Ok(255u8), Ok(1), Err(3i64)].into_iter().sum();
+    match total { Ok(_) => 1, Err(value) => value }
+}
