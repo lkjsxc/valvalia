@@ -1,0 +1,18 @@
+// expect: value 27
+// witness: {}
+// A closure that calls a method of the receiver it captured puts every view of
+// that receiver back, also one that lies behind another stored reference.
+struct Rows<'a> { all: &'a Vec<i64>, step: i64 }
+struct Walk<'a, 'b> { first: &'a Vec<i64>, rows: &'b Rows<'a>, seen: Vec<i64>, count: i64 }
+impl Walk<'_, '_> {
+    fn missing(&mut self) -> i64 { self.seen.push(1); self.count += self.rows.step; self.count }
+    fn choose(&mut self, value: Option<i64>) -> i64 { value.unwrap_or_else(|| self.missing()) }
+    fn twice(&mut self) -> i64 { let mut next = || self.missing(); next() + next() }
+}
+pub fn probe() -> i64 {
+    let all = vec![1, 2];
+    let rows = Rows { all: &all, step: 3 };
+    let mut walk = Walk { first: &all, rows: &rows, seen: Vec::new(), count: 0 };
+    let total = walk.choose(None) + walk.choose(Some(4)) + walk.twice();
+    total + walk.rows.all[1] + walk.first[0] + walk.seen.len() as i64 - 1
+}

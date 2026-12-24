@@ -139,9 +139,7 @@ impl Compiler<'_> {
         for ((source, _), id) in &self.instance_names { sources.insert(*id, *source); }
         for index in 0usize..self.functions.len() {
             let function = &self.functions[index];
-            if !function.locals[..function.params].iter().any(|local: &ir::Local| -> bool {
-                matches!(self.types[local.ty].kind, ir::TypeKind::Ref { inner, mutable: true } if self.has_view(inner))
-            }) { continue; }
+            if !function.locals[..function.params].iter().any(|local: &ir::Local| -> bool { self.lends_storage(local.ty) }) { continue; }
             for instruction in &function.body {
                 if let ir::Op::Call { function: callee, .. } = instruction.op {
                     if !callers.contains_key(&callee) { callers.insert(callee, BTreeSet::<usize>::new()); }
@@ -166,6 +164,15 @@ impl Compiler<'_> {
             }
         }
         self.settle_destructors();
+    }
+
+    /// Whether a parameter reaches storage with views in it that a body may
+    /// write: an exclusive reference, or a closure passed by value that holds one.
+    fn lends_storage(&self, ty: usize) -> bool {
+        match self.types[ty].kind {
+            ir::TypeKind::Ref { inner, mutable } => mutable && self.has_view(inner),
+            _ => self.has_view(ty) && crate::check::reference_paths(&self.types, ty).iter().any(|(_, mutable)| *mutable),
+        }
     }
 
     /// No caller learns what a destructor stores, and the fields go after it one
@@ -269,17 +276,33 @@ impl Compiler<'_> {
             }))
     }
 
+    /// Whether a path from a parameter passes exclusive references only, and at
+    /// least one. Storage that a parameter owns ends with the call, so no
+    /// contract names it.
+    fn behind_exclusive(&self, parameter: usize, path: &[ir::Projection]) -> bool {
+        let mut exclusive = false;
+        for end in 0usize..path.len() {
+            if path[end] != ir::Projection::Deref { continue; }
+            let Some(ty) = crate::check::projected_type(&self.types, parameter, &path[..end]) else { return false; };
+            if let ir::TypeKind::Ref { mutable, .. } = self.types[ty].kind {
+                if !mutable { return false; }
+                exclusive = true;
+            }
+        }
+        exclusive
+    }
+
     /// An authored signature keeps two unrelated lifetimes apart.
     fn exchanges(&self, function: &ir::Function, source: Option<usize>, parameter: usize,
         to: &[ir::Projection], from: &[ir::Projection]) -> bool {
-        // Generated forwarding functions restate their target's contract.
-        let Some(source) = source else { return super::authority_contracts::adapter(function); };
-        let mut stored = None;
-        let mut supplied = None;
-        for leaf in self.region_leaves(source, self.source.functions[source].params[parameter].ty, function.locals[parameter].ty) {
-            if leaf.path.as_slice() == to { stored = Some(leaf.label); }
-            else if leaf.path.as_slice() == from { supplied = Some(leaf.label); }
-        }
+        if !self.behind_exclusive(function.locals[parameter].ty, to) { return false; }
+        // Generated forwarding functions restate their target's contract. A
+        // closure has no authored signature, and nobody writes the regions of
+        // its captures: the function that lends them answers for the exchange.
+        let Some(source) = source else { return parameter == 0usize || super::authority_contracts::adapter(function); };
+        let leaves = self.region_leaves(source, self.source.functions[source].params[parameter].ty, function.locals[parameter].ty);
+        let stored = region_label(&leaves, to);
+        let supplied = region_label(&leaves, from);
         let (Some(stored), Some(supplied)) = (stored, supplied) else { return false; };
         if matches!(stored, Label::Unknown) || matches!(supplied, Label::Unknown) { return false; }
         if stored == supplied { return true; }
@@ -290,6 +313,20 @@ impl Compiler<'_> {
             _ => false,
         }
     }
+}
+
+/// The region of the reference at a path. A type parameter has leaves only for
+/// the outermost references of its type: what lies behind one, such as storage
+/// that a closure captured, belongs to the same parameter.
+fn region_label(leaves: &[super::origins::RegionLeaf], path: &[ir::Projection]) -> Option<Label> {
+    let mut behind = None;
+    for leaf in leaves {
+        if leaf.path.as_slice() == path { return Some(leaf.label.clone()); }
+        if matches!(leaf.label, Label::Parameter(..) | Label::Associated(..)) && path.starts_with(&leaf.path) {
+            behind = Some(leaf.label.clone());
+        }
+    }
+    behind
 }
 
 fn supplied(contract: &Option<ir::ReturnSource>, parameter: usize, to: &[ir::Projection], input: &ir::InputLeaf) -> bool {

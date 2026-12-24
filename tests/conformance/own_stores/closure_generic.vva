@@ -1,0 +1,23 @@
+// expect: value 21
+// witness: {}
+// A generic function runs what its parameter captured: a closure inside
+// another, and an implementation for an exclusive reference.
+struct Lexer<'a> { source: &'a str, now: &'a str }
+impl<'a> Lexer<'a> { fn reset(&mut self) -> usize { self.now = self.source; self.now.len() } }
+trait Go { fn go(&mut self) -> usize; }
+impl<'x, 'a> Go for &'x mut Lexer<'a> { fn go(&mut self) -> usize { self.now = self.source; 1 } }
+fn run<T: Go>(mut value: T) -> usize { value.go() + value.go() }
+fn once<F: FnOnce() -> usize>(run: F) -> usize { run() }
+fn lent<F: FnMut() -> usize>(run: &mut F) -> usize { run() }
+fn deep<F: FnMut() -> usize>(run: F) -> usize { let mut run = run; once(|| lent(&mut run)) }
+pub fn probe() -> usize {
+    let mut text = String::from("abc");
+    let total = {
+        let mut first = Lexer { source: &text, now: "" };
+        let ran = run(&mut first) + first.now.len();
+        let mut second = Lexer { source: &text, now: "" };
+        ran + deep(|| second.reset()) + second.now.len()
+    };
+    text.push('x');
+    total + text.len() + 6
+}

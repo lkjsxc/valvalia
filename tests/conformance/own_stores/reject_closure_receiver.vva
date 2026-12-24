@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// A captured receiver takes no view its caller did not declare.
+struct Rows<'a> { all: &'a Vec<i64> }
+struct Walk<'a, 'b> { rows: &'b Rows<'a>, count: i64 }
+fn swap(walk: &mut Walk, other: &Rows) {
+    let mut change = || {
+        walk.count += 1; walk.rows = other;
+    };
+    change();
+}
+pub fn probe() -> i64 { 0 }

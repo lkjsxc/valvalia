@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// A caller learns what a closure stores: the short text is still in use.
+struct Pair<'a> { left: &'a str, right: &'a str }
+fn run<F: FnMut()>(mut go: F) { go(); }
+pub fn probe() -> usize {
+    let long = String::from("long");
+    let mut short = String::from("s");
+    let mut pair = Pair { left: &long, right: &short };
+    run(|| { pair.left = pair.right; });
+    let kept = pair.left;
+    short.push('x');
+    kept.len()
+}

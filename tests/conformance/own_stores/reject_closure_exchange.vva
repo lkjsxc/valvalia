@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// A closure may exchange two captured views only where the function that lends
+// them may: nothing relates the two lifetimes here.
+struct Pair<'a, 'b> { left: &'a str, right: &'b str }
+fn exchange<'a, 'b>(pair: &mut Pair<'a, 'b>) { let mut go = || { pair.left = pair.right; }; go(); }
+pub fn probe() -> i64 { 0 }
