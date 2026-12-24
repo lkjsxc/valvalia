@@ -1087,6 +1087,7 @@ impl Builder<'_, '_> {
         &mut self,
         receiver: usize,
         name: &str,
+        dereferences: usize,
         span: a::Span,
     ) -> Result<bool> {
         let required = BuiltinMethod::named(name)
@@ -1142,6 +1143,13 @@ impl Builder<'_, '_> {
                     required.to_string(),
                 ))
             {
+                // Rust tries the receiver by value before it borrows it. A trait
+                // method that takes self, such as Iterator::eq on a range, then
+                // comes before the builtin one, unless a reference was followed.
+                if builtin && self.takes_self_by_value(&implementation.methods, name, receiver, &substitutions) {
+                    if dereferences == 0 { return Ok(false); }
+                    continue;
+                }
                 declared_trait = true;
             }
         }
@@ -1155,6 +1163,18 @@ impl Builder<'_, '_> {
             ));
         }
         Ok(!declared_trait)
+    }
+
+    fn takes_self_by_value(&mut self, methods: &[usize], name: &str, receiver: usize,
+        substitutions: &BTreeMap<String, usize>) -> bool {
+        for method in methods {
+            let function = &self.compiler.source.functions[*method];
+            if function.name.as_str() != name { continue; }
+            let Some(first) = function.params.first() else { return false; };
+            let ty = first.ty;
+            return first.name == "self" && self.compiler.resolve(ty, substitutions).ok() == Some(receiver);
+        }
+        false
     }
 
     pub(super) fn builtin_trait_method(

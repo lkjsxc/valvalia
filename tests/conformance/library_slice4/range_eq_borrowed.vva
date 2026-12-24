@@ -1,0 +1,4 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+// Rust also takes the range by value here, and a borrowed range is no iterator.
+pub fn probe() -> i32 { if (0i32..3).eq(&(0i32..3)) { 0 } else { 1 } }

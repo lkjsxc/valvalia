@@ -5698,7 +5698,7 @@ impl Builder<'_, '_> {
             return self.output_method(target, base, name, args, span);
         }
         if let Some(method) = generic_check::BuiltinMethod::named(name) {
-            if selection.is_some() || self.builtin_method_available(base, name, span)? {
+            if selection.is_some() || self.builtin_method_available(base, name, dereferences, span)? {
                 if self.compiler.contracts.is_some() {
                     self.compiler.method_selections.insert(
                         expression,
@@ -5865,6 +5865,7 @@ impl Builder<'_, '_> {
                 let mut unavailable_trait = false;
                 let mut private_trait = false;
                 let mut prerequisite_problem = None;
+                let mut iterator_problem = None;
                 let impls = self.compiler.implementations.receiver_method_candidates(
                     self.compiler.source,
                     &self.compiler.types,
@@ -5931,7 +5932,10 @@ impl Builder<'_, '_> {
                                         let problem = if fallback && name == "cmp" && problem.code == "E_TRAIT" {
                                             err(span, "E_TRAIT", &format!("cannot call cmp: {}", problem.message))
                                         } else { problem };
-                                        prerequisite_problem.get_or_insert(problem);
+                                        // The iterator methods are offered to every type. That the
+                                        // receiver is no iterator explains a call only if nothing else does.
+                                        if im.module == "$std::iter" { iterator_problem.get_or_insert(problem); }
+                                        else { prerequisite_problem.get_or_insert(problem); }
                                         continue;
                                     }
                                     if fallback {
@@ -5958,7 +5962,7 @@ impl Builder<'_, '_> {
                         &application, _types, args, span);
                 }
                 if candidates.is_empty() && provided_candidates.is_empty() {
-                    if let Some(problem) = prerequisite_problem {
+                    if let Some(problem) = prerequisite_problem.or(iterator_problem) {
                         return Err(problem);
                     }
                 }

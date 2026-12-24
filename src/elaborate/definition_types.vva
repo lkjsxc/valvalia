@@ -3247,6 +3247,7 @@ impl Infer<'_, '_> {
                     self.unify(result, output, span)?;
                     return Ok(true);
                 }
+                let followed = matches!(self.shape(receiver), Some(Shape::Ref(..)));
                 if direct.is_none()
                     && self.contextual_header(
                         base,
@@ -3254,6 +3255,7 @@ impl Infer<'_, '_> {
                         &types,
                         &arguments,
                         result,
+                        followed,
                         (id, expression, scope, span),
                     )?
                 {

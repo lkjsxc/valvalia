@@ -280,6 +280,7 @@ impl Infer<'_, '_> {
         type_args: &[a::TypeId],
         arguments: &[Variable],
         result: Variable,
+        followed: bool,
         location: (usize, a::ExprId, a::ModuleId, a::Span),
     ) -> Result<bool> {
         let (id, expression, scope, span) = location;
@@ -366,6 +367,10 @@ impl Infer<'_, '_> {
                 if slot.is_some() {
                     return Ok(false);
                 }
+                // Behind a reference the builtin comparison, which borrows its
+                // receiver, comes before a method that takes self by value.
+                if followed && super::super::generic_check::BuiltinMethod::named(name).is_some()
+                    && matches!(self.source.types[function.params[0].ty].kind, a::Type::Path(_)) { return Ok(false); }
                 *slot = Some((candidate, *method, environment.clone()));
             }
         }

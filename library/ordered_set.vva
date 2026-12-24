@@ -72,6 +72,10 @@ impl<'a, T: Ord> crate::iter::Iterator for Difference<'a, T> {
         }
         crate::Option::None
     }
+    fn size_hint(&self) -> (usize, crate::Option<usize>) {
+        let count = self.values.size_hint().0;
+        (count.saturating_sub(self.other.len()), crate::Option::Some(count))
+    }
 }
 pub struct Intersection<'a, T> { values: Iter<'a, T>, other: &'a BTreeSet<T> }
 impl<'a, T: Ord> crate::iter::Iterator for Intersection<'a, T> {
@@ -81,6 +85,11 @@ impl<'a, T: Ord> crate::iter::Iterator for Intersection<'a, T> {
             if self.other.contains(value) { return crate::Option::Some(value); }
         }
         crate::Option::None
+    }
+    fn size_hint(&self) -> (usize, crate::Option<usize>) {
+        let count = self.values.size_hint().0;
+        let other = self.other.len();
+        (0, crate::Option::Some(if count < other { count } else { other }))
     }
 }
 
@@ -93,6 +102,7 @@ impl<'a, T: Ord> crate::iter::Iterator for Union<'a, T> {
             crate::Option::None => crate::Option::None,
         }
     }
+    fn size_hint(&self) -> (usize, crate::Option<usize>) { self.both.size_hint() }
 }
 pub struct SymmetricDifference<'a, T> { both: crate::ordered_map::MergedKeys<'a, T, ()> }
 impl<'a, T: Ord> crate::iter::Iterator for SymmetricDifference<'a, T> {
@@ -103,6 +113,7 @@ impl<'a, T: Ord> crate::iter::Iterator for SymmetricDifference<'a, T> {
         }
         crate::Option::None
     }
+    fn size_hint(&self) -> (usize, crate::Option<usize>) { (0, self.both.size_hint().1) }
 }
 
 /// Set iteration shares the map's key cursor and ordering.
@@ -166,6 +177,7 @@ impl<T> crate::iter::Iterator for IntoIter<T> {
             crate::Option::None => crate::Option::None,
         }
     }
+    fn size_hint(&self) -> (usize, crate::Option<usize>) { self.inner.size_hint() }
 }
 impl<T> crate::iter::IntoIterator for BTreeSet<T> {
     type IntoIter = IntoIter<T>;

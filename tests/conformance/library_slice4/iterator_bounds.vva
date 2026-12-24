@@ -1,0 +1,55 @@
+// expect: value 0
+use std::collections::{BTreeMap, HashSet};
+// Yields 1, 2, None, 4, 5, None: only fuse makes the first None final.
+struct Gap(i32);
+impl Iterator for Gap {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { self.0 += 1; if self.0 % 3 == 0 { None } else { Some(self.0) } }
+}
+struct Down(usize);
+impl Iterator for Down {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> { if self.0 == 0 { return None; } self.0 -= 1; Some(self.0) }
+    fn size_hint(&self) -> (usize, Option<usize>) { (self.0, Some(self.0)) }
+}
+fn bounds<I: Iterator>(items: &I) -> (usize, Option<usize>) { items.size_hint() }
+pub fn probe() -> i32 {
+    // A program's own hint passes through adapters; without one nothing is known.
+    if bounds(&Down(4)) != (4, Some(4)) || Down(4).map(|x: usize| x + 1).step_by(3).size_hint() != (2, Some(2)) { return 1; }
+    if Gap(0).size_hint() != (0, None) || Down(4).filter(|x: &usize| *x > 1).size_hint() != (0, Some(4)) { return 2; }
+    if (0u64..=u64::MAX).size_hint() != (usize::MAX, None) || (-128i8..=127).size_hint() != (256, Some(256)) { return 3; }
+    if (i64::MIN..i64::MAX).size_hint() != (usize::MAX, Some(usize::MAX)) || (3i32..1).size_hint() != (0, Some(0)) { return 4; }
+    if (1u8..).zip(Down(2)).size_hint() != (2, Some(2)) || (0u64..u64::MAX).chain(0u64..3).size_hint() != (usize::MAX, None) { return 5; }
+    if "aé€𝄞z".chars().size_hint() != (3, Some(11)) || "a€𝄞z".encode_utf16().size_hint() != (3, Some(9)) { return 6; }
+    let map = BTreeMap::from([(1i32, 2i32), (3, 4), (5, 6)]);
+    let mut keys = map.keys();
+    keys.next();
+    if keys.size_hint() != (2, Some(2)) || HashSet::from([1i32, 2]).into_iter().size_hint() != (2, Some(2)) { return 7; }
+
+    let mut ended = Gap(0).fuse();
+    if ended.next() != Some(1) || ended.next() != Some(2) || ended.next() != None || ended.next() != None { return 8; }
+    if ended.size_hint() != (0, Some(0)) { return 9; }
+
+    // A step from the back lands on the items that the front would give.
+    let backwards: Vec<i32> = (0i32..9).step_by(3).rev().collect();
+    if backwards != vec![6, 3, 0] || (1i32..9).step_by(3).next_back() != Some(7) { return 10; }
+    let mut steps = (0i32..11).step_by(3);
+    if steps.next() != Some(0) || steps.len() != 3 || steps.next_back() != Some(9) || steps.next() != Some(3) { return 11; }
+    if steps.next_back() != Some(6) || steps.next_back() != None || steps.next() != None { return 12; }
+    if (0i32..5).step_by(usize::MAX).next_back() != Some(0) { return 13; }
+
+    let mut items = vec![1i32, 2, 3, 4].into_iter();
+    if items.nth_back(1) != Some(3) || items.nth_back(5) != None || items.next() != None { return 14; }
+
+    // The remembered item is the last one that the back can take.
+    let mut ahead = (0i32..2).peekable();
+    if ahead.peek().copied() != Some(0) || ahead.next_back() != Some(1) || ahead.next_back() != Some(0) { return 15; }
+    if ahead.next_back() != None || ahead.next() != None || ahead.len() != 0 { return 16; }
+    let mut text = "a=b".chars().peekable();
+    if text.next_if_eq(&'b') != None || text.next_if_eq(&'a') != Some('a') || text.next_if_eq(&'=') != Some('=') { return 17; }
+
+    if ![1i32, 1, 2].is_sorted() || vec![2i32, 1].is_sorted() || !(1u8..5).is_sorted() || (1u8..5).rev().is_sorted() { return 18; }
+    if vec![f64::NAN, f64::NAN].is_sorted() || !vec![f64::NAN].into_iter().is_sorted() || !Vec::<i32>::new().is_sorted() { return 19; }
+    if [1i32, 1].iter().is_sorted_by(|a: &&i32, b: &&i32| a < b) || !["b", "aa"].is_sorted_by_key(|s: &&str| s.len()) { return 20; }
+    0
+}

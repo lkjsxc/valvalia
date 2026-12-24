@@ -374,6 +374,7 @@ impl<'a> Iterator for Bytes<'a> {
         self.index += 1;
         Option::Some(self.value[index])
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.end - self.index) }
 }
 impl<'a> DoubleEndedIterator for Bytes<'a> {
     fn next_back(&mut self) -> Option<u8> {
@@ -424,6 +425,10 @@ impl<'a> Iterator for Chars<'a> {
         }
         Option::Some(char::from_u32(value).unwrap())
     }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = self.end - self.index;
+        (left / 4 + if left % 4 == 0 { 0 } else { 1 }, Option::Some(left))
+    }
 }
 impl<'a> DoubleEndedIterator for Chars<'a> {
     // Continuation bytes carry six bits each, lowest first; the first byte of
@@ -459,6 +464,7 @@ impl<'a> Iterator for CharIndices<'a> {
             Option::None => Option::None,
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.characters.size_hint() }
 }
 impl<'a> DoubleEndedIterator for CharIndices<'a> {
     fn next_back(&mut self) -> Option<(usize, char)> {
@@ -722,6 +728,12 @@ impl<'a> Iterator for SplitAsciiWhitespace<'a> {
         // An ASCII separator is always a UTF-8 character boundary.
         if start == stop { Option::None }
         else { Option::Some(&value[start..stop]) }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        // Every separator can end a word. One was consumed at each end that moved.
+        let left = self.end - self.start;
+        let ends = if self.start > 0 { 1usize } else { 0 } + if self.end < self.value.len() { 1usize } else { 0 };
+        (0, Option::Some((left + 1).saturating_sub(ends)))
     }
 }
 impl<'a> DoubleEndedIterator for SplitAsciiWhitespace<'a> {
@@ -1310,6 +1322,12 @@ impl<'a> Iterator for EncodeUtf16<'a> {
         let rest = code - 0x10000u32;
         self.second = (0xdc00u32 | (rest & 0x3ffu32)) as u16;
         Option::Some((0xd800u32 | (rest >> 10)) as u16)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        // Three bytes for one unit is the longest encoding; one byte is the shortest.
+        let left = self.characters.end - self.characters.index;
+        let half = if self.second == 0 { 0usize } else { 1 };
+        (left / 3 + if left % 3 == 0 { half } else { half + 1 }, Option::Some(left + half))
     }
 }
 

@@ -93,6 +93,7 @@ impl Iterator for CaseMapping {
         self.index += 1;
         Option::Some(self.scalars[index])
     }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.end - self.index) }
 }
 impl DoubleEndedIterator for CaseMapping {
     fn next_back(&mut self) -> Option<char> {
