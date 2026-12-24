@@ -403,7 +403,8 @@ identity-addressed `E_EDIT_*` refusals.
 The optional `require` field states contracts the edit must keep, for example
 `"require": [{"predicate": "same-effect-summary", "id": "math::increment"}]`.
 `same-signature` compares parameter and result type representation IDs.
-`same-return-origins` compares the checked returned-view contract and
+`same-return-origins` compares the checked returned-view contract. Types that
+such a contract names compare by representation ID, not by number, and
 `same-effect-summary` compares reachable effects including ownership cleanup.
 `contracts-unchanged` compares the ordered checked `requires` and `ensures`
 graphs and ignores their diagnostic locations. Pair it with `same-signature`
@@ -1214,7 +1215,8 @@ resolve in its consumer to the same defining unit and linkage name. Each
 side uses its own exact authenticated interface. Missing or rebound imports
 refuse even if the two bodies compare equal by position.
 
-The positional signature, including return origins, the authority ceiling
+The positional signature, including return origins (a type that one names counts
+by its identity, not by its number), the authority ceiling
 and checked host authority must agree. The same implication checker proves
 both obligations over captured entry values and normal returns.
 

@@ -309,6 +309,8 @@ pub(crate) mod verified {
         let mut type_names: BTreeSet<String> = BTreeSet::new();
         type_names.insert(shapes[original.result].clone());
         for local in &original.locals { type_names.insert(shapes[local.ty].clone()); }
+        let contract_types = ir::contract_types(&original.return_source);
+        for ty in &contract_types { type_names.insert(shapes[*ty].clone()); }
         let mut callees: BTreeSet<String> = BTreeSet::new();
         for instruction in &original.body {
             if let ir::Op::Call { function, .. } | ir::Op::Bind { function, .. } = instruction.op {
@@ -342,6 +344,10 @@ pub(crate) mod verified {
         if let Some(bound) = &mut value.authority { bound.erase_location(); }
         super::erase_spec_locations(&mut value);
         value.result = *type_ids.get(&shapes[value.result]).unwrap();
+        let mut numbers: Vec<Option<usize>> = vec![None; shapes.len()];
+        for ty in &contract_types { numbers[*ty] = Some(*type_ids.get(&shapes[*ty]).unwrap()); }
+        let mapped = ir::compare_contract(&mut value.return_source, &numbers);
+        assert!(mapped);
         for at in 0usize..value.locals.len() {
             value.locals[at].name = String::new();
             value.locals[at].ty = *type_ids.get(&shapes[value.locals[at].ty]).unwrap();
@@ -604,8 +610,28 @@ pub(crate) mod verified {
             params.push(local);
         }
         value.locals = params;
+        let (contract, named) = comparable_contract(&value.return_source, types);
+        value.return_source = contract;
         bytes.extend_from_slice(&ir_binary::write_function(&value));
+        for identity in &named { text(&mut bytes, identity); }
         sha256::hex_digest(&bytes)
+    }
+    /// A contract names types by their number in one program. Number them by
+    /// the order of their identities, which are the second value.
+    pub fn comparable_contract(source: &Option<ir::ReturnSource>, identities: &[String])
+        -> (Option<ir::ReturnSource>, Vec<String>) {
+        let types = ir::contract_types(source);
+        let mut named: BTreeMap<String, usize> = BTreeMap::new();
+        for ty in &types { named.insert(identities[*ty].clone(), 0usize); }
+        let mut names: Vec<String> = Vec::new();
+        for (name, _) in &named { names.push(name.clone()); }
+        for (at, name) in names.iter().enumerate() { named.insert(name.clone(), at); }
+        let mut numbers: Vec<Option<usize>> = vec![None; identities.len()];
+        for ty in &types { numbers[*ty] = Some(*named.get(&identities[*ty]).unwrap()); }
+        let mut contract = source.clone();
+        let mapped = ir::compare_contract(&mut contract, &numbers);
+        assert!(mapped);
+        (contract, names)
     }
     fn graph(clauses: &[ir::SpecClause]) -> String {
         let mut value = ir::Function { requires: clauses.to_vec(), ensures: Vec::new(),
@@ -1647,6 +1673,9 @@ pub fn closure_identity(checked: &crate::check::CheckedProgram, entry: usize, di
             erase_spec_locations(&mut function);
         }
         function.result = types[function.result].unwrap();
+        if !ir::compare_contract(&mut function.return_source, &types) {
+            return Err("a returned-view contract names a type outside its signature".to_string());
+        }
         for index in 0usize..function.locals.len() {
             function.locals[index].ty = types[function.locals[index].ty].unwrap();
             if !diagnostic_metadata { function.locals[index].name = String::new(); }

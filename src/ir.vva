@@ -988,6 +988,45 @@ pub fn map_contract(source: &mut Option<ReturnSource>, types: &[Option<usize>]) 
         Some(ReturnSource::Static) | None => true,
     }
 }
+/// The types that a contract names.
+pub fn contract_types(source: &Option<ReturnSource>) -> std::collections::BTreeSet<usize> {
+    let mut types: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+    match source {
+        Some(ReturnSource::Leaves(leaves)) => {
+            for leaf in leaves {
+                named_types(&leaf.projections, &mut types);
+                if let LeafOrigin::Inputs { inputs, .. } = &leaf.origin {
+                    for input in inputs { named_types(&input.projections, &mut types); }
+                }
+            }
+        }
+        Some(ReturnSource::Parameter { projections, .. }) => named_types(projections, &mut types),
+        Some(ReturnSource::Static) | None => {}
+    }
+    types
+}
+fn named_types(path: &[Projection], types: &mut std::collections::BTreeSet<usize>) {
+    for step in path { if let Projection::Knot(ty) = step { types.insert(*ty); } }
+}
+/// Renumber a contract to compare it with one of another program. Its leaves
+/// and inputs are sets, but their order can follow the old numbers, so sort
+/// them by the new ones. A contract that names no type stays as it is.
+pub fn compare_contract(source: &mut Option<ReturnSource>, types: &[Option<usize>]) -> bool {
+    if contract_types(source).is_empty() { return true; }
+    if !map_contract(source, types) { return false; }
+    if let Some(ReturnSource::Leaves(leaves)) = source {
+        let mut sorted: std::collections::BTreeMap<(Option<usize>, Vec<Projection>, usize), ReturnLeaf> =
+            std::collections::BTreeMap::new();
+        for at in 0usize..leaves.len() {
+            let mut leaf = leaves[at].clone();
+            if let LeafOrigin::Inputs { inputs, .. } = &mut leaf.origin { inputs.sort(); }
+            sorted.insert((leaf.store, leaf.projections.clone(), at), leaf);
+        }
+        leaves.clear();
+        for (_, leaf) in sorted { leaves.push(leaf); }
+    }
+    true
+}
 pub fn map_selector(path: &mut Vec<Projection>, types: &[Option<usize>]) -> bool {
     for at in 0usize..path.len() {
         let Projection::Knot(ty) = path[at].clone() else { continue; };

@@ -158,6 +158,8 @@ struct Contract {
     parameters: Vec<String>,
     result: String,
     origins: Option<ir::ReturnSource>,
+    /// The identities of the types that `origins` names, in its numbering.
+    origin_types: Vec<String>,
     effects: BTreeSet<String>,
     requires: Vec<ir::SpecClause>,
     ensures: Vec<ir::SpecClause>,
@@ -203,8 +205,9 @@ pub fn contracts(catalog: &semantic::Catalog, checked: &crate::check::CheckedPro
     for (index, function) in program.functions.iter().enumerate() {
         let mut parameters: Vec<String> = Vec::new();
         for local in 0usize..function.params { parameters.push(type_ids[function.locals[local].ty].clone()); }
+        let (origins, origin_types) = crate::meaning::verified::comparable_contract(&function.return_source, &type_ids);
         let contract = Contract { parameters, result: type_ids[function.result].clone(),
-            origins: function.return_source.clone(), effects: effects[index].clone(),
+            origins, origin_types, effects: effects[index].clone(),
             requires: function.requires.clone(), ensures: function.ensures.clone() };
         instances.insert(catalog.instance_ids[index].clone(), (catalog.instance_sources[index].clone(), contract));
     }
@@ -219,7 +222,10 @@ fn same(predicate: &str, old: &Contract, new: &Contract) -> Option<bool> {
     match predicate {
         "same-signature" => Some(signature),
         // Origin projections index the declared parameter and result types.
-        "same-return-origins" => if old.origins != new.origins { Some(false) } else if signature { Some(true) } else { None },
+        // Other named types mean another numbering: then a changed signature leaves nothing to compare.
+        "same-return-origins" => if old.origin_types != new.origin_types && !signature { None }
+            else if old.origins != new.origins || old.origin_types != new.origin_types { Some(false) }
+            else if signature { Some(true) } else { None },
         "same-effect-summary" => Some(old.effects == new.effects),
         "contracts-unchanged" => old.same_specifications(new),
         _ => None,

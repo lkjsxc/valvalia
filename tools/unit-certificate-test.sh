@@ -464,6 +464,49 @@ unit callback callback --format note-json --limit 10000 | jq -e '.changes==[] an
     (.impact.unknown.instances|contains(["provider::ir:provider::consume","app::ir:app::main"]))' >/dev/null
 unit callback callback --format note >"$work/callback.note"
 grep -Fx 'unknown "app::ir:app::main"' "$work/callback.note"
+# A contract over a recursive type names M or N by its number in one program.
+# `moved` adds types in front, which changes no contract. In `swapped` the
+# function `front` exchanges the numbers, so `view` returns the other view under
+# the number that the old contract had. Both forms of certificate must see it.
+for variant in parent moved swapped; do
+    mkdir "$work/r-$variant"
+    printf '%s\n' 'const UNITS: &[&str] = &["tree=tree.vva", "app=app.vva"];' 'const DEPENDS: &[&str] = &["app=tree"];' \
+        'const ENTRY: &str = "app::main";' >"$work/r-$variant/units.vva"
+    printf '%s\n' 'mod tree;' 'mod app;' 'pub fn main() -> i64 { crate::app::main() }' >"$work/r-$variant/whole.vva"
+    front="pub fn front<'x, 'y>(n: N<'x, 'y>) -> i64 { *n.view }"
+    view="pub fn view<'a, 'x, 'y>(m: &'a M<'x, 'y>) -> &'y i64 { m.kids[0usize].view }"
+    other="pub fn view<'a, 'x, 'y>(m: &'a M<'x, 'y>) -> &'x i64 { m.kids[0usize].kids[0usize].view }"
+    {
+        echo "pub struct M<'x, 'y> { pub view: &'x i64, pub kids: Vec<N<'x, 'y>> }"
+        echo "pub struct N<'x, 'y> { pub view: &'y i64, pub kids: Vec<M<'x, 'y>> }"
+        case $variant in
+            parent) printf '%s\n' "$view" "$front" ;;
+            moved) printf '%s\n' 'pub struct A { pub v: i64 }' 'pub fn a(v: A) -> i64 { v.v }' "$view" "$front" ;;
+            swapped) printf '%s\n' "$front" "$other" ;;
+        esac
+    } >"$work/r-$variant/tree.vva"
+    cat >"$work/r-$variant/app.vva" <<'VVA'
+use crate::tree::{M, N};
+pub fn main() -> i64 {
+    let a = 42i64;
+    let b = 42i64;
+    let m = M { view: &a, kids: vec![N { view: &b, kids: vec![M { view: &a, kids: Vec::new() }] }] };
+    *crate::tree::view(&m)
+}
+VVA
+    warm "r-$variant" >"$work/r-$variant.warm"
+done
+for mode in unit whole; do
+    for variant in moved swapped; do
+        "$mode" "r-$variant" r-parent --format json --limit 100000 >"$work/r-$variant.$mode.json"
+        jq -r '.changes[]|select(.kind=="signature" and (.identity|endswith("view")))|.identity' "$work/r-$variant.$mode.json" >"$work/r-$variant.$mode.view"
+    done
+    test ! -s "$work/r-moved.$mode.view"
+    test "$(wc -l <"$work/r-swapped.$mode.view")" = 1
+done
+unit r-moved r-parent --check-imports >"$work/r-moved.imports"
+if unit r-swapped r-parent --check-imports >"$work/r-swapped.imports" 2>&1; then echo 'changed return origin was accepted' >&2; exit 1; fi
+grep -F 'E_CERTIFICATE_IMPORT' "$work/r-swapped.imports" | grep -F 'unproved signature or return origin change' >/dev/null
 test "$completed" = 12
 bash tools/certificate-implication-test.sh "$compiler"
 echo "PASS unit certificate changed-set, presence, policy, callbacks and schedule rules expected=12 completed=$completed results=$completed complete"

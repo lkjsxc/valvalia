@@ -194,6 +194,39 @@ refuse E_EDIT_REQUIRE 'no source was published' \
     'require "value@choose" predicate=same-signature verdict=PROVEN level=checked-ir instances=1' \
     'require "value@choose" predicate=same-return-origins verdict=VIOLATED level=checked-ir instance="ir:choose"'
 
+# A contract over a recursive type names M or N by its number. An unrelated
+# tuple moves the numbers and changes nothing. In the second edit `front` comes
+# first and exchanges the numbers of M and N, so the changed contract of `view`
+# has the same numbers as the old one.
+recursive_source() {
+    cat <<'SOURCE'
+struct M<'x, 'y> { view: &'x i64, kids: Vec<N<'x, 'y>> }
+struct N<'x, 'y> { view: &'y i64, kids: Vec<M<'x, 'y>> }
+fn view<'a, 'x, 'y>(m: &'a M<'x, 'y>) -> &'y i64 { m.kids[0usize].view }
+fn leaf<'x, 'y>(x: &'x i64, y: &'y i64) -> M<'x, 'y> {
+    M { view: x, kids: vec![N { view: y, kids: vec![M { view: x, kids: Vec::new() }] }] }
+}
+pub fn main() -> i64 { let a = 41i64; let b = 42i64; let m = leaf(&a, &b); *view(&m) }
+SOURCE
+}
+recursive_rows='"require":[{"id":"view","predicate":"same-signature"},{"id":"view","predicate":"same-return-origins"}]'
+project recursive-moved library < <(recursive_source)
+request <<JSON
+{"version":1,"operations":[{"op":"add-item","id":"crate","before":"view","source":"fn pad(a: (i64, u8)) -> u8 { a.1 }"}],$recursive_rows}
+JSON
+edit "$compiler" --dry-run || fail 'moved type numbers were refused'
+verdicts "$fixture/out" 'require "value@view" predicate=same-signature verdict=PROVEN level=checked-ir instances=1' \
+    'require "value@view" predicate=same-return-origins verdict=PROVEN level=checked-ir instances=1' || fail 'unexpected verdict rows'
+printf 'ok require %s\n' "$name"
+project recursive-changed library < <(recursive_source)
+request <<JSON
+{"version":1,"operations":[{"op":"replace-item","id":"view","source":"fn view<'a, 'x, 'y>(m: &'a M<'x, 'y>) -> &'x i64 { m.kids[0usize].kids[0usize].view }"},
+  {"op":"add-item","id":"crate","before":"view","source":"fn front<'x, 'y>(n: N<'x, 'y>) -> i64 { *n.view }"}],$recursive_rows}
+JSON
+refuse E_EDIT_REQUIRE 'no source was published' \
+    'require "value@view" predicate=same-signature verdict=PROVEN level=checked-ir instances=1' \
+    'require "value@view" predicate=same-return-origins verdict=VIOLATED level=checked-ir instance="ir:view"'
+
 # 6. A changed parameter type; origins over a changed signature are UNKNOWN.
 project signature plain <<'SOURCE'
 fn scale(value: i64) -> i64 { value * 2i64 }
