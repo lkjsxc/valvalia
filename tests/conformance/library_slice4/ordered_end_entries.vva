@@ -1,0 +1,39 @@
+// expect: value 42
+// witness: {}
+// Entries at either end, and removal that returns the stored key.
+use std::collections::BTreeMap;
+fn raise(map: &mut BTreeMap<String, i64>) -> &mut i64 { map.last_entry().unwrap().into_mut() }
+pub fn probe() -> i64 {
+    let mut map: BTreeMap<String, i64> = BTreeMap::new();
+    assert!(map.first_entry().is_none());
+    assert!(map.last_entry().is_none());
+    assert_eq!(map.remove_entry("a"), None);
+    map.insert("a".to_string(), 1);
+    assert_eq!(map.first_entry().unwrap().key().as_str(), "a");
+    assert_eq!(map.last_entry().unwrap().key().as_str(), "a");
+    map.insert("c".to_string(), 3);
+    map.insert("b".to_string(), 2);
+    *map.first_entry().unwrap().get_mut() += 10;
+    *raise(&mut map) += 20;
+    assert_eq!(map.remove_entry("missing"), None);
+    assert_eq!(map.remove_entry("b"), Some(("b".to_string(), 2)));
+    assert_eq!(map.remove_entry("a"), Some(("a".to_string(), 11)));
+    if let Some(mut entry) = map.first_entry() { assert_eq!(entry.insert(4), 23); }
+    assert_eq!(map.last_entry().unwrap().remove(), 4);
+    assert!(map.is_empty());
+    // Take from alternating ends while the tree rebalances and reuses nodes.
+    let mut numbers: BTreeMap<i64, i64> = BTreeMap::new();
+    for step in 0i64..100 { numbers.insert(step * 37 % 100, step); }
+    let mut low = 0i64;
+    let mut high = 99i64;
+    while numbers.len() > 42 {
+        assert_eq!(numbers.first_entry().unwrap().remove_entry().0, low);
+        assert_eq!(numbers.last_entry().unwrap().remove_entry().0, high);
+        low += 1;
+        high -= 1;
+        assert_eq!(numbers.remove_entry(&low).map(|(key, _)| key), Some(low));
+        assert_eq!(numbers.insert(low, 0), None);
+    }
+    assert_eq!(numbers.keys().copied().collect::<Vec<i64>>(), (low..high + 1).collect::<Vec<i64>>());
+    numbers.len() as i64
+}

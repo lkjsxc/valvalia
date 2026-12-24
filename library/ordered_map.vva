@@ -422,6 +422,23 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
             Option::Some(self.remove_node(index).value)
         }
     }
+    pub fn remove_entry<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<(IR, V)> where IR: Borrow<Q> {
+        let index = self.find_node(key);
+        if index == 0 {
+            Option::None
+        } else {
+            let entry = self.remove_node(index);
+            Option::Some((entry.key, entry.value))
+        }
+    }
+    pub fn first_entry<'a>(&'a mut self) -> Option<OccupiedEntry<'a, IR, V>> {
+        let index = self.first_node(self.root);
+        if index == 0 { Option::None } else { Option::Some(OccupiedEntry { map: self, index }) }
+    }
+    pub fn last_entry<'a>(&'a mut self) -> Option<OccupiedEntry<'a, IR, V>> {
+        let index = self.last_node();
+        if index == 0 { Option::None } else { Option::Some(OccupiedEntry { map: self, index }) }
+    }
 }
 
 impl<IR, V> BTreeMap<IR, V> {
