@@ -5882,6 +5882,35 @@ fn locate_type(program: &Program, ty: usize, mut problem: Diagnostic) -> Diagnos
     }
     problem
 }
+/// A generic library body can be refused because of the types that a program gives
+/// it. Report that at the nearest call in the program's own source, if there is one.
+fn locate_caller(program: &Program, callee: usize, mut problem: Diagnostic) -> Diagnostic {
+    let library = |file: usize| program.sources.get(file).is_some_and(|path| path.starts_with("library/"));
+    let origin = program.functions[callee].file;
+    if !library(origin) { return problem; }
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    seen.insert(callee);
+    let mut wanted = seen.clone();
+    while !wanted.is_empty() {
+        let mut callers: BTreeSet<usize> = BTreeSet::new();
+        for (index, function) in program.functions.iter().enumerate() {
+            for instruction in &function.body {
+                let Op::Call { function: target, .. } = instruction.op else { continue; };
+                if !wanted.contains(&target) { continue; }
+                let file = instruction.file.unwrap_or(function.file);
+                if !library(file) {
+                    problem.message = format!("{} (in {}:{}, which this calls)", problem.message, program.sources[origin], problem.line);
+                    place_at(&mut problem, instruction, file);
+                    return problem;
+                }
+                if !seen.contains(&index) { callers.insert(index); }
+            }
+        }
+        for index in &callers { seen.insert(*index); }
+        wanted = callers;
+    }
+    problem
+}
 fn place_at(problem: &mut Diagnostic, instruction: &Instruction, file: usize) {
     problem.line = instruction.line;
     problem.column = instruction.column;
@@ -6551,7 +6580,7 @@ pub(crate) fn refine_return_contracts(
                 }
                 match observed {
                     Ok(source) => program.functions[index].return_source = source,
-                    Err(problem) => problems.push(problem),
+                    Err(problem) => problems.push(locate_caller(program, index, problem)),
                 }
             } else {
                 settle_stores(program, index, &facts);
