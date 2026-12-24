@@ -1165,10 +1165,11 @@ comparison supplies no coverage. The producer may insert guards at an
 unknown observation, construction or normal exit. Raw IR must prove each
 boundary or contain a valid guard.
 
-Three gaps are open. A write or a copy through a reference that a loop replaces
-counts only for the storage that holds the reference. A static initializer is
-not checked against the predicate. A reference lent from an array or a recursive
-value does not count as an observation of the owner behind it.
+A static initializer is closed data, so the checker evaluates the predicate of
+each owner in it and refuses a false one. Two gaps are open. A write or a copy
+through a reference that a loop replaces counts only for the storage that holds
+the reference. A reference lent from an array or a recursive value does not
+count as an observation of the owner behind it.
 
 Inferred facts are local to checking. The [authenticated unit
 interface](units.md#function-specifications) carries the nominal declaration's

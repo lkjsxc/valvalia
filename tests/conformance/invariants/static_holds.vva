@@ -1,0 +1,18 @@
+// expect: value 24
+// The predicate reads each field at its place in the initializer.
+use std::marker::Invariant;
+
+struct Pair { low: i32, high: i32 }
+sealed struct Range { name: &'static str, unit: (), skip: [u8; 3], pair: Pair, last: u128 }
+impl Invariant for Range { fn holds(&self) -> bool { self.pair.low < self.pair.high } }
+static ALL: [Range; 2] = [
+    Range { name: "first", unit: (), skip: [1u8, 2u8, 3u8], pair: Pair { low: -9i32, high: 4i32 }, last: 7u128 },
+    Range { name: "", unit: (), skip: [9u8, 9u8, 9u8], pair: Pair { low: 5i32, high: 6i32 }, last: 0u128 },
+];
+sealed struct Bytes { data: &'static [u8] }
+impl Invariant for Bytes { fn holds(&self) -> bool { self.data.len() == 3usize } }
+static THREE: Bytes = Bytes { data: b"abc" };
+impl Range { fn width(at: usize) -> usize { (ALL[at].pair.high - ALL[at].pair.low) as usize } }
+impl Bytes { fn size() -> usize { THREE.data.len() } }
+
+pub fn probe() -> usize { Range::width(0usize) + Range::width(1usize) + Bytes::size() + 7usize }

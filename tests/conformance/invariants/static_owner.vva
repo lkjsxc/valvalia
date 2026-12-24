@@ -1,0 +1,13 @@
+// expect: reject E_CONTRACT
+// A static initializer constructs its owner, so the owner has to hold there.
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+static BAD: Percent = Percent { value: 200usize };
+impl Percent {
+    fn read(&self) -> usize { self.value }
+    fn bad() -> &'static Percent { &BAD }
+}
+
+pub fn probe() -> usize { Percent::bad().read() }

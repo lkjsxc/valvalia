@@ -1,0 +1,10 @@
+// expect: reject E_CONTRACT
+// The length of a static view is part of its initializer.
+use std::marker::Invariant;
+
+sealed struct Bytes { first: usize, data: &'static [u8] }
+impl Invariant for Bytes { fn holds(&self) -> bool { self.first < self.data.len() } }
+static THREE: Bytes = Bytes { first: 3usize, data: b"abc" };
+impl Bytes { fn size() -> usize { THREE.data.len() } }
+
+pub fn probe() -> usize { Bytes::size() }

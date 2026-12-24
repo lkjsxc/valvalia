@@ -1,0 +1,129 @@
+//! Evaluate sealed predicates over the closed initializers of static data.
+use super::super::*;
+use super::{Declaration, Operand, Predicate, failure};
+use crate::facts::scalar::{self, Integer};
+
+// The image check has already decoded every initializer against its type.
+struct Reader<'a> {
+    program: &'a Program,
+    bytes: &'a [u8],
+}
+
+impl Reader<'_> {
+    fn word(&self, at: &mut usize) -> u64 {
+        crate::ir::image_word(self.bytes, at).expect("checked image word")
+    }
+
+    // Move to the parts of one value, which follow each other.
+    fn enter(&self, ty: usize, at: &mut usize) -> Vec<(usize, usize)> {
+        match &self.program.types[ty].kind {
+            TypeKind::Unit => *at += 1usize,
+            TypeKind::Struct { fields, .. } => {
+                *at += 1usize;
+                return fields.iter().map(|field| (field.ty, 1usize)).collect();
+            }
+            TypeKind::Array { inner, len } => {
+                *at += 1usize;
+                return vec![(*inner, *len)];
+            }
+            TypeKind::Ref { inner, .. } => match self.program.types[*inner].kind {
+                TypeKind::Str => {
+                    let length = self.word(at) as usize;
+                    *at += length;
+                }
+                TypeKind::Slice { inner, .. } => {
+                    let length = self.word(at) as usize;
+                    return vec![(inner, length)];
+                }
+                _ => return vec![(*inner, 1usize)],
+            },
+            TypeKind::Int { bits: 128, .. } => *at += 16usize,
+            _ => *at += 8usize,
+        }
+        Vec::new()
+    }
+
+    fn skip(&self, ty: usize, at: &mut usize) {
+        for (part, count) in self.enter(ty, at) {
+            for _ in 0usize..count { self.skip(part, at); }
+        }
+    }
+
+    // The start of the part that a predicate names below one owner.
+    fn part(&self, mut ty: usize, mut at: usize, path: &[Projection]) -> Option<(usize, usize)> {
+        for step in path {
+            let Projection::Field(field) = step else { return None; };
+            let next = place_field(&self.program.types, ty, *field)?;
+            let mut left = *field;
+            for (part, count) in self.enter(ty, &mut at) {
+                let passed = left.min(count);
+                for _ in 0usize..passed { self.skip(part, &mut at); }
+                left -= passed;
+                if left == 0usize { break; }
+            }
+            ty = next;
+        }
+        Some((ty, at))
+    }
+
+    fn operand(&self, ty: usize, at: usize, operand: &Operand) -> Option<i128> {
+        match operand {
+            Operand::Literal(value) => Some(*value),
+            Operand::Scalar(path) => {
+                let (ty, mut at) = self.part(ty, at, path)?;
+                let signed = Integer::of(&self.program.types[ty].kind)?.bounds().minimum < 0i128;
+                let bits = self.word(&mut at);
+                Some(if signed { (bits as i64) as i128 } else { bits as i128 })
+            }
+            Operand::Length(path) => {
+                let (_, mut at) = self.part(ty, at, path)?;
+                Some(self.word(&mut at) as i128)
+            }
+        }
+    }
+
+    fn holds(&self, predicate: &Predicate, ty: usize, at: usize) -> Option<bool> {
+        match predicate {
+            Predicate::Boolean(truth) => Some(*truth),
+            Predicate::Compare { op, left, right, .. } =>
+                scalar::compare(*op, self.operand(ty, at, left)?, self.operand(ty, at, right)?),
+            Predicate::Imported => None,
+        }
+    }
+}
+
+fn place_field(types: &[Type], ty: usize, field: usize) -> Option<usize> {
+    match &types[ty].kind {
+        TypeKind::Struct { fields, .. } => Some(fields.get(field)?.ty),
+        TypeKind::Array { inner, len } if field < *len => Some(*inner),
+        _ => None,
+    }
+}
+
+// Nothing constructs a static value at run time, so each owner in it has to
+// satisfy its predicate as written.
+pub(super) fn check(program: &Program, function: &Function, declarations: &BTreeMap<usize, Declaration>,
+    seen: &mut BTreeSet<String>) -> Result<(), Diagnostic> {
+    for (site, row) in function.body.iter().enumerate() {
+        let Op::ImageRef { dst, name, bytes } = &row.op else { continue; };
+        if !seen.insert(name.clone()) { continue; }
+        let TypeKind::Ref { inner, .. } = program.types[function.locals[*dst].ty].kind else { continue; };
+        let reader = Reader { program, bytes };
+        let mut at = 0usize;
+        let mut pending = vec![(inner, 1usize)];
+        while let Some((ty, count)) = pending.pop() {
+            if count == 0usize { continue; }
+            pending.push((ty, count - 1usize));
+            if let Some(declaration) = declarations.get(&ty) {
+                match reader.holds(&declaration.predicate, ty, at) {
+                    Some(true) => {}
+                    Some(false) => return Err(failure(function, site, "sealed invariant is false in a static initializer")),
+                    None => return Err(failure(function, site, "sealed invariant of a static initializer is not known here")),
+                }
+            }
+            let mut parts = reader.enter(ty, &mut at);
+            while let Some(part) = parts.pop() { pending.push(part); }
+        }
+    }
+    Ok(())
+}

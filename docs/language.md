@@ -1348,7 +1348,8 @@ impl Invariant for Percent {
 ```
 
 The predicate must hold after construction, before an operation exposes the
-owner to an observer, and when a mutator returns normally. A method can
+owner to an observer, and when a mutator returns normally. A `static`
+initializer that breaks it produces `E_CONTRACT`. A method can
 temporarily violate it while it has exclusive access. Before a boundary,
 the checker proves the current predicate or requires a runtime guard. A
 known violation produces `E_CONTRACT`. An unknown predicate can trap with

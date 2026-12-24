@@ -1,0 +1,13 @@
+// expect: reject E_CONTRACT
+// Each element of a static array is an owner.
+use std::marker::Invariant;
+
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+static ALL: [Percent; 2] = [Percent { value: 3usize }, Percent { value: 200usize }];
+impl Percent {
+    fn read(&self) -> usize { self.value }
+    fn first() -> usize { ALL[0].read() }
+}
+
+pub fn probe() -> usize { Percent::first() }

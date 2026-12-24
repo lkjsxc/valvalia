@@ -3,6 +3,7 @@ use super::*;
 use crate::facts::scalar::{self, Integer, Interval, Term, Test};
 mod access;
 mod flow;
+mod images;
 mod placement;
 pub(super) use placement::Bound;
 
@@ -311,8 +312,10 @@ fn check_placements(program: &Program, facts: &TypeFacts, summaries: &[mutations
         if let Some(method) = declaration.method { methods.insert(method, declaration.predicate.clone()); }
     }
     let mut guards = BTreeSet::new();
+    let mut images = BTreeSet::new();
     for (index, function) in program.functions.iter().enumerate() {
         if imported.get(index).copied().unwrap_or(false) { continue; }
+        images::check(program, function, declarations, &mut images)?;
         let mut trace = Observation::new(summaries);
         let mut location = None;
         check_function_body(program, function, facts, &mut location, None, None, None, None, Some(&mut trace))?;
