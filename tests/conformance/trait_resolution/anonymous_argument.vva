@@ -1,0 +1,33 @@
+// expect: value 42
+// witness: {}
+// Either side may write or omit the lifetimes of a type, also beside type
+// arguments, behind an alias, inside another type and in a result.
+struct Slot<'a, T> { value: &'a mut T }
+struct View<'a> { value: &'a i64 }
+type Seen<'a> = View<'a>;
+trait Read {
+    fn omitted(&self, slot: Slot<i64>) -> i64;
+    fn written(&self, slot: Slot<'_, i64>) -> i64;
+    fn alias(&self, view: Seen) -> i64;
+    fn nested(&self, views: &[Option<View>]) -> usize;
+    fn result(&self) -> View;
+    fn result_written(&self) -> View<'_>;
+}
+struct Number { value: i64 }
+impl Read for Number {
+    fn omitted(&self, slot: Slot<'_, i64>) -> i64 { *slot.value += 1; *slot.value }
+    fn written(&self, slot: Slot<i64>) -> i64 { *slot.value += 1; *slot.value }
+    fn alias(&self, view: View<'_>) -> i64 { *view.value }
+    fn nested(&self, views: &[Option<View<'_>>]) -> usize { views.len() }
+    fn result(&self) -> View<'_> { View { value: &self.value } }
+    fn result_written(&self) -> View { View { value: &self.value } }
+}
+pub fn probe() -> i64 {
+    let number = Number { value: 10 };
+    let mut n = 3i64;
+    let first = number.omitted(Slot { value: &mut n });
+    let second = number.written(Slot { value: &mut n });
+    let views = [Some(View { value: &n }), None];
+    first + second + number.alias(View { value: &n }) + number.nested(&views) as i64
+        + *number.result().value + *number.result_written().value + 6
+}

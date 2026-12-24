@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The trait promises a view of the argument, the implementation one of itself.
+struct View<'a> { value: &'a i64 }
+trait Read { fn read<'b>(&self, from: &'b i64) -> View<'b>; }
+struct Number { value: i64 }
+impl Read for Number { fn read<'b>(&self, from: &'b i64) -> View { View { value: &self.value } } }
+pub fn probe() -> i64 { let n = 1i64; *Number { value: 42 }.read(&n).value }
+// exact: $SOURCE:7:24: E_TRAIT implementation method result lifetime differs from trait signature
+// diagnostics: 2

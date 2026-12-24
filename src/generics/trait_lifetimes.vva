@@ -130,6 +130,13 @@ enum Region {
     Elided,
 }
 
+#[derive(Clone)]
+struct Position {
+    region: Region,
+    /// The type was written without its lifetime arguments.
+    omitted: bool,
+}
+
 struct Side<'a> {
     source: &'a Program,
     method: &'a Function,
@@ -152,18 +159,25 @@ impl Side<'_> {
         Region::Elided
     }
 
-    /// Lifetimes in written order, or None where the two sides may be spelled
-    /// through different types and only the body check compares them.
-    fn regions(&self, root: TypeId, target: Option<TypeId>) -> Vec<Region> {
+    /// Lifetimes in written order, with one position for each omitted lifetime.
+    /// The two sides can still differ in length where they are spelled through
+    /// different types; only the body check compares those.
+    fn regions(&self, root: TypeId, target: Option<TypeId>) -> Vec<Position> {
         let mut result = Vec::new();
         let mut pending = vec![(root, false)];
         while let Some((ty, substituted)) = pending.pop() {
             match &self.source.types[ty].kind {
-                Type::Ref { lifetime, .. } => result.push(self.region(lifetime.as_str())),
-                Type::Path(path) if path.name.starts_with('\'') => result.push(self.region(path.name.as_str())),
+                Type::Ref { lifetime, .. } => result.push(Position { region: self.region(lifetime.as_str()), omitted: false }),
+                Type::Path(path) if path.name.starts_with('\'') =>
+                    result.push(Position { region: self.region(path.name.as_str()), omitted: false }),
                 Type::Path(path) if !substituted && path.declaration.is_none() && path.qualification.is_none()
                     && path.name == "Self" => {
                     if let Some(target) = target { pending.push((target, true)); continue; }
+                }
+                Type::Path(path) => {
+                    for _ in 0usize..omitted_lifetimes(self.source, path) {
+                        result.push(Position { region: Region::Elided, omitted: true });
+                    }
                 }
                 _ => {}
             }
@@ -175,7 +189,8 @@ impl Side<'_> {
 }
 
 /// An implementation method may ask less of its inputs than the trait does and
-/// may not ask more. Its result keeps the trait's lifetime.
+/// may not ask more. Its result keeps the trait's lifetime. Where one side omits
+/// a lifetime, a name on the other side is a different promise.
 pub(super) fn method_signature(source: &Program, implementation: &Impl, header: TypeId, owner: usize,
     actual: &Function, expected: &Function) -> Result<(), Diagnostic> {
     let mut names = BTreeMap::new();
@@ -192,7 +207,9 @@ pub(super) fn method_signature(source: &Program, implementation: &Impl, header: 
         let expected = promised.regions(expected.params[position].ty, target);
         if actual.len() != expected.len() { continue; }
         for (actual, expected) in actual.iter().zip(&expected) {
-            if matches!(actual, Region::Header(_)) && actual != expected {
+            let asked = matches!(actual.region, Region::Header(_))
+                || (actual.omitted || expected.omitted) && actual.region != Region::Elided;
+            if asked && actual.region != expected.region {
                 return Err(Diagnostic::new(parameter.span, "E_TRAIT",
                     "implementation method input lifetime differs from trait signature"));
             }
@@ -201,9 +218,10 @@ pub(super) fn method_signature(source: &Program, implementation: &Impl, header: 
     let actual_result = found.regions(actual.result, target);
     let expected_result = promised.regions(expected.result, target);
     if actual_result.len() != expected_result.len() { return Ok(()); }
-    for (actual_region, expected_region) in actual_result.iter().zip(&expected_result) {
-        let header = matches!(actual_region, Region::Header(_)) || matches!(expected_region, Region::Header(_));
-        if header && actual_region != expected_region && *actual_region != Region::Static {
+    for (found, promised) in actual_result.iter().zip(&expected_result) {
+        let compared = matches!(found.region, Region::Header(_)) || matches!(promised.region, Region::Header(_))
+            || found.omitted || promised.omitted;
+        if compared && found.region != promised.region && found.region != Region::Static {
             return Err(Diagnostic::new(actual.span, "E_TRAIT",
                 "implementation method result lifetime differs from trait signature"));
         }

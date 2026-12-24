@@ -2156,6 +2156,10 @@ The [trades program](../examples/programs/trades.vva) reads one.
 Lifetimes never choose an implementation. Two that differ only in lifetimes
 overlap, as do `&T` and `&str`, or `T` and any reference. An implementation must
 accept every input its trait accepts and may not ask for a lifetime of its own.
+A type may omit its lifetimes on either side, so `&mut fmt::Formatter<'_>` implements
+a trait that writes `&mut Formatter` ([formatter](../tests/conformance/trait_resolution/anonymous_formatter.vva),
+[other positions](../tests/conformance/trait_resolution/anonymous_argument.vva)). A named lifetime
+there is still a different signature ([refusal](../tests/conformance/trait_resolution/reject_formatter_header.vva)).
 
 In a generic body `T: Cell<'a>` means that a `T` built through the bound may
 borrow for `'a`. A call through the bound therefore needs an argument that

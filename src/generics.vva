@@ -224,7 +224,13 @@ fn type_term(
                     }
                     Term::DeclaredTrait(declaration, values)
                 } else {
-                    Term::Named(p.name.clone(), values)
+                    // `P` and `P<'_>` are one type: an omitted lifetime takes its argument position.
+                    let mut arguments = Vec::new();
+                    for _ in 0usize..omitted_lifetimes(source, p) {
+                        arguments.push(push(terms, Term::Named("lifetime".to_string(), Vec::new())));
+                    }
+                    arguments.extend_from_slice(&values);
+                    Term::Named(p.name.clone(), arguments)
                 }
             }
             Type::Ref { mutable, .. } => {
@@ -244,6 +250,23 @@ fn type_term(
         done.insert(ty, value);
     }
     *done.get(&id).unwrap()
+}
+
+/// How many lifetime parameters of a declared type this path leaves unwritten.
+fn omitted_lifetimes(source: &Program, path: &Path) -> usize {
+    let Some(declaration) = path.declaration else { return 0usize; };
+    let parameters: &[GenericParam] = match source.declarations[declaration].item {
+        Item::Struct(index) => &source.structs[index].generics,
+        Item::Enum(index) => &source.enums[index].generics,
+        Item::Alias(index) => &source.aliases[index].generics,
+        _ => return 0usize,
+    };
+    if path.args.iter().any(|argument: &TypeId| is_lifetime(source, *argument)) { return 0usize; }
+    parameters.iter().filter(|parameter| parameter.lifetime).count()
+}
+
+fn is_lifetime(source: &Program, ty: TypeId) -> bool {
+    matches!(&source.types[ty].kind, Type::Path(path) if path.name.starts_with('\''))
 }
 
 fn callable_term_name(form: &CallableForm) -> String {
@@ -1117,10 +1140,17 @@ fn infer(
             _ => continue,
         };
         if let Term::Named(name, kids) = &terms[a] {
-            let pattern_kids = type_children(source, p);
-            if *name == expected && kids.len() == pattern_kids.len() {
-                for i in 0..kids.len() {
-                    stack.push((pattern_kids[i], kids[i]));
+            if *name != expected { continue; }
+            // Lifetimes bind no type parameter, and the pattern may omit them.
+            let mut patterns = Vec::new();
+            for child in type_children(source, p) { if !is_lifetime(source, child) { patterns.push(child); } }
+            let mut actuals = Vec::new();
+            for child in kids {
+                if !matches!(&terms[*child], Term::Named(name, _) if name == "lifetime") { actuals.push(*child); }
+            }
+            if patterns.len() == actuals.len() {
+                for i in 0..actuals.len() {
+                    stack.push((patterns[i], actuals[i]));
                 }
             }
         }

@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+use std::fmt;
+struct Word;
+impl fmt::Display for Word { fn fmt(&self, f: &mut fmt::Arguments<'_>) -> fmt::Result { Ok(()) } }
+pub fn probe() -> usize { 42 }
+// exact: $SOURCE:5:30: E_TRAIT implementation method type differs from trait signature
+// diagnostics: 2

@@ -1,0 +1,18 @@
+// expect: value 42
+// witness: {}
+use std::fmt::{self, Binary, Debug, Display, LowerHex};
+struct Word<'a>(&'a str);
+impl Display for Word<'_> { fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(self.0) } }
+impl Debug for Word<'_> { fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "<{}>", self.0) } }
+impl LowerHex for Word<'_> { fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{:x}", self.0.len()) } }
+impl Binary for Word<'_> { fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "{:b}", self.0.len()) } }
+struct Pair<T>(T, T);
+impl<T: Display> Display for Pair<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { write!(f, "{}-{}", self.0, self.1) }
+}
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    assert_eq!(format!("{}", Pair(Word(&text), Word("de"))), "abc-de");
+    assert_eq!(format!("{:?} {:x} {:b}", Word(&text), Word("0123456789"), Word("abcde")), "<abc> a 101");
+    42
+}

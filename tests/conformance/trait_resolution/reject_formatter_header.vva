@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+use std::fmt;
+struct Word<'a>(&'a str);
+impl<'a> fmt::Display for Word<'a> {
+    fn fmt(&self, f: &mut fmt::Formatter<'a>) -> fmt::Result { f.write_str(self.0) }
+}
+pub fn probe() -> usize { format!("{}", Word("ab")).len() }
+// exact: $SOURCE:6:19: E_TRAIT implementation method input lifetime differs from trait signature
+// diagnostics: 2

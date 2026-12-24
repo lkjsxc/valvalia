@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The implementation asks that both borrows last equally long.
+struct Slot<'a> { value: &'a mut i64 }
+trait Read { fn read<'b>(&self, by: &'b i64, slot: &mut Slot) -> i64; }
+struct Number {}
+impl Read for Number { fn read<'b>(&self, by: &'b i64, slot: &mut Slot<'b>) -> i64 { *slot.value + *by } }
+pub fn probe() -> i64 { let mut n = 40i64; Number {}.read(&2, &mut Slot { value: &mut n }) }
+// exact: $SOURCE:7:56: E_TRAIT implementation method input lifetime differs from trait signature
+// diagnostics: 2

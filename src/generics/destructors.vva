@@ -22,10 +22,11 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
         let Some(item) = nominal(source, &name) else {
             return Err(Diagnostic::new(implementation.span, "E_TRAIT", "Drop requires a nominal type"));
         };
-        // Each written '_ is one fresh region. Any further unnamed region is
-        // 'static, or an alias that repeats one argument.
+        // Each '_, written or omitted, is one fresh region. Any further unnamed
+        // region is 'static, or an alias that repeats one argument.
         let mut anonymous = 0usize;
         if let Type::Path(written) = &source.types[implementation.target].kind {
+            anonymous = omitted_lifetimes(source, written);
             for argument in &written.args {
                 if matches!(&source.types[*argument].kind, Type::Path(path) if path.name == "'_") { anonymous += 1usize; }
             }
