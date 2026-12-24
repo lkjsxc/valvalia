@@ -2910,7 +2910,7 @@ The compiler checks that the item and the field share nothing. The field must ho
 part of the view that it held before, and no local view may still reach that part.
 Some programs that Rust accepts are refused: an item kept across a pass of the
 loop, an `iter_mut` loop inside another one when both go through an adapter or
-call `next` themselves, two items of one iterator returned as a pair, a field of type `&'a mut [T]` refilled with `&mut []`, a key and a value of
+call `next` themselves, two items returned as a pair from an iterator that came in by value, a field of type `&'a mut [T]` refilled with `&mut []`, a key and a value of
 one entry as two views, a cursor over an owned list or tree, and elements that hold a trait object, a callable or a
 reference to their own type.
 [Accepted and refused cases](../tests/conformance/taken/).

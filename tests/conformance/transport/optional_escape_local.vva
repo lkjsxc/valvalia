@@ -1,0 +1,3 @@
+// expect: reject E_BORROW
+fn cut<'a>(v: &'a mut [i64]) -> Option<(&'a mut i64, &'a mut i64)> { let mut o = [1i64, 2]; let (a, b) = o.disjoint_mut(0usize, 1); if v.len() > 0 { return Some((a, b)); } None }
+pub fn probe() -> i64 { let mut v = [1i64, 2, 3]; if let Some((a, b)) = cut(&mut v) { return *a + *b; } 0 }

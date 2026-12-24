@@ -1,0 +1,15 @@
+// expect: value 7134
+// witness: {}
+// Each return is checked on its own, so they may hand out the halves in either order. This also has to hold after inlining.
+fn two<'a>(v: &'a mut [i64], c: bool) -> Option<(&'a mut [i64], &'a mut [i64])> {
+    let (a, b) = v.split_at_mut(1);
+    if c { return Some((b, a)); }
+    Some((a, b))
+}
+pub fn probe() -> i64 {
+    let mut v = [1i64, 2];
+    let mut n = 0i64;
+    if let Some((a, b)) = two(&mut v, true) { a[0] = 4; b[0] = 3; }
+    if let Some((a, b)) = two(&mut v, false) { n = a[0] * 10 + b[0]; a[0] = 7; }
+    v[0] * 1000 + n + 100
+}

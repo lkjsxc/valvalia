@@ -1,0 +1,27 @@
+valvalia-ir 1
+# expect: reject E_SEPARATION
+# One result pair with a taken leaf and a disjoint leaf. A group covers every leaf of its
+# result, so the two contracts never mix.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "&mut usize" ref mut 4
+type "Slot" struct move "at" 7
+type "&mut Slot" ref mut 8
+type "pair" struct move "0" 7 "1" 7
+fn "next" 1 10
+return-leaf 0 field 0 taken 0 deref field 0
+return-leaf 0 field 1 disjoint 0
+local "self" 9 let
+@1 trap "no body"
+endfn
+fn "probe" 0 4
+local "r" 4 let
+@1 int 0 1
+@2 return 0
+endfn
+# diagnostic: 1:1: E_SEPARATION invalid disjoint return contract: expected mutable leaves that can exist together, from one exclusive input

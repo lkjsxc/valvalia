@@ -1,0 +1,5 @@
+// expect: value 571
+// witness: {}
+fn cut<'a>(v: &'a mut [i64], k: usize) -> Option<(&'a mut [i64], &'a mut [i64])> { if k <= v.len() { Some(v.split_at_mut(k)) } else { None } }
+fn swap<'a>(v: &'a mut [i64]) -> Option<(&'a mut [i64], &'a mut [i64])> { let (a, b) = cut(v, 1)?; Some((b, a)) }
+pub fn probe() -> i64 { let mut v = [1i64, 2, 3]; if let Some((b, a)) = swap(&mut v) { a[0] = 5; b[0] = 6; b[1] = a[0] + b[0]; } v[0] * 100 + v[1] * 10 + v[2] }

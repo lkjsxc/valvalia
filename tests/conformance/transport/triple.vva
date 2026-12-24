@@ -1,0 +1,4 @@
+// expect: value 456
+// witness: {}
+fn three<'a>(v: &'a mut [i64], k: usize) -> (&'a mut [i64], &'a mut i64, &'a mut [i64]) { let (a, rest) = v.split_at_mut(k); let (m, b) = rest.split_at_mut(1); (a, &mut m[0], b) }
+pub fn probe() -> i64 { let mut v = [1i64, 2, 3]; let (a, m, b) = three(&mut v, 1); a[0] = 4; *m = 5; b[0] = 6; v[0] * 100 + v[1] * 10 + v[2] }

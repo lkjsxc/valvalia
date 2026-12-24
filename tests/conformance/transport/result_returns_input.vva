@@ -1,0 +1,9 @@
+// expect: value 673
+// witness: {}
+fn cut<'a>(v: &'a mut [i64], k: usize) -> Result<(&'a mut [i64], &'a mut [i64]), &'a mut [i64]> { if k > v.len() { return Err(v); } Ok(v.split_at_mut(k)) }
+pub fn probe() -> i64 {
+    let mut v = [1i64, 2, 3];
+    match cut(&mut v, 1) { Ok((a, b)) => { a[0] = 5; b[0] = 7; } Err(all) => { all[0] = 9; } }
+    match cut(&mut v, 4) { Ok((a, b)) => { a[0] = 8; b[0] = 8; } Err(all) => { all[0] += 1; } }
+    v[0] * 100 + v[1] * 10 + v[2]
+}

@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+fn cut<'a>(v: &'a mut [i64], k: usize) -> Option<(&'a mut [i64], &'a mut [i64])> { if k <= v.len() { Some(v.split_at_mut(k)) } else { None } }
+pub fn probe() -> i64 { let mut v = [1i64, 2, 3]; let x = cut(&mut v, 1); let y = cut(&mut v, 2); let mut n = 0i64; if let Some((a, _)) = x { if let Some((b, _)) = y { a[0] = 5; n = b[0]; } } n }

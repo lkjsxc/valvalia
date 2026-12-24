@@ -1,0 +1,5 @@
+// expect: value 33
+enum Part<'a> { None, One(&'a mut i64), Both(&'a mut i64, &'a mut i64) }
+fn part(v: &mut [i64], k: usize) -> Part<'_> { if k == 0 { return Part::None; } if k == 1 { return Part::One(&mut v[0]); } let (a, b) = v.disjoint_mut(0usize, 1); Part::Both(a, b) }
+fn add(p: Part<'_>) { match p { Part::None => {} Part::One(a) => { *a += 1; } Part::Both(a, b) => { *a += 1; *b += 1; } } }
+pub fn probe() -> i64 { let mut v = [1i64, 2]; add(part(&mut v, 0)); add(part(&mut v, 1)); add(part(&mut v, 2)); v[0] * 10 + v[1] }

@@ -1837,14 +1837,16 @@ fn valid_leaf_contract(types: &[Type], function: &Function, leaves: &[ReturnLeaf
     seen.len() == paths.len() && paths.iter().all(|(path, _)| seen.contains(path))
 }
 fn exclusive_variants(a: &Place, b: &Place) -> bool {
-    if a.local != b.local {
-        return false;
-    }
-    for i in 0..a.projections.len().min(b.projections.len()) {
-        if a.projections[i] == b.projections[i] {
+    a.local == b.local && exclusive_paths(&a.projections, &b.projections)
+}
+/// Two paths of one value lead into different variants of the same enum place,
+/// so at most one of them exists.
+pub(crate) fn exclusive_paths(a: &[Projection], b: &[Projection]) -> bool {
+    for i in 0..a.len().min(b.len()) {
+        if a[i] == b[i] {
             continue;
         }
-        return matches!((&a.projections[i], &b.projections[i]),
+        return matches!((&a[i], &b[i]),
             (Projection::VariantField(a, _), Projection::VariantField(b, _)) if a != b);
     }
     false
@@ -5902,7 +5904,7 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
         }
         if let Some(ReturnSource::Leaves(leaves)) = &function.return_source {
             if !separation::valid(&program.types, function, leaves) {
-                return Err(error(1, "E_SEPARATION", "invalid disjoint return contract: expected two mutable leaves from one exclusive input"));
+                return Err(error(1, "E_SEPARATION", "invalid disjoint return contract: expected mutable leaves that can exist together, from one exclusive input"));
             }
         }
         if let Some(source) = &function.return_source {

@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+fn first<'a>(v: &'a mut [i64]) -> Option<(&'a mut i64, &'a mut [i64])> { if v.len() == 0 { return None; } let a = &mut v[0]; Some((a, v)) }
+pub fn probe() -> i64 { let mut v = [1i64, 2]; if let Some((a, b)) = first(&mut v) { *a = 5; b[0] = 6; } v[0] }

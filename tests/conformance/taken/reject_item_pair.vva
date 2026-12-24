@@ -1,15 +1,14 @@
 // expect: reject E_BORROW
-// Two items of one iterator leave a function together. Its contract names one source for
-// both, and nothing yet says that they are apart. rustc accepts this.
-fn two<'a>(values: &'a mut [usize]) -> (Option<&'a mut usize>, Option<&'a mut usize>) {
-    let mut items = values.iter_mut();
+// As in item_pair, but the function takes the iterator itself. It gets no contract that says
+// that the two items are apart. rustc accepts this.
+fn two<'a>(mut items: std::slice::IterMut<'a, usize>) -> (Option<&'a mut usize>, Option<&'a mut usize>) {
     let first = items.next();
     let second = items.next();
     (first, second)
 }
 pub fn probe() -> usize {
     let mut values = [1usize, 2];
-    if let (Some(first), Some(second)) = two(&mut values) { *first += 10; *second += *first; }
+    if let (Some(first), Some(second)) = two(values.iter_mut()) { *first += 10; *second += *first; }
     values[0] + values[1]
 }
-// diagnostic: 12:42: E_BORROW view contains aliasing mutable references
+// diagnostic: 11:42: E_BORROW view contains aliasing mutable references

@@ -38,9 +38,10 @@ against the real checker and runs authenticated source-unit changes.
 | Obligation | Deciding control |
 | --- | --- |
 | Prior expressiveness boundary | The existing `disjoint_loans/opaque_pair_return` passes unchanged and returns 42. `plain_signature`, `elided` and `selected_lifetime` cover signature binding; `ambiguous_input` retains the multiple-input refusal. Carried-input and outlives-alternative declaration controls preserve the previous conservative signatures. |
+| Groups and payloads | `triple` and `optional_triple` carry three leaves, `enum_contract`, `optional_*` and `variant_groups` carry leaves in enum payloads. Every two leaves that can exist together are compared: `triple_outer_overlap` overlaps only in the first and third leaf, `optional_overlap` and `second_variant_overlap` only in a payload. |
 | Owner/lifetime binding | `wrong_owner`, `wrong_lifetime`, `escape_local`, and one-leaf-live owner accesses refuse. |
 | Branches and recurrence | Independently checked return branches pass. Overlapping branch selection, recursive owner refresh and retained fixed-region refresh refuse. Completed-loan iterations pass. |
-| Untrusted summaries | Raw malformed/mixed/duplicate pair declarations refuse `E_SEPARATION`. `raw_forged_summary` cannot use a return declaration to license ordinary overlapping dynamic borrows. |
+| Untrusted summaries | Raw malformed/mixed/duplicate pair declarations refuse `E_SEPARATION`, and so do leaves that never exist together (`raw_exclusive_variants`). `raw_forged_summary` cannot use a return declaration to license ordinary overlapping dynamic borrows. |
 | Serialization | `transport_core.vva` round-trips valid text, program/function binary, and malformed flag combinations through the real decoder and checker. |
 | Authenticated imports | The core fixture rejects forged and stale imported signatures with `E_UNIT`. Source units reuse a caller after an in-contract body edit; widening its selected lifetime or changing the body to overlap refuses before replacing the previous image. |
 | Execution/ownership | Both engines preserve 42 through direct, generic, recursive and forwarded calls. `drop_order` expects `BACD`, showing exact old/replacement owner cleanup across a helper return. |
@@ -59,29 +60,20 @@ leaves; independent body checking establishes it. The existing interpreter and
 native split operation remain unchanged. This is executable qualification
 of the rule, not a proof of the whole compiler or generated machine code.
 
-Exactly two unconditional mutable leaves share one exclusive input leaf.
-Result paths use struct fields. A branch join that loses pair correlation can
-still refuse even when separate early returns would pass. Trait/dyn promises,
-variant-conditional results and ambiguous source inputs are outside this slice.
+Two or more mutable leaves share one exclusive input leaf, and the result has no
+other leaf. Result paths use struct fields and enum payloads. A branch join that
+loses pair correlation can still refuse even when separate early returns would
+pass. Trait/dyn promises, a shared reference next to a mutable one and ambiguous
+source inputs are outside this slice.
 Other return origins keep their existing conservative behavior.
 
 ## Generalization design note
 
-N-way transport can declare one group of result paths and require a complete
-pairwise proof at each return. The call should mint one local group identity
-with distinct child edges; neither a producer-assigned group name nor a group
-length proves separation. Multiple groups would need explicit parent/input
-binding and a checked identity model.
+Multiple groups in one result would need explicit parent/input binding and a
+checked identity model; neither a producer-assigned group name nor a group
+length proves separation.
 
 Range splitting additionally needs a checked footprint relation, including
 empty ranges and nested subdivisions. The existing element operation does not
 prove arbitrary arithmetic separation. A dedicated checked range operation or
 a validated interval proof can supply the common separating ancestor.
-
-Option/Result forms need a variant-conditioned group: every success execution
-carries all required leaves and their common owner, while failure carries no
-separated loans (or explicitly returns the original exclusive input). Each
-reachable variant must satisfy its own initialization and lifetime contract.
-The checker must retain variant correlation instead of unioning independent
-leaf alternatives. These forms should compose with typed error information,
-N-way groups and ranges without changing the call-local identity principle.

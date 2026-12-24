@@ -933,8 +933,9 @@ impl Compiler<'_> {
         Some(leaves)
     }
 
-    /// Two exclusive result leaves with one lifetime-selected input state the
-    /// relational claim already. Only independent body checking proves it.
+    /// Exclusive result leaves that can exist together and have one
+    /// lifetime-selected input state the relational claim already. Only
+    /// independent body checking proves it.
     pub(super) fn disjoint_return_contract(
         &self, source_index: usize, source: &a::Function, locals: &[ir::Local], result: usize,
     ) -> Result<Option<Vec<ir::ReturnLeaf>>> {
@@ -945,9 +946,14 @@ impl Compiler<'_> {
         };
         if !supported { return Ok(None); }
         let outputs = self.signature_leaves(source, source_index, source.result, result, false);
-        if outputs.len() != 2usize || outputs.len() != crate::check::reference_paths(&self.types, result).len()
+        if outputs.len() < 2usize || outputs.len() != crate::check::reference_paths(&self.types, result).len()
             || outputs.iter().any(|output| !output.mutable || output.path.iter().any(|projection|
-                !matches!(projection, ir::Projection::Field(_)))) { return Ok(None); }
+                !matches!(projection, ir::Projection::Field(_) | ir::Projection::VariantField(_, _)))) { return Ok(None); }
+        let mut together = false;
+        for right in 0usize..outputs.len() {
+            for left in 0usize..right { together |= !crate::check::exclusive_paths(&outputs[left].path, &outputs[right].path); }
+        }
+        if !together { return Ok(None); }
         let elided = self.return_elision(source_index, locals, result)?;
         let missing = source.params.len();
         let mut selected = missing;

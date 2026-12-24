@@ -1602,33 +1602,38 @@ left the slot. The cut is part of the identity of a source, so no join merges th
 two names. The contract needs a direct call: dynamic slots, witnesses and callable
 binding refuse it. [Accepted, refused and forged cases](../tests/conformance/taken/).
 
-### Disjoint returned pairs
+### Disjoint returned references
 
-A function may declare exactly two `disjoint` leaves, for example:
+A function may declare a group of `disjoint` leaves, for example the pair in an
+`Option`:
 
 ```text
-return-leaf 0 field 0 disjoint 0
-return-leaf 0 field 1 disjoint 0
+return-leaf 0 variant 1 0 field 0 disjoint 0
+return-leaf 0 variant 1 0 field 1 disjoint 0
 ```
 
-Both outputs must be unconditional mutable reference leaves, reached only through
-struct fields. They must select the same single exclusive input reference leaf.
-The mode is bounded, not exact. Duplicate/missing leaves, mixed modes, shared
-inputs, incompatible owners and variant-dependent results refuse `E_SEPARATION`
-or the ordinary origin/type diagnostic.
+The group covers every leaf of the result. Each output must be a mutable
+reference leaf, reached only through struct fields and enum payloads. At least
+two of them must be able to exist together: leaves of different variants of one
+enum place cannot. All must select the same single exclusive input reference
+leaf. The mode is bounded, not exact. Duplicate/missing leaves, mixed modes,
+shared inputs or outputs and incompatible owners refuse `E_SEPARATION` or the
+ordinary origin/type diagnostic.
 
 `ReturnLeaf.separated` is untrusted interface data. At each reachable `return`,
-the checker requires both actual loans and verifies every cross-product of their
-possible source bounds is disjoint under the existing origin/partition comparison.
-Distinct ordinary fields and opposite private partition siblings can establish
-that fact. Ordinary return-origin checks independently bind both leaves to the
+the checker requires the actual loan of every leaf, or the fact that the payload
+which holds it is absent. For every two leaves that can exist together it
+verifies that each cross-product of their possible source bounds is disjoint
+under the existing origin/partition comparison.
+Distinct ordinary fields and different private partition edges of one operation
+can establish that fact. Ordinary return-origin checks independently bind all leaves to the
 same selected input. The checker does not infer this relation from a union of observations
 across returns. Missing branch correlation can therefore cause a conservative
 refusal, while distinct return instructions are checked separately.
 
 At a direct call, mapped input provenance keeps its existing partition prefixes,
 owner, parent loans and scoped permissions. Only then does the checker append
-opposite sides at the caller's instruction position, before validating the output
+one edge per leaf at the caller's instruction position, before validating the output
 view. That position cannot be reused while a live loan or retained source-region
 effect still contains it. Whole-input exclusivity and loop-state checks remain
 mandatory. Recursive calls cannot refresh an owner borrowed by an earlier pair.

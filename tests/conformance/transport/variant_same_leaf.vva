@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+enum P<'a> { One(&'a mut i64), Both(&'a mut i64, &'a mut i64) }
+fn part<'a>(v: &'a mut [i64], k: usize) -> P<'a> { if k == 1 { return P::One(&mut v[0]); } let (a, b) = v.disjoint_mut(0usize, 1); let x = &mut *a; P::Both(x, a) }
+pub fn probe() -> i64 { let mut v = [1i64, 2]; match part(&mut v, 2) { P::One(a) => *a, P::Both(a, b) => { *a = 3; *b } } }

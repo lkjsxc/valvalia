@@ -122,7 +122,7 @@
   and `insert` use checked source.
   [Qualification](../tests/disjoint-loans/README.md)
 - Fixed-array borrows use checked slots for in-bounds literals.
-- Ordinary lifetimes carry two disjoint mutable results from one exclusive input.
+- Ordinary lifetimes carry disjoint mutable results from one exclusive input, also in `Option` and other enums.
   [Return contracts](../tests/transport/README.md)
 - Source BinaryHeap and stable Vec sort_by_key preserve affine payloads.
   [Ordering, permutation and cleanup](../tests/collection-ordering/README.md)

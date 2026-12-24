@@ -8,15 +8,16 @@ pub(super) fn declared(function: &Function) -> bool {
     }
 }
 
-/// This fragment has one unconditional pair and one exclusive input leaf.
+/// This fragment has one group of leaves from one exclusive input leaf. A leaf
+/// is reached through struct fields and enum payloads, and at least two leaves
+/// can exist together.
 pub(super) fn valid(types: &[Type], function: &Function, leaves: &[ReturnLeaf]) -> bool {
     if !leaves.iter().any(|leaf| leaf.separated) { return true; }
-    if leaves.len() != 2usize { return false; }
     let LeafOrigin::Inputs { inputs: selected, .. } = &leaves[0].origin else { return false; };
     if selected.len() != 1usize { return false; }
     for leaf in leaves {
         if !leaf.separated || leaf.projections.iter().any(|projection|
-            !matches!(projection, Projection::Field(_))) { return false; }
+            !matches!(projection, Projection::Field(_) | Projection::VariantField(_, _))) { return false; }
         let Some(output) = projected_type(types, function.result, &leaf.projections) else { return false; };
         if !matches!(types[output].kind, TypeKind::Ref { mutable: true, .. }) { return false; }
         let LeafOrigin::Inputs { inputs, exact: false } = &leaf.origin else { return false; };
@@ -28,7 +29,14 @@ pub(super) fn valid(types: &[Type], function: &Function, leaves: &[ReturnLeaf]) 
         if !matches!(types[ty].kind, TypeKind::Ref { mutable: true, .. }) { return false; }
         if &selected[0] != input { return false; }
     }
-    leaves[0].projections != leaves[1].projections
+    let mut together = false;
+    for right in 0usize..leaves.len() {
+        for left in 0usize..right {
+            if leaves[left].projections == leaves[right].projections { return false; }
+            together |= !exclusive_paths(&leaves[left].projections, &leaves[right].projections);
+        }
+    }
+    together
 }
 
 pub(super) fn fresh_site(state: &State, site: usize, line: usize) -> Result<(), Diagnostic> {
@@ -61,28 +69,44 @@ pub(super) fn instantiate(
 
 /// Check simultaneous leaves at each normal return. Unioning observations
 /// across returns would lose branch correlation and is not proof of separation.
+/// A payload leaf that is proven absent here holds no reference to compare.
 pub(super) fn returned(
     function: &Function, value: &Provenance, line: usize,
 ) -> Result<(), Diagnostic> {
     if !declared(function) { return Ok(()); }
     let Some(ReturnSource::Leaves(leaves)) = &function.return_source else { unreachable!() };
-    let left = value.loans.iter().find(|loan| loan.holder.projections == leaves[0].projections);
-    let right = value.loans.iter().find(|loan| loan.holder.projections == leaves[1].projections);
-    let (Some(left), Some(right)) = (left, right) else {
-        return Err(error(line, "E_SEPARATION", "disjoint return contract requires both live result leaves"));
-    };
-    if left.sources.is_empty() || right.sources.is_empty()
-        || overlaps_sources(&left.sources, &right.sources) {
-        return Err(error(line, "E_SEPARATION", &format!("returned leaves {} and {} may overlap through input {}",
-            output_name(&leaves[0]), output_name(&leaves[1]), input_name(function, &leaves[0]))));
+    let mut live: Vec<(usize, usize)> = Vec::new();
+    for at in 0usize..leaves.len() {
+        let path = &leaves[at].projections;
+        if let Some(loan) = value.loans.iter().position(|loan| &loan.holder.projections == path) {
+            if value.loans[loan].sources.is_empty() { return Err(missing(line)); }
+            live.push((at, loan));
+        } else if !path.iter().any(|step| matches!(step, Projection::VariantField(_, _)))
+            || !value.absent.iter().any(|absent| &absent.projections == path) {
+            return Err(missing(line));
+        }
+    }
+    for right in 0usize..live.len() {
+        for left in 0usize..right {
+            let (a, first) = live[left];
+            let (b, second) = live[right];
+            if !exclusive_paths(&leaves[a].projections, &leaves[b].projections)
+                && overlaps_sources(&value.loans[first].sources, &value.loans[second].sources) {
+                return Err(error(line, "E_SEPARATION", &format!("returned leaves {} and {} may overlap through input {}",
+                    output_name(&leaves[a]), output_name(&leaves[b]), input_name(function, &leaves[a]))));
+            }
+        }
     }
     Ok(())
+}
+fn missing(line: usize) -> Diagnostic {
+    error(line, "E_SEPARATION", "disjoint return contract requires every live result leaf")
 }
 
 fn output_name(leaf: &ReturnLeaf) -> String {
     let mut name = "result".to_string();
     for projection in &leaf.projections {
-        if let Projection::Field(index) = projection { name.push_str(&format!(".{index}")); }
+        if let Projection::Field(index) | Projection::VariantField(_, index) = projection { name.push_str(&format!(".{index}")); }
     }
     name
 }

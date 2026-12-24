@@ -17,7 +17,7 @@ pub mod check {
         proved_call_requires, proved_index_bounds, is_copy, is_data, place_type, is_view,
         authority_summaries, authority_fact, check_all, recheck_all, check_all_cached,
         recheck_all_cached, check};
-    pub(crate) use self::kernel::{refactor_equivalence, scoped, projected_type, reference_paths, class_path, takes, shared_view, forbidden_element,
+    pub(crate) use self::kernel::{refactor_equivalence, scoped, projected_type, reference_paths, exclusive_paths, class_path, takes, shared_view, forbidden_element,
         place_writable, borrowed_projection, refine_return_contracts, invalid_obligation_payload,
         GuardSite, invariant_guards, instruction_reachability, proved_residual_sites, cursor_replay};
     pub mod driver;

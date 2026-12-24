@@ -1,0 +1,4 @@
+// expect: value 343
+// witness: {}
+fn first<'a, T>(v: &'a mut [T]) -> Option<(&'a mut T, &'a mut [T])> { if v.len() == 0 { return None; } let (a, b) = v.split_at_mut(1); Some((&mut a[0], b)) }
+pub fn probe() -> i64 { let mut v = ["a", "bb", "ccc"]; if let Some((a, b)) = first(&mut v) { *a = b[1]; b[0] = "dddd"; } (v[0].len() * 100 + v[1].len() * 10 + v[2].len()) as i64 }

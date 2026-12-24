@@ -1,0 +1,29 @@
+// expect: reject E_BORROW
+// As in group_put_back, but the whole view goes back into the slot. The next item would
+// overlap this one.
+fn three(v: &mut [usize]) -> Option<(&mut usize, &mut usize, &mut [usize])> {
+    if v.len() < 2 { return None; }
+    let (a, b) = v.split_at_mut(1);
+    let (b, c) = b.split_at_mut(1);
+    Some((&mut a[0], &mut b[0], c))
+}
+struct Pairs<'a> { rest: Option<&'a mut [usize]> }
+impl<'a> Pairs<'a> {
+    fn next(&mut self) -> Option<(&'a mut usize, &'a mut usize)> {
+        let r = self.rest.take()?;
+        let (a, b, _t) = three(&mut *r)?;
+        self.rest = Some(r);
+        Some((a, b))
+    }
+}
+pub fn probe() -> usize {
+    let mut v = [1usize, 2, 3, 4, 5, 6];
+    {
+        let mut it = Pairs { rest: Some(&mut v) };
+        let first = it.next();
+        let second = it.next();
+        if let (Some((a, b)), Some((c, d))) = (first, second) { *a += *d; *b += *c; *c += *a; *d += *b; }
+    }
+    v[0] + 10 * v[1] + 100 * v[2] + 1000 * v[3] + 10000 * v[4] + 100000 * v[5]
+}
+// diagnostic: 15:26: E_BORROW r.* conflicts with exclusive borrow held by a (created at 14:26)
