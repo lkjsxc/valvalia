@@ -451,6 +451,8 @@ impl<T: PartialEq> VecContains<T> for [T] {
 }
 
 pub trait VecAccessMut<T> {
+    /// Exchange all elements with an equally long slice.
+    fn swap_with_slice(&mut self, other: &mut [T]);
     fn first_mut<'a>(&'a mut self) -> Option<&'a mut T>;
     fn get_mut<'a, I: SliceIndex<T>>(&'a mut self, index: I) -> Option<&'a mut I::Output>;
     /// Store one new value from each call, in order. No copying contract is needed.
@@ -458,6 +460,7 @@ pub trait VecAccessMut<T> {
     fn last_mut<'a>(&'a mut self) -> Option<&'a mut T>;
 }
 impl<T> VecAccessMut<T> for Vec<T> {
+    fn swap_with_slice(&mut self, other: &mut [T]) { self.as_mut_slice().swap_with_slice(other) }
     fn first_mut<'a>(&'a mut self) -> Option<&'a mut T> {
         if self.len() == 0 { Option::None } else { Option::Some(&mut self[0usize]) }
     }
@@ -473,6 +476,16 @@ impl<T> VecAccessMut<T> for Vec<T> {
     }
 }
 impl<T> VecAccessMut<T> for [T] {
+    fn swap_with_slice(&mut self, other: &mut [T]) {
+        if self.len() != other.len() {
+            panic!("destination and source slices have different lengths");
+        }
+        let mut index = 0usize;
+        while index < self.len() {
+            std::mem::swap(&mut self[index], &mut other[index]);
+            index += 1;
+        }
+    }
     fn first_mut<'a>(&'a mut self) -> Option<&'a mut T> {
         if self.len() == 0 { Option::None } else { Option::Some(&mut self[0usize]) }
     }
@@ -498,9 +511,6 @@ pub trait SliceClone<T: Clone> {
     fn to_vec(&self) -> Vec<T>;
     /// Clone every element of an equally long slice over this one.
     fn clone_from_slice(&mut self, source: &[T]);
-    /// Exchange all elements with an equally long slice. A slice cannot vacate
-    /// a slot, so each element of this slice is cloned once, as in `swap`.
-    fn swap_with_slice(&mut self, other: &mut [T]);
 }
 impl<T: Clone> SliceClone<T> for [T] {
     fn to_vec(&self) -> Vec<T> {
@@ -513,17 +523,6 @@ impl<T: Clone> SliceClone<T> for [T] {
             panic!("destination and source slices have different lengths");
         }
         __valvalia_slice_copy(self, source);
-    }
-    fn swap_with_slice(&mut self, other: &mut [T]) {
-        if self.len() != other.len() {
-            panic!("destination and source slices have different lengths");
-        }
-        let mut index = 0usize;
-        while index < self.len() {
-            let saved = self[index].clone();
-            self[index] = std::mem::replace(&mut other[index], saved);
-            index += 1;
-        }
     }
 }
 
@@ -1366,37 +1365,68 @@ impl<T: Ord> VecSortUnstable<T> for Vec<T> {
     }
 }
 
-/// Slices cannot vacate a slot, so in-place slice permutation clones each
-/// moved element once and replaces the original: these need `T: Clone`,
-/// unlike the Vec versions, until a checked slot exchange exists.
-pub trait SlicePermute<T: Clone> {
+/// A slice cannot vacate a slot, so every move here exchanges two of them.
+pub trait SlicePermute<T> {
     fn rotate_left(&mut self, mid: usize);
     fn rotate_right(&mut self, count: usize);
     fn swap(&mut self, a: usize, b: usize);
     fn reverse(&mut self);
-    fn fill(&mut self, value: T);
+    fn fill(&mut self, value: T) where T: Clone;
     fn sort_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, compare: F);
     fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F);
     fn sort_by_cached_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F);
     fn sort_unstable_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, compare: F);
     fn sort_unstable_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F);
 }
-fn sort_slice<T: Clone, F: FnMut(&T, &T) -> bool>(target: &mut [T], before: F) {
-    let mut values: Vec<T> = Vec::new();
-    let mut index = 0usize;
-    while index < target.len() {
-        values.push(target[index].clone());
-        index += 1;
+/// Sort the positions first, then move each element once along its cycle. The
+/// comparisons are those of the Vec sort, and a comparison that panics leaves
+/// every element in its place.
+fn sort_slice<T, F: FnMut(&T, &T) -> bool>(target: &mut [T], mut before: F) {
+    let mut order = sorted_positions(target.len(), |left: usize, right: usize| before(&target[left], &target[right]));
+    settle(target, &mut order);
+}
+/// The merge of `stable_sort` over positions, which can be copied, so no run
+/// needs an empty slot. It asks `before` the same questions in the same order.
+fn sorted_positions<F: FnMut(usize, usize) -> bool>(count: usize, mut before: F) -> Vec<usize> {
+    let mut order: Vec<usize> = Vec::with_capacity(count);
+    for index in 0usize..count { order.push(index); }
+    let mut merged: Vec<usize> = Vec::with_capacity(count);
+    let mut width = 1usize;
+    while width < count {
+        merged.clear();
+        let mut start = 0usize;
+        while start < count {
+            let middle = if width < count - start { start + width } else { count };
+            let end = if width < count - middle { middle + width } else { count };
+            let mut left = start;
+            let mut right = middle;
+            while left < middle && right < end {
+                let (first, second) = (order[left], order[right]);
+                if before(first, second) { merged.push(first); left += 1; } else { merged.push(second); right += 1; }
+            }
+            merged.extend_from_slice(&order[left..middle]);
+            merged.extend_from_slice(&order[right..end]);
+            start = end;
+        }
+        std::mem::swap(&mut order, &mut merged);
+        width = if width > count / 2 { count } else { width * 2 };
     }
-    stable_sort(&mut values, before);
-    let mut sorted = crate::iter::owned(values);
-    index = 0usize;
-    while let Option::Some(value) = crate::iter::__valvalia_next(&mut sorted) {
-        target[index] = value;
-        index += 1;
+    order
+}
+/// Slot `i` receives the element that is now in slot `order[i]`.
+fn settle<T>(target: &mut [T], order: &mut [usize]) {
+    for start in 0usize..order.len() {
+        // The element of `start` travels ahead until its own slot comes up.
+        let mut slot = start;
+        loop {
+            let from = std::mem::replace(&mut order[slot], slot);
+            if from == start { break; }
+            target.swap(slot, from);
+            slot = from;
+        }
     }
 }
-impl<T: Clone> SlicePermute<T> for [T] {
+impl<T> SlicePermute<T> for [T] {
     // Reversing both parts and then the whole moves the first part last.
     fn rotate_left(&mut self, mid: usize) {
         if mid > self.len() { panic!("mid <= self.len()"); }
@@ -1410,24 +1440,24 @@ impl<T: Clone> SlicePermute<T> for [T] {
         self.rotate_left(mid);
     }
     fn swap(&mut self, a: usize, b: usize) {
-        if a == b {
-            if a >= self.len() { panic!("swap index should be < len"); }
-            return;
-        }
-        let (left, right) = self.disjoint_mut(a, b);
-        let saved = left.clone();
-        let old_right = std::mem::replace(right, saved);
-        *left = old_right;
+        let (low, high) = if a < b { (a, b) } else { (b, a) };
+        // A bad index is an index fault here, not a bad split.
+        let _ = &self[high];
+        if low == high { return; }
+        let (front, back) = self.split_at_mut(high);
+        std::mem::swap(&mut front[low], &mut back[0]);
     }
     fn reverse(&mut self) {
-        let len = self.len();
+        let half = self.len() / 2;
+        let (front, back) = self.split_at_mut(half);
+        let last = back.len();
         let mut index = 0usize;
-        while index < len / 2 {
-            self.swap(index, len - 1 - index);
+        while index < half {
+            std::mem::swap(&mut front[index], &mut back[last - 1 - index]);
             index += 1;
         }
     }
-    fn fill(&mut self, value: T) {
+    fn fill(&mut self, value: T) where T: Clone {
         // As in extend_from_slice, a short fill never repays the bulk copy.
         let bulk = self.len() >= 64 && __valvalia_scalar::<T>();
         let mut filled = if bulk { 32usize } else { self.len() };
@@ -1448,16 +1478,12 @@ impl<T: Clone> SlicePermute<T> for [T] {
     fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
         sort_slice(self, |left: &T, right: &T| key(right) >= key(left));
     }
-    fn sort_by_cached_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F) {
+    fn sort_by_cached_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
         if self.len() < 2 { return; }
-        let mut values = self.to_vec();
-        values.sort_by_cached_key(key);
-        let mut sorted = crate::iter::owned(values);
-        let mut index = 0usize;
-        while let Option::Some(value) = crate::iter::__valvalia_next(&mut sorted) {
-            self[index] = value;
-            index += 1;
-        }
+        let mut keys: Vec<K> = Vec::with_capacity(self.len());
+        for index in 0usize..self.len() { keys.push(key(&self[index])); }
+        let mut order = sorted_positions(keys.len(), |left: usize, right: usize| keys[left] <= keys[right]);
+        settle(self, &mut order);
     }
     fn sort_unstable_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, mut compare: F) {
         sort_slice(self, |left: &T, right: &T| compare(left, right) != crate::cmp::Ordering::Greater);
@@ -1466,11 +1492,11 @@ impl<T: Clone> SlicePermute<T> for [T] {
         sort_slice(self, |left: &T, right: &T| key(right) >= key(left));
     }
 }
-pub trait SliceSort<T: Clone + Ord> {
+pub trait SliceSort<T: Ord> {
     fn sort(&mut self);
     fn sort_unstable(&mut self);
 }
-impl<T: Clone + Ord> SliceSort<T> for [T] {
+impl<T: Ord> SliceSort<T> for [T] {
     fn sort(&mut self) {
         sort_slice(self, |left: &T, right: &T| *left <= *right);
     }
@@ -1739,6 +1765,7 @@ impl<T, const N: usize> VecAccess<T> for [T; N] {
     fn last<'a>(&'a self) -> Option<&'a T> { self.as_slice().last() }
 }
 impl<T, const N: usize> VecAccessMut<T> for [T; N] {
+    fn swap_with_slice(&mut self, other: &mut [T]) { self.as_mut_slice().swap_with_slice(other) }
     fn first_mut<'a>(&'a mut self) -> Option<&'a mut T> { self.as_mut_slice().first_mut() }
     fn get_mut<'a, I: SliceIndex<T>>(&'a mut self, index: I) -> Option<&'a mut I::Output> { self.as_mut_slice().get_mut(index) }
     fn fill_with<F: FnMut() -> T>(&mut self, function: F) { self.as_mut_slice().fill_with(function) }
@@ -1747,12 +1774,10 @@ impl<T, const N: usize> VecAccessMut<T> for [T; N] {
 impl<T: Clone, const N: usize> SliceClone<T> for [T; N] {
     fn to_vec(&self) -> Vec<T> { self.as_slice().to_vec() }
     fn clone_from_slice(&mut self, source: &[T]) { self.as_mut_slice().clone_from_slice(source) }
-    fn swap_with_slice(&mut self, other: &mut [T]) { self.as_mut_slice().swap_with_slice(other) }
 }
 impl<T: Clone> SliceClone<T> for Vec<T> {
     fn to_vec(&self) -> Vec<T> { self.as_slice().to_vec() }
     fn clone_from_slice(&mut self, source: &[T]) { self.as_mut_slice().clone_from_slice(source) }
-    fn swap_with_slice(&mut self, other: &mut [T]) { self.as_mut_slice().swap_with_slice(other) }
 }
 impl<T: PartialEq, const N: usize> SequencePrefix<T> for [T; N] {
     fn strip_prefix<'a>(&'a self, prefix: &[T]) -> Option<&'a [T]> { self.as_slice().strip_prefix(prefix) }
@@ -1763,19 +1788,19 @@ impl<T: PartialEq, const N: usize> SequencePrefix<T> for [T; N] {
 impl<T, const N: usize> SliceSplitSource<T> for [T; N] {
     fn split<'a, F: FnMut(&T) -> bool>(&'a self, predicate: F) -> SliceSplit<'a, T, F> { self.as_slice().split(predicate) }
 }
-impl<T: Clone, const N: usize> SlicePermute<T> for [T; N] {
+impl<T, const N: usize> SlicePermute<T> for [T; N] {
     fn rotate_left(&mut self, mid: usize) { self.as_mut_slice().rotate_left(mid) }
     fn rotate_right(&mut self, count: usize) { self.as_mut_slice().rotate_right(count) }
     fn swap(&mut self, a: usize, b: usize) { self.as_mut_slice().swap(a, b) }
     fn reverse(&mut self) { self.as_mut_slice().reverse() }
-    fn fill(&mut self, value: T) { self.as_mut_slice().fill(value) }
+    fn fill(&mut self, value: T) where T: Clone { self.as_mut_slice().fill(value) }
     fn sort_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, compare: F) { self.as_mut_slice().sort_by(compare) }
     fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F) { self.as_mut_slice().sort_by_key(key) }
     fn sort_by_cached_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F) { self.as_mut_slice().sort_by_cached_key(key) }
     fn sort_unstable_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, compare: F) { self.as_mut_slice().sort_unstable_by(compare) }
     fn sort_unstable_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F) { self.as_mut_slice().sort_unstable_by_key(key) }
 }
-impl<T: Clone + Ord, const N: usize> SliceSort<T> for [T; N] {
+impl<T: Ord, const N: usize> SliceSort<T> for [T; N] {
     fn sort(&mut self) { self.as_mut_slice().sort() }
     fn sort_unstable(&mut self) { self.as_mut_slice().sort_unstable() }
 }

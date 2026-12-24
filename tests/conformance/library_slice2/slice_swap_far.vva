@@ -1,0 +1,7 @@
+// expect: trap R0003
+// An index far past the end is the same fault as one at the length.
+pub fn probe() -> i32 {
+    let mut values = vec![1i64, 2];
+    values[..].swap(5, 0);
+    values[0] as i32
+}

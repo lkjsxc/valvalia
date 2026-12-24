@@ -1,0 +1,9 @@
+// expect: trap R0003
+// Rust checks the index even when both name one slot.
+pub fn probe() -> i32 {
+    let mut values = [1i64, 2];
+    values.swap(1, 1);
+    let index = values.len();
+    values.swap(index, index);
+    values[0] as i32
+}

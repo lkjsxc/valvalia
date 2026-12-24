@@ -1218,10 +1218,9 @@ Slices and Vec share `split_at`, `chunks`, `chunks_exact`,
 so duplicates return the same index. `chunks_exact(size)` returns
 [`ChunksExact`](../tests/conformance/library_slice4/chunks_exact_rest.vva), whose
 `remainder()` is the tail that fills no chunk. In-place slice permutation (`swap`,
-`reverse`, `fill`, `sort`, `sort_by`, `sort_by_key` and the unstable names)
-cannot vacate a slot: it clones each moved element once and requires
-`T: Clone` until a checked slot exchange exists. `swap_with_slice` has the same
-limit and clones each element of its receiver once; Rust needs no `Clone` there.
+`reverse`, `rotate_left`, `swap_with_slice`, `sort`, `sort_by`, `sort_by_key` and
+the unstable names) moves elements by exchanging slots, so it needs no `Clone`
+([cases](../tests/conformance/library_slice5/slice_permute_owners.vva)).
 `copy_within` (for `T: Copy`, with overlap), `clone_from_slice` and `swap_with_slice`
 work on Vec, arrays and subslices and panic on the lengths and ranges that Rust
 rejects ([cases](../tests/conformance/library_slice4/slice_moves.vva)). `chunks_exact_mut` remains

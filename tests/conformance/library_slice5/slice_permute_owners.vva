@@ -1,0 +1,65 @@
+// expect: value 0
+// Slices and arrays move their elements in place, so nothing here is Clone.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Owner { key: i32, name: String }
+fn own(key: i32, name: &str) -> Owner { Owner { key, name: String::from(name) } }
+fn names(items: &[Owner]) -> String {
+    let mut text = String::new();
+    for item in items { text.push_str(&item.name); }
+    text
+}
+fn five() -> Vec<Owner> { vec![own(3, "a"), own(1, "b"), own(3, "c"), own(2, "d"), own(1, "e")] }
+fn moves() -> i32 {
+    let mut all = five();
+    let part = &mut all[1..];
+    part.swap(0, 3); part.swap(2, 2);
+    if names(part) != "ecdb" { return 1; }
+    part.reverse();
+    if names(part) != "bdce" { return 2; }
+    part.rotate_left(1);
+    if names(part) != "dceb" { return 3; }
+    part.rotate_right(2);
+    if names(part) != "ebdc" { return 4; }
+    let mut other = vec![own(0, "w"), own(0, "x"), own(0, "y"), own(0, "z")];
+    part.swap_with_slice(&mut other);
+    if names(&all) != "awxyz" || names(&other) != "ebdc" { return 5; }
+    0
+}
+fn sorts() -> i32 {
+    let mut all = five();
+    all[..].sort_by_key(|item| item.key);
+    if names(&all) != "bedac" { return 1; }
+    let mut all = five();
+    all[1..].sort_by(|left, right| right.key.cmp(&left.key));
+    if names(&all) != "acdbe" { return 2; }
+    let mut all = five();
+    let mut calls = 0;
+    all[..4].sort_by_cached_key(|item| { calls += 1; item.key });
+    if names(&all) != "bdace" || calls != 4 { return 3; }
+    let mut fixed = [own(2, "p"), own(1, "r"), own(1, "q")];
+    fixed.sort();
+    if names(&fixed) != "qrp" { return 4; }
+    fixed.sort_unstable_by(|left, right| right.name.cmp(&left.name));
+    if names(&fixed) != "rqp" { return 5; }
+    let mut boxes = [Box::new(3), Box::new(1), Box::new(2)];
+    boxes[..].sort_unstable();
+    if *boxes[0] != 1 || *boxes[2] != 3 { return 6; }
+    0
+}
+fn many() -> i32 {
+    let mut values: Vec<Box<u32>> = Vec::new();
+    let mut state = 7u32;
+    for _ in 0..200 { state = (state * 137 + 29) % 1009; values.push(Box::new(state)); }
+    let mut expected: Vec<u32> = Vec::new();
+    for value in &values { expected.push(**value); }
+    expected.sort();
+    values[..].sort();
+    for index in 0..200 { if *values[index] != expected[index] { return 1; } }
+    0
+}
+pub fn probe() -> i32 {
+    if moves() != 0 { return moves(); }
+    if sorts() != 0 { return 10 + sorts(); }
+    if many() != 0 { return 20; }
+    0
+}

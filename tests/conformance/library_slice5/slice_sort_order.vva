@@ -1,0 +1,20 @@
+// expect: value 0
+// A slice sort asks for the same comparisons as the Vec sort, at every length.
+pub fn probe() -> i32 {
+    let mut state = 5u32;
+    for count in 0..70 {
+        let mut values: Vec<(u32, usize)> = Vec::new();
+        for index in 0..count { state = (state * 137 + 29) % 1009; values.push((state % 9, index)); }
+        let mut whole = values.clone();
+        let mut asked: Vec<(usize, usize)> = Vec::new();
+        let mut again: Vec<(usize, usize)> = Vec::new();
+        whole.sort_by(|a, b| { asked.push((a.1, b.1)); a.0.cmp(&b.0) });
+        values[..].sort_by(|a, b| { again.push((a.1, b.1)); a.0.cmp(&b.0) });
+        if whole != values || asked != again { return count as i32 + 1; }
+        for index in 1..count { if (values[index - 1].0, values[index - 1].1) >= (values[index].0, values[index].1) { return 100; } }
+        let copy = values.clone();
+        values[..].reverse();
+        for index in 0..count { if values[index] != copy[count - 1 - index] { return 200; } }
+    }
+    0
+}
