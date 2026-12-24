@@ -170,6 +170,9 @@ pub(crate) fn collect(program: &a::Program) -> Result<MacroOrigins, String> {
         range(&mut result.expressions, start.exprs, end.exprs, index);
         range(&mut result.blocks, start.blocks, end.blocks, index);
         range(&mut result.patterns, start.patterns, end.patterns, index);
+        // An assignment can gain its nodes after its expansion was parsed.
+        for id in &expansion.expressions { result.expressions.insert(*id, index); }
+        for id in &expansion.patterns { result.patterns.insert(*id, index); }
         items(&mut result.items, 0usize, start.functions, end.functions, index);
         items(&mut result.items, 1usize, start.structs, end.structs, index);
         items(&mut result.items, 2usize, start.enums, end.enums, index);

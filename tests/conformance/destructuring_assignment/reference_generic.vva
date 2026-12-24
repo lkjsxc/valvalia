@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+// The body of a generic function is refused before any call.
+fn unused<T>(pair: &(T, T), first: &T) { let mut a = first; (a, _) = pair; }
+pub fn probe() -> usize { 0 }

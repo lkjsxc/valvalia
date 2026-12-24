@@ -1,0 +1,33 @@
+// expect: value 0
+// `..` leaves the other fields of a struct value, which drop with the value.
+use std::cell::RefCell;
+struct D<'a>(&'a RefCell<String>, char);
+impl<'a> Drop for D<'a> { fn drop(&mut self) { self.0.borrow_mut().push(self.1); } }
+struct Guard<'a> { text: D<'a>, note: D<'a>, size: usize }
+struct Line<T> { start: T, end: T, name: Vec<u8> }
+fn guard<'a>(log: &'a RefCell<String>, text: char, note: char) -> Guard<'a> {
+    Guard { text: D(log, text), note: D(log, note), size: 7 }
+}
+fn ends<T>(line: Line<T>, mut start: T, mut end: T) -> (T, T) {
+    Line { start, end, .. } = line;
+    (end, start)
+}
+pub fn probe() -> usize {
+    let log = RefCell::new(String::new());
+    {
+        let mut text = D(&log, 'a'); let mut size = 0usize;
+        Guard { text, .. } = guard(&log, 'b', 'c');
+        log.borrow_mut().push('|');
+        Guard { size, text: _, .. } = guard(&log, 'd', 'e');
+        log.borrow_mut().push('|');
+        Guard { .. } = guard(&log, 'f', 'g');
+        log.borrow_mut().push('|');
+        if size != 7 { return 1; }
+    }
+    if log.borrow().as_str() != "ca|de|fg|b" { return 2; }
+    let mut slots = [0usize; 2]; let mut other = 0usize;
+    (Line { start: slots[1], .. }, [other, ..]) = (Line { start: 5, end: 6, name: vec![1] }, [8usize, 9, 10]);
+    if slots[1] != 5 || slots[0] != 0 || other != 8 { return 3; }
+    if ends(Line { start: 1u8, end: 2, name: vec![] }, 0, 0) != (2, 1) { return 4; }
+    0
+}

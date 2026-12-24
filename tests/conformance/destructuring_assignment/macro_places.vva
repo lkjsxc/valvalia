@@ -1,0 +1,12 @@
+// expect: value 0
+macro_rules! swap { ($a:expr, $b:expr) => { ($a, $b) = ($b, $a) }; }
+macro_rules! shift { ($($name:ident),*; $value:expr) => { ($($name,)* _) = $value; }; }
+pub fn probe() -> i32 {
+    let mut a = 1i64; let mut list = vec![2i64, 3];
+    swap!(a, list[1]);
+    if a != 3 || list[1] != 1 { return 1; }
+    let mut b = 0i64;
+    shift!(a, b; (b + 4, a + 5, 6u8));
+    if a != 4 || b != 8 { return 2; }
+    0
+}

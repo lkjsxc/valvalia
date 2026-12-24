@@ -1,0 +1,5 @@
+// expect: reject E_MOVE
+// A value with a destructor cannot lose a field, also where `..` keeps the rest.
+struct Guard { text: String, note: String }
+impl Drop for Guard { fn drop(&mut self) { self.note.clear(); } }
+pub fn probe() -> usize { let mut text = String::new(); Guard { text, .. } = Guard { text: String::from("a"), note: String::new() }; text.len() }

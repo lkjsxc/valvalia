@@ -1,0 +1,2 @@
+// expect: reject E_TYPE
+pub fn probe() -> usize { let pair = (1usize, 2usize); let zero = 0usize; let mut a = &zero; let mut b = 0usize; (b, (a, _)) = (3, &pair); *a + b }

@@ -21,7 +21,10 @@ Expressions execute left to right; logical operators short circuit. Assignment
 and primitive compound assignment evaluate RHS before destination/index expressions,
 then compound assignment reads the old value. Each operand executes once.
 `(a, b) = (b, a)` evaluates the right side once, then assigns from left to right.
-Tuples, arrays, structs, `_` and `..` nest on the left; a struct needs every field.
+Tuples, arrays, structs, `_` and `..` nest on the left. `S { x, .. } = value` leaves
+the other fields, which drop with the value. A macro may write any part of the left side.
+The left side names the value's own shape: `(a, b) = &pair` is E_TYPE where a `let`
+would bind references, so write `(a, b) = *&pair`.
 [Assignment cases](../tests/conformance/destructuring_assignment/).
 A `[T; 0]` binding gives `[]` its element type. An expected `&[T]` or an
 explicit `&[] as &[T]` supplies the same context for a borrowed empty array.

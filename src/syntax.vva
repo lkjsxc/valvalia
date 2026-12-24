@@ -6,6 +6,7 @@ mod unnoticed;
 pub(crate) mod parse_cache;
 pub(crate) mod comptime;
 pub(crate) mod let_chain;
+pub(crate) mod destructure;
 pub(crate) mod suspend;
 pub(crate) mod footprint;
 pub(crate) mod integer_literals;
@@ -1629,6 +1630,7 @@ impl Parser {
     fn add_pattern(&mut self, kind: Pattern, span: Span) -> PatternId {
         let id = self.program.patterns.len();
         self.program.patterns.push(PatternNode {
+            exact: false,
             kind,
             span,
             scope: self.scope,
@@ -4925,8 +4927,9 @@ impl Parser {
                 continue;
             }
             let right = self.expr_bp(if prec == 1 { 1 } else { prec + 1 }, allow_struct)?;
-            if op == "=" && self.destructures(left) {
-                left = self.destructuring_assignment(left, right, span)?;
+            if op == "=" && destructure::ready(&self.program, left) {
+                let whole = self.finish_span(span);
+                left = destructure::lower(&mut self.program, self.expansion, (self.scope, self.block), left, right, whole)?;
                 continue;
             }
             let kind = if prec == 1 {
@@ -4941,72 +4944,6 @@ impl Parser {
             left = self.add_finished_expr(kind, span);
         }
         Ok(left)
-    }
-    fn destructures(&self, target: ExprId) -> bool {
-        match &self.program.exprs[target].kind {
-            Expr::Tuple(_) | Expr::Array(_) | Expr::Struct { .. } => true,
-            Expr::Call { callee, .. } => matches!(&self.program.exprs[*callee].kind, Expr::Path(_)),
-            Expr::Path(path) => path.name == "_",
-            _ => false,
-        }
-    }
-    // `(a, b) = value` is `{ let (x, y) = value; a = x; b = y; }`. The right side is
-    // evaluated once, each place is evaluated at its own assignment, and what no
-    // place has taken is dropped with the block.
-    fn destructuring_assignment(&mut self, target: ExprId, value: ExprId, span: Span) -> Result<ExprId, Diagnostic> {
-        let whole = self.finish_span(span);
-        let right = self.program.exprs[value].span;
-        // The generated reads follow the initializer in source order.
-        let read = Span { start: right.end, end: right.end, ..right };
-        let mut assignments = Vec::new();
-        let pattern = self.assigned_pattern(target, read, &mut assignments)?;
-        let mut statements = vec![Stmt::Let { pattern, ty: None, value: Some(value), span: Span { end: right.end, ..span } }];
-        statements.append(&mut assignments);
-        let block = self.program.blocks.len();
-        self.program.blocks.push(Block { scope: self.scope, parent: self.block, statements, tail: None, span: whole });
-        Ok(self.add_expr(Expr::Block(block), whole))
-    }
-    fn assigned_pattern(&mut self, target: ExprId, read: Span, assignments: &mut Vec<Stmt>) -> Result<PatternId, Diagnostic> {
-        let span = self.program.exprs[target].span;
-        let kind = self.program.exprs[target].kind.clone();
-        let pattern = match kind {
-            Expr::Tuple(values) => Pattern::Tuple(self.assigned_patterns(values, read, assignments)?),
-            Expr::Array(values) => Pattern::Slice(self.assigned_patterns(values, read, assignments)?),
-            Expr::Call { callee, args } => {
-                let Expr::Path(path) = self.program.exprs[callee].kind.clone() else {
-                    return Err(Diagnostic::new(span, "E_PARSE", "invalid left side of an assignment"));
-                };
-                self.program.exprs[callee].kind = Expr::Tuple(Vec::new());
-                Pattern::Variant { path, fields: self.assigned_patterns(args, read, assignments)? }
-            }
-            Expr::Struct { path, fields, base } => {
-                if base.is_some() {
-                    return Err(Diagnostic::new(span, "E_PARSE", "a base value cannot stand on the left side of an assignment"));
-                }
-                let mut patterns = Vec::new();
-                for (name, value) in fields { patterns.push((name, self.assigned_pattern(value, read, assignments)?)); }
-                Pattern::Struct { path, fields: patterns, rest: false }
-            }
-            Expr::Range { start: None, end: None, inclusive: false } => Pattern::Rest,
-            Expr::Path(path) if path.name == "_" => Pattern::Wild,
-            _ => {
-                // The name is taken from the identity of the path that reads it.
-                let name = format!("$let_else{}", self.program.exprs.len());
-                let value = self.add_expr(Expr::Path(Path { qualification: None, bindings: Vec::new(),
-                    declaration: None, name: name.clone(), args: Vec::new() }), read);
-                let assignment = self.add_expr(Expr::Assign { op: "=".to_string(), place: target, value }, span);
-                assignments.push(Stmt::Expr { value: assignment, semicolon: true });
-                return Ok(self.add_pattern(Pattern::Bind { name, mutable: false, by_ref: false, ref_mut: false }, span));
-            }
-        };
-        // Only the pattern keeps the structure of the left side.
-        self.program.exprs[target].kind = Expr::Tuple(Vec::new());
-        Ok(self.add_pattern(pattern, span))
-    }
-    fn assigned_patterns(&mut self, targets: Vec<ExprId>, read: Span, assignments: &mut Vec<Stmt>) -> Result<Vec<PatternId>, Diagnostic> {
-        let mut patterns = Vec::new();
-        for target in targets { patterns.push(self.assigned_pattern(target, read, assignments)?); }
-        Ok(patterns)
     }
     fn expr_list(&mut self, end: &str) -> Result<Vec<ExprId>, Diagnostic> {
         let mut values = Vec::new();
@@ -5648,7 +5585,15 @@ impl Parser {
                     continue;
                 }
                 if self.take("..") {
-                    base = Some(self.expr(true)?);
+                    let dots = self.tokens[self.at - 1usize].span;
+                    // Only the left side of an assignment may end here.
+                    base = Some(if self.is("}") { self.add_expr(destructure::open_base(), dots) } else {
+                        let base = self.expr(true)?;
+                        if destructure::open(&self.program.exprs[base].kind) {
+                            return Err(Diagnostic::new(self.program.exprs[base].span, "E_PARSE", "a range is not a base value"));
+                        }
+                        base
+                    });
                     self.take(",");
                     break;
                 }

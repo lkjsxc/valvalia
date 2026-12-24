@@ -76,6 +76,10 @@ fn range_values(program: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
     for node in &program.exprs {
         match &node.kind {
             Expr::Index { index, .. } => { syntax.insert(*index); }
+            // `S { x, .. }` as a value is refused by its own rule.
+            Expr::Struct { base: Some(base), .. } => {
+                if crate::syntax::destructure::open(&program.exprs[*base].kind) { syntax.insert(*base); }
+            }
             Expr::For { iterator, .. } => {
                 if matches!(program.exprs[*iterator].kind,
                     Expr::Range { start: Some(_), end: Some(_), .. }) {
@@ -128,6 +132,7 @@ impl Expansion<'_> {
     fn pattern(&mut self, kind: Pattern) -> PatternId {
         let id = self.program.patterns.len();
         self.program.patterns.push(PatternNode {
+            exact: false,
             kind,
             scope: self.scope,
             block: None,

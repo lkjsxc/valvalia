@@ -1,0 +1,3 @@
+// expect: reject E_TYPE
+struct S { x: usize, y: usize }
+pub fn probe() -> usize { let s = S { x: 1, y: 2 }; let zero = 0usize; let mut a = &zero; S { x: a, .. } = &s; *a }

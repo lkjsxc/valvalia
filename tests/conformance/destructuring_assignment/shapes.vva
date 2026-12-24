@@ -1,0 +1,31 @@
+// expect: value 0
+struct Point { x: i32, y: i32, z: i32 }
+struct Wrap(i32, u8, i32);
+mod inner { pub struct Deep(pub u64); }
+fn both() -> (u16, [u8; 4]) { (900, [1, 2, 3, 4]) }
+pub fn probe() -> i32 {
+    let mut a = 0i32; let mut b = 0i32; let mut x = 0i32;
+    Point { x, y: a, .. } = Point { x: 1, y: 2, z: 3 };
+    if x != 1 || a != 2 { return 1; }
+    Wrap(a, .., b) = Wrap(4, 5, 6);
+    if a != 4 || b != 6 { return 2; }
+    let mut deep = 0u64;
+    inner::Deep(deep) = inner::Deep(9);
+    if deep != 9 { return 3; }
+    let mut word = 0u16; let mut first = 0u8; let mut last = 0u8;
+    (word, [first, .., last]) = both();
+    if word != 900 || first != 1 || last != 4 { return 4; }
+    (.., b) = (1u8, "two", 7);
+    if b != 7 { return 5; }
+    (Point { z: a, .. }, [b, _]) = (Point { x: 1, y: 2, z: 8 }, [9, 0]);
+    if a != 8 || b != 9 { return 6; }
+    (a,) = (11,);
+    ((a, b)) = (a + 1, a);
+    if a != 12 || b != 11 { return 7; }
+    () = ();
+    _ = both();
+    (_, _) = (a, b);
+    let done = (a, b) = (0, 1);
+    if done != () || a != 0 || b != 1 { return 8; }
+    0
+}

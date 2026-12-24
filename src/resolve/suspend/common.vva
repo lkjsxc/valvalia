@@ -167,7 +167,7 @@ impl Expansion<'_> {
         self.value(Expr::Call { callee, args }, scope, span)
     }
     fn pattern(&mut self, kind: Pattern, scope: ModuleId, span: Span) -> PatternId {
-        self.p.patterns.push(PatternNode { scope, block: None, kind, span });
+        self.p.patterns.push(PatternNode { exact: false, scope, block: None, kind, span });
         self.p.patterns.len() - 1usize
     }
     fn bound(&mut self, name: &str, scope: ModuleId, span: Span) -> PatternId {

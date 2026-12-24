@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+struct S<T> { x: T, y: T }
+fn unused<T>(x: T) -> S<T> { S { x, .. } }
+pub fn probe() -> usize { 0 }

@@ -483,6 +483,7 @@ impl Builder<'_, '_> {
             )
         {
             if let ir::TypeKind::Ref { inner, mutable } = self.compiler.types[ty].kind {
+                if node.exact { return Err(err(node.span, "E_TYPE", crate::syntax::destructure::REFERENCE)); }
                 let mode = Some(borrow.unwrap_or(true) && mutable);
                 let child = self.prepare_pattern_inner(plan, pattern, inner, mode)?;
                 return Ok(plan.add(ty, node.span, PatternKind::Deref(child)));

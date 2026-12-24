@@ -1,0 +1,4 @@
+// expect: reject E_PARSE
+struct S { x: usize, y: usize }
+macro_rules! left { ($place:expr, $base:expr) => { S { x: $place, ..$base } } }
+pub fn probe() -> usize { let s = S { x: 1, y: 2 }; let mut x = 1usize; left!(x, s) = S { x: 3, y: 4 }; x }

@@ -549,6 +549,7 @@ pub(super) fn put_pattern_node(out: &mut Vec<u8>, value: &PatternNode) {
     put_option_usize(out, &value.block);
     put_pattern(out, &value.kind);
     put_span(out, &value.span);
+    put_bool(out, &value.exact);
 }
 pub(super) fn take_pattern_node(input: &mut Reader<'_>) -> Option<PatternNode> {
     Some(PatternNode {
@@ -556,6 +557,7 @@ pub(super) fn take_pattern_node(input: &mut Reader<'_>) -> Option<PatternNode> {
         block: take_optional_body_id(input, BodyArena::Block)?,
         kind: take_pattern(input)?,
         span: take_span(input)?,
+        exact: take_bool(input)?,
     })
 }
 

@@ -613,6 +613,9 @@ pub enum Pattern {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct PatternNode {
+    /// The left side of an assignment: it names the value's own shape, so no
+    /// reference is looked through.
+    pub exact: bool,
     pub scope: ModuleId,
     pub block: Option<BlockId>,
     pub kind: Pattern,

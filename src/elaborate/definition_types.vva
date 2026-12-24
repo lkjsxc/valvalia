@@ -1760,6 +1760,7 @@ impl Infer<'_, '_> {
                 | a::Pattern::Path(_)
         ) {
             while let Some(Shape::Ref(mutable, inner)) = self.shape(value) {
+                if node.exact { return Err(err(node.span, "E_TYPE", crate::syntax::destructure::REFERENCE)); }
                 value = inner;
                 mode = Some(mode.unwrap_or(true) && mutable);
             }
@@ -2589,6 +2590,9 @@ impl Infer<'_, '_> {
                     .constructor(&path, &values, span)?
                     .unwrap_or_else(|| self.blocked());
                 if let Some(base) = base {
+                    if crate::syntax::destructure::open(&self.source.exprs[base].kind) {
+                        return Err(err(self.source.exprs[base].span, "E_TYPE", crate::syntax::destructure::NO_BASE));
+                    }
                     let base = self.expr(base)?;
                     self.unify(base, value, span)?;
                 }

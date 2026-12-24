@@ -557,7 +557,7 @@ impl Expansion<'_> {
             let Some(name) = self.operation(&path, scope, node.span)? else { continue; };
             if let Some(last) = fields.last() { bound.insert(*last); }
             let inner = self.p.patterns.len();
-            self.p.patterns.push(PatternNode { scope: node.scope, block: node.block, span: node.span,
+            self.p.patterns.push(PatternNode { exact: node.exact, scope: node.scope, block: node.block, span: node.span,
                 kind: Pattern::Variant { path: plain(name, Vec::new()), fields } });
             self.p.patterns[id].kind = Pattern::Variant { path: plain(format!("{REQUEST}{turn}::Request"), Vec::new()),
                 fields: vec![inner] };

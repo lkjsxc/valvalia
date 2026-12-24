@@ -1,0 +1,133 @@
+//! `(a, v[0], _) = value` is `{ let (x, y, _) = value; a = x; v[0] = y; }`.
+//! The right side is evaluated once, each place is evaluated at its own
+//! assignment, and what no place has taken is dropped with the block.
+use super::{Block, BlockId, Diagnostic, Expr, ExprId, ExprNode, ModuleId, Path, Pattern, PatternId, PatternNode, Program, Span, Stmt};
+use crate::ast::macros::{MacroParseWrite, source_name};
+
+pub(crate) const REFERENCE: &str = "the left side of an assignment does not look through a reference; help: dereference the value with `*`";
+pub(crate) const NO_BASE: &str = "a struct value needs a base after `..`; help: write `..base`, or name every field";
+
+/// The base of `S { x, .. }`. The parser admits no written range as a base.
+pub(super) fn open_base() -> Expr { Expr::Range { start: None, end: None, inclusive: false } }
+pub(crate) fn open(kind: &Expr) -> bool {
+    matches!(kind, Expr::Range { start: None, end: None, inclusive: false })
+}
+
+fn wildcard(path: &Path) -> bool { path.qualification.is_none() && source_name(&path.name) == "_" }
+
+fn structural(program: &Program, target: ExprId) -> bool {
+    match &program.exprs[target].kind {
+        Expr::Tuple(_) | Expr::Array(_) | Expr::Struct { .. } => true,
+        Expr::Call { callee, .. } => matches!(&program.exprs[*callee].kind, Expr::Path(_)),
+        Expr::Path(path) => wildcard(path),
+        _ => false,
+    }
+}
+
+/// Whether this left side has parts and no macro call can still change them.
+pub(super) fn ready(program: &Program, target: ExprId) -> bool {
+    if !structural(program, target) { return false; }
+    let mut pending = vec![target];
+    while let Some(id) = pending.pop() {
+        match &program.exprs[id].kind {
+            Expr::MacroInvocation(_) => return false,
+            Expr::Tuple(values) | Expr::Array(values) => pending.extend_from_slice(values),
+            Expr::Call { callee, args } => {
+                if matches!(&program.exprs[*callee].kind, Expr::Path(_)) { pending.extend_from_slice(args); }
+            }
+            Expr::Struct { fields, .. } => { for (_, value) in fields { pending.push(*value); } }
+            _ => {}
+        }
+    }
+    true
+}
+
+pub(super) fn lower(program: &mut Program, expansion: Option<usize>, site: (ModuleId, Option<BlockId>),
+    target: ExprId, value: ExprId, whole: Span) -> Result<ExprId, Diagnostic> {
+    let right = program.exprs[value].span;
+    // The generated reads follow the initializer in source order.
+    let read = Span { start: right.end, end: right.end, ..right };
+    let mut lowering = Lowering { program, expansion, site, read, assignments: Vec::new() };
+    let pattern = lowering.pattern(target)?;
+    let mut statements = vec![Stmt::Let { pattern, ty: None, value: Some(value), span: Span { end: right.end, ..whole } }];
+    statements.append(&mut lowering.assignments);
+    let block = lowering.program.blocks.len();
+    lowering.program.blocks.push(Block { scope: site.0, parent: site.1, statements, tail: None, span: whole });
+    Ok(lowering.expression(Expr::Block(block), whole))
+}
+
+struct Lowering<'a> {
+    program: &'a mut Program,
+    expansion: Option<usize>,
+    site: (ModuleId, Option<BlockId>),
+    read: Span,
+    assignments: Vec<Stmt>,
+}
+impl Lowering<'_> {
+    fn expression(&mut self, kind: Expr, span: Span) -> ExprId {
+        let id = self.program.exprs.len();
+        self.program.exprs.push(ExprNode { kind, span, scope: self.site.0, block: self.site.1 });
+        if let Some(expansion) = self.expansion {
+            self.program.macro_parse_writes.push(MacroParseWrite::OriginExpression(expansion));
+            self.program.macro_expansions[expansion].expressions.push(id);
+        }
+        id
+    }
+    fn add(&mut self, kind: Pattern, span: Span) -> PatternId {
+        let id = self.program.patterns.len();
+        self.program.patterns.push(PatternNode { exact: true, kind, span, scope: self.site.0, block: self.site.1 });
+        if let Some(expansion) = self.expansion {
+            self.program.macro_parse_writes.push(MacroParseWrite::OriginPattern(expansion));
+            self.program.macro_expansions[expansion].patterns.push(id);
+        }
+        id
+    }
+    /// Only the pattern keeps the structure of the left side.
+    fn consume(&mut self, target: ExprId) { self.program.exprs[target].kind = Expr::Tuple(Vec::new()); }
+    fn patterns(&mut self, targets: Vec<ExprId>) -> Result<Vec<PatternId>, Diagnostic> {
+        let mut patterns = Vec::new();
+        for target in targets { patterns.push(self.pattern(target)?); }
+        Ok(patterns)
+    }
+    fn pattern(&mut self, target: ExprId) -> Result<PatternId, Diagnostic> {
+        let span = self.program.exprs[target].span;
+        let kind = self.program.exprs[target].kind.clone();
+        let pattern = match kind {
+            Expr::Tuple(values) => Pattern::Tuple(self.patterns(values)?),
+            Expr::Array(values) => Pattern::Slice(self.patterns(values)?),
+            Expr::Call { callee, args } => {
+                let Expr::Path(path) = self.program.exprs[callee].kind.clone() else {
+                    return Err(Diagnostic::new(span, "E_PARSE", "invalid left side of an assignment"));
+                };
+                self.consume(callee);
+                Pattern::Variant { path, fields: self.patterns(args)? }
+            }
+            Expr::Struct { path, fields, base } => {
+                if let Some(base) = base {
+                    if !open(&self.program.exprs[base].kind) {
+                        return Err(Diagnostic::new(self.program.exprs[base].span, "E_PARSE",
+                            "a base value cannot stand on the left side of an assignment; help: end the fields with `..`"));
+                    }
+                    self.consume(base);
+                }
+                let mut patterns = Vec::new();
+                for (name, value) in fields { patterns.push((name, self.pattern(value)?)); }
+                Pattern::Struct { path, fields: patterns, rest: base.is_some() }
+            }
+            Expr::Range { start: None, end: None, inclusive: false } => Pattern::Rest,
+            Expr::Path(path) if wildcard(&path) => Pattern::Wild,
+            _ => {
+                // The name is taken from the identity of the path that reads it.
+                let name = format!("$let_else{}", self.program.exprs.len());
+                let read = self.read;
+                let value = self.expression(Expr::Path(Path { qualification: None, bindings: Vec::new(),
+                    declaration: None, name: name.clone(), args: Vec::new() }), read);
+                let assignment = self.expression(Expr::Assign { op: "=".to_string(), place: target, value }, span);
+                self.assignments.push(Stmt::Expr { value: assignment, semicolon: true });
+                return Ok(self.add(Pattern::Bind { name, mutable: false, by_ref: false, ref_mut: false }, span));
+            }
+        };
+        self.consume(target);
+        Ok(self.add(pattern, span))
+    }
+}

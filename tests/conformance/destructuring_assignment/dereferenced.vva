@@ -1,0 +1,17 @@
+// expect: value 0
+// Bindings look through a reference and assignments do not.
+fn sum((b, (a, _)): (usize, &(usize, usize))) -> usize { b + *a }
+pub fn probe() -> usize {
+    let pair = (1usize, 2usize); let zero = 0usize;
+    let mut a = 0usize; let mut b = 0usize; let mut view = &zero;
+    (b, (a, _)) = (3, *&pair);
+    if a != 1 || b != 3 { return 1; }
+    (b, view) = (4, &pair.1);
+    if b != 4 || *view != 2 { return 2; }
+    let (c, (d, _)) = (3usize, &pair);
+    if c + *d != 4 { return 3; }
+    match (3usize, &pair) { (e, (f, _)) => if e + *f != 4 { return 4; } }
+    let add = |(b, (a, _)): (usize, &(usize, usize))| b + *a;
+    if add((3, &pair)) != 4 || sum((3, &pair)) != 4 { return 5; }
+    0
+}

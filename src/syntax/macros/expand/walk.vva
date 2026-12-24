@@ -1,6 +1,7 @@
 //! One depth-first syntax traversal is shared by normal expansion and replay.
 use super::*;
 use super::super::ImplementationMembers;
+use crate::syntax::destructure;
 
 fn absent(kind: &str) -> Diagnostic {
     error(Span::default(), "E_MACRO_EXPANSION", &format!("expanded {kind} edge is absent"))
@@ -359,7 +360,18 @@ impl Expander {
             | Expr::Field { value, .. } | Expr::Try(value) | Expr::Diverge(value)
             | Expr::Labeled { value, .. } => self.expression_node(program, value)?,
             Expr::Binary { left, right, .. } => { self.expression_node(program, left)?; self.expression_node(program, right)?; }
-            Expr::Assign { place, value, .. } => { self.expression_node(program, place)?; self.expression_node(program, value)?; }
+            Expr::Assign { op, place, value } => {
+                self.expression_node(program, place)?; self.expression_node(program, value)?;
+                // The parser leaves a left side that contains a call until here.
+                if op == "=" && destructure::ready(program, place) {
+                    // What this adds belongs to the expansion that wrote the assignment.
+                    let writer = program.macro_expansions.iter()
+                        .position(|entry| entry.start.exprs <= id && id < entry.end.exprs);
+                    let block = destructure::lower(program, writer, (node.scope, node.block), place, value, node.span)?;
+                    discard_suffix(&mut program.macro_parse_writes, 0usize);
+                    program.exprs[id] = program.exprs[block].clone();
+                }
+            }
             Expr::Index { value, index } => { self.expression_node(program, value)?; self.expression_node(program, index)?; }
             Expr::Call { callee, args } => {
                 self.expression_node(program, callee)?;
