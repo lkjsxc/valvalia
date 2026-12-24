@@ -1,0 +1,6 @@
+// expect: value 3812
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+fn main() -> usize { let mut w = Own { value: Own { value: vec![1usize, 5] } }; w.truncate(1); let r = &mut w; r.push(8); r.extend(vec![1, 2]); r.first_mut().map(|x| *x = 3); w.iter().fold(0, |a, x| a * 10 + *x) }

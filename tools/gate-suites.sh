@@ -159,6 +159,7 @@ gate_parallel_suites() {
     parallel_step 1 structure-call timeout --kill-after=10s "${check_timeout[600]}" bash tools/structure-call-test.sh "$check_binary"
     parallel_step 1 catalog-namespace timeout --kill-after=10s "${check_timeout[600]}" bash tools/catalog-namespace-test.sh "$check_binary"
     parallel_step 1 catalog-roots timeout --kill-after=10s "${check_timeout[600]}" bash tools/catalog-roots-test.sh "$check_binary"
+    parallel_step 1 method-choices timeout --kill-after=10s "${check_timeout[300]}" bash tools/method-choices-test.sh "$check_binary"
     parallel_step 1 census-identity timeout --kill-after=10s "${check_timeout[300]}" bash tools/census-identity-test.sh "$check_binary"
     parallel_step 1 structure-embedded timeout --kill-after=10s "${check_timeout[600]}" bash tools/structure-embedded-test.sh "$check_binary"
     parallel_step 1 structure-refactor timeout --kill-after=10s "${check_timeout[600]}" bash tools/structure-refactor-test.sh "$check_binary"

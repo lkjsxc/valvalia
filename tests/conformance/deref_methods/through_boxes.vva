@@ -1,0 +1,8 @@
+// expect: value 10
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+struct Leaf { n: usize }
+impl Leaf { fn bump(&mut self, by: usize) -> usize { self.n += by; self.n } }
+fn main() -> usize { let mut a = Box::new(Own { value: Box::new(Leaf { n: 1 }) }); a.bump(2); let r = &mut a; r.bump(3); a.bump(4) }

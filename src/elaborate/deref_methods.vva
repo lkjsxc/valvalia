@@ -1,0 +1,169 @@
+//! Dot calls through a written `Deref`. A method that a type does not have
+//! itself is looked up on its `Deref::Target`, and so on along the chain, as in
+//! Rust. The nearest type that has the method wins. An array ends in its slice.
+//! Each such step is an ordinary call of `deref`. It becomes `deref_mut` when
+//! the selected method then borrows the target exclusively.
+use super::{Builder, Result, a, box_methods, err, ir, methods};
+use super::generic_check::BuiltinMethod;
+use super::reference_methods::{Supplied, supplied};
+
+/// The number of calls after which a chain is refused.
+pub(super) const LIMIT: usize = 32usize;
+
+/// The library gives String, Vec and arrays the methods of their view. Only a
+/// program's implementation for the view itself is worth a call.
+pub(super) fn authored_view(source: &a::Program, implementations: &[usize]) -> bool {
+    implementations.iter().any(|index| !source.impls[*index].module.starts_with("$std"))
+}
+
+pub(super) fn endless(display: &str, span: a::Span) -> a::Diagnostic {
+    err(span, "E_TYPE", &format!("the Deref chain of {display} does not end within {LIMIT} steps"))
+}
+
+impl super::Compiler<'_> {
+    /// What one call of `deref` reaches from this type. References, boxes, Rc
+    /// and guards are places and take no call.
+    fn called_target(&mut self, ty: usize, span: a::Span) -> Result<Option<usize>> {
+        if self.pointee(ty).is_some() { return Ok(None); }
+        let declared = self.applications.contains_key(&ty);
+        if !declared {
+            if let ir::TypeKind::Array { inner, .. } = self.types[ty].kind {
+                return Ok(Some(self.intern(String::new(), ir::TypeKind::Slice { inner, mutable: false })));
+            }
+        }
+        let Ok(path) = self.names.library_type("ops", "Deref", span) else { return Ok(None); };
+        let Some(declaration) = path.declaration else { return Ok(None); };
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(None); };
+        let identity = crate::generics::TraitIdentity::Declared(owner);
+        let rigid = self.contracts.as_ref().is_some_and(|contracts| contracts.rigid.contains_key(&ty));
+        if !rigid && self.implementations.candidates(&self.types, &self.applications, ty, &identity).is_empty() { return Ok(None); }
+        if !self.satisfies_identity(ty, &identity) { return Ok(None); }
+        // A lookup creates no function: only a step that is taken calls one.
+        self.associated_type_for_trait(ty, owner, "Target", span).map(|target| Some(target))
+    }
+
+    /// The exclusive counterpart of `deref_instance`, for a call already made.
+    pub(super) fn deref_mut_instance(&mut self, receiver: usize, span: a::Span) -> Result<usize> {
+        let path = self.names.library_type("ops", "DerefMut", span)?;
+        let mut owner = None;
+        if let Some(declaration) = path.declaration {
+            if let a::Item::Trait(index) = self.source.declarations[declaration].item { owner = Some(index); }
+        }
+        let Some(owner) = owner else { return Err(err(span, "E_TYPE", "source DerefMut declaration is unavailable")); };
+        if !self.satisfies_identity(receiver, &crate::generics::TraitIdentity::Declared(owner)) {
+            return Err(err(span, "E_TRAIT", &format!(
+                "{} is dereferenced to call a method that changes its target, but it does not implement std::ops::DerefMut",
+                self.display_type(receiver))));
+        }
+        let source = self.names.library_function("ops", "__valvalia_deref_mut", span)?;
+        let mut substitutions = std::collections::BTreeMap::new();
+        for parameter in &self.source.functions[source].generics {
+            if !parameter.lifetime { substitutions.insert(parameter.name.clone(), receiver); }
+        }
+        let function = self.instantiate(source, substitutions).map_err(|problem| super::at_use_site(problem, span))?;
+        let input = self.reference(receiver, true);
+        let contract = &self.functions[function];
+        if contract.params != 1usize || contract.locals[0usize].ty != input
+            || !matches!(self.types[contract.result].kind, ir::TypeKind::Ref { mutable: true, .. }) {
+            return Err(err(span, "E_TYPE", "source dereference helper must return an exclusive view"));
+        }
+        Ok(function)
+    }
+}
+
+impl Builder<'_, '_> {
+    /// Below every reference and guard: the dereferences and the type.
+    fn stripped(&self, original: usize) -> (usize, usize) {
+        let mut base = original;
+        let mut steps = 0usize;
+        while let Some(inner) = self.compiler.borrowed_pointee(base) { base = inner; steps += 1usize; }
+        (steps, base)
+    }
+
+    /// Whether a method of this name applies here, before any further call.
+    fn has_method(&mut self, original: usize, name: &str, expression: a::ExprId, span: a::Span) -> Result<bool> {
+        let (steps, base) = self.stripped(original);
+        let declared = self.compiler.applications.contains_key(&base);
+        if !declared {
+            if let ir::TypeKind::Dyn { slots, .. } = &self.compiler.types[base].kind {
+                return Ok(slots.iter().any(|slot| slot.name == name));
+            }
+            if matches!(self.compiler.types[base].kind, ir::TypeKind::Box { .. }) && box_methods::view(name).is_some() { return Ok(true); }
+        }
+        if self.primitive_method_selection(original, name, expression, span)?.is_some() { return Ok(true); }
+        if let Some(method) = BuiltinMethod::named(name) {
+            // A reference is Clone itself, whatever it points to.
+            if self.compiler.satisfies_bound(base, method.required()) || steps > 0usize && name == "clone" { return Ok(true); }
+        } else {
+            let kind = if declared { methods::Receiver::Other } else { methods::receiver(&self.compiler.types[base].kind) };
+            if supplied(kind, name) != Supplied::Never { return Ok(true); }
+        }
+        Ok(self.reference_method_selection(original, name, expression, span)?.is_some()
+            || self.referent_rank(base, &[false; 0], name, expression, span)?.is_some())
+    }
+
+    /// The dereferences to a type that lacks this method and reaches one that
+    /// has it by calls. None leaves the lookup, and its diagnostic, here.
+    pub(super) fn called_step(&mut self, original: usize, name: &str, expression: a::ExprId, span: a::Span)
+        -> Result<Option<usize>> {
+        let (steps, base) = self.stripped(original);
+        let viewed = !self.compiler.applications.contains_key(&base)
+            && matches!(self.compiler.types[base].kind, ir::TypeKind::Vec { .. } | ir::TypeKind::Array { .. })
+            || self.library_string(base, span);
+        if viewed {
+            let kind = methods::receiver(&self.compiler.types[base].kind);
+            if supplied(kind, name) != Supplied::Never { return Ok(None); }
+        }
+        let Some(first) = self.compiler.called_target(base, span)? else { return Ok(None); };
+        if viewed {
+            let implementations = self.compiler.implementations.receiver_method_candidates(self.compiler.source,
+                &self.compiler.types, &self.compiler.applications, first, name);
+            if !authored_view(self.compiler.source, &implementations) { return Ok(None); }
+        }
+        if self.has_method(original, name, expression, span)? { return Ok(None); }
+        let mut seen = vec![base];
+        let mut target = first;
+        for _ in 0..LIMIT {
+            loop {
+                if self.has_method(target, name, expression, span)? { return Ok(Some(steps)); }
+                let (_, below) = self.stripped(target);
+                match self.compiler.pointee(below) {
+                    Some(inner) => target = inner,
+                    None => { target = below; break; }
+                }
+            }
+            if seen.contains(&target) { return Ok(None); }
+            seen.push(target);
+            let Some(next) = self.compiler.called_target(target, span)? else { return Ok(None); };
+            target = next;
+        }
+        Err(endless(&self.compiler.display_type(base), span))
+    }
+
+    /// Call `deref` on a place, or view an array as its slice. The result is
+    /// the place behind the returned reference.
+    pub(super) fn called_place(&mut self, place: ir::Place, span: a::Span) -> Result<ir::Place> {
+        let receiver = super::place_type(&self.compiler.types, self.function, &place)
+            .ok_or_else(|| err(span, "E_TYPE", "invalid dereference receiver"))?;
+        let array = if self.compiler.applications.contains_key(&receiver) { None } else {
+            match self.compiler.types[receiver].kind { ir::TypeKind::Array { inner, .. } => Some(inner), _ => None }
+        };
+        let output = if let Some(inner) = array {
+            let slice = self.compiler.intern(String::new(), ir::TypeKind::Slice { inner, mutable: false });
+            let ty = self.compiler.reference(slice, false);
+            let output = self.temp(ty);
+            self.emit(ir::Op::SliceBorrow { dst: output, place, mutable: false }, span.line);
+            output
+        } else {
+            let function = self.compiler.deref_instance(receiver, span)?;
+            let input = self.borrow(place, false, span.line)?.0;
+            self.range_borrows.insert(input, self.function.body.len() - 1usize);
+            let result = self.compiler.functions[function].result;
+            let output = self.temp(result);
+            self.emit(ir::Op::Call { dst: output, function, args: vec![input] }, span.line);
+            output
+        };
+        self.range_borrows.insert(output, self.function.body.len() - 1usize);
+        Ok(ir::Place { local: output, projections: vec![ir::Projection::Deref] })
+    }
+}

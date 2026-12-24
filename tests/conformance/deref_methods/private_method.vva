@@ -1,0 +1,14 @@
+// expect: value 4497
+use std::ops::{Deref, DerefMut};
+mod m {
+    pub struct Own { value: Vec<usize>, pushed: usize }
+    impl Own {
+        pub fn new() -> Own { Own { value: vec![1usize, 2, 3], pushed: 7 } }
+        fn len(&self) -> usize { 97 }
+        fn push(&mut self, by: usize) { self.pushed += by; }
+        pub fn own(&self) -> usize { self.len() }
+    }
+    impl std::ops::Deref for Own { type Target = Vec<usize>; fn deref(&self) -> &Vec<usize> { &self.value } }
+    impl std::ops::DerefMut for Own { fn deref_mut(&mut self) -> &mut Vec<usize> { &mut self.value } }
+}
+fn main() -> usize { let mut w = m::Own::new(); w.push(5); w.len() * 1000 + w.iter().count() * 100 + w.own() }

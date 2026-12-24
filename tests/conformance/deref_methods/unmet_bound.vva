@@ -1,0 +1,11 @@
+// expect: value 250
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+trait Weigh { fn weigh(&self) -> usize; }
+struct Plain; struct Heavy;
+impl Weigh for Heavy { fn weigh(&self) -> usize { 5 } }
+impl Plain { fn load(&self) -> usize { 2 } } impl Heavy { fn load(&self) -> usize { 3 } }
+impl<T: Weigh> Own<T> { fn load(&self) -> usize { self.value.weigh() * 10 } }
+fn main() -> usize { Own { value: Plain }.load() * 100 + Own { value: Heavy }.load() }

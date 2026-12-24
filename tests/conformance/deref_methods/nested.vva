@@ -1,0 +1,6 @@
+// expect: value 55
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+fn main() -> usize { let mut m = Own { value: Own { value: String::from("ab") } }; m.push_str("cde"); m.len() + m.trim().len() * 10 }

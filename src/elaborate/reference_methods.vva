@@ -118,6 +118,8 @@ impl Builder<'_, '_> {
             if self.compiler.resolve(implementation.target, &substitutions).ok() != Some(base)
                 || !self.trait_available(&implementation, base, span) { continue; }
             let Some(method) = crate::generics::implementation_method(self.compiler.source, index, name) else { continue; };
+            // As in Rust, a private method of another module does not hide a later one.
+            if implementation.trait_ty.is_none() && self.compiler.method_access(method, self.scope, span).is_err() { continue; }
             let Some(form) = self.receiver_form(method, base, &substitutions) else { continue; };
             if !self.complete_method_application(expression, index, method, &mut substitutions)
                 || self.compiler.implementation_bounds(index, &substitutions).is_err() { continue; }

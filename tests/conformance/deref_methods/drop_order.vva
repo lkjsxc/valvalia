@@ -1,0 +1,10 @@
+// expect: value 231
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+use std::cell::RefCell;
+struct Say<'a> { log: &'a RefCell<Vec<usize>>, id: usize }
+impl<'a> Drop for Say<'a> { fn drop(&mut self) { self.log.borrow_mut().push(self.id); } }
+impl<'a> Say<'a> { fn id(&self) -> usize { self.id } }
+fn main() -> usize { let log = RefCell::new(Vec::new()); { let w = Own { value: Say { log: &log, id: 1 } }; let x = Own { value: Say { log: &log, id: 2 } }.id(); log.borrow_mut().push(x + w.id()); } let all = log.borrow(); all.iter().fold(0, |a, x| a * 10 + *x) }

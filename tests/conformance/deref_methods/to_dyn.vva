@@ -1,0 +1,8 @@
+// expect: value 36
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+trait Area { fn area(&self) -> usize; }
+struct Sq(usize); impl Area for Sq { fn area(&self) -> usize { self.0 * self.0 } }
+fn main() -> usize { let w: Own<Box<dyn Area>> = Own { value: Box::new(Sq(6)) }; w.area() }

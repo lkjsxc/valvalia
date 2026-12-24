@@ -1,0 +1,13 @@
+// expect: value 47
+use std::ops::Deref;
+use std::rc::Rc;
+use std::marker::PhantomData;
+#[derive(Clone)] struct Shared<T> { value: Rc<T> }
+impl<T> Deref for Shared<T> { type Target = Rc<T>; fn deref(&self) -> &Rc<T> { &self.value } }
+struct Plain(usize);
+#[derive(Clone)] struct Tagged { count: usize, tag: PhantomData<Plain> }
+fn inner<T>(shared: Shared<T>) -> Rc<T> { shared.clone() }
+fn whole<T: Clone>(shared: Shared<T>) -> Shared<T> { shared.clone() }
+fn main() -> usize { let first = inner(Shared { value: Rc::new(Plain(4)) });
+  let second = whole(Shared { value: Rc::new(5usize) }); let tagged = Tagged { count: 2, tag: PhantomData };
+  first.0 * 10 + **second + tagged.clone().count }

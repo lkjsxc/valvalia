@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+use std::rc::Rc;
+#[derive(Clone)] struct Shared<T> { value: Rc<T> }
+struct Plain(usize);
+fn twice<T: Clone>(value: T) -> usize { let copy = value.clone(); 1 }
+fn main() -> usize { twice(Shared { value: Rc::new(Plain(3)) }) }

@@ -1,7 +1,4 @@
 //! Borrowing conversions preserve the lifetime of the borrowed receiver.
-use crate::str::{Bytes, CharIndices, Chars, EncodeUtf16, EscapeDefault, FromStr, Lines, MatchIndices, Matches, Pattern,
-    RMatchIndices, RMatches, RSplit, RSplitN, Split, SplitAsciiWhitespace, SplitAsciiWhitespaceSource, SplitInclusive,
-    SplitN, SplitTerminator, SplitWhitespace, TextIndex, TextView};
 
 pub trait Borrow<T: ?Sized> {
     fn borrow(&self) -> &T;
@@ -133,64 +130,4 @@ impl<'a, B: ?Sized + ToOwned + crate::fmt::Display> crate::fmt::Display for Cow<
 
 impl Borrow<str> for &str {
     fn borrow(&self) -> &str { *self }
-}
-
-/// A text Cow offers the methods of its str. Each result borrows the Cow, as
-/// through an explicit `&*text`.
-impl<'c> Cow<'c, str> {
-    pub fn len(&self) -> usize { (**self).len() }
-    pub fn is_empty(&self) -> bool { (**self).is_empty() }
-    pub fn as_bytes(&self) -> &[u8] { (**self).as_bytes() }
-    pub fn is_ascii(&self) -> bool { (**self).is_ascii() }
-    pub fn eq_ignore_ascii_case(&self, other: &str) -> bool { (**self).eq_ignore_ascii_case(other) }
-    pub fn to_ascii_lowercase(&self) -> String { (**self).to_ascii_lowercase() }
-    pub fn to_ascii_uppercase(&self) -> String { (**self).to_ascii_uppercase() }
-    pub fn repeat(&self, count: usize) -> String { (**self).repeat(count) }
-    pub fn starts_with<P: Pattern>(&self, pattern: P) -> bool { (**self).starts_with(pattern) }
-    pub fn ends_with<P: Pattern>(&self, pattern: P) -> bool { (**self).ends_with(pattern) }
-    pub fn contains<P: Pattern>(&self, pattern: P) -> bool { (**self).contains(pattern) }
-    pub fn find<P: Pattern>(&self, pattern: P) -> Option<usize> { (**self).find(pattern) }
-    pub fn rfind<P: Pattern>(&self, pattern: P) -> Option<usize> { (**self).rfind(pattern) }
-    pub fn replace<P: Pattern>(&self, pattern: P, replacement: &str) -> String { (**self).replace(pattern, replacement) }
-}
-impl<'c> TextView for Cow<'c, str> {
-    fn bytes<'a>(&'a self) -> Bytes<'a> { (**self).bytes() }
-    fn chars<'a>(&'a self) -> Chars<'a> { (**self).chars() }
-    fn char_indices<'a>(&'a self) -> CharIndices<'a> { (**self).char_indices() }
-    fn lines<'a>(&'a self) -> Lines<'a> { (**self).lines() }
-    fn strip_prefix<'a, P: Pattern>(&'a self, prefix: P) -> Option<&'a str> { (**self).strip_prefix(prefix) }
-    fn split_once<'a, P: Pattern>(&'a self, pattern: P) -> Option<(&'a str, &'a str)> { (**self).split_once(pattern) }
-    fn split<'a, P: Pattern>(&'a self, pattern: P) -> Split<'a, P> { (**self).split(pattern) }
-    fn split_at<'a>(&'a self, middle: usize) -> (&'a str, &'a str) { (**self).split_at(middle) }
-    fn split_at_checked<'a>(&'a self, middle: usize) -> Option<(&'a str, &'a str)> { (**self).split_at_checked(middle) }
-    fn match_indices<'a, P: Pattern>(&'a self, pattern: P) -> MatchIndices<'a, P> { (**self).match_indices(pattern) }
-    fn parse<T: FromStr>(&self) -> Result<T, T::Err> { T::from_str(&**self) }
-    fn strip_suffix<'a, P: Pattern>(&'a self, suffix: P) -> Option<&'a str> { (**self).strip_suffix(suffix) }
-    fn rsplit_once<'a, P: Pattern>(&'a self, pattern: P) -> Option<(&'a str, &'a str)> { (**self).rsplit_once(pattern) }
-    fn splitn<'a, P: Pattern>(&'a self, count: usize, pattern: P) -> SplitN<'a, P> { (**self).splitn(count, pattern) }
-    fn split_whitespace<'a>(&'a self) -> SplitWhitespace<'a> { (**self).split_whitespace() }
-    fn trim<'a>(&'a self) -> &'a str { (**self).trim() }
-    fn trim_start<'a>(&'a self) -> &'a str { (**self).trim_start() }
-    fn trim_end<'a>(&'a self) -> &'a str { (**self).trim_end() }
-    fn trim_start_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str { (**self).trim_start_matches(pattern) }
-    fn trim_end_matches<'a, P: Pattern>(&'a self, pattern: P) -> &'a str { (**self).trim_end_matches(pattern) }
-    fn is_char_boundary(&self, index: usize) -> bool { (**self).is_char_boundary(index) }
-    fn to_lowercase(&self) -> String { crate::unicode::text_lowercase(&**self) }
-    fn to_uppercase(&self) -> String { crate::unicode::text_uppercase(&**self) }
-    fn encode_utf16<'a>(&'a self) -> EncodeUtf16<'a> { (**self).encode_utf16() }
-    fn get<'a, I: TextIndex>(&'a self, index: I) -> Option<&'a I::Output> { (**self).get(index) }
-    fn split_inclusive<'a, P: Pattern>(&'a self, pattern: P) -> SplitInclusive<'a, P> { (**self).split_inclusive(pattern) }
-    fn split_terminator<'a, P: Pattern>(&'a self, pattern: P) -> SplitTerminator<'a, P> { (**self).split_terminator(pattern) }
-    fn rsplit<'a, P: Pattern>(&'a self, pattern: P) -> RSplit<'a, P> { (**self).rsplit(pattern) }
-    fn rsplitn<'a, P: Pattern>(&'a self, count: usize, pattern: P) -> RSplitN<'a, P> { (**self).rsplitn(count, pattern) }
-    fn rmatch_indices<'a, P: Pattern>(&'a self, pattern: P) -> RMatchIndices<'a, P> { (**self).rmatch_indices(pattern) }
-    fn replacen<P: Pattern>(&self, pattern: P, replacement: &str, count: usize) -> String { (**self).replacen(pattern, replacement, count) }
-    fn floor_char_boundary(&self, index: usize) -> usize { (**self).floor_char_boundary(index) }
-    fn ceil_char_boundary(&self, index: usize) -> usize { (**self).ceil_char_boundary(index) }
-    fn matches<'a, P: Pattern>(&'a self, pattern: P) -> Matches<'a, P> { (**self).matches(pattern) }
-    fn rmatches<'a, P: Pattern>(&'a self, pattern: P) -> RMatches<'a, P> { (**self).rmatches(pattern) }
-    fn escape_default<'a>(&'a self) -> EscapeDefault<'a> { (**self).escape_default() }
-}
-impl<'c> SplitAsciiWhitespaceSource for Cow<'c, str> {
-    fn split_ascii_whitespace<'a>(&'a self) -> SplitAsciiWhitespace<'a> { (**self).split_ascii_whitespace() }
 }

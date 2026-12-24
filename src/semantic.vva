@@ -85,6 +85,8 @@ pub struct Catalog {
     pub instance_arguments: Vec<String>,
     pub input_digest: String,
     pub implementations: Vec<Implementation>,
+    /// What every dot call of the program itself chose.
+    pub choices: Vec<choices::Choice>,
 }
 struct SourceText {
     path: String,
@@ -876,7 +878,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
         items: Vec::new(), by_identity: BTreeMap::new(), namespace_slots: BTreeMap::new(), selector_kinds: BTreeMap::new(), references: Vec::new(), generated_references: Vec::new(), unresolved: Vec::new(),
         expression_types: BTreeMap::new(), macro_replay: macro_renames::Proof::default(),
         function_ids: Vec::new(), instance_ids: Vec::new(), instance_sources: Vec::new(),
-        implementations: Vec::new(), instance_arguments: Vec::new(), input_digest: sha256::hex_digest(&input_identity),
+        implementations: Vec::new(), instance_arguments: Vec::new(), choices: Vec::new(), input_digest: sha256::hex_digest(&input_identity),
     };
     for module in &program.modules {
         if module.name == "crate" {
@@ -1318,6 +1320,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
         macro_renames::append(&mut result, &files, program, &resolver, &origins, &binding_ids, evidence);
         let synthetic = macro_sources::pattern_export_values(program);
         let mut calls: BTreeMap<String, usize> = BTreeMap::new();
+        let mut chosen = choices::Choices::default();
         for (expression, node) in program.exprs.iter().enumerate() {
             let source = program.copies.expression(expression).unwrap_or(expression);
             if origins.expressions.contains_key(&source) || origins.macros.expressions.contains_key(&source)
@@ -1424,6 +1427,11 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
                     constructor_fields(&mut result, &files, program, &owner, node, &target);
                 }
                 a::Expr::Method { receiver, name, .. } => {
+                    let library = source_functions.get(&owner).is_none_or(|function|
+                        program.functions[*function].module.starts_with("$std"));
+                    if let (Some(evidence), false) = (&evidence, library) {
+                        method_choice(&mut chosen, &result, file, program, evidence, expression, *receiver, name, &owner);
+                    }
                     let resolved = evidence.as_ref().is_some_and(|evidence| typed_member(&mut result, &files, program, evidence, expression, &owner));
                     if !resolved {
                         let span = a::Span { start: program.exprs[*receiver].span.end, ..node.span };
@@ -1459,6 +1467,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
                 }
             }
         }
+        result.choices = chosen.all;
     } else {
         // Absence of rows in this mode is never evidence of absence of uses.
         for index in 0usize..result.items.len() { result.items[index].references_complete = false; }
@@ -1507,10 +1516,38 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
 
 /// Capture declarations and byte identities without body reference/type discovery.
 /// This view cannot authorize rename/refactoring or any claim of absent uses.
+/// Record which method an authored call chose, unless its instances differ.
+fn method_choice(chosen: &mut choices::Choices, catalog: &Catalog, file: &SourceText, program: &a::Program,
+    evidence: &crate::elaborate::semantic::Evidence, expression: a::ExprId, receiver: a::ExprId, name: &str, owner: &str) {
+    use crate::elaborate::semantic::MethodTarget;
+    let node = &program.exprs[expression];
+    let Some((steps, borrow)) = evidence.steps.get(&expression) else { return; };
+    // Lowering names no declaration for a built-in method.
+    let method = match evidence.methods.get(&expression).unwrap_or(&MethodTarget::Builtin) {
+        MethodTarget::Source(index) => catalog.function_ids[*index].clone(),
+        MethodTarget::Trait(index) => {
+            let value = &program.traits[*index];
+            format!("{}::{name}", declaration_path(&qualified(&value.module, &value.name)))
+        }
+        MethodTarget::BuiltinTrait(value) => format!("{value}::{name}"),
+        MethodTarget::Builtin => format!("the built-in {name}"),
+        MethodTarget::InstanceDependent => return,
+    };
+    let (start, end) = (node.span.start, node.span.end);
+    // The span of an expanded call can belong to another file.
+    if start > end || end > file.text.len() || !file.text.is_char_boundary(start) || !file.text.is_char_boundary(end) { return; }
+    let text = &file.text[start..end];
+    let ty = match evidence.expressions.get(&receiver) { Some(ty) => ty.as_str(), None => "" };
+    let call = chosen.call(owner, text, ty);
+    chosen.all.push(choices::Choice { call, path: file.path.clone(), line: node.span.line, column: node.span.column,
+        name: name.to_string(), chosen: choices::describe(*steps, *borrow, &method) });
+}
+
 pub fn catalog_items(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &crate::check::CheckedProgram) -> Result<Catalog, String> {
     catalog_mode(program, inputs, checked, &None, false)
 }
 
+pub mod choices;
 mod copies;
 mod origins;
 mod macro_sources;

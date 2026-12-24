@@ -1,0 +1,9 @@
+// expect: value 84
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+#[derive(Clone, Copy)]
+struct P { x: usize }
+impl P { fn twice(self) -> usize { self.x * 2 } }
+fn main() -> usize { let w = Own { value: P { x: 21 } }; w.twice() + w.twice() }

@@ -1,0 +1,4 @@
+// expect: value 459
+use std::borrow::Cow;
+fn clean(s: &str) -> Cow<str> { if s.contains(' ') { Cow::Owned(s.replace(" ", "")) } else { Cow::Borrowed(s) } }
+fn main() -> usize { let a = clean("a b,c"); let b = clean("xy"); let n = a.split(',').count() + b.chars().count(); n * 100 + a.len() * 10 + b.to_uppercase().len() + a.find(',').unwrap() + a.trim().len() + (if b.starts_with("x") { 1 } else { 0 }) + b.parse::<usize>().unwrap_or(4) + b.to_string().len() + a.bytes().count() }

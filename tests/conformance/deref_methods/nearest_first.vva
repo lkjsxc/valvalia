@@ -1,0 +1,9 @@
+// expect: value 310
+use std::ops::{Deref, DerefMut};
+struct Own<T> { value: T }
+impl<T> Deref for Own<T> { type Target = T; fn deref(&self) -> &T { &self.value } }
+impl<T> DerefMut for Own<T> { fn deref_mut(&mut self) -> &mut T { &mut self.value } }
+struct Inner { n: usize }
+impl Inner { fn get(self) -> usize { 2 } fn pick(&self) -> usize { 20 } fn only(&self) -> usize { self.n } }
+impl Own<Inner> { fn pick(&mut self) -> usize { 10 } }
+fn main() -> usize { let mut w = Own { value: Inner { n: 300 } }; w.pick() + w.only() }

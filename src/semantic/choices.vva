@@ -1,0 +1,90 @@
+//! The method that each dot call chose, kept between indexed builds. A type can
+//! gain a method that lies nearer than the one a call used so far, as on a
+//! wrapper with `Deref`. The nearer one then wins without an error, as in Rust,
+//! so the next indexed build names every unchanged call that chose anew.
+use super::{BTreeMap, sha256};
+
+pub struct Choice {
+    /// The function, the written call, the type of its receiver and, among
+    /// equal calls, the position.
+    pub(super) call: String,
+    pub(super) path: String,
+    pub(super) line: usize,
+    pub(super) column: usize,
+    pub(super) name: String,
+    /// The dereferences, the borrow and the declaration.
+    pub(super) chosen: String,
+}
+
+#[derive(Default)]
+pub(super) struct Choices { seen: BTreeMap<String, usize>, pub(super) all: Vec<Choice> }
+
+impl Choices {
+    pub(super) fn call(&mut self, owner: &str, text: &str, receiver: &str) -> String {
+        let mut bytes = Vec::new();
+        super::bytes(&mut bytes, owner.as_bytes());
+        super::bytes(&mut bytes, text.as_bytes());
+        super::bytes(&mut bytes, receiver.as_bytes());
+        let digest = sha256::hex_digest(&bytes);
+        let ordinal = self.seen.get(&digest).copied().unwrap_or(0usize);
+        self.seen.insert(digest.clone(), ordinal + 1usize);
+        format!("{digest}:{ordinal}")
+    }
+}
+
+pub(super) fn describe(steps: usize, borrow: Option<bool>, method: &str) -> String {
+    let form = match borrow { None => "", Some(false) => " borrowed", Some(true) => " borrowed exclusively" };
+    let plural = if steps == 1usize { "" } else { "s" };
+    format!("{method} after {steps} dereference{plural}{form}")
+}
+
+/// A line per distinct choice, an empty line, then a call and its choice per line.
+pub fn encode(choices: &[Choice]) -> Vec<u8> {
+    let mut names: BTreeMap<String, usize> = BTreeMap::new();
+    let mut table = String::new();
+    let mut rows = String::new();
+    for choice in choices {
+        let known = names.get(&choice.chosen).copied();
+        let index = match known {
+            Some(index) => index,
+            None => {
+                let index = names.len();
+                names.insert(choice.chosen.clone(), index);
+                table.push_str(&format!("{}\n", choice.chosen));
+                index
+            }
+        };
+        rows.push_str(&format!("{} {index}\n", choice.call));
+    }
+    format!("{table}\n{rows}").into_bytes()
+}
+
+fn decode(bytes: &[u8]) -> Option<BTreeMap<String, String>> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut names: Vec<String> = Vec::new();
+    let mut table = true;
+    let mut result = BTreeMap::new();
+    for line in text.lines() {
+        if table {
+            if line.is_empty() { table = false; } else { names.push(line.to_string()); }
+            continue;
+        }
+        let (call, index) = line.split_once(' ')?;
+        let index = index.parse::<usize>().ok()?;
+        result.insert(call.to_string(), names.get(index)?.clone());
+    }
+    Some(result)
+}
+
+/// One line for each call that both builds have and that chose anew.
+pub fn changed(previous: &[u8], choices: &[Choice]) -> String {
+    let mut out = String::new();
+    let Some(previous) = decode(previous) else { return out; };
+    for choice in choices {
+        let Some(before) = previous.get(&choice.call) else { continue; };
+        if *before == choice.chosen { continue; }
+        out.push_str(&format!("{}:{}:{}: VALVALIA_METHOD_CHANGED {} now calls {}; the previous build called {before}\n",
+            choice.path, choice.line, choice.column, choice.name, choice.chosen));
+    }
+    out
+}

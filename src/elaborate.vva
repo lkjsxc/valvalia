@@ -17,6 +17,7 @@ pub(crate) mod container_replay;
 mod const_functions;
 mod definition_types;
 mod derive_check;
+mod deref_methods;
 mod derive_methods;
 mod closure_objects;
 mod dyn_traits;
@@ -2622,12 +2623,7 @@ impl Builder<'_, '_> {
                 };
                 if !matches!(self.compiler.types[receiver].kind,
                     ir::TypeKind::Ref { .. } | ir::TypeKind::Box { .. } | ir::TypeKind::Rc { .. } | ir::TypeKind::Guard { .. }) {
-                    let function = self.compiler.deref_instance(receiver, node.span)?;
-                    let input = self.borrow(place, false, node.span.line)?.0;
-                    let result = self.compiler.functions[function].result;
-                    let output = self.temp(result);
-                    self.emit(ir::Op::Call { dst: output, function, args: vec![input] }, node.span.line);
-                    place = ir::Place::local(output);
+                    return self.called_place(place, node.span);
                 }
                 place.projections.push(ir::Projection::Deref);
                 Ok(place)
@@ -5619,11 +5615,22 @@ impl Builder<'_, '_> {
         let mut target = place;
         let mut dereferences = 0;
         if selection.is_none() {
-            while let Some((steps, inner)) = self.box_contents(base, name, expression, span)? {
+            loop {
+                if let Some((steps, inner)) = self.box_contents(base, name, expression, span)? {
+                    for _ in 0..steps { target.projections.push(ir::Projection::Deref); }
+                    dereferences += steps;
+                    base = inner;
+                    continue;
+                }
+                let Some(steps) = self.called_step(base, name, expression, span)? else { break; };
                 for _ in 0..steps { target.projections.push(ir::Projection::Deref); }
-                dereferences += steps;
-                base = inner;
+                target = self.called_place(target, span)?;
+                dereferences += steps + 1usize;
+                base = place_type(&self.compiler.types, self.function, &target)
+                    .ok_or_else(|| err(span, "E_TYPE", "invalid dereference receiver"))?;
             }
+            // Views of a box and calls through `dyn` return before the choice is complete.
+            if let Some(evidence) = self.compiler.semantic_evidence.as_mut() { evidence.steps.insert(expression, (dereferences, None)); }
             if let Some(value) = self.box_view(expression, &target, base, dereferences, name, _types, args, span)? {
                 return Ok(value);
             }
@@ -5651,13 +5658,24 @@ impl Builder<'_, '_> {
             {
                 break;
             }
-            // Only a recorded selection still has boxes ahead of it here.
+            // Only a recorded selection still has boxes and calls ahead of it here.
             let next = if selection.is_some() { self.compiler.pointee(base) }
                 else { self.compiler.borrowed_pointee(base) };
-            let Some(inner) = next else { break; };
+            let Some(inner) = next else {
+                if selection.is_none() { break; }
+                target = self.called_place(target, span)?;
+                base = place_type(&self.compiler.types, self.function, &target)
+                    .ok_or_else(|| err(span, "E_TYPE", "invalid dereference receiver"))?;
+                dereferences += 1;
+                continue;
+            };
             target.projections.push(ir::Projection::Deref);
             base = inner;
             dereferences += 1;
+        }
+        if let Some(evidence) = self.compiler.semantic_evidence.as_mut() {
+            let borrow = match &selection { Some(selected) => selected.autoref, None => None };
+            evidence.steps.insert(expression, (dereferences, borrow));
         }
         if let Some(selected) = &selection {
             if dereferences != selected.dereferences {
@@ -5814,6 +5832,7 @@ impl Builder<'_, '_> {
                     },
                 );
                 let mutable = name == "as_mut_slice";
+                if mutable { self.promote_range_place(&target, span)?; }
                 let ty = self.compiler.reference(slice, mutable);
                 let dst = self.temp(ty);
                 self.emit(
@@ -5849,6 +5868,7 @@ impl Builder<'_, '_> {
                     let slice = self.compiler.intern(String::new(), ir::TypeKind::Slice { inner, mutable: false });
                     let reference = self.compiler.reference(slice, true);
                     let receiver = self.temp(reference);
+                    self.promote_range_place(&target, span)?;
                     self.emit(ir::Op::SliceBorrow { dst: receiver, place: target, mutable: true }, span.line);
                     receiver
                 };
