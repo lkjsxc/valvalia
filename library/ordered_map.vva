@@ -304,6 +304,10 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
             }
         }
     }
+    pub fn get_key_value<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&IR, &V)> where IR: Borrow<Q> {
+        let index = self.find_node(key);
+        if index == 0 { Option::None } else { Option::Some((self.key_at(index), self.value_at(index))) }
+    }
     pub fn get_mut<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<&mut V> where IR: Borrow<Q> {
         let index = self.find_node(key);
         if index == 0 {
@@ -395,9 +399,16 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
         }
         best
     }
-    /// Entries with keys inside the range, in key order. Like Rust, a start
-    /// after the end, or equal excluded bounds, panics.
-    pub fn range<'a, R: crate::range::RangeBounds<IR>>(&'a self, range: R) -> Range<'a, IR, V> {
+    // The first node inside the range and the first past it, or 0 for none.
+    fn range_nodes<R: crate::range::RangeBounds<IR>>(&self, range: &R) -> (usize, usize) {
+        let next = self.lower_node(range.start_bound(), true);
+        let end = match range.end_bound() {
+            crate::range::Bound::Unbounded => 0usize,
+            bound => self.lower_node(bound, false),
+        };
+        (next, end)
+    }
+    fn checked_range_nodes<R: crate::range::RangeBounds<IR>>(&self, range: &R) -> (usize, usize) {
         let invalid = match (range.start_bound(), range.end_bound()) {
             (crate::range::Bound::Excluded(start), crate::range::Bound::Excluded(end)) => *start >= *end,
             (crate::range::Bound::Included(start), crate::range::Bound::Included(end))
@@ -406,13 +417,53 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
             _ => false,
         };
         if invalid { panic!("range start is greater than range end in BTreeMap"); }
-        let next = self.lower_node(range.start_bound(), true);
-        // The end node is the first key past the end bound; Unbounded has none.
-        let end = match range.end_bound() {
-            crate::range::Bound::Unbounded => 0usize,
-            bound => self.lower_node(bound, false),
-        };
+        self.range_nodes(range)
+    }
+    /// Entries with keys inside the range, in key order. Like Rust, a start
+    /// after the end, or equal excluded bounds, panics.
+    pub fn range<'a, R: crate::range::RangeBounds<IR>>(&'a self, range: R) -> Range<'a, IR, V> {
+        let (next, end) = self.checked_range_nodes(&range);
         Range { map: self, next, end }
+    }
+    /// The same entries with exclusive values, through for_each like iter_mut.
+    pub fn range_mut<'a, R: crate::range::RangeBounds<IR>>(&'a mut self, range: R) -> RangeMut<'a, IR, V> {
+        let (next, end) = self.checked_range_nodes(&range);
+        RangeMut { map: self, next, end }
+    }
+    /// Moves every entry out of `other`; its values replace those of equal keys.
+    pub fn append(&mut self, other: &mut Self) {
+        let taken = std::mem::replace(other, BTreeMap::new());
+        if self.count == 0 { *self = taken; return; }
+        for (key, value) in taken { self.insert(key, value); }
+    }
+    /// Moves the entries at and after the key into a new map.
+    pub fn split_off<Q: Ord + ?Sized>(&mut self, key: &Q) -> Self where IR: Borrow<Q> {
+        let mut result = BTreeMap::new();
+        let mut last = 0usize;
+        loop {
+            let mut index = self.root;
+            let mut first = 0usize;
+            while index != 0 {
+                if <IR as Borrow<Q>>::order_borrowed(self.key_at(index), key) < 0 {
+                    index = self.nodes[index].right;
+                } else {
+                    first = index;
+                    index = self.nodes[index].left;
+                }
+            }
+            if first == 0 { return result; }
+            let entry = self.remove_node(first);
+            // Entries leave in key order, so each follows the last one attached.
+            last = result.attach(entry.key, entry.value, last, false);
+        }
+    }
+    /// Removes and yields the entries inside the range that the predicate
+    /// selects, as they are asked for. Unvisited entries stay in the map.
+    pub fn extract_if<'a, R: crate::range::RangeBounds<IR>, F: FnMut(&IR, &mut V) -> bool>(&'a mut self, range: R, predicate: F) -> ExtractIf<'a, IR, V, F> {
+        let (mut next, end) = self.range_nodes(&range);
+        // Unlike range, an inverted range is empty rather than an error.
+        if next != 0 && end != 0 && *self.key_at(end) < *self.key_at(next) { next = 0; }
+        ExtractIf { map: self, next, end, predicate }
     }
     pub fn remove<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<V> where IR: Borrow<Q> {
         let index = self.find_node(key);
@@ -551,6 +602,42 @@ impl<'a, IR, V> crate::iter::Iterator for Range<'a, IR, V> {
         let map = self.map;
         self.next = map.successor(index);
         Option::Some((map.key_at(index), map.value_at(index)))
+    }
+}
+
+pub struct RangeMut<'a, IR, V> { map: &'a mut BTreeMap<IR, V>, next: usize, end: usize }
+impl<'a, IR, V> RangeMut<'a, IR, V> {
+    pub fn for_each<F: FnMut((&IR, &mut V))>(mut self, mut function: F) {
+        while self.next != 0 && self.next != self.end {
+            let index = self.next;
+            self.next = self.map.successor(index);
+            if let Option::Some(entry) = &mut self.map.nodes[index].entry { function((&entry.key, &mut entry.value)); }
+        }
+    }
+}
+
+pub struct ExtractIf<'a, IR, V, F> { map: &'a mut BTreeMap<IR, V>, next: usize, end: usize, predicate: F }
+impl<'a, IR, V, F: FnMut(&IR, &mut V) -> bool> crate::iter::Iterator for ExtractIf<'a, IR, V, F> {
+    type Item = (IR, V);
+    fn next(&mut self) -> Option<(IR, V)> {
+        while self.next != 0 && self.next != self.end {
+            let index = self.next;
+            let following = self.map.successor(index);
+            let selected = match &mut self.map.nodes[index].entry {
+                Option::Some(entry) => (self.predicate)(&entry.key, &mut entry.value),
+                Option::None => unreachable!(),
+            };
+            if !selected { self.next = following; continue; }
+            // Removing an entry with two children moves its successor into this node.
+            if self.map.nodes[index].left != 0 && self.map.nodes[index].right != 0 {
+                if self.end == following { self.end = index; }
+            } else {
+                self.next = following;
+            }
+            let entry = self.map.remove_node(index);
+            return Option::Some((entry.key, entry.value));
+        }
+        Option::None
     }
 }
 
@@ -723,6 +810,25 @@ impl<IR, V> crate::iter::IntoIterator for BTreeMap<IR, V> {
         let next = self.first_node(self.root);
         IntoIter { map: self, next }
     }
+}
+
+pub struct IntoKeys<IR, V> { inner: IntoIter<IR, V> }
+impl<IR, V> crate::iter::Iterator for IntoKeys<IR, V> {
+    type Item = IR;
+    fn next(&mut self) -> Option<IR> {
+        match self.inner.next() { Option::Some((key, _)) => Option::Some(key), Option::None => Option::None }
+    }
+}
+pub struct IntoValues<IR, V> { inner: IntoIter<IR, V> }
+impl<IR, V> crate::iter::Iterator for IntoValues<IR, V> {
+    type Item = V;
+    fn next(&mut self) -> Option<V> {
+        match self.inner.next() { Option::Some((_, value)) => Option::Some(value), Option::None => Option::None }
+    }
+}
+impl<IR, V> BTreeMap<IR, V> {
+    pub fn into_keys(self) -> IntoKeys<IR, V> { IntoKeys { inner: self.into_iter() } }
+    pub fn into_values(self) -> IntoValues<IR, V> { IntoValues { inner: self.into_iter() } }
 }
 
 /// Lending views in key order, like HashMap's: each step borrows the iterator.

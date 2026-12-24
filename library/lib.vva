@@ -79,7 +79,7 @@ pub mod collections {
         pub use crate::hash_set::{HashSet, Iter, IntoIter, Drain, Difference, Intersection, Union, SymmetricDifference};
     }
     pub mod hash_map {
-        pub use crate::hash_map::{HashMap, Entry, OccupiedEntry, VacantEntry, Iter, Keys, Values, IntoIter, Drain, IterMut, ValuesMut, ValueMut};
+        pub use crate::hash_map::{HashMap, Entry, OccupiedEntry, VacantEntry, Iter, Keys, Values, IntoIter, IntoKeys, IntoValues, Drain, ExtractIf, IterMut, ValuesMut, ValueMut};
         pub use crate::hash::{DefaultHasher, RandomState};
     }
     pub use crate::vec_deque::VecDeque;
@@ -88,7 +88,7 @@ pub mod collections {
         pub use crate::vec_deque::{IntoIter, Iter};
     }
     pub mod btree_map {
-        pub use crate::ordered_map::{Entry, IntoIter, Iter, IterMut, Keys, OccupiedEntry, Range, VacantEntry, Values, ValuesMut};
+        pub use crate::ordered_map::{Entry, ExtractIf, IntoIter, IntoKeys, IntoValues, Iter, IterMut, Keys, OccupiedEntry, Range, RangeMut, VacantEntry, Values, ValuesMut};
     }
     pub mod btree_set {
         pub use crate::ordered_set::{IntoIter, Iter};

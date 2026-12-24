@@ -84,6 +84,16 @@ impl<K, V, S> HashMap<K, V, S> {
     fn pair(&self, index: usize) -> &Pair<K, V> { self.slots[index].entry.as_ref().unwrap() }
     fn pair_mut(&mut self, index: usize) -> &mut Pair<K, V> { self.slots[index].entry.as_mut().unwrap() }
     fn remove_slot(&mut self, index: usize) -> Pair<K, V> {
+        let removed = self.unlink(index);
+        self.release_holes();
+        removed
+    }
+    fn release_holes(&mut self) {
+        if self.length == 0 { self.slots = Vec::new(); }
+        else if self.slots.len() - self.length > self.length { self.compact(); }
+    }
+    // Leaves an empty slot, so the indices of other entries stay valid.
+    fn unlink(&mut self, index: usize) -> Pair<K, V> {
         let bucket = (self.slots[index].hash % self.buckets.len() as u64) as usize;
         let mut current = self.buckets[bucket];
         let mut previous = 0usize;
@@ -96,8 +106,6 @@ impl<K, V, S> HashMap<K, V, S> {
         else { self.slots[previous - 1].next = next; }
         let removed = self.slots[index].entry.take().unwrap();
         self.length -= 1;
-        if self.length == 0 { self.slots = Vec::new(); }
-        else if self.slots.len() - self.length > self.length { self.compact(); }
         removed
     }
     pub fn clear(&mut self) {
@@ -130,6 +138,15 @@ impl<K, V, S> HashMap<K, V, S> {
         }
         if self.length != original_length { self.compact(); }
     }
+}
+impl<K, V, S> HashMap<K, V, S> {
+    /// Removes and yields the entries the predicate selects, as they are asked
+    /// for. Unvisited entries stay in the map.
+    pub fn extract_if<'a, F: FnMut(&K, &mut V) -> bool>(&'a mut self, predicate: F) -> ExtractIf<'a, K, V, S, F> {
+        ExtractIf { map: self, index: 0, predicate }
+    }
+    pub fn into_keys(self) -> IntoKeys<K, V> { IntoKeys { inner: self.into_iter() } }
+    pub fn into_values(self) -> IntoValues<K, V> { IntoValues { inner: self.into_iter() } }
 }
 impl<K: Eq + Hash, V, S: BuildHasher> HashMap<K, V, S> {
     fn hash_key<Q: ?Sized + Hash>(&self, key: &Q) -> u64 {
@@ -271,6 +288,35 @@ impl<'a, K, V, S> Iterator for Drain<'a, K, V, S> {
     fn next(&mut self) -> Option<(K, V)> { self.inner.next() }
 }
 impl<'a, K, V, S> crate::iter::ExactSizeIterator for Drain<'a, K, V, S> { fn len(&self) -> usize { self.inner.len() } }
+
+pub struct IntoKeys<K, V> { inner: IntoIter<K, V> }
+impl<K, V> Iterator for IntoKeys<K, V> {
+    type Item = K;
+    fn next(&mut self) -> Option<K> { match self.inner.next() { Some((key, _)) => Some(key), None => None } }
+}
+impl<K, V> crate::iter::ExactSizeIterator for IntoKeys<K, V> { fn len(&self) -> usize { self.inner.len() } }
+pub struct IntoValues<K, V> { inner: IntoIter<K, V> }
+impl<K, V> Iterator for IntoValues<K, V> {
+    type Item = V;
+    fn next(&mut self) -> Option<V> { match self.inner.next() { Some((_, value)) => Some(value), None => None } }
+}
+impl<K, V> crate::iter::ExactSizeIterator for IntoValues<K, V> { fn len(&self) -> usize { self.inner.len() } }
+pub struct ExtractIf<'a, K, V, S, F> { map: &'a mut HashMap<K, V, S>, index: usize, predicate: F }
+impl<'a, K, V, S, F: FnMut(&K, &mut V) -> bool> Iterator for ExtractIf<'a, K, V, S, F> {
+    type Item = (K, V);
+    fn next(&mut self) -> Option<(K, V)> {
+        while self.index < self.map.slots.len() {
+            let index = self.index; self.index += 1;
+            let selected = match &mut self.map.slots[index].entry {
+                Some(entry) => (self.predicate)(&entry.key, &mut entry.value),
+                None => false,
+            };
+            if selected { let entry = self.map.unlink(index); return Some((entry.key, entry.value)); }
+        }
+        None
+    }
+}
+impl<'a, K, V, S, F> Drop for ExtractIf<'a, K, V, S, F> { fn drop(&mut self) { self.map.release_holes(); } }
 
 pub enum Entry<'a, K, V, S> {
     Occupied(OccupiedEntry<'a, K, V, S>),

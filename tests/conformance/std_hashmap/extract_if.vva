@@ -1,0 +1,35 @@
+// expect: value 42
+// witness: {}
+// Selected entries leave as they are asked for; the map stays usable throughout.
+use std::collections::HashMap;
+fn build(count: i64) -> HashMap<i64, i64> {
+    let mut map = HashMap::new();
+    for key in 0i64..count { map.insert(key, key * 10); }
+    map
+}
+fn sorted(map: &HashMap<i64, i64>) -> Vec<i64> { let mut keys: Vec<i64> = map.keys().copied().collect(); keys.sort(); keys }
+pub fn probe() -> i64 {
+    for count in [0i64, 1, 2, 7, 40] {
+        for period in [1i64, 2, 3, 50] {
+            let mut map = build(count);
+            let mut taken: Vec<(i64, i64)> = map.extract_if(|key, value| { *value += 1; *key % period == 0 }).collect();
+            taken.sort();
+            assert_eq!(taken, (0i64..count).filter(|key| *key % period == 0).map(|key| (key, key * 10 + 1)).collect::<Vec<(i64, i64)>>());
+            assert_eq!(sorted(&map), (0i64..count).filter(|key| *key % period != 0).collect::<Vec<i64>>());
+            for key in 0i64..count { assert_eq!(map.get(&key).copied(), if key % period == 0 { None } else { Some(key * 10 + 1) }); }
+            for key in 0i64..count { map.insert(key, key); }
+            assert_eq!(map.len() as i64, count);
+            for key in 0i64..count { assert_eq!(map.remove(&key), Some(key)); }
+        }
+    }
+    let mut map = build(20);
+    assert_eq!(map.extract_if(|_, _| true).take(12).count(), 12);
+    assert_eq!(map.len(), 8);
+    for key in sorted(&map) { assert_eq!(map.get(&key).copied(), Some(key * 10)); }
+    let mut keys: Vec<i64> = build(5).into_keys().collect();
+    keys.sort();
+    assert_eq!(keys, vec![0i64, 1, 2, 3, 4]);
+    let values = build(4).into_values();
+    assert_eq!(values.len(), 4);
+    values.sum::<i64>() - 18
+}
