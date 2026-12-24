@@ -1,0 +1,5 @@
+// expect: reject E_TYPE 4
+// witness: {"rustCode":"E0308"}
+struct G<X> { v: X }
+impl<X> G<X> { fn make() -> Self { Self { v: 7 } } }
+pub fn probe() -> i64 { G::<i64>::make().v }

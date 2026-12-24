@@ -1,0 +1,30 @@
+// expect: value 34565
+// witness: {}
+struct Total { v: usize }
+impl Total {
+    fn bump(&mut self, x: usize) { self.v += x; }
+    fn make() -> Self {
+        let mut t = Self { v: 0 };
+        for i in 0..4 { t.bump(i); }
+        t
+    }
+}
+struct Pair<X> { a: X, b: X }
+impl Pair<u64> { fn wide() -> Self { Self { a: 1 << 40, b: 5 } } }
+impl Pair<u8> { fn small() -> Self { Self { b: 4, ..Self { a: 250, b: 1 } } } }
+struct Two<X>(X, X);
+impl Two<u16> { fn make() -> Self { Self(300, 1) } }
+enum Either<X> { Left(X), Right { n: X } }
+impl Either<u64> {
+    fn left() -> Self { Self::Left(1 << 33) }
+    fn right() -> Self { Self::Right { n: 30 } }
+    fn get(&self) -> u64 { match self { Self::Left(x) => *x >> 32, Self::Right { n } => *n } }
+}
+pub fn probe() -> u64 {
+    let wide = Pair::<u64>::wide();
+    let small = Pair::<u8>::small();
+    let two = Two::<u16>::make();
+    let sum = Total::make().v as u64 + (wide.a >> 40) + wide.b + small.a as u64 + small.b as u64;
+    let two = two.0 as u64 + two.1 as u64;
+    sum * 100 + two * 26 + Either::left().get() * 2 + Either::right().get() * 5 - 15
+}

@@ -35,7 +35,8 @@ cannot outlive its source. `&mut T` needs every layer to be `&mut`.
 [Slice and text cases](../tests/conformance/trait_resolution/borrowed_context.vva) ·
 [nested references](../tests/conformance/nested_references/).
 An unsuffixed number takes the type of the operand beside it, also when that
-operand is a method call, as in `0..k.min(n)`. [Cases](../tests/conformance/open_literals/).
+operand is a method call, as in `0..k.min(n)`. A field of `Self { .. }` or
+`Self(..)` gives its type as the written name does. [Cases](../tests/conformance/open_literals/).
 Traps terminate without cleanup or recovery; there is no unwinding.
 Cases: [scalar bits](../tests/reference/scalar_bits.vva), [evaluation order](../tests/reference/evaluation_order.vva).
 

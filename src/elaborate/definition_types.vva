@@ -1537,16 +1537,22 @@ impl Infer<'_, '_> {
         fields: &[(String, Variable)],
         span: a::Span,
     ) -> Result<Option<Variable>> {
-        let Some(nominal) = self.nominal_application(path)? else { return Ok(None); };
+        // `Self` is the whole receiver, arguments included: `Self { v: 7 }` in
+        // `impl G<usize>` builds a G<usize>.
+        let receiver = path.declaration.is_none() && path.qualification.is_none()
+            && (path.name == "Self" || path.name.starts_with("Self::"));
+        let nominal = if receiver { self.environment.get(&"Self".to_string()).copied() }
+            else { self.nominal_application(path)? };
+        let Some(nominal) = nominal else { return Ok(None); };
         let Some(Shape::Nominal(declaration, arguments)) = self.shape(nominal) else {
             return Ok(None);
         };
         let environment = self.nominal_environment(declaration, &arguments);
         let declared = match self.source.declarations[declaration].item {
             a::Item::Struct(index) => {
-                if path.name != self.source.declarations[path.declaration.unwrap()].name {
-                    return Ok(None);
-                }
+                let whole = if receiver { path.name == "Self" }
+                    else { path.name == self.source.declarations[path.declaration.unwrap()].name };
+                if !whole { return Ok(None); }
                 self.source.structs[index].fields.clone()
             }
             a::Item::Enum(_) => {
