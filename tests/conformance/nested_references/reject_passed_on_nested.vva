@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 9
+// Without a copy, the items of the inner sequences still borrow from the table.
+pub fn probe() -> usize {
+    let a = vec![1u8, 2];
+    let b = vec![3u8];
+    let table = vec![vec![&a[..]], vec![&b[..]]];
+    let views: Vec<&&[u8]> = table.iter().flatten().collect();
+    // The table ends here.
+    drop(table);
+    views.len()
+}

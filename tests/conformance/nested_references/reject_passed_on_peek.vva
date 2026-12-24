@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 8
+// A peeked view that borrows from the table itself stays in the adapter.
+pub fn probe() -> usize {
+    let table = vec![vec![1u8, 2]];
+    let mut views = table.iter().map(|p| &p[..]).peekable();
+    views.peek();
+    // The table ends here.
+    drop(table);
+    views.count()
+}

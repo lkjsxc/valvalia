@@ -1,0 +1,18 @@
+// expect: value 0
+// An adapter that keeps a view for later, or starts with none, passes on the view's own loan.
+struct Late<'a> { view: Option<&'a [u8]> }
+impl<'a> Late<'a> { fn set(&mut self, view: &'a [u8]) { self.view = Some(view); } }
+pub fn probe() -> i32 {
+    let a = vec![1u8, 2];
+    let b = vec![3u8];
+    let table = vec![&a[..], &b[..]];
+    let bytes: Vec<&u8> = table.iter().flat_map(|p| p.iter()).collect();
+    drop(table);
+    if bytes.len() != 3 || *bytes[2] != 3 { return 1; }
+    let mut late = Late { view: None };
+    late.set(&a);
+    if late.view.unwrap().len() != 2 { return 2; }
+    late.view = Some(&b);
+    if late.view.unwrap().len() != 1 { return 3; }
+    0
+}

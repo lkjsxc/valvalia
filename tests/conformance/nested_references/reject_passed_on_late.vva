@@ -1,0 +1,13 @@
+// expect: reject E_BORROW 11
+// A field that a constructor leaves empty takes on the loan stored later.
+struct Late<'a> { view: Option<&'a [u8]> }
+impl<'a> Late<'a> { fn set(&mut self, view: &'a [u8]) { self.view = Some(view); } }
+pub fn probe() -> usize {
+    let make = |n: usize| -> Late { let _ = n; Late { view: None } };
+    let mut late = make(1);
+    let bytes = vec![1u8, 2];
+    late.set(&bytes);
+    // The bytes end here.
+    drop(bytes);
+    late.view.unwrap().len()
+}

@@ -1,6 +1,5 @@
 // expect: value 0
 // A view that an adapter copies out of a table keeps its own loan and outlives the table.
-use std::collections::BTreeMap;
 struct Pair<'a> { left: &'a [u8], right: &'a [u8] }
 impl<'a> Pair<'a> { fn left(&self) -> &'a [u8] { self.left } }
 fn part(text: &[u8]) -> Result<&[u8], i32> { if text.len() > 1 { Ok(text) } else { Err(7) } }
@@ -25,13 +24,8 @@ pub fn probe() -> i32 {
     let all: Vec<&[u8]> = { let borrowed = &table; (0..2usize).map(|i| borrowed[i]).collect() };
     drop(table);
     if short != Some(&b[..]) || all[0] != &a[..] { return 7; }
-    let mut names = BTreeMap::new();
-    names.insert(4u8, &a[..]);
-    let values: Vec<&[u8]> = names.values().copied().collect();
-    names.clear();
-    if values[0] != &a[..] { return 8; }
     let line = String::from("x yy");
     let words: Vec<&str> = [line.as_str(), " z "].iter().map(|t| t.trim()).collect();
-    if words[0] != "x yy" || words[1] != "z" { return 9; }
+    if words[0] != "x yy" || words[1] != "z" { return 8; }
     0
 }

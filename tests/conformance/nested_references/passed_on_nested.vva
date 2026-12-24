@@ -1,0 +1,23 @@
+// expect: value 0
+// An adapter over sequences of views keeps the table's loan apart from the loans of the views in it.
+pub fn probe() -> i32 {
+    let a = vec![1u8, 2];
+    let b = vec![3u8];
+    let table = vec![vec![&a[..]], vec![&b[..]]];
+    {
+        let kept: Vec<&&[u8]> = table.iter().flatten().filter(|p| p.len() > 1).collect();
+        if kept.len() != 1 || kept[0].len() != 2 { return 1; }
+    }
+    let mut total = 0usize;
+    for (i, p) in table.iter().flatten().enumerate() { total += i + p.len(); }
+    if total != 4 { return 2; }
+    let mut views = table.iter().flatten().peekable();
+    if views.peek().unwrap().len() != 2 || views.count() != 2 { return 3; }
+    if table.iter().flatten().fold(&a[..], |_, p| *p) != &b[..] { return 4; }
+    // These copy the views out, so the table can go.
+    let mapped: Vec<&[u8]> = table.iter().flatten().map(|p| *p).collect();
+    let copied: Vec<&[u8]> = table.iter().flat_map(|x| x.iter().copied()).collect();
+    drop(table);
+    if mapped[1] != &b[..] || copied[0] != &a[..] { return 5; }
+    0
+}

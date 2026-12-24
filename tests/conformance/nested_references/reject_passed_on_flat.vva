@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// The inner sequence starts as None, but the views it yields borrow from the table.
+pub fn probe() -> usize {
+    let table = vec![vec![1u8], vec![2u8]];
+    let bytes: Vec<&u8> = table.iter().flat_map(|p| p.iter()).collect();
+    // The table ends here.
+    drop(table);
+    bytes.len()
+}

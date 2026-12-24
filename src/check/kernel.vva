@@ -4071,6 +4071,8 @@ fn destructor_reads(types: &[Type], facts: &TypeFacts, mut ty: usize, path: &[Pr
 struct ReturnObservation {
     inputs: BTreeMap<InputLeaf, Vec<SourceBound>>,
     outputs: BTreeMap<Vec<Projection>, Vec<SourceBound>>,
+    // Whether the body returns at all.
+    returned: bool,
 }
 
 fn check_function(
@@ -5189,6 +5191,7 @@ fn check_function_body(
                 }
             }
             Op::Return { src } => {
+                if let Some(observation) = observation.as_mut() { observation.returned = true; }
                 let returned = Place::local(*src);
                 let provenance =
                     carried_provenance(&state, types, function, &returned, &returned, line)?;
@@ -6042,48 +6045,64 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
     dyn_objects::check_structure(program)
 }
 
-/// Add the shared views that are stored behind an input leaf. A bound on the
-/// leaf covers them, but naming one lets a caller keep the view after the
-/// storage that held it. Exclusive views stay with their holder.
-fn stored_views(types: &[Type], function: &Function, leaf: &InputLeaf, found: &mut BTreeSet<InputLeaf>) {
+/// The shared views stored directly behind an input leaf. A bound on the leaf
+/// covers them, but naming one lets a caller keep the view after the storage
+/// that held it. Exclusive views stay with their holder, and a view that lies
+/// deeper stays under the bound of the one before it.
+fn stored_views(types: &[Type], function: &Function, leaf: &InputLeaf) -> Vec<InputLeaf> {
     let root = function.locals[leaf.index].ty;
-    let mut pending = vec![leaf.projections.clone()];
-    while let Some(mut behind) = pending.pop() {
-        behind.push(Projection::Deref);
-        let Some(ty) = projected_type(types, root, &behind) else { continue; };
-        for (relative, mutable) in reference_paths(types, ty) {
-            if mutable { continue; }
-            let mut path = behind.clone();
-            path.extend_from_slice(&relative);
-            let Some(projections) = class_path(types, root, &path) else { continue; };
-            if parameter_leaf_source(types, function, leaf.index, &projections).is_none() { continue; }
-            if found.insert(InputLeaf { index: leaf.index, projections: projections.clone() }) { pending.push(projections); }
-        }
+    let mut found = Vec::new();
+    let mut behind = leaf.projections.clone();
+    behind.push(Projection::Deref);
+    let Some(ty) = projected_type(types, root, &behind) else { return found; };
+    for (relative, mutable) in reference_paths(types, ty) {
+        if mutable { continue; }
+        let mut path = behind.clone();
+        path.extend_from_slice(&relative);
+        let Some(projections) = class_path(types, root, &path) else { continue; };
+        if parameter_leaf_source(types, function, leaf.index, &projections).is_none() { continue; }
+        found.push(InputLeaf { index: leaf.index, projections });
     }
+    found
 }
 
-/// Offer every shared result leaf the views stored behind its bounded inputs.
-fn with_stored_views(types: &[Type], function: &Function, leaves: &[ReturnLeaf]) -> Vec<ReturnLeaf> {
+/// Offer shared leaves the views stored behind their bounded inputs that can
+/// lead to what the leaf views: the result leaves, or else the stores. `narrow`
+/// drops each input whose views are named.
+/// Nothing is returned when there is no view to offer.
+fn with_stored_views(types: &[Type], function: &Function, leaves: &[ReturnLeaf], stores: bool, narrow: bool)
+    -> Option<Vec<ReturnLeaf>> {
     let mut offered = leaves.to_vec();
+    let mut changed = false;
     for index in 0..offered.len() {
         let leaf = &mut offered[index];
-        if leaf.store.is_some() || leaf.separated { continue; }
-        let output = projected_type(types, function.result, &leaf.projections).unwrap();
-        if !matches!(types[output].kind, TypeKind::Ref { mutable: false, .. }) { continue; }
+        if leaf.store.is_some() != stores || leaf.separated { continue; }
+        let root = match leaf.store { Some(parameter) => function.locals[parameter].ty, None => function.result };
+        let output = projected_type(types, root, &leaf.projections).unwrap();
+        let TypeKind::Ref { inner: wanted, mutable: false } = types[output].kind else { continue; };
         if let LeafOrigin::Inputs { inputs, exact: false } = &mut leaf.origin {
             let mut found: BTreeSet<InputLeaf> = BTreeSet::new();
-            for input in inputs.iter() { found.insert(input.clone()); }
-            for input in inputs.iter() { stored_views(types, function, input, &mut found); }
+            for input in inputs.iter() {
+                let mut views = stored_views(types, function, input);
+                views.retain(|view| {
+                    let ty = projected_type(types, function.locals[view.index].ty, &view.projections).unwrap();
+                    matches!(types[ty].kind, TypeKind::Ref { inner, .. } if classes::leads(types, inner, wanted))
+                });
+                if views.is_empty() || !narrow { found.insert(input.clone()); }
+                for view in views { found.insert(view); }
+            }
             let mut all = Vec::new();
             for input in found { all.push(input); }
-            *inputs = all;
+            if all != *inputs { changed = true; *inputs = all; }
         }
     }
-    offered
+    if changed { Some(offered) } else { None }
 }
 
 /// Observe a body against its contract with the stored views offered. The
 /// program keeps the declared contract; only the returned one can name them.
+/// A store that receives such a view has to name it too: the first claim that
+/// the body satisfies is kept, from the narrowest to the declared one.
 fn refined_return_contract(
     program: &mut Program,
     index: usize,
@@ -6094,17 +6113,42 @@ fn refined_return_contract(
     let Some(ReturnSource::Leaves(leaves)) = &declared else { return Ok(declared); };
     // An erased slot admits only the selectors that it declares.
     if erased.contains(&index) { return observed_return_contract(program, index, facts, leaves); }
-    let offered = with_stored_views(&program.types, &program.functions[index], leaves);
-    program.functions[index].return_source = Some(ReturnSource::Leaves(offered));
-    let observed = observed_return_contract(program, index, facts, leaves);
-    program.functions[index].return_source = declared;
-    observed
+    let mut claims: Vec<Vec<ReturnLeaf>> = Vec::new();
+    for narrow in [true, false] {
+        if let Some(claim) = with_stored_views(&program.types, &program.functions[index], leaves, true, narrow) { claims.push(claim); }
+    }
+    claims.push(leaves.clone());
+    let mut last = None;
+    for claim in claims {
+        let offered = with_stored_views(&program.types, &program.functions[index], &claim, false, false)
+            .unwrap_or_else(|| claim.clone());
+        program.functions[index].return_source = Some(ReturnSource::Leaves(offered));
+        let observed = observed_return_contract(program, index, facts, &claim);
+        program.functions[index].return_source = declared.clone();
+        if observed.is_ok() { return observed; }
+        last = Some(observed);
+    }
+    last.unwrap()
+}
+
+/// A recursive body or an authored signature keeps its declared results, but it
+/// may store a view that a refined callee now names. Add such views to its
+/// stores if it needs them.
+fn settle_stores(program: &mut Program, index: usize, facts: &TypeFacts) {
+    let declared = program.functions[index].return_source.clone();
+    let Some(ReturnSource::Leaves(leaves)) = &declared else { return; };
+    let Some(wider) = with_stored_views(&program.types, &program.functions[index], leaves, true, false) else { return; };
+    if observed_return_contract(program, index, facts, leaves).is_ok() { return; }
+    program.functions[index].return_source = Some(ReturnSource::Leaves(wider.clone()));
+    if observed_return_contract(program, index, facts, &wider).is_err() {
+        program.functions[index].return_source = declared;
+    }
 }
 
 /// Observe a fully validated function's return provenance to refine an
 /// already valid explicit leaf contract. This is inference data, never checked
 /// program authority. Emission still requires check/check_all on the final IR.
-/// A leaf without an observation keeps its `declared` origin.
+/// Another leaf without an observation keeps its `declared` origin.
 fn observed_return_contract(
     program: &Program,
     index: usize,
@@ -6147,6 +6191,14 @@ fn observed_return_contract(
                 continue;
             };
             let Some(actual) = observation.outputs.get(&leaf.projections) else {
+                // No return fills this leaf, as in a state that starts with None.
+                // A body without returns, such as a declaration stub, shows nothing.
+                if !observation.returned { continue; }
+                let output = projected_type(&program.types, function.result, &leaf.projections).unwrap();
+                if matches!(program.types[output].kind, TypeKind::Ref { mutable: false, .. })
+                    && leaf.projections.iter().any(|step| matches!(step, Projection::VariantField(_, _))) {
+                    leaves[index].origin = LeafOrigin::Static;
+                }
                 continue;
             };
             if actual
@@ -6268,13 +6320,20 @@ pub(crate) fn refine_return_contracts(
     // A body may rely on a callee's validated mapping. Complete acyclic
     // dependencies first; recursive groups keep their conservative contracts.
     // The final independent gate still validates every function in the graph.
+    // A body outside the selection can only gain stores. It takes its place in
+    // the order for its callers, but does not keep a selected one waiting when
+    // the two are recursive.
+    let mut ordered = selected.clone();
+    for index in 0..program.functions.len() {
+        if !erased.contains(&index) && has_stores(&program.functions[index].return_source) { ordered.insert(index); }
+    }
     let mut callers = BTreeMap::<usize, Vec<usize>>::new();
     let mut dependencies = BTreeMap::<usize, usize>::new();
-    for index in &selected {
+    for index in &ordered {
         let mut called: BTreeSet<usize> = BTreeSet::new();
         for instruction in &program.functions[*index].body {
             if let Op::Call { function, .. } = instruction.op {
-                if selected.contains(&function) {
+                if ordered.contains(&function) {
                     called.insert(function);
                 }
             }
@@ -6291,24 +6350,30 @@ pub(crate) fn refine_return_contracts(
         }
     }
     let mut problems = Vec::new();
-    while let Some(index) = ready.pop_first() {
-        let mut observed = refined_return_contract(program, index, &facts, &erased);
-        if observed.is_err() && widen_return(program, index, fallbacks) {
-            observed = refined_return_contract(program, index, &facts, &erased);
-        }
-        match observed {
-            Ok(source) => program.functions[index].return_source = source,
-            Err(problem) => problems.push(problem),
-        }
-        if let Some(dependents) = callers.get(&index) {
-            for caller in dependents {
-                let remaining = dependencies.get_mut(caller).unwrap();
-                *remaining -= 1;
-                if *remaining == 0 {
-                    ready.insert(*caller);
+    let mut released: BTreeSet<usize> = BTreeSet::new();
+    let mut releasing = false;
+    loop {
+        while let Some(index) = ready.pop_first() {
+            if selected.contains(&index) {
+                let mut observed = refined_return_contract(program, index, &facts, &erased);
+                if observed.is_err() && widen_return(program, index, fallbacks) {
+                    observed = refined_return_contract(program, index, &facts, &erased);
                 }
+                match observed {
+                    Ok(source) => program.functions[index].return_source = source,
+                    Err(problem) => problems.push(problem),
+                }
+            } else {
+                settle_stores(program, index, &facts);
             }
+            if !released.contains(&index) { complete(index, &callers, &mut dependencies, &mut ready); }
         }
+        if releasing { break; }
+        releasing = true;
+        for index in &ordered {
+            if !selected.contains(index) && dependencies[index] != 0 { released.insert(*index); }
+        }
+        for index in &released { complete(*index, &callers, &mut dependencies, &mut ready); }
     }
     // The rest is recursive or calls a recursive group. A contract with a
     // fallback stays only while every such body agrees with all of them. Each
@@ -6326,7 +6391,20 @@ pub(crate) fn refine_return_contracts(
             for caller in dependents { if open.contains(caller) { pending.insert(*caller); } }
         }
     }
+    for (index, count) in &dependencies {
+        if *count != 0 && !erased.contains(index) { settle_stores(program, *index, &facts); }
+    }
     problems
+}
+/// Release the callers that waited only for this function.
+fn complete(index: usize, callers: &BTreeMap<usize, Vec<usize>>, dependencies: &mut BTreeMap<usize, usize>,
+    ready: &mut BTreeSet<usize>) {
+    let Some(dependents) = callers.get(&index) else { return; };
+    for caller in dependents {
+        let remaining = dependencies.get_mut(caller).unwrap();
+        *remaining -= 1;
+        if *remaining == 0 { ready.insert(*caller); }
+    }
 }
 fn widen_return(program: &mut Program, index: usize, fallbacks: &BTreeMap<usize, Vec<ReturnLeaf>>) -> bool {
     let Some(fallback) = fallbacks.get(&index) else { return false; };

@@ -256,6 +256,29 @@ fn passes_reference(types: &[Type], storage: usize, wanted: usize, exclusive: bo
     }
     false
 }
+/// Whether a view of `from` can lead to a referent of type `wanted` that itself
+/// stores views. A later read looks for those views below the bound, so a bound
+/// that cannot hold them must not be offered.
+pub(super) fn leads(types: &[Type], from: usize, wanted: usize) -> bool {
+    if !any_view(types, wanted) { return true; }
+    let mut pending = vec![from];
+    let mut seen = BTreeSet::new();
+    while let Some(ty) = pending.pop() {
+        if !seen.insert(ty) { continue; }
+        if ty == wanted { return true; }
+        match (&types[ty].kind, &types[wanted].kind) {
+            (TypeKind::Dyn { .. } | TypeKind::Function { .. }, _) => return true,
+            (TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. },
+                TypeKind::Slice { inner: element, .. }) => if inner == element { return true; },
+            _ => {}
+        }
+        match &types[ty].kind {
+            TypeKind::Ref { inner, .. } | TypeKind::Guard { reference: inner, .. } => pending.push(*inner),
+            kind => pending.extend_from_slice(&children(kind)),
+        }
+    }
+    false
+}
 fn passed_bounds(
     state: &State, types: &[Type], function: &Function, place: &Place, exclusive: bool, line: usize,
 ) -> Result<Vec<SourceBound>, Diagnostic> {
