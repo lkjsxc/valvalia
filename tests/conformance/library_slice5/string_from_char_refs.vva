@@ -1,0 +1,17 @@
+// expect: value 0
+// String collects and extends from borrowed chars as from owned ones.
+use std::collections::BTreeSet;
+pub fn probe() -> i64 {
+    let v = vec!['a', 'é', '日'];
+    let s: String = v.iter().collect();
+    assert_eq!(s, "aé日");
+    let mut t = v.iter().rev().collect::<String>();
+    t.extend(v.iter());
+    t.extend(&v[..1]);
+    t.extend(['x', 'y'].iter().filter(|c| **c != 'x'));
+    assert_eq!(t, "日éaaé日ay");
+    let set: BTreeSet<char> = "hello".chars().collect();
+    assert_eq!(set.iter().collect::<String>(), "ehlo");
+    assert_eq!(String::from_iter(&['o', 'k']), "ok");
+    0
+}

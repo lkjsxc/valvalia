@@ -1837,6 +1837,9 @@ pub trait TextPiece {
 impl TextPiece for char {
     fn append_to(self, text: &mut String) { text.push(self); }
 }
+impl<'a> TextPiece for &'a char {
+    fn append_to(self, text: &mut String) { text.push(*self); }
+}
 impl<'a> TextPiece for &'a str {
     fn append_to(self, text: &mut String) { text.push_str(self); }
 }

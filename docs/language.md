@@ -3241,7 +3241,7 @@ can return `Ok(0)` ([cases](../tests/conformance/open_literals/collected.vva)).
 [Vec and String](../tests/conformance/pass/iterator_collect_text.vva)
 preserve order. [Borrowed items](../tests/conformance/container_views/collect_lines.vva)
 in a Vec keep their source borrowed while the views are live.
-String accepts `char`, [`&str` and `String`](../tests/conformance/library_slice3/collect_text.vva)
+String accepts `char`, [`&char`](../tests/conformance/library_slice5/string_from_char_refs.vva), [`&str` and `String`](../tests/conformance/library_slice3/collect_text.vva)
 items. `Option<C>` and `Result<C, E>` collect
 [optional](../tests/conformance/library_slice3/collect_option.vva) and
 [fallible](../tests/conformance/library_slice3/collect_result.vva) items into
