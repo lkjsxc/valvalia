@@ -38,21 +38,26 @@ pub fn from_utf8(value: &[u8]) -> crate::Result<&str, Utf8Error> {
 }
 
 /// The end of the scalar or of the maximal invalid part that starts at `start`,
-/// and whether it is a scalar.
+/// and whether it is a scalar. Parsers of untrusted text reach this, so every
+/// index and step has a guard that proves it cannot trap.
 pub(crate) fn utf8_part(bytes: &[u8], start: usize) -> (usize, bool) {
+    if start >= bytes.len() { return (start, false); }
     let first = bytes[start];
     let mut index = start + 1;
     let length = if first < 0x80u8 { 0usize } else if first >= 0xc2u8 && first <= 0xdfu8 { 1 }
         else if first & 0xf0u8 == 0xe0u8 { 2 } else if first >= 0xf0u8 && first <= 0xf4u8 { 3 } else { return (index, false); };
     let mut seen = 0usize;
-    while seen < length && index < bytes.len() {
+    while seen < length {
+        let counted = seen + 1;
+        if index >= bytes.len() { break; }
         let next = bytes[index];
+        let following = index + 1;
         // The second byte excludes overlong forms, surrogates and values past U+10FFFF.
         let low = if seen == 0 && first == 0xe0u8 { 0xa0u8 } else if seen == 0 && first == 0xf0u8 { 0x90u8 } else { 0x80u8 };
         let high = if seen == 0 && first == 0xedu8 { 0x9fu8 } else if seen == 0 && first == 0xf4u8 { 0x8fu8 } else { 0xbfu8 };
         if next < low || next > high { break; }
-        index += 1;
-        seen += 1;
+        index = following;
+        seen = counted;
     }
     (index, seen == length)
 }
@@ -63,9 +68,11 @@ pub(crate) fn utf8_error(bytes: &[u8]) -> Utf8Error {
         let (end, valid) = utf8_part(bytes, start);
         if !valid {
             // A first byte that starts a scalar can still be completed at the end.
-            let open = end == bytes.len() && bytes[start] >= 0xc2u8 && bytes[start] <= 0xf4u8;
+            let first = if start < bytes.len() { bytes[start] } else { 0u8 };
+            let open = end == bytes.len() && first >= 0xc2u8 && first <= 0xf4u8;
+            let length = if end > start { end - start } else { 0usize };
             return Utf8Error { valid_up_to: start,
-                error_len: if open { Option::None } else { Option::Some((end - start) as u8) } };
+                error_len: if open { Option::None } else { Option::Some(length as u8) } };
         }
         start = end;
     }
