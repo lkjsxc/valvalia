@@ -1,0 +1,2 @@
+// expect: trap R0004
+pub fn probe() -> i32 { let mut own = vec![1i32, 2]; own.swap_with_slice(&mut [4i32, 5, 6]); own[0] }

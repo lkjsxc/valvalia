@@ -459,12 +459,34 @@ impl<T> VecAccessMut<T> for [T] {
 
 pub trait SliceClone<T: Clone> {
     fn to_vec(&self) -> Vec<T>;
+    /// Clone every element of an equally long slice over this one.
+    fn clone_from_slice(&mut self, source: &[T]);
+    /// Exchange all elements with an equally long slice. A slice cannot vacate
+    /// a slot, so each element of this slice is cloned once, as in `swap`.
+    fn swap_with_slice(&mut self, other: &mut [T]);
 }
 impl<T: Clone> SliceClone<T> for [T] {
     fn to_vec(&self) -> Vec<T> {
         let mut result: Vec<T> = Vec::new();
         result.extend_from_slice(self);
         result
+    }
+    fn clone_from_slice(&mut self, source: &[T]) {
+        if self.len() != source.len() {
+            panic!("destination and source slices have different lengths");
+        }
+        __valvalia_slice_copy(self, source);
+    }
+    fn swap_with_slice(&mut self, other: &mut [T]) {
+        if self.len() != other.len() {
+            panic!("destination and source slices have different lengths");
+        }
+        let mut index = 0usize;
+        while index < self.len() {
+            let saved = self[index].clone();
+            self[index] = std::mem::replace(&mut other[index], saved);
+            index += 1;
+        }
     }
 }
 
@@ -521,16 +543,60 @@ impl<T: PartialEq> SequencePrefix<T> for Vec<T> {
 
 pub trait SliceCopy<T: Copy> {
     fn copy_from_slice(&mut self, source: &[T]);
+    /// Copy a range of this slice to `dest`, as if through a separate buffer.
+    fn copy_within<R: crate::range::RangeBounds<usize>>(&mut self, source: R, dest: usize);
 }
 impl<T: Copy> SliceCopy<T> for [T] {
     fn copy_from_slice(&mut self, source: &[T]) {
         assert!(self.len() == source.len());
         __valvalia_slice_copy(self, source);
     }
+    // A piece no longer than the distance moved does not overlap its target. The
+    // end nearer the target goes first, so no piece is overwritten before it is read.
+    fn copy_within<R: crate::range::RangeBounds<usize>>(&mut self, source: R, dest: usize) {
+        let (start, end) = checked_range(&source, self.len());
+        let count = end - start;
+        if dest > self.len() - count { panic!("dest is out of bounds"); }
+        let distance = if dest < start { start - dest } else { dest - start };
+        // Below this size a bulk copy costs more to start than the loop it replaces.
+        if distance < 24 {
+            let mut index = 0usize;
+            while index < count && distance > 0 {
+                let offset = if dest < start { index } else { count - 1 - index };
+                self[dest + offset] = self[start + offset];
+                index += 1;
+            }
+        } else if dest < start {
+            let mut done = 0usize;
+            while done < count {
+                let size = if count - done < distance { count - done } else { distance };
+                let (left, right) = self.split_at_mut(start + done);
+                __valvalia_slice_copy(&mut left[dest + done..], &right[..size]);
+                done += size;
+            }
+        } else {
+            let mut rest = count;
+            while rest > 0 {
+                let size = if rest < distance { rest } else { distance };
+                rest -= size;
+                let (left, right) = self.split_at_mut(dest + rest);
+                __valvalia_slice_copy(right, &left[start + rest..start + rest + size]);
+            }
+        }
+    }
 }
 impl<T: Copy, const N: usize> SliceCopy<T> for [T; N] {
     fn copy_from_slice(&mut self, source: &[T]) {
         self[..].copy_from_slice(source);
+    }
+    fn copy_within<R: crate::range::RangeBounds<usize>>(&mut self, source: R, dest: usize) {
+        self.as_mut_slice().copy_within(source, dest);
+    }
+}
+impl<T: Copy> SliceCopy<T> for Vec<T> {
+    fn copy_from_slice(&mut self, source: &[T]) { self.as_mut_slice().copy_from_slice(source) }
+    fn copy_within<R: crate::range::RangeBounds<usize>>(&mut self, source: R, dest: usize) {
+        self.as_mut_slice().copy_within(source, dest);
     }
 }
 
@@ -1237,6 +1303,13 @@ impl<T, const N: usize> VecAccessMut<T> for [T; N] {
 }
 impl<T: Clone, const N: usize> SliceClone<T> for [T; N] {
     fn to_vec(&self) -> Vec<T> { self.as_slice().to_vec() }
+    fn clone_from_slice(&mut self, source: &[T]) { self.as_mut_slice().clone_from_slice(source) }
+    fn swap_with_slice(&mut self, other: &mut [T]) { self.as_mut_slice().swap_with_slice(other) }
+}
+impl<T: Clone> SliceClone<T> for Vec<T> {
+    fn to_vec(&self) -> Vec<T> { self.as_slice().to_vec() }
+    fn clone_from_slice(&mut self, source: &[T]) { self.as_mut_slice().clone_from_slice(source) }
+    fn swap_with_slice(&mut self, other: &mut [T]) { self.as_mut_slice().swap_with_slice(other) }
 }
 impl<T: PartialEq, const N: usize> SequencePrefix<T> for [T; N] {
     fn strip_prefix<'a>(&'a self, prefix: &[T]) -> Option<&'a [T]> { self.as_slice().strip_prefix(prefix) }

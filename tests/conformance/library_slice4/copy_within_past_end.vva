@@ -1,0 +1,7 @@
+// expect: trap R0004
+pub fn probe() -> i32 {
+    // The range fits, its copy at 2 does not.
+    let mut values = vec![1i32, 2, 3];
+    values.copy_within(0..2, 2);
+    values[0]
+}
