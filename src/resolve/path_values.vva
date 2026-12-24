@@ -16,6 +16,8 @@ struct Methods {
     implemented: BTreeSet<(String, String)>,
     declared: BTreeSet<String>,
     traits: BTreeMap<String, Option<usize>>,
+    /// Associated constants. A path that may name one is no function.
+    constants: BTreeSet<String>,
 }
 
 fn record<K: Ord>(counts: &mut BTreeMap<K, Option<usize>>, key: K, count: usize) {
@@ -40,6 +42,11 @@ fn head(program: &Program, ty: TypeId) -> Option<String> {
 impl Methods {
     fn read(&mut self, program: &Program) {
         self.read = true;
+        for constant in &program.constants {
+            if constant.owner.is_none() { continue; }
+            let name = constant.name.as_str();
+            self.constants.insert(match name.rfind("::") { Some(at) => name[at + 2usize..].to_string(), None => name.to_string() });
+        }
         for implementation in &program.impls {
             let Some(owner) = head(program, implementation.target) else { continue; };
             if let Some(name) = implementation.trait_ty.and_then(|ty| trait_name(program, ty)) {
@@ -65,6 +72,7 @@ impl Methods {
         }
         for declaration in &program.traits {
             self.declared.insert(declaration.name.clone());
+            for constant in &declaration.constants { self.constants.insert(constant.name.clone()); }
             for method in &declaration.methods {
                 let function = &program.functions[*method];
                 record(&mut self.traits, function.name.clone(), function.params.len());
@@ -74,6 +82,7 @@ impl Methods {
 
     fn count(&mut self, program: &Program, owner: Option<String>, member: &str) -> Option<usize> {
         if !self.read { self.read(program); }
+        if self.constants.contains(&member.to_string()) { return None; }
         if let Some(owner) = owner {
             match (owner.as_str(), member) {
                 ("Vec", "new") => return Some(0usize),

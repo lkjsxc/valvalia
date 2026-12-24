@@ -77,7 +77,6 @@ named_escape|4:1: E_BORROW local conflicts with shared borrow held by the result
 named_exclusive_overlap|7:19: E_BORROW a conflicts with exclusive borrow held by left (created at 6:18)
 named_explicit|5:16: E_BORROW a fresh function item lifetime cannot be supplied explicitly
 named_fixed_helper|6:37: E_BORROW reference origin does not outlive named local region 'x (annotation at 6:5)
-named_method|8:16: E_TYPE unknown value Value::read
 named_nested|7:16: E_BORROW named item input needs a concrete view-free referent
 named_outlives|5:16: E_BORROW named function item has a fixed input region
 named_result_aggregate|5:16: E_BORROW named item result must be owned or borrow its one input

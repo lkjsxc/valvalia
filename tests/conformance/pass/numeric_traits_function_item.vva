@@ -1,5 +1,5 @@
-// expect: reject E_TYPE
-// witness: {"rustAccept":true}
+// expect: value 42
+// witness: {}
 // The result/argument inference shape of nom Err::convert and Err::map.
 use core::convert;
 struct Failure<T> { value: T }

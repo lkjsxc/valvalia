@@ -1,5 +1,5 @@
-// expect: reject E_TYPE
-// witness: {"rustAccept":true}
+// expect: value 42
+// witness: {}
 struct Value { n: i64 }
 impl Value {
     fn read<'x>(&'x self) -> i64 { self.n }
