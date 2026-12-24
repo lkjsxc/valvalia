@@ -1,0 +1,21 @@
+// expect: value 0
+// A generic call's bound names the operand of that call. It does not type a
+// later literal beside the same receiver, where i32 is Rust's answer.
+use std::ops::{Add, Index};
+#[derive(Clone, Copy)]
+struct A;
+impl Add<u32> for A { type Output = i32; fn add(self, _k: u32) -> i32 { 1 } }
+impl Add<i32> for A { type Output = i32; fn add(self, _k: i32) -> i32 { 2 } }
+struct M { a: i32, b: i32 }
+impl Index<u32> for M { type Output = i32; fn index(&self, _k: u32) -> &i32 { &self.a } }
+impl Index<i32> for M { type Output = i32; fn index(&self, _k: i32) -> &i32 { &self.b } }
+fn plus<T: Add<U, Output = i32>, U>(t: T, u: U) -> i32 { t + u }
+fn at<T: Index<U, Output = i32>, U>(t: &T, u: U) -> i32 { t[u] }
+pub fn probe() -> i32 {
+    let m = M { a: 1, b: 2 };
+    if at(&m, 1u32) != 1 || m[2] != 2 { return 1; }
+    if m[1u32] != 1 || m[2] != 2 || at(&m, 2) != 2 { return 2; }
+    let a = A;
+    if plus(a, 1u32) != 1 || a + 2i32 != 2 || plus(a, 2) != 2 { return 3; }
+    0
+}

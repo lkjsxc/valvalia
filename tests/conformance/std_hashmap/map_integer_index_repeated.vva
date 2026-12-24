@@ -1,0 +1,36 @@
+// expect: value 0
+// Every literal key takes its own map's key type, however many lookups the
+// function has and whichever of them is reached through another one.
+use std::collections::{BTreeMap, HashMap};
+struct Tree { size: u32, children: BTreeMap<u32, Tree> }
+struct Hashed { size: u32, children: HashMap<u8, Hashed> }
+fn tree() -> Tree {
+    let mut low = BTreeMap::new();
+    low.insert(2, Tree { size: 5, children: BTreeMap::new() });
+    let mut top = BTreeMap::new();
+    top.insert(2, Tree { size: 4, children: low });
+    Tree { size: 0, children: top }
+}
+fn hashed() -> Hashed {
+    let mut low = HashMap::new();
+    low.insert(2, Hashed { size: 5, children: HashMap::new() });
+    let mut top = HashMap::new();
+    top.insert(2, Hashed { size: 4, children: low });
+    Hashed { size: 0, children: top }
+}
+fn before(root: &Tree) -> bool { root.children[&2].size == 4 && root.children[&2].children[&2].size == 5 }
+fn after(root: &Tree) -> bool { root.children[&2].children[&2].size == 5 && root.children[&2].size == 4 }
+fn bound(root: &Tree) -> u32 {
+    let inner = &root.children[&2];
+    let size = inner.children[&2].size;
+    size + root.children[&2].size
+}
+fn same(root: &Hashed) -> bool { root.children[&2].size == 4 && root.children[&2].children[&2].size == 5 }
+pub fn probe() -> i32 {
+    let root = tree();
+    if !before(&root) { return 1; }
+    if !after(&root) { return 2; }
+    if bound(&root) != 9 { return 3; }
+    if !same(&hashed()) { return 4; }
+    0
+}
