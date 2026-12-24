@@ -1960,7 +1960,8 @@ fn carried_provenance(
         leaf.projections.extend_from_slice(&path);
         if !mutable && (classes::crosses(types, function.locals[from.local].ty, &leaf.projections)
             || leaf.projections.contains(&Projection::Deref) && (!state.stores.is_empty()
-                || resolved.sources.iter().any(|bound| classes::class_storage(types, function, &bound.origin)))) {
+                || resolved.sources.iter().any(|bound| classes::class_storage(types, function, &bound.origin))
+                || resolved.sources.iter().any(|bound| !bound.exact) && classes::stored_below(state, types, function, &leaf))) {
             if let Some(loan) = classes::read(state, types, function, &leaf, &holder, line)? {
                 result.loans.push(loan);
             } else if !classes::grouped(&holder.projections) {

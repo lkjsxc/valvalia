@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0506"}
+// The text is owned by the storage that changes.
+struct Lex { toks: Vec<String>, at: usize }
+impl Lex { fn peek(&self) -> &String { &self.toks[self.at] } }
+pub fn probe() -> usize {
+    let mut lex = Lex { toks: vec![String::from("abc")], at: 0 };
+    let text = lex.peek().as_str();
+    lex.at += 1;
+    text.len()
+}

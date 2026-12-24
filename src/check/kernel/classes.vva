@@ -258,6 +258,37 @@ pub(super) fn addresses(
     Ok(results)
 }
 
+// Whether each bound that a place is reached through stores views of the type
+// at that place. A view copied from there is then one of those, and it keeps
+// their loans, not the loan of the storage they were read from.
+// This relies on a result lying in its bound or behind a reference stored
+// there: a referent made in the call (`Box::leak`) would need its own loans.
+pub(super) fn stored_below(state: &State, types: &[Type], function: &Function, place: &Place) -> bool {
+    let mut ty = function.locals[place.local].ty;
+    let mut through = 0usize;
+    for (i, projection) in place.projections.iter().enumerate() {
+        if matches!(types[ty].kind, TypeKind::Ref { .. }) { through = i + 1; }
+        let Some(next) = concrete_step(types, ty, projection) else { return false; };
+        ty = next;
+    }
+    let prefix = Place { local: place.local, projections: place.projections[..through].to_vec() };
+    let mut found = false;
+    for bound in resolve_origin(state, &prefix).sources {
+        if bound.exact { continue; }
+        let Some(mut storage) = base(types, function, &bound.origin.root) else { continue; };
+        for step in &bound.origin.projections {
+            let Some(next) = concrete_step(types, storage, step) else { return false; };
+            storage = next;
+        }
+        // A cell, a guard or an erased value can hold views that have no path.
+        if unnamed_views(types, storage) { return false; }
+        if !reference_paths(types, storage).iter().any(|(path, mutable)|
+            !*mutable && projected_type(types, storage, path) == Some(ty)) { return false; }
+        found = true;
+    }
+    found
+}
+
 // A bounded result may lie behind a reference stored in its source, where the
 // classes of that source end. `exclusive` follows only exclusive references,
 // the ones a writable result can come through. A dynamic or callable referent
@@ -270,7 +301,7 @@ fn passes_reference(types: &[Type], storage: usize, wanted: usize, exclusive: bo
         if crossed && (ty == wanted || match (&types[ty].kind, &types[wanted].kind) {
             (TypeKind::Dyn { .. } | TypeKind::Function { .. }, _) => true,
             (TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. },
-                TypeKind::Slice { inner: element, .. }) if inner == element => true,
+                TypeKind::Slice { inner: element, .. } | TypeKind::Array { inner: element, .. }) if inner == element => true,
             // One value can be viewed as a slice of its own type.
             (_, TypeKind::Slice { inner: element, .. }) => ty == *element,
             _ => false,

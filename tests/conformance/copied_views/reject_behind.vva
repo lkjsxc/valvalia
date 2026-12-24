@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The result can lie behind a stored reference, so the whole storage stays borrowed.
+struct Node<'a> { text: &'a str, next: Option<&'a Node<'a>> }
+fn next<'x, 'a>(node: &'x Node<'a>) -> &'x Node<'a> { match node.next { Some(next) => next, None => node } }
+pub fn probe() -> usize {
+    let kept: &str;
+    { let s = String::from("short"); let last = Node { text: &s, next: None }; let node = Node { text: "long", next: Some(&last) }; kept = next(&node).text; }
+    kept.len()
+}

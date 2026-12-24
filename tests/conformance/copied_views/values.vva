@@ -1,0 +1,25 @@
+// expect: value 32462
+// witness: {}
+// A view copied out of a call's result has the loans of the stored view, not the loan of the call.
+#[derive(Clone, Copy)]
+struct Tok<'a> { text: &'a str, kind: i64 }
+struct Lex<'a> { toks: Vec<Tok<'a>>, last: Tok<'a>, at: usize }
+impl<'a> Lex<'a> {
+    fn peek(&self) -> &Tok<'a> { &self.toks[self.at] }
+    fn word(&mut self) -> &'a str { let text = self.peek().text; self.at += 1; text }
+    fn token(&mut self) -> Tok<'a> { let tok = *self.peek(); self.at += 1; tok }
+}
+struct One<'a> { text: &'a str }
+fn same<'x, 'a>(one: &'x One<'a>) -> &'x One<'a> { one }
+pub fn probe() -> usize {
+    let s = String::from("abc de fghi jk");
+    let mut lex = Lex { toks: Vec::new(), last: Tok { text: "", kind: 0 }, at: 0 };
+    for part in s.split(' ') { lex.toks.push(Tok { text: part, kind: 1 }); }
+    let first = lex.word();
+    let second = lex.token();
+    let third = lex.peek().text;
+    lex.at += 1;
+    let kept: &str;
+    { let one = One { text: &s[..6] }; kept = same(&one).text; }
+    first.len() * 10000 + second.text.len() * 1000 + third.len() * 100 + kept.len() * 10 + lex.peek().text.len()
+}

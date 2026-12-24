@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The copied view is the one stored there, and its owner is gone.
+struct In<'a> { text: &'a str }
+struct Pair<'a> { text: &'a str, inner: In<'a> }
+fn far<'x, 'a>(pair: &'x Pair<'a>) -> &'x In<'a> { &pair.inner }
+pub fn probe() -> usize {
+    let kept: &str;
+    { let s = String::from("short"); let pair = Pair { text: "long", inner: In { text: &s } }; kept = far(&pair).text; }
+    kept.len()
+}

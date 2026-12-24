@@ -2149,6 +2149,9 @@ An omitted lifetime in an implementation's header, as in `impl Part<'_>`, is
 A method can return `&Word<'a>` from `&self`. The omitted lifetime is
 [the receiver's](../tests/conformance/receiver_results/values.vva), the named one keeps its own source, and
 [neither supplies the other](../tests/conformance/receiver_results/reject_named.vva).
+A shared view copied out of such a result, as in `let text = self.peek().text;`, [no longer borrows the
+receiver](../tests/conformance/copied_views/values.vva). It keeps the loans of the views of its type stored there. Where the
+result can lie [behind a stored reference](../tests/conformance/copied_views/reject_behind.vva), or in a cell, the receiver stays borrowed.
 
 A recursive type can give the next node its lifetimes [in the other order](../tests/conformance/exchanged_regions/values.vva).
 The checker does not tell its nodes apart. A function that keeps the two lifetimes separate can read
