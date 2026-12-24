@@ -2111,6 +2111,10 @@ Reference leaves through aliases/tuples/nominal fields must outlive required reg
 using input facts and declared/implied outlives edges; local storage cannot prove a
 universal input region. Helper calls transport fixed type-family leaf requirements.
 
+An omitted lifetime in an implementation's header, as in `impl Part<'_>`, is
+[one lifetime for all its methods](../tests/conformance/trait_regions/header_lifetimes.vva), and
+[not that of another input](../tests/conformance/trait_regions/reject_header_record.vva).
+
 A fixed closure input cannot satisfy a fresh higher-ranked input.
 On a function type parameter, `F: for<'a> Fn(&'a T) -> U` accepts one named
 binder used once on a direct input reference. `FnMut` and `FnOnce` follow the

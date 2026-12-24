@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The omitted lifetime of the header is not the lifetime of the trait argument.
+trait Cell<'a>: Sized { fn parse(text: &'a str) -> Self; }
+impl<'a> Cell<'a> for &'_ str { fn parse(text: &'a str) -> Self { text } }
+pub fn probe() -> i64 { let text = String::from("abc"); let view: &str = <&str as Cell>::parse(&text); view.len() as i64 }

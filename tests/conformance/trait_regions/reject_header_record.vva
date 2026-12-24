@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// Self names the header's omitted lifetime, and the input has one of its own.
+struct Part<'a> { text: &'a str }
+impl Part<'_> { fn new(text: &str) -> Self { Part { text } } }
+pub fn probe() -> i64 { let text = String::from("abc"); Part::new(&text).text.len() as i64 }

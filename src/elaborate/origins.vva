@@ -17,6 +17,8 @@ pub(super) enum Label {
 pub(super) struct Environment {
     pub(super) types: BTreeMap<String, (usize, usize)>,
     pub(super) lifetimes: BTreeMap<String, Label>,
+    // Types written in the header of an implementation.
+    pub(super) header: bool,
 }
 type SignatureChild = (usize, usize, Vec<ir::Projection>);
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -89,7 +91,16 @@ fn associated_parameter(name: &str, parameters: &BTreeSet<String>) -> bool {
         false
     }
 }
+/// An omitted lifetime takes part in the elision of the signature it is written
+/// in. One in an implementation's header is a parameter of the implementation.
+fn elided(source: &a::Program, environment: &Environment, site: usize, parameter: usize) -> Label {
+    if !environment.header { return Label::Elided { site, parameter }; }
+    let span = source.types[site].span;
+    Label::Lifetime(if parameter == 0usize { format!("'_@{}:{}", span.line, span.column) }
+        else { format!("'_@{}:{}.{parameter}", span.line, span.column) })
+}
 pub(super) fn lifetime(
+    source: &a::Program,
     environments: &[Environment],
     environment: usize,
     name: &str,
@@ -104,7 +115,7 @@ pub(super) fn lifetime(
             if name == "'static" {
                 Label::Static
             } else if name.is_empty() || name == "'_" {
-                Label::Elided { site, parameter }
+                elided(source, &environments[environment], site, parameter)
             } else {
                 Label::Lifetime(name.to_string())
             }
@@ -182,7 +193,7 @@ impl Compiler<'_> {
                 }
             }
             root.types
-                .insert("Self".to_string(), (implementation.target, 0));
+                .insert("Self".to_string(), (implementation.target, 1));
         } else if let a::FunctionOwner::Trait(_) = self.source.function_owner(a::FunctionId {
             index: source_index,
         }) {
@@ -191,7 +202,7 @@ impl Compiler<'_> {
         }
         let root_ty = concrete;
         let mut visited = BTreeSet::new();
-        let mut environments = vec![root];
+        let mut environments = vec![root, Environment { header: true, ..Environment::default() }];
         let mut pending = vec![(syntax, concrete, 0usize, Vec::new(), BorrowAccess::Owned, Vec::new())];
         let mut result = Vec::new();
         while let Some((syntax, concrete, environment, path, access, referents)) = pending.pop() {
@@ -204,7 +215,7 @@ impl Compiler<'_> {
             let key = crate::check::class_path(&self.types, root_ty, &path).unwrap_or_else(|| path.clone());
             if !visited.insert((syntax, concrete, key)) { continue; }
             if let Some(name) = super::opaque::result_lifetime(self.source, syntax) {
-                let label = lifetime(&environments, environment, &name, syntax, 0);
+                let label = lifetime(self.source, &environments, environment, &name, syntax, 0);
                 for (relative, mutable) in crate::check::reference_paths(&self.types, concrete) {
                     if borrowed && mutable && purpose != LeafPurpose::Regions { continue; }
                     let mut leaf_path = path.clone(); leaf_path.extend_from_slice(&relative);
@@ -229,7 +240,7 @@ impl Compiler<'_> {
             };
             // A continuation holds views of the one region its turn names.
             if let Some(name) = self.suspended_region(syntax) {
-                let label = lifetime(&environments, environment, &name, syntax, 0);
+                let label = lifetime(self.source, &environments, environment, &name, syntax, 0);
                 for (relative, mutable, nested) in self.view_leaves(concrete) {
                     if nested && purpose == LeafPurpose::Outputs || borrowed && mutable && purpose != LeafPurpose::Regions { continue; }
                     let mut leaf_path = path.clone();
@@ -248,7 +259,7 @@ impl Compiler<'_> {
                     },
                     ir::TypeKind::Ref { inner, mutable },
                 ) => {
-                    let label = lifetime(&environments, environment, name, syntax, 0);
+                    let label = lifetime(self.source, &environments, environment, name, syntax, 0);
                     if !borrowed || !mutable || purpose == LeafPurpose::Regions {
                         result.push(Leaf {
                             borrowed,
@@ -413,6 +424,7 @@ impl Compiler<'_> {
                                     if path.name.starts_with('\'') {
                                         argument_index += 1;
                                         lifetime(
+                                            self.source,
                                             &environments,
                                             environment,
                                             &path.name,
@@ -420,22 +432,13 @@ impl Compiler<'_> {
                                             0,
                                         )
                                     } else {
-                                        Label::Elided {
-                                            site: syntax,
-                                            parameter: parameter_index,
-                                        }
+                                        elided(self.source, &environments[environment], syntax, parameter_index)
                                     }
                                 } else {
-                                    Label::Elided {
-                                        site: syntax,
-                                        parameter: parameter_index,
-                                    }
+                                    elided(self.source, &environments[environment], syntax, parameter_index)
                                 }
                             } else {
-                                Label::Elided {
-                                    site: syntax,
-                                    parameter: parameter_index,
-                                }
+                                elided(self.source, &environments[environment], syntax, parameter_index)
                             };
                             nested.lifetimes.insert(parameter.name.clone(), name);
                         } else if argument_index < named.args.len() {

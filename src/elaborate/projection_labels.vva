@@ -95,7 +95,7 @@ impl Compiler<'_> {
             if generics[index].lifetime {
                 let a::Type::Path(region) = &self.source.types[argument].kind else { return None; };
                 if !region.name.starts_with('\'') { return None; }
-                nested.lifetimes.insert(generics[index].name.clone(), lifetime(environments, environment, &region.name, argument, 0));
+                nested.lifetimes.insert(generics[index].name.clone(), lifetime(self.source, environments, environment, &region.name, argument, 0));
             } else { nested.types.insert(generics[index].name.clone(), (argument, environment)); }
         }
         Some(nested)
@@ -142,7 +142,7 @@ impl Compiler<'_> {
             if formal.name.starts_with('\'') {
                 let a::Type::Path(region) = &self.source.types[argument].kind else { return Projected::Unknown; };
                 if !region.name.starts_with('\'') { return Projected::Unknown; }
-                nested.lifetimes.insert(formal.name.clone(), lifetime(environments, environment, &region.name, argument, 0));
+                nested.lifetimes.insert(formal.name.clone(), lifetime(self.source, environments, environment, &region.name, argument, 0));
             } else { nested.types.insert(formal.name.clone(), (argument, environment)); }
         }
         // A parameter fixed only by a bound has no written argument here.

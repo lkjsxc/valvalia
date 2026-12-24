@@ -1,0 +1,25 @@
+// expect: value 32
+// witness: {}
+// An omitted lifetime in an implementation's header is one lifetime for all of
+// its methods: a value of Self passes it on, whatever the other inputs hold.
+trait Keep { fn keep(self, other: &str) -> Self; fn longest(self, other: Self) -> Self; }
+impl Keep for &str {
+    fn keep(self, other: &str) -> Self { if other.len() > 9 { &self[1..] } else { self } }
+    fn longest(self, other: Self) -> Self { if self.len() < other.len() { other } else { self } }
+}
+struct Pair<'a, 'b> { left: &'a str, right: &'b str }
+impl Pair<'_, '_> {
+    fn with(self, note: &str) -> Self { if note.is_empty() { Pair { left: "", ..self } } else { self } }
+    fn left(&self) -> &str { self.left }
+}
+pub fn probe() -> i64 {
+    let long = String::from("long");
+    let kept;
+    {
+        let note = String::from("note");
+        kept = long.as_str().keep(&note);
+    }
+    let size = kept.longest("abc").len() as i64;
+    let pair = Pair { left: kept, right: "right" }.with("n");
+    size * pair.right.len() as i64 + pair.left().len() as i64 * 3
+}
