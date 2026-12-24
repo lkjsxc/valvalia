@@ -703,6 +703,58 @@ impl Body<'_> {
             self.a.rr(0x01, register, A, true);
         }
     }
+    /// How many pushes onto the new vector `vec` follow in straight-line code.
+    /// This only chooses a first capacity. A push that is missed still grows it.
+    fn pushes_ahead(&self, vec: usize, at: usize) -> u64 {
+        let function = self.function;
+        let mut receiver = None;
+        let mut count = 0u64;
+        let mut last = at;
+        let mut next = at + 1;
+        // Elements are computed between two pushes, but rarely by much code.
+        while next < function.body.len() && next - last <= 32 {
+            match &function.body[next].op {
+                Op::Borrow { dst, place, mutable: true } if place.local == vec && place.projections.is_empty() =>
+                    receiver = Some(*dst),
+                Op::Intrinsic { name: IntrinsicOp::VecPush, args, .. } if receiver == Some(args[0]) => {
+                    count += 1;
+                    last = next;
+                    receiver = None;
+                }
+                Op::If { .. } | Op::Else | Op::Loop | Op::End | Op::Break | Op::Continue | Op::BreakTo { .. }
+                | Op::ContinueTo { .. } | Op::Return { .. } | Op::Par => return count,
+                Op::Read { place, moving: true, .. } if place.local == vec => return count,
+                _ => {}
+            }
+            next += 1;
+        }
+        count
+    }
+
+    fn intrinsic_vec_new(&mut self, dst: usize, at: usize) {
+        let stride = match self.program.types[self.ty(dst)].kind {
+            TypeKind::Vec { inner } => self.layout.stride(inner),
+            _ => 0,
+        };
+        let count = self.pushes_ahead(dst, at);
+        // One known push gains nothing: the first growth has room for it.
+        if count > 1 && stride != 0 && stride <= (1u64 << 20) / count {
+            self.a.immediate(DI, count * stride);
+            self.a.call(self.runtime.allocate);
+            self.write_word(dst, 0, A);
+            self.a.immediate(A, 0);
+            self.write_word(dst, 1, A);
+            self.a.immediate(A, count);
+            self.write_word(dst, 2, A);
+        } else {
+            self.a.immediate(A, 0);
+            self.write_word(dst, 0, A);
+            self.write_word(dst, 1, A);
+            self.write_word(dst, 2, A);
+        }
+        self.mark(dst);
+    }
+
     fn intrinsic_vec_push(&mut self, dst: usize, args: &[usize]) {
 
         let element = self.ty(args[1]);
@@ -718,7 +770,8 @@ impl Body<'_> {
         self.a.store(BP, self.scratch[1], R9);
         self.a.test(A, true);
         self.a.condition(5, grow);
-        self.a.immediate(A, 2);
+        // The first block holds at least 32 bytes and two elements.
+        self.a.immediate(A, if stride == 0 || stride > 16 { 2 } else { 32 / stride });
         self.a.bind(grow);
         self.a.immediate(C, (!0u64) / 2);
         self.check_compare(A, C, 7, 6);
@@ -915,6 +968,7 @@ impl Body<'_> {
         dst: usize,
         name: IntrinsicOp,
         args: &[usize],
+        at: usize,
     ) -> Result<(), Diagnostic> {
         if self.intrinsic_io(dst, name, args)? {
             return Ok(());
@@ -1022,13 +1076,7 @@ impl Body<'_> {
                 self.a.load(A, BP, self.scratch[0]);
                 self.write(dst, A);
             }
-            IntrinsicOp::VecNew => {
-                self.a.immediate(A, 0);
-                self.write_word(dst, 0, A);
-                self.write_word(dst, 1, A);
-                self.write_word(dst, 2, A);
-                self.mark(dst);
-            }
+            IntrinsicOp::VecNew => self.intrinsic_vec_new(dst, at),
             IntrinsicOp::VecPush => self.intrinsic_vec_push(dst, args),
             IntrinsicOp::VecPop => self.intrinsic_vec_pop(dst, args)?,
             IntrinsicOp::VecFill => self.vec_fill(dst, args),

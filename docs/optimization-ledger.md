@@ -534,6 +534,30 @@ made that difference. Build both sides with one library.
 It may be worth another look if small aggregates are passed to calls in
 registers.
 
+## First capacity of a vector (2026-12-24)
+
+`vec![a, b, c]` and a new vector followed by pushes started without storage and
+grew from two elements by doubling. The emitter now counts the pushes that
+follow `Vec::new()` in straight-line code and allocates that many elements once,
+if there are at least two. Any other first growth takes at least 32 bytes. The
+count is only a hint, so a push that it misses still grows the vector.
+
+Before is `03cb6dcb`, after adds only this change. Both built the programs with
+the same library. User instructions of one run on devmain, with identical output
+bytes:
+
+| Program | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| literal of 16 elements in a loop | 8.25 G | 6.59 G | −20.1% |
+| literal of 4 elements in a loop | 10.09 G | 9.70 G | −3.9% |
+| literal of 1 element in a loop | 30.67 G | 31.11 G | +1.4% |
+| breadth-first search over vectors of neighbours | 21.95 G | 21.16 G | −3.6% |
+
+Five other small programs did not change. The six larger programs changed by
+−0.9% to +0.9%, so they gain nothing. In one pair of side-by-side self-builds
+user time went from 316.6 s to 320.7 s (+1.3%). The compiler grew by 4,096
+bytes. Keep, for programs that build small vectors often.
+
 ## Dense slice operations (2026-12-22)
 
 Move the three CPUID reads and XGETBV from each full-block call to Linux

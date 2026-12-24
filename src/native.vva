@@ -1462,7 +1462,7 @@ impl<'a> Body<'a> {
                 self.a.setcc(A, 4);
                 self.write_normalized(*dst, A);
             }
-            Op::Intrinsic { dst, name, args } => self.intrinsic(*dst, *name, args)?,
+            Op::Intrinsic { dst, name, args } => self.intrinsic(*dst, *name, args, at)?,
             Op::If { .. } => return Err(self.problem("a branch is selected with its test")),
             Op::Else => {
                 let control = self

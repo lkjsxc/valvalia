@@ -1,0 +1,57 @@
+// expect: value 13913
+// A new vector gets room for the pushes that follow it. Growing past that room,
+// computing elements in between, branches and other widths keep every element.
+struct Wide { a: i64, b: i64, c: i64 }
+fn next(state: &mut i64) -> i64 { *state = *state * 3 + 1; *state }
+fn total(values: &[i64]) -> i64 {
+    let mut sum = 0i64;
+    for index in 0..values.len() { sum += values[index] * (index as i64 + 1); }
+    sum
+}
+fn grown(extra: usize) -> i64 {
+    let mut values = vec![5i64, 6, 7];
+    for index in 0..extra { values.push(index as i64); }
+    total(&values)
+}
+fn computed() -> i64 {
+    let mut state = 1i64;
+    let mut values = vec![next(&mut state), next(&mut state), next(&mut state), next(&mut state), next(&mut state)];
+    values.push(next(&mut state));
+    total(&values)
+}
+fn branched(more: bool) -> i64 {
+    let mut values: Vec<i64> = Vec::new();
+    values.push(1);
+    values.push(2);
+    if more { values.push(3); values.push(4); values.push(5); }
+    values.push(6);
+    total(&values)
+}
+fn bytes() -> i64 {
+    let mut values = vec![1u8, 2, 3];
+    for index in 0..40usize { values.push(index as u8); }
+    let mut sum = 0i64;
+    for value in values { sum += value as i64; }
+    sum
+}
+fn wide() -> i64 {
+    let mut values = vec![Wide { a: 1, b: 2, c: 3 }, Wide { a: 4, b: 5, c: 6 }];
+    values.push(Wide { a: 7, b: 8, c: 9 });
+    let mut sum = 0i64;
+    for value in values { sum = sum * 2 + value.a + value.b * value.c; }
+    sum
+}
+fn text() -> i64 {
+    let mut values = vec![String::from("ab"), String::from("cde")];
+    let first = values.pop();
+    values.push(String::from("fghi"));
+    values.push(String::from("j"));
+    let mut sum = match first { Some(value) => value.len() as i64, None => 0 };
+    for value in values { sum = sum * 10 + value.len() as i64; }
+    sum
+}
+fn nothing() -> i64 { let units = vec![(), (), ()]; units.len() as i64 }
+fn rows() -> i64 { let mut sum = 0i64; for row in [[1i64, 2], [3, 4], [5, 6]] { for value in row { sum = sum * 2 + value; } } sum }
+pub fn main() -> i64 {
+    grown(0) + grown(1) + grown(9) + computed() + branched(true) + branched(false) + bytes() + wide() + text() + nothing() + rows()
+}

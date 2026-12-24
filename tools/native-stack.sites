@@ -1,4 +1,4 @@
-owner src/native.vva shared 632aa59130089f81b26582be6e9dd76c01ac6181496f804e704eb56c19e656c6
+owner src/native.vva shared 5665c5c6682bc14c369a9abb986ba11dded77d20140fe172bd2f55941720d699
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -323,7 +323,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared 28b21dae056c2d80bfbb9a34995f051237675ce53e648f8bd7d69aad2033577c
+owner src/native/intrinsics.vva shared 54e491fbe034e181328874f33c8671d8f5ee69f2ed627ae4b9763fc8052cffc7
 src/native/intrinsics.vva intrinsic_io
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
   .call(self.platform.argument_count)
@@ -404,6 +404,8 @@ src/native/intrinsics.vva intrinsic_readiness_wait
   .call(self.runtime.allocate)
   .call(self.platform.readiness_wait)
   .call(self.runtime.release)
+src/native/intrinsics.vva intrinsic_vec_new
+  .call(self.runtime.allocate)
 src/native/intrinsics.vva intrinsic_vec_push
   .call(self.runtime.reallocate)
 src/native/intrinsics.vva intrinsic_array_repeat
