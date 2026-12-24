@@ -1,0 +1,54 @@
+// expect: value 0
+// witness: {}
+// A derived order compares whole-number fields directly: every width, sign, enum payload and position decides as in Rust.
+use std::cmp::{Ordering, Reverse};
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Signed { a: i8, b: i16, c: i32, d: i64, e: i128, f: isize }
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Unsigned { a: u8, b: u16, c: u32, d: u64, e: u128, f: usize, g: char }
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Shape { Empty, One(i128), Two { x: i32, y: char }, Pair(u128, Reverse<u8>) }
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+struct Partial { a: u32, f: f64, b: i64 }
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Keyed<T> { rank: Reverse<u64>, value: T, last: i8 }
+fn code(o: Ordering) -> i64 { match o { Ordering::Less => -1, Ordering::Equal => 0, Ordering::Greater => 1 } }
+// Every value is smaller than the next one.
+fn ascending<T: Ord + Copy>(all: &[T]) -> bool {
+    for i in 0..all.len() {
+        for j in 0..all.len() {
+            let want = if i < j { -1 } else if i == j { 0 } else { 1 };
+            if code(all[i].cmp(&all[j])) != want { return false; }
+            if (all[i] < all[j]) != (want < 0) || (all[i] >= all[j]) != (want >= 0) { return false; }
+        }
+    }
+    true
+}
+pub fn probe() -> i64 {
+    let s = Signed { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0 };
+    if !ascending(&[Signed { a: i8::MIN, f: 9, ..s }, Signed { a: -1, b: 5, ..s }, Signed { b: i16::MIN, c: 7, ..s }, Signed { b: -1, ..s },
+        Signed { c: i32::MIN, d: 7, ..s }, Signed { c: -1, ..s }, Signed { d: i64::MIN, e: 7, ..s }, Signed { d: -1, ..s },
+        Signed { e: i128::MIN, f: 7, ..s }, Signed { e: -18446744073709551616, ..s }, Signed { e: -1, ..s }, Signed { f: isize::MIN, ..s }, Signed { f: -1, ..s }, s,
+        Signed { f: isize::MAX, ..s }, Signed { e: 1, f: -7, ..s }, Signed { e: 18446744073709551616, ..s }, Signed { e: i128::MAX, ..s },
+        Signed { d: i64::MAX, e: -7, ..s }, Signed { c: i32::MAX, d: -7, ..s }, Signed { b: i16::MAX, c: -7, ..s }, Signed { a: i8::MAX, b: -7, ..s }]) { return 1; }
+    let u = Unsigned { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 'a' };
+    if !ascending(&[Unsigned { g: '\0', ..u }, u, Unsigned { g: '\u{d7ff}', ..u }, Unsigned { g: '\u{e000}', ..u }, Unsigned { g: '\u{10ffff}', ..u },
+        Unsigned { f: 1, ..u }, Unsigned { f: usize::MAX, ..u }, Unsigned { e: 1, ..u }, Unsigned { e: 18446744073709551615, ..u }, Unsigned { e: 18446744073709551616, ..u }, Unsigned { e: u128::MAX, ..u },
+        Unsigned { d: 1, ..u }, Unsigned { d: 9223372036854775808, ..u }, Unsigned { d: u64::MAX, ..u }, Unsigned { c: 1, ..u }, Unsigned { c: 2147483648, ..u },
+        Unsigned { b: 1, ..u }, Unsigned { b: 32768, ..u }, Unsigned { a: 1, ..u }, Unsigned { a: 128, ..u }, Unsigned { a: 255, ..u }]) { return 2; }
+    if !ascending(&[Shape::Empty, Shape::One(i128::MIN), Shape::One(-1), Shape::One(0), Shape::One(i128::MAX),
+        Shape::Two { x: -1, y: 'z' }, Shape::Two { x: 0, y: 'a' }, Shape::Two { x: 0, y: 'b' },
+        Shape::Pair(0, Reverse(255)), Shape::Pair(0, Reverse(0)), Shape::Pair(u128::MAX, Reverse(1))]) { return 3; }
+    let k = Keyed { rank: Reverse(5), value: 'm', last: 0 };
+    if !ascending(&[Keyed { rank: Reverse(u64::MAX), value: 'z', ..k }, Keyed { value: 'a', last: 1, ..k }, Keyed { last: -1, ..k }, k, Keyed { value: 'n', last: -1, ..k }, Keyed { rank: Reverse(0), value: 'a', ..k }]) { return 4; }
+    // An unordered float stops the comparison: the whole number after it does not decide, the one before it does.
+    let p = Partial { a: 1, f: f64::NAN, b: 1 };
+    let q = Partial { b: 2, ..p };
+    if p.partial_cmp(&q).is_some() || p < q || p > q || p <= q || p >= q { return 5; }
+    let (low, high) = (Partial { a: 0, ..p }, Partial { a: 2, ..p });
+    if !(p < high) || !(low < p) { return 6; }
+    let zero = Partial { f: 0.0, b: -1, ..p };
+    let negative = Partial { f: -0.0, b: 1, ..p };
+    if zero.partial_cmp(&negative) != Some(Ordering::Less) { return 7; }
+    0
+}

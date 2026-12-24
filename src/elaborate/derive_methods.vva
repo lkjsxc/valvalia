@@ -700,6 +700,18 @@ impl Generated<'_, '_> {
         self.restored(entry);
     }
 
+    /// Return the order of two scalars unless they are equal or unordered.
+    fn return_scalar_order(&mut self, left: &ir::Place, right: &ir::Place, ty: usize) {
+        for ordering in 0..2 {
+            let operation = if ordering == 0 { "<" } else { ">" };
+            let value = if ordering == 0 { -1 } else { 1 };
+            let first = self.read(left.clone(), ty);
+            let second = self.read(right.clone(), ty);
+            let condition = self.binary(operation, first, second);
+            self.return_order_if(condition, value);
+        }
+    }
+
     fn order_places(&mut self, left: ir::Place, right: ir::Place, ty: usize) -> Result<usize> {
         let function = self
             .compiler
@@ -734,11 +746,14 @@ impl Generated<'_, '_> {
             let projection = variant.map_or(ir::Projection::Field(index), |variant| {
                 ir::Projection::VariantField(variant, index)
             });
-            let compared = self.order_places(
-                Self::projected(left, projection.clone()),
-                Self::projected(right, projection),
-                field.ty,
-            )?;
+            let left = Self::projected(left, projection.clone());
+            let right = Self::projected(right, projection);
+            // Whole numbers need no classification: the first difference decides.
+            if matches!(self.compiler.types[field.ty].kind, ir::TypeKind::Char | ir::TypeKind::Int { .. }) {
+                self.return_scalar_order(&left, &right, field.ty);
+                continue;
+            }
+            let compared = self.order_places(left, right, field.ty)?;
             self.decisive_order(compared);
         }
         Ok(())
@@ -780,14 +795,7 @@ impl Generated<'_, '_> {
                 self.finish_order(-1);
             }
             ir::TypeKind::Char | ir::TypeKind::Int { .. } | ir::TypeKind::F32 | ir::TypeKind::F64 => {
-                for ordering in 0..2 {
-                    let operation = if ordering == 0 { "<" } else { ">" };
-                    let value = if ordering == 0 { -1 } else { 1 };
-                    let left = self.read(Self::referent(0), ty);
-                    let right = self.read(Self::referent(1), ty);
-                    let condition = self.binary(operation, left, right);
-                    self.return_order_if(condition, value);
-                }
+                self.return_scalar_order(&Self::referent(0), &Self::referent(1), ty);
                 if matches!(self.compiler.types[ty].kind, ir::TypeKind::F32 | ir::TypeKind::F64) {
                     let left = self.read(Self::referent(0), ty);
                     let right = self.read(Self::referent(1), ty);

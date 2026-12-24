@@ -642,6 +642,26 @@ The six larger programs do not use these methods and did not change. Keep.
 The u128 forms still branch and join two halves, and `reverse_bits` still uses
 three rounds of shifts and masks.
 
+## Derived orders compare whole numbers in place (2026-12-25)
+
+A derived `partial_cmp` or `cmp` called the order function of every field,
+which returned a code that the caller then classified. Fields of integer and
+`char` type are now compared in place: less returns, greater returns, equal
+goes on to the next field. Floats keep the call, because an unordered pair
+must stop the comparison.
+
+Host devmain, shared Ryzen 9 9955HX, load 45 to 66, median of five runs,
+inline limit 48. User instructions, then user cycles, in billions.
+
+| Program | Rust | Before | After |
+| --- | ---: | ---: | ---: |
+| sort 20000 rows of three fields, 40 times | 0.332 / 0.185 | 2.227 / 0.995 | 2.080 / 0.918 |
+| Dijkstra, 2000 nodes, 200 runs | 0.220 / 0.162 | 1.705 / 0.691 | 1.593 / 0.672 |
+| Dijkstra, 60000 nodes, 6 runs | 0.270 / 0.587 | 2.281 / 1.715 | 2.120 / 1.768 |
+
+The six measured programs execute the same number of instructions as before.
+Keep. Instructions fall by 7%; the cycles of the large graph are within noise.
+
 ## Dense slice operations (2026-12-22)
 
 Move the three CPUID reads and XGETBV from each full-block call to Linux
@@ -877,5 +897,5 @@ elements on it takes fewer. Starting the bulk copy at 32 elements, or after
 only eight, was slower than the loop up to about 128 elements.
 
 Keep. The remaining distance to Rust in the bit methods is one instruction
-against ten to twenty. The next section adds checked operations for zero counts
-and byte swaps. Short fills need a cheaper element loop.
+against ten to twenty. The section on zero counts and byte swaps closes it for
+those. Short fills need a cheaper element loop.
