@@ -692,7 +692,7 @@ impl Default for f32 {
     fn default() -> f32 { 0.0f32 }
 }
 
-pub use crate::slice::Join;
+pub use crate::slice::{Concat, Join};
 
 /// The invocation grants scheduling for the whole entry. Running a closure
 /// here borrows the token and invokes the closure exactly once.

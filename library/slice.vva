@@ -42,6 +42,88 @@ impl<T: Borrow<str>, const N: usize> Join<str> for [T; N] {
     }
 }
 
+/// An element of a sequence that `concat` puts together: rows of cloned
+/// elements, or pieces of text. Each type fixes the owned result.
+pub trait ConcatItem: Sized {
+    type Joined;
+    fn concat_items(items: &[Self]) -> Self::Joined;
+}
+impl<T: Clone> ConcatItem for Vec<T> {
+    type Joined = Vec<T>;
+    fn concat_items(items: &[Vec<T>]) -> Vec<T> {
+        let mut result: Vec<T> = Vec::new();
+        for item in items { result.extend_from_slice(item.as_slice()); }
+        result
+    }
+}
+impl<T: Clone, const N: usize> ConcatItem for [T; N] {
+    type Joined = Vec<T>;
+    fn concat_items(items: &[[T; N]]) -> Vec<T> {
+        let mut result: Vec<T> = Vec::new();
+        for item in items { result.extend_from_slice(item.as_slice()); }
+        result
+    }
+}
+impl<'a, T: Clone> ConcatItem for &'a [T] {
+    type Joined = Vec<T>;
+    fn concat_items(items: &[&'a [T]]) -> Vec<T> {
+        let mut result: Vec<T> = Vec::new();
+        let mut index = 0usize;
+        while index < items.len() {
+            result.extend_from_slice(items[index]);
+            index += 1usize;
+        }
+        result
+    }
+}
+impl ConcatItem for String {
+    type Joined = String;
+    fn concat_items(items: &[String]) -> String { <[String] as Join<str>>::join(items, "") }
+}
+impl<'a> ConcatItem for &'a str {
+    type Joined = String;
+    fn concat_items(items: &[&'a str]) -> String { <[&'a str] as Join<str>>::join(items, "") }
+}
+
+pub trait Concat {
+    type Output;
+    fn concat(&self) -> Self::Output;
+}
+impl<R: ConcatItem> Concat for [R] {
+    type Output = R::Joined;
+    fn concat(&self) -> R::Joined { <R as ConcatItem>::concat_items(self) }
+}
+impl<R: ConcatItem> Concat for Vec<R> {
+    type Output = R::Joined;
+    fn concat(&self) -> R::Joined { <R as ConcatItem>::concat_items(self.as_slice()) }
+}
+impl<R: ConcatItem, const N: usize> Concat for [R; N] {
+    type Output = R::Joined;
+    fn concat(&self) -> R::Joined { <R as ConcatItem>::concat_items(self.as_slice()) }
+}
+
+/// Rows of cloned elements with one element between them.
+impl<T: Clone> Join<T> for [Vec<T>] {
+    type Output = Vec<T>;
+
+    fn join(&self, separator: &T) -> Vec<T> {
+        let mut result: Vec<T> = Vec::new();
+        let mut index = 0usize;
+        while index < self.len() {
+            if index > 0usize { result.push(separator.clone()); }
+            result.extend_from_slice(self[index].as_slice());
+            index += 1usize;
+        }
+        result
+    }
+}
+
+impl<T: Clone> Join<T> for Vec<Vec<T>> {
+    type Output = Vec<T>;
+
+    fn join(&self, separator: &T) -> Vec<T> { <[Vec<T>] as Join<T>>::join(self.as_slice(), separator) }
+}
+
 fn visit_chunks<T, A: ?Sized, B: ?Sized, F: Fn(usize, &mut [T], &A, &B)>(
     items: &mut [T], size: usize, start: usize, a: &A, b: &B, visit: &F,
 ) {

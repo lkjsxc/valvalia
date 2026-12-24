@@ -57,21 +57,28 @@ pub fn __valvalia_vec_repeat<T: Clone>(value: T, count: usize) -> Vec<T> {
     result
 }
 
-/// Shared indexing selects a single element or a borrowed suffix.
+/// Checked indexing selects a single element or a borrowed range.
 pub trait SliceIndex<T> {
     type Output: ?Sized;
     fn lookup<'a>(self, items: &'a [T]) -> Option<&'a Self::Output>;
+    fn lookup_mut<'a>(self, items: &'a mut [T]) -> Option<&'a mut Self::Output>;
 }
 impl<T> SliceIndex<T> for usize {
     type Output = T;
     fn lookup<'a>(self, items: &'a [T]) -> Option<&'a T> {
         if self < items.len() { Option::Some(&items[self]) } else { Option::None }
     }
+    fn lookup_mut<'a>(self, items: &'a mut [T]) -> Option<&'a mut T> {
+        if self < items.len() { Option::Some(&mut items[self]) } else { Option::None }
+    }
 }
 impl<T> SliceIndex<T> for crate::range::RangeFrom<usize> {
     type Output = [T];
     fn lookup<'a>(self, items: &'a [T]) -> Option<&'a [T]> {
         if self.start <= items.len() { Option::Some(&items[self.start..]) } else { Option::None }
+    }
+    fn lookup_mut<'a>(self, items: &'a mut [T]) -> Option<&'a mut [T]> {
+        if self.start <= items.len() { Option::Some(&mut items[self.start..]) } else { Option::None }
     }
 }
 
@@ -80,11 +87,17 @@ impl<T> SliceIndex<T> for crate::range::Range<usize> {
     fn lookup<'a>(self, items: &'a [T]) -> Option<&'a [T]> {
         if self.start <= self.end && self.end <= items.len() { Option::Some(&items[self.start..self.end]) } else { Option::None }
     }
+    fn lookup_mut<'a>(self, items: &'a mut [T]) -> Option<&'a mut [T]> {
+        if self.start <= self.end && self.end <= items.len() { Option::Some(&mut items[self.start..self.end]) } else { Option::None }
+    }
 }
 impl<T> SliceIndex<T> for crate::range::RangeTo<usize> {
     type Output = [T];
     fn lookup<'a>(self, items: &'a [T]) -> Option<&'a [T]> {
         if self.end <= items.len() { Option::Some(&items[..self.end]) } else { Option::None }
+    }
+    fn lookup_mut<'a>(self, items: &'a mut [T]) -> Option<&'a mut [T]> {
+        if self.end <= items.len() { Option::Some(&mut items[..self.end]) } else { Option::None }
     }
 }
 impl<T> SliceIndex<T> for crate::range::RangeToInclusive<usize> {
@@ -92,10 +105,14 @@ impl<T> SliceIndex<T> for crate::range::RangeToInclusive<usize> {
     fn lookup<'a>(self, items: &'a [T]) -> Option<&'a [T]> {
         if self.end < items.len() { Option::Some(&items[..self.end + 1]) } else { Option::None }
     }
+    fn lookup_mut<'a>(self, items: &'a mut [T]) -> Option<&'a mut [T]> {
+        if self.end < items.len() { Option::Some(&mut items[..self.end + 1]) } else { Option::None }
+    }
 }
 impl<T> SliceIndex<T> for crate::range::RangeFull {
     type Output = [T];
     fn lookup<'a>(self, items: &'a [T]) -> Option<&'a [T]> { Option::Some(items) }
+    fn lookup_mut<'a>(self, items: &'a mut [T]) -> Option<&'a mut [T]> { Option::Some(items) }
 }
 impl<T> SliceIndex<T> for crate::range::RangeInclusive<usize> {
     type Output = [T];
@@ -104,6 +121,12 @@ impl<T> SliceIndex<T> for crate::range::RangeInclusive<usize> {
         let end = *self.end();
         if end >= items.len() || start > end + 1 { return Option::None; }
         if self.is_empty() { Option::Some(&items[end + 1..end + 1]) } else { Option::Some(&items[start..end + 1]) }
+    }
+    fn lookup_mut<'a>(self, items: &'a mut [T]) -> Option<&'a mut [T]> {
+        let start = *self.start();
+        let end = *self.end();
+        if end >= items.len() || start > end + 1 { return Option::None; }
+        if self.is_empty() { Option::Some(&mut items[end + 1..end + 1]) } else { Option::Some(&mut items[start..end + 1]) }
     }
 }
 
@@ -304,8 +327,24 @@ impl<T: Ord> VecSort<T> for Vec<T> {
 /// specified. Equal keys retain the original relative order of their owners.
 pub trait VecSortByKey<T> {
     fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F);
+    /// The same order as `sort_by_key`, with exactly one key call per element, in
+    /// order. Fewer than two elements call nothing.
+    fn sort_by_cached_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F);
 }
 impl<T> VecSortByKey<T> for Vec<T> {
+    fn sort_by_cached_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
+        if self.len() < 2 { return; }
+        let mut keyed: Vec<(K, T)> = Vec::new();
+        let mut remaining = crate::iter::owned(std::mem::replace(self, Vec::new()));
+        while let Option::Some(value) = crate::iter::__valvalia_next(&mut remaining) {
+            keyed.push((key(&value), value));
+        }
+        stable_sort(&mut keyed, |left: &(K, T), right: &(K, T)| left.0 <= right.0);
+        let mut sorted = crate::iter::owned(keyed);
+        while let Option::Some((_, value)) = crate::iter::__valvalia_next(&mut sorted) {
+            self.push(value);
+        }
+    }
     fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
         stable_sort(self, |left: &T, right: &T| key(left) <= key(right));
     }
@@ -413,20 +452,17 @@ impl<T: PartialEq> VecContains<T> for [T] {
 
 pub trait VecAccessMut<T> {
     fn first_mut<'a>(&'a mut self) -> Option<&'a mut T>;
-    fn get_mut<'a>(&'a mut self, index: usize) -> Option<&'a mut T>;
+    fn get_mut<'a, I: SliceIndex<T>>(&'a mut self, index: I) -> Option<&'a mut I::Output>;
+    /// Store one new value from each call, in order. No copying contract is needed.
+    fn fill_with<F: FnMut() -> T>(&mut self, function: F);
     fn last_mut<'a>(&'a mut self) -> Option<&'a mut T>;
 }
 impl<T> VecAccessMut<T> for Vec<T> {
     fn first_mut<'a>(&'a mut self) -> Option<&'a mut T> {
         if self.len() == 0 { Option::None } else { Option::Some(&mut self[0usize]) }
     }
-    fn get_mut<'a>(&'a mut self, index: usize) -> Option<&'a mut T> {
-        if index < self.len() {
-            Option::Some(&mut self[index])
-        } else {
-            Option::None
-        }
-    }
+    fn get_mut<'a, I: SliceIndex<T>>(&'a mut self, index: I) -> Option<&'a mut I::Output> { index.lookup_mut(self.as_mut_slice()) }
+    fn fill_with<F: FnMut() -> T>(&mut self, function: F) { self.as_mut_slice().fill_with(function) }
     fn last_mut<'a>(&'a mut self) -> Option<&'a mut T> {
         let len = self.len();
         if len == 0 {
@@ -440,11 +476,12 @@ impl<T> VecAccessMut<T> for [T] {
     fn first_mut<'a>(&'a mut self) -> Option<&'a mut T> {
         if self.len() == 0 { Option::None } else { Option::Some(&mut self[0usize]) }
     }
-    fn get_mut<'a>(&'a mut self, index: usize) -> Option<&'a mut T> {
-        if index < self.len() {
-            Option::Some(&mut self[index])
-        } else {
-            Option::None
+    fn get_mut<'a, I: SliceIndex<T>>(&'a mut self, index: I) -> Option<&'a mut I::Output> { index.lookup_mut(self) }
+    fn fill_with<F: FnMut() -> T>(&mut self, mut function: F) {
+        let mut index = 0usize;
+        while index < self.len() {
+            self[index] = function();
+            index += 1;
         }
     }
     fn last_mut<'a>(&'a mut self) -> Option<&'a mut T> {
@@ -543,10 +580,22 @@ impl<T: PartialEq> SequencePrefix<T> for Vec<T> {
 
 pub trait SliceCopy<T: Copy> {
     fn copy_from_slice(&mut self, source: &[T]);
+    /// A vector with `count` copies of this slice, one after the other.
+    fn repeat(&self, count: usize) -> Vec<T>;
     /// Copy a range of this slice to `dest`, as if through a separate buffer.
     fn copy_within<R: crate::range::RangeBounds<usize>>(&mut self, source: R, dest: usize);
 }
 impl<T: Copy> SliceCopy<T> for [T] {
+    fn repeat(&self, count: usize) -> Vec<T> {
+        let mut result: Vec<T> = Vec::new();
+        if self.len() == 0 { return result; }
+        let mut done = 0usize;
+        while done < count {
+            result.extend_from_slice(self);
+            done += 1;
+        }
+        result
+    }
     fn copy_from_slice(&mut self, source: &[T]) {
         assert!(self.len() == source.len());
         __valvalia_slice_copy(self, source);
@@ -586,6 +635,7 @@ impl<T: Copy> SliceCopy<T> for [T] {
     }
 }
 impl<T: Copy, const N: usize> SliceCopy<T> for [T; N] {
+    fn repeat(&self, count: usize) -> Vec<T> { self.as_slice().repeat(count) }
     fn copy_from_slice(&mut self, source: &[T]) {
         self[..].copy_from_slice(source);
     }
@@ -594,6 +644,7 @@ impl<T: Copy, const N: usize> SliceCopy<T> for [T; N] {
     }
 }
 impl<T: Copy> SliceCopy<T> for Vec<T> {
+    fn repeat(&self, count: usize) -> Vec<T> { self.as_slice().repeat(count) }
     fn copy_from_slice(&mut self, source: &[T]) { self.as_mut_slice().copy_from_slice(source) }
     fn copy_within<R: crate::range::RangeBounds<usize>>(&mut self, source: R, dest: usize) {
         self.as_mut_slice().copy_within(source, dest);
@@ -603,8 +654,15 @@ impl<T: Copy> SliceCopy<T> for Vec<T> {
 pub trait VecClear<T> {
     fn clear(&mut self);
     fn truncate(&mut self, length: usize);
+    /// Remove the last element if the predicate accepts it. Empty input calls nothing.
+    fn pop_if<F: FnOnce(&mut T) -> bool>(&mut self, predicate: F) -> Option<T>;
 }
 impl<T> VecClear<T> for Vec<T> {
+    fn pop_if<F: FnOnce(&mut T) -> bool>(&mut self, predicate: F) -> Option<T> {
+        let len = self.len();
+        if len == 0 { return Option::None; }
+        if predicate(&mut self[len - 1]) { self.pop() } else { Option::None }
+    }
     fn clear(&mut self) {
         self.truncate(0);
     }
@@ -1034,6 +1092,7 @@ pub trait SlicePermute<T: Clone> {
     fn fill(&mut self, value: T);
     fn sort_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, compare: F);
     fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F);
+    fn sort_by_cached_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F);
     fn sort_unstable_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, compare: F);
     fn sort_unstable_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F);
 }
@@ -1095,6 +1154,17 @@ impl<T: Clone> SlicePermute<T> for [T] {
     }
     fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, mut key: F) {
         sort_slice(self, |left: &T, right: &T| key(right) >= key(left));
+    }
+    fn sort_by_cached_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F) {
+        if self.len() < 2 { return; }
+        let mut values = self.to_vec();
+        values.sort_by_cached_key(key);
+        let mut sorted = crate::iter::owned(values);
+        let mut index = 0usize;
+        while let Option::Some(value) = crate::iter::__valvalia_next(&mut sorted) {
+            self[index] = value;
+            index += 1;
+        }
     }
     fn sort_unstable_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, mut compare: F) {
         sort_slice(self, |left: &T, right: &T| compare(left, right) != crate::cmp::Ordering::Greater);
@@ -1298,7 +1368,8 @@ impl<T, const N: usize> VecAccess<T> for [T; N] {
 }
 impl<T, const N: usize> VecAccessMut<T> for [T; N] {
     fn first_mut<'a>(&'a mut self) -> Option<&'a mut T> { self.as_mut_slice().first_mut() }
-    fn get_mut<'a>(&'a mut self, index: usize) -> Option<&'a mut T> { self.as_mut_slice().get_mut(index) }
+    fn get_mut<'a, I: SliceIndex<T>>(&'a mut self, index: I) -> Option<&'a mut I::Output> { self.as_mut_slice().get_mut(index) }
+    fn fill_with<F: FnMut() -> T>(&mut self, function: F) { self.as_mut_slice().fill_with(function) }
     fn last_mut<'a>(&'a mut self) -> Option<&'a mut T> { self.as_mut_slice().last_mut() }
 }
 impl<T: Clone, const N: usize> SliceClone<T> for [T; N] {
@@ -1328,6 +1399,7 @@ impl<T: Clone, const N: usize> SlicePermute<T> for [T; N] {
     fn fill(&mut self, value: T) { self.as_mut_slice().fill(value) }
     fn sort_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, compare: F) { self.as_mut_slice().sort_by(compare) }
     fn sort_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F) { self.as_mut_slice().sort_by_key(key) }
+    fn sort_by_cached_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F) { self.as_mut_slice().sort_by_cached_key(key) }
     fn sort_unstable_by<F: FnMut(&T, &T) -> crate::cmp::Ordering>(&mut self, compare: F) { self.as_mut_slice().sort_unstable_by(compare) }
     fn sort_unstable_by_key<K: Ord, F: FnMut(&T) -> K>(&mut self, key: F) { self.as_mut_slice().sort_unstable_by_key(key) }
 }
