@@ -62,11 +62,23 @@ fn page(lines: &[String], next: Option<usize>) -> Vec<u8> {
     for line in lines { store::push_bytes(&mut bytes, line.as_bytes()); }
     bytes
 }
+// A line that opens with the quoted identity of its own key omits it. No other
+// line can start with the tab that then comes first.
+fn stored(name: &str, lines: Vec<String>) -> Vec<String> {
+    let Some(at) = name.find('\t') else { return lines; };
+    let prefix = format!("{}\t", semantic::quote(&name[at + 1usize..]));
+    let mut result = Vec::new();
+    for line in lines {
+        if line.starts_with(prefix.as_str()) { result.push(line[prefix.len() - 1usize..].to_string()); }
+        else { result.push(line); }
+    }
+    result
+}
 fn node(writer: &mut store::QueryContainerWriter<'_>, entries: Vec<Entry>, records: &[Vec<String>], depth: usize) -> Result<store::QueryExtent, String> {
     let mut size = 32usize;
-    for entry in &entries { size += entry.name.len() + entry.value_bytes + 88usize; }
+    for entry in &entries { size += entry.name.len() + entry.value_bytes + 16usize; }
     let mut bytes = Vec::new();
-    store::push_word(&mut bytes, 3usize);
+    store::push_word(&mut bytes, 4usize);
     if entries.len() <= 64usize && size <= 32768usize {
         store::push_word(&mut bytes, 0usize);
         store::push_word(&mut bytes, depth);
@@ -75,7 +87,6 @@ fn node(writer: &mut store::QueryContainerWriter<'_>, entries: Vec<Entry>, recor
         for entry in entries { ordered.insert(entry.hash.clone(), entry); }
         for (_, entry) in ordered {
             store::push_bytes(&mut bytes, entry.name.as_bytes());
-            store::push_bytes(&mut bytes, entry.hash.as_bytes());
             let value = page(&records[entry.record][entry.start..entry.end], entry.next);
             store::push_bytes(&mut bytes, &value);
         }
@@ -117,6 +128,7 @@ pub fn publish_emitted(store: &mut store::Store, selector: &str, catalog: &seman
     let mut count = 0usize;
     for (name, lines) in facts.records {
         let record = records.len();
+        let lines = stored(&name, lines);
         count += lines.len();
         let mut at = 0usize; let mut number = 0usize;
         loop {
@@ -226,7 +238,10 @@ impl Reader {
             let kind = input.word().ok_or("E_QUERY_INDEX malformed page")?;
             let level = input.word().ok_or("E_QUERY_INDEX malformed page")?;
             let count = input.word().ok_or("E_QUERY_INDEX malformed page")?;
-            if version != 3usize || level != depth || depth > 64usize || count > 64usize {
+            if version != 4usize {
+                return Err("E_QUERY_INDEX page has another format; rebuild the index".to_string());
+            }
+            if level != depth || depth > 64usize || count > 64usize {
                 return Err("E_QUERY_INDEX invalid page shape".to_string());
             }
             if kind == 0usize {
@@ -234,14 +249,12 @@ impl Reader {
                 let mut previous = String::new();
                 for _ in 0usize..count {
                     let name = input.text().ok_or("E_QUERY_INDEX malformed leaf")?;
-                    let claimed = input.text().ok_or("E_QUERY_INDEX malformed leaf")?;
+                    let position = sha256::hex_digest(name.as_bytes());
                     let value = input.bytes().ok_or("E_QUERY_INDEX malformed leaf")?;
-                    if !hexadecimal(&claimed) || sha256::hex_digest(name.as_bytes()) != claimed
-                        || (!previous.is_empty() && claimed <= previous)
-                        || claimed[..depth] != hash[..depth] {
+                    if (!previous.is_empty() && position <= previous) || position[..depth] != hash[..depth] {
                         return Err("E_QUERY_INDEX leaf is outside its rooted range".to_string());
                     }
-                    previous = claimed;
+                    previous = position;
                     if name == key { found = Some(value); }
                 }
                 if !input.done() { return Err("E_QUERY_INDEX trailing leaf bytes".to_string()); }
@@ -280,7 +293,10 @@ impl Reader {
         result
     }
     fn page_checked<Q: store::QueryAccess>(&mut self, store: &mut Q, kind: &str, identity: &str, number: usize) -> Result<Option<Page>, String> {
-        let Some(bytes) = self.value(&mut *store, &leaf_key(kind, identity, number))? else { return Ok(None); };
+        let Some(bytes) = self.value(&mut *store, &leaf_key(kind, identity, number))? else {
+            if number != 0usize || !semantic_facts::implied_kind(kind) { return Ok(None); }
+            return self.implied(&mut *store, kind, identity);
+        };
         let mut reader = store::Reader::new(&bytes);
         if reader.word() != Some(1usize) { return Err("E_QUERY_INDEX invalid fact page".to_string()); }
         let next = reader.word().ok_or("E_QUERY_INDEX malformed fact page")?;
@@ -289,9 +305,27 @@ impl Reader {
             return Err("E_QUERY_INDEX invalid fact continuation".to_string());
         }
         let mut lines = Vec::new();
-        for _ in 0usize..count { lines.push(reader.text().ok_or("E_QUERY_INDEX malformed fact line")?); }
+        for _ in 0usize..count {
+            let line = reader.text().ok_or("E_QUERY_INDEX malformed fact line")?;
+            if line.starts_with("\t") { lines.push(format!("{}{line}", semantic::quote(identity))); }
+            else { lines.push(line); }
+        }
         if !reader.done() { return Err("E_QUERY_INDEX trailing fact bytes".to_string()); }
         Ok(Some(Page { lines, next: if next == !0usize { None } else { Some(next) } }))
+    }
+    /// The container omits a fact that the authenticated metadata of an item settles.
+    fn implied<Q: store::QueryAccess>(&mut self, store: &mut Q, kind: &str, identity: &str) -> Result<Option<Page>, String> {
+        let mut number = Some(0usize);
+        while let Some(at) = number {
+            let Some(meta) = self.page(&mut *store, "meta", identity, at)? else { return Ok(None); };
+            for line in &meta.lines {
+                if let Some(line) = semantic_facts::implied(kind, identity, line) {
+                    return Ok(Some(Page { lines: vec![line], next: None }));
+                }
+            }
+            number = meta.next;
+        }
+        Ok(None)
     }
 }
 

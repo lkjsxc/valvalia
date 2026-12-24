@@ -80,8 +80,8 @@ including when multiple fragments contain identical text.
 
 A supported pinned snapshot retains the facts its producing compiler published.
 Reading a historical pin does not replace or upgrade those facts. Version-three
-readers support historical producers using the same format; version-two pins and
-cursors refuse and require rebuilding the index.
+readers support historical producers using the same page format, now four; other
+pins and version-two cursors refuse and require rebuilding the index.
 
 Each snapshot owns one immutable-by-publication container. Its fixed authenticated
 manifest binds the source/IR identities, root extent and complete physical length;
@@ -90,6 +90,11 @@ extents its answer needs. The total file may exceed the reader's per-read limit:
 that limit applies to individual manifest/node allocations. A retained readonly
 descriptor does not seal the inode against another writer; already verified owned
 bytes remain valid historical evidence, without a freshness claim.
+
+A page stores each fact once. A line that opens with the identity of its own key
+omits it, and the reader restores it. Two lines follow from an item's metadata
+and are not stored: its direct-neighborhood line, and the line that says no
+checked instance was demanded.
 
 Every new snapshot charges its full container to the store budget. It can
 duplicate payloads retained by an earlier snapshot; unchanged reuse keeps the

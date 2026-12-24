@@ -26,9 +26,9 @@ cat >> "$fixture/tree/src/semantic_store.vva" <<'VVA_ORACLE'
 struct OracleEntry { name: String, hash: String, value: Vec<u8> }
 fn oracle_node(writer: &mut store::QueryContainerWriter<'_>, entries: Vec<OracleEntry>, depth: usize) -> Result<store::QueryExtent, String> {
     let mut size = 32usize;
-    for entry in &entries { size += entry.name.len() + entry.value.len() + 88usize; }
+    for entry in &entries { size += entry.name.len() + entry.value.len() + 16usize; }
     let mut bytes = Vec::new();
-    store::push_word(&mut bytes, 3usize);
+    store::push_word(&mut bytes, 4usize);
     if entries.len() <= 64usize && size <= 32768usize {
         store::push_word(&mut bytes, 0usize);
         store::push_word(&mut bytes, depth);
@@ -37,7 +37,6 @@ fn oracle_node(writer: &mut store::QueryContainerWriter<'_>, entries: Vec<Oracle
         for entry in entries { ordered.insert(entry.hash.clone(), entry); }
         for (_, entry) in ordered {
             store::push_bytes(&mut bytes, entry.name.as_bytes());
-            store::push_bytes(&mut bytes, entry.hash.as_bytes());
             store::push_bytes(&mut bytes, &entry.value);
         }
     } else {
@@ -66,7 +65,13 @@ fn oracle_publish(store: &mut store::Store, selector: &str, catalog: &semantic::
     let facts = semantic_facts::build_emitted(catalog, checked, native_sizes)?;
     let mut entries = Vec::new();
     let mut count = 0usize;
-    for (name, lines) in facts.records {
+    for (name, facts) in facts.records {
+        let quoted = semantic::quote(&name[name.find('\t').unwrap() + 1usize..]);
+        let mut lines: Vec<String> = Vec::new();
+        for line in facts {
+            let own = line.len() > quoted.len() && line.starts_with(quoted.as_str()) && line.as_bytes()[quoted.len()] == b'\t';
+            lines.push(if own { line[quoted.len()..].to_string() } else { line });
+        }
         count += lines.len();
         let mut at = 0usize; let mut number = 0usize;
         loop {
@@ -151,7 +156,7 @@ fn oracle_extent_cases(store: &mut store::Store) -> Result<(), String> {
     let source = sha256::hex_digest(b"extent source");
     let selector = sha256::hex_digest(b"extent selector");
     let mut leaf = Vec::new();
-    for word in vec![3usize, 0usize, 0usize, 0usize] { store::push_word(&mut leaf, word); }
+    for word in vec![4usize, 0usize, 0usize, 0usize] { store::push_word(&mut leaf, word); }
     let mut writer = store.begin_query_container()?;
     let first = writer.append_node(&leaf)?;
     let root = writer.append_node(&leaf)?;
@@ -179,7 +184,7 @@ fn oracle_extent_cases(store: &mut store::Store) -> Result<(), String> {
     let other = if digit == b'0' { b'1' } else { b'0' };
     for invalid in vec![false, true] {
         let mut child_bytes = Vec::new();
-        for word in vec![3usize, 0usize, 1usize, 0usize] { store::push_word(&mut child_bytes, word); }
+        for word in vec![4usize, 0usize, 1usize, 0usize] { store::push_word(&mut child_bytes, word); }
         let mut writer = store.begin_query_container()?;
         let child = writer.append_node(&child_bytes)?;
         let mut children: BTreeMap<u8, store::QueryExtent> = BTreeMap::new();
@@ -187,7 +192,7 @@ fn oracle_extent_cases(store: &mut store::Store) -> Result<(), String> {
         children.insert(other, store::QueryExtent { digest: child.digest.clone(),
             offset: if invalid { 0usize } else { child.offset }, length: child.length });
         let mut branch = Vec::new();
-        for word in vec![3usize, 1usize, 0usize, 2usize] { store::push_word(&mut branch, word); }
+        for word in vec![4usize, 1usize, 0usize, 2usize] { store::push_word(&mut branch, word); }
         for (label, extent) in children {
             store::push_word(&mut branch, label as usize); store::push_bytes(&mut branch, extent.digest.as_bytes());
             store::push_word(&mut branch, extent.offset); store::push_word(&mut branch, extent.length);
