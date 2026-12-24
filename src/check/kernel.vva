@@ -6146,14 +6146,17 @@ fn refined_return_contract(
     erased: &BTreeSet<usize>,
 ) -> Result<Option<ReturnSource>, Diagnostic> {
     let declared = program.functions[index].return_source.clone();
-    let Some(ReturnSource::Leaves(leaves)) = &declared else { return Ok(declared); };
+    let leaves = match &declared {
+        Some(ReturnSource::Leaves(leaves)) => leaves.clone(),
+        _ => return Ok(program.functions[index].return_source.clone()),
+    };
     // An erased slot admits only the selectors that it declares.
-    if erased.contains(&index) { return observed_return_contract(program, index, facts, leaves); }
+    if erased.contains(&index) { return observed_return_contract(program, index, facts, &leaves); }
     let mut claims: Vec<Vec<ReturnLeaf>> = Vec::new();
     for narrow in [true, false] {
-        if let Some(claim) = with_stored_views(&program.types, &program.functions[index], leaves, true, narrow) { claims.push(claim); }
+        if let Some(claim) = with_stored_views(&program.types, &program.functions[index], &leaves, true, narrow) { claims.push(claim); }
     }
-    claims.push(leaves.clone());
+    claims.push(leaves);
     let mut last = None;
     for claim in claims {
         let offered = with_stored_views(&program.types, &program.functions[index], &claim, false, false)
@@ -6172,9 +6175,9 @@ fn refined_return_contract(
 /// stores if it needs them.
 fn settle_stores(program: &mut Program, index: usize, facts: &TypeFacts) {
     let declared = program.functions[index].return_source.clone();
-    let Some(ReturnSource::Leaves(leaves)) = &declared else { return; };
-    let Some(wider) = with_stored_views(&program.types, &program.functions[index], leaves, true, false) else { return; };
-    if observed_return_contract(program, index, facts, leaves).is_ok() { return; }
+    let leaves = match &declared { Some(ReturnSource::Leaves(leaves)) => leaves.clone(), _ => return };
+    let Some(wider) = with_stored_views(&program.types, &program.functions[index], &leaves, true, false) else { return; };
+    if observed_return_contract(program, index, facts, &leaves).is_ok() { return; }
     program.functions[index].return_source = Some(ReturnSource::Leaves(wider.clone()));
     if observed_return_contract(program, index, facts, &wider).is_err() {
         program.functions[index].return_source = declared;
@@ -6406,8 +6409,8 @@ pub(crate) fn refine_return_contracts(
         }
         if releasing { break; }
         releasing = true;
-        for index in &ordered {
-            if !selected.contains(index) && dependencies[index] != 0 { released.insert(*index); }
+        for (index, count) in &dependencies {
+            if *count != 0 && !selected.contains(index) { released.insert(*index); }
         }
         for index in &released { complete(*index, &callers, &mut dependencies, &mut ready); }
     }
