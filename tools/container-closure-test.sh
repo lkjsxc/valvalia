@@ -375,11 +375,12 @@ cmp "$work/unrelated-option-audit-off.check" "$work/unrelated-option-audit-on.ch
 printf 'ok omitted generic library provider audit: %s inventories\n' "$unrelated_option_audits"
 
 # Required by-value receiver, hidden trait scope and untyped scalar-overload controls.
+# As in Rust, a trait method that takes the receiver by value wins over an own method that borrows it.
 # Complete slice/String non-changing matrices remain available in the optional witness.
 byvalue_values=0 byvalue_inventories=0
 for mode in off on; do
     for engine in native interpreter; do
-        for pair in vec_before:1 vec_same:1 vec_glob:1 scalar_before:9 scalar_same:99 scalar_glob:99 vec_overload_u16:1 literal_trait_before:8 literal_inherent_after:16; do
+        for pair in vec_before:1 vec_same:2 vec_glob:2 scalar_before:9 scalar_same:99 scalar_glob:99 vec_overload_u16:1 literal_trait_before:8 literal_inherent_after:16; do
             name=${pair%:*}; expected=${pair#*:}
             actual=$("$compiler" run "tests/fixtures/container_closure_controls/byvalue_$name.vva" --entry probe \
                 --library-dir "$library" --debug-assertions "$mode" --no-store --engine "$engine" 2> "$work/error") \
@@ -409,11 +410,12 @@ byvalue_witness_values=0
 if [[ -n $witness ]]; then
     for mode in off on; do
         for engine in native interpreter; do
-            for name in slice_before slice_same slice_glob string_before string_same string_glob; do
+            for pair in slice_before:3 slice_same:3 slice_glob:3 string_before:3 string_same:1 string_glob:1; do
+                name=${pair%:*}; expected=${pair#*:}
                 actual=$("$compiler" run "tests/fixtures/container_closure_controls/byvalue_$name.vva" --entry probe \
                     --library-dir "$library" --debug-assertions "$mode" --no-store --engine "$engine" 2> "$work/error") \
                     || fail "$name/$mode/$engine optional by-value ordinary control"
-                [[ $actual == 3 && ! -s $work/error ]] || fail "$name/$mode/$engine optional by-value result changed"
+                [[ $actual == "$expected" && ! -s $work/error ]] || fail "$name/$mode/$engine optional by-value result changed"
                 byvalue_witness_values=$((byvalue_witness_values + 1))
             done
         done
