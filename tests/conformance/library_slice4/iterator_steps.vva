@@ -1,0 +1,79 @@
+// expect: value 0
+// witness: {}
+// skip, nth, step_by, count and last leave the same position and have the same effects as single steps.
+struct Gap(i32);
+impl Iterator for Gap {
+    type Item = i32;
+    fn next(&mut self) -> Option<i32> { self.0 += 1; if self.0 % 4 == 0 { None } else { Some(self.0) } }
+}
+fn slices() -> i32 {
+    let values = [10i32, 11, 12, 13, 14, 15, 16];
+    for n in 0usize..10 {
+        let want = if n < 7 { Some(10 + n as i32) } else { None };
+        let mut a = values.iter().skip(n);
+        if a.next().copied() != want || a.len() != (if n < 6 { 6 - n } else { 0 }) { return 1; }
+        let mut b = values.iter();
+        if b.nth(n).copied() != want || b.len() != a.len() { return 2; }
+        if values.iter().copied().enumerate().skip(n).next() != (match want { Some(x) => Some((n, x)), None => None }) { return 3; }
+        if values.iter().skip(n).count() != (if n < 7 { 7 - n } else { 0 }) { return 4; }
+        if values.iter().skip(n).last().copied() != (if n < 7 { Some(16) } else { None }) { return 5; }
+        if values.iter().take(n).last().copied() != (if n == 0 { None } else if n < 7 { Some(9 + n as i32) } else { Some(16) }) { return 6; }
+        let mut c = values.iter().take(5);
+        let nth = c.nth(n).copied();
+        if nth != (if n < 5 { want } else { None }) || c.count() != (if n < 4 { 4 - n } else { 0 }) { return 7; }
+        let mut sum = 0;
+        for x in values.iter().step_by(n + 1) { sum += *x; }
+        let mut plain = 0;
+        for i in 0usize..7 { if i % (n + 1) == 0 { plain += values[i]; } }
+        if sum != plain { return 8; }
+    }
+    // Both ends meet: a step past the back end stops there.
+    let mut both = values.iter();
+    both.next_back();
+    if both.nth(4) != Some(&14) || both.next_back() != Some(&15) || both.nth(0) != None || both.last() != None { return 9; }
+    let mut mixed = values.iter().enumerate();
+    if mixed.nth(2) != Some((2, &12)) || mixed.next_back() != Some((6, &16)) || mixed.nth(1) != Some((4, &14)) || mixed.last() != Some((5, &15)) { return 10; }
+    0
+}
+fn effects() -> i32 {
+    let mut seen: Vec<i32> = Vec::new();
+    let mut mapped = (0i32..9).map(|x: i32| { seen.push(x); x * 2 });
+    if mapped.nth(2) != Some(4) || mapped.by_ref().skip(1).next() != Some(8) || mapped.last() != Some(16) { return 1; }
+    if seen != vec![0, 1, 2, 3, 4, 5, 6, 7, 8] { return 2; }
+    let mut calls = 0;
+    if (0i32..5).filter(|x: &i32| { calls += 1; *x != 3 }).count() != 4 || calls != 5 { return 3; }
+    // An iterator may go on after its first None, and each adapter asks it once.
+    let mut gap = Gap(0);
+    if gap.nth(5) != None || gap.0 != 4 || gap.by_ref().count() != 3 || gap.0 != 8 || gap.by_ref().last() != Some(11) || gap.0 != 12 { return 4; }
+    let mut skipped = Gap(0).skip(5);
+    if (skipped.next(), skipped.next(), skipped.next()) != (None, Some(5), Some(6)) { return 5; }
+    let mut owners = vec![String::from("a"), String::from("b"), String::from("c"), String::from("d")].into_iter();
+    if owners.nth(1) != Some(String::from("b")) || owners.len() != 2 || owners.last() != Some(String::from("d")) { return 6; }
+    let mut boxed = Box::new((0i32..6).map(|x: i32| x + 1));
+    if boxed.nth(3) != Some(4) || boxed.count() != 2 { return 7; }
+    0
+}
+fn text() -> i32 {
+    let value = "a\u{e9}\u{732b}\u{1f600}b";
+    for n in 0usize..7 {
+        let mut plain = value.chars();
+        let mut left = 5usize;
+        for _ in 0..n { if plain.next().is_some() { left -= 1; } }
+        let mut fast = value.chars();
+        if n > 0 && fast.nth(n - 1).is_some() != (n < 6) { return 1; }
+        if fast.collect::<String>() != plain.collect::<String>() || value.chars().skip(n).count() != left { return 2; }
+        if value.char_indices().skip(n).next() != value.char_indices().nth(n) { return 3; }
+    }
+    if value.chars().last() != Some('b') || "\u{1f600}".chars().last() != Some('\u{1f600}') || "".chars().last() != None { return 4; }
+    if value.char_indices().last() != Some((10, 'b')) || value.char_indices().nth(3) != Some((6, '\u{1f600}')) { return 5; }
+    for (all, want) in [("", ""), (" ", ""), ("\u{3000}\u{a0} ", ""), ("a", "a"), (" a b\t\r\n", " a b"), ("\u{732b}\u{2003}", "\u{732b}"), ("\u{2003}\u{1f600}", "\u{2003}\u{1f600}"), ("\u{85}x\u{200b}", "\u{85}x\u{200b}")] {
+        if all.trim_end() != want { return 6; }
+    }
+    0
+}
+pub fn probe() -> i32 {
+    if slices() != 0 { return slices(); }
+    if effects() != 0 { return 20 + effects(); }
+    if text() != 0 { return 40 + text(); }
+    0
+}

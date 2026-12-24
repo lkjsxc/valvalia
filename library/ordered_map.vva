@@ -458,23 +458,29 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
     /// Moves the entries at and after the key into a new map.
     pub fn split_off<Q: Ord + ?Sized>(&mut self, key: &Q) -> Self where IR: Borrow<Q> {
         let mut result = BTreeMap::new();
-        let mut last = 0usize;
-        loop {
-            let mut index = self.root;
-            let mut first = 0usize;
-            while index != 0 {
-                if <IR as Borrow<Q>>::order_borrowed(self.key_at(index), key) < 0 {
-                    index = self.nodes[index].right;
-                } else {
-                    first = index;
-                    index = self.nodes[index].left;
-                }
+        let mut index = self.root;
+        let mut first = 0usize;
+        while index != 0 {
+            if <IR as Borrow<Q>>::order_borrowed(self.key_at(index), key) < 0 {
+                index = self.nodes[index].right;
+            } else {
+                first = index;
+                index = self.nodes[index].left;
             }
-            if first == 0 { return result; }
+        }
+        // Without an earlier entry the whole map moves.
+        if first != 0 && self.predecessor(first) == 0 { return std::mem::replace(self, result); }
+        let mut last = 0usize;
+        while first != 0 {
+            let next = self.successor(first);
+            let has_two_children = self.nodes[first].left != 0 && self.nodes[first].right != 0;
             let entry = self.remove_node(first);
             // Entries leave in key order, so each follows the last one attached.
             last = result.attach(entry.key, entry.value, last, false);
+            // Removing an internal entry moves its successor into this slot.
+            if !has_two_children { first = next; }
         }
+        result
     }
     /// Removes and yields the entries inside the range that the predicate
     /// selects, as they are asked for. Unvisited entries stay in the map.

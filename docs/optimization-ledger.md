@@ -662,6 +662,69 @@ inline limit 48. User instructions, then user cycles, in billions.
 The six measured programs execute the same number of instructions as before.
 Keep. Instructions fall by 7%; the cycles of the large graph are within noise.
 
+## Library operations that did too much work (2026-12-25)
+
+Several library operations cost far more than their result needs: they walked
+a whole sequence to reach one end, or rebuilt a collection that was already
+right. This change is library source only. Nothing in the compiler or the
+checked IR changes.
+
+- `skip`, `nth`, `step_by`, `count` and `last` ask the iterator to move ahead.
+  A slice iterator adds to its index and `Chars` reads only first bytes. Any
+  other iterator still takes single steps, so closures run as often as before.
+- `Vec::reverse`, `rotate_left` and `drain` work in place. `retain`,
+  `retain_mut` and `dedup_by` leave the kept prefix where it is. `splice` moves
+  only what follows the range. Refused owners are still dropped at once.
+- `BTreeMap::split_off` hands over the whole map when no key is smaller, and
+  otherwise searches once instead of once per entry.
+- `HashMap` compacts in `shrink_to` only when there are holes, and clears its
+  buckets in bulk. `trim_end` reads from the back.
+
+Instructions per call for 16 / 128 / 1024 elements, one compiler with the old
+and the new library, median of 3, Rust 1.97 `-O`, devmain at load 70 to 85.
+Every result agreed. Cycles move the same way but are noisy at that load.
+
+| Operation | Rust | Before | After |
+| --- | ---: | ---: | ---: |
+| `iter().skip(n).next()` | 64 / 64 / 64 | 869 / 6,469 / 51,270 | 206 / 206 / 207 |
+| `iter().nth(n)` | 59 / 59 / 59 | 823 / 6,087 / 48,200 | 180 / 180 / 181 |
+| `iter().last()` | 51 / 51 / 51 | 866 / 5,906 / 46,226 | 128 / 128 / 128 |
+| `iter().count()` | 48 / 48 / 49 | 872 / 6,024 / 47,240 | 112 / 112 / 112 |
+| sum over `iter().step_by(16)` | 53 / 91 / 372 | 1,026 / 6,710 / 52,183 | 307 / 1,021 / 6,734 |
+| `chars().last()` | 0 / 0 / 0 | 1,442 / 10,335 / 81,747 | 190 / 93 / 191 |
+| `chars().count()` | 167 / 287 / 1,237 | 1,454 / 10,459 / 82,767 | 546 / 3,792 / 29,779 |
+| `Vec::reverse` | 102 / 326 / 2,116 | 1,302 / 5,686 / 32,136 | 388 / 2,124 / 16,013 |
+| `Vec::split_off(0)` | 234 / 299 / 452 | 2,652 / 11,868 / 68,351 | 218 / 218 / 219 |
+| `Vec::split_off(n / 2)`, `append` | 261 / 297 / 504 | 2,998 / 14,720 / 83,244 | 1,455 / 7,700 / 49,343 |
+| `Vec::drain(..4)`, 4 pushes | 383 / 448 / 400 | 6,110 / 19,397 / 108,170 | 2,986 / 6,458 / 34,234 |
+| `Vec::splice`, one near the end | 534 / 534 / 534 | 5,959 / 19,582 / 111,044 | 2,507 / 2,507 / 2,508 |
+| `Vec::retain_mut`, all kept | 136 / 696 / 5,176 | 3,566 / 16,405 / 101,595 | 416 / 2,544 / 19,569 |
+| `Vec::dedup_by_key`, refilled | 150 / 822 / 6,200 | 4,351 / 22,902 / 153,788 | 1,449 / 11,305 / 90,212 |
+| `Vec::rotate_left(3)` | 85 / 150 / 103 | 3,313 / 12,529 / 69,011 | 829 / 4,301 / 32,077 |
+| `VecDeque::from(Vec)`, with a clone | 238 / 303 / 461 | 6,720 / 32,711 / 227,288 | 4,320 / 17,359 / 116,943 |
+| `BTreeMap::split_off`, all or two entries, put back | 1,002 / 1,365 / 1,673 | 13,561 / 134,983 / 1,410,241 | 2,913 / 3,970 / 5,025 |
+| `HashMap::shrink_to_fit`, already tight | 337 / 337 / 338 | 7,452 / 34,196 / 228,943 | 1,426 / 1,480 / 1,531 |
+| `HashMap::clear`, empty | 47 / 47 / 49 | 569 / 3,257 / 24,761 | 121 / 121 / 121 |
+| `HashMap::clear`, 8 inserts | 1,442 / 1,452 / 1,445 | 7,453 / 10,141 / 31,646 | 7,480 / 7,712 / 7,944 |
+| `str::trim_end` | 82 / 82 / 83 | 3,564 / 24,428 / 191,341 | 481 / 481 / 482 |
+
+An element that holds references cannot be swapped with `mem::swap`, so the Vec
+operations lend out the last element as the spare value of each exchange. That
+takes about a quarter more instructions than a swap.
+
+Of the programs fluid, orders, script and store, the first three keep their
+instruction counts and store takes 6% fewer. Their executables change by +224
+bytes, and store's by -2,968. The SAT solver takes 8% to 9% fewer instructions
+(2.58 to 2.35 and 12.18 to 11.24 billion), measured with a compiler of this
+change.
+
+Keep. What remains is one move per element where Rust moves a block: `drain`,
+`rotate_left`, `append` and `VecDeque::from` take 85 to 310 times Rust's
+instructions at 1024 elements. A bulk move of any element type would need the
+compiler. Sorting a Vec by key through positions, as a slice does, took from 13%
+fewer to 9% more instructions and was not adopted. With cached keys it took 7%
+to 37% fewer, but drops the keys in another order than Rust.
+
 ## Dense slice operations (2026-12-22)
 
 Move the three CPUID reads and XGETBV from each full-block call to Linux

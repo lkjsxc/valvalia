@@ -67,14 +67,13 @@ impl<K, V, S> HashMap<K, V, S> {
     pub fn shrink_to(&mut self, min_capacity: usize) {
         let required = if self.length > min_capacity { self.length } else { min_capacity };
         if required >= self.capacity() { return; }
-        self.compact();
+        if self.slots.len() > self.length { self.compact(); }
         if required == 0 { self.buckets = Vec::new(); return; }
         let size = Self::bucket_count(0, required);
         if size < self.buckets.len() { self.rehash(size); }
     }
     fn rehash(&mut self, size: usize) {
-        let mut buckets: Vec<usize> = Vec::new();
-        while buckets.len() < size { buckets.push(0); }
+        let mut buckets = crate::sequence::__valvalia_vec_repeat(0usize, size);
         let mut index = 0usize;
         while index < self.slots.len() {
             if self.slots[index].entry.is_some() {
@@ -141,11 +140,13 @@ impl<K, V, S> HashMap<K, V, S> {
         removed
     }
     pub fn clear(&mut self) {
+        // A map without a slot has only empty buckets, except in drain, which
+        // has taken the slots and still counts their entries.
+        if self.length == 0 && self.slots.len() == 0 { return; }
         let mut index = 0usize;
         while index < self.slots.len() { self.slots[index].entry.take(); index += 1; }
         self.slots = Vec::new();
-        index = 0;
-        while index < self.buckets.len() { self.buckets[index] = 0; index += 1; }
+        self.buckets.fill(0usize);
         self.length = 0;
     }
     pub fn iter<'a>(&'a self) -> Iter<'a, K, V> { Iter { slots: self.slots.as_slice(), index: 0, remaining: self.length } }

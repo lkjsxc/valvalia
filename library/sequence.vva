@@ -240,12 +240,7 @@ impl<T> VecMutate<T> for Vec<T> {
     // Explicit replacement uses the declared primitive; mem::take is not provided.
     #[allow(clippy::mem_replace_with_default)]
     fn retain<F: FnMut(&T) -> bool>(&mut self, mut predicate: F) {
-        let mut remaining = crate::iter::owned(std::mem::replace(self, Vec::new()));
-        while let Option::Some(value) = crate::iter::__valvalia_next(&mut remaining) {
-            if predicate(&value) {
-                self.push(value);
-            }
-        }
+        self.retain_mut(|value: &mut T| predicate(value));
     }
 }
 
@@ -1231,6 +1226,48 @@ pub trait VecReshape<T> {
     fn splice<R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator>(&mut self, range: R, replace_with: I)
         -> crate::iter::IntoIter<T> where I::IntoIter: crate::iter::Iterator<Item = T>;
 }
+/// Moves the elements from `at` on into a new vector, last one first.
+fn take_tail<T>(source: &mut Vec<T>, at: usize) -> Vec<T> {
+    let mut tail: Vec<T> = Vec::with_capacity(if at < source.len() { source.len() - at } else { 0 });
+    while source.len() > at { tail.push(source.pop().unwrap()); }
+    tail
+}
+/// Reverses the elements from `start` to `end` in place. An element that holds
+/// references cannot be swapped, so the last one of the vector leaves it and
+/// serves as the spare value of each exchange.
+fn reverse_part<T>(target: &mut Vec<T>, start: usize, end: usize) {
+    if start >= end || end - start < 2 { return; }
+    let whole = end == target.len();
+    let mut spare = target.pop().unwrap();
+    let (mut low, mut high) = (start, end);
+    if whole {
+        // The first element is then the one that returns to the last place.
+        spare = std::mem::replace(&mut target[start], spare);
+        low += 1;
+        high -= 1;
+    }
+    while high - low > 1 {
+        high -= 1;
+        let front = std::mem::replace(&mut target[low], spare);
+        let back = std::mem::replace(&mut target[high], front);
+        spare = std::mem::replace(&mut target[low], back);
+        low += 1;
+    }
+    target.push(spare);
+}
+/// Moves the `count` elements from `start` on behind all later ones. Reversing
+/// both parts and then the whole keeps the order inside each part.
+fn rotate_part<T>(target: &mut Vec<T>, start: usize, count: usize) {
+    let end = target.len();
+    if count == 0 || start + count == end { return; }
+    reverse_part(target, start, start + count);
+    reverse_part(target, start + count, end);
+    reverse_part(target, start, end);
+}
+/// Appends what `take_tail` took, in its original order.
+fn give_back<T>(target: &mut Vec<T>, tail: &mut Vec<T>) {
+    while let Option::Some(value) = tail.pop() { target.push(value); }
+}
 #[allow(clippy::mem_replace_with_default)]
 impl<T> VecReshape<T> for Vec<T> {
     fn resize_with<F: FnMut() -> T>(&mut self, new_len: usize, mut f: F) {
@@ -1242,33 +1279,26 @@ impl<T> VecReshape<T> for Vec<T> {
             self.push(f());
         }
     }
-    fn reverse(&mut self) {
-        let mut reversed: Vec<T> = Vec::new();
-        while let Option::Some(value) = self.pop() {
-            reversed.push(value);
-        }
-        let _ = std::mem::replace(self, reversed);
-    }
+    fn reverse(&mut self) { let end = self.len(); reverse_part(self, 0, end); }
     fn append(&mut self, other: &mut Vec<T>) {
-        let mut moved = crate::iter::owned(std::mem::replace(other, Vec::new()));
-        while let Option::Some(value) = crate::iter::__valvalia_next(&mut moved) {
-            self.push(value);
+        // An empty vector takes the other's storage; no element moves.
+        if self.len() == 0 {
+            let _ = std::mem::replace(self, std::mem::replace(other, Vec::new()));
+            return;
         }
+        other.reverse();
+        give_back(self, other);
     }
     fn split_off(&mut self, at: usize) -> Vec<T> {
         if at > self.len() { panic!("`at` split index should be <= len"); }
-        let mut tail: Vec<T> = Vec::new();
-        while self.len() > at {
-            tail.push(self.pop().unwrap());
-        }
+        if at == 0 { return std::mem::replace(self, Vec::new()); }
+        let mut tail = take_tail(self, at);
         tail.reverse();
         tail
     }
     fn rotate_left(&mut self, mid: usize) {
         if mid > self.len() { panic!("mid <= self.len()"); }
-        let mut tail = self.split_off(mid);
-        tail.append(self);
-        let _ = std::mem::replace(self, tail);
+        rotate_part(self, 0, mid);
     }
     fn rotate_right(&mut self, count: usize) {
         if count > self.len() { panic!("k <= self.len()"); }
@@ -1276,11 +1306,15 @@ impl<T> VecReshape<T> for Vec<T> {
         self.rotate_left(mid);
     }
     fn retain_mut<F: FnMut(&mut T) -> bool>(&mut self, mut predicate: F) {
-        let mut remaining = crate::iter::owned(std::mem::replace(self, Vec::new()));
-        while let Option::Some(mut value) = crate::iter::__valvalia_next(&mut remaining) {
-            if predicate(&mut value) {
-                self.push(value);
-            }
+        // The kept prefix stays in place. From the first refusal on, each
+        // element is owned here, so a refused one is dropped at once.
+        let mut kept = 0usize;
+        while kept < self.len() && predicate(&mut self[kept]) { kept += 1; }
+        if kept == self.len() { return; }
+        let mut rest = take_tail(self, kept);
+        drop(rest.pop());
+        while let Option::Some(mut value) = rest.pop() {
+            if predicate(&mut value) { self.push(value); }
         }
     }
     /// Keep the first element of each run whose keys compare equal. As in
@@ -1292,56 +1326,44 @@ impl<T> VecReshape<T> for Vec<T> {
     /// Drop each element for which `same_bucket(element, previous)` is true;
     /// `previous` is the last kept element, so the arguments are reversed.
     fn dedup_by<F: FnMut(&mut T, &mut T) -> bool>(&mut self, mut same_bucket: F) {
-        let mut remaining = crate::iter::owned(std::mem::replace(self, Vec::new()));
-        while let Option::Some(mut value) = crate::iter::__valvalia_next(&mut remaining) {
-            let duplicate = match self.last_mut() {
-                Option::Some(previous) => same_bucket(&mut value, previous),
-                Option::None => false,
-            };
+        if self.len() < 2 { return; }
+        let mut kept = 1usize;
+        while kept < self.len() {
+            let (front, back) = self.split_at_mut(kept);
+            if same_bucket(&mut back[0], &mut front[kept - 1]) { break; }
+            kept += 1;
+        }
+        if kept == self.len() { return; }
+        let mut rest = take_tail(self, kept);
+        drop(rest.pop());
+        while let Option::Some(mut value) = rest.pop() {
+            let duplicate = same_bucket(&mut value, &mut self[kept - 1]);
             if !duplicate {
                 self.push(value);
+                kept += 1;
             }
         }
     }
     fn drain<R: crate::range::RangeBounds<usize>>(&mut self, range: R) -> crate::iter::IntoIter<T> {
         let (start, end) = checked_range(&range, self.len());
-        let mut all = crate::iter::owned(std::mem::replace(self, Vec::new()));
-        let mut removed: Vec<T> = Vec::new();
-        let mut index = 0usize;
-        while let Option::Some(value) = crate::iter::__valvalia_next(&mut all) {
-            if index >= start && index < end {
-                removed.push(value);
-            } else {
-                self.push(value);
-            }
-            index += 1;
-        }
-        crate::iter::owned(removed)
+        // The removed elements move behind the others, in place.
+        let count = end - start;
+        rotate_part(self, start, count);
+        let kept = self.len() - count;
+        crate::iter::owned_tail(self, kept)
     }
     fn splice<R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator>(&mut self, range: R, replace_with: I)
         -> crate::iter::IntoIter<T> where I::IntoIter: crate::iter::Iterator<Item = T>
     {
         let (start, end) = checked_range(&range, self.len());
-        let mut all = crate::iter::owned(std::mem::replace(self, Vec::new()));
-        let mut removed: Vec<T> = Vec::new();
-        let mut index = 0usize;
-        while index < end {
-            let value = crate::iter::__valvalia_next(&mut all).unwrap();
-            if index < start {
-                self.push(value);
-            } else {
-                removed.push(value);
-            }
-            index += 1;
-        }
+        let mut rest = take_tail(self, end);
+        let removed = crate::iter::owned_tail(self, start);
         let mut incoming = replace_with.into_iter();
         while let Option::Some(value) = crate::iter::__valvalia_next(&mut incoming) {
             self.push(value);
         }
-        while let Option::Some(value) = crate::iter::__valvalia_next(&mut all) {
-            self.push(value);
-        }
-        crate::iter::owned(removed)
+        give_back(self, &mut rest);
+        removed
     }
 }
 

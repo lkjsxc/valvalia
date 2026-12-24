@@ -193,11 +193,12 @@ impl<T: PartialEq> VecDeque<T> {
 }
 impl<T> crate::convert::From<Vec<T>> for VecDeque<T> {
     fn from(values: Vec<T>) -> Self {
-        let mut result = Self::with_capacity(values.len());
+        let length = values.len();
+        let mut slots: Vec<Option<T>> = Vec::with_capacity(length);
         let mut rest = values;
         rest.reverse();
-        while let Some(value) = rest.pop() { result.push_back(value); }
-        result
+        while let Some(value) = rest.pop() { slots.push(Some(value)); }
+        Self { slots, head: 0, length }
     }
 }
 impl<T, const N: usize> crate::convert::From<[T; N]> for VecDeque<T> {

@@ -1,0 +1,73 @@
+// expect: value 0
+// witness: {}
+// Splitting, clearing, shrinking and converting a whole collection leaves both sides usable.
+use std::collections::{BTreeMap, HashMap, VecDeque};
+fn split() -> i32 {
+    for n in [0u32, 1, 2, 3, 12] {
+        for low in 0..n * 2 + 2 {
+            // Keys are the odd numbers, inserted out of order, with one removal in between.
+            let mut map: BTreeMap<u32, String> = BTreeMap::new();
+            for i in 0..n { let key = (i * 5 % n) * 2 + 1; map.insert(key, format!("v{key}")); }
+            if n == 12 { map.remove(&9); }
+            let total = map.len();
+            let mut high = map.split_off(&low);
+            if map.len() + high.len() != total { return 1; }
+            let mut last = 0;
+            for (key, value) in &map { if *key >= low || *key <= last || *value != format!("v{key}") { return 2; } last = *key; }
+            for (key, value) in &high { if *key < low || *key <= last || *value != format!("v{key}") { return 3; } last = *key; }
+            // Both maps still search, insert and remove.
+            map.insert(low * 100, String::from("m"));
+            high.insert(low * 100, String::from("h"));
+            if map.get(&(low * 100)).unwrap() != "m" || high.remove(&(low * 100)) != Some(String::from("h")) { return 4; }
+            map.remove(&(low * 100));
+            while high.len() > 0 { let (key, value) = high.pop_first().unwrap(); map.insert(key, value); }
+            if map.len() != total && low * 100 % 2 == 0 { return 5; }
+            let mut back = 1000u32;
+            for (key, _) in map.iter().rev() { if *key >= back { return 6; } back = *key; }
+        }
+    }
+    0
+}
+fn hashes() -> i32 {
+    let mut map: HashMap<u32, String> = HashMap::new();
+    map.clear();
+    map.shrink_to_fit();
+    for round in 0u32..4 {
+        for i in 0u32..30 { map.insert(i, format!("{round}.{i}")); }
+        for i in 10u32..30 { map.remove(&i); }
+        if round % 2 == 0 { map.shrink_to_fit(); map.shrink_to(5); }
+        if map.len() != 10 { return 1; }
+        for i in 0u32..30 { if map.contains_key(&i) != (i < 10) { return 2; } }
+        if map[&7] != format!("{round}.7") { return 3; }
+        if round == 1 { let mut count = 0; for (key, _) in map.drain() { count += key; } if count != 45 { return 4; } }
+        map.clear();
+        map.clear();
+        if map.len() != 0 || map.get(&7).is_some() || map.iter().next().is_some() { return 5; }
+        if round == 3 { map.shrink_to_fit(); }
+        map.insert(3, String::from("x"));
+        map.shrink_to_fit();
+        if map.len() != 1 || map[&3] != "x" || map.remove(&3).is_none() { return 6; }
+    }
+    0
+}
+fn deques() -> i32 {
+    for n in 0usize..9 {
+        let mut values: Vec<String> = Vec::new();
+        for i in 0..n { values.push(format!("{i}")); }
+        let mut deque: VecDeque<String> = VecDeque::from(values);
+        if deque.len() != n { return 1; }
+        for i in 0..n { if deque[i] != format!("{i}") { return 2; } }
+        deque.push_back(String::from("b"));
+        deque.push_front(String::from("f"));
+        if deque.pop_front() != Some(String::from("f")) || deque.pop_back() != Some(String::from("b")) { return 3; }
+        for i in 0..n { if deque.pop_front() != Some(format!("{i}")) { return 4; } }
+        if deque.pop_front().is_some() { return 5; }
+    }
+    0
+}
+pub fn probe() -> i32 {
+    if split() != 0 { return split(); }
+    if hashes() != 0 { return 10 + hashes(); }
+    if deques() != 0 { return 20 + deques(); }
+    0
+}

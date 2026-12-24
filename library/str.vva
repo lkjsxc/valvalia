@@ -429,6 +429,17 @@ impl<'a> Iterator for Chars<'a> {
         let left = self.end - self.index;
         (left / 4 + if left % 4 == 0 { 0 } else { 1 }, Option::Some(left))
     }
+    // The first byte of a scalar tells its length, so nothing is decoded.
+    fn __valvalia_advance(&mut self, count: usize) -> usize {
+        let mut passed = 0usize;
+        while passed < count && self.index < self.end {
+            let first = self.value[self.index];
+            self.index += if first < 128u8 { 1usize } else if first < 224u8 { 2usize } else if first < 240u8 { 3usize } else { 4usize };
+            passed += 1;
+        }
+        passed
+    }
+    fn __valvalia_last(&mut self) -> Option<char> { self.next_back() }
 }
 impl<'a> DoubleEndedIterator for Chars<'a> {
     // Continuation bytes carry six bits each, lowest first; the first byte of
@@ -465,6 +476,8 @@ impl<'a> Iterator for CharIndices<'a> {
         }
     }
     fn size_hint(&self) -> (usize, Option<usize>) { self.characters.size_hint() }
+    fn __valvalia_advance(&mut self, count: usize) -> usize { self.characters.__valvalia_advance(count) }
+    fn __valvalia_last(&mut self) -> Option<(usize, char)> { self.next_back() }
 }
 impl<'a> DoubleEndedIterator for CharIndices<'a> {
     fn next_back(&mut self) -> Option<(usize, char)> {
@@ -1137,11 +1150,11 @@ impl TextView for str {
         &self[start..]
     }
     fn trim_end<'a>(&'a self) -> &'a str {
-        let mut end = 0usize;
-        let mut at = 0usize;
-        for scalar in self.chars() {
-            at += scalar.len_utf8();
-            if !scalar.is_whitespace() { end = at; }
+        let mut rest = self.chars();
+        let mut end = self.len();
+        while let Option::Some(scalar) = rest.next_back() {
+            if !scalar.is_whitespace() { break; }
+            end -= scalar.len_utf8();
         }
         &self[..end]
     }

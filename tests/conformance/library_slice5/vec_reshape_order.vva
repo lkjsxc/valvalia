@@ -1,0 +1,138 @@
+// expect: value 0
+// witness: {}
+// Vec operations that work in place drop each refused owner at once and in order, as in Rust.
+use std::cell::RefCell;
+use std::rc::Rc;
+struct Mark { id: u32, log: Rc<RefCell<Vec<u32>>> }
+impl Drop for Mark { fn drop(&mut self) { self.log.borrow_mut().push(self.id); } }
+fn marks(log: &Rc<RefCell<Vec<u32>>>, count: u32) -> Vec<Mark> {
+    let mut all: Vec<Mark> = Vec::new();
+    for id in 0..count { all.push(Mark { id, log: log.clone() }); }
+    all
+}
+fn ids(all: &Vec<Mark>) -> Vec<u32> { let mut out: Vec<u32> = Vec::new(); for mark in all.iter() { out.push(mark.id); } out }
+fn said(log: &Rc<RefCell<Vec<u32>>>) -> Vec<u32> { std::mem::take(&mut *log.borrow_mut()) }
+fn note(log: &Rc<RefCell<Vec<u32>>>, value: u32) { log.borrow_mut().push(value); }
+fn filters(log: &Rc<RefCell<Vec<u32>>>) -> i32 {
+    // The predicate writes 100 + id, so the log shows when each owner was dropped.
+    let mut all = marks(log, 6);
+    all.retain(|mark: &Mark| { note(log, 100 + mark.id); mark.id % 3 != 1 });
+    if ids(&all) != vec![0, 2, 3, 5] || said(log) != vec![100, 101, 1, 102, 103, 104, 4, 105] { return 1; }
+    all.retain_mut(|mark: &mut Mark| { mark.id += 10; mark.id < 90 });
+    if ids(&all) != vec![10, 12, 13, 15] || said(log).len() != 0 { return 2; }
+    all.retain_mut(|mark: &mut Mark| { mark.id += 1; false });
+    if all.len() != 0 || said(log) != vec![11, 13, 14, 16] { return 3; }
+    let mut all = marks(log, 7);
+    all.dedup_by(|next: &mut Mark, kept: &mut Mark| { note(log, 100 + next.id * 10 + kept.id); next.id / 3 == kept.id / 3 });
+    if ids(&all) != vec![0, 3, 6] || said(log) != vec![110, 1, 120, 2, 130, 143, 4, 153, 5, 163] { return 4; }
+    all.dedup_by(|_next: &mut Mark, _kept: &mut Mark| false);
+    if ids(&all) != vec![0, 3, 6] || said(log).len() != 0 { return 5; }
+    drop(all);
+    if said(log) != vec![0, 3, 6] { return 6; }
+    // A key that changes its element also changes the kept one.
+    let mut values = vec![1, 1, 2, 9, 9, 9, 4];
+    values.dedup_by_key(|value: &mut i32| { *value += 1; *value / 2 });
+    if values != vec![4, 12, 11, 5] { return 7; }
+    0
+}
+fn ranges(log: &Rc<RefCell<Vec<u32>>>) -> i32 {
+    for (start, end) in [(0usize, 0usize), (0, 2), (0, 6), (2, 2), (1, 5), (2, 3), (4, 6), (6, 6)] {
+        let mut all = marks(log, 6);
+        let mut kept: Vec<u32> = Vec::new();
+        let mut gone: Vec<u32> = Vec::new();
+        for id in 0u32..6 { if (id as usize) < start || (id as usize) >= end { kept.push(id); } else { gone.push(id); } }
+        let taken: Vec<Mark> = all.drain(start..end).collect();
+        if ids(&all) != kept || ids(&taken) != gone || said(log).len() != 0 { return 1; }
+        drop(taken);
+        if said(log) != gone { return 2; }
+        drop(all);
+        if said(log) != kept { return 3; }
+        let mut all = marks(log, 6);
+        drop(all.drain(start..end));
+        if ids(&all) != kept || said(log) != gone { return 4; }
+        drop(all);
+        said(log);
+        let mut all = marks(log, 6);
+        let mut fresh = marks(log, 3);
+        for mark in fresh.iter_mut() { mark.id += 50; }
+        let taken: Vec<Mark> = all.splice(start..end, fresh).collect();
+        let mut want: Vec<u32> = Vec::new();
+        for id in 0..start { want.push(id as u32); }
+        for id in 50u32..53 { want.push(id); }
+        for id in end..6 { want.push(id as u32); }
+        if ids(&all) != want || ids(&taken) != gone || said(log).len() != 0 { return 5; }
+        drop(taken);
+        drop(all);
+        said(log);
+    }
+    0
+}
+fn moves(log: &Rc<RefCell<Vec<u32>>>) -> i32 {
+    for at in 0usize..6 {
+        let mut all = marks(log, 5);
+        let mut tail = all.split_off(at);
+        if all.len() != at || tail.len() != 5 - at { return 1; }
+        for i in 0..at { if all[i].id != i as u32 { return 2; } }
+        for i in 0..5 - at { if tail[i].id != (at + i) as u32 { return 3; } }
+        all.append(&mut tail);
+        if ids(&all) != vec![0, 1, 2, 3, 4] || tail.len() != 0 { return 4; }
+        // The emptied vector remains usable.
+        tail.append(&mut all);
+        if ids(&tail) != vec![0, 1, 2, 3, 4] || all.len() != 0 { return 5; }
+        tail.rotate_left(at);
+        for i in 0usize..5 { if tail[i].id as usize != (i + at) % 5 { return 6; } }
+        tail.rotate_right(at);
+        tail.reverse();
+        if ids(&tail) != vec![4, 3, 2, 1, 0] || said(log).len() != 0 { return 7; }
+        drop(tail);
+        if said(log) != vec![4, 3, 2, 1, 0] { return 8; }
+    }
+    0
+}
+// The same operations on owners that hold references, which cannot be swapped.
+struct Word<'a> { text: &'a str, own: String }
+fn words<'a>(text: &'a str) -> Vec<Word<'a>> {
+    let mut all: Vec<Word<'a>> = Vec::new();
+    for part in text.split(' ') { all.push(Word { text: part, own: String::from(part) }); }
+    all
+}
+fn joined(all: &Vec<Word>) -> String {
+    let mut out = String::new();
+    for word in all.iter() { out.push_str(word.text); if word.own != word.text { out.push('!'); } }
+    out
+}
+fn borrowed() -> i32 {
+    let text = String::from("a b c d e f g");
+    for (n, want) in [(1usize, "a"), (3, "cba"), (5, "edcba"), (7, "gfedcba"), (8, "bagfedc")] {
+        let mut all = words(&text[..if n == 8 { 13 } else { n * 2 - 1 }]);
+        if n == 8 { all.rotate_left(2); all.rotate_left(5); all.reverse(); all.rotate_right(2); } else { all.reverse(); }
+        if joined(&all) != want { return 1; }
+    }
+    let mut all = words(&text);
+    let taken: Vec<Word> = all.drain(1..3).collect();
+    if joined(&all) != "adefg" || joined(&taken) != "bc" { return 2; }
+    let mut tail = all.split_off(3);
+    if joined(&all) != "ade" || joined(&tail) != "fg" { return 3; }
+    tail.append(&mut all);
+    all.append(&mut tail);
+    if joined(&all) != "fgade" || tail.len() != 0 { return 4; }
+    all.retain(|word: &Word| word.text != "a");
+    all.retain_mut(|word: &mut Word| word.text != "e");
+    let gone: Vec<Word> = all.splice(1..2, words("x y")).collect();
+    if joined(&all) != "fxyd" || joined(&gone) != "g" { return 5; }
+    all.dedup_by(|next: &mut Word, kept: &mut Word| next.text > kept.text);
+    if joined(&all) != "fd" { return 6; }
+    0
+}
+pub fn probe() -> i32 {
+    let log = Rc::new(RefCell::new(Vec::<u32>::new()));
+    let first = filters(&log);
+    if first != 0 { return first; }
+    let second = ranges(&log);
+    if second != 0 { return 10 + second; }
+    let third = moves(&log);
+    if third != 0 { return 20 + third; }
+    let fourth = borrowed();
+    if fourth != 0 { return 30 + fourth; }
+    0
+}

@@ -8,12 +8,31 @@ pub trait Iterator {
     fn next(&mut self) -> Option<Self::Item>;
     /// Bounds on the number of remaining items. None is no known upper bound.
     fn size_hint(&self) -> (usize, Option<usize>) { (0, None) }
+    /// Drops the next `count` items, or all when fewer remain, and returns how
+    /// many there were. An iterator that knows its position overrides it; the
+    /// visible effects are those of calling `next` that often.
+    fn __valvalia_advance(&mut self, count: usize) -> usize {
+        let mut passed = 0usize;
+        while passed < count {
+            match self.next() { Some(value) => drop(value), None => return passed }
+            passed += 1;
+        }
+        passed
+    }
+    /// The last remaining item. The iterator is not used afterwards.
+    fn __valvalia_last(&mut self) -> Option<Self::Item> {
+        let mut last = self.next()?;
+        while let Some(value) = self.next() { last = value; }
+        Some(last)
+    }
 }
 // A borrowed iterator lends its position: an adapter over it leaves the rest.
 impl<I: Iterator> Iterator for &mut I {
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> { (**self).next() }
     fn size_hint(&self) -> (usize, Option<usize>) { (**self).size_hint() }
+    fn __valvalia_advance(&mut self, count: usize) -> usize { (**self).__valvalia_advance(count) }
+    fn __valvalia_last(&mut self) -> Option<I::Item> { (**self).__valvalia_last() }
 }
 impl<I: DoubleEndedIterator> DoubleEndedIterator for &mut I {
     fn next_back(&mut self) -> Option<I::Item> { (**self).next_back() }
@@ -63,6 +82,13 @@ impl<'a, T> Iterator for Iter<'a, T> {
         Some(&self.items[index])
     }
     fn size_hint(&self) -> (usize, Option<usize>) { exact(self.end - self.index) }
+    fn __valvalia_advance(&mut self, count: usize) -> usize {
+        let rest = self.end - self.index;
+        let passed = if count < rest { count } else { rest };
+        self.index += passed;
+        passed
+    }
+    fn __valvalia_last(&mut self) -> Option<&'a T> { self.next_back() }
 }
 
 impl<'a, T> IntoIterator for &'a [T] {
@@ -88,6 +114,8 @@ impl<I: Iterator> Iterator for Box<I> {
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> { (**self).next() }
     fn size_hint(&self) -> (usize, Option<usize>) { (**self).size_hint() }
+    fn __valvalia_advance(&mut self, count: usize) -> usize { (**self).__valvalia_advance(count) }
+    fn __valvalia_last(&mut self) -> Option<I::Item> { (**self).__valvalia_last() }
 }
 impl<I: DoubleEndedIterator> DoubleEndedIterator for Box<I> {
     fn next_back(&mut self) -> Option<I::Item> { (**self).next_back() }
@@ -171,6 +199,11 @@ impl<I: Iterator> Iterator for Enumerate<I> {
         }
     }
     fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
+    fn __valvalia_advance(&mut self, count: usize) -> usize {
+        let passed = self.iterator.__valvalia_advance(count);
+        self.index += passed;
+        passed
+    }
 }
 
 #[derive(Clone)]
@@ -193,6 +226,13 @@ impl<I: Iterator> Iterator for Take<I> {
         self.remaining = self.remaining - 1;
         self.iterator.next()
     }
+    fn __valvalia_advance(&mut self, count: usize) -> usize {
+        let wanted = if count < self.remaining { count } else { self.remaining };
+        let passed = self.iterator.__valvalia_advance(wanted);
+        // The call that finds the source empty uses up one step as well.
+        self.remaining -= if passed < wanted { passed + 1 } else { passed };
+        passed
+    }
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.remaining == 0 { return exact(0); }
         let (lower, upper) = self.iterator.size_hint();
@@ -212,20 +252,27 @@ pub fn skip<I: Iterator>(iterator: I, remaining: usize) -> Skip<I> {
         remaining,
     }
 }
+impl<I: Iterator> Skip<I> {
+    // Leaves the items to skip behind. False when the source ended before that.
+    fn __valvalia_start(&mut self) -> bool {
+        let skipped = self.remaining;
+        self.remaining = 0;
+        skipped == 0 || self.iterator.__valvalia_advance(skipped) == skipped
+    }
+}
 impl<I: Iterator> Iterator for Skip<I> {
     type Item = I::Item;
     fn next(&mut self) -> Option<Self::Item> {
-        while self.remaining > 0 {
-            self.remaining = self.remaining - 1;
-            match self.iterator.next() {
-                Some(_) => (),
-                None => {
-                    self.remaining = 0;
-                    return None;
-                }
-            }
-        }
+        if self.remaining > 0 && !self.__valvalia_start() { return None; }
         self.iterator.next()
+    }
+    fn __valvalia_advance(&mut self, count: usize) -> usize {
+        if count == 0 || !self.__valvalia_start() { return 0; }
+        self.iterator.__valvalia_advance(count)
+    }
+    fn __valvalia_last(&mut self) -> Option<Self::Item> {
+        if !self.__valvalia_start() { return None; }
+        self.iterator.__valvalia_last()
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         let (lower, upper) = self.iterator.size_hint();
@@ -505,18 +552,12 @@ impl<I: Iterator> IteratorExt<I> for I {
         StepBy { iterator: self, gap: step - 1, started: false }
     }
     fn nth(&mut self, index: usize) -> Option<I::Item> {
-        let mut rest = index;
-        while rest > 0 {
-            self.next()?;
-            rest -= 1;
-        }
+        if index > 0 && self.__valvalia_advance(index) < index { return None; }
         self.next()
     }
     fn last(self) -> Option<I::Item> {
         let mut iterator = self;
-        let mut last = iterator.next()?;
-        while let Some(value) = iterator.next() { last = value; }
-        Some(last)
+        iterator.__valvalia_last()
     }
     fn reduce<F: FnMut(I::Item, I::Item) -> I::Item>(self, function: F) -> Option<I::Item> {
         let mut iterator = self;
@@ -994,12 +1035,9 @@ impl<I> StepBy<I> {
 impl<I: Iterator> Iterator for StepBy<I> {
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> {
-        let mut skipped = if self.started { self.gap } else { 0 };
+        let skipped = if self.started { self.gap } else { 0 };
         self.started = true;
-        while skipped > 0 {
-            self.iterator.next()?;
-            skipped -= 1;
-        }
+        if skipped > 0 && self.iterator.__valvalia_advance(skipped) < skipped { return None; }
         self.iterator.next()
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -1077,12 +1115,7 @@ impl<I: ExactSizeIterator, F: FnMut(&I::Item)> ExactSizeIterator for Inspect<I, 
 
 /// Consume every item in order, dropping each before requesting the next.
 pub fn count<I: Iterator>(mut iterator: I) -> usize {
-    let mut total = 0usize;
-    while let Some(value) = iterator.next() {
-        total += 1usize;
-        drop(value);
-    }
-    total
+    iterator.__valvalia_advance(usize::MAX)
 }
 
 /// Collect into Vec when no other destination is requested.
@@ -1140,9 +1173,11 @@ pub struct IntoIter<T> {
     front: usize,
     back: usize,
 }
-pub fn owned<T>(mut values: Vec<T>) -> IntoIter<T> {
-    let mut items: Vec<Option<T>> = Vec::new();
-    while values.len() > 0 {
+pub fn owned<T>(mut values: Vec<T>) -> IntoIter<T> { owned_tail(&mut values, 0) }
+/// Takes the elements from `at` on out of the vector.
+pub fn owned_tail<T>(values: &mut Vec<T>, at: usize) -> IntoIter<T> {
+    let mut items: Vec<Option<T>> = Vec::with_capacity(if at < values.len() { values.len() - at } else { 0 });
+    while values.len() > at {
         items.push(Some(values.pop().unwrap()));
     }
     let front = items.len();
@@ -1325,6 +1360,10 @@ impl<'a, T: Copy, I: Iterator<Item = &'a T>> Iterator for Copied<I> {
         match self.iterator.next() { Some(value) => Some(*value), None => None }
     }
     fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
+    fn __valvalia_advance(&mut self, count: usize) -> usize { self.iterator.__valvalia_advance(count) }
+    fn __valvalia_last(&mut self) -> Option<T> {
+        match self.iterator.__valvalia_last() { Some(value) => Some(*value), None => None }
+    }
 }
 /// Clone each borrowed item once; the adapter owns only the iterator.
 #[derive(Clone)]
