@@ -1,0 +1,24 @@
+// expect: value 17171771711717
+// A literal that meets an FnOnce bound directly drops its captures in the call.
+// A closure bound to a name first, or behind a stronger bound, keeps them.
+use std::cell::Cell;
+struct D<'a>(&'a Cell<i64>);
+impl<'a> D<'a> { fn get(&self) -> i64 { 1 } }
+impl<'a> Drop for D<'a> { fn drop(&mut self) { self.0.set(self.0.get() * 10 + 1); } }
+struct Job<F: FnOnce() -> i64> { run: F }
+struct Held<F> { run: F }
+impl<F> Held<F> where F: FnOnce() -> i64 { fn new(run: F) -> Held<F> { Held { run } } }
+fn once<F: FnOnce() -> i64>(f: F) -> F { f }
+fn both<F: FnOnce() -> i64 + Fn() -> i64>(f: F) -> F { f }
+fn mark(c: &Cell<i64>) { c.set(c.get() * 10 + 7); }
+fn main() -> i64 {
+    let c = Cell::new(0);
+    { let d = D(&c); let f = once(move || d.get()); let _a = f(); mark(&c); }
+    { let d = D(&c); let j = Job { run: move || d.get() }; let _a = (j.run)(); mark(&c); }
+    { let d = D(&c); let h = Held::new({ move || d.get() }); let _a = (h.run)(); mark(&c); }
+    { let d = D(&c); let g = move || d.get(); let f = once(g); let _a = f(); mark(&c); }
+    { let d = D(&c); let f = both(move || d.get()); let _a = f(); mark(&c); }
+    { let d = D(&c); let _a = Some(1).map(move |x| x + d.get()); mark(&c); }
+    { let d = D(&c); let b = Box::new(once(move || d.get())); let _a = b(); mark(&c); }
+    c.get()
+}

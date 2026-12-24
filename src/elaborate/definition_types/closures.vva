@@ -145,6 +145,66 @@ impl Infer<'_, '_> {
         Ok(self.shaped(Shape::Closure(expression, children)))
     }
 
+    /// An argument or a field value. A closure literal there gets a variable of
+    /// its own, so that a declared bound can tell it from a closure that was
+    /// first bound to a name or that another call returned.
+    pub(super) fn argument(&mut self, expression: a::ExprId) -> Result<Variable> {
+        let value = self.expr(expression)?;
+        // A block passes the bound on to its tail; a branch does not.
+        let mut literal = expression;
+        loop {
+            let next = match &self.source.exprs[literal].kind {
+                a::Expr::Closure { .. } => break,
+                a::Expr::Labeled { value, .. } => Some(*value),
+                a::Expr::Block(block) => self.source.blocks[*block].tail,
+                _ => None,
+            };
+            let Some(next) = next else { return Ok(value); };
+            literal = next;
+        }
+        let root = self.root(value);
+        let argument = self.unknown();
+        self.definition.nodes[argument].parent = root;
+        self.closure_arguments.insert(argument, literal);
+        Ok(argument)
+    }
+
+    /// A literal that meets an `FnOnce` bound directly is an `FnOnce` closure,
+    /// also when its body only reads: its one call consumes what it captured.
+    pub(super) fn direct_closure(&mut self, value: Variable, parameter: Variable) {
+        let Some(expression) = self.closure_arguments.get(&value).copied() else { return; };
+        if self.once_parameters.get(&parameter).copied() == Some(true) {
+            self.definition.once_closures.insert(expression);
+        }
+    }
+
+    fn callable_kind(&mut self, parameter: Variable, bound: a::TypeId) {
+        let a::Type::Path(path) = &self.source.types[bound].kind else { return; };
+        if path.declaration.is_some() || !matches!(path.name.as_str(), "Fn" | "FnMut" | "FnOnce") { return; }
+        let once = path.name == "FnOnce" && self.once_parameters.get(&parameter).copied() != Some(false);
+        self.once_parameters.insert(parameter, once);
+    }
+
+    /// The callable bounds of a struct or an enum, for the fields of a constructor.
+    pub(super) fn nominal_callables(&mut self, declaration: a::DeclarationId,
+        environment: &BTreeMap<String, Variable>) {
+        let (generics, predicates) = match self.source.declarations[declaration].item {
+            a::Item::Struct(index) => (self.source.structs[index].generics.clone(), self.source.structs[index].predicates.clone()),
+            a::Item::Enum(index) => (self.source.enums[index].generics.clone(), self.source.enums[index].predicates.clone()),
+            _ => return,
+        };
+        for parameter in &generics {
+            let Some(value) = environment.get(&parameter.name).copied() else { continue; };
+            for bound in &parameter.bounds { self.callable_kind(value, *bound); }
+        }
+        for predicate in &predicates {
+            let a::Type::Path(path) = &self.source.types[predicate.target].kind else { continue; };
+            if path.declaration.is_some() || !path.args.is_empty() { continue; }
+            let Some(value) = environment.get(&path.name).copied() else { continue; };
+            for bound in &predicate.bounds { self.callable_kind(value, *bound); }
+        }
+    }
+
     pub(super) fn callable_bound(
         &mut self,
         receiver: Variable,
@@ -164,6 +224,7 @@ impl Infer<'_, '_> {
         let a::Type::Tuple(parameters) = self.source.types[path.args[0]].kind.clone() else {
             return Ok(());
         };
+        self.callable_kind(receiver, bound);
         let mut arguments = Vec::new();
         for ty in parameters {
             arguments.push(self.source_type(ty, environment)?);
