@@ -582,7 +582,7 @@ impl Compiler<'_> {
                 for field in &variant.fields { parts.push(field.ty); }
             },
             ir::TypeKind::Array { inner, .. } | ir::TypeKind::Slice { inner, .. } | ir::TypeKind::Ref { inner, .. }
-            | ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } | ir::TypeKind::Cell { inner }
+            | ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Cell { inner }
             | ir::TypeKind::RefCell { inner } => parts.push(*inner),
             _ => {}
         }
@@ -853,7 +853,7 @@ impl Compiler<'_> {
                     variants.get(*variant)?.fields.get(*field)?.ty,
                 (ir::Projection::Each, ir::TypeKind::Array { inner, .. } | ir::TypeKind::Slice { inner, .. }
                     | ir::TypeKind::Vec { inner })
-                | (ir::Projection::Deref, ir::TypeKind::Box { inner } | ir::TypeKind::Ref { inner, .. })
+                | (ir::Projection::Deref, ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Ref { inner, .. })
                 | (_, ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner }) => *inner,
                 _ => return None,
             };

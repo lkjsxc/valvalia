@@ -42,7 +42,7 @@ pub(crate) fn cleanup(
                 for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
             }
             TypeKind::Array { inner, len } => { if *len != 0 { pending.push(*inner); } }
-            TypeKind::Vec { inner } | TypeKind::Box { inner }
+            TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner }
             | TypeKind::Cell { inner } | TypeKind::RefCell { inner } => { pending.push(*inner); }
             TypeKind::Dyn { drop_authority, .. } => {
                 // An owning erased value is checked against this interface,
@@ -245,7 +245,7 @@ fn interface_terminal(program: &Program, index: usize, operation: &str) -> Optio
                         TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
                         TypeKind::Enum { variants, .. } => { for variant in variants { for field in &variant.fields { pending.push(field.ty); } } }
                         TypeKind::Array { inner, len } => { if *len != 0usize { pending.push(*inner); } }
-                        TypeKind::Vec { inner } | TypeKind::Box { inner }
+                        TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner }
                         | TypeKind::Cell { inner } | TypeKind::RefCell { inner } => pending.push(*inner),
                         _ => {}
                     }

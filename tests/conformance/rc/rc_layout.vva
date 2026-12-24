@@ -1,0 +1,32 @@
+// expect: value 42
+// witness: {}
+// The count is one 64-bit word. The payload follows at its own alignment, which
+// is 16 for a 128-bit integer. Payloads of no size and of one byte also work.
+use std::rc::Rc;
+#[derive(Clone, Copy, PartialEq)]
+struct Wide { small: u8, value: u128, tail: u16 }
+struct Empty {}
+pub fn probe() -> usize {
+    let mut all = Vec::new();
+    for index in 0..5u8 {
+        let wide = Rc::new(Wide { small: index, value: 0x1111_2222_3333_4444_5555_6666_7777_8888u128 + index as u128, tail: 9 });
+        all.push(wide.clone());
+        all.push(wide);
+    }
+    for (index, wide) in all.iter().enumerate() {
+        let expected = (index / 2) as u8;
+        assert!(wide.small == expected && wide.tail == 9 && Rc::strong_count(wide) == 2);
+        assert!(wide.value == 0x1111_2222_3333_4444_5555_6666_7777_8888u128 + expected as u128);
+    }
+    let unit = Rc::new(());
+    let units = vec![unit.clone(), unit.clone(), unit];
+    let empty = Rc::new(Empty {});
+    let byte = Rc::new(7u8);
+    let flag = Rc::new(true);
+    let block = Rc::new([5u64; 40]);
+    let other = block.clone();
+    assert!(Rc::strong_count(&units[1]) == 3 && Rc::strong_count(&empty) == 1);
+    assert!(*flag && *byte == 7 && block[39] == 5 && other[0] == 5);
+    let whole: [u64; 40] = *block;
+    whole[17] as usize + *byte as usize + all.len() * units.len()
+}

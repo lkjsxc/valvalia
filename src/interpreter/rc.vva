@@ -1,0 +1,89 @@
+//! Shared owners: an independent model of the counted block. The payload is its
+//! own storage root, so a view made through one handle is a loan on the block
+//! and not on that handle. `access` refuses every write at or below a payload
+//! while its block is counted: no move, drop, assignment or exclusive borrow.
+use super::*;
+
+impl<H: Host> Interpreter<'_, H> {
+    /// Whether a live block owns this storage. Cells below it are other roots.
+    pub(super) fn counted(&self, location: Location) -> Result<bool, RunError> {
+        let mut root = location;
+        while let Some(parent) = self.cell(root)?.parent { root = parent; }
+        Ok(self.cells[root.index].counted)
+    }
+    /// The count of a live block. A handle that outlived its block finds the
+    /// count's storage retired, or held by a later occupant.
+    pub(super) fn rc_count(&self, handle: &RcValue, inner: usize) -> Result<u64, RunError> {
+        let word = self.cells.get(handle.count.index);
+        if !word.is_some_and(|word| word.allocated && word.identity == handle.identity) {
+            return Err(self.error(InterpreterError::DanglingReference, "rc handle outlived its block"));
+        }
+        let Value::Bits(count) = self.value(handle.count)? else {
+            return Err(self.invalid("rc count is not a word"));
+        };
+        let payload = self.cell(handle.payload)?;
+        if *count == 0u64 || payload.ty != inner || !payload.counted || payload.parent.is_some() {
+            return Err(self.invalid("rc handle does not address a live block of its type"));
+        }
+        Ok(*count)
+    }
+    fn rc_shared(&self, values: &[(usize, Value)]) -> Result<(RcValue, usize, usize, u64), RunError> {
+        let access = match values {
+            [(ty, Value::Reference(reference))] if matches!(self.kind(*ty)?, TypeKind::Ref { mutable: false, .. }) =>
+                self.reference_access(reference)?,
+            _ => return Err(self.invalid("rc operation requires one shared reference")),
+        };
+        self.access(&access, false, true)?;
+        match (self.kind(access.ty)?, self.value(access.cell)?) {
+            (TypeKind::Rc { inner }, Value::Rc(handle)) =>
+                Ok((*handle, *inner, access.ty, self.rc_count(handle, *inner)?)),
+            _ => Err(self.invalid("rc operation requires a handle")),
+        }
+    }
+    pub(super) fn rc_intrinsic(
+        &mut self, destination: usize, name: ir::IntrinsicOp, values: &mut Vec<(usize, Value)>,
+    ) -> Result<Value, RunError> {
+        match name {
+            ir::IntrinsicOp::RcNew if values.len() == 1 => {
+                let inner = match self.kind(destination)? {
+                    TypeKind::Rc { inner } => *inner,
+                    _ => return Err(self.invalid("rc_new result is not Rc")),
+                };
+                if inner != values[0].0 { return Err(self.invalid("Rc payload type differs")); }
+                let (ty, value) = values.pop().unwrap();
+                let payload = self.allocate(ty, Some(value), false)?;
+                self.cells[payload.index].counted = true;
+                self.blocks += 1usize;
+                let count = self.allocate(ir::U64, Some(Value::Bits(1u64)), false)?;
+                Ok(Value::Rc(RcValue { count, identity: self.cell(count)?.identity, payload }))
+            }
+            ir::IntrinsicOp::RcClone => {
+                let (handle, _, ty, count) = self.rc_shared(values)?;
+                if ty != destination { return Err(self.invalid("rc_clone result type differs")); }
+                if count == 18_446_744_073_709_551_615u64 { return Err(self.trap(1, "integer overflow")); }
+                self.cells[handle.count.index].value = Some(Value::Bits(count + 1u64));
+                Ok(Value::Rc(handle))
+            }
+            ir::IntrinsicOp::RcStrongCount => {
+                let (_, _, _, count) = self.rc_shared(values)?;
+                if destination != ir::U64 { return Err(self.invalid("rc_strong_count result is not usize")); }
+                Ok(Value::Bits(count))
+            }
+            _ => Err(self.invalid("invalid rc intrinsic or signature")),
+        }
+    }
+    /// End one handle. The last one retires the count and hands the payload
+    /// back for destruction, which meets any view that is still live.
+    pub(super) fn release_rc(&mut self, handle: &RcValue) -> Result<Option<Location>, RunError> {
+        let count = self.rc_count(handle, self.cell(handle.payload)?.ty)?;
+        if count > 1u64 {
+            self.cells[handle.count.index].value = Some(Value::Bits(count - 1u64));
+            return Ok(None);
+        }
+        self.cells[handle.count.index].value = None;
+        self.release(handle.count)?;
+        self.cells[handle.payload.index].counted = false;
+        self.blocks -= 1usize;
+        Ok(Some(handle.payload))
+    }
+}

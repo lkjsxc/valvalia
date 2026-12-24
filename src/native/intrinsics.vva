@@ -1076,6 +1076,38 @@ impl Body<'_> {
                 self.a.load(A, BP, self.scratch[0]);
                 self.write(dst, A);
             }
+            IntrinsicOp::RcNew => {
+                let inner = self.ty(args[0]);
+                let payload = self.layout.rc_payload(inner);
+                let bytes = match payload.checked_add(self.layout.storage(inner).bytes) {
+                    Some(bytes) => bytes,
+                    None => return Err(self.problem("rc block extent exceeds the address representation")),
+                };
+                self.a.immediate(DI, bytes);
+                self.a.call(self.runtime.allocate);
+                self.a.store(BP, self.scratch[0], A);
+                self.a.immediate(C, 1);
+                self.a.store(A, 0, C);
+                self.a.lea(DI, A, payload as i64);
+                self.copy_from_local(DI, args[0], inner, 0usize);
+                self.a.load(A, BP, self.scratch[0]);
+                self.write(dst, A);
+            }
+            IntrinsicOp::RcClone => {
+                self.read(args[0], R8);
+                self.a.load(R8, R8, 0);
+                self.a.load(A, R8, 0);
+                self.a.constant_op(0, A, 1, true);
+                self.trap_if(4, 1); // the count was at its maximum
+                self.a.store(R8, 0, A);
+                self.write(dst, R8);
+            }
+            IntrinsicOp::RcStrongCount => {
+                self.read(args[0], A);
+                self.a.load(A, A, 0);
+                self.a.load(A, A, 0);
+                self.write(dst, A);
+            }
             IntrinsicOp::VecNew => self.intrinsic_vec_new(dst, at),
             IntrinsicOp::VecPush => self.intrinsic_vec_push(dst, args),
             IntrinsicOp::VecPop => self.intrinsic_vec_pop(dst, args)?,

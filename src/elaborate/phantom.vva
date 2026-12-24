@@ -19,7 +19,7 @@ impl Compiler<'_> {
                 ir::TypeKind::Enum { variants, .. } => {
                     for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
                 }
-                ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner }
+                ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner }
                 | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Slice { inner, .. } => pending.push(*inner),
                 _ => {}
             }

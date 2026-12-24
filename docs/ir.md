@@ -94,6 +94,7 @@ The first seven types must match this primitive prefix exactly, including names.
 | `vec TYPE`, `box TYPE` | Owned growable sequence or owned indirection. |
 | `cell TYPE` | Sealed inline storage with its payload's layout. The payload is copied or exchanged whole through a shared reference; no place projection enters it. |
 | `refcell TYPE` | One signed 64-bit borrow word followed by the payload. Only a guard reaches the payload. |
+| `rc TYPE` | One owned address of a shared block: an unsigned 64-bit count, then the payload. |
 | `guard shared\|mut REF` | Affine borrow guard. REF must be `ref shared C` with C a `refcell`. It is one address, and its only reference leaf is that sealed REF. |
 | `str` | Unsized immutable UTF-8 text; values require a shared reference. |
 | `dyn [drop-authority OP ...]` ... `endtype` | Sealed unsized interface with ordered monomorphic slots and an owning cleanup ceiling, carried by shared or exclusive references or an owning Box. Omitted cleanup authority is empty. |
@@ -195,7 +196,7 @@ operations even though they are not intrinsic instructions.
 The capability-free intrinsic set is `char_from_u32`, `f32_from_bits`,
 `f32_to_bits`, `f64_from_bits`, `f64_to_bits`, `f32_sqrt`, `f64_sqrt`, `array_repeat`, `str_len`,
 `str_as_bytes`, `str_from_utf8`, `assert`, `vec_new`, `vec_len`, `vec_push`,
-`vec_pop`, `vec_fill`, `slice_copy`, `disjoint_mut`, `split_at_mut`, `replace`, `box_new`, `cast`, `clone`, `cell_new`, `cell_into_inner`,
+`vec_pop`, `vec_fill`, `slice_copy`, `disjoint_mut`, `split_at_mut`, `replace`, `box_new`, `rc_new`, `rc_clone`, `rc_strong_count`, `cast`, `clone`, `cell_new`, `cell_into_inner`,
 `cell_get`, `cell_replace`, `refcell_try_borrow`, `refcell_try_borrow_mut`,
 `arena_incarnation` and the [dense slice operations](#dense-slice-intrinsics).
 Their native and interpreter implementations have no user allocator or trap
@@ -450,7 +451,7 @@ A place is `LOCAL` followed by zero or more projections:
 
 | Projection | Meaning |
 | --- | --- |
-| `deref` | Referent of a reference or owned box, or the payload of the refcell a guard holds. |
+| `deref` | Referent of a reference or owned box, the payload of an rc block, or the payload of the refcell a guard holds. |
 | `field INDEX` | Struct field or statically bounded fixed-array slot. |
 | `variant TAG FIELD` | Enum payload field, requiring a checked active-tag fact. |
 | `index LOCAL` | Sequence element at the initialized index local. |
@@ -581,6 +582,9 @@ The intrinsic signatures are checked in `src/check/kernel.vva` and `src/check/ke
 | `split_at_mut` | Consume `(&mut [T], usize)` for sized T and return a non-Copy two-field struct. Each field has the input slice reference type. Check the cut against the length before lending either half. |
 | `disjoint_mut` | Consume `(&mut [T], usize, usize)` and return a non-Copy two-field struct containing the same `&mut T` type in each field; T must be sized. Both indices must differ and be in bounds, otherwise R0003. The checker mints owner-bound sibling loans; no serialized partition identity is accepted. |
 | `box_new` | Consume one value into Box of that exact type. |
+| `rc_new` | `(T) -> rc T`: a new block with count 1. |
+| `rc_clone` | `(&rc T) -> rc T`: add 1 to the count and return another handle. The largest count traps R0001 before writing. |
+| `rc_strong_count` | `(&rc T) -> u64` (unsigned 64-bit scalar): read the count. |
 | `arena_incarnation` | `() -> u64` (unsigned 64-bit scalar): mint the next nonzero execution-local incarnation. One counter shared by all functions and linked units, initially zero; exhaustion traps R0001 before returning or wrapping. No host operation or grant. |
 | `cell_new cell_into_inner` | Consume a payload into `cell` or `refcell` storage of that exact type, with an unused borrow word; or consume the owned storage and return its payload. |
 | `cell_get cell_replace` | `(&cell T) -> T` copies a Copy payload; `(&cell T, T) -> T` exchanges it. Both take a shared reference. |
@@ -1258,7 +1262,7 @@ for separate compilation.
 
 The checker follows the payload's declared type graph, including indirect and
 recursive edges. It rejects `cell` and `refcell` because
-a shared loan can replace their contents. It also rejects any reachable
+a shared loan can replace their contents, and `rc` because its handles share storage. It also rejects any reachable
 `dyn` type: a witness can hide such storage behind a shared receiver method.
 This restriction applies even when the current witness is cell-free.
 
@@ -1346,6 +1350,47 @@ storage root and gives each guard a lease on it, so it independently refuses a
 guard released under a live view, a refcell consumed or destroyed while
 borrowed, and a release that disagrees with the word.
 
+## Shared owners
+
+A value of type `rc T` is a handle: the address of a block that holds a count
+and a payload. Handles are never Copy. `rc_new` makes a block with one handle,
+`rc_clone` makes another, and `drop` ends one. No other instruction makes,
+copies or ends a handle, so the count equals the number of initialized handles.
+`drop` subtracts first. At zero it runs the payload's complete destruction and
+then releases the block. A handle that is live needs a `drop` before it is
+overwritten, and `return` refuses a live handle, as for a box.
+
+`HANDLE deref` is the payload. Its origin is the storage of the handle it was
+read through, as for the payload of a box, so a view of it is a loan on that
+handle: the handle cannot be dropped, moved, overwritten or exclusively borrowed
+while the view or a refcell guard made from it lives, even if another handle
+keeps the block. Nothing below that `deref` is writable or may be moved out or
+dropped. Allowed are Copy reads, shared borrows and tag tests. A cell in the
+payload changes through its own operations. The payload's bytes outside cells
+therefore stay fixed from `rc_new` until the count is zero.
+
+The payload is a sized value. At any depth it holds no reference, guard,
+must-consume owner or visible capability, and an owning `dyn` in it must have an
+empty cleanup ceiling. Such a `dyn` may hide a capability whose end does nothing;
+its slots still declare their authority. A must-consume payload holds no `rc`. Every drop of a handle is
+charged with the payload's complete cleanup, because it may be the last. The
+count is not atomic: `par` refuses an `rc` at any depth of an input or a result,
+and a unit's [admission key](units.md) records for each foreign sealed type
+whether `par` accepts it. Image data and package actuals refuse `rc`.
+
+A cycle needs a cell, because every handle in a payload is otherwise older than
+its block. The blocks of a cycle are never freed.
+
+Native storage holds the count at offset 0 and the payload at 8, or at its own
+alignment if that is larger. A load inside a cell of a block must be repeated
+after any call, drop or cell operation: another handle may have changed it. The
+interpreter keeps the count and the payload as two storage roots. It refuses a
+handle that outlived its block, and any write, move, drop or exclusive borrow of
+a payload whose count is not zero.
+
+[Accepted handles](../tests/conformance/rc/ir_handles.vvair) and
+[forged programs](../tests/conformance/rc/).
+
 ## Paired calls
 
 A `par` and its next two `call` records form one instruction for scheduling
@@ -1363,7 +1408,7 @@ any depth. Each result takes the origins its call's
 [return contract](#returned-views) names, and the callee's body proves them. Walk the complete type graph, including unused variants
 and the referent of every view: it consists of scalars, text, slices, arrays,
 structs, enums, boxes, vectors and shared views. This excludes a stored
-exclusive view, interior mutation, capabilities and erased interfaces.
+exclusive view, interior mutation, shared owners, capabilities and erased interfaces.
 Every loan an input reaches joins the simultaneous set: the leaves it holds,
 then the leaves in the storage each of those addresses.
 

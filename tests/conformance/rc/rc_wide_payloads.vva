@@ -1,0 +1,30 @@
+// expect: value 295676
+// witness: {}
+// Payloads aligned to 16 bytes, mixed with blocks of one byte.
+use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+struct P { a: u8, w: u128, b: u8, h: i128 }
+struct D(Rc<P>, Rc<Cell<u128>>);
+fn sum(v: &u128) -> u128 { *v }
+pub fn probe() -> u64 {
+    let mut kept: Vec<Rc<P>> = Vec::new();
+    let mut i = 0u64;
+    while i < 40 {
+        let small: Rc<u8> = Rc::new(7u8);
+        let p: Rc<P> = Rc::new(P { a: 1, w: 340282366920938463463374607431768211455u128 - i as u128, b: 3, h: -5i128 });
+        let q: Rc<P> = p.clone();
+        kept.push(q);
+        assert!(*small == 7);
+        i += 1;
+    }
+    let c: Rc<Cell<u128>> = Rc::new(Cell::new(1u128 << 100));
+    let d = D(kept[3].clone(), c.clone());
+    d.1.set(d.1.get() + 9);
+    let r: Rc<RefCell<u128>> = Rc::new(RefCell::new(5));
+    *r.borrow_mut() += c.get();
+    let mut t = 0u128;
+    for k in kept.iter() { t = t.wrapping_add(k.w); assert!(k.h == -5 && k.a == 1 && k.b == 3); }
+    let x: Rc<u128> = Rc::new(3);
+    let result = ((sum(&x) + d.0.w % 1000 + *r.borrow() % 1000003 + t % 1000007) % 1000000007) as u64 + Rc::strong_count(&kept[3]) as u64;
+    result
+}

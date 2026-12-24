@@ -202,6 +202,10 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
             row.write = None;
             for value in args { visible(ownership, *value, false, &mut row); }
         }
+        // The operand becomes the content of new storage, as a field does.
+        Op::Intrinsic { name: IntrinsicOp::BoxNew | IntrinsicOp::RcNew | IntrinsicOp::CellNew, args, .. } => {
+            row.observed.insert(Origin::local(args[0usize]));
+        }
         _ => {}
     }
     if !row.observed.is_empty() || !row.ending.is_empty() { probe_anchors(ownership, function, &mut row); }

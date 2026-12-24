@@ -18,7 +18,7 @@ fn children(kind: &ir::TypeKind) -> Vec<usize> {
             for slot in slots { values.extend_from_slice(&slot.params); values.push(slot.result); }
         }
         ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Slice { inner, .. }
-        | ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } => values.push(*inner),
+        | ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } => values.push(*inner),
         ir::TypeKind::Guard { reference, .. } => values.push(*reference),
         _ => {}
     }
@@ -337,6 +337,7 @@ pub(super) fn bound_input(name: &str, program: &ir::Program, bindings: UnitBindi
                 Some(ForeignFacts {
                     copy: super::super::is_copy(&program.types, source),
                     data: super::super::is_data(&program.types, source),
+                    transferable: super::super::parallel::transferable(&program.types, source, false, 1).is_ok(),
                     calls, operations,
                 })
             } else { None };

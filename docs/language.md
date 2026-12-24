@@ -2050,8 +2050,9 @@ owning cleanup, including custom Drop and every structural field cleanup.
 An absent attribute means empty owning cleanup; it does not constrain static
 destruction of the concrete type. Methods and destruction have independent
 promises. Every owning witness is checked even when unused, and borrowing an
-owner does not charge its cleanup promise. `Rc<dyn Trait>` and downcasting
-remain outside the supported forms.
+owner does not charge its cleanup promise. `Rc<Box<dyn Trait>>` shares an erased
+owner whose cleanup needs no authority. `Rc<dyn Trait>` and downcasting remain
+outside the supported forms.
 
 ### Closures as values
 
@@ -2648,6 +2649,42 @@ Cases: [cells](../tests/conformance/cells/cell_values.vva),
 [temporaries](../tests/conformance/cells/temporaries.vva),
 [conflict trap](../tests/conformance/cells/refcell_conflict_writer.vva). The
 [representation](ir.md#interior-mutation) is part of the checked IR.
+
+### Shared ownership
+
+`std::rc::Rc<T>` shares one value between owners in one thread. `Rc::new` makes
+the first handle, `clone` or `Rc::clone(&handle)` another, and
+`Rc::strong_count(&handle)` counts them. The last handle that ends destroys the
+value. `*handle`, field and index selection, method calls and formatting reach
+the value; `&Rc<T>` converts to `&T`. `handle.clone()` clones the handle, and
+`(*handle).clone()` the value. Rc implements Deref, AsRef, From, Default,
+PartialEq, Eq, Hash, Debug and Display under Rust's bounds, and is neither Send nor
+Sync. Handles have no ordering: compare the values, as in `*a < *b`.
+
+No handle lends its value exclusively. Put a `Cell` or `RefCell` in it to change it:
+
+```rust
+use std::cell::RefCell;
+use std::rc::Rc;
+fn main() -> usize {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let writer = log.clone();
+    writer.borrow_mut().push(7);
+    let length = log.borrow().len();
+    length
+}
+```
+
+| Form | Meaning | Rejection or rewrite |
+| --- | --- | --- |
+| Views of the value | A view borrows the handle it was read through, also when another handle would keep the value alive. | Ending, moving or replacing that handle refuses with `E_BORROW`, as in Rust. |
+| Payloads | Any sized owned value without views, capabilities or linear values. | `Rc<&T>`, which Rust accepts, refuses with `E_BORROW`. Store an owned value or an owner index. `Rc<str>`, `Rc<[T]>` and `Rc<dyn Trait>` refuse: use `Rc<String>`, `Rc<Vec<T>>` or `Rc<Box<dyn Trait>>`. |
+| Cycles | A cell can close a cycle, which is never freed, as in Rust. | None. |
+| `par` | An arm may make and end its own handles. | A handle in an input or a result, at any depth, refuses. |
+| Other forms | None. | `Weak`, `get_mut`, `make_mut`, `try_unwrap`, `ptr_eq` and `new_cyclic` are not implemented. |
+
+[Cases](../tests/conformance/rc/). The [representation](ir.md#shared-owners) is part of
+the checked IR.
 
 ### Deterministic hashing and hash collections
 

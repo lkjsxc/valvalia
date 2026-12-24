@@ -6,7 +6,7 @@ use super::*;
 // input may be exclusive. Walk through every view: its referent obeys the same
 // exclusions as owned data. Each call's return contract names the origins of
 // its result, and its body proves them, as at any other call.
-fn transferable(types: &[Type], ty: usize, argument: bool, line: usize) -> Result<(), Diagnostic> {
+pub(super) fn transferable(types: &[Type], ty: usize, argument: bool, line: usize) -> Result<(), Diagnostic> {
     let root = match types[ty].kind {
         TypeKind::Ref { inner, .. } if argument => inner,
         _ => ty,
@@ -27,6 +27,8 @@ fn transferable(types: &[Type], ty: usize, argument: bool, line: usize) -> Resul
             TypeKind::Ref { inner, .. } => pending.push(*inner),
             TypeKind::Cell { .. } | TypeKind::RefCell { .. } | TypeKind::Guard { .. } =>
                 return Err(error(line, "E_BORROW", "interior mutable storage cannot cross par")),
+            TypeKind::Rc { .. } =>
+                return Err(error(line, "E_BORROW", "an Rc handle cannot cross par because its count is not atomic")),
             _ => return Err(error(line, "E_AUTHORITY", "par cannot transfer capabilities or erased values")),
         }
     }

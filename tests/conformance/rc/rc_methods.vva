@@ -1,0 +1,32 @@
+// expect: value 42
+// witness: {}
+// `clone` names the handle. Any other name that Rc does not have is looked up on
+// the payload, and a trait that the program gives Rc itself comes first.
+use std::rc::Rc;
+#[derive(Clone)]
+struct Counter { value: usize }
+impl Counter {
+    fn get(&self) -> usize { self.value }
+    fn strong(&self) -> usize { self.value + 1 }
+}
+trait Describe { fn describe(&self) -> usize; }
+impl Describe for Counter { fn describe(&self) -> usize { 1 } }
+impl Describe for Rc<Counter> { fn describe(&self) -> usize { 10 } }
+trait Total { fn total(&self) -> usize; }
+impl Total for Counter { fn total(&self) -> usize { self.value * 2 } }
+fn share<T>(handle: &Rc<T>) -> (Rc<T>, Rc<T>) { (handle.clone(), Rc::clone(handle)) }
+fn both<T: Clone>(handle: &Rc<T>) -> (T, Rc<T>) { ((**handle).clone(), handle.clone()) }
+fn read(counter: &Counter) -> usize { counter.value }
+pub fn probe() -> usize {
+    let a = Rc::new(Counter { value: 4 });
+    let (b, c) = share(&a);
+    assert!(Rc::strong_count(&a) == 3);
+    let (whole, d) = both(&a);
+    assert!(Rc::strong_count(&a) == 4 && whole.value == 4);
+    let nested = Rc::new(d);
+    assert!(nested.get() == 4 && nested.value == 4);
+    let boxed = Box::new(b);
+    let e = boxed.clone();
+    assert!(Rc::strong_count(&c) == 5);
+    a.get() + c.strong() + a.describe() + (*a).describe() + a.total() + read(&a) + read(&e) + nested.total() - 2
+}

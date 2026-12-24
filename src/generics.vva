@@ -2693,6 +2693,7 @@ fn trait_requirements(
             | TypeKind::Slice { inner, .. }
             | TypeKind::Vec { inner }
             | TypeKind::Box { inner }
+            | TypeKind::Rc { inner }
             | TypeKind::Cell { inner }
             | TypeKind::RefCell { inner }
             | TypeKind::Array { inner, .. } => {
@@ -2799,7 +2800,8 @@ fn trait_requirements(
                     structural = false;
                 }
             }
-            TypeKind::Guard { .. } => {
+            // Handles count without atomics, so no thread may share a block.
+            TypeKind::Guard { .. } | TypeKind::Rc { .. } => {
                 if automatic {
                     return None;
                 }

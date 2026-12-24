@@ -1464,6 +1464,7 @@ impl Compiler<'_> {
                 | ir::TypeKind::Slice { inner, .. }
                 | ir::TypeKind::Vec { inner }
                 | ir::TypeKind::Box { inner }
+                | ir::TypeKind::Rc { inner }
                 | ir::TypeKind::Cell { inner }
                 | ir::TypeKind::RefCell { inner }
                 | ir::TypeKind::Array { inner, .. } => pending.push(*inner),

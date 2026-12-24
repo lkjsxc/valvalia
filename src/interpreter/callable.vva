@@ -37,7 +37,7 @@ impl<H: Host> Interpreter<'_, H> {
                 TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
                 TypeKind::Enum { variants, .. } => { for variant in variants { for field in &variant.fields { pending.push(field.ty); } } }
                 TypeKind::Box { inner } if matches!(self.kind(*inner)?, TypeKind::Dyn { .. }) => {}
-                TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Array { inner, .. }
+                TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Array { inner, .. }
                 | TypeKind::Cell { inner } | TypeKind::RefCell { inner } => pending.push(*inner),
                 _ => {}
             }
@@ -134,7 +134,7 @@ impl<H: Host> Interpreter<'_, H> {
                     for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
                 }
                 TypeKind::Array { inner, len } => { if *len != 0usize { pending.push(*inner); } }
-                TypeKind::Vec { inner } | TypeKind::Box { inner }
+                TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner }
                 | TypeKind::Cell { inner } | TypeKind::RefCell { inner } => pending.push(*inner),
                 TypeKind::Dyn { drop_authority, .. } => {
                     for operation in drop_authority { operations.insert(operation.clone()); }
@@ -149,7 +149,7 @@ impl<H: Host> Interpreter<'_, H> {
             .ok_or_else(|| self.invalid("unknown authority cleanup local"))?.ty;
         for projection in &place.projections {
             ty = match (projection, self.kind(ty)?) {
-                (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner }) => *inner,
+                (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner } | TypeKind::Rc { inner }) => *inner,
                 (Projection::Deref, TypeKind::Guard { reference, .. }) => {
                     let (cell, _) = self.reference_type(*reference)?;
                     let TypeKind::RefCell { inner } = self.kind(cell)? else {

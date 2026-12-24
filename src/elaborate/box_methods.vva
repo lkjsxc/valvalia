@@ -1,6 +1,7 @@
 //! Dot calls through a plain `Box<T>`. The box's own methods come first; every
 //! other name is looked up on the contents, as if the source wrote `(*b).m()`.
-//! A box of a dyn type keeps its existing lookup.
+//! A box of a dyn type keeps its existing lookup. An `Rc<T>` works the same way,
+//! without `as_mut`.
 use super::{Builder, Result, a, err, ir};
 use super::generic_check::{BuiltinMethod, MethodSelection, MethodTarget};
 use super::primitive_methods::{Receiver, adapted_rank};
@@ -39,8 +40,12 @@ impl Builder<'_, '_> {
         let mut boxed = original;
         let mut steps = 1usize;
         while let Some(inner) = self.compiler.borrowed_pointee(boxed) { boxed = inner; steps += 1usize; }
-        let ir::TypeKind::Box { inner } = self.compiler.types[boxed].kind else { return Ok(None); };
-        if matches!(self.compiler.types[inner].kind, ir::TypeKind::Dyn { .. }) || view(name).is_some() { return Ok(None); }
+        let inner = match self.compiler.types[boxed].kind {
+            ir::TypeKind::Rc { inner } => inner,
+            ir::TypeKind::Box { inner } if view(name).is_none()
+                && !matches!(self.compiler.types[inner].kind, ir::TypeKind::Dyn { .. }) => inner,
+            _ => return Ok(None),
+        };
         if BuiltinMethod::named(name).is_some() && self.builtin_method_available(boxed, name, steps - 1usize, span)? { return Ok(None); }
         if self.reference_method_selection(original, name, expression, span)?.is_some()
             || self.referent_rank(boxed, &[false; 0], name, expression, span)?.is_some() { return Ok(None); }

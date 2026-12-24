@@ -1,0 +1,33 @@
+valvalia-ir 1
+# expect: reject E_TYPE
+# No loan is recorded for the view inside the block, so main would read the
+# dead frame of make.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "&i64" ref shared 3
+type "Rc<&i64>" rc 7
+fn "make" 0 8
+local "frame" 3 let
+local "view" 7 let
+local "handle" 8 let
+@1 int 0 5
+@2 borrow 1 shared 0
+@3 intrinsic 2 "rc_new" 1
+@4 drop 0
+@4 return 2
+endfn
+fn "probe" 0 3
+local "handle" 8 let
+local "inner" 7 let
+local "seen" 3 let
+@1 call 0 0
+@2 read 1 copy 0 deref
+@3 read 2 copy 1 deref
+@4 drop 0
+@5 return 2
+endfn

@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0594"}
+// A payload changes only through a cell.
+use std::rc::Rc;
+struct Point { x: i64 }
+pub fn probe() -> i64 { let mut a = Rc::new(Point { x: 1 }); a.x = 2; a.x }

@@ -4,7 +4,7 @@ use super::*;
 
 fn children(kind: &TypeKind) -> Vec<usize> {
     match kind {
-        TypeKind::Box { inner } | TypeKind::Vec { inner } | TypeKind::Slice { inner, .. } => vec![*inner],
+        TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Vec { inner } | TypeKind::Slice { inner, .. } => vec![*inner],
         _ => direct_children(kind),
     }
 }
@@ -53,7 +53,7 @@ pub(super) fn same_knot(types: &[Type], ty: usize, other: usize) -> bool {
 
 pub(super) fn step(types: &[Type], ty: usize, projection: &Projection) -> Option<usize> {
     match (projection, &types.get(ty)?.kind) {
-        (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner }) => Some(*inner),
+        (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner } | TypeKind::Rc { inner }) => Some(*inner),
         (Projection::Field(field), TypeKind::Struct { fields, .. }) => Some(fields.get(*field)?.ty),
         (Projection::Field(0), TypeKind::Guard { reference, .. }) => Some(*reference),
         (Projection::VariantField(tag, field), TypeKind::Enum { variants, .. }) =>
@@ -119,7 +119,7 @@ pub(super) fn paths(types: &[Type], root: usize) -> Vec<(Vec<Projection>, bool)>
             }
             TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. } =>
                 edges.push((Projection::Each, *inner)),
-            TypeKind::Box { inner } => edges.push((Projection::Deref, *inner)),
+            TypeKind::Box { inner } | TypeKind::Rc { inner } => edges.push((Projection::Deref, *inner)),
             _ => {}
         }
         for (projection, child) in edges {
@@ -173,13 +173,13 @@ pub(super) fn class_storage(types: &[Type], function: &Function, address: &Origi
     if crosses(types, root, &address.projections) { return true; }
     let Some(ty) = projected_type(types, root, &address.projections) else { return false; };
     matches!(types[ty].kind, TypeKind::Vec { .. } | TypeKind::Array { .. } | TypeKind::Slice { .. }
-        | TypeKind::Box { .. }) || same_knot(types, ty, ty)
+        | TypeKind::Box { .. } | TypeKind::Rc { .. }) || same_knot(types, ty, ty)
 }
 
 pub(super) fn crosses(types: &[Type], mut ty: usize, path: &[Projection]) -> bool {
     for projection in path {
         if matches!(types[ty].kind, TypeKind::Struct { .. } | TypeKind::Enum { .. }) && same_knot(types, ty, ty) { return true; }
-        if matches!(types[ty].kind, TypeKind::Box { .. } | TypeKind::Vec { .. }
+        if matches!(types[ty].kind, TypeKind::Box { .. } | TypeKind::Rc { .. } | TypeKind::Vec { .. }
             | TypeKind::Array { .. } | TypeKind::Slice { .. })
             || matches!(projection, Projection::Each | Projection::Knot(_) | Projection::Index(_)) { return true; }
         let Some(next) = step(types, ty, projection) else { break; };
@@ -430,7 +430,7 @@ pub(super) fn one_inventory(types: &[Type], function: &Function, address: &Origi
         if !seen.insert((at, crossed)) { continue; }
         match &types[at].kind {
             TypeKind::Dyn { .. } | TypeKind::Function { .. } => return false,
-            TypeKind::Ref { inner, .. } | TypeKind::Cell { inner } | TypeKind::RefCell { inner }
+            TypeKind::Ref { inner, .. } | TypeKind::Rc { inner } | TypeKind::Cell { inner } | TypeKind::RefCell { inner }
                 | TypeKind::Guard { reference: inner, .. } => pending.push((*inner, true)),
             kind => { for child in children(kind) { pending.push((child, crossed)); } }
         }

@@ -5,6 +5,7 @@ mod diagnostics;
 mod callable;
 mod dyn_objects;
 mod cells;
+mod rc;
 mod scalar;
 mod bulk;
 mod simd;
@@ -500,6 +501,12 @@ struct GuardValue {
     cell: Reference,
     lease: Reference,
 }
+#[derive(Clone, Copy)]
+struct RcValue {
+    count: Location,
+    identity: u64,
+    payload: Location,
+}
 #[derive(Clone)]
 enum Value {
     Unit,
@@ -516,6 +523,8 @@ enum Value {
     /// Interior payloads are separate storage roots, not children.
     Cell(Location),
     RefCell { word: i64, payload: Location },
+    /// A handle: the count and the payload are separate storage roots.
+    Rc(RcValue),
     /// Boxed: two references would make every Value twice as large.
     Guard(Box<GuardValue>),
     World,
@@ -565,6 +574,8 @@ struct Cell {
     immutable: bool,
     /// A part was moved or dropped here. It may have been filled again since.
     hollow: bool,
+    /// The payload of an rc block whose count is not zero.
+    counted: bool,
 }
 struct Loan {
     extent: Span,
@@ -719,6 +730,8 @@ struct Interpreter<'a, H: Host> {
     free: Vec<usize>,
     live_cells: usize,
     peak_cells: usize,
+    /// Live rc blocks. Writes look for one only while there are any.
+    blocks: usize,
     loans: BTreeMap<usize, Loan>,
     next_tag: usize,
     arena_incarnation: u64,
@@ -821,7 +834,7 @@ impl<H: Host> Interpreter<'_, H> {
                     for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
                 }
                 TypeKind::Array { inner, .. } | TypeKind::Vec { inner } | TypeKind::Ref { inner, .. }
-                | TypeKind::Slice { inner, .. } | TypeKind::Box { inner } | TypeKind::Cell { inner }
+                | TypeKind::Slice { inner, .. } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Cell { inner }
                 | TypeKind::RefCell { inner } => pending.push(*inner),
                 TypeKind::Guard { reference, .. } => pending.push(*reference),
                 TypeKind::Function { params, result, .. } => {
@@ -841,7 +854,7 @@ impl<H: Host> Interpreter<'_, H> {
                 self.require_representation(function, ty)?;
             }
             ty = match (step, self.kind(ty)?) {
-                (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner }) => *inner,
+                (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner } | TypeKind::Rc { inner }) => *inner,
                 (Projection::Each, TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. }) => *inner,
                 (Projection::Knot(exit), _) => { self.kind(*exit)?; *exit }
                 (Projection::Field(index), TypeKind::Struct { fields, .. }) =>
@@ -1019,6 +1032,7 @@ impl<H: Host> Interpreter<'_, H> {
                 cell.empty = Empty::Never;
                 cell.immutable = immutable;
                 cell.hollow = false;
+                cell.counted = false;
                 index
             }
             None => {
@@ -1035,6 +1049,7 @@ impl<H: Host> Interpreter<'_, H> {
                     parent_index: 0,
                     immutable,
                     hollow: false,
+                    counted: false,
                 });
                 index
             }
@@ -1190,6 +1205,12 @@ impl<H: Host> Interpreter<'_, H> {
             return Err(self.error(
                 InterpreterError::ConflictingAccess,
                 "write to immutable static storage",
+            ));
+        }
+        if write && self.blocks != 0usize && self.counted(access.cell)? {
+            return Err(self.error(
+                InterpreterError::ConflictingAccess,
+                "write to the shared payload of an rc block",
             ));
         }
         // The same conjunction as before, cheapest test first: a read conflicts
@@ -1431,6 +1452,7 @@ impl<H: Host> Interpreter<'_, H> {
             | Value::Box(_) | Value::DynBox { .. }
             | Value::Cell(_)
             | Value::RefCell { .. }
+            | Value::Rc(_)
             | Value::Guard(_)
             | Value::Directory(_)
             | Value::ReadDirectory(_)
@@ -1512,10 +1534,17 @@ impl<H: Host> Interpreter<'_, H> {
                         access.ty = *inner;
                         access.witness = Slot::some(*witness);
                     }
+                    (TypeKind::Rc { inner }, Value::Rc(handle)) => {
+                        self.rc_count(handle, *inner)?;
+                        access.extent = Span::none();
+                        access.cell = handle.payload;
+                        access.ty = *inner;
+                        access.writable = false;
+                    }
                     (TypeKind::Guard { .. }, Value::Guard(_)) => {
                         access = self.guard_access(&access)?;
                     }
-                    _ => return Err(self.invalid("dereference requires a reference or Box")),
+                    _ => return Err(self.invalid("dereference requires a reference, Box or Rc")),
                 },
                 Projection::Field(index) => match (self.kind(access.ty)?, value) {
                     (
@@ -1792,6 +1821,10 @@ impl<H: Host> Interpreter<'_, H> {
             (TypeKind::Cell { inner }, Value::Cell(payload))
             | (TypeKind::RefCell { inner }, Value::RefCell { payload, .. }) => {
                 self.cell(*payload)?.ty == *inner
+            }
+            (TypeKind::Rc { inner }, Value::Rc(handle)) => {
+                self.rc_count(handle, *inner)?;
+                true
             }
             (TypeKind::Guard { reference, mutable }, Value::Guard(guard)) => {
                 !guard.cell.mutable
@@ -2312,6 +2345,9 @@ impl<H: Host> Interpreter<'_, H> {
             Value::Reference(reference) => self.release_reference(&reference)?,
             Value::Guard(guard) => self.release_guard(&guard.cell, &guard.lease)?,
             Value::Cell(payload) => children.push(payload),
+            Value::Rc(handle) => {
+                if let Some(payload) = self.release_rc(&handle)? { children.push(payload); }
+            }
             Value::RefCell { word, payload } => {
                 if word != 0i64 {
                     return Err(self.error(
@@ -2547,6 +2583,7 @@ impl<H: Host> Interpreter<'_, H> {
             | ir::IntrinsicOp::RefCellTryBorrow | ir::IntrinsicOp::RefCellTryBorrowMut =>
                 self.require_representation(frame.function, destination.ty)?,
             ir::IntrinsicOp::Replace | ir::IntrinsicOp::Clone | ir::IntrinsicOp::BoxNew
+            | ir::IntrinsicOp::RcNew | ir::IntrinsicOp::RcClone
             | ir::IntrinsicOp::VecNew | ir::IntrinsicOp::VecLen | ir::IntrinsicOp::VecPush
             | ir::IntrinsicOp::VecFill | ir::IntrinsicOp::SliceCopy
             | ir::IntrinsicOp::CellNew | ir::IntrinsicOp::CellIntoInner | ir::IntrinsicOp::CellGet
@@ -2677,6 +2714,9 @@ impl<H: Host> Interpreter<'_, H> {
             | ir::IntrinsicOp::RefCellTryBorrow
             | ir::IntrinsicOp::RefCellTryBorrowMut => {
                 self.cell_intrinsic(destination.ty, name, &mut values)?
+            }
+            ir::IntrinsicOp::RcNew | ir::IntrinsicOp::RcClone | ir::IntrinsicOp::RcStrongCount => {
+                self.rc_intrinsic(destination.ty, name, &mut values)?
             }
             ir::IntrinsicOp::BoxNew if values.len() == 1 => {
                 let inner = match self.kind(destination.ty)? {
@@ -3640,6 +3680,7 @@ fn run_inner<'a, H: Host>(
         free: Vec::new(),
         live_cells: 0,
         peak_cells: 0,
+        blocks: 0,
         loans: BTreeMap::new(),
         loans_below: Vec::new(),
         loan_targets: Vec::new(),
@@ -3980,6 +4021,7 @@ pub(crate) fn assert_reference_reuse() {
         free: Vec::new(),
         live_cells: 0,
         peak_cells: 0,
+        blocks: 0,
         loans: BTreeMap::new(),
         loans_below: Vec::new(),
         loan_targets: Vec::new(),

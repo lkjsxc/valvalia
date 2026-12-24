@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0505"}
+// A returned view keeps the loan of the handle it was read through.
+use std::rc::Rc;
+fn first(handle: &Rc<Vec<usize>>) -> &usize { &(**handle)[0] }
+pub fn probe() -> usize {
+    let a = Rc::new(vec![7usize]);
+    let view = first(&a);
+    drop(a);
+    *view
+}

@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0507"}
+// Other handles may still read what the move would take.
+use std::rc::Rc;
+pub fn probe() -> usize { let a = Rc::new(vec![1usize]); let taken = *a; taken.len() }

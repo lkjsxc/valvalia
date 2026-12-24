@@ -1,0 +1,50 @@
+// expect: value 12322108424295239021
+// witness: {}
+// The order in which temporaries, bindings and containers end their handles.
+use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+struct D { id: u64, log: Rc<RefCell<Vec<u64>>> }
+impl Drop for D { fn drop(&mut self) { self.log.borrow_mut().push(self.id); } }
+fn mk(id: u64, log: &Rc<RefCell<Vec<u64>>>) -> Rc<D> { Rc::new(D { id, log: log.clone() }) }
+fn id(d: &Rc<D>) -> u64 { d.id }
+fn two(a: Rc<D>, b: Rc<D>) -> u64 { a.id + b.id }
+struct Pair { x: Rc<D>, y: Rc<D> }
+pub fn probe() -> u64 {
+    let log: Rc<RefCell<Vec<u64>>> = Rc::new(RefCell::new(Vec::new()));
+    let s = id(&mk(1, &log)) + id(&mk(2, &log));
+    log.borrow_mut().push(100);
+    let t = two(mk(3, &log), mk(4, &log));
+    {
+        let _a = mk(5, &log);
+        let _ = mk(6, &log);
+        let _b = mk(7, &log);
+        let p = Pair { y: mk(8, &log), x: mk(9, &log) };
+        let Pair { x, .. } = p;
+        log.borrow_mut().push(200);
+        let _z = x;
+    }
+    match id(&mk(10, &log)) { 10 => log.borrow_mut().push(300), _ => {} }
+    match &mk(11, &log) { d => { let k = d.id; log.borrow_mut().push(400 + k); } }
+    if mk(12, &log).id == 12 { log.borrow_mut().push(500); }
+    let mut h = mk(13, &log);
+    h = mk(14, &log);
+    log.borrow_mut().push(600);
+    let g = h.clone();
+    std::mem::drop(h);
+    log.borrow_mut().push(700);
+    std::mem::drop(g);
+    let v = vec![mk(15, &log), mk(16, &log), mk(17, &log)];
+    let w = v[1].clone();
+    std::mem::drop(v);
+    log.borrow_mut().push(800);
+    std::mem::drop(w);
+    let tup = (mk(18, &log), mk(19, &log));
+    std::mem::drop(tup);
+    let mut o = Some(mk(20, &log));
+    o = None;
+    log.borrow_mut().push(900);
+    let e = mk(21, &log).id + { log.borrow_mut().push(901); 1 };
+    let mut n = s + t + e;
+    for x in log.borrow().iter() { n = n.wrapping_mul(1000003).wrapping_add(*x); }
+    n
+}

@@ -105,7 +105,7 @@ fn seal_identity(out: &mut Vec<u8>, owner: &Seal) {
 }
 
 pub(super) fn admission_key(input: &super::BoundDependencyInput) -> String {
-    let mut semantic = b"valvalia-opaque-admission-4\0"[..].to_vec();
+    let mut semantic = b"valvalia-opaque-admission-5\0"[..].to_vec();
     let bindings = &input.bindings;
     text(&mut semantic, &input.name);
     word(&mut semantic, input.foreign as usize);
@@ -119,6 +119,7 @@ pub(super) fn admission_key(input: &super::BoundDependencyInput) -> String {
             if let Some(value) = &slot.foreign {
                 word(&mut semantic, value.copy as usize);
                 word(&mut semantic, value.data as usize);
+                word(&mut semantic, value.transferable as usize);
                 word(&mut semantic, value.calls.len());
                 for target in &value.calls { word(&mut semantic, *target); }
                 word(&mut semantic, value.operations.len());

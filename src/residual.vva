@@ -37,7 +37,7 @@ fn place_type(program: &Program, function: &Function, place: &Place) -> usize {
     let mut ty = function.locals[place.local].ty;
     for projection in &place.projections {
         ty = match (projection, &program.types[ty].kind) {
-            (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner }) => *inner,
+            (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner } | TypeKind::Rc { inner }) => *inner,
             (Projection::Deref, TypeKind::Guard { .. }) => crate::ir::guard_target(&program.types, ty).unwrap().1,
             (Projection::Field(index), TypeKind::Struct { fields, .. }) => fields[*index].ty,
             (Projection::Field(_), TypeKind::Array { inner, .. }) => *inner,

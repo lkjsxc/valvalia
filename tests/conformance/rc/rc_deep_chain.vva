@@ -1,0 +1,11 @@
+// expect: value 7
+// witness: {}
+// The last handle of a long chain ends every block of it.
+use std::rc::Rc;
+enum List { Nil, Cons(usize, Rc<List>) }
+pub fn probe() -> usize {
+    let mut list = Rc::new(List::Nil);
+    for index in 0..50000usize { list = Rc::new(List::Cons(index, list)); }
+    match &*list { List::Cons(last, _) => assert!(*last == 49999), List::Nil => panic!("empty") }
+    7
+}

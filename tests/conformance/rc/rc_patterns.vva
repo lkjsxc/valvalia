@@ -1,0 +1,19 @@
+// expect: value 12739095
+// witness: {}
+// Matching through a handle, and handles inside matched values.
+use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+enum T { Leaf(u64), Node(Rc<T>, u64, Rc<T>), Named { k: u64, sub: Option<Rc<T>> } }
+fn leaf(v: u64) -> Rc<T> { Rc::new(T::Leaf(v)) }
+fn sum(t: &T) -> u64 { match t { T::Leaf(v) if *v > 100 => 100, T::Leaf(v) => *v, T::Node(a, m, b) => sum(a) + m * 2 + sum(&**b),
+    T::Named { k, sub: Some(s) } => k + sum(s), T::Named { k, sub: None } => *k } }
+fn depth(t: &Rc<T>) -> u64 { if let T::Node(a, _, b) = &**t { let (x, y) = (depth(a), depth(b)); 1 + if x > y { x } else { y } } else { 1 } }
+pub fn probe() -> u64 {
+    let s = leaf(5);
+    let n: Rc<T> = Rc::new(T::Node(s.clone(), 3, Rc::new(T::Node(s.clone(), 1, leaf(500)))));
+    let m: Rc<T> = Rc::new(T::Named { k: 9, sub: Some(n.clone()) });
+    let e = T::Named { k: 1, sub: None };
+    let T::Named { k, sub } = &*m else { return 0 };
+    let c = match (&*m, &e) { (T::Named { k: x, .. }, T::Named { k: y, .. }) => x * 10 + y, _ => 0 };
+    sum(&m) * 100000 + depth(&n) * 10000 + k * 1000 + c + sub.is_some() as u64 + Rc::strong_count(&s) as u64
+}

@@ -41,6 +41,7 @@ pub fn library(path: &str) -> Option<Vec<u8>> {
         "$std/core.vva" => include_str!("../library/core.vva"),
         "$std/borrow.vva" => include_str!("../library/borrow.vva"),
         "$std/cell.vva" => include_str!("../library/cell.vva"),
+        "$std/rc.vva" => include_str!("../library/rc.vva"),
         "$std/simd.vva" => include_str!("../library/simd.vva"),
         "$std/cmp.vva" => include_str!("../library/cmp.vva"),
         "$std/mem.vva" => include_str!("../library/mem.vva"),

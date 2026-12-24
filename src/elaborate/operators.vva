@@ -373,6 +373,7 @@ impl Builder<'_, '_> {
                     | ir::TypeKind::Struct { .. }
                     | ir::TypeKind::Enum { .. }
                     | ir::TypeKind::Box { .. }
+                    | ir::TypeKind::Rc { .. }
                     | ir::TypeKind::Cell { .. }
                     | ir::TypeKind::RefCell { .. }
                     | ir::TypeKind::Array { .. } => {

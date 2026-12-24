@@ -1,0 +1,31 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# A write through one handle would change what the other handle views.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Vec<i64>" vec 3
+type "Rc<Vec<i64>>" rc 7
+type "&Rc<Vec<i64>>" ref shared 8
+fn "probe" 0 3
+local "v" 7 let
+local "a" 8 mut
+local "ra" 9 let
+local "b" 8 let
+local "fresh" 7 let
+local "result" 3 let
+@1 intrinsic 0 "vec_new"
+@2 intrinsic 1 "rc_new" 0
+@3 borrow 2 shared 1
+@4 intrinsic 3 "rc_clone" 2
+@5 intrinsic 4 "vec_new"
+@6 assign 4 1 deref
+@7 drop 3
+@8 drop 1
+@9 int 5 0
+@10 return 5
+endfn

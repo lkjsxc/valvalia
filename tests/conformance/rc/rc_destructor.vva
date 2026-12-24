@@ -1,0 +1,61 @@
+// expect: value 213
+// witness: {}
+// Only the last handle runs the destructor, once, before the payload's fields.
+// A cycle through a cell is never freed, so its destructor does not run.
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+struct Mark { log: Rc<Cell<usize>>, digit: usize }
+impl Drop for Mark { fn drop(&mut self) { self.log.set(self.log.get() * 10 + self.digit); } }
+struct Pair { first: Rc<Mark>, second: Rc<Mark> }
+fn once() -> usize {
+    let log = Rc::new(Cell::new(0usize));
+    let shared = Rc::new(Mark { log: log.clone(), digit: 1 });
+    let pair = Pair { first: shared.clone(), second: Rc::new(Mark { log: log.clone(), digit: 2 }) };
+    let extra = shared.clone();
+    drop(shared);
+    assert!(log.get() == 0);
+    drop(pair);
+    assert!(log.get() == 2);
+    drop(extra);
+    let last = Rc::new(Mark { log: log.clone(), digit: 3 });
+    drop(last);
+    log.get()
+}
+struct Outer { log: Rc<Cell<usize>>, inner: Rc<Mark> }
+impl Drop for Outer { fn drop(&mut self) { self.log.set(self.log.get() * 10 + 5 + self.inner.digit); } }
+fn nested() -> usize {
+    let log = Rc::new(Cell::new(0usize));
+    let inner = Rc::new(Mark { log: log.clone(), digit: 4 });
+    let outer = Rc::new(Outer { log: log.clone(), inner });
+    let again = outer.clone();
+    drop(outer);
+    drop(again);
+    assert!(Rc::strong_count(&log) == 1);
+    log.get()
+}
+struct Node { me: RefCell<Option<Rc<Node>>>, mark: Mark }
+fn cycle() -> usize {
+    let log = Rc::new(Cell::new(0usize));
+    let node = Rc::new(Node { me: RefCell::new(None), mark: Mark { log: log.clone(), digit: 7 } });
+    *node.me.borrow_mut() = Some(node.clone());
+    assert!(node.mark.digit == 7);
+    drop(node);
+    log.get()
+}
+fn replaced() -> usize {
+    let log = Rc::new(Cell::new(0usize));
+    let mut held = Rc::new(Mark { log: log.clone(), digit: 1 });
+    held = Rc::new(Mark { log: log.clone(), digit: 2 });
+    assert!(log.get() == 1 && held.digit == 2);
+    let mut slots = vec![held.clone(), held];
+    slots.pop();
+    assert!(log.get() == 1);
+    slots.clear();
+    log.get()
+}
+pub fn probe() -> usize {
+    assert!(nested() == 94);
+    assert!(cycle() == 0);
+    assert!(replaced() == 12);
+    once()
+}

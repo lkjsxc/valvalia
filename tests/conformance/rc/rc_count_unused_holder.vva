@@ -1,0 +1,26 @@
+// expect: value 2221
+// witness: {}
+// A holder that is not used again still counts: its handle ends with the scope,
+// although the reference beside it is dead.
+use std::rc::Rc;
+struct Held<'a> { view: &'a u64, handle: Rc<u64> }
+pub fn probe() -> u64 {
+    let n = 5u64;
+    let a: Rc<u64> = Rc::new(1u64);
+    let mut out = 0u64;
+    {
+        let held = Held { view: &n, handle: a.clone() };
+        assert!(*held.view == 5);
+        out = out * 10 + Rc::strong_count(&a) as u64;
+    }
+    {
+        let pair = (&n, a.clone());
+        assert!(*pair.0 == 5);
+        out = out * 10 + Rc::strong_count(&a) as u64;
+    }
+    {
+        let _plain: Rc<u64> = a.clone();
+        out = out * 10 + Rc::strong_count(&a) as u64;
+    }
+    out * 10 + Rc::strong_count(&a) as u64
+}

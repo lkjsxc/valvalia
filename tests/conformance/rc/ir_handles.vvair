@@ -1,0 +1,54 @@
+valvalia-ir 1
+# expect: value 42
+# Two handles of one block. A move keeps the count, a clone adds one, a drop
+# subtracts one, and a view through one handle survives the end of the other.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Vec<i64>" vec 3
+type "Rc<Vec<i64>>" rc 7
+type "&Rc<Vec<i64>>" ref shared 8
+type "&i64" ref shared 3
+type "&mut Vec<i64>" ref mut 7
+fn "probe" 0 3
+local "v" 7 mut
+local "forty" 3 let
+local "m" 11 let
+local "unit" 0 let
+local "a" 8 let
+local "ra" 9 let
+local "b" 8 let
+local "moved" 8 let
+local "zero" 4 let
+local "view" 10 let
+local "seen" 3 let
+local "rb" 9 let
+local "count" 4 let
+local "shared" 3 let
+local "sum" 3 let
+@1 intrinsic 0 "vec_new"
+@2 int 1 40
+@3 borrow 2 mut 0
+@4 intrinsic 3 "vec_push" 2 1
+@5 intrinsic 4 "rc_new" 0
+@6 borrow 5 shared 4
+@7 intrinsic 6 "rc_clone" 5
+@8 read 7 move 4
+@9 int 8 0
+@10 borrow 9 shared 6 deref index 8
+@11 borrow 11 shared 7
+@12 intrinsic 12 "rc_strong_count" 11
+@13 drop 7
+@14 read 10 copy 9 deref
+@15 intrinsic 13 "cast" 12
+@16 binary 14 + 10 13
+@16 drop 9
+@16 drop 8
+@16 drop 3
+@17 drop 6
+@18 return 14
+endfn

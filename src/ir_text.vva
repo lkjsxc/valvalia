@@ -865,12 +865,13 @@ pub fn read(text: &str) -> Result<Program> {
                             len: number(&words, 4, line)?,
                         }
                     }
-                    "vec" | "box" | "cell" | "refcell" => {
+                    "vec" | "box" | "rc" | "cell" | "refcell" => {
                         exact(&words, 4, line)?;
                         let inner = number(&words, 3, line)?;
                         match words[2].as_str() {
                             "vec" => TypeKind::Vec { inner },
                             "box" => TypeKind::Box { inner },
+                            "rc" => TypeKind::Rc { inner },
                             "cell" => TypeKind::Cell { inner },
                             _ => TypeKind::RefCell { inner },
                         }
@@ -1336,6 +1337,7 @@ pub fn write(program: &Program) -> String {
             TypeKind::Array { inner, len } => text.push_str(&format!("array {inner} {len}")),
             TypeKind::Vec { inner } => text.push_str(&format!("vec {inner}")),
             TypeKind::Box { inner } => text.push_str(&format!("box {inner}")),
+            TypeKind::Rc { inner } => text.push_str(&format!("rc {inner}")),
             TypeKind::Cell { inner } => text.push_str(&format!("cell {inner}")),
             TypeKind::RefCell { inner } => text.push_str(&format!("refcell {inner}")),
             TypeKind::Guard { reference, mutable } => text.push_str(&format!(

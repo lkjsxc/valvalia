@@ -319,6 +319,7 @@ pub fn is_data(types: &[Type], ty: usize) -> bool {
             | TypeKind::Slice { inner, .. }
             | TypeKind::Vec { inner }
             | TypeKind::Box { inner }
+            | TypeKind::Rc { inner }
             | TypeKind::Cell { inner }
             | TypeKind::RefCell { inner }
             | TypeKind::Array { inner, .. } => pending.push(*inner),
@@ -351,7 +352,7 @@ pub fn place_type(types: &[Type], function: &Function, place: &Place) -> Option<
 
 fn place_step(types: &[Type], function: &Function, ty: usize, projection: &Projection) -> Option<usize> {
     let ty = match (projection, &types.get(ty)?.kind) {
-        (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner }) => *inner,
+        (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner } | TypeKind::Rc { inner }) => *inner,
         // The guard's reference leaf is never a selectable place.
         (Projection::Deref, TypeKind::Guard { .. }) => guard_target(types, ty)?.1,
         (Projection::Field(index), TypeKind::Struct { fields, .. }) => fields.get(*index)?.ty,
@@ -2264,6 +2265,8 @@ pub(crate) fn place_writable(types: &[Type], function: &Function, place: &Place)
                 blocked = true;
             }
         }
+        // Other handles share the payload. No path through one may change it.
+        if matches!((projection, &types[ty].kind), (Projection::Deref, TypeKind::Rc { .. })) { blocked = true; }
         prefix.projections.push(projection.clone());
         ty = place_type(types, function, &prefix).unwrap();
     }
@@ -2275,7 +2278,7 @@ pub(crate) fn borrowed_projection(types: &[Type], function: &Function, place: &P
     for projection in &place.projections {
         if matches!(
             (projection, &types[ty].kind),
-            (Projection::Deref, TypeKind::Ref { .. } | TypeKind::Guard { .. }) | (Projection::Index(_), _)
+            (Projection::Deref, TypeKind::Ref { .. } | TypeKind::Guard { .. } | TypeKind::Rc { .. }) | (Projection::Index(_), _)
         ) {
             return true;
         }
@@ -2642,7 +2645,7 @@ fn place_name(types: &[Type], function: &Function, place: &Place) -> String {
     let mut ty = local.ty;
     for projection in &place.projections {
         match (projection, &types[ty].kind) {
-            (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner }) => {
+            (Projection::Deref, TypeKind::Ref { inner, .. } | TypeKind::Box { inner } | TypeKind::Rc { inner }) => {
                 name.push_str(".*");
                 ty = *inner;
             }
@@ -3177,6 +3180,19 @@ fn check_intrinsic(
         IntrinsicOp::BoxNew => {
             ts.len() == 1 && matches!(types[dt].kind, TypeKind::Box { inner } if inner == ts[0])
         }
+        IntrinsicOp::RcNew => {
+            ts.len() == 1 && matches!(types[dt].kind, TypeKind::Rc { inner } if inner == ts[0])
+        }
+        // A clone is a shared use of the handle and makes a new owner of the same type.
+        IntrinsicOp::RcClone => {
+            ts.len() == 1 && matches!(types[dt].kind, TypeKind::Rc { .. })
+                && matches!(types[ts[0]].kind, TypeKind::Ref { inner, mutable: false } if inner == dt)
+        }
+        IntrinsicOp::RcStrongCount => {
+            ts.len() == 1 && dt == U64
+                && matches!(types[ts[0]].kind, TypeKind::Ref { inner, mutable: false }
+                    if matches!(types[inner].kind, TypeKind::Rc { .. }))
+        }
         IntrinsicOp::ArenaIncarnation => ts.is_empty()
             && matches!(types[dt].kind, TypeKind::Int { bits: 64, signed: false }),
         IntrinsicOp::CellNew => {
@@ -3391,7 +3407,8 @@ fn seal_instruction(program: &Program, f: &Function, denied: &[bool], inst: &Ins
             // These move or copy existing whole elements. None constructs a
             // nominal payload or reveals a field of the element.
             IntrinsicOp::Replace | IntrinsicOp::Clone | IntrinsicOp::ArrayRepeat
-            | IntrinsicOp::BoxNew | IntrinsicOp::VecNew | IntrinsicOp::VecLen
+            | IntrinsicOp::BoxNew | IntrinsicOp::RcNew | IntrinsicOp::RcClone | IntrinsicOp::RcStrongCount
+            | IntrinsicOp::VecNew | IntrinsicOp::VecLen
             | IntrinsicOp::VecPush | IntrinsicOp::VecFill | IntrinsicOp::SliceCopy
             | IntrinsicOp::CellNew | IntrinsicOp::CellIntoInner
             | IntrinsicOp::CellGet | IntrinsicOp::CellReplace => Ok(()),
@@ -5374,7 +5391,7 @@ fn reference_containment(types: &[Type]) -> Facts {
                 contains.set(parent, true);
                 pending.push(parent);
             }
-            TypeKind::Box { inner } | TypeKind::Vec { inner } => children.push(inner),
+            TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Vec { inner } => children.push(inner),
             _ => {}
         }
         for child in children {
@@ -5487,7 +5504,7 @@ fn obligation_containment(types: &[Type], opaque_only: bool, loans: bool) -> Fac
     let mut parents = vec![Vec::new(); types.len()];
     for (parent, ty) in types.iter().enumerate() {
         let mut children = direct_children(&ty.kind);
-        if let TypeKind::Vec { inner } | TypeKind::Box { inner } = ty.kind { children.push(inner); }
+        if let TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } = ty.kind { children.push(inner); }
         if loans {
             if let TypeKind::Ref { inner, .. } | TypeKind::Guard { reference: inner, .. } = ty.kind {
                 children.push(inner);
@@ -5585,11 +5602,38 @@ fn declared_children(kind: &TypeKind) -> Vec<usize> {
             }
         }
         TypeKind::Ref { inner, .. } | TypeKind::Slice { inner, .. }
-        | TypeKind::Vec { inner } | TypeKind::Box { inner } => children.push(*inner),
+        | TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } => children.push(*inner),
         TypeKind::Guard { reference, .. } => children.push(*reference),
         _ => {}
     }
     children
+}
+
+// What an Rc payload may own, at any depth. Any handle can be the last one, and
+// a view or an obligation inside would be shared by all of them. A new kind is
+// refused until it is listed here.
+fn shared_payload_problem(types: &[Type], payload: usize) -> Option<&'static str> {
+    if matches!(types[payload].kind, TypeKind::Str | TypeKind::Slice { .. } | TypeKind::Function { .. } | TypeKind::Dyn { .. }) {
+        return Some("Rc payload must be a sized value");
+    }
+    let mut pending = vec![payload];
+    let mut seen = BTreeSet::new();
+    while let Some(ty) = pending.pop() {
+        if !seen.insert(ty) { continue; }
+        match &types[ty].kind {
+            TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64 => {}
+            TypeKind::Struct { must_consume: true, .. } => return Some("Rc payload cannot contain a must-consume value"),
+            TypeKind::Struct { .. } | TypeKind::Enum { .. } | TypeKind::Array { .. } | TypeKind::Vec { .. }
+            | TypeKind::Box { .. } | TypeKind::Rc { .. } | TypeKind::Cell { .. } | TypeKind::RefCell { .. } =>
+                pending.extend_from_slice(&declared_children(&types[ty].kind)),
+            // An erased owner keeps its slots outside its storage. What its
+            // cleanup may do is all that the payload can hide here.
+            TypeKind::Dyn { drop_authority, .. } if drop_authority.is_empty() => {}
+            TypeKind::Ref { .. } | TypeKind::Slice { .. } | TypeKind::Guard { .. } => return Some("Rc payload cannot contain views"),
+            _ => return Some("Rc payload cannot contain a capability"),
+        }
+    }
+    None
 }
 
 pub(crate) fn invalid_obligation_payload(types: &[Type]) -> Option<(usize, &'static str)> {
@@ -5610,6 +5654,8 @@ pub(crate) fn invalid_obligation_payload(types: &[Type]) -> Option<(usize, &'sta
                     return Some((owner, "must-consume payload cannot contain views")),
                 TypeKind::Cell { .. } | TypeKind::RefCell { .. } =>
                     return Some((owner, "must-consume payload cannot contain Cell or RefCell")),
+                TypeKind::Rc { .. } =>
+                    return Some((owner, "must-consume payload cannot contain Rc because its handles share storage")),
                 TypeKind::Dyn { .. } =>
                     return Some((owner, "must-consume payload cannot contain dyn because its concrete storage is erased")),
                 _ => {}
@@ -5796,6 +5842,9 @@ fn type_rules(types: &[Type], at: &mut Option<usize>) -> Result<(), Diagnostic> 
     let contains_reference = reference_containment(types);
     for i in 0..types.len() {
         *at = Some(i);
+        if let TypeKind::Rc { inner } = types[i].kind {
+            if let Some(message) = shared_payload_problem(types, inner) { return Err(error(1, "E_TYPE", message)); }
+        }
         if let TypeKind::Function { params, result, .. } = &types[i].kind {
             if contains_reference.at(*result) || matches!(types[*result].kind, TypeKind::Function { .. } | TypeKind::Dyn { .. } | TypeKind::Str | TypeKind::Slice { .. })
                 || params.iter().any(|ty| matches!(types[*ty].kind, TypeKind::Function { .. } | TypeKind::Dyn { .. } | TypeKind::Str | TypeKind::Slice { .. })) {

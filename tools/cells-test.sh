@@ -61,7 +61,7 @@ double_release|E_MOVE cannot drop guard: its owner is uninitialized or moved|M_D
 release_live_view|E_BORROW guard conflicts with shared borrow held by view|M_CONFLICTING_ACCESS guard released while a view of its payload is live
 cell_moved_while_borrowed|E_BORROW cell conflicts with shared borrow held by guard|M_CONFLICTING_ACCESS access to location
 guard_leak|E_IR return leaves a value without an explicit drop|M_MISSING_DROP return leaves a live local without explicit cleanup
-cell_projection|E_TYPE invalid place projection|M_INVALID_IR dereference requires a reference or Box
+cell_projection|E_TYPE invalid place projection|M_INVALID_IR dereference requires a reference, Box or Rc
 shared_guard_write|E_BORROW mutable borrow through an immutable place|M_CONFLICTING_ACCESS mutable borrow through an immutable place
 immutable_guard_write|E_BORROW mutable borrow through an immutable place|M_CONFLICTING_ACCESS mutable borrow through an immutable place
 exclusive_from_shared|E_TYPE invalid intrinsic or signature|M_INVALID_IR acquisition signature differs

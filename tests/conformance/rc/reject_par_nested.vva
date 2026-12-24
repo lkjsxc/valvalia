@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// The handle type is three owners down.
+use std::rc::Rc;
+struct Deep { items: Vec<Option<Box<Rc<usize>>>> }
+fn deep(d: &Deep) -> usize { d.items.len() }
+pub fn probe() -> usize { let d = Deep { items: Vec::new() }; let (x, y) = par { deep(&d), deep(&d) }; x + y }

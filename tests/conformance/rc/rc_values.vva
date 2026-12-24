@@ -1,0 +1,37 @@
+// expect: value 42
+// witness: {}
+// Handles, counts and views of one block, and the traits Rc forwards.
+use std::rc::Rc;
+#[derive(Clone, PartialEq, Debug)]
+struct Point { x: i64, y: i64 }
+struct Named { name: String, point: Rc<Point> }
+fn count_in(handle: &Rc<Point>) -> usize { let own = Rc::clone(handle); Rc::strong_count(&own) }
+fn view(handle: &Rc<Point>) -> &i64 { &handle.y }
+pub fn probe() -> i64 {
+    let a = Rc::new(Point { x: 1, y: 2 });
+    let b = a.clone();
+    assert!(Rc::strong_count(&a) == 2);
+    assert!(count_in(&b) == 3);
+    let named = Named { name: "n".to_string(), point: b };
+    let kept = named.point.clone();
+    assert!(Rc::strong_count(&a) == 3);
+    drop(named);
+    assert!(Rc::strong_count(&a) == 2);
+    assert!(a.x + kept.y == 3 && *view(&a) == 2 && (*a).x == 1);
+    assert!(a == kept && a == Rc::new(Point { x: 1, y: 2 }) && a != Rc::new(Point { x: 1, y: 3 }));
+    let copy: Point = (*a).clone();
+    assert!(copy == *a && copy == *kept);
+    assert!(format!("{:?}", a) == "Point { x: 1, y: 2 }");
+    let text = Rc::new("text".to_string());
+    assert!(format!("{text}") == "text" && text.len() == 4 && text.as_str() == "text");
+    let small = Rc::new(3);
+    let large = Rc::new(5);
+    assert!(*small < *large && (*small).cmp(&*large) == std::cmp::Ordering::Less);
+    let none: Rc<i64> = Rc::default();
+    let made: Rc<i64> = Rc::from(35);
+    let list = Rc::new(vec![1i64, 2, 4]);
+    let mut sum = 0;
+    for value in list.iter() { sum += *value; }
+    assert!(list[2] == 4 && list.len() == 3);
+    *none + *made + sum
+}

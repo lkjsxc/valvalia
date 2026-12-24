@@ -151,7 +151,7 @@ fn cleanup_calls(compiler: &Compiler<'_>, first: usize, calls: &mut BTreeSet<usi
                 for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
             }
             ir::TypeKind::Array { inner, len } => { if *len != 0usize { pending.push(*inner); } }
-            ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner }
+            ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner }
             | ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner } => pending.push(*inner),
             // References and erased interfaces have their own advertised
             // contracts; borrowed views do not acquire payload cleanup.

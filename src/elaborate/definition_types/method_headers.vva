@@ -699,6 +699,8 @@ impl Infer<'_, '_> {
             Shape::Atom(name) => name != "str",
             Shape::Vec(_) | Shape::Array(_, _) | Shape::Tuple(_) => true,
             Shape::Nominal(_, _) => match head_view {
+                // A handle clones itself whatever it holds: the type of its contents may still be open.
+                Some(name) if super::super::cells::counted_name(name) => return Ok(true),
                 Some(name) => self.implementations.derives(name, "Clone"),
                 None => false,
             },

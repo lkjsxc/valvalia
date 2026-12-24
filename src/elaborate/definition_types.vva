@@ -1415,6 +1415,14 @@ impl Infer<'_, '_> {
             }
         }
     }
+    /// The payload of an Rc.
+    fn counted_payload(&self, variable: Variable) -> Option<Variable> {
+        match self.shape(variable) {
+            Some(Shape::Nominal(declaration, arguments)) if arguments.len() == 1usize
+                && super::cells::counted_name(&self.source.declarations[declaration].name) => Some(arguments[0usize]),
+            _ => None,
+        }
+    }
     fn nominal_environment(
         &self,
         declaration: a::DeclarationId,
@@ -3113,7 +3121,8 @@ impl Infer<'_, '_> {
                 }
                 Some(Shape::Nominal(declaration, arguments))
                     if arguments.len() == 1usize
-                        && super::cells::guard_name(&self.source.declarations[declaration].name) =>
+                        && (super::cells::guard_name(&self.source.declarations[declaration].name)
+                            || super::cells::counted_name(&self.source.declarations[declaration].name)) =>
                 {
                     self.unify(result, arguments[0usize], span)?
                 }
@@ -3131,9 +3140,14 @@ impl Infer<'_, '_> {
                 range,
                 span,
             } => {
-                let Some((receiver, shape)) = self.strip_references(source, id) else {
+                let Some((mut receiver, mut shape)) = self.strip_references(source, id) else {
                     return Ok(false);
                 };
+                while let Some(inner) = self.counted_payload(receiver) {
+                    let Some(next) = self.strip_references(inner, id) else { return Ok(false); };
+                    receiver = next.0;
+                    shape = next.1;
+                }
                 match shape {
                     Shape::Vec(inner) | Shape::Array(inner, _) | Shape::Slice(inner) => {
                         let usize = self.atom("usize");
@@ -3174,6 +3188,7 @@ impl Infer<'_, '_> {
                 span,
             } => {
                 let shape = loop {
+                    if let Some(inner) = self.counted_payload(source) { source = inner; continue; }
                     match self.shape(source) {
                         Some(Shape::Ref(_, inner) | Shape::Box(inner)) => source = inner,
                         Some(shape) => break shape,

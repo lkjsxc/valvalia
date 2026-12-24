@@ -633,7 +633,7 @@ impl Compiler<'_> {
                 ir::TypeKind::Dyn { .. } | ir::TypeKind::Function { .. } => return true,
                 ir::TypeKind::Str => pending.push(ir::U8),
                 ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Vec { inner } | ir::TypeKind::Slice { inner, .. }
-                    | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Box { inner }
+                    | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner }
                     | ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner }
                     | ir::TypeKind::Guard { reference: inner, .. } => pending.push(*inner),
                 ir::TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
@@ -788,7 +788,7 @@ impl Compiler<'_> {
                 ir::TypeKind::Dyn { .. } | ir::TypeKind::Function { .. } | ir::TypeKind::Guard { .. } => return true,
                 ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner } if self.has_view(*inner) => return true,
                 ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Vec { inner } | ir::TypeKind::Slice { inner, .. }
-                    | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Box { inner }
+                    | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner }
                     | ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner } => pending.push(*inner),
                 ir::TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
                 ir::TypeKind::Enum { variants, .. } => {

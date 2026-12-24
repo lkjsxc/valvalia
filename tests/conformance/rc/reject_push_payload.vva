@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0596"}
+// A payload is never lent exclusively.
+use std::rc::Rc;
+pub fn probe() -> usize { let mut a = Rc::new(vec![1usize]); a.push(2); a.len() }

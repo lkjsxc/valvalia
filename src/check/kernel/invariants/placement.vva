@@ -60,7 +60,7 @@ fn contains_invariant(types: &[Type], ty: usize, declarations: &BTreeMap<usize, 
         pending.extend_from_slice(&direct_children(kind));
         match kind {
             TypeKind::Ref { inner, mutable: true } | TypeKind::Slice { inner, mutable: true }
-            | TypeKind::Vec { inner } | TypeKind::Box { inner } => pending.push(*inner),
+            | TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } => pending.push(*inner),
             TypeKind::Guard { reference, mutable: true } => {
                 if let TypeKind::Ref { inner, .. } = types[*reference].kind { pending.push(inner); }
             }

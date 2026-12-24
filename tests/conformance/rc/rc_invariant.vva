@@ -1,0 +1,15 @@
+// expect: trap R0009
+// The guard before Rc::new meets the false invariant, as it does before Box::new.
+use std::marker::Invariant;
+use std::rc::Rc;
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+impl Percent {
+    pub fn shared(n: usize) -> Rc<Percent> { Rc::new(Self { value: n }) }
+    pub fn get(&self) -> usize { self.value }
+}
+pub fn probe() -> usize {
+    let b = Percent::shared(250usize);
+    let r: &Percent = &*b;
+    r.get()
+}

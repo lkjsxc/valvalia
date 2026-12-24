@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0505"}
+// The view was read through a, so a cannot end, although b keeps the block.
+use std::rc::Rc;
+pub fn probe() -> usize {
+    let a = Rc::new(vec![7usize]);
+    let b = a.clone();
+    let view = &(*a)[0];
+    drop(a);
+    *view + b.len()
+}

@@ -1,0 +1,62 @@
+// expect: value 122312
+// witness: {}
+// Two handles see each other's writes through a cell in the block. A guard pins
+// the handle it came through and no other, and a destructor may meet a guard.
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+fn shared_push() -> usize {
+    let a = Rc::new(RefCell::new(vec![1usize]));
+    let b = a.clone();
+    a.borrow_mut().push(2);
+    b.borrow_mut().push(3);
+    let length = a.borrow().len();
+    length
+}
+fn other_dropped() -> usize {
+    let a = Rc::new(RefCell::new(vec![1usize]));
+    let b = a.clone();
+    let mut guard = a.borrow_mut();
+    drop(b);
+    guard.push(2);
+    guard.len()
+}
+struct Node { log: Rc<RefCell<Vec<usize>>> }
+impl Drop for Node {
+    fn drop(&mut self) { if let Ok(mut guard) = self.log.try_borrow_mut() { guard.push(9); } }
+}
+fn destructor_meets_guard() -> usize {
+    let log = Rc::new(RefCell::new(vec![1usize]));
+    let first = Rc::new(Node { log: log.clone() });
+    let seen = { let guard = log.borrow(); drop(first); guard.len() };
+    let second = Rc::new(Node { log: log.clone() });
+    drop(second);
+    let length = log.borrow().len();
+    seen * 10 + length
+}
+fn grow(handle: &Rc<RefCell<Vec<usize>>>) { handle.borrow_mut().push(0); }
+fn written_elsewhere() -> usize {
+    let a = Rc::new(RefCell::new(vec![0usize]));
+    let b = a.clone();
+    let before = a.borrow().len();
+    grow(&b);
+    let after = a.borrow().len();
+    drop(b);
+    before * 10 + after
+}
+struct Bump { cell: Rc<Cell<usize>> }
+impl Drop for Bump { fn drop(&mut self) { self.cell.set(self.cell.get() + 1); } }
+fn written_by_drop() -> usize {
+    let cell = Rc::new(Cell::new(0usize));
+    let mut total = 0;
+    for _ in 0..3 {
+        let before = cell.get();
+        let bump = Rc::new(Bump { cell: cell.clone() });
+        drop(bump);
+        total += cell.get() - before;
+    }
+    total
+}
+pub fn probe() -> usize {
+    assert!(written_by_drop() == 3);
+    written_elsewhere() * 10000 + other_dropped() * 1000 + shared_push() * 100 + destructor_meets_guard()
+}

@@ -14,6 +14,13 @@ impl Infer<'_, '_> {
         loop {
             let mut boxed = receiver;
             while let Some(Shape::Ref(_, inner)) = self.shape(boxed) { boxed = inner; }
+            if let Some(inner) = self.counted_payload(boxed) {
+                if BuiltinMethod::named(name).is_some() || self.box_has_method(receiver, boxed, name, scope, span)? {
+                    return Ok(Some(receiver));
+                }
+                receiver = inner;
+                continue;
+            }
             let Some(Shape::Box(inner)) = self.shape(boxed) else { return Ok(Some(receiver)); };
             if super::super::box_methods::view(name).is_some() { return Ok(Some(receiver)); }
             match self.shape(inner) {
@@ -38,7 +45,8 @@ impl Infer<'_, '_> {
         }
         for at in 0..owners.len() {
             let owner = owners[at];
-            let head = if at == 0usize { Some("Box") } else { None };
+            let head = if at == 0usize { self.shape_head(owner) } else { None };
+            let head = match &head { Some(head) => Some(head.as_str()), None => None };
             for candidate in candidates(self.source, self.implementations, head, name) {
                 if at != 0usize && !authored(self.source, candidate)
                     || super::super::box_methods::library_view(self.source, candidate, name) { continue; }

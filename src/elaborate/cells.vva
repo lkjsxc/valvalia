@@ -1,5 +1,5 @@
-//! Sealed interior-mutation storage. The library declares Cell, RefCell and
-//! their guards as ordinary structs. This module authenticates those exact
+//! Sealed library storage. The library declares Cell, RefCell, their guards
+//! and Rc as ordinary structs. This module authenticates those exact
 //! declarations, selects their checked IR storage, and supplies the bodies of
 //! the library's private primitives. Everything else is ordinary source, and
 //! the independent checker validates every operation emitted here.
@@ -11,6 +11,7 @@ pub(super) enum Storage {
     RefCell,
     Shared,
     Exclusive,
+    Counted,
 }
 
 /// Guards dereference to their payload wherever a reference or Box would.
@@ -18,12 +19,17 @@ pub(super) fn guard_name(name: &str) -> bool {
     matches!(storage(name), Some(Storage::Shared | Storage::Exclusive))
 }
 
+/// A shared owner. Like a Box it has a few methods of its own, and every other
+/// name continues at its payload.
+pub(super) fn counted_name(name: &str) -> bool { storage(name) == Some(Storage::Counted) }
+
 pub(super) fn storage(name: &str) -> Option<Storage> {
     match name {
         "$std::cell::Cell" => Some(Storage::Cell),
         "$std::cell::RefCell" => Some(Storage::RefCell),
         "$std::cell::Ref" => Some(Storage::Shared),
         "$std::cell::RefMut" => Some(Storage::Exclusive),
+        "$std::rc::Rc" => Some(Storage::Counted),
         _ => None,
     }
 }
@@ -57,6 +63,18 @@ impl Compiler<'_> {
                     ir::TypeKind::RefCell { inner: field }
                 })
             }
+            Storage::Counted => {
+                // Another handle can outlive what the view borrows, and no
+                // handle records the loans of its block.
+                if self.has_view(field) {
+                    return Err(err(
+                        span,
+                        "E_BORROW",
+                        "views cannot be stored in an Rc; help: store an owned value or an owner index, and keep views in locals or view structs",
+                    ));
+                }
+                Ok(ir::TypeKind::Rc { inner: field })
+            }
             Storage::Shared | Storage::Exclusive => {
                 let valid = match self.types[field].kind {
                     ir::TypeKind::Ref { inner, mutable: false } => {
@@ -75,11 +93,11 @@ impl Compiler<'_> {
         }
     }
 
-    /// Referent of a reference, Box or guard: what an explicit or member
+    /// Referent of a reference, Box, Rc or guard: what an explicit or member
     /// dereference of a place of this type reaches.
     pub(super) fn pointee(&self, ty: usize) -> Option<usize> {
         match self.types[ty].kind {
-            ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Box { inner } => Some(inner),
+            ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } => Some(inner),
             ir::TypeKind::Guard { .. } => match ir::guard_target(&self.types, ty) {
                 Some((_, payload, _)) => Some(payload),
                 None => None,
@@ -87,8 +105,15 @@ impl Compiler<'_> {
             _ => None,
         }
     }
-    /// Referent selected implicitly for methods and indexing: references and
-    /// guards, but not Box, which keeps its existing explicit rules.
+    /// Referent selected implicitly for indexing: references, guards and Rc,
+    /// but not Box, which keeps its existing explicit rules.
+    pub(super) fn indexed_pointee(&self, ty: usize) -> Option<usize> {
+        match self.types[ty].kind {
+            ir::TypeKind::Rc { inner } => Some(inner),
+            _ => self.borrowed_pointee(ty),
+        }
+    }
+    /// The same for methods, where Box and Rc may have the method themselves.
     pub(super) fn borrowed_pointee(&self, ty: usize) -> Option<usize> {
         match self.types[ty].kind {
             ir::TypeKind::Ref { inner, .. } => Some(inner),
@@ -128,6 +153,9 @@ impl Compiler<'_> {
             "$std::cell::__valvalia_cell_into_inner"
             | "$std::cell::__valvalia_refcell_into_inner" => ir::IntrinsicOp::CellIntoInner,
             "$std::cell::__valvalia_cell_get" => ir::IntrinsicOp::CellGet,
+            "$std::rc::__valvalia_rc_new" => ir::IntrinsicOp::RcNew,
+            "$std::rc::__valvalia_rc_clone" => ir::IntrinsicOp::RcClone,
+            "$std::rc::__valvalia_rc_strong_count" => ir::IntrinsicOp::RcStrongCount,
             "$std::arena::__valvalia_arena_incarnation" => ir::IntrinsicOp::ArenaIncarnation,
             "$std::simd::f32_dot" => ir::IntrinsicOp::F32Dot,
             "$std::simd::f32_axpy" => ir::IntrinsicOp::F32Axpy,

@@ -1,0 +1,23 @@
+// expect: value 50770846
+// witness: {}
+// A graph of cells that is changed through shared handles.
+use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+struct Acc { bal: RefCell<Vec<i64>>, hist: Rc<RefCell<Vec<i64>>> }
+fn mv(a: &Acc, b: &Acc, n: i64) -> bool {
+    let Ok(mut x) = a.bal.try_borrow_mut() else { return false; };
+    let Ok(mut y) = b.bal.try_borrow_mut() else { return false; };
+    x[0] -= n; y[0] += n; a.hist.borrow_mut().push(n); true
+}
+pub fn probe() -> i64 {
+    let hist: Rc<RefCell<Vec<i64>>> = Rc::new(RefCell::new(vec![]));
+    let a: Rc<Acc> = Rc::new(Acc { bal: RefCell::new(vec![100]), hist: hist.clone() });
+    let b: Rc<Acc> = Rc::new(Acc { bal: RefCell::new(vec![50]), hist: hist.clone() });
+    let c: Rc<Acc> = a.clone();
+    let r = mv(&a, &b, 30) as i64 * 4 + mv(&a, &c, 5) as i64 * 2 + mv(&b, &c, 7) as i64;
+    let g = a.bal.borrow(); let g2 = c.bal.borrow();
+    let blocked = a.bal.try_borrow_mut().is_err() as i64;
+    let s = g[0] * 1000 + g2[0]; std::mem::drop(g); std::mem::drop(g2);
+    let result = r * 10000000 + s * 10 + blocked + b.bal.borrow()[0] + hist.borrow().len() as i64;
+    result
+}

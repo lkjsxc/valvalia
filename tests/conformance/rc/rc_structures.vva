@@ -1,0 +1,60 @@
+// expect: value 42
+// witness: {}
+// A persistent list, a shared tree and a chain of parent frames, walked by
+// views and by an owning cursor.
+use std::rc::Rc;
+enum List { Nil, Cons(usize, Rc<List>) }
+fn sum(mut list: &Rc<List>) -> usize {
+    let mut total = 0;
+    loop {
+        match &**list {
+            List::Nil => return total,
+            List::Cons(value, rest) => { total += *value; list = rest; }
+        }
+    }
+}
+struct Frame { depth: usize, parent: Option<Rc<Frame>> }
+fn depth_by_view(frame: &Rc<Frame>) -> usize {
+    let mut at: &Frame = frame;
+    let mut steps = 0;
+    while let Some(parent) = &at.parent { steps += 1; at = parent; }
+    steps + at.depth
+}
+fn depth_by_cursor(frame: &Rc<Frame>) -> usize {
+    let mut at = frame.clone();
+    let mut steps = 0;
+    loop {
+        let next = match &at.parent { Some(parent) => parent.clone(), None => return steps + at.depth };
+        at = next;
+        steps += 1;
+    }
+}
+#[derive(Clone)]
+struct Tree { value: usize, children: Vec<Rc<Tree>> }
+fn weight(tree: &Tree) -> usize {
+    let mut total = tree.value;
+    for child in &tree.children { total += weight(child); }
+    total
+}
+pub fn probe() -> usize {
+    let tail = Rc::new(List::Cons(3, Rc::new(List::Nil)));
+    let one = Rc::new(List::Cons(1, tail.clone()));
+    let two = Rc::new(List::Cons(2, tail.clone()));
+    assert!(Rc::strong_count(&tail) == 3);
+    let lists = sum(&one) * sum(&two);
+    drop(one);
+    drop(two);
+    assert!(Rc::strong_count(&tail) == 1 && sum(&tail) == 3);
+
+    let mut frame = Rc::new(Frame { depth: 10, parent: None });
+    for depth in 0..4usize { frame = Rc::new(Frame { depth, parent: Some(frame.clone()) }); }
+    assert!(depth_by_view(&frame) == 14 && depth_by_cursor(&frame) == 14);
+    assert!(Rc::strong_count(&frame) == 1);
+
+    let leaf = Rc::new(Tree { value: 2, children: Vec::new() });
+    let tree = Tree { value: 4, children: vec![leaf.clone(), leaf.clone(), leaf] };
+    let copy = tree.clone();
+    assert!(Rc::strong_count(&copy.children[0]) == 6);
+    assert!(weight(&tree) == 10 && weight(&copy) == 10);
+    lists + depth_by_view(&frame) + weight(&tree) - 2
+}

@@ -381,7 +381,7 @@ impl Compiler<'_> {
                         for field in &variant.fields { pending.push(field.ty); }
                     }
                 }
-                ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner }
+                ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner }
                 | ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner } =>
                     pending.push(*inner),
                 ir::TypeKind::Guard { reference, .. } => pending.push(*reference),

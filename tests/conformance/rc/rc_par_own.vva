@@ -1,0 +1,6 @@
+// expect: value 6
+// witness: {}
+// Each arm makes and drops its own block, so no count is shared.
+use std::rc::Rc;
+fn own(n: usize) -> usize { let a = Rc::new(n); let b = a.clone(); *a + *b }
+pub fn probe() -> usize { let (s, t) = par { own(1), own(2) }; s + t }

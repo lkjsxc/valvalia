@@ -2526,8 +2526,8 @@ impl Builder<'_, '_> {
                 }
                 let ty = self.hint(value)?;
                 match self.compiler.types[ty].kind {
-                    ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Box { inner } => Some(inner),
-                    ir::TypeKind::Guard { .. } => self.compiler.pointee(ty),
+                    ir::TypeKind::Ref { .. } | ir::TypeKind::Box { .. } | ir::TypeKind::Rc { .. }
+                        | ir::TypeKind::Guard { .. } => self.compiler.pointee(ty),
                     _ => {
                         let span = self.compiler.source.exprs[id].span;
                         let function = self.compiler.deref_instance(ty, span).ok()?;
@@ -2551,7 +2551,7 @@ impl Builder<'_, '_> {
             }
             a::Expr::Index { value, index } => {
                 let mut t = self.hint(value)?;
-                while let Some(inner) = self.compiler.borrowed_pointee(t) {
+                while let Some(inner) = self.compiler.indexed_pointee(t) {
                     t = inner;
                 }
                 if self.is_range(index) {
@@ -2619,7 +2619,7 @@ impl Builder<'_, '_> {
                     None => return Err(err(node.span, "E_TYPE", "invalid dereference receiver")),
                 };
                 if !matches!(self.compiler.types[receiver].kind,
-                    ir::TypeKind::Ref { .. } | ir::TypeKind::Box { .. } | ir::TypeKind::Guard { .. }) {
+                    ir::TypeKind::Ref { .. } | ir::TypeKind::Box { .. } | ir::TypeKind::Rc { .. } | ir::TypeKind::Guard { .. }) {
                     let function = self.compiler.deref_instance(receiver, node.span)?;
                     let input = self.borrow(place, false, node.span.line)?.0;
                     let result = self.compiler.functions[function].result;
@@ -2662,7 +2662,7 @@ impl Builder<'_, '_> {
                     Some(ty) => ty,
                     None => return Err(err(node.span, "E_TYPE", "invalid index base")),
                 };
-                while let Some(inner) = self.compiler.borrowed_pointee(ty) {
+                while let Some(inner) = self.compiler.indexed_pointee(ty) {
                     place.projections.push(ir::Projection::Deref);
                     ty = inner;
                 }

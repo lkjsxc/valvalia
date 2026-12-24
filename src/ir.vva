@@ -41,6 +41,11 @@ pub enum TypeKind {
     Box {
         inner: usize,
     },
+    /// One handle to a counted block: a 64-bit count, then the payload. Handles
+    /// share the payload, so every path through one is read-only.
+    Rc {
+        inner: usize,
+    },
     /// Sealed inline storage whose payload changes through shared references.
     /// No place projection enters it, so no view of the payload ever exists.
     Cell {
@@ -337,6 +342,9 @@ pub enum IntrinsicOp {
     SplitAtMut,
     Replace,
     BoxNew,
+    RcNew,
+    RcClone,
+    RcStrongCount,
     Cast,
     Clone,
     WorldStdout,
@@ -472,7 +480,7 @@ impl IntrinsicOp {
             | Self::F32Sqrt | Self::F64Sqrt
             | Self::ArrayRepeat | Self::StrLen | Self::StrAsBytes | Self::StrFromUtf8
             | Self::Assert | Self::VecNew | Self::VecLen | Self::VecPush | Self::VecPop | Self::VecFill | Self::SliceCopy | Self::DisjointMut | Self::SplitAtMut
-            | Self::Replace | Self::BoxNew | Self::Cast | Self::Clone
+            | Self::Replace | Self::BoxNew | Self::RcNew | Self::RcClone | Self::RcStrongCount | Self::Cast | Self::Clone
             | Self::CellNew | Self::CellIntoInner | Self::CellGet | Self::CellReplace
             | Self::RefCellTryBorrow | Self::RefCellTryBorrowMut | Self::ArenaIncarnation
             | Self::F32Dot | Self::F32Axpy | Self::F32Scale | Self::F32Add
@@ -504,6 +512,9 @@ impl IntrinsicOp {
             "disjoint_mut" => Some(IntrinsicOp::DisjointMut),
             "replace" => Some(IntrinsicOp::Replace),
             "box_new" => Some(IntrinsicOp::BoxNew),
+        "rc_new" => Some(IntrinsicOp::RcNew),
+        "rc_clone" => Some(IntrinsicOp::RcClone),
+        "rc_strong_count" => Some(IntrinsicOp::RcStrongCount),
             "cast" => Some(IntrinsicOp::Cast),
             "clone" => Some(IntrinsicOp::Clone),
             "world_stdout" => Some(IntrinsicOp::WorldStdout),
@@ -656,6 +667,9 @@ impl IntrinsicOp {
             IntrinsicOp::DisjointMut => "disjoint_mut",
             IntrinsicOp::Replace => "replace",
             IntrinsicOp::BoxNew => "box_new",
+        IntrinsicOp::RcNew => "rc_new",
+        IntrinsicOp::RcClone => "rc_clone",
+        IntrinsicOp::RcStrongCount => "rc_strong_count",
             IntrinsicOp::Cast => "cast",
             IntrinsicOp::Clone => "clone",
             IntrinsicOp::WorldStdout => "world_stdout",

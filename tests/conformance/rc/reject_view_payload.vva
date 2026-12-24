@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":true}
+// Rust accepts this form. Here a block holds no views.
+use std::rc::Rc;
+pub fn probe() -> usize { let value = 1usize; let a = Rc::new(&value); **a }

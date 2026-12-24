@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0506"}
+// Writing the handle may end the block under the view.
+use std::rc::Rc;
+fn replaced(handle: &mut Rc<Vec<usize>>, other: Rc<Vec<usize>>) -> usize {
+    let view = &(**handle)[0];
+    *handle = other;
+    *view
+}
+pub fn probe() -> usize { let mut a = Rc::new(vec![1usize]); replaced(&mut a, Rc::new(vec![2usize])) }

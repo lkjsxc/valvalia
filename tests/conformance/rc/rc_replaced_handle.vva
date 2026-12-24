@@ -1,0 +1,27 @@
+// expect: value 1221
+// witness: {}
+// A load through a handle is repeated after a callee replaced the handle, and a
+// view pins its own handle while another handle of the block ends.
+use std::rc::Rc;
+fn swap_in(handle: &mut Rc<Vec<u64>>) {
+    let old = std::mem::replace(handle, Rc::new(vec![2]));
+    drop(old);
+}
+fn replaced() -> u64 {
+    let mut a = Rc::new(vec![1u64]);
+    let kept = a.clone();
+    let before = (*a)[0];
+    swap_in(&mut a);
+    assert!(kept[0] == 1 && Rc::strong_count(&kept) == 1);
+    before * 10 + (*a)[0]
+}
+fn twin() -> u64 {
+    let a = Rc::new(vec![7u64]);
+    let b = a.clone();
+    let view = &(*a)[0];
+    drop(b);
+    let seen = *view;
+    drop(a);
+    seen * 3
+}
+pub fn probe() -> u64 { replaced() * 100 + twin() }

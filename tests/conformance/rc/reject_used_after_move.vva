@@ -1,0 +1,5 @@
+// expect: reject E_MOVE
+// witness: {"rustAccept":false,"rustCode":"E0382"}
+// A handle is not Copy.
+use std::rc::Rc;
+pub fn probe() -> usize { let a = Rc::new(1usize); let b = a; *a + *b }

@@ -366,7 +366,7 @@ pub(super) fn copy_contract(
                     }
                     IntrinsicOp::ArrayRepeat if args.len() == 1 => (
                         body.locals.get(args[0])?.ty, COPY_ROLE_LOCAL, COPY_ROLE_REPEAT_ELEMENT),
-                    IntrinsicOp::BoxNew if args.len() == 1 => (
+                    IntrinsicOp::BoxNew | IntrinsicOp::RcNew if args.len() == 1 => (
                         body.locals.get(args[0])?.ty, COPY_ROLE_LOCAL, COPY_ROLE_BOX_PAYLOAD),
                     IntrinsicOp::Clone if args.len() == 1 => {
                         let reference = body.locals.get(args[0])?.ty;
@@ -740,6 +740,14 @@ impl<'a> Body<'a> {
                         base = R10;
                         offset = self.layout.field_offset(cell, None, 0) as i64;
                         ty = payload;
+                        at += 1;
+                        continue;
+                    }
+                    if let TypeKind::Rc { inner } = self.program.types[ty].kind {
+                        self.a.load(R10, base, offset);
+                        base = R10;
+                        offset = self.layout.rc_payload(inner) as i64;
+                        ty = inner;
                         at += 1;
                         continue;
                     }
@@ -1929,6 +1937,25 @@ fn emit_drop(
             }
             a.load(DI, BP, -16);
             a.call(runtime.release);
+        }
+        // Subtract first. Only the last handle destroys the payload.
+        TypeKind::Rc { inner } => {
+            let shared = a.label();
+            a.load(DI, BP, -8);
+            a.load(DI, DI, 0);
+            a.store(BP, -16, DI);
+            a.load(A, DI, 0);
+            a.constant_op(5, A, 1, true);
+            a.store(DI, 0, A);
+            a.test(A, true);
+            a.condition(5, shared);
+            if layout.storage(*inner).cleanup {
+                a.lea(DI, DI, layout.rc_payload(*inner) as i64);
+                drop_child(a, layout, drops, demand, *inner);
+                a.load(DI, BP, -16);
+            }
+            a.call(runtime.release);
+            a.bind(shared);
         }
         TypeKind::Vec { inner } | TypeKind::Array { inner, .. } => {
             a.load(DI, BP, -8);

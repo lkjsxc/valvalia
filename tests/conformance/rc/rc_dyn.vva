@@ -1,0 +1,27 @@
+// expect: value 42
+// witness: {}
+// An erased owner may hold a handle, and a block may hold an erased owner whose
+// cleanup needs no authority.
+use std::cell::Cell;
+use std::rc::Rc;
+trait Shape { fn area(&self) -> usize; }
+struct Square { side: Rc<Cell<usize>> }
+impl Shape for Square { fn area(&self) -> usize { self.side.get() * self.side.get() } }
+impl Drop for Square { fn drop(&mut self) { self.side.set(self.side.get() + 1); } }
+pub fn probe() -> usize {
+    let side = Rc::new(Cell::new(3usize));
+    let shapes: Vec<Box<dyn Shape>> = vec![Box::new(Square { side: side.clone() }), Box::new(Square { side: side.clone() })];
+    let mut total = 0;
+    for shape in &shapes { total += shape.area(); }
+    drop(shapes);
+    assert!(total == 18 && side.get() == 5 && Rc::strong_count(&side) == 1);
+    let boxed: Box<dyn Shape> = Box::new(Square { side: side.clone() });
+    let shared = Rc::new(boxed);
+    let again = shared.clone();
+    drop(shared);
+    assert!(side.get() == 5);
+    total += again.area();
+    drop(again);
+    assert!(side.get() == 6);
+    total - 1
+}

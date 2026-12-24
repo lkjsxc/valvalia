@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0505"}
+// The guard was made through a, so a cannot end.
+use std::cell::RefCell;
+use std::rc::Rc;
+pub fn probe() -> usize {
+    let a = Rc::new(RefCell::new(vec![1usize]));
+    let mut guard = a.borrow_mut();
+    drop(a);
+    guard.push(2);
+    guard.len()
+}

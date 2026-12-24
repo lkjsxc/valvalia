@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// Both arms would count handles of one block.
+use std::rc::Rc;
+fn bump(r: &Rc<usize>) -> usize { let c = r.clone(); *c }
+pub fn probe() -> usize { let a = Rc::new(1usize); let (x, y) = par { bump(&a), bump(&a) }; x + y }

@@ -1,0 +1,19 @@
+valvalia-ir 1
+# expect: reject E_TYPE
+# A handle is one address: it has no length and no witness.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Shape" dyn
+slot "area" shared 3
+endtype
+type "Rc<dyn Shape>" rc 7
+fn "probe" 0 3
+local "result" 3 let
+@1 int 0 42
+@2 return 0
+endfn

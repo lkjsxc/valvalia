@@ -37,6 +37,7 @@ pub mod iter;
 pub mod core;
 pub mod borrow;
 pub mod cell;
+pub mod rc;
 pub mod simd;
 pub mod cmp;
 pub mod marker;

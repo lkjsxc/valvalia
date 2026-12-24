@@ -386,7 +386,7 @@ After import and package binding, the kernel constructs one
 `BoundDependencyInput`. For a projected body, the admission encoder and the
 ordinary checker share the compacted program and its `CanonicalTypeFacts`.
 Each retained type contributes seven bits in order, each encoded as a
-little-endian 64-bit word in the `valvalia-opaque-admission-4` domain.
+little-endian 64-bit word in the `valvalia-opaque-admission-5` domain.
 
 | Vector | Observation |
 | --- | --- |

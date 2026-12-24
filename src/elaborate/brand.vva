@@ -60,7 +60,7 @@ fn children(program: &ir::Program, ty: usize) -> Vec<usize> {
             inner
         }
         TypeKind::Ref { inner, .. } | TypeKind::Slice { inner, .. } | TypeKind::Array { inner, .. }
-            | TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Cell { inner }
+            | TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Cell { inner }
             | TypeKind::RefCell { inner } => vec![*inner],
         _ => Vec::new(),
     }
@@ -162,7 +162,7 @@ impl Layouts {
         let name = &program.types[ty].name;
         let opaque = name.starts_with(ARENA) || name.starts_with(HANDLE);
         match (projection, &program.types[ty].kind) {
-            (Projection::Deref, TypeKind::Ref { inner, .. }) | (Projection::Deref, TypeKind::Box { inner }) => Some((*inner, 0)),
+            (Projection::Deref, TypeKind::Ref { inner, .. }) | (Projection::Deref, TypeKind::Box { inner } | TypeKind::Rc { inner }) => Some((*inner, 0)),
             (Projection::Index(_), TypeKind::Vec { inner }) | (Projection::Index(_), TypeKind::Array { inner, .. })
                 | (Projection::Index(_), TypeKind::Slice { inner, .. }) => Some((*inner, 0)),
             (Projection::Field(index), TypeKind::Struct { fields, .. }) if !opaque && *index < fields.len() => {

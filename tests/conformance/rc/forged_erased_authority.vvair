@@ -1,0 +1,20 @@
+valvalia-ir 1
+# expect: reject E_TYPE
+# An erased owner in the block may close a file when the last handle ends.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Closer" dyn drop-authority file_close
+slot "size" shared 3
+endtype
+type "Box<Closer>" box 7
+type "Rc<Box<Closer>>" rc 8
+fn "probe" 0 3
+local "result" 3 let
+@1 int 0 42
+@2 return 0
+endfn

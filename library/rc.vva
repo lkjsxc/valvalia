@@ -1,0 +1,49 @@
+//! Shared ownership in one thread. An Rc is one address of a counted block. The
+//! frontend authenticates this declaration, selects that sealed storage and
+//! supplies the bodies of the three private primitives. No method changes or
+//! moves the payload, so interior mutation needs a cell inside it. A cycle that
+//! a cell closes is never freed.
+use crate::prelude::Default;
+
+/// A shared owner of one payload, which the last handle destroys.
+pub struct Rc<T> { value: T }
+
+fn __valvalia_rc_new<T>(_value: T) -> Rc<T> { panic!("unsealed rc primitive") }
+fn __valvalia_rc_clone<T>(_handle: &Rc<T>) -> Rc<T> { panic!("unsealed rc primitive") }
+fn __valvalia_rc_strong_count<T>(_handle: &Rc<T>) -> usize { panic!("unsealed rc primitive") }
+
+impl<T> Rc<T> {
+    pub fn new(value: T) -> Rc<T> { __valvalia_rc_new(value) }
+    /// The call form `Rc::clone(&handle)`. A path cannot name the method of a
+    /// builtin trait yet; `handle.clone()` selects the Clone implementation.
+    pub fn clone(this: &Rc<T>) -> Rc<T> { __valvalia_rc_clone(this) }
+    /// How many handles share this block.
+    pub fn strong_count(this: &Rc<T>) -> usize { __valvalia_rc_strong_count(this) }
+}
+impl<T> Clone for Rc<T> {
+    fn clone(&self) -> Rc<T> { __valvalia_rc_clone(self) }
+}
+impl<T> crate::ops::Deref for Rc<T> {
+    type Target = T;
+    fn deref(&self) -> &T { &**self }
+}
+impl<T> crate::convert::AsRef<T> for Rc<T> { fn as_ref(&self) -> &T { &**self } }
+impl<T> crate::convert::From<T> for Rc<T> { fn from(value: T) -> Rc<T> { Rc::new(value) } }
+impl<T: Default> Default for Rc<T> { fn default() -> Rc<T> { Rc::new(T::default()) } }
+impl<T: PartialEq> PartialEq for Rc<T> {
+    fn eq(&self, other: &Rc<T>) -> bool { **self == **other }
+}
+impl<T: Eq> Eq for Rc<T> {}
+impl<T: crate::hash::Hash> crate::hash::Hash for Rc<T> {
+    fn hash<H: crate::hash::Hasher>(&self, state: &mut H) { (**self).hash(&mut *state); }
+}
+impl<T: crate::fmt::Debug> crate::fmt::Debug for Rc<T> {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
+        <T as crate::fmt::Debug>::fmt(&**self, formatter)
+    }
+}
+impl<T: crate::fmt::Display> crate::fmt::Display for Rc<T> {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
+        <T as crate::fmt::Display>::fmt(&**self, formatter)
+    }
+}
