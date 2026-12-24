@@ -48,9 +48,15 @@ for my $path (@ARGV) {
             } else {
                 # Seven scalar arguments in files.vva. Decode the padding,
                 # stacked word, register setup, call and exact restoration.
+                # The first argument is a local: it comes from rbx or, when it
+                # has no register across memory accesses, from its frame slot.
                 die "outgoing charge" unless $charge == 24;
-                $expect->($ready, 'b8080000004829c4b806000000504889dfbe01000000ba02000000b90300000041b80400000041b905000000e8');
-                $expect->($ready+49, '41bb100000004c01dc');
+                $expect->($ready, 'b8080000004829c4b80600000050');
+                my $first = substr($code, $ready+14, 3) eq "\x48\x8b\x7d" ? 4 : 3;
+                $expect->($ready+14, '4889df') if $first == 3;
+                die "first argument outside the frame" if $first == 4 && unpack('c', substr($code, $ready+17, 1)) >= 0;
+                $expect->($ready+14+$first, 'be01000000ba02000000b90300000041b80400000041b905000000e8');
+                $expect->($ready+46+$first, '41bb100000004c01dc');
                 $outgoing++;
             }
             next;
