@@ -270,6 +270,15 @@ interface, and competing blanket candidates remain unresolved. Trait function
 items written without their receiver type, such as `Into::into` in a higher-order
 argument, remain a separate located inference boundary.
 
+`TryFrom<T>` and `TryInto<T>` are in the prelude, and every `TryFrom` gives the
+matching `try_into`. All pairs of integer types convert: pairs with a lossless
+`From` have the error `Infallible`, the others `std::num::TryFromIntError`, whose
+Debug text names the direction as in rustc 1.97
+([cases](../tests/conformance/library_slice5/integer_try_from.vva)). Rust also
+derives an infallible `TryFrom` from every `Into`. That blanket would overlap the
+integer implementations here, so a type with only `From` has no `try_into`.
+Conversions between `char` and integers with `try_from` are not provided.
+
 The source operator family in `std::ops` provides these contracts:
 
 | Syntax | Trait | RHS and result |

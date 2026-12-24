@@ -1,5 +1,5 @@
 //! The source prelude. These enums own their payloads and work with affine values.
-pub use crate::convert::{AsRef, From, Into};
+pub use crate::convert::{AsRef, From, Into, TryFrom, TryInto};
 pub use crate::borrow::ToOwned;
 pub use crate::slice::SliceIterMut;
 pub use crate::string::ToString;

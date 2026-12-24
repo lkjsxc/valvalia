@@ -1,0 +1,37 @@
+// expect: value 0
+// TryFrom and TryInto between integers: a value outside the target fails with
+// the direction rustc 1.97 reports, and lossless pairs cannot fail.
+use std::num::TryFromIntError;
+fn index(at: i64) -> Result<usize, TryFromIntError> {
+    let start = usize::try_from(at)?;
+    let step = u64::try_from(1u8)?;
+    Ok(start + step as usize)
+}
+fn fits<T: TryFrom<u32>>(value: u32) -> bool { T::try_from(value).is_ok() }
+struct Even(i32);
+impl TryFrom<i32> for Even {
+    type Error = String;
+    fn try_from(value: i32) -> Result<Even, String> {
+        if value % 2 == 0 { Ok(Even(value)) } else { Err(format!("{} is odd", value)) }
+    }
+}
+pub fn probe() -> i32 {
+    if format!("{:?} {:?}", u8::try_from(255u16), u8::try_from(256u16)) != "Ok(255) Err(TryFromIntError(PosOverflow))" { return 1; }
+    if format!("{:?} {:?}", i8::try_from(-128i64), u32::try_from(-1i32)) != "Ok(-128) Err(TryFromIntError(NegOverflow))" { return 2; }
+    if i128::try_from(u128::MAX).is_ok() || u128::try_from(-1i128).is_ok() || i64::try_from(u64::MAX).is_ok() { return 3; }
+    if u64::try_from(i64::MAX) != Ok(9223372036854775807u64) || usize::try_from(7u32) != Ok(7usize) { return 4; }
+    let narrow: Result<u8, _> = 256u16.try_into();
+    let byte: u8 = 200i32.try_into().unwrap();
+    let size: usize = (-1i32).try_into().unwrap_or(9);
+    if narrow.is_ok() || byte != 200 || size != 9 { return 5; }
+    if index(4) != Ok(5) || index(-1).is_ok() { return 6; }
+    if fits::<u8>(300) || !fits::<u64>(300) { return 7; }
+    match index(-1) {
+        Ok(_) => { return 8; }
+        Err(error) => { if error.to_string() != "out of range integral type conversion attempted" { return 9; } }
+    }
+    let even: Result<Even, String> = 4i32.try_into();
+    let odd: Result<Even, String> = 3i32.try_into();
+    match (even, odd) { (Ok(value), Err(text)) => { if value.0 != 4 || text != "3 is odd" { return 10; } } _ => { return 11; } }
+    0
+}

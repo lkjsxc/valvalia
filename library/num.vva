@@ -9,6 +9,18 @@ impl NonZeroUsize {
     }
     pub fn get(self) -> usize { self.value }
 }
+/// An integer was outside the range of the type it was converted to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TryFromIntError(IntErrorKind);
+#[doc(hidden)]
+pub fn __valvalia_out_of_range(negative: bool) -> TryFromIntError {
+    TryFromIntError(if negative { IntErrorKind::NegOverflow } else { IntErrorKind::PosOverflow })
+}
+impl crate::fmt::Display for TryFromIntError {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
+        formatter.write_str("out of range integral type conversion attempted")
+    }
+}
 impl crate::fmt::Display for NonZeroUsize {
     fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
         <usize as crate::fmt::Display>::fmt(&self.value, formatter)

@@ -1,5 +1,8 @@
 //! Source conversion contracts. The blanket Into implementation retains its
 //! exact From argument and proves it again at each ordinary source call.
+use crate::Result::{self, Err, Ok};
+use crate::num::{TryFromIntError, __valvalia_out_of_range};
+
 pub trait AsRef<T: ?Sized> {
     fn as_ref(&self) -> &T;
 }
@@ -8,6 +11,33 @@ pub trait From<T>: Sized {
 }
 pub trait Into<T>: Sized {
     fn into(self) -> T;
+}
+/// Conversions that can fail. Rust also derives an infallible TryFrom from every
+/// Into; here that blanket would overlap the integer implementations below.
+pub trait TryFrom<T>: Sized {
+    type Error;
+    fn try_from(value: T) -> crate::Result<Self, Self::Error>;
+}
+pub trait TryInto<T>: Sized {
+    type Error;
+    fn try_into(self) -> crate::Result<T, Self::Error>;
+}
+impl<T, U: TryFrom<T>> TryInto<U> for T {
+    type Error = U::Error;
+    fn try_into(self) -> crate::Result<U, U::Error> { U::try_from(self) }
+}
+/// The error of a conversion that cannot fail. It has no values, so the bodies
+/// below never run; an empty match is not supported yet.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Infallible {}
+impl crate::fmt::Debug for Infallible {
+    fn fmt(&self, _formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result { Ok(()) }
+}
+impl crate::fmt::Display for Infallible {
+    fn fmt(&self, _formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result { Ok(()) }
+}
+impl From<Infallible> for TryFromIntError {
+    fn from(_value: Infallible) -> TryFromIntError { __valvalia_out_of_range(false) }
 }
 impl<T> From<T> for T {
     fn from(value: T) -> T { value }
@@ -218,3 +248,875 @@ impl From<char> for u64 {
 }
 
 impl<T> AsRef<T> for Box<T> { fn as_ref(&self) -> &T { &**self } }
+
+// Integer conversions between every pair of widths. The pairs with a lossless
+// From (and each type with itself) cannot fail, as in Rust. The others succeed
+// when the cast keeps both the value and its sign. They are written out because
+// a macro for them took 125 MB more memory in every compilation.
+impl TryFrom<u8> for u8 {
+    type Error = Infallible;
+    fn try_from(value: u8) -> Result<u8, Infallible> { Ok(value as u8) }
+}
+impl TryFrom<u8> for u16 {
+    type Error = Infallible;
+    fn try_from(value: u8) -> Result<u16, Infallible> { Ok(value as u16) }
+}
+impl TryFrom<u8> for u32 {
+    type Error = Infallible;
+    fn try_from(value: u8) -> Result<u32, Infallible> { Ok(value as u32) }
+}
+impl TryFrom<u8> for u64 {
+    type Error = Infallible;
+    fn try_from(value: u8) -> Result<u64, Infallible> { Ok(value as u64) }
+}
+impl TryFrom<u8> for u128 {
+    type Error = Infallible;
+    fn try_from(value: u8) -> Result<u128, Infallible> { Ok(value as u128) }
+}
+impl TryFrom<u8> for usize {
+    type Error = Infallible;
+    fn try_from(value: u8) -> Result<usize, Infallible> { Ok(value as usize) }
+}
+impl TryFrom<u8> for i16 {
+    type Error = Infallible;
+    fn try_from(value: u8) -> Result<i16, Infallible> { Ok(value as i16) }
+}
+impl TryFrom<u8> for i32 {
+    type Error = Infallible;
+    fn try_from(value: u8) -> Result<i32, Infallible> { Ok(value as i32) }
+}
+impl TryFrom<u8> for i64 {
+    type Error = Infallible;
+    fn try_from(value: u8) -> Result<i64, Infallible> { Ok(value as i64) }
+}
+impl TryFrom<u8> for i128 {
+    type Error = Infallible;
+    fn try_from(value: u8) -> Result<i128, Infallible> { Ok(value as i128) }
+}
+impl TryFrom<u8> for isize {
+    type Error = Infallible;
+    fn try_from(value: u8) -> Result<isize, Infallible> { Ok(value as isize) }
+}
+impl TryFrom<u16> for u16 {
+    type Error = Infallible;
+    fn try_from(value: u16) -> Result<u16, Infallible> { Ok(value as u16) }
+}
+impl TryFrom<u16> for u32 {
+    type Error = Infallible;
+    fn try_from(value: u16) -> Result<u32, Infallible> { Ok(value as u32) }
+}
+impl TryFrom<u16> for u64 {
+    type Error = Infallible;
+    fn try_from(value: u16) -> Result<u64, Infallible> { Ok(value as u64) }
+}
+impl TryFrom<u16> for u128 {
+    type Error = Infallible;
+    fn try_from(value: u16) -> Result<u128, Infallible> { Ok(value as u128) }
+}
+impl TryFrom<u16> for usize {
+    type Error = Infallible;
+    fn try_from(value: u16) -> Result<usize, Infallible> { Ok(value as usize) }
+}
+impl TryFrom<u16> for i32 {
+    type Error = Infallible;
+    fn try_from(value: u16) -> Result<i32, Infallible> { Ok(value as i32) }
+}
+impl TryFrom<u16> for i64 {
+    type Error = Infallible;
+    fn try_from(value: u16) -> Result<i64, Infallible> { Ok(value as i64) }
+}
+impl TryFrom<u16> for i128 {
+    type Error = Infallible;
+    fn try_from(value: u16) -> Result<i128, Infallible> { Ok(value as i128) }
+}
+impl TryFrom<u32> for u32 {
+    type Error = Infallible;
+    fn try_from(value: u32) -> Result<u32, Infallible> { Ok(value as u32) }
+}
+impl TryFrom<u32> for u64 {
+    type Error = Infallible;
+    fn try_from(value: u32) -> Result<u64, Infallible> { Ok(value as u64) }
+}
+impl TryFrom<u32> for u128 {
+    type Error = Infallible;
+    fn try_from(value: u32) -> Result<u128, Infallible> { Ok(value as u128) }
+}
+impl TryFrom<u32> for i64 {
+    type Error = Infallible;
+    fn try_from(value: u32) -> Result<i64, Infallible> { Ok(value as i64) }
+}
+impl TryFrom<u32> for i128 {
+    type Error = Infallible;
+    fn try_from(value: u32) -> Result<i128, Infallible> { Ok(value as i128) }
+}
+impl TryFrom<u64> for u64 {
+    type Error = Infallible;
+    fn try_from(value: u64) -> Result<u64, Infallible> { Ok(value as u64) }
+}
+impl TryFrom<u64> for u128 {
+    type Error = Infallible;
+    fn try_from(value: u64) -> Result<u128, Infallible> { Ok(value as u128) }
+}
+impl TryFrom<u64> for i128 {
+    type Error = Infallible;
+    fn try_from(value: u64) -> Result<i128, Infallible> { Ok(value as i128) }
+}
+impl TryFrom<u128> for u128 {
+    type Error = Infallible;
+    fn try_from(value: u128) -> Result<u128, Infallible> { Ok(value as u128) }
+}
+impl TryFrom<usize> for usize {
+    type Error = Infallible;
+    fn try_from(value: usize) -> Result<usize, Infallible> { Ok(value as usize) }
+}
+impl TryFrom<i8> for i8 {
+    type Error = Infallible;
+    fn try_from(value: i8) -> Result<i8, Infallible> { Ok(value as i8) }
+}
+impl TryFrom<i8> for i16 {
+    type Error = Infallible;
+    fn try_from(value: i8) -> Result<i16, Infallible> { Ok(value as i16) }
+}
+impl TryFrom<i8> for i32 {
+    type Error = Infallible;
+    fn try_from(value: i8) -> Result<i32, Infallible> { Ok(value as i32) }
+}
+impl TryFrom<i8> for i64 {
+    type Error = Infallible;
+    fn try_from(value: i8) -> Result<i64, Infallible> { Ok(value as i64) }
+}
+impl TryFrom<i8> for i128 {
+    type Error = Infallible;
+    fn try_from(value: i8) -> Result<i128, Infallible> { Ok(value as i128) }
+}
+impl TryFrom<i8> for isize {
+    type Error = Infallible;
+    fn try_from(value: i8) -> Result<isize, Infallible> { Ok(value as isize) }
+}
+impl TryFrom<i16> for i16 {
+    type Error = Infallible;
+    fn try_from(value: i16) -> Result<i16, Infallible> { Ok(value as i16) }
+}
+impl TryFrom<i16> for i32 {
+    type Error = Infallible;
+    fn try_from(value: i16) -> Result<i32, Infallible> { Ok(value as i32) }
+}
+impl TryFrom<i16> for i64 {
+    type Error = Infallible;
+    fn try_from(value: i16) -> Result<i64, Infallible> { Ok(value as i64) }
+}
+impl TryFrom<i16> for i128 {
+    type Error = Infallible;
+    fn try_from(value: i16) -> Result<i128, Infallible> { Ok(value as i128) }
+}
+impl TryFrom<i16> for isize {
+    type Error = Infallible;
+    fn try_from(value: i16) -> Result<isize, Infallible> { Ok(value as isize) }
+}
+impl TryFrom<i32> for i32 {
+    type Error = Infallible;
+    fn try_from(value: i32) -> Result<i32, Infallible> { Ok(value as i32) }
+}
+impl TryFrom<i32> for i64 {
+    type Error = Infallible;
+    fn try_from(value: i32) -> Result<i64, Infallible> { Ok(value as i64) }
+}
+impl TryFrom<i32> for i128 {
+    type Error = Infallible;
+    fn try_from(value: i32) -> Result<i128, Infallible> { Ok(value as i128) }
+}
+impl TryFrom<i64> for i64 {
+    type Error = Infallible;
+    fn try_from(value: i64) -> Result<i64, Infallible> { Ok(value as i64) }
+}
+impl TryFrom<i64> for i128 {
+    type Error = Infallible;
+    fn try_from(value: i64) -> Result<i128, Infallible> { Ok(value as i128) }
+}
+impl TryFrom<i128> for i128 {
+    type Error = Infallible;
+    fn try_from(value: i128) -> Result<i128, Infallible> { Ok(value as i128) }
+}
+impl TryFrom<isize> for isize {
+    type Error = Infallible;
+    fn try_from(value: isize) -> Result<isize, Infallible> { Ok(value as isize) }
+}
+impl TryFrom<u8> for i8 {
+    type Error = TryFromIntError;
+    fn try_from(value: u8) -> Result<i8, TryFromIntError> {
+        let result = value as i8;
+        if result as u8 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u16> for u8 {
+    type Error = TryFromIntError;
+    fn try_from(value: u16) -> Result<u8, TryFromIntError> {
+        let result = value as u8;
+        if result as u16 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u16> for i8 {
+    type Error = TryFromIntError;
+    fn try_from(value: u16) -> Result<i8, TryFromIntError> {
+        let result = value as i8;
+        if result as u16 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u16> for i16 {
+    type Error = TryFromIntError;
+    fn try_from(value: u16) -> Result<i16, TryFromIntError> {
+        let result = value as i16;
+        if result as u16 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u16> for isize {
+    type Error = TryFromIntError;
+    fn try_from(value: u16) -> Result<isize, TryFromIntError> {
+        let result = value as isize;
+        if result as u16 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u32> for u8 {
+    type Error = TryFromIntError;
+    fn try_from(value: u32) -> Result<u8, TryFromIntError> {
+        let result = value as u8;
+        if result as u32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u32> for u16 {
+    type Error = TryFromIntError;
+    fn try_from(value: u32) -> Result<u16, TryFromIntError> {
+        let result = value as u16;
+        if result as u32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u32> for usize {
+    type Error = TryFromIntError;
+    fn try_from(value: u32) -> Result<usize, TryFromIntError> {
+        let result = value as usize;
+        if result as u32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u32> for i8 {
+    type Error = TryFromIntError;
+    fn try_from(value: u32) -> Result<i8, TryFromIntError> {
+        let result = value as i8;
+        if result as u32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u32> for i16 {
+    type Error = TryFromIntError;
+    fn try_from(value: u32) -> Result<i16, TryFromIntError> {
+        let result = value as i16;
+        if result as u32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u32> for i32 {
+    type Error = TryFromIntError;
+    fn try_from(value: u32) -> Result<i32, TryFromIntError> {
+        let result = value as i32;
+        if result as u32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u32> for isize {
+    type Error = TryFromIntError;
+    fn try_from(value: u32) -> Result<isize, TryFromIntError> {
+        let result = value as isize;
+        if result as u32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u64> for u8 {
+    type Error = TryFromIntError;
+    fn try_from(value: u64) -> Result<u8, TryFromIntError> {
+        let result = value as u8;
+        if result as u64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u64> for u16 {
+    type Error = TryFromIntError;
+    fn try_from(value: u64) -> Result<u16, TryFromIntError> {
+        let result = value as u16;
+        if result as u64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u64> for u32 {
+    type Error = TryFromIntError;
+    fn try_from(value: u64) -> Result<u32, TryFromIntError> {
+        let result = value as u32;
+        if result as u64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u64> for usize {
+    type Error = TryFromIntError;
+    fn try_from(value: u64) -> Result<usize, TryFromIntError> {
+        let result = value as usize;
+        if result as u64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u64> for i8 {
+    type Error = TryFromIntError;
+    fn try_from(value: u64) -> Result<i8, TryFromIntError> {
+        let result = value as i8;
+        if result as u64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u64> for i16 {
+    type Error = TryFromIntError;
+    fn try_from(value: u64) -> Result<i16, TryFromIntError> {
+        let result = value as i16;
+        if result as u64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u64> for i32 {
+    type Error = TryFromIntError;
+    fn try_from(value: u64) -> Result<i32, TryFromIntError> {
+        let result = value as i32;
+        if result as u64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u64> for i64 {
+    type Error = TryFromIntError;
+    fn try_from(value: u64) -> Result<i64, TryFromIntError> {
+        let result = value as i64;
+        if result as u64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u64> for isize {
+    type Error = TryFromIntError;
+    fn try_from(value: u64) -> Result<isize, TryFromIntError> {
+        let result = value as isize;
+        if result as u64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u128> for u8 {
+    type Error = TryFromIntError;
+    fn try_from(value: u128) -> Result<u8, TryFromIntError> {
+        let result = value as u8;
+        if result as u128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u128> for u16 {
+    type Error = TryFromIntError;
+    fn try_from(value: u128) -> Result<u16, TryFromIntError> {
+        let result = value as u16;
+        if result as u128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u128> for u32 {
+    type Error = TryFromIntError;
+    fn try_from(value: u128) -> Result<u32, TryFromIntError> {
+        let result = value as u32;
+        if result as u128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u128> for u64 {
+    type Error = TryFromIntError;
+    fn try_from(value: u128) -> Result<u64, TryFromIntError> {
+        let result = value as u64;
+        if result as u128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u128> for usize {
+    type Error = TryFromIntError;
+    fn try_from(value: u128) -> Result<usize, TryFromIntError> {
+        let result = value as usize;
+        if result as u128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u128> for i8 {
+    type Error = TryFromIntError;
+    fn try_from(value: u128) -> Result<i8, TryFromIntError> {
+        let result = value as i8;
+        if result as u128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u128> for i16 {
+    type Error = TryFromIntError;
+    fn try_from(value: u128) -> Result<i16, TryFromIntError> {
+        let result = value as i16;
+        if result as u128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u128> for i32 {
+    type Error = TryFromIntError;
+    fn try_from(value: u128) -> Result<i32, TryFromIntError> {
+        let result = value as i32;
+        if result as u128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u128> for i64 {
+    type Error = TryFromIntError;
+    fn try_from(value: u128) -> Result<i64, TryFromIntError> {
+        let result = value as i64;
+        if result as u128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u128> for i128 {
+    type Error = TryFromIntError;
+    fn try_from(value: u128) -> Result<i128, TryFromIntError> {
+        let result = value as i128;
+        if result as u128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<u128> for isize {
+    type Error = TryFromIntError;
+    fn try_from(value: u128) -> Result<isize, TryFromIntError> {
+        let result = value as isize;
+        if result as u128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<usize> for u8 {
+    type Error = TryFromIntError;
+    fn try_from(value: usize) -> Result<u8, TryFromIntError> {
+        let result = value as u8;
+        if result as usize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<usize> for u16 {
+    type Error = TryFromIntError;
+    fn try_from(value: usize) -> Result<u16, TryFromIntError> {
+        let result = value as u16;
+        if result as usize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<usize> for u32 {
+    type Error = TryFromIntError;
+    fn try_from(value: usize) -> Result<u32, TryFromIntError> {
+        let result = value as u32;
+        if result as usize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<usize> for u64 {
+    type Error = TryFromIntError;
+    fn try_from(value: usize) -> Result<u64, TryFromIntError> {
+        let result = value as u64;
+        if result as usize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<usize> for u128 {
+    type Error = TryFromIntError;
+    fn try_from(value: usize) -> Result<u128, TryFromIntError> {
+        let result = value as u128;
+        if result as usize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<usize> for i8 {
+    type Error = TryFromIntError;
+    fn try_from(value: usize) -> Result<i8, TryFromIntError> {
+        let result = value as i8;
+        if result as usize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<usize> for i16 {
+    type Error = TryFromIntError;
+    fn try_from(value: usize) -> Result<i16, TryFromIntError> {
+        let result = value as i16;
+        if result as usize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<usize> for i32 {
+    type Error = TryFromIntError;
+    fn try_from(value: usize) -> Result<i32, TryFromIntError> {
+        let result = value as i32;
+        if result as usize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<usize> for i64 {
+    type Error = TryFromIntError;
+    fn try_from(value: usize) -> Result<i64, TryFromIntError> {
+        let result = value as i64;
+        if result as usize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<usize> for i128 {
+    type Error = TryFromIntError;
+    fn try_from(value: usize) -> Result<i128, TryFromIntError> {
+        let result = value as i128;
+        if result as usize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<usize> for isize {
+    type Error = TryFromIntError;
+    fn try_from(value: usize) -> Result<isize, TryFromIntError> {
+        let result = value as isize;
+        if result as usize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i8> for u8 {
+    type Error = TryFromIntError;
+    fn try_from(value: i8) -> Result<u8, TryFromIntError> {
+        let result = value as u8;
+        if result as i8 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i8> for u16 {
+    type Error = TryFromIntError;
+    fn try_from(value: i8) -> Result<u16, TryFromIntError> {
+        let result = value as u16;
+        if result as i8 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i8> for u32 {
+    type Error = TryFromIntError;
+    fn try_from(value: i8) -> Result<u32, TryFromIntError> {
+        let result = value as u32;
+        if result as i8 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i8> for u64 {
+    type Error = TryFromIntError;
+    fn try_from(value: i8) -> Result<u64, TryFromIntError> {
+        let result = value as u64;
+        if result as i8 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i8> for u128 {
+    type Error = TryFromIntError;
+    fn try_from(value: i8) -> Result<u128, TryFromIntError> {
+        let result = value as u128;
+        if result as i8 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i8> for usize {
+    type Error = TryFromIntError;
+    fn try_from(value: i8) -> Result<usize, TryFromIntError> {
+        let result = value as usize;
+        if result as i8 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i16> for u8 {
+    type Error = TryFromIntError;
+    fn try_from(value: i16) -> Result<u8, TryFromIntError> {
+        let result = value as u8;
+        if result as i16 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i16> for u16 {
+    type Error = TryFromIntError;
+    fn try_from(value: i16) -> Result<u16, TryFromIntError> {
+        let result = value as u16;
+        if result as i16 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i16> for u32 {
+    type Error = TryFromIntError;
+    fn try_from(value: i16) -> Result<u32, TryFromIntError> {
+        let result = value as u32;
+        if result as i16 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i16> for u64 {
+    type Error = TryFromIntError;
+    fn try_from(value: i16) -> Result<u64, TryFromIntError> {
+        let result = value as u64;
+        if result as i16 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i16> for u128 {
+    type Error = TryFromIntError;
+    fn try_from(value: i16) -> Result<u128, TryFromIntError> {
+        let result = value as u128;
+        if result as i16 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i16> for usize {
+    type Error = TryFromIntError;
+    fn try_from(value: i16) -> Result<usize, TryFromIntError> {
+        let result = value as usize;
+        if result as i16 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i16> for i8 {
+    type Error = TryFromIntError;
+    fn try_from(value: i16) -> Result<i8, TryFromIntError> {
+        let result = value as i8;
+        if result as i16 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i32> for u8 {
+    type Error = TryFromIntError;
+    fn try_from(value: i32) -> Result<u8, TryFromIntError> {
+        let result = value as u8;
+        if result as i32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i32> for u16 {
+    type Error = TryFromIntError;
+    fn try_from(value: i32) -> Result<u16, TryFromIntError> {
+        let result = value as u16;
+        if result as i32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i32> for u32 {
+    type Error = TryFromIntError;
+    fn try_from(value: i32) -> Result<u32, TryFromIntError> {
+        let result = value as u32;
+        if result as i32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i32> for u64 {
+    type Error = TryFromIntError;
+    fn try_from(value: i32) -> Result<u64, TryFromIntError> {
+        let result = value as u64;
+        if result as i32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i32> for u128 {
+    type Error = TryFromIntError;
+    fn try_from(value: i32) -> Result<u128, TryFromIntError> {
+        let result = value as u128;
+        if result as i32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i32> for usize {
+    type Error = TryFromIntError;
+    fn try_from(value: i32) -> Result<usize, TryFromIntError> {
+        let result = value as usize;
+        if result as i32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i32> for i8 {
+    type Error = TryFromIntError;
+    fn try_from(value: i32) -> Result<i8, TryFromIntError> {
+        let result = value as i8;
+        if result as i32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i32> for i16 {
+    type Error = TryFromIntError;
+    fn try_from(value: i32) -> Result<i16, TryFromIntError> {
+        let result = value as i16;
+        if result as i32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i32> for isize {
+    type Error = TryFromIntError;
+    fn try_from(value: i32) -> Result<isize, TryFromIntError> {
+        let result = value as isize;
+        if result as i32 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i64> for u8 {
+    type Error = TryFromIntError;
+    fn try_from(value: i64) -> Result<u8, TryFromIntError> {
+        let result = value as u8;
+        if result as i64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i64> for u16 {
+    type Error = TryFromIntError;
+    fn try_from(value: i64) -> Result<u16, TryFromIntError> {
+        let result = value as u16;
+        if result as i64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i64> for u32 {
+    type Error = TryFromIntError;
+    fn try_from(value: i64) -> Result<u32, TryFromIntError> {
+        let result = value as u32;
+        if result as i64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i64> for u64 {
+    type Error = TryFromIntError;
+    fn try_from(value: i64) -> Result<u64, TryFromIntError> {
+        let result = value as u64;
+        if result as i64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i64> for u128 {
+    type Error = TryFromIntError;
+    fn try_from(value: i64) -> Result<u128, TryFromIntError> {
+        let result = value as u128;
+        if result as i64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i64> for usize {
+    type Error = TryFromIntError;
+    fn try_from(value: i64) -> Result<usize, TryFromIntError> {
+        let result = value as usize;
+        if result as i64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i64> for i8 {
+    type Error = TryFromIntError;
+    fn try_from(value: i64) -> Result<i8, TryFromIntError> {
+        let result = value as i8;
+        if result as i64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i64> for i16 {
+    type Error = TryFromIntError;
+    fn try_from(value: i64) -> Result<i16, TryFromIntError> {
+        let result = value as i16;
+        if result as i64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i64> for i32 {
+    type Error = TryFromIntError;
+    fn try_from(value: i64) -> Result<i32, TryFromIntError> {
+        let result = value as i32;
+        if result as i64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i64> for isize {
+    type Error = TryFromIntError;
+    fn try_from(value: i64) -> Result<isize, TryFromIntError> {
+        let result = value as isize;
+        if result as i64 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i128> for u8 {
+    type Error = TryFromIntError;
+    fn try_from(value: i128) -> Result<u8, TryFromIntError> {
+        let result = value as u8;
+        if result as i128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i128> for u16 {
+    type Error = TryFromIntError;
+    fn try_from(value: i128) -> Result<u16, TryFromIntError> {
+        let result = value as u16;
+        if result as i128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i128> for u32 {
+    type Error = TryFromIntError;
+    fn try_from(value: i128) -> Result<u32, TryFromIntError> {
+        let result = value as u32;
+        if result as i128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i128> for u64 {
+    type Error = TryFromIntError;
+    fn try_from(value: i128) -> Result<u64, TryFromIntError> {
+        let result = value as u64;
+        if result as i128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i128> for u128 {
+    type Error = TryFromIntError;
+    fn try_from(value: i128) -> Result<u128, TryFromIntError> {
+        let result = value as u128;
+        if result as i128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i128> for usize {
+    type Error = TryFromIntError;
+    fn try_from(value: i128) -> Result<usize, TryFromIntError> {
+        let result = value as usize;
+        if result as i128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i128> for i8 {
+    type Error = TryFromIntError;
+    fn try_from(value: i128) -> Result<i8, TryFromIntError> {
+        let result = value as i8;
+        if result as i128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i128> for i16 {
+    type Error = TryFromIntError;
+    fn try_from(value: i128) -> Result<i16, TryFromIntError> {
+        let result = value as i16;
+        if result as i128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i128> for i32 {
+    type Error = TryFromIntError;
+    fn try_from(value: i128) -> Result<i32, TryFromIntError> {
+        let result = value as i32;
+        if result as i128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i128> for i64 {
+    type Error = TryFromIntError;
+    fn try_from(value: i128) -> Result<i64, TryFromIntError> {
+        let result = value as i64;
+        if result as i128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<i128> for isize {
+    type Error = TryFromIntError;
+    fn try_from(value: i128) -> Result<isize, TryFromIntError> {
+        let result = value as isize;
+        if result as i128 == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<isize> for u8 {
+    type Error = TryFromIntError;
+    fn try_from(value: isize) -> Result<u8, TryFromIntError> {
+        let result = value as u8;
+        if result as isize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<isize> for u16 {
+    type Error = TryFromIntError;
+    fn try_from(value: isize) -> Result<u16, TryFromIntError> {
+        let result = value as u16;
+        if result as isize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<isize> for u32 {
+    type Error = TryFromIntError;
+    fn try_from(value: isize) -> Result<u32, TryFromIntError> {
+        let result = value as u32;
+        if result as isize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<isize> for u64 {
+    type Error = TryFromIntError;
+    fn try_from(value: isize) -> Result<u64, TryFromIntError> {
+        let result = value as u64;
+        if result as isize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<isize> for u128 {
+    type Error = TryFromIntError;
+    fn try_from(value: isize) -> Result<u128, TryFromIntError> {
+        let result = value as u128;
+        if result as isize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<isize> for usize {
+    type Error = TryFromIntError;
+    fn try_from(value: isize) -> Result<usize, TryFromIntError> {
+        let result = value as usize;
+        if result as isize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<isize> for i8 {
+    type Error = TryFromIntError;
+    fn try_from(value: isize) -> Result<i8, TryFromIntError> {
+        let result = value as i8;
+        if result as isize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<isize> for i16 {
+    type Error = TryFromIntError;
+    fn try_from(value: isize) -> Result<i16, TryFromIntError> {
+        let result = value as i16;
+        if result as isize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<isize> for i32 {
+    type Error = TryFromIntError;
+    fn try_from(value: isize) -> Result<i32, TryFromIntError> {
+        let result = value as i32;
+        if result as isize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<isize> for i64 {
+    type Error = TryFromIntError;
+    fn try_from(value: isize) -> Result<i64, TryFromIntError> {
+        let result = value as i64;
+        if result as isize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
+impl TryFrom<isize> for i128 {
+    type Error = TryFromIntError;
+    fn try_from(value: isize) -> Result<i128, TryFromIntError> {
+        let result = value as i128;
+        if result as isize == value && (result < 0) == (value < 0) { Ok(result) } else { Err(__valvalia_out_of_range(value < 0)) }
+    }
+}
