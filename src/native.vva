@@ -424,7 +424,20 @@ enum Control {
     Loop {
         start: Label,
         end: Label,
+        test: Option<LoopTest>,
     },
+}
+/// A loop that starts with a short test. The test is emitted once more at the
+/// end, so an iteration takes one branch instead of a branch and a jump.
+#[derive(Clone, Copy)]
+struct LoopTest {
+    first: usize,
+    /// The `if` that leaves the loop.
+    branch: usize,
+    body: Label,
+    /// Whether a `continue` goes to the second test.
+    repeated: bool,
+    closing: bool,
 }
 struct Body<'a> {
     a: &'a mut Assembler,
@@ -438,6 +451,9 @@ struct Body<'a> {
     slots: Vec<i64>,
     // The slot holds the address of storage owned by the caller.
     indirect: Vec<bool>,
+    /// Registers that repeat the address and count of a view (`registers::views`).
+    views: Vec<[Option<u8>; 2]>,
+    loaded: Vec<bool>,
     registers: Vec<Option<u8>>,
     /// Locals that always hold one known scalar. They have no storage.
     constants: Vec<Option<u64>>,
@@ -495,6 +511,9 @@ impl<'a> Body<'a> {
         if value >= -2147483648i64 && value <= 2147483647i64 { Some(value) } else { None }
     }
     fn read_word(&mut self, local: usize, word: usize, register: u8) {
+        if word < 2 {
+            if let Some(assigned) = self.views[local][word] { self.a.mov(register, assigned); return; }
+        }
         if self.indirect[local] {
             self.a.load(register, BP, self.slots[local]);
             self.a.load(register, register, word as i64 * 8);
@@ -526,6 +545,16 @@ impl<'a> Body<'a> {
         }
         self.a
             .store(BP, self.slots[local] + word as i64 * 8, register);
+    }
+    /// Load the registers of a view that has just been defined.
+    fn load_view(&mut self, local: usize) {
+        if !self.loaded[local] { return; }
+        for word in 0..2usize {
+            if let Some(register) = self.views[local][word] {
+                let (base, offset) = self.local_memory(local, register);
+                self.a.load(register, base, offset + word as i64 * 8);
+            }
+        }
     }
     fn mark(&mut self, local: usize) {
         self.ownership.change(self.a, &Place::local(local), true);
@@ -726,7 +755,9 @@ impl<'a> Body<'a> {
             && !matches!(place.projections.first(), Some(Projection::Deref)) {
             return Err(self.problem("a value in a register has no address"));
         }
-        let (mut base, mut offset) = if held.is_some() { (R10, 0) } else { self.local_memory(place.local, R10) };
+        let view = if matches!(place.projections.first(), Some(Projection::Deref)) { self.views[place.local] } else { [None; 2] };
+        let (mut base, mut offset) = if held.is_some() || (view[0].is_some() && view[1].is_some()) { (R10, 0) }
+            else { self.local_memory(place.local, R10) };
         // The index register once the bounds of a borrowed slice are checked.
         let mut checked: Option<u8> = None;
         while at < place.projections.len() {
@@ -764,11 +795,22 @@ impl<'a> Body<'a> {
                             _ => None,
                         };
                         match index {
-                            Some(index) => checked = Some(self.check_index(index, base, offset + 8)),
-                            None => self.a.load(R11, base, offset + 8),
+                            Some(index) => checked = Some(match view[1] {
+                                Some(count) if at == 0 => {
+                                    let register = self.operand(index, A);
+                                    self.a.compare(register, count);
+                                    self.trap_if(3, 3);
+                                    register
+                                }
+                                _ => self.check_index(index, base, offset + 8),
+                            }),
+                            None => match view[1] {
+                                Some(count) if at == 0 => self.a.mov(R11, count),
+                                _ => self.a.load(R11, base, offset + 8),
+                            },
                         }
                     }
-                    base = match held {
+                    base = match if held.is_some() { held } else { view[0] } {
                         Some(register) if at == 0 => register,
                         _ => { self.a.load(R10, base, offset); R10 }
                     };
@@ -1203,8 +1245,15 @@ impl<'a> Body<'a> {
         let mut index = self.controls.len();
         while index != 0 {
             index -= 1;
-            if let Control::Loop { start, end } = self.controls[index] {
-                if depth == 0 { return Ok(if continuation { start } else { end }); }
+            if let Control::Loop { start, end, test } = self.controls[index] {
+                if depth == 0 {
+                    if continuation {
+                        if let Some(test) = test {
+                            self.controls[index] = Control::Loop { start, end, test: Some(LoopTest { repeated: true, ..test }) };
+                        }
+                    }
+                    return Ok(if continuation { start } else { end });
+                }
                 depth -= 1;
             }
         }
@@ -1229,6 +1278,14 @@ impl<'a> Body<'a> {
             };
             if let Some(end) = end {
                 let target = self.transfer(&function.body[at + 1].op)?;
+                if let Some(Control::Loop { test: Some(test), .. }) = self.controls.last() {
+                    let test = *test;
+                    if test.branch == at {
+                        if test.closing { self.a.condition(holds ^ 1, test.body); }
+                        else { self.a.condition(holds, target); self.a.bind(test.body); }
+                        return Ok(end + 1);
+                    }
+                }
                 self.a.condition(holds, target);
                 return Ok(end + 1);
             }
@@ -1238,6 +1295,64 @@ impl<'a> Body<'a> {
         self.a.condition(holds ^ 1, otherwise);
         self.controls.push(Control::Conditional { otherwise, end, has_else: false });
         Ok(at + 1)
+    }
+    /// The test at the start of the loop at `at`, if emitting it twice is cheap.
+    fn loop_test(&mut self, at: usize) -> Option<LoopTest> {
+        let function = self.function;
+        let mut next = at + 1;
+        let mut cost = 0usize;
+        loop {
+            if next + 2 >= function.body.len() { return None; }
+            let op = &function.body[next].op;
+            let plain = |local: usize| self.layout.storage(self.ty(local)).scalar && !self.wide_type(self.ty(local));
+            match op {
+                Op::If { .. } => break,
+                Op::Unit { .. } => {}
+                Op::Drop { place } | Op::DropIf { place } if place.projections.is_empty()
+                    && !self.layout.storage(self.ty(place.local)).cleanup => {}
+                Op::Int { dst, .. } | Op::Float { dst, .. } | Op::Read { dst, .. } | Op::TagTest { dst, .. }
+                    | Op::Unary { dst, .. } if plain(*dst) => cost += 1,
+                Op::Borrow { dst, .. } if plain(*dst)
+                    || registers::repeated(self.program, function, self.layout, op).is_some() => cost += 1,
+                Op::Binary { dst, left, .. } if plain(*dst) && plain(*left) => cost += 1,
+                Op::Intrinsic { name: IntrinsicOp::VecLen | IntrinsicOp::StrLen, .. } => cost += 1,
+                Op::Intrinsic { dst, name: IntrinsicOp::Cast, args } if plain(*dst) && plain(args[0]) => cost += 1,
+                _ => return None,
+            }
+            next += 1;
+        }
+        if cost > 12 || !matches!(function.body[next + 1].op, Op::Break) { return None; }
+        let leaves = match function.body[next + 2].op {
+            Op::End => true,
+            Op::Else => self.empty_else(next + 2).is_some(),
+            _ => false,
+        };
+        if !leaves { return None; }
+        Some(LoopTest { first: at + 1, branch: next, body: self.a.label(), repeated: false, closing: false })
+    }
+    /// Emit the instruction at `at`, with those it is selected together with.
+    /// Returns the next instruction.
+    fn step(&mut self, at: usize) -> Result<usize, Diagnostic> {
+        let function = self.function;
+        if self.platform.parallel && matches!(function.body[at].op, Op::Par) {
+            self.pair(&function.body[at..at + 3usize])?;
+            return Ok(at + 3);
+        }
+        if let Some((source, destination, count, bits)) = scalar::rotation(self.program, function, at) {
+            self.emit_rotation(&function.body[at + 6usize], source, destination, count, bits);
+            return Ok(at + 7usize);
+        }
+        if let Some(next) = self.tested_branch(at)? { return Ok(next); }
+        if let Op::If { condition } = &function.body[at].op {
+            self.locate(&function.body[at], at);
+            self.consume_inputs(&function.body[at].op);
+            let register = self.operand(*condition, A);
+            self.a.test(register, true);
+            return self.branch(5, at);
+        }
+        self.emit(&function.body[at], at)?;
+        if let Some(local) = registers::defines(&function.body[at].op) { self.load_view(local); }
+        Ok(at + 1usize)
     }
     fn emit(&mut self, instruction: &ir::Instruction, at: usize) -> Result<(), Diagnostic> {
         self.locate(instruction, at);
@@ -1510,8 +1625,9 @@ impl<'a> Body<'a> {
             Op::Loop => {
                 let start = self.a.label();
                 let end = self.a.label();
-                self.a.bind(start);
-                self.controls.push(Control::Loop { start, end });
+                let test = self.loop_test(at);
+                if test.is_none() { self.a.bind(start); }
+                self.controls.push(Control::Loop { start, end, test });
             }
             Op::End => {
                 match self
@@ -1529,7 +1645,17 @@ impl<'a> Body<'a> {
                         }
                         self.a.land(end);
                     }
-                    Control::Loop { start, end } => {
+                    Control::Loop { start, end, test: Some(test) } => {
+                        if test.repeated || !self.a.unreachable() {
+                            self.a.land(start);
+                            self.controls.push(Control::Loop { start, end, test: Some(LoopTest { closing: true, ..test }) });
+                            let mut next = test.first;
+                            while next <= test.branch { next = self.step(next)?; }
+                            self.controls.pop();
+                        }
+                        self.a.land(end);
+                    }
+                    Control::Loop { start, end, .. } => {
                         if !self.a.unreachable() { self.a.jump(start); }
                         self.a.land(end);
                     }
@@ -1781,6 +1907,8 @@ fn emit_function(
         runtime,
         slots,
         indirect,
+        views: registers.views,
+        loaded: registers.loaded,
         registers: registers.locals,
         constants: registers.constants,
         cold: Vec::new(),
@@ -1799,29 +1927,11 @@ fn emit_function(
         source_base,
         spec,
     };
+    for local in 0..function.params { body.load_view(local); }
     body.capture_spec_arguments();
     body.specifications(&function.requires, None, false)?;
     let mut at = 0usize;
-    while at < function.body.len() {
-        if p.parallel && matches!(function.body[at].op, Op::Par) {
-            body.pair(&function.body[at..at + 3usize])?;
-            at += 3;
-        } else if let Some((source, destination, count, bits)) = scalar::rotation(program, function, at) {
-            body.emit_rotation(&function.body[at + 6usize], source, destination, count, bits);
-            at += 7usize;
-        } else if let Some(next) = body.tested_branch(at)? {
-            at = next;
-        } else if let Op::If { condition } = &function.body[at].op {
-            body.locate(&function.body[at], at);
-            body.consume_inputs(&function.body[at].op);
-            let register = body.operand(*condition, A);
-            body.a.test(register, true);
-            at = body.branch(5, at)?;
-        } else {
-            body.emit(&function.body[at], at)?;
-            at += 1usize;
-        }
-    }
+    while at < function.body.len() { at = body.step(at)?; }
     body.a.land(return_label);
     let return_kind = body.a.scope_kind(KIND_PROLOGUE);
     for (register, slot) in &saved {

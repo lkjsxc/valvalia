@@ -1,10 +1,60 @@
 //! Bulk copies of primitive scalar elements. The direction flag is clear
-//! between operations, and rep movsb changes only RCX, RSI and RDI.
+//! between operations, and rep movsb changes only RCX, RSI and RDI. A short run
+//! also changes RAX, RDX, R8, R9, XMM0 and XMM1.
 use super::*;
 
 // Later rounds repeat a source prefix of at most this size plus one round,
 // so a long fill keeps reading from the nearest cache.
 const FILL_WINDOW: u64 = 16384;
+
+/// Longer runs repay the start-up cost of rep movsb.
+const SHORT_RUN: i64 = 512;
+
+/// Copy C bytes from SI to DI. The runs do not overlap. Each length up to
+/// SHORT_RUN ends with a copy that may repeat bytes of the one before it.
+fn copy_run(a: &mut Assembler) {
+    let done = a.label();
+    let long = a.label();
+    let short = a.label();
+    a.constant_op(7, C, SHORT_RUN, true);
+    a.condition(7, long);
+    a.lea_index(R8, SI, C, 1, 0);
+    a.lea_index(R9, DI, C, 1, 0);
+    a.constant_op(7, C, 16, true);
+    a.condition(2, short);
+    let next = a.label();
+    a.load128(1, R8, -16);
+    a.lea(R9, R9, -16);
+    a.bind(next);
+    a.load128(0, SI, 0);
+    a.store128(DI, 0, 0);
+    a.lea(SI, SI, 16);
+    a.lea(DI, DI, 16);
+    a.compare(DI, R9);
+    a.condition(2, next);
+    a.store128(R9, 0, 1);
+    a.jump(done);
+    a.bind(short);
+    for width in [8u8, 4, 2] {
+        let shorter = a.label();
+        a.constant_op(7, C, width as i64, true);
+        a.condition(2, shorter);
+        a.load_width(A, SI, 0, width, false);
+        a.load_width(D, R8, -(width as i64), width, false);
+        a.store_width(DI, 0, A, width);
+        a.store_width(R9, -(width as i64), D, width);
+        a.jump(done);
+        a.bind(shorter);
+    }
+    a.test(C, true);
+    a.condition(4, done);
+    a.load_width(A, SI, 0, 1, false);
+    a.store_width(DI, 0, A, 1);
+    a.jump(done);
+    a.bind(long);
+    a.raw(&[0xf3, 0xa4]);
+    a.bind(done);
+}
 
 impl Body<'_> {
     /// Append args[2] copies of args[1]. Growth at least doubles the capacity,
@@ -105,7 +155,7 @@ impl Body<'_> {
         self.a.imul(C, A);
         self.read_word(args[0], 0, DI);
         self.read_word(args[1], 0, SI);
-        self.a.raw(&[0xf3, 0xa4]);
+        copy_run(self.a);
         self.mark(dst);
         Ok(())
     }

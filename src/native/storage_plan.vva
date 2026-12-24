@@ -17,12 +17,12 @@ fn written(op: &Op) -> Option<usize> {
 /// same storage. Both have at most one definition and no later write, so they
 /// keep equal values. A definition inside a loop runs again only after both are
 /// empty, because the checker requires equal live locals at entry and backedge. The source then lives as long as its last alias, and a
-/// view of any alias counts as a view of the source.
+/// view of any alias counts as a view of the source. Returns the locals with one
+/// definition and no later write.
 pub(super) fn alias(
     program: &Program, function: &Function, layout: &Layouts, first: &[usize], last: &mut [usize], borrowed: &mut [bool],
-) -> Vec<usize> {
-    let mut storage = Vec::new();
-    for local in 0..function.locals.len() { storage.push(local); }
+    storage: &mut Vec<usize>,
+) -> Vec<bool> {
     let mut writes = vec![0usize; function.locals.len()];
     for local in 0..function.params { writes[local] = 1; }
     for (index, instruction) in function.body.iter().enumerate() {
@@ -57,7 +57,9 @@ pub(super) fn alias(
     for local in 0..storage.len() {
         if borrowed[local] { borrowed[storage[local]] = true; }
     }
-    storage
+    let mut single = Vec::new();
+    for count in &writes { single.push(*count == 1); }
+    single
 }
 
 pub(super) fn coalesce(

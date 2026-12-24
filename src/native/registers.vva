@@ -1,8 +1,9 @@
 //! Scalar storage selection. Intervals preserve loop-carried values and addresses.
 //! A caller-saved register carries a value only across instructions that leave
 //! that register alone; three saved registers also carry values through calls.
-//! A copy shares the register of its source while neither changes. This does
-//! not rewrite checked IR.
+//! A copy shares the register of its source while neither changes. The address
+//! and count of a view that a loop indexes compete for registers like scalars.
+//! This does not rewrite checked IR.
 use super::*;
 
 struct Intervals {
@@ -56,6 +57,10 @@ pub(super) struct Registers {
     pub storage: Vec<usize>,
     /// Aggregates kept in storage owned by the caller.
     pub indirect: Vec<bool>,
+    /// Registers that repeat the address and the count of a view.
+    pub views: Vec<[Option<u8>; 2]>,
+    /// Views whose definition loads those registers.
+    pub loaded: Vec<bool>,
 }
 impl Registers {
     pub fn new(program: &Program, function: &Function, layout: &Layouts) -> Self {
@@ -231,6 +236,11 @@ impl Registers {
         }
         let constants = constants(program, function, layout, &spans.address);
         let shared = copies(program, function, layout, &mut spans, &constants);
+        let mut storage = Vec::new();
+        for local in 0..count { storage.push(local); }
+        let single = storage_plan::alias(program, function, layout, &spans.first, &mut spans.last, &mut spans.borrowed, &mut storage);
+        let roots = storage.clone();
+        let words = views(program, function, &single, &roots, &mut spans);
         let mut order = Vec::new();
         for local in 0..count {
             let ty = function.locals[local].ty;
@@ -243,18 +253,22 @@ impl Registers {
                 order.push((spans.first[local], local));
             }
         }
+        for index in 0..words.len() { order.push((spans.first[count + index], count + index)); }
         order.sort();
-        let storage = storage_plan::alias(program, function, layout, &spans.first, &mut spans.last, &mut spans.borrowed);
         let storage = storage_plan::coalesce(function, layout, &spans.first, &spans.last, &spans.borrowed, storage);
         let mut indirect = storage_plan::results(program, function, layout, &storage, &spans.first, &spans.last, &spans.borrowed);
         let borrowed = storage_plan::parameters(function, layout, &spans.first, &spans.last, &spans.borrowed, &indirect);
         for local in 0..count {
             if storage[local] < function.params { indirect[local] = borrowed[storage[local]]; }
         }
-        let mut result = Self { locals: vec![None; count], constants, saved: Vec::new(), storage, indirect };
+        let mut result = Self {
+            locals: vec![None; count + words.len()], constants, saved: Vec::new(), storage, indirect,
+            views: vec![[None; 2]; count], loaded: vec![false; count],
+        };
         let mut occupied: Vec<Option<usize>> = vec![None; POOL.len()];
         for (first, local) in order {
-            if let Some(source) = shared.source[local] {
+            let named = local < count;
+            if let Some(source) = if named { shared.source[local] } else { None } {
                 if result.locals[source].is_some() { result.locals[local] = result.locals[source]; continue; }
             }
             let begin = first / 2 + first % 2;
@@ -280,7 +294,7 @@ impl Registers {
                         if lighter { victim = Some(index); }
                     }
                     _ => {
-                        let wanted = match shared.hint[local] {
+                        let wanted = match if named { shared.hint[local] } else { None } {
                             Some(source) => result.locals[source] == Some(POOL[index]),
                             None => false,
                         };
@@ -293,7 +307,7 @@ impl Registers {
             if free.is_none() {
                 if let Some(previous) = occupied[index] {
                     result.locals[previous] = None;
-                    for other in &shared.sharers[previous] { result.locals[*other] = None; }
+                    if previous < count { for other in &shared.sharers[previous] { result.locals[*other] = None; } }
                 }
             }
             result.locals[local] = Some(POOL[index]);
@@ -305,6 +319,15 @@ impl Registers {
                 if result.locals[target].is_some() && result.constants[local].is_none() { result.locals[local] = result.locals[target]; }
             }
         }
+        for (index, (root, word)) in words.iter().enumerate() {
+            let register = result.locals[count + index];
+            if register.is_none() { continue; }
+            result.loaded[*root] = true;
+            for local in 0..count {
+                if roots[local] == *root { result.views[local][*word] = register; }
+            }
+        }
+        while result.locals.len() > count { result.locals.pop(); }
         result
     }
 }
@@ -358,6 +381,92 @@ fn clobbers(program: &Program, function: &Function, layout: &Layouts, op: &Op) -
         },
         _ => CHANGES_ALL,
     }
+}
+
+/// The local that an operation defines as a whole, by result or assignment.
+pub(super) fn defines(op: &Op) -> Option<usize> {
+    match op {
+        Op::Assign { place, .. } if place.projections.is_empty() => Some(place.local),
+        op => op.destination(),
+    }
+}
+
+/// The address and count of each view that a loop indexes or measures but does
+/// not define, as extra intervals after those of the locals. Such a view has one
+/// definition and is never lent itself, so a register loaded there repeats
+/// its word in memory for as long as any alias lives.
+fn views(
+    program: &Program, function: &Function, single: &[bool], roots: &[usize], spans: &mut Intervals,
+) -> Vec<(usize, usize)> {
+    let mut words = Vec::new();
+    // Contracts read their inputs before the first instruction.
+    if !function.requires.is_empty() || !function.ensures.is_empty() { return words; }
+    let count = function.locals.len();
+    // A borrow through the view, as `v.len()` takes, does not lend the view itself.
+    let mut lent = vec![false; count];
+    for (index, instruction) in function.body.iter().enumerate() {
+        match &instruction.op {
+            Op::Borrow { place, .. } | Op::SliceBorrow { place, .. } | Op::ViewRange { place, .. }
+                if !place.projections.contains(&Projection::Deref) => lent[roots[place.local]] = true,
+            Op::Par => for arm in &function.body[index + 1..index + 3] {
+                if let Op::Call { dst, args, .. } = &arm.op {
+                    lent[roots[*dst]] = true;
+                    for arg in args { lent[roots[*arg]] = true; }
+                }
+            },
+            _ => {}
+        }
+    }
+    let mut eligible = vec![false; count];
+    for local in 0..count {
+        eligible[local] = roots[local] == local && single[local] && !lent[local] && match program.types[function.locals[local].ty].kind {
+            TypeKind::Ref { inner, .. } => matches!(program.types[inner].kind, TypeKind::Slice { .. } | TypeKind::Str),
+            _ => false,
+        };
+    }
+    // Loops around each definition. Parameters are defined outside all of them.
+    let mut defined = vec![0usize; count];
+    let mut weight = vec![[0u64; 2]; count];
+    let mut looped = vec![[false; 2]; count];
+    let mut regions = Vec::new();
+    let mut depth = 0usize;
+    for instruction in &function.body {
+        match instruction.op {
+            Op::Loop => { regions.push(true); depth += 1; }
+            Op::If { .. } => regions.push(false),
+            Op::End => if let Some(true) = regions.pop() { depth -= 1; },
+            _ => {}
+        }
+        if let Some(local) = defines(&instruction.op) { defined[local] = depth; }
+        let used = match &instruction.op {
+            Op::Read { place, .. } | Op::Assign { place, .. } | Op::Borrow { place, .. }
+                if place.projections.len() >= 2 && matches!(place.projections[0], Projection::Deref)
+                    && matches!(place.projections[1], Projection::Index(_)) => Some((place.local, [true, true])),
+            Op::Intrinsic { name: IntrinsicOp::VecLen | IntrinsicOp::StrLen, args, .. } => Some((args[0], [false, true])),
+            _ => None,
+        };
+        if let Some((local, read)) = used {
+            let root = roots[local];
+            if !eligible[root] { continue; }
+            for word in 0..2usize {
+                if !read[word] { continue; }
+                weight[root][word] += 1u64 << (depth.min(8) * 3);
+                if depth > defined[root] { looped[root][word] = true; }
+            }
+        }
+    }
+    for local in 0..count {
+        for word in 0..2usize {
+            if !looped[local][word] { continue; }
+            words.push((local, word));
+            let first = spans.first[local];
+            let last = spans.last[local];
+            spans.first.push(first);
+            spans.last.push(last);
+            spans.weight.push(weight[local][word]);
+        }
+    }
+    words
 }
 
 /// The register a scalar parameter arrives in, if nothing changes it on entry.

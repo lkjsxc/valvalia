@@ -558,6 +558,40 @@ Five other small programs did not change. The six larger programs changed by
 user time went from 316.6 s to 320.7 s (+1.3%). The compiler grew by 4,096
 bytes. Keep, for programs that build small vectors often.
 
+## Views and tests of element loops (2026-12-25)
+
+A loop over a slice loaded the address and the count of the view from the frame
+for every element, and each iteration ended with a jump back to its test. Now:
+
+- The address and count of a view that a loop indexes or measures compete for
+  registers like scalars. The view must have one definition and must not be
+  lent itself.
+- A loop test of at most 12 operations is emitted again at the end of the loop.
+- `slice_copy` moves up to 512 bytes with 16-byte or smaller moves. `rep movsb`
+  is slow to start and remains for longer runs.
+
+Every bounds check stays. No checker or interpreter rule changed. User cycles
+per element with user instructions in parentheses, median of three interleaved
+runs on devmain at load 61. Both compilers used the same library. Rust is 1.97
+with `-O`. `put` and `sum` are index loops:
+
+| Case | Rust | Before | After |
+| --- | ---: | ---: | ---: |
+| put 4 u64 | 1.56 (4.52) | 6.75 (25.50) | 4.09 (22.00) |
+| put 64 u64 | 0.64 (1.22) | 2.67 (13.78) | 2.55 (9.81) |
+| put 256 u8 | 0.07 (0.13) | 4.15 (13.21) | 1.89 (9.21) |
+| sum 16 u64 | 2.08 (2.01) | 4.08 (17.75) | 3.49 (13.88) |
+| sum 256 u8 | 0.63 (2.45) | 4.16 (14.24) | 2.30 (10.25) |
+| `fill` 4 u64 | 0.89 (2.89) | 8.85 (29.75) | 8.09 (28.75) |
+| `fill` 64 u8 | 0.08 (0.27) | 2.91 (7.94) | 1.68 (7.64) |
+| `clone_from_slice` 16 u64 | 0.52 (1.63) | 5.81 (5.31) | 2.46 (8.44) |
+| `clone_from_slice` 64 u64 | 0.33 (0.68) | 1.42 (1.33) | 1.20 (4.36) |
+| `for x in v.iter()` 64 u64 | 0.58 (1.26) | 13.25 (50.77) | 15.53 (50.75) |
+
+The six larger programs took 0.4% more to 4.8% fewer instructions. Keep.
+`for x in v.iter()` gains nothing: its cost is the call to `next` and the
+`Option` in memory. Rust also uses vector instructions in these loops.
+
 ## Dense slice operations (2026-12-22)
 
 Move the three CPUID reads and XGETBV from each full-block call to Linux

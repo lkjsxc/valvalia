@@ -1,4 +1,4 @@
-owner src/native.vva shared 444c29494d7cf52dbc44ed45c4b3507158e12884d8176943de21b44e24a90b66
+owner src/native.vva shared f49270d04ca72057f59e433c05bc586205f32c31691a1915375b955596f61856
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -203,11 +203,11 @@ src/native.vva prepare_program
   read_region::emit(&muta,p)
   .bytes.push(0)
   .bytes.extend_from_slice(&data)
-owner src/native/bulk.vva shared ead6c931656ef0a870920840898f7fb94f348bdffc0ec66a1b5a3d3e2f48a362
+owner src/native/bulk.vva shared 8e0640b872202553a30b404f211d9606cf100a43b4e7fbe6dfd92b211adf2c0d
+src/native/bulk.vva copy_run
+  .raw(&[0xf3,0xa4])
 src/native/bulk.vva vec_fill
   .call(self.runtime.reallocate)
-  .raw(&[0xf3,0xa4])
-src/native/bulk.vva slice_copy
   .raw(&[0xf3,0xa4])
 owner src/native/cache.vva fragment/link 5783ed9a103f63751e0679bafffeb1d366c09ca2934bed044d4c1ad9473a3aa5
 src/native/cache.vva encode
@@ -650,7 +650,7 @@ src/native/records.vva decode_node
 src/native/records.vva decode_value
   .word()
 owner src/native/records/tests.vva test c8135ce0556fca6bbe2a44ca6d9e3b6ce03faf02334f258a68bb85b9eacd9db9
-owner src/native/registers.vva shared 775fff8f2bf18c9e514db6c1d0684eb1d70199c118efd551f5b70afc269336fb
+owner src/native/registers.vva shared d832043192b37db6152b563cf0d716678df4cebe8453a7af8b4cbc27d6cc62ee
 owner src/native/scalar.vva shared 0467bbc8129eea975e5ffd672365505399d7cdbfeb14c710c69bbf2a5942714f
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
 owner src/native/simd.vva shared b734ee9ea4fffa91d4b07acc83e663ddc37e34f177c6a8830f0847102973acb0
@@ -681,7 +681,7 @@ src/native/storage.vva read_files
 src/native/storage.vva beneath
   prologue(a,p,256,Span::default())
   .raw(&[0xfc,0xf3,0xa4])
-owner src/native/storage_plan.vva shared 716b2200dc351892512be1b7c08567ee3069add024792ed4b7aae451cf5f1a22
+owner src/native/storage_plan.vva shared 81c9b920290797e9c0f3bee155322c635ae4dc6cafd4efe8f0eaef77123d963d
 owner src/native/uefi.vva firmware 9aaa2a091efb8643b2fad3f7270db46c92fdf28493d9fcf5203ce9350fe9c644
 src/native/uefi.vva encode
   .raw(&[0])

@@ -1,0 +1,12 @@
+// expect: value 129
+// A view defined by an assignment, which a loop indexes but never measures. The
+// loop once read its address and count from registers that nothing had loaded.
+struct Rows<'a> { cells: &'a [u64], width: usize }
+fn assigned(rows: &Rows<'_>, count: usize) -> u64 {
+    let mut sum = 0u64;
+    let mut all = rows.cells;
+    let mut at = 0usize;
+    while at < count { sum += all[at]; at += 1; }
+    sum
+}
+pub fn probe() -> u64 { let a = [5u64, 9, 12, 1, 44, 7, 23, 8, 20]; assigned(&Rows { cells: &a, width: 3 }, 9) }

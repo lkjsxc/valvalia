@@ -1,0 +1,25 @@
+// expect: value 0
+// witness: {}
+// A bulk copy picks its instructions by length. Every short length, and the
+// lengths around each step, copy exactly the slice and nothing beside it.
+fn copies<T: Clone + PartialEq>(old: T, first: T, second: T) -> i64 {
+    let mut wrong = 0i64;
+    let mut lengths: Vec<usize> = Vec::new();
+    for n in 0usize..70 { lengths.push(n); }
+    for n in [127usize, 128, 129, 255, 256, 257, 511, 512, 513, 1025] { lengths.push(n); }
+    for n in lengths {
+        let mut source: Vec<T> = Vec::new();
+        for i in 0usize..n + 2 { source.push(if i * i % 7 < 3 { first.clone() } else { second.clone() }); }
+        let mut target = vec![old.clone(); n + 5];
+        target[3..n + 3].clone_from_slice(&source[1..n + 1]);
+        for i in 0usize..n + 5 {
+            let right = if i >= 3 && i < n + 3 { target[i] == source[i - 2] } else { target[i] == old };
+            if !right { wrong += 1; }
+        }
+    }
+    wrong
+}
+pub fn probe() -> i64 {
+    copies(0u8, 1u8, 200u8) + copies(0i16, -1i16, 300i16) + copies(0u32, 7u32, u32::MAX) + copies(0u64, u64::MAX, 1u64)
+        + copies(0u128, 1u128 << 100u32, 5u128) + copies('a', '\u{10ffff}', 'b')
+}

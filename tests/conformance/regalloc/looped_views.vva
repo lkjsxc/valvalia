@@ -1,0 +1,109 @@
+// expect: value 10015415
+// Loops keep the address and count of a view in registers and repeat a short
+// test at their end. Each function changes something such a loop relies on.
+fn mix(hash: u64, value: u64) -> u64 { (hash * 31 + value) % 1000000007 }
+// More views than registers, all live in the inner loop.
+fn crowd(a: &[u64], b: &[u32], c: &[u8], d: &[i16], e: &str, scale: u64) -> u64 {
+    let mut hash = scale; let mut round = 0usize;
+    while round < 3 {
+        let mut at = 0usize;
+        while at < a.len() {
+            hash = mix(hash, a[at] + b[at % b.len()] as u64 * scale + c[at % c.len()] as u64);
+            if at < d.len() && d[at] < 0 { hash = mix(hash, e.len() as u64); }
+            at += 1;
+        }
+        round += 1;
+    }
+    hash
+}
+// The view itself changes in the loop.
+fn shrinking(values: &[u64]) -> u64 {
+    let mut rest = values; let mut hash = 7u64;
+    while rest.len() > 0 { hash = mix(hash, rest[0]); rest = &rest[1..]; }
+    hash
+}
+// A view defined in an outer loop and indexed in an inner one.
+fn windows(values: &[u64], width: usize) -> u64 {
+    let mut hash = 1u64; let mut start = 0usize;
+    while start + width <= values.len() {
+        let window = &values[start..start + width];
+        let mut at = 0usize;
+        while at < window.len() { hash = mix(hash, window[at]); at += 1; }
+        start += 1;
+    }
+    hash
+}
+// Continue reaches the test again, break and return do not.
+fn leaves(values: &[u64], stop: u64) -> u64 {
+    let mut hash = 3u64; let mut at = 0usize;
+    while at < values.len() {
+        let value = values[at]; at += 1;
+        if value % 3 == 0 { continue; }
+        if value == stop { break; }
+        if value > 1000 { return hash; }
+        hash = mix(hash, value);
+    }
+    mix(hash, at as u64)
+}
+fn labelled(rows: &[u64], columns: &[u64]) -> u64 {
+    let mut hash = 5u64; let mut row = 0usize;
+    'rows: while row < rows.len() {
+        let mut column = 0usize; row += 1;
+        while column < columns.len() {
+            let sum = rows[row - 1] + columns[column]; column += 1;
+            if sum % 5 == 0 { continue 'rows; }
+            if sum % 11 == 0 { break 'rows; }
+            hash = mix(hash, sum);
+        }
+    }
+    mix(hash, row as u64)
+}
+fn once(values: &[u64]) -> u64 { while values.len() > 2 { return values[2]; } 9 }
+// Writes through an exclusive view, with a call that changes caller-saved registers.
+fn put(target: &mut [u64], from: &[u64]) -> u64 {
+    let mut at = 0usize; let mut hash = 0u64;
+    while at < target.len() { target[at] = from[at % from.len()] + once(from); hash = mix(hash, target[at]); at += 1; }
+    hash
+}
+// The test reads through the view, and its value is used after the loop.
+fn search(values: &[u64], wanted: u64) -> u64 {
+    let mut at = 0usize;
+    while values[at] != wanted { at += 1; }
+    at as u64 * 100 + values[at]
+}
+fn count_down(from: u64) -> u64 { let mut left = from; let mut steps = 0u64; while !(left <= 1) { left /= 2; steps += 1; } steps }
+// Views defined by an assignment, before the loop and inside an outer one.
+struct Rows<'a> { cells: &'a [u64], width: usize }
+fn assigned(rows: &Rows<'_>) -> u64 {
+    let mut hash = 11u64; let mut row = 0usize;
+    let mut all = rows.cells;
+    let mut at = 0usize;
+    while at < all.len() { hash = mix(hash, all[at]); at += 1; }
+    while (row + 1) * rows.width <= rows.cells.len() {
+        let line; let start = row * rows.width;
+        line = &rows.cells[start..start + rows.width];
+        let mut column = 0usize;
+        while column < line.len() { hash = mix(hash, line[column] + all[column]); column += 1; }
+        row += 1;
+    }
+    hash
+}
+// Only indexed, never measured, so nothing else reads the view.
+fn indexed(rows: &Rows<'_>, count: usize) -> u64 {
+    let mut hash = 0u64; let mut all = rows.cells; let mut at = 0usize;
+    while at < count { hash = mix(hash, all[at]); at += 1; }
+    hash
+}
+pub fn probe() -> u64 {
+    let a = [5u64, 9, 12, 1, 44, 7, 23, 8, 30]; let b = [3u32, 8, 1]; let c = [250u8, 4]; let d = [1i16, -4, 6, -9];
+    let mut hash = crowd(&a, &b, &c, &d, "seven b", 13);
+    hash = mix(hash, shrinking(&a)); hash = mix(hash, windows(&a, 4)); hash = mix(hash, windows(&a, 10));
+    hash = mix(hash, leaves(&a, 23)); hash = mix(hash, leaves(&[2, 4, 2000, 5], 1)); hash = mix(hash, leaves(&[], 1));
+    hash = mix(hash, labelled(&a, &[1, 2, 7])); hash = mix(hash, once(&a)); hash = mix(hash, once(&[]));
+    let mut target = [0u64; 11];
+    hash = mix(hash, put(&mut target, &a)); hash = mix(hash, target[10]);
+    hash = mix(hash, assigned(&Rows { cells: &a, width: 3 }));
+    hash = mix(hash, indexed(&Rows { cells: &a, width: 3 }, 9));
+    hash = mix(hash, search(&a, 23)); hash = mix(hash, count_down(1000));
+    hash
+}
