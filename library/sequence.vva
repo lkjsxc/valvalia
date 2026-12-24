@@ -822,6 +822,22 @@ impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for SliceSplit<'a, T, F>
         Option::Some(&items[start..])
     }
 }
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::DoubleEndedIterator for SliceSplit<'a, T, F> {
+    fn next_back(&mut self) -> Option<&'a [T]> {
+        if self.done { return Option::None; }
+        let items = self.items;
+        let mut at = items.len();
+        while at > self.start {
+            at -= 1;
+            if (self.predicate)(&items[at]) {
+                self.items = &items[..at];
+                return Option::Some(&items[at + 1..]);
+            }
+        }
+        self.done = true;
+        Option::Some(&items[self.start..])
+    }
+}
 pub trait SliceSplitSource<T> {
     fn split<'a, F: FnMut(&T) -> bool>(&'a self, predicate: F) -> SliceSplit<'a, T, F>;
 }
@@ -834,6 +850,10 @@ impl<T> SliceSplitSource<T> for [T] {
             done: false,
         }
     }
+}
+
+impl<T> SliceSplitSource<T> for Vec<T> {
+    fn split<'a, F: FnMut(&T) -> bool>(&'a self, predicate: F) -> SliceSplit<'a, T, F> { self.as_slice().split(predicate) }
 }
 
 /// Predicate split that stops after `left` pieces; the last one is the rest.
@@ -910,6 +930,197 @@ impl<T, const N: usize> SliceParts<T> for [T; N] {
     fn split_at_checked<'a>(&'a self, mid: usize) -> Option<(&'a [T], &'a [T])> { self.as_slice().split_at_checked(mid) }
     fn rchunks<'a>(&'a self, size: usize) -> RChunks<'a, T> { self.as_slice().rchunks(size) }
     fn splitn<'a, F: FnMut(&T) -> bool>(&'a self, n: usize, predicate: F) -> SliceSplitN<'a, T, F> { self.as_slice().splitn(n, predicate) }
+}
+
+/// Predicate split in which each piece keeps the element that ended it.
+pub struct SplitInclusive<'a, T, F> {
+    items: &'a [T],
+    predicate: F,
+}
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for SplitInclusive<'a, T, F> {
+    type Item = &'a [T];
+    fn next(&mut self) -> Option<&'a [T]> {
+        let items = self.items;
+        if items.len() == 0 { return Option::None; }
+        let mut end = 0usize;
+        while end < items.len() {
+            end += 1;
+            if (self.predicate)(&items[end - 1]) { break; }
+        }
+        self.items = &items[end..];
+        Option::Some(&items[..end])
+    }
+}
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::DoubleEndedIterator for SplitInclusive<'a, T, F> {
+    fn next_back(&mut self) -> Option<&'a [T]> {
+        let items = self.items;
+        if items.len() == 0 { return Option::None; }
+        // The last element ends the last piece whether or not it matches.
+        let mut start = items.len() - 1;
+        while start > 0 && !(self.predicate)(&items[start - 1]) { start -= 1; }
+        self.items = &items[..start];
+        Option::Some(&items[start..])
+    }
+}
+/// Predicate split that starts with the last piece.
+pub struct RSplit<'a, T, F> {
+    pieces: SliceSplit<'a, T, F>,
+}
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for RSplit<'a, T, F> {
+    type Item = &'a [T];
+    fn next(&mut self) -> Option<&'a [T]> { self.pieces.next_back() }
+}
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::DoubleEndedIterator for RSplit<'a, T, F> {
+    fn next_back(&mut self) -> Option<&'a [T]> { self.pieces.next() }
+}
+/// As SliceSplitN from the end; the last piece is everything in front.
+pub struct RSplitN<'a, T, F> {
+    pieces: SliceSplit<'a, T, F>,
+    left: usize,
+}
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for RSplitN<'a, T, F> {
+    type Item = &'a [T];
+    fn next(&mut self) -> Option<&'a [T]> {
+        if self.left == 0 { return Option::None; }
+        self.left -= 1;
+        if self.left > 0 { return self.pieces.next_back(); }
+        if self.pieces.done { return Option::None; }
+        self.pieces.done = true;
+        Option::Some(self.pieces.items)
+    }
+}
+/// Groups of exactly `size` elements counted from the end; `remainder` is the
+/// part at the front that fills none.
+pub struct RChunksExact<'a, T> {
+    groups: ChunksExact<'a, T>,
+}
+impl<'a, T> RChunksExact<'a, T> {
+    pub fn remainder(&self) -> &'a [T] { self.groups.rest }
+}
+impl<'a, T> crate::iter::Iterator for RChunksExact<'a, T> {
+    type Item = &'a [T];
+    fn next(&mut self) -> Option<&'a [T]> { self.groups.next_back() }
+}
+impl<'a, T> crate::iter::DoubleEndedIterator for RChunksExact<'a, T> {
+    fn next_back(&mut self) -> Option<&'a [T]> { self.groups.next() }
+}
+impl<'a, T> crate::iter::ExactSizeIterator for RChunksExact<'a, T> {
+    fn len(&self) -> usize { self.groups.len() }
+}
+impl<'a, T> crate::iter::ExactSizeIterator for RChunks<'a, T> {
+    fn len(&self) -> usize { group_count(self.items.len(), self.size) }
+}
+fn group_count(length: usize, size: usize) -> usize { if length == 0 { 0 } else { (length - 1) / size + 1 } }
+
+/// Lends each group in turn. A group borrows the iterator for one step, as with
+/// iter_mut, so these are not Iterators and `for` does not take them.
+pub struct ChunksMut<'a, T> { items: &'a mut [T], size: usize, start: usize }
+impl<'a, T> ChunksMut<'a, T> {
+    pub fn next(&mut self) -> Option<&mut [T]> {
+        let start = self.start;
+        let remaining = self.items.len() - start;
+        if remaining == 0 { return Option::None; }
+        self.start = if remaining < self.size { self.items.len() } else { start + self.size };
+        Option::Some(&mut self.items[start..self.start])
+    }
+    pub fn len(&self) -> usize { group_count(self.items.len() - self.start, self.size) }
+    pub fn for_each<G: FnMut(&mut [T])>(mut self, mut function: G) {
+        while let Option::Some(group) = self.next() { function(group); }
+    }
+}
+pub struct SplitMut<'a, T, F> { items: &'a mut [T], predicate: F, start: usize, done: bool }
+impl<'a, T, F: FnMut(&T) -> bool> SplitMut<'a, T, F> {
+    pub fn next(&mut self) -> Option<&mut [T]> {
+        if self.done { return Option::None; }
+        let start = self.start;
+        let mut end = start;
+        while end < self.items.len() && !(self.predicate)(&self.items[end]) { end += 1; }
+        if end == self.items.len() { self.done = true; } else { self.start = end + 1; }
+        Option::Some(&mut self.items[start..end])
+    }
+    pub fn for_each<G: FnMut(&mut [T])>(mut self, mut function: G) {
+        while let Option::Some(group) = self.next() { function(group); }
+    }
+}
+pub struct SplitInclusiveMut<'a, T, F> { items: &'a mut [T], predicate: F, start: usize }
+impl<'a, T, F: FnMut(&T) -> bool> SplitInclusiveMut<'a, T, F> {
+    pub fn next(&mut self) -> Option<&mut [T]> {
+        let start = self.start;
+        if start == self.items.len() { return Option::None; }
+        let mut end = start;
+        while end < self.items.len() {
+            end += 1;
+            if (self.predicate)(&self.items[end - 1]) { break; }
+        }
+        self.start = end;
+        Option::Some(&mut self.items[start..end])
+    }
+    pub fn for_each<G: FnMut(&mut [T])>(mut self, mut function: G) {
+        while let Option::Some(group) = self.next() { function(group); }
+    }
+}
+pub struct ChunkByMut<'a, T, F> { items: &'a mut [T], together: F, start: usize }
+impl<'a, T, F: FnMut(&T, &T) -> bool> ChunkByMut<'a, T, F> {
+    pub fn next(&mut self) -> Option<&mut [T]> {
+        let start = self.start;
+        if start == self.items.len() { return Option::None; }
+        let mut end = start + 1;
+        while end < self.items.len() && (self.together)(&self.items[end - 1], &self.items[end]) { end += 1; }
+        self.start = end;
+        Option::Some(&mut self.items[start..end])
+    }
+    pub fn for_each<G: FnMut(&mut [T])>(mut self, mut function: G) {
+        while let Option::Some(group) = self.next() { function(group); }
+    }
+}
+
+/// Groups by predicate or size; Vec and arrays forward to their whole slice.
+pub trait SliceGroups<T> {
+    fn split_inclusive<'a, F: FnMut(&T) -> bool>(&'a self, predicate: F) -> SplitInclusive<'a, T, F>;
+    fn rsplit<'a, F: FnMut(&T) -> bool>(&'a self, predicate: F) -> RSplit<'a, T, F>;
+    fn rsplitn<'a, F: FnMut(&T) -> bool>(&'a self, n: usize, predicate: F) -> RSplitN<'a, T, F>;
+    fn rchunks_exact<'a>(&'a self, size: usize) -> RChunksExact<'a, T>;
+    fn chunks_mut<'a>(&'a mut self, size: usize) -> ChunksMut<'a, T>;
+    fn split_mut<'a, F: FnMut(&T) -> bool>(&'a mut self, predicate: F) -> SplitMut<'a, T, F>;
+    fn split_inclusive_mut<'a, F: FnMut(&T) -> bool>(&'a mut self, predicate: F) -> SplitInclusiveMut<'a, T, F>;
+    fn chunk_by_mut<'a, F: FnMut(&T, &T) -> bool>(&'a mut self, together: F) -> ChunkByMut<'a, T, F>;
+}
+impl<T> SliceGroups<T> for [T] {
+    fn split_inclusive<'a, F: FnMut(&T) -> bool>(&'a self, predicate: F) -> SplitInclusive<'a, T, F> { SplitInclusive { items: self, predicate } }
+    fn rsplit<'a, F: FnMut(&T) -> bool>(&'a self, predicate: F) -> RSplit<'a, T, F> { RSplit { pieces: self.split(predicate) } }
+    fn rsplitn<'a, F: FnMut(&T) -> bool>(&'a self, n: usize, predicate: F) -> RSplitN<'a, T, F> { RSplitN { pieces: self.split(predicate), left: n } }
+    fn rchunks_exact<'a>(&'a self, size: usize) -> RChunksExact<'a, T> {
+        if size == 0 { panic!("chunk size must be non-zero"); }
+        let short = self.len() % size;
+        RChunksExact { groups: ChunksExact { items: &self[short..], rest: &self[..short], size, start: 0 } }
+    }
+    fn chunks_mut<'a>(&'a mut self, size: usize) -> ChunksMut<'a, T> {
+        if size == 0 { panic!("chunk size must be non-zero"); }
+        ChunksMut { items: self, size, start: 0 }
+    }
+    fn split_mut<'a, F: FnMut(&T) -> bool>(&'a mut self, predicate: F) -> SplitMut<'a, T, F> { SplitMut { items: self, predicate, start: 0, done: false } }
+    fn split_inclusive_mut<'a, F: FnMut(&T) -> bool>(&'a mut self, predicate: F) -> SplitInclusiveMut<'a, T, F> { SplitInclusiveMut { items: self, predicate, start: 0 } }
+    fn chunk_by_mut<'a, F: FnMut(&T, &T) -> bool>(&'a mut self, together: F) -> ChunkByMut<'a, T, F> { ChunkByMut { items: self, together, start: 0 } }
+}
+impl<T> SliceGroups<T> for Vec<T> {
+    fn split_inclusive<'a, F: FnMut(&T) -> bool>(&'a self, predicate: F) -> SplitInclusive<'a, T, F> { self.as_slice().split_inclusive(predicate) }
+    fn rsplit<'a, F: FnMut(&T) -> bool>(&'a self, predicate: F) -> RSplit<'a, T, F> { self.as_slice().rsplit(predicate) }
+    fn rsplitn<'a, F: FnMut(&T) -> bool>(&'a self, n: usize, predicate: F) -> RSplitN<'a, T, F> { self.as_slice().rsplitn(n, predicate) }
+    fn rchunks_exact<'a>(&'a self, size: usize) -> RChunksExact<'a, T> { self.as_slice().rchunks_exact(size) }
+    fn chunks_mut<'a>(&'a mut self, size: usize) -> ChunksMut<'a, T> { self.as_mut_slice().chunks_mut(size) }
+    fn split_mut<'a, F: FnMut(&T) -> bool>(&'a mut self, predicate: F) -> SplitMut<'a, T, F> { self.as_mut_slice().split_mut(predicate) }
+    fn split_inclusive_mut<'a, F: FnMut(&T) -> bool>(&'a mut self, predicate: F) -> SplitInclusiveMut<'a, T, F> { self.as_mut_slice().split_inclusive_mut(predicate) }
+    fn chunk_by_mut<'a, F: FnMut(&T, &T) -> bool>(&'a mut self, together: F) -> ChunkByMut<'a, T, F> { self.as_mut_slice().chunk_by_mut(together) }
+}
+impl<T, const N: usize> SliceGroups<T> for [T; N] {
+    fn split_inclusive<'a, F: FnMut(&T) -> bool>(&'a self, predicate: F) -> SplitInclusive<'a, T, F> { self.as_slice().split_inclusive(predicate) }
+    fn rsplit<'a, F: FnMut(&T) -> bool>(&'a self, predicate: F) -> RSplit<'a, T, F> { self.as_slice().rsplit(predicate) }
+    fn rsplitn<'a, F: FnMut(&T) -> bool>(&'a self, n: usize, predicate: F) -> RSplitN<'a, T, F> { self.as_slice().rsplitn(n, predicate) }
+    fn rchunks_exact<'a>(&'a self, size: usize) -> RChunksExact<'a, T> { self.as_slice().rchunks_exact(size) }
+    fn chunks_mut<'a>(&'a mut self, size: usize) -> ChunksMut<'a, T> { self.as_mut_slice().chunks_mut(size) }
+    fn split_mut<'a, F: FnMut(&T) -> bool>(&'a mut self, predicate: F) -> SplitMut<'a, T, F> { self.as_mut_slice().split_mut(predicate) }
+    fn split_inclusive_mut<'a, F: FnMut(&T) -> bool>(&'a mut self, predicate: F) -> SplitInclusiveMut<'a, T, F> { self.as_mut_slice().split_inclusive_mut(predicate) }
+    fn chunk_by_mut<'a, F: FnMut(&T, &T) -> bool>(&'a mut self, together: F) -> ChunkByMut<'a, T, F> { self.as_mut_slice().chunk_by_mut(together) }
 }
 
 /// Normalize a usize range against a length, panicking as slice indexing does.
@@ -1279,6 +1490,20 @@ impl<'a, T> crate::iter::Iterator for Chunks<'a, T> {
         Option::Some(&items[start..end])
     }
 }
+impl<'a, T> crate::iter::DoubleEndedIterator for Chunks<'a, T> {
+    fn next_back(&mut self) -> Option<&'a [T]> {
+        let items = self.items;
+        let remaining = items.len() - self.start;
+        if remaining == 0 { return Option::None; }
+        let short = remaining % self.size;
+        let cut = items.len() - if short == 0 { self.size } else { short };
+        self.items = &items[..cut];
+        Option::Some(&items[cut..])
+    }
+}
+impl<'a, T> crate::iter::ExactSizeIterator for Chunks<'a, T> {
+    fn len(&self) -> usize { group_count(self.items.len() - self.start, self.size) }
+}
 /// Groups of exactly `size` elements; `remainder` is the tail that fills none.
 pub struct ChunksExact<'a, T> {
     items: &'a [T],
@@ -1299,6 +1524,18 @@ impl<'a, T> crate::iter::Iterator for ChunksExact<'a, T> {
         Option::Some(&items[start..start + self.size])
     }
 }
+impl<'a, T> crate::iter::DoubleEndedIterator for ChunksExact<'a, T> {
+    fn next_back(&mut self) -> Option<&'a [T]> {
+        let items = self.items;
+        if self.start == items.len() { return Option::None; }
+        let cut = items.len() - self.size;
+        self.items = &items[..cut];
+        Option::Some(&items[cut..])
+    }
+}
+impl<'a, T> crate::iter::ExactSizeIterator for ChunksExact<'a, T> {
+    fn len(&self) -> usize { (self.items.len() - self.start) / self.size }
+}
 pub struct Windows<'a, T> {
     items: &'a [T],
     size: usize,
@@ -1314,6 +1551,21 @@ impl<'a, T> crate::iter::Iterator for Windows<'a, T> {
         }
         self.start = start + 1;
         Option::Some(&items[start..start + self.size])
+    }
+}
+impl<'a, T> crate::iter::DoubleEndedIterator for Windows<'a, T> {
+    fn next_back(&mut self) -> Option<&'a [T]> {
+        let items = self.items;
+        let end = items.len();
+        if end - self.start < self.size { return Option::None; }
+        self.items = &items[..end - 1];
+        Option::Some(&items[end - self.size..])
+    }
+}
+impl<'a, T> crate::iter::ExactSizeIterator for Windows<'a, T> {
+    fn len(&self) -> usize {
+        let remaining = self.items.len() - self.start;
+        if remaining < self.size { 0 } else { remaining - self.size + 1 }
     }
 }
 
@@ -1333,6 +1585,16 @@ impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::Iterator for ChunkBy<'a, T, F
         while end < items.len() && (self.together)(&items[end - 1], &items[end]) { end += 1; }
         self.start = end;
         Option::Some(&items[start..end])
+    }
+}
+impl<'a, T, F: FnMut(&T, &T) -> bool> crate::iter::DoubleEndedIterator for ChunkBy<'a, T, F> {
+    fn next_back(&mut self) -> Option<&'a [T]> {
+        let items = self.items;
+        if self.start == items.len() { return Option::None; }
+        let mut start = items.len() - 1;
+        while start > self.start && (self.together)(&items[start - 1], &items[start]) { start -= 1; }
+        self.items = &items[..start];
+        Option::Some(&items[start..])
     }
 }
 

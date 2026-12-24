@@ -1,0 +1,24 @@
+// expect: value 0
+// Exclusive groups are lent one at a time, so `while let` and `for_each` visit them.
+fn odd(value: &i32) -> bool { value % 2 != 0 }
+pub fn probe() -> i32 {
+    let mut v = vec![2, 1, 4, 6, 3, 8, 5];
+    let mut chunks = v.chunks_mut(3);
+    while let Some(chunk) = chunks.next() { chunk[0] += 10; chunk.reverse(); }
+    if v != vec![4, 1, 12, 8, 3, 16, 15] { return 1; }
+    v.split_mut(odd).for_each(|piece| if let Some(first) = piece.first_mut() { *first = 0; });
+    if v != vec![0, 1, 0, 8, 3, 0, 15] { return 2; }
+    let mut a = [2, 1, 4, 6, 3, 8, 5];
+    let mut ends = a.split_inclusive_mut(odd);
+    while let Some(piece) = ends.next() { let last = piece.len() - 1; piece[last] = -piece[last]; }
+    if a != [2, -1, 4, 6, -3, 8, -5] { return 3; }
+    let mut runs = 0;
+    a[1..].chunk_by_mut(|x, y| x <= y).for_each(|run| { runs += 1; run[0] = 100 * runs; });
+    if a != [2, 100, 4, 6, 200, 8, 300] || runs != 3 { return 4; }
+    let mut none: [i32; 0] = [];
+    if none.chunks_mut(2).next().is_some() || none.split_inclusive_mut(odd).next().is_some() || none.chunk_by_mut(|_, _| true).next().is_some() { return 5; }
+    let mut pieces = 0;
+    none.split_mut(odd).for_each(|piece| pieces += 1 + piece.len());
+    if pieces != 1 { return 6; }
+    0
+}

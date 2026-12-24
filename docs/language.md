@@ -1199,6 +1199,15 @@ reads `2` as usize. Slices, Vec and arrays share
 `split_at_checked`, `rchunks` (also from the back) and `splitn`, and Vec has
 `extend_from_within`
 ([cases](../tests/conformance/library_slice5/slice_parts.vva)).
+They also share `split`, `split_inclusive`, `rsplit`, `rsplitn` and
+`rchunks_exact`
+([cases](../tests/conformance/library_slice5/slice_groups.vva)). Chunks, windows,
+splits and `chunk_by` run from both ends, and the ones of a fixed size have a
+`len`. `chunks_mut`, `split_mut`, `split_inclusive_mut` and `chunk_by_mut` lend
+one group at a time like `iter_mut`: use `while let` or `for_each`, not `for`
+([cases](../tests/conformance/library_slice5/slice_groups_mut.vva)). Views of a
+slice as arrays (`as_chunks`, `first_chunk`, `array_windows`, `as_flattened`) are
+not available: no IR operation changes a slice view into an array view.
 Slices and Vec share `split_at`, `chunks`, `chunks_exact`,
 `windows` and the `binary_search` family, which follows Rust 1.97's probe order,
 so duplicates return the same index. `chunks_exact(size)` returns

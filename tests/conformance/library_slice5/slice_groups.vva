@@ -1,0 +1,46 @@
+// expect: value 0
+// Shared slice views from both ends on Vec, arrays and subslices, compared with rustc 1.97.
+fn odd(value: &i32) -> bool { value % 2 != 0 }
+pub fn probe() -> i32 {
+    let v = vec![2, 1, 4, 6, 3, 8, 5];
+    let a = [2, 1, 4, 6, 3, 8, 5];
+    let s = &v[1..6];
+    if format!("{:?}", v.split_inclusive(odd).collect::<Vec<_>>()) != "[[2, 1], [4, 6, 3], [8, 5]]" { return 1; }
+    if format!("{:?}", s.split_inclusive(odd).rev().collect::<Vec<_>>()) != "[[8], [4, 6, 3], [1]]" { return 2; }
+    if format!("{:?}", a.rsplit(odd).collect::<Vec<_>>()) != "[[], [8], [4, 6], [2]]" { return 3; }
+    if format!("{:?}", a.split(odd).rev().collect::<Vec<_>>()) != "[[], [8], [4, 6], [2]]" { return 4; }
+    if format!("{:?}", v.rsplit(odd).rev().collect::<Vec<_>>()) != "[[2], [4, 6], [8], []]" { return 5; }
+    if format!("{:?} {:?}", v.rsplitn(2, odd).collect::<Vec<_>>(), v.rsplitn(9, odd).count()) != "[[], [2, 1, 4, 6, 3, 8]] 4" { return 6; }
+    if v.rsplitn(0, odd).next().is_some() || v.rsplitn(1, odd).next() != Some(&v[..]) { return 7; }
+    let groups = v.rchunks_exact(3);
+    if groups.remainder() != &[2][..] || format!("{:?}", groups.collect::<Vec<_>>()) != "[[3, 8, 5], [1, 4, 6]]" { return 8; }
+    if format!("{:?}", a.rchunks_exact(3).rev().collect::<Vec<_>>()) != "[[1, 4, 6], [3, 8, 5]]" { return 9; }
+    if format!("{:?}", v.chunks(3).rev().collect::<Vec<_>>()) != "[[5], [6, 3, 8], [2, 1, 4]]" { return 10; }
+    if format!("{:?}", a.chunks_exact(3).rev().collect::<Vec<_>>()) != "[[6, 3, 8], [2, 1, 4]]" { return 11; }
+    if format!("{:?}", s.windows(4).rev().collect::<Vec<_>>()) != "[[4, 6, 3, 8], [1, 4, 6, 3]]" { return 12; }
+    if format!("{:?}", v.chunk_by(|a, b| a <= b).rev().collect::<Vec<_>>()) != "[[5], [3, 8], [1, 4, 6], [2]]" { return 13; }
+    // Both ends meet without repeating or losing an element.
+    let mut chunks = v.chunks(2);
+    if (chunks.next_back(), chunks.next(), chunks.next_back(), chunks.next(), chunks.next(), chunks.next_back())
+        != (Some(&v[6..]), Some(&v[..2]), Some(&v[4..6]), Some(&v[2..4]), None, None) { return 14; }
+    let mut windows = v.windows(6);
+    if (windows.next(), windows.next_back(), windows.next(), windows.next_back()) != (Some(&v[..6]), Some(&v[1..]), None, None) { return 15; }
+    let mut pieces = v.split(odd);
+    if (pieces.next(), pieces.next_back(), pieces.next_back(), pieces.next(), pieces.next_back(), pieces.next())
+        != (Some(&v[..1]), Some(&v[7..]), Some(&v[5..6]), Some(&v[2..4]), None, None) { return 16; }
+    let mut runs = v.chunk_by(|a, b| a <= b);
+    if (runs.next(), runs.next_back(), runs.next_back(), runs.next(), runs.next_back()) != (Some(&v[..1]), Some(&v[6..]), Some(&v[4..6]), Some(&v[1..4]), None) { return 17; }
+    let mut closed = v.split_inclusive(odd);
+    if (closed.next_back(), closed.next(), closed.next(), closed.next_back()) != (Some(&v[5..]), Some(&v[..2]), Some(&v[2..5]), None) { return 18; }
+    let none: Vec<i32> = Vec::new();
+    if none.split_inclusive(odd).next().is_some() || none.split(odd).count() != 1 || none.rsplit(odd).next_back() != Some(&[][..])
+        || none.chunks(2).next_back().is_some() || none.windows(1).next_back().is_some() || none.chunk_by(|_, _| true).next_back().is_some()
+        || none.rchunks_exact(2).next().is_some() { return 19; }
+    if (v.chunks(3).len(), v.chunks_exact(3).len(), v.windows(3).len(), v.rchunks(3).len(), a.rchunks_exact(3).len(), none.windows(2).len()) != (3, 2, 5, 3, 2, 0) { return 20; }
+    if v.chunks(3).enumerate().rev().map(|(at, group)| at * group.len()).collect::<Vec<_>>() != vec![2, 3, 0] { return 21; }
+    // Each element is tested once per pass.
+    let mut calls = 0;
+    let count = v.split_inclusive(|x| { calls += 1; *x > 5 }).count();
+    if count != 3 || calls != 7 { return 22; }
+    0
+}

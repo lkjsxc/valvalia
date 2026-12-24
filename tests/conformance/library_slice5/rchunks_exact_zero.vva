@@ -1,0 +1,6 @@
+// expect: trap R0004
+// A zero group size panics before any group is read, as in Rust.
+pub fn probe() -> i32 {
+    let values = vec![1i32, 2, 3];
+    values.rchunks_exact(0).count() as i32
+}
