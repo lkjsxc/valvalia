@@ -11,6 +11,26 @@ pub trait Deref {
     fn deref(&self) -> &Self::Target;
 }
 
+/// The exclusive counterpart. `&mut str` has no representation, so String
+/// implements only Deref.
+pub trait DerefMut: Deref {
+    fn deref_mut(&mut self) -> &mut Self::Target;
+}
+impl<T> Deref for Vec<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] { self.as_slice() }
+}
+impl<T> DerefMut for Vec<T> {
+    fn deref_mut(&mut self) -> &mut [T] { self.as_mut_slice() }
+}
+impl<T> Deref for Box<T> {
+    type Target = T;
+    fn deref(&self) -> &T { &**self }
+}
+impl<T> DerefMut for Box<T> {
+    fn deref_mut(&mut self) -> &mut T { &mut **self }
+}
+
 pub fn __valvalia_deref<T: ?Sized + Deref>(value: &T) -> &T::Target {
     value.deref()
 }

@@ -1,0 +1,67 @@
+// expect: value 42
+// witness: {}
+struct Node { value: i64, next: Option<Box<Node>> }
+
+fn total(first: Option<&Node>) -> i64 {
+    let mut sum = 0i64;
+    let mut at = first;
+    while let Some(node) = at { sum += node.value; at = node.next.as_deref(); }
+    sum
+}
+
+pub fn probe() -> i64 {
+    // as_deref and as_deref_mut reach the referent of the payload.
+    let mut list = Some(Box::new(Node { value: 1, next: Some(Box::new(Node { value: 2, next: None })) }));
+    if let Some(node) = list.as_deref_mut() {
+        node.value = 10;
+        if let Some(next) = node.next.as_deref_mut() { next.value = 20; }
+    }
+    assert!(total(list.as_deref()) == 30);
+    let mut items = Some(vec![1i64, 2]);
+    items.as_deref_mut().unwrap()[0] = 5;
+    assert!(items.as_deref() == Some(&[5i64, 2][..]));
+    let mut none: Option<Vec<i64>> = None;
+    assert!(none.as_deref_mut().is_none() && none.as_deref().is_none());
+
+    let mut ok: Result<Vec<i64>, String> = Ok(vec![3i64]);
+    if let Ok(view) = ok.as_deref_mut() { view[0] += 1; }
+    assert!(ok.as_deref().unwrap() == &[4i64][..]);
+    let mut err: Result<Vec<i64>, String> = Err(String::from("bad"));
+    if let Err(text) = err.as_deref_mut() { text.push('!'); }
+    assert!(err.as_deref().unwrap_err() == "bad!");
+    let text: Result<String, i64> = Ok(String::from("own"));
+    assert!(text.as_deref() == Ok("own"));
+
+    // copied and cloned replace a borrowed success and keep the error.
+    let number = 7i64;
+    let shared: Result<&i64, i64> = Ok(&number);
+    let failed: Result<&i64, i64> = Err(8);
+    assert!(shared.copied() == Ok(7) && failed.copied() == Err(8) && failed.cloned() == Err(8));
+    let word = String::from("word");
+    let owned: Result<&String, i64> = Ok(&word);
+    assert!(owned.cloned() == Ok(String::from("word")));
+    let mut cell = 9i64;
+    let exclusive: Result<&mut i64, i64> = Ok(&mut cell);
+    assert!(exclusive.copied() == Ok(9));
+    let mut name = String::from("name");
+    let exclusive: Result<&mut String, i64> = Ok(&mut name);
+    assert!(exclusive.cloned().unwrap() == "name");
+
+    // Every Ok orders before every Err.
+    let small: Result<i64, i64> = Ok(1);
+    let large: Result<i64, i64> = Ok(2);
+    let error: Result<i64, i64> = Err(0);
+    assert!(small < large && large < error && error > small && small <= small && !(error < large));
+    assert!(small.max(error) == Err(0) && small.min(large) == Ok(1));
+    assert!(small.cmp(&error) == std::cmp::Ordering::Less);
+    let mut all = vec![Err(1i64), Ok(5i64), Err(0i64), Ok(4i64)];
+    all.sort();
+    assert!(all == vec![Ok(4i64), Ok(5), Err(0), Err(1)]);
+    let unordered: Result<f64, i64> = Ok(f64::NAN);
+    assert!(unordered.partial_cmp(&unordered).is_none());
+
+    let refused: Result<i64, i64> = Err(12);
+    let message = String::from("dynamic");
+    let other: Result<i64, i64> = Err(30);
+    refused.expect_err("literal") + other.expect_err(message.as_str())
+}

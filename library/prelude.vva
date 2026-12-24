@@ -164,6 +164,13 @@ impl<T> Option<T> {
         }
     }
 
+    pub fn as_deref_mut(&mut self) -> Option<&mut <T as crate::ops::Deref>::Target> where T: crate::ops::DerefMut {
+        match self {
+            Option::Some(value) => Option::Some(value.deref_mut()),
+            Option::None => Option::None,
+        }
+    }
+
     pub fn get_or_insert_with<F: FnOnce() -> T>(&mut self, function: F) -> &mut T {
         if self.is_none() {
             *self = Option::Some(function());
@@ -179,7 +186,7 @@ impl<T> Option<T> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Result<T, E> {
     Ok(T),
     Err(E),
@@ -234,6 +241,27 @@ impl<T, E> Result<T, E> {
         match self {
             Result::Ok(value) => return value,
             Result::Err(_) => panic!("called Result::expect on Err; static trap text keeps only a string-literal message and omits the error payload"),
+        }
+    }
+
+    pub fn as_deref(&self) -> Result<&<T as crate::ops::Deref>::Target, &E> where T: crate::ops::Deref {
+        match self {
+            Result::Ok(value) => Result::Ok(value.deref()),
+            Result::Err(error) => Result::Err(error),
+        }
+    }
+    pub fn as_deref_mut(&mut self) -> Result<&mut <T as crate::ops::Deref>::Target, &mut E> where T: crate::ops::DerefMut {
+        match self {
+            Result::Ok(value) => Result::Ok(value.deref_mut()),
+            Result::Err(error) => Result::Err(error),
+        }
+    }
+
+    // As Result::expect, a string-literal message is the call site's trap text.
+    pub fn expect_err(self, _message: &str) -> E {
+        match self {
+            Result::Err(value) => return value,
+            Result::Ok(_) => panic!("called Result::expect_err on Ok; static trap text keeps only a string-literal message and omits the success payload"),
         }
     }
 
@@ -483,6 +511,39 @@ impl<'a, T: Clone> Option<&'a mut T> {
         match self {
             Option::Some(value) => Option::Some((*value).clone()),
             Option::None => Option::None,
+        }
+    }
+}
+
+impl<'a, T: Copy, E> Result<&'a T, E> {
+    pub fn copied(self) -> Result<T, E> {
+        match self {
+            Result::Ok(value) => Result::Ok(*value),
+            Result::Err(error) => Result::Err(error),
+        }
+    }
+}
+impl<'a, T: Clone, E> Result<&'a T, E> {
+    pub fn cloned(self) -> Result<T, E> {
+        match self {
+            Result::Ok(value) => Result::Ok((*value).clone()),
+            Result::Err(error) => Result::Err(error),
+        }
+    }
+}
+impl<'a, T: Copy, E> Result<&'a mut T, E> {
+    pub fn copied(self) -> Result<T, E> {
+        match self {
+            Result::Ok(value) => Result::Ok(*value),
+            Result::Err(error) => Result::Err(error),
+        }
+    }
+}
+impl<'a, T: Clone, E> Result<&'a mut T, E> {
+    pub fn cloned(self) -> Result<T, E> {
+        match self {
+            Result::Ok(value) => Result::Ok((*value).clone()),
+            Result::Err(error) => Result::Err(error),
         }
     }
 }

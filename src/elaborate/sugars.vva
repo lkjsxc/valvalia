@@ -191,14 +191,14 @@ impl Builder<'_, '_> {
 }
 
 impl Builder<'_, '_> {
-    /// `expect("literal")` on the source Option or Result traps at the call
-    /// site with the literal as its text, as Rust reports the caller and the
-    /// message. Trap text is static IR data, so any other message expression
-    /// uses the library method and its fixed text. Result's error payload is
-    /// omitted, as for unwrap.
+    /// `expect("literal")` on the source Option or Result, and `expect_err`
+    /// on Result, trap at the call site with the literal as its text, as Rust
+    /// reports the caller and the message. Trap text is static IR data, so any
+    /// other message expression uses the library method and its fixed text.
+    /// Result's other payload is omitted, as for unwrap.
     pub(super) fn literal_expect(&mut self, expression: usize, receiver: usize, name: &str,
         types: &[usize], args: &[usize], span: a::Span) -> Result<Option<(usize, usize)>> {
-        if name != "expect" || args.len() != 1 || !types.is_empty() { return Ok(None); }
+        if (name != "expect" && name != "expect_err") || args.len() != 1 || !types.is_empty() { return Ok(None); }
         let message = match &self.compiler.source.exprs[args[0]].kind {
             a::Expr::String(text) => text.clone(),
             _ => return Ok(None),
@@ -212,7 +212,10 @@ impl Builder<'_, '_> {
             None => return Ok(None),
         };
         let family = self.compiler.source.declarations[declaration].name.clone();
-        let success_name = if family == "$std::prelude::Option" { "Some" }
+        let success_name = if name == "expect_err" {
+            if family != "$std::prelude::Result" { return Ok(None); }
+            "Err"
+        } else if family == "$std::prelude::Option" { "Some" }
             else if family == "$std::prelude::Result" { "Ok" }
             else { return Ok(None); };
         let ir::TypeKind::Enum { variants, .. } = self.compiler.types[ty].kind.clone() else { return Ok(None); };

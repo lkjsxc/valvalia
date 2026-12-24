@@ -2376,7 +2376,7 @@ caller executes both arms in order.
 | Character helpers | UTF-8/UTF-16 lengths, ASCII predicates/case, Unicode whitespace/control, is_alphabetic/is_numeric/is_alphanumeric/is_lowercase/is_uppercase and to_uppercase/to_lowercase (iterators of one to three scalars) from Unicode 17.0.0 tables, to_digit and to_string. | Operate on Unicode scalars, never arbitrary code points. |
 | Formatting | Arguments evaluate once in order; macros call source String/Formatter traits. Display, Debug ?/#?, x/X/b/o, positional/named/captured arguments, escaped braces, width and precision written or taken from an argument (`{:w$}`, `{:.*}`), Unicode fill, alignment, sign/prefix/zero padding. Explicit zero width remains distinguishable. A literal precision `{:.N}` formats floats exactly and truncates text. Every Display value has `to_string()`. | write!/writeln! target String (Write in scope) or Formatter; arbitrary Write sinks, and x?/X? debug modes remain unsupported. Errors stop later formatting; format! traps on failure. |
 | Debug | The declared std::fmt::Debug trait formats integers, f32, f64, bool, char, str/String, references, Box, slices/arrays/Vec, BTreeMap/BTreeSet, HashMap/HashSet, Option/Result, unit and tuples of one through twelve fields. Source DebugStruct/DebugTuple/DebugList/DebugMap/DebugSet builders preserve field order, child options, lazy alternate indentation and partial output on errors; all support finish_non_exhaustive. Map key/value sequencing is checked, and an error suppresses later child formatting. Collection Debug requires Debug bounds without Ord. derive(Debug) generates ordinary checked struct/enum implementations, including generic field obligations before use. | Unicode escaping follows the library's Unicode 17.0.0 table. Builders retain the formatter's exclusive loan, not their entry arguments. No byte inspection, reflection intrinsic or opaque formatting authority is added. Iterator-based entries remain absent. |
-| Option/Result | Canonical source declarations and re-exports; conditional derives, views, owned and/or/transpose and selected map/default combinators. Eager arguments evaluate before call, lazy callbacks only on selected variants; unused captures/payloads still clean up normally. | Some nested receiver expressions need annotations. Option::expect and Result::expect with a string-literal message trap at the call site with that message (Result omits its error payload); another message expression is evaluated and the trap keeps fixed library text. Result::unwrap omits its dynamic error payload and reports the callee site; all sites retain their source path and line. To retain errno and the operation site, use an already granted output writer: `match operation() { Ok(value) => value, Err(errno) => { output.write(format!("operation: errno {errno}\n").as_bytes()); panic!("operation failed") } }`. |
+| Option/Result | Canonical source declarations and re-exports; conditional derives, views, owned and/or/transpose and selected map/default combinators. Eager arguments evaluate before call, lazy callbacks only on selected variants; unused captures/payloads still clean up normally. | Some nested receiver expressions need annotations. Option::expect, Result::expect and Result::expect_err with a string-literal message trap at the call site with that message (Result omits its other payload); another message expression is evaluated and the trap keeps fixed library text. Result::unwrap omits its dynamic error payload and reports the callee site; all sites retain their source path and line. To retain errno and the operation site, use an already granted output writer: `match operation() { Ok(value) => value, Err(errno) => { output.write(format!("operation: errno {errno}\n").as_bytes()); panic!("operation failed") } }`. |
 | Option extras | xor, zip/unzip, flatten, replace/insert/get_or_insert/get_or_insert_default, take_if, is_some_and/is_none_or, ok_or/ok_or_else. None predicates yield false/true respectively. filter borrows the payload then keeps/drops the owner. take_if lends it exclusively, and a change stays when the predicate answers false. | Returned views preserve selected input/factory origins. as_slice/as_mut_slice are absent: a slice borrows array or Vec storage, never a single value. |
 | Option<&T>/Option<&mut T> | copied uses Copy without Clone; cloned invokes Clone once for Some, never None. | Owned clones may be independent, but nested views retain external origins. |
 | Vec/slice access | is_empty/get/first/last and mutable slice counterparts; invalid get returns None, including usize::MAX. contains borrows query/elements and uses eq in order without copying/consuming. | Returned references retain collection footprints. |
@@ -2433,7 +2433,10 @@ referent. Mutating through this shared view refuses; use `to_mut` first.
 A shared reference to an implementer also coerces where a reference to its
 target is declared: `&cow` serves as `&str`, through as many `deref` calls as
 the targets need. [Coercion cases](../tests/conformance/deref_coercion/).
-General method autodereferencing and `DerefMut` remain outside this surface.
+Vec, Box, String and Cow implement `Deref`. `DerefMut` adds `deref_mut`, implemented for
+Vec and Box; String has no exclusive form because `&mut str` has no representation.
+General method autodereferencing and writing through unary `*` on a source `DerefMut`
+remain outside this surface.
 
 `Cow::from(&value)` uses the inherent borrowed constructor. Ordinary
 `From<String>` and `From<Vec<T>>` implementations support owned
@@ -2586,7 +2589,7 @@ satisfy a Send requirement.
 | Payloads | Any sized owned value, including Vec, String, Box and nominal types with destructors. Each owned payload is moved out or destroyed once, including custom cleanup during replacement and cell destruction. | A cell cannot store a view, including `Cell<&T>` and a guard: `E_BORROW`. Store an owned value or an owner index. |
 | Guards in storage | Locals, parameters, results and view aggregates. | Guards are views, so `Vec<Ref<T>>` and `Box<RefMut<T>>` refuse with `E_BORROW`. Keep each guard in a local. |
 | Tail expressions | A temporary guard in a block's tail expression is released before the block's locals, so `cell.borrow().len()` may end a function that owns `cell`. | Rust 2021 refuses that form (E0597); bind the value to a local first for a program both accept. |
-| Other cell forms | None. | `get_mut`, `swap`, `Ref::map`, `Ref::clone`, `Ref::leak` and a source `DerefMut` trait are not implemented. `UnsafeCell`, `OnceCell`, `LazyCell` and interior-mutable statics keep `E_CAPABILITY` or the static refusal. Unsized payloads refuse. |
+| Other cell forms | None. | `get_mut`, `swap`, `Ref::map`, `Ref::clone` and `Ref::leak` are not implemented. `UnsafeCell`, `OnceCell`, `LazyCell` and interior-mutable statics keep `E_CAPABILITY` or the static refusal. Unsized payloads refuse. |
 
 Cases: [cells](../tests/conformance/cells/cell_values.vva),
 [aliasing writes](../tests/conformance/cells/cell_shared_alias.vva),
@@ -2785,6 +2788,9 @@ level when both error types agree
 Option and Result iterate zero or one payload by value, through `iter`/`iter_mut`, or in a
 loop over a reference; an Err yields nothing
 ([case](../tests/conformance/library_slice4/option_result_iterators.vva)).
+Option and Result `as_deref`/`as_deref_mut` lend the payload's `Deref` target. Result adds
+`expect_err`, `copied`, `cloned` and ordering, in which every Ok precedes every Err
+([case](../tests/conformance/library_slice4/option_result_deref.vva)).
 The direct `str::to_string` method supplies
 the library `String` type during inference. A closure can borrow a local initialized
 with that method, or return its result as in `map_err(|_| "invalid".to_string())`.

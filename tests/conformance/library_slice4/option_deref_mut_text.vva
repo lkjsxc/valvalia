@@ -1,0 +1,6 @@
+// expect: reject E_UNSUPPORTED 5
+// witness: {"rustAccept":true}
+pub fn probe() -> i64 {
+    let mut slot = Some(String::from("own"));
+    if slot.as_deref_mut().is_some() { 42 } else { 0 }
+}

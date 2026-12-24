@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0369"}
+#[derive(PartialEq)]
+struct Plain { value: i64 }
+pub fn probe() -> i64 {
+    let left: Result<i64, Plain> = Ok(1);
+    let right: Result<i64, Plain> = Err(Plain { value: 2 });
+    if left < right { 42 } else { 0 }
+}
