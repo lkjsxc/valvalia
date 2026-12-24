@@ -65,10 +65,6 @@ impl<I: Iterator> Iterator for Box<I> {
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> { (**self).next() }
 }
-impl<I: Iterator> IntoIterator for Box<I> {
-    type IntoIter = Box<I>;
-    fn into_iter(self) -> Box<I> { self }
-}
 
 // Structural for lowering resolves these declarations by library identity.
 // Both remain ordinary generic source functions, checked like user functions.
