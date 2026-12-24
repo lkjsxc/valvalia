@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustCode":"E0599"}
+// An exclusive reference has no Clone.
+struct Plain(usize);
+fn other(plain: &mut Plain) -> usize { let copy = plain.clone(); copy.0 }
+pub fn probe() -> usize { other(&mut Plain(3)) }

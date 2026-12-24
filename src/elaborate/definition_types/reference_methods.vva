@@ -19,7 +19,7 @@ impl Infer<'_, '_> {
     }
 
     /// The result of `clone` on a reference where it is a reference: the inner one
-    /// of a `&&T`.
+    /// of a `&&T`, or the receiver itself where T surely has no `clone`.
     pub(super) fn reference_clone(&mut self, receiver: Variable, result: Variable, span: a::Span) -> Result<bool> {
         let mut current = receiver;
         while let Some(Shape::Ref(true, inner)) = self.shape(current) { current = inner; }
@@ -27,10 +27,68 @@ impl Infer<'_, '_> {
         let copied = match self.shape(inner) {
             Some(Shape::Ref(false, _)) => inner,
             Some(Shape::Ref(true, _)) => current,
-            _ => return Ok(false),
+            _ => {
+                if !self.never_cloned(inner)? { return Ok(false); }
+                current
+            }
         };
         self.unify(result, copied, span)?;
         Ok(true)
+    }
+
+    /// Whether no `clone` can apply to this type. A type that is still open, or
+    /// whose bounds only the selector proves, is not known to lack one.
+    fn never_cloned(&mut self, value: Variable) -> Result<bool> {
+        let Some(shape) = self.shape(value) else { return Ok(false); };
+        match &shape {
+            Shape::Atom(name) => return Ok(name == "str"),
+            Shape::Slice(_) | Shape::Ref(true, _) => return Ok(true),
+            Shape::Dyn(owner) => {
+                for method in &self.source.traits[*owner].methods {
+                    if self.source.functions[*method].name == "clone" { return Ok(false); }
+                }
+                return Ok(true);
+            }
+            Shape::Vec(inner) | Shape::Box(inner) | Shape::Array(inner, _) => return self.never_cloned(*inner),
+            Shape::Tuple(parts) => {
+                for part in parts { if self.never_cloned(*part)? { return Ok(true); } }
+                return Ok(false);
+            }
+            Shape::Nominal(_, _) => {}
+            _ => return Ok(false),
+        }
+        let Shape::Nominal(_, arguments) = shape else { return Ok(false); };
+        let Some(head) = self.shape_head(value) else { return Ok(false); };
+        if super::super::cells::counted_name(&head) { return Ok(false); }
+        for index in candidates(self.source, self.implementations, Some(head.as_str()), "clone") {
+            let environment = match self.implementation_environment(index, value)? {
+                projection_equations::Match::No => continue,
+                projection_equations::Match::Deferred => return Ok(false),
+                projection_equations::Match::Yes(environment) => environment,
+            };
+            // Only the bounds of a written Clone implementation can rule it out.
+            let implementation = self.source.impls[index].clone();
+            let Some(bound) = implementation.trait_ty else { return Ok(false); };
+            if !self.clone_bound(bound) { return Ok(false); }
+            let mut excluded = false;
+            for parameter in &implementation.generics {
+                if parameter.lifetime || parameter.constant || excluded { continue; }
+                for bound in &parameter.bounds {
+                    if !self.clone_bound(*bound) { continue; }
+                    let Some(argument) = environment.get(&parameter.name).copied() else { continue; };
+                    if self.never_cloned(argument)? { excluded = true; break; }
+                }
+            }
+            if !excluded { return Ok(false); }
+        }
+        if !self.implementations.derives(&head, "Clone") { return Ok(true); }
+        for argument in arguments { if self.never_cloned(argument)? { return Ok(true); } }
+        Ok(false)
+    }
+
+    fn clone_bound(&self, bound: a::TypeId) -> bool {
+        matches!(&self.source.types[bound].kind, a::Type::Path(path)
+            if path.declaration.is_none() && matches!(path.name.as_str(), "Clone" | "Copy"))
     }
 
     /// The forms of the referent's methods and whether each is the type's own.

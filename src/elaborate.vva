@@ -5657,7 +5657,7 @@ impl Builder<'_, '_> {
         let mut target = place;
         let mut dereferences = 0;
         if selection.is_none() {
-            selection = self.reference_clone(base, name)?;
+            selection = self.reference_clone(base, name, expression, span)?;
             if let (true, Some(selected)) = (self.compiler.contracts.is_some(), &selection) {
                 self.compiler.method_selections.insert(expression, selected.clone());
             }

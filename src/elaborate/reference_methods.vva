@@ -99,9 +99,10 @@ impl Builder<'_, '_> {
     }
 
     /// `clone` on a reference. Every `&T` has Clone, so Rust copies the inner
-    /// reference of a `&&T` and reaches T only through a single `&`. None leaves
-    /// ordinary lookup.
-    pub(super) fn reference_clone(&mut self, original: usize, name: &str) -> Result<Option<MethodSelection>> {
+    /// reference of a `&&T` and reaches T only through a single `&`. Where that T
+    /// has no `clone`, the reference itself is copied. None leaves ordinary lookup.
+    pub(super) fn reference_clone(&mut self, original: usize, name: &str, expression: a::ExprId,
+        span: a::Span) -> Result<Option<MethodSelection>> {
         if name != "clone" { return Ok(None); }
         let mut current = original;
         let mut depth = 0usize;
@@ -113,7 +114,16 @@ impl Builder<'_, '_> {
         match self.compiler.types[inner].kind.clone() {
             ir::TypeKind::Ref { mutable: false, .. } => depth += 1usize,
             ir::TypeKind::Ref { mutable: true, .. } => {}
-            _ => return Ok(None),
+            kind => {
+                if let ir::TypeKind::Dyn { slots, .. } = &kind {
+                    for slot in slots { if slot.name == name { return Ok(None); } }
+                }
+                let sizeless = matches!(kind, ir::TypeKind::Slice { .. } | ir::TypeKind::Str);
+                if !sizeless && self.compiler.satisfies_bound(inner, "Clone") { return Ok(None); }
+                for method in self.referent_methods(inner, name, expression, span)? {
+                    if method.form == Receiver::Shared { return Ok(None); }
+                }
+            }
         }
         Ok(Some(MethodSelection { autoref: None, dereferences: depth, target: MethodTarget::Builtin }))
     }

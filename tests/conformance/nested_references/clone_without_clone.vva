@@ -1,0 +1,21 @@
+// expect: value 43
+// Every reference has Clone, so `clone` copies one whose target has none.
+struct Plain(usize);
+impl Plain { fn me(&self) -> &Plain { self.clone() } }
+trait Named { fn length(&self) -> usize; }
+impl Named for Plain { fn length(&self) -> usize { self.0 } }
+fn any<T>(value: &T) -> &T { value.clone() }
+fn object(value: &dyn Named) -> usize { let same = value.clone(); same.length() }
+fn text(value: &str) -> usize { let same = value.clone(); same.len() }
+fn slice(value: &[Plain]) -> usize { let same = value.clone(); same.len() }
+fn numbers(value: &[i64]) -> usize { let same = value.clone(); same.len() }
+fn vector(value: &Vec<Plain>) -> usize { let same = value.clone(); same.len() }
+fn option(value: &Option<Plain>) -> usize { let same = value.clone(); if same.is_some() { 1 } else { 0 } }
+pub fn probe() -> usize {
+    let items = vec![Plain(4), Plain(7)];
+    let views: Vec<&Plain> = items.iter().map(|item| item.clone()).collect();
+    let field = &items[0];
+    let copy = field.clone();
+    copy.0 + field.0 + views[1].0 + any(&items[1]).0 + items[0].me().0 + object(&items[1])
+        + text("abc") + slice(&items) + numbers(&[1, 2]) + vector(&items) + option(&Some(Plain(0)))
+}

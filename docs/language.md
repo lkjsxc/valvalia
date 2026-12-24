@@ -2040,6 +2040,9 @@ them. Rigid verification types/functions never reach execution.
 | Explicit Copy/Ord/PartialOrd/Data/Send/Sync | Not implemented as source impls. | Use supported derives/structural predicates, or ordinary methods. |
 
 Default nominal/tuple/scalar clone_from uses clone, replacement and old-owner cleanup; default ne negates eq and scalar eq/ne execute.
+`clone` on a reference follows Rust. On `&&T` it copies the inner reference
+([case](../tests/conformance/nested_references/clone_inner.vva)); `(**value).clone()` clones the T. On `&T` it
+clones the T, or copies the reference when T [has no Clone](../tests/conformance/nested_references/clone_without_clone.vva).
 Direct Box/array/Vec clone_from is unsupported pending forwarding/reuse/truncation/order contracts; general source trait-default execution is unfinished.
 
 Executables remain monomorphic. Generic definition evidence is not a complete independently replayable generic/witness IR contract and does not fully model arbitrary hidden reference content or external mutation effects.

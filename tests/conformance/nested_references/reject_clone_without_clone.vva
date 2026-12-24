@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustCode":"E0599"}
+// Only a reference can be copied; the value itself still needs Clone.
+struct Plain(usize);
+pub fn probe() -> usize { let plain = Plain(3); let other = plain.clone(); other.0 }
