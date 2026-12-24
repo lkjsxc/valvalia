@@ -166,6 +166,121 @@ impl Compiler<'_> {
         self.settle_destructors();
     }
 
+    /// A recursive type can return to itself with its lifetimes in other places,
+    /// as `next: Option<Box<Node<'b, 'a>>>` in `Node<'a, 'b>`. One class then holds
+    /// views of several regions, and a move from one occurrence to another leaves
+    /// that class as it was. Such a move breaks a signature that keeps the regions
+    /// apart, so it is refused in the function that declares them.
+    pub(super) fn exchanged_moves(&self) -> Vec<a::Diagnostic> {
+        let mut problems = Vec::new();
+        if !(0usize..self.types.len()).any(|ty: usize| -> bool {
+            matches!(self.types[ty].kind, ir::TypeKind::Struct { .. } | ir::TypeKind::Enum { .. }) && self.has_view(ty)
+                && crate::check::reference_paths(&self.types, ty).iter().any(|(path, _)| recurs(path))
+        }) { return problems; }
+        for ((source, _), id) in &self.instance_names {
+            let function = &self.functions[*id];
+            let authored = &self.source.functions[*source];
+            let mut declared: Vec<usize> = Vec::new();
+            for (index, parameter) in authored.params.iter().enumerate() {
+                let ty = function.locals[index].ty;
+                if self.lends_storage(ty) && self.exchanges_regions(*source, parameter.ty, ty) { declared.push(index); }
+            }
+            if declared.is_empty() { continue; }
+            let moves: BTreeSet<ViewMove> = self.class_moves(*id);
+            for ((parameter, path), from) in moves {
+                if from.0 != parameter || from.1 != path || !recurs(&path) || !declared.contains(&parameter) { continue; }
+                let leaves = self.region_leaves(*source, authored.params[parameter].ty, function.locals[parameter].ty);
+                if !matches!(region_label(&leaves, &path), Some(Label::Unknown)) { continue; }
+                problems.push(super::err(self.source.types[authored.params[parameter].ty].span, "E_BORROW",
+                    "a view moves between occurrences of a recursive type that exchange their lifetimes"));
+                break;
+            }
+        }
+        problems
+    }
+
+    /// The views that a body moves between its parameters, itself, through a
+    /// callee or in a closure that it writes. Two parameters of a callee, or two
+    /// captures, can be places of one recursive class in the caller.
+    fn class_moves(&self, root: usize) -> BTreeSet<ViewMove> {
+        let mut moves: BTreeMap<usize, BTreeSet<ViewMove>> = BTreeMap::new();
+        let mut pending = vec![root];
+        while let Some(id) = pending.pop() {
+            if moves.contains_key(&id) { continue; }
+            moves.insert(id, self.own_moves(id));
+            for (callee, _, _) in self.inner_bodies(id) { pending.push(callee); }
+        }
+        let mut bodies: Vec<usize> = Vec::new();
+        for id in moves.keys() { bodies.push(*id); }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for id in &bodies {
+                let flow = Flow::new(&self.types, &self.functions, &self.functions[*id]);
+                for (callee, args, built) in self.inner_bodies(*id) {
+                    let entering: BTreeSet<ViewMove> = moves.get(&callee).unwrap().clone();
+                    for (to, from) in entering {
+                        let mut target: (usize, Vec<ir::Projection>) = to;
+                        let mut value: (usize, Vec<ir::Projection>) = from;
+                        if built {
+                            // A closure's body reaches its captures through its receiver.
+                            if target.0 != 0usize || value.0 != 0usize { continue; }
+                            let receiver = self.functions[callee].locals[0].ty;
+                            if matches!(self.types[receiver].kind, ir::TypeKind::Ref { .. }) {
+                                target.1.remove(0usize);
+                                value.1.remove(0usize);
+                            }
+                        }
+                        let supplies = flow.leaves((args[value.0], value.1));
+                        for found in flow.leaves((args[target.0], target.1)) {
+                            for other in &supplies {
+                                changed |= moves.get_mut(id).unwrap().insert((found.clone(), other.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        moves.remove(&root).unwrap()
+    }
+
+    /// The callees of a body with their arguments, and the closures it builds
+    /// with the local that holds each one.
+    fn inner_bodies(&self, id: usize) -> Vec<(usize, Vec<usize>, bool)> {
+        let mut result = Vec::new();
+        let function = &self.functions[id];
+        for instruction in &function.body {
+            match &instruction.op {
+                ir::Op::Call { function: callee, args, .. } => result.push((*callee, args.clone(), false)),
+                ir::Op::Struct { dst, .. } => {
+                    if let Some(body) = self.closures.body(function.locals[*dst].ty) { result.push((body, vec![*dst], true)); }
+                }
+                _ => {}
+            }
+        }
+        result
+    }
+
+    /// The places of its parameters that a body's own writes move a view between.
+    fn own_moves(&self, id: usize) -> BTreeSet<ViewMove> {
+        let mut result: BTreeSet<ViewMove> = BTreeSet::new();
+        let function = &self.functions[id];
+        let writes = self.view_writes(function);
+        if writes.is_empty() { return result; }
+        let flow = Flow::new(&self.types, &self.functions, function);
+        for (target, path, value) in writes {
+            for (leaf, _) in crate::check::reference_paths(&self.types, function.locals[value].ty) {
+                let mut destination = path.clone();
+                destination.extend_from_slice(&leaf);
+                let supplies = flow.leaves((value, leaf));
+                for found in flow.leaves((target, destination)) {
+                    for other in &supplies { result.insert((found.clone(), other.clone())); }
+                }
+            }
+        }
+        result
+    }
+
     /// Whether a parameter reaches storage with views in it that a body may
     /// write: an exclusive reference, or a closure passed by value that holds one.
     fn lends_storage(&self, ty: usize) -> bool {
@@ -206,6 +321,24 @@ impl Compiler<'_> {
     /// Exchanges a body makes itself, by assignment, replacement or push.
     fn own_stores(&self, index: usize, source: Option<usize>) -> Option<ir::ReturnSource> {
         let function = &self.functions[index];
+        let writes = self.view_writes(function);
+        if writes.is_empty() { return None; }
+        let flow = Flow::new(&self.types, &self.functions, function);
+        let mut exchanges: BTreeSet<Exchange> = BTreeSet::new();
+        for (target, path, value) in writes {
+            for (leaf, mutable) in crate::check::reference_paths(&self.types, function.locals[value].ty) {
+                if mutable { continue; }
+                let mut destination = path.clone();
+                destination.extend_from_slice(&leaf);
+                flow.exchange((target, destination), (value, leaf), &mut exchanges);
+            }
+        }
+        self.exchange_contract(index, source, exchanges)
+    }
+
+    /// The writes of values with views in them through a reference: the local it
+    /// starts from, the path to the storage, and the local with the value.
+    fn view_writes(&self, function: &ir::Function) -> Vec<(usize, Vec<ir::Projection>, usize)> {
         let mut writes: Vec<(usize, Vec<ir::Projection>, usize)> = Vec::new();
         for instruction in &function.body {
             let (target, path, value) = match &instruction.op {
@@ -219,18 +352,7 @@ impl Compiler<'_> {
             };
             if self.has_view(function.locals[value].ty) { writes.push((target, path, value)); }
         }
-        if writes.is_empty() { return None; }
-        let flow = Flow::new(&self.types, &self.functions, function);
-        let mut exchanges: BTreeSet<Exchange> = BTreeSet::new();
-        for (target, path, value) in writes {
-            for (leaf, mutable) in crate::check::reference_paths(&self.types, function.locals[value].ty) {
-                if mutable { continue; }
-                let mut destination = path.clone();
-                destination.extend_from_slice(&leaf);
-                flow.exchange((target, destination), (value, leaf), &mut exchanges);
-            }
-        }
-        self.exchange_contract(index, source, exchanges)
+        writes
     }
 
     fn wrapped_stores(&self, caller: usize, callee: usize, source: Option<usize>) -> Option<ir::ReturnSource> {
@@ -315,6 +437,11 @@ impl Compiler<'_> {
     }
 }
 
+/// Whether a class joins the occurrences of a recursive type.
+fn recurs(path: &[ir::Projection]) -> bool {
+    path.iter().any(|step| matches!(step, ir::Projection::Knot(_)))
+}
+
 /// The region of the reference at a path. A type parameter has leaves only for
 /// the outermost references of its type: what lies behind one, such as storage
 /// that a closure captured, belongs to the same parameter.
@@ -341,6 +468,8 @@ fn supplied(contract: &Option<ir::ReturnSource>, parameter: usize, to: &[ir::Pro
 
 /// A parameter, the view it stores into, and the sibling view that supplies it.
 type Exchange = (usize, Vec<ir::Projection>, Vec<ir::Projection>);
+/// A place of a parameter that takes a view, and the one that it comes from.
+type ViewMove = ((usize, Vec<ir::Projection>), (usize, Vec<ir::Projection>));
 
 /// A place as an origin selector: every slot of a sequence is one element.
 fn selector(types: &[ir::Type], function: &ir::Function, place: &ir::Place) -> Vec<ir::Projection> {

@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// A store under the other lifetime.
+struct Node<'a, 'b> { one: &'a str, two: &'b str, next: Option<Box<Node<'b, 'a>>> }
+fn set<'a, 'b>(node: &mut Node<'a, 'b>, text: &'b str) { node.one = text; }
+pub fn probe() -> usize { let mut node = Node { one: "x", two: "", next: None }; set(&mut node, "ab"); node.one.len() }

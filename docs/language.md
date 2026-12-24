@@ -2150,6 +2150,12 @@ A method can return `&Word<'a>` from `&self`. The omitted lifetime is
 [the receiver's](../tests/conformance/receiver_results/values.vva), the named one keeps its own source, and
 [neither supplies the other](../tests/conformance/receiver_results/reject_named.vva).
 
+A recursive type can give the next node its lifetimes [in the other order](../tests/conformance/exchanged_regions/values.vva).
+The checker does not tell its nodes apart. A function that keeps the two lifetimes separate can read
+such a value, but it cannot [store](../tests/conformance/exchanged_regions/reject_store.vva),
+[return](../tests/conformance/exchanged_regions/reject_read.vva) or
+[move](../tests/conformance/exchanged_regions/reject_closure.vva) a view under either of them, even where Rust accepts it.
+
 A fixed closure input cannot satisfy a fresh higher-ranked input.
 On a function type parameter, `F: for<'a> Fn(&'a T) -> U` accepts one named
 binder used once on a direct input reference. `FnMut` and `FnOnce` follow the

@@ -1,0 +1,18 @@
+// expect: value 814
+// witness: {}
+// A recursive type can give its next node the lifetimes in the other order.
+struct Node<'a, 'b> { one: &'a str, two: &'b str, next: Option<Box<Node<'b, 'a>>> }
+fn total<'a, 'b>(node: &Node<'a, 'b>) -> usize {
+    node.one.len() + node.two.len() + match &node.next { Some(next) => total(next), None => 0 }
+}
+fn cut<'a, 'b>(node: &mut Node<'a, 'b>) -> usize { node.next = None; node.one.len() }
+// With one lifetime for both, every order is the same.
+fn shift<'a>(node: &mut Node<'a, 'a>) { let mut go = || { if let Some(next) = &mut node.next { next.one = node.one; } }; go() }
+pub fn probe() -> usize {
+    let text = String::from("abcd");
+    let mut node = Node { one: &text, two: "x", next: Some(Box::new(Node { one: "", two: "yz", next: None })) };
+    let before = total(&node);
+    shift(&mut node);
+    let after = total(&node);
+    before * 100 + after * 10 + cut(&mut node)
+}

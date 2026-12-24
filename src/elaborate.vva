@@ -930,6 +930,7 @@ fn elaborate_definitions(
     *structural = semantic::finish(&mut c);
     let inherited = spec_discharge::inherited_returns(&c);
     c.propagate_stores();
+    problems.extend_from_slice(&c.exchanged_moves());
     let mut program = ir::Program {
         sources: source_paths(source), types: c.types,
         functions: c.functions,

@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The next node has its lifetimes in the other order.
+struct Node<'a, 'b> { one: &'a str, two: &'b str, next: Option<Box<Node<'b, 'a>>> }
+fn rest<'a, 'b>(node: Node<'a, 'b>) -> Option<Box<Node<'a, 'b>>> { node.next }
+pub fn probe() -> usize { if rest(Node { one: "x", two: "", next: None }).is_some() { 1 } else { 2 } }

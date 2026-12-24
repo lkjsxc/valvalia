@@ -63,6 +63,22 @@ fn insert_candidate(
         inputs.insert(label, vec![candidate]);
     }
 }
+/// A recursive type can return to itself with other lifetimes, and its classes
+/// do not tell the occurrences apart. A class that holds views of several
+/// regions names none of them.
+fn join_occurrences(leaves: Vec<Leaf>) -> Vec<Leaf> {
+    let mut places: BTreeMap<Vec<ir::Projection>, usize> = BTreeMap::new();
+    let mut joined: Vec<Leaf> = Vec::new();
+    for leaf in leaves {
+        if let Some(at) = places.get(&leaf.path).copied() {
+            if joined[at].label != leaf.label { joined[at].label = Label::Unknown; }
+            continue;
+        }
+        places.insert(leaf.path.clone(), joined.len());
+        joined.push(leaf);
+    }
+    joined
+}
 /// Whether two environments give every name the same lifetimes.
 fn same_regions(source: &a::Program, environments: &[Environment], left: usize, right: usize, depth: usize) -> bool {
     if left == right { return true; }
@@ -192,7 +208,6 @@ impl Compiler<'_> {
     }
 
     /// Whether a type inside this one returns to itself with other lifetimes.
-    /// The leaves then name one of them for storage that holds several.
     pub(super) fn exchanges_regions(&self, source_index: usize, syntax: usize, concrete: usize) -> bool {
         self.signature_leaf_walk(&self.source.functions[source_index], source_index, syntax, concrete, LeafPurpose::Regions).1
     }
@@ -230,7 +245,7 @@ impl Compiler<'_> {
             parameters.insert("Self".to_string());
         }
         let root_ty = concrete;
-        let mut visited: BTreeMap<(usize, usize, Vec<ir::Projection>), usize> = BTreeMap::new();
+        let mut visited: BTreeMap<(usize, usize, Vec<ir::Projection>), Vec<usize>> = BTreeMap::new();
         let mut exchanged = false;
         let mut environments = vec![root, Environment { header: true, ..Environment::default() }];
         let mut pending = vec![(syntax, concrete, 0usize, Vec::new(), BorrowAccess::Owned, Vec::new())];
@@ -244,11 +259,17 @@ impl Compiler<'_> {
             }
             let key = crate::check::class_path(&self.types, root_ty, &path).unwrap_or_else(|| path.clone());
             let visit = (syntax, concrete, key);
-            if let Some(before) = visited.get(&visit) {
-                exchanged |= !same_regions(self.source, &environments, *before, environment, 16usize);
-                continue;
+            // Walk the type again for each other choice of its lifetimes. A few
+            // show every class that holds several regions.
+            if visited.contains_key(&visit) {
+                let before = visited.get_mut(&visit).unwrap();
+                if before.iter().any(|known| same_regions(self.source, &environments, *known, environment, 16usize)) { continue; }
+                exchanged = true;
+                if before.len() == 8usize { continue; }
+                before.push(environment);
+            } else {
+                visited.insert(visit, vec![environment]);
             }
-            visited.insert(visit, environment);
             if let Some(name) = super::opaque::result_lifetime(self.source, syntax) {
                 let label = lifetime(self.source, &environments, environment, &name, syntax, 0);
                 for (relative, mutable) in crate::check::reference_paths(&self.types, concrete) {
@@ -518,6 +539,7 @@ impl Compiler<'_> {
                 result[index].path = path;
             }
         }
+        if exchanged { result = join_occurrences(result); }
         (result, exchanged)
     }
 

@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// A closure moves the view to the next node, where that field has the other lifetime.
+struct Node<'a, 'b> { one: &'a str, two: &'b str, next: Option<Box<Node<'b, 'a>>> }
+fn shift<'a, 'b>(node: &mut Node<'a, 'b>) { let mut go = || { if let Some(next) = &mut node.next { next.one = node.one; } }; go() }
+pub fn probe() -> usize { let mut node = Node { one: "x", two: "", next: None }; shift(&mut node); node.one.len() }

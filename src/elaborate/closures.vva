@@ -136,6 +136,13 @@ impl Catalog {
         }
         receivers
     }
+
+    /// The body of the closure that a type is the environment of.
+    pub(super) fn body(&self, environment: usize) -> Option<usize> {
+        let entry = self.entries.get(&environment)?;
+        entry.expression?;
+        entry.function
+    }
 }
 #[derive(Clone)]
 pub(super) struct RegionBound {
