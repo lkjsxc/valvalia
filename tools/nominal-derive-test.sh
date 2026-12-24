@@ -26,6 +26,9 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 fail() { printf 'nominal-derive: %s\n' "$*" >&2; exit 1; }
+# scalar_competitor names this library line, which moves with edits above it.
+i64_default=$(grep -nFx 'impl Default for i64 {' "$library/prelude.vva" | cut -d: -f1 || true)
+[[ $i64_default =~ ^[0-9]+$ ]] || fail 'impl Default for i64 not found once in library/prelude.vva'
 mkdir "$work/cases" "$work/valid" "$work/edit"
 cp tests/fixtures/partial_nominal_derive/*.vva "$work/cases/"
 "$compiler" build tests/fixtures/partial_nominal_derive_verify.vva --library-dir "$library" --no-store \
@@ -89,7 +92,7 @@ for mode in off on; do
         "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
             > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode source refusal"
-        cat "tests/fixtures/partial_nominal_derive/$name.expect" "$work/error" |
+        sed "s/@I64_DEFAULT_LINE@/$i64_default/" "tests/fixtures/partial_nominal_derive/$name.expect" | cat - "$work/error" |
             "$work/verify" "$source" "$name" "$library" > "$work/catalog" 2> "$work/verifier-error" \
             || fail "$name/$mode identity, extent, status, cause or dependency inventory"
         cp "$work/error" "$work/$name-$mode.check"
