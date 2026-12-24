@@ -1,0 +1,7 @@
+// expect: value 275
+use std::ops::Index;
+struct G { a: Vec<i64> } struct K(usize);
+impl Index<K> for Box<G> { type Output = i64; fn index(&self, i: K) -> &i64 { &self.a[i.0] } }
+struct H(i64); impl Index<usize> for H { type Output = i64; fn index(&self, _: usize) -> &i64 { &self.0 } }
+fn at<T: Index<usize, Output = i64>>(b: Box<T>) -> i64 { b[0] }
+fn main() -> i64 { let g = Box::new(G { a: vec![1, 22] }); let w = Box::new(vec![5i64]); let h = Box::new(H(4)); (g[K(1)] + w[0]) * 10 + h[9] + at(Box::new(H(1))) }

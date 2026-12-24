@@ -328,6 +328,7 @@ impl Infer<'_, '_> {
         let mut selected: Option<(usize, usize, BTreeMap<String, Variable>)> = None;
         let mut fallback = None;
         for candidate in candidates {
+            if super::super::box_methods::library_view(self.source, candidate, name) { continue; }
             let implementation = self.source.impls[candidate].clone();
             if abstract_receiver && !self.universal_trait_receiver(candidate) { continue; }
             let trait_declaration =

@@ -1,0 +1,4 @@
+// expect: value 34
+trait V { fn as_mut(self) -> i32; fn as_ref(self) -> i32; } struct A;
+impl V for Box<A> { fn as_mut(self) -> i32 { 3 } fn as_ref(self) -> i32 { 4 } }
+fn main() -> i32 { let b = Box::new(A); let c = Box::new(A); b.as_mut() * 10 + c.as_ref() }

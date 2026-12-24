@@ -5898,6 +5898,7 @@ impl Builder<'_, '_> {
                     name,
                 );
                 for index in impls {
+                    if box_methods::library_view(self.compiler.source, index, name) { continue; }
                     let im = self.compiler.source.impls[index].clone();
                     let mut sub = BTreeMap::new();
                     if !self.infer_type_matches(im.target, base, &mut sub)? {

@@ -12,7 +12,7 @@ enum HintStep {
 impl Builder<'_, '_> {
     /// Structural place types do not evaluate their index expressions. In
     /// particular, a method's spelling is never evidence of its result type.
-    fn assignment_type_hint(&self, mut expression: usize) -> Option<usize> {
+    fn assignment_type_hint(&mut self, mut expression: usize) -> Option<usize> {
         let mut steps = Vec::new();
         let mut ty = loop {
             match &self.compiler.source.exprs[expression].kind {
@@ -59,7 +59,7 @@ impl Builder<'_, '_> {
                     }
                 }
                 HintStep::Index => {
-                    while let ir::TypeKind::Ref { inner, .. } = self.compiler.types[ty].kind {
+                    while let Some(inner) = self.compiler.indexed_pointee(ty) {
                         ty = inner;
                     }
                     match self.compiler.types[ty].kind {
