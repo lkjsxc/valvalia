@@ -37,13 +37,17 @@ impl<T: Eq + Hash, S: BuildHasher> HashSet<T, S> {
         match self.entries.remove_entry(value) { Some((key, _)) => Some(key), None => None }
     }
     pub fn difference<'a>(&'a self, other: &'a Self) -> Difference<'a, T, S> { Difference { iterator: self.iter(), other } }
-    pub fn intersection<'a>(&'a self, other: &'a Self) -> Intersection<'a, T, S> { Intersection { iterator: self.iter(), other } }
+    pub fn intersection<'a>(&'a self, other: &'a Self) -> Intersection<'a, T, S> {
+        // Look the smaller set's values up in the larger one, as Rust does.
+        if self.len() <= other.len() { Intersection { iterator: self.iter(), other } }
+        else { Intersection { iterator: other.iter(), other: self } }
+    }
     pub fn union<'a>(&'a self, other: &'a Self) -> Union<'a, T, S> { Union { first: self.iter(), rest: other.difference(self) } }
     pub fn symmetric_difference<'a>(&'a self, other: &'a Self) -> SymmetricDifference<'a, T, S> {
         SymmetricDifference { first: self.difference(other), rest: other.difference(self) }
     }
     pub fn is_disjoint(&self, other: &Self) -> bool { self.intersection(other).next().is_none() }
-    pub fn is_subset(&self, other: &Self) -> bool { self.difference(other).next().is_none() }
+    pub fn is_subset(&self, other: &Self) -> bool { self.len() <= other.len() && self.difference(other).next().is_none() }
     pub fn is_superset(&self, other: &Self) -> bool { other.is_subset(self) }
 }
 pub type Iter<'a, T> = crate::hash_map::Keys<'a, T, ()>;

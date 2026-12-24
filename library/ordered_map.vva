@@ -704,6 +704,13 @@ impl<'a, IR, V> crate::iter::Iterator for Iter<'a, IR, V> {
         }
     }
     fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.remaining) }
+    fn __valvalia_advance(&mut self, count: usize) -> usize {
+        if count >= self.remaining { return std::mem::replace(&mut self.remaining, 0); }
+        for _ in 0usize..count { self.next = self.map.successor(self.next); }
+        self.remaining -= count;
+        count
+    }
+    fn __valvalia_last(&mut self) -> Option<(&'a IR, &'a V)> { self.next_back() }
 }
 impl<'a, IR, V> crate::iter::DoubleEndedIterator for Iter<'a, IR, V> {
     fn next_back(&mut self) -> Option<(&'a IR, &'a V)> {
@@ -741,6 +748,8 @@ impl<'a, IR, V> crate::iter::Iterator for Keys<'a, IR, V> {
         }
     }
     fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
+    fn __valvalia_advance(&mut self, count: usize) -> usize { self.inner.__valvalia_advance(count) }
+    fn __valvalia_last(&mut self) -> Option<&'a IR> { self.next_back() }
 }
 impl<'a, IR, V> crate::iter::DoubleEndedIterator for Keys<'a, IR, V> {
     fn next_back(&mut self) -> Option<&'a IR> {
@@ -800,6 +809,8 @@ impl<'a, IR, V> crate::iter::Iterator for Values<'a, IR, V> {
         }
     }
     fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
+    fn __valvalia_advance(&mut self, count: usize) -> usize { self.inner.__valvalia_advance(count) }
+    fn __valvalia_last(&mut self) -> Option<&'a V> { self.next_back() }
 }
 impl<'a, IR, V> crate::iter::DoubleEndedIterator for Values<'a, IR, V> {
     fn next_back(&mut self) -> Option<&'a V> {

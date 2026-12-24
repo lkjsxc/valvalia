@@ -42,6 +42,9 @@ impl<T: Ord> BTreeSet<T> {
     }
     /// Values in both sets, in ascending order, viewed in this set.
     pub fn intersection<'a>(&'a self, other: &'a BTreeSet<T>) -> Intersection<'a, T> {
+        // A much smaller set is looked up in the larger one. The values then come
+        // from the smaller set, as in Rust.
+        if other.len() <= self.len() / 16 { return Intersection { values: other.iter(), other: self }; }
         Intersection { values: self.iter(), other }
     }
     /// Values in either set, once each, in ascending order.

@@ -1,0 +1,64 @@
+// expect: value 0
+// Set operations on sets of very different size, and nth, count and last on
+// iterators that know their length, agree with single steps.
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+fn sets() -> i32 {
+    let large: BTreeSet<u32> = (0u32..100).collect();
+    let large_hash: HashSet<u32> = (0u32..100).collect();
+    for small in [vec![], vec![7u32], vec![300u32], vec![99u32, 4, 500], vec![100u32, 200]] {
+        let tree: BTreeSet<u32> = small.iter().copied().collect();
+        let hash: HashSet<u32> = small.iter().copied().collect();
+        let mut want: Vec<u32> = small.iter().copied().filter(|x| *x < 100).collect();
+        want.sort();
+        let a: Vec<u32> = tree.intersection(&large).copied().collect();
+        let b: Vec<u32> = large.intersection(&tree).copied().collect();
+        if a != want || b != want { return 1; }
+        let mut c: Vec<u32> = hash.intersection(&large_hash).copied().collect();
+        let mut d: Vec<u32> = large_hash.intersection(&hash).copied().collect();
+        c.sort(); d.sort();
+        if c != want || d != want { return 2; }
+        let apart = want.is_empty();
+        if tree.is_disjoint(&large) != apart || large.is_disjoint(&tree) != apart { return 3; }
+        if hash.is_disjoint(&large_hash) != apart || large_hash.is_disjoint(&hash) != apart { return 4; }
+        let inside = want.len() == small.len();
+        if tree.is_subset(&large) != inside || large.is_superset(&tree) != inside || large.is_subset(&tree) { return 5; }
+        if hash.is_subset(&large_hash) != inside || large_hash.is_superset(&hash) != inside || large_hash.is_subset(&hash) { return 6; }
+    }
+    0
+}
+fn steps() -> i32 {
+    let map: BTreeMap<u32, u32> = (0u32..9).map(|x| (x * 2, x)).collect();
+    let text = "abcdefghi";
+    let values: Vec<u32> = (0u32..11).collect();
+    for n in 0usize..12 {
+        let want = if n < 9 { Some(n as u32) } else { None };
+        let left = if n < 8 { 8 - n } else { 0 };
+        let mut entries = map.iter();
+        if entries.nth(n).map(|(key, value)| key / 2 + value) != want.map(|x| x * 2) || entries.len() != left { return 1; }
+        if entries.clone_last(n) != (if n < 8 { Some(8) } else { None }) { return 2; }
+        let mut keys = map.keys();
+        if keys.nth(n).copied() != want.map(|x| x * 2) || keys.count() != left { return 3; }
+        let mut held = map.values();
+        if held.nth(n).copied() != want || held.last().copied() != (if n < 8 { Some(8) } else { None }) { return 4; }
+        let mut bytes = text.bytes();
+        if bytes.nth(n) != want.map(|x| x as u8 + b'a') || bytes.len() != left { return 5; }
+        if bytes.next_back() != (if n < 8 { Some(b'i') } else { None }) { return 6; }
+        let mut windows = values.windows(3);
+        if windows.nth(n).map(|w| w[0]) != want || windows.len() != left { return 7; }
+        if windows.last().map(|w| w[2]) != (if n < 8 { Some(10) } else { None }) { return 8; }
+    }
+    let mut ends = map.iter();
+    ends.next_back();
+    if ends.nth(6).map(|(_, value)| *value) != Some(6) || ends.count() != 1 { return 9; }
+    if values.windows(12).count() != 0 || values.windows(12).last().is_some() || "".bytes().last().is_some() { return 10; }
+    0
+}
+trait CloneLast { fn clone_last(self, n: usize) -> Option<u32>; }
+impl<'a> CloneLast for std::collections::btree_map::Iter<'a, u32, u32> {
+    fn clone_last(self, _n: usize) -> Option<u32> { self.last().map(|(_, value)| *value) }
+}
+pub fn probe() -> i32 {
+    if sets() != 0 { return sets(); }
+    if steps() != 0 { return 20 + steps(); }
+    0
+}

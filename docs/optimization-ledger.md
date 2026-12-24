@@ -995,3 +995,25 @@ mixed text 15 to 25 percent more instructions than before, so it was not kept.
 
 Keep. `as_str` still grows with the text. Removing that needs an owned text type
 whose guarantee the checker holds.
+
+## Sets of uneven size and known positions (2026-12-25)
+
+A hash set intersection now walks the smaller set, and an ordered one walks the
+other set when that has at most a sixteenth of the values, both as Rust does. A
+hash set with more values than the other is no subset of it. Ordered map, byte
+and window iterators answer `last`, `count` and `nth` from their position; `nth`
+on an ordered map still walks to its item.
+
+Instructions per call at 1024 items, host and method as in the previous section.
+
+| Operation | Rust | Before | After |
+| --- | ---: | ---: | ---: |
+| `BTreeSet::is_disjoint`, one value | 111 | 235,705 | 737 |
+| `HashSet::is_disjoint`, one value | 127 | 436,072 | 686 |
+| `BTreeMap::iter().last()` | 36 | 134,262 | 457 |
+| `BTreeMap::keys().count()` | 19,491 | 169,147 | 271 |
+| `str::bytes().last()` | 1 | 28,784 | 101 |
+| `windows(2).count()` | 0 | 86,088 | 130 |
+| `windows(2).nth(512)` | 2 | 43,227 | 236 |
+
+Keep.

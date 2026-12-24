@@ -375,6 +375,13 @@ impl<'a> Iterator for Bytes<'a> {
         Option::Some(self.value[index])
     }
     fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.end - self.index) }
+    fn __valvalia_advance(&mut self, count: usize) -> usize {
+        let rest = self.len();
+        let passed = if count < rest { count } else { rest };
+        self.index += passed;
+        passed
+    }
+    fn __valvalia_last(&mut self) -> Option<u8> { self.next_back() }
 }
 impl<'a> DoubleEndedIterator for Bytes<'a> {
     fn next_back(&mut self) -> Option<u8> {

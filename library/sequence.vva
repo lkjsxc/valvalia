@@ -1679,6 +1679,13 @@ impl<'a, T> crate::iter::Iterator for Windows<'a, T> {
         Option::Some(&items[start..start + self.size])
     }
     fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact((self.items.len() - self.start + 1).saturating_sub(self.size)) }
+    fn __valvalia_advance(&mut self, count: usize) -> usize {
+        let rest = self.len();
+        let passed = if count < rest { count } else { rest };
+        self.start += passed;
+        passed
+    }
+    fn __valvalia_last(&mut self) -> Option<&'a [T]> { self.next_back() }
 }
 impl<'a, T> crate::iter::DoubleEndedIterator for Windows<'a, T> {
     fn next_back(&mut self) -> Option<&'a [T]> {
