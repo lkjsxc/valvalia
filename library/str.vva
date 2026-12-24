@@ -1102,7 +1102,7 @@ impl TextView for str {
     fn matches<'a, P: Pattern>(&'a self, pattern: P) -> Matches<'a, P> { Matches { matches: self.match_indices(pattern) } }
     fn rmatches<'a, P: Pattern>(&'a self, pattern: P) -> RMatches<'a, P> { RMatches { matches: self.rmatch_indices(pattern) } }
     fn escape_default<'a>(&'a self) -> EscapeDefault<'a> {
-        EscapeDefault { characters: self.chars(), code: 0, digits: 0, after: Option::None }
+        EscapeDefault { characters: self.chars(), escape: Option::None }
     }
     /// Replace the first `count` matches.
     fn replacen<P: Pattern>(&self, pattern: P, replacement: &str, count: usize) -> String {
@@ -1345,42 +1345,19 @@ impl<'a> DoubleEndedIterator for SplitWhitespace<'a> {
 #[derive(Clone)]
 pub struct EscapeDefault<'a> {
     characters: Chars<'a>,
-    // The rest of a `\u{...}` escape: its code and the digits still to write.
-    code: u32,
-    digits: u32,
-    // A character that follows the backslash just yielded, or the closing brace.
-    after: Option<char>,
+    // The escape in progress, if any.
+    escape: Option<crate::char::EscapeDefault>,
 }
 impl<'a> Iterator for EscapeDefault<'a> {
     type Item = char;
     fn next(&mut self) -> Option<char> {
-        if let Option::Some(next) = self.after {
-            self.after = Option::None;
-            if next == 'u' { self.after = Option::Some('{'); }
-            return Option::Some(next);
+        if let Option::Some(escape) = &mut self.escape {
+            if let Option::Some(next) = escape.next() { return Option::Some(next); }
         }
-        if self.digits > 0 {
-            self.digits -= 1;
-            let digit = ((self.code >> (4 * self.digits)) & 15u32) as u8;
-            if self.digits == 0 { self.after = Option::Some('}'); }
-            return Option::Some((if digit < 10u8 { b'0' + digit } else { b'a' - 10u8 + digit }) as char);
-        }
-        let scalar = self.characters.next()?;
-        let short = match scalar {
-            '\t' => 't',
-            '\n' => 'n',
-            '\r' => 'r',
-            '\'' | '"' | '\\' => scalar,
-            _ => {
-                if scalar >= ' ' && scalar <= '~' { return Option::Some(scalar); }
-                self.code = scalar as u32;
-                self.digits = 1;
-                while self.digits < 6 && self.code >> (4 * self.digits) != 0 { self.digits += 1; }
-                'u'
-            }
-        };
-        self.after = Option::Some(short);
-        Option::Some('\\')
+        let mut escape = self.characters.next()?.escape_default();
+        let first = escape.next();
+        self.escape = Option::Some(escape);
+        first
     }
 }
 impl<'a> crate::fmt::Display for EscapeDefault<'a> {

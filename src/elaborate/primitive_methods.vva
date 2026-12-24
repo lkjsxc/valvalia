@@ -145,6 +145,11 @@ pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'s
     if integer(primitive) && name == "from_str_radix" { return Some(("integer", "IntegerRadix")); }
     if primitive == "bool" { return Some(("integer", "BoolSelect")); }
     if primitive == "u8" && member(primitive, name) == Some(Receiver::Shared) { return Some(("integer", "ByteAscii")); }
+    if primitive == "char" && matches!(name, "from_digit" | "is_digit"
+        | "is_ascii_control" | "is_ascii_punctuation" | "is_ascii_graphic" | "eq_ignore_ascii_case"
+        | "make_ascii_uppercase" | "make_ascii_lowercase"
+        | "escape_unicode" | "escape_default" | "escape_debug")
+    { return Some(("char", "CharMethods")); }
     if (primitive == "f32" || primitive == "f64") && matches!(name,
         "from_be_bytes" | "from_le_bytes" | "from_ne_bytes" | "total_cmp"
         | "floor" | "ceil" | "round" | "round_ties_even" | "trunc" | "fract"

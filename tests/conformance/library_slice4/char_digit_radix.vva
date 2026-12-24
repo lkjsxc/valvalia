@@ -1,0 +1,4 @@
+// expect: trap R0004
+pub fn probe() -> i32 {
+    if '1'.is_digit(37) { 1 } else { 0 }
+}

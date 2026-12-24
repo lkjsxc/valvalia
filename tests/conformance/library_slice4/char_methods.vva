@@ -1,0 +1,39 @@
+// expect: value 0
+// Digits, ASCII classes and escapes of a char at the edges of their ranges.
+use std::char::EscapeUnicode;
+fn hex(value: char) -> EscapeUnicode { value.escape_unicode() }
+pub fn probe() -> i32 {
+    if 'z'.is_digit(35) || !'z'.is_digit(36) || !'Z'.is_digit(36) || '٣'.is_digit(10) || !char::is_digit('7', 8) || '8'.is_digit(8) { return 1; }
+    if char::from_digit(35, 36) != Some('z') || char::from_digit(9, 10) != Some('9') || char::from_digit(10, 10).is_some() { return 2; }
+    if std::char::from_digit(256, 16).is_some() || std::char::from_digit(0, 0).is_some() || std::char::from_digit(0, 1) != Some('0') { return 3; }
+    let control: String = "\0\u{1f} ~\u{7f}\u{80}".chars().filter(|c| c.is_ascii_control()).collect();
+    if control != "\0\u{1f}\u{7f}" { return 4; }
+    let punctuation: String = " !/09:@AZ[`az{~\u{7f}«".chars().filter(|c| c.is_ascii_punctuation()).collect();
+    if punctuation != "!/:@[`{~" { return 5; }
+    let graphic: String = "\u{1f} !~\u{7f}é".chars().filter(|c| c.is_ascii_graphic()).collect();
+    if graphic != "!~" { return 6; }
+    // The Kelvin sign lowercases to k in Unicode but is not an ASCII letter.
+    if !'k'.eq_ignore_ascii_case(&'K') || 'k'.eq_ignore_ascii_case(&'\u{212a}') || 'é'.eq_ignore_ascii_case(&'É') || '['.eq_ignore_ascii_case(&'{') { return 7; }
+    let mut letters = ['a', 'Z', 'é'];
+    for letter in letters.iter_mut() { letter.make_ascii_uppercase(); }
+    letters[1].make_ascii_lowercase();
+    if letters != ['A', 'z', 'é'] { return 8; }
+    let mut written = String::new();
+    for c in ['\0', '\t', '\'', '"', '~', '\u{7f}', 'é', '\u{301}', '\u{10ffff}'] {
+        written += &format!("{} {} {}|", c.escape_default(), c.escape_debug(), hex(c));
+    }
+    if written != "\\u{0} \\0 \\u{0}|\\t \\t \\u{9}|\\' \\' \\u{27}|\\\" \\\" \\u{22}|~ ~ \\u{7e}|\\u{7f} \\u{7f} \\u{7f}|\\u{e9} é \\u{e9}|\\u{301} \\u{301} \\u{301}|\\u{10ffff} \\u{10ffff} \\u{10ffff}|" { return 9; }
+    let mut rest = '\u{10ffff}'.escape_unicode();
+    if rest.len() != 10 || rest.next() != Some('\\') || rest.next() != Some('u') || rest.len() != 8 || rest.to_string() != "{10ffff}" { return 10; }
+    if rest.by_ref_count() != 8 { return 11; }
+    0
+}
+trait Drained { fn by_ref_count(&mut self) -> usize; }
+impl Drained for EscapeUnicode {
+    fn by_ref_count(&mut self) -> usize {
+        let mut count = 0usize;
+        while self.next().is_some() { count += 1; }
+        if self.next().is_some() || self.len() != 0 { return 99; }
+        count
+    }
+}

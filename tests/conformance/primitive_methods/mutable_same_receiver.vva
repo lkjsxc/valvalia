@@ -1,5 +1,6 @@
-// expect: reject E_UNSUPPORTED
+// expect: value 42
 // witness: {"rustAccept":true}
+// The inherent method takes the same exclusive receiver and wins over the trait.
 trait Shadow {
     fn make_ascii_uppercase(&self) -> i64;
 }
@@ -11,5 +12,5 @@ impl Shadow for char {
 pub fn probe() -> i64 {
     let mut value = 'a';
     (&mut value).make_ascii_uppercase();
-    42
+    if value == 'A' { 42 } else { 1 }
 }
