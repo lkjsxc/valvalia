@@ -7,7 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) type Dependencies = BTreeMap<usize, BTreeSet<usize>>;
 
 /// Where a value that an operation stores can take its references from.
-pub(super) enum Source { Storage(ir::Place), Value(ir::Place) }
+pub(super) enum Source {
+    Storage(ir::Place),
+    /// An exclusive loan into a sealed value behind the reference in this local.
+    /// The checker names the value through that reference until the loan ends.
+    Part(ir::Place),
+    Value(ir::Place),
+}
 pub(super) struct Flow { target: ir::Place, sources: Vec<Source> }
 
 impl Builder<'_, '_> {
@@ -110,6 +116,20 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// Whether the path goes behind a reference and then into a sealed value.
+    fn inside_sealed(&self, place: &ir::Place) -> bool {
+        let mut behind = false;
+        for (at, projection) in place.projections.iter().enumerate() {
+            if behind {
+                let around = ir::Place { local: place.local, projections: place.projections[..at].to_vec() };
+                if place_type(&self.compiler.types, self.function, &around)
+                    .is_some_and(|ty| self.compiler.types[ty].sealed()) { return true; }
+            }
+            behind |= matches!(projection, ir::Projection::Deref);
+        }
+        false
+    }
+
     /// A contract also names every element of a sequence or every level of a
     /// recursive type. Such a path has no single place, so it has no type here,
     /// but a contract names only references.
@@ -177,8 +197,10 @@ impl Builder<'_, '_> {
                     args, *dst, &mut flows);
                 return flows;
             }
-            ir::Op::Borrow { dst, place, .. } | ir::Op::SliceBorrow { dst, place, .. } | ir::Op::ViewRange { dst, place, .. } => {
-                sources.push(Source::Storage(place.clone()));
+            ir::Op::Borrow { dst, place, mutable } | ir::Op::SliceBorrow { dst, place, mutable, .. }
+                | ir::Op::ViewRange { dst, place, mutable, .. } => {
+                sources.push(if *mutable && self.inside_sealed(place) { Source::Part(place.clone()) }
+                    else { Source::Storage(place.clone()) });
                 ir::Place::local(*dst)
             }
             ir::Op::Read { dst, place, .. } => {
@@ -230,6 +252,11 @@ impl Builder<'_, '_> {
         for source in &flow.sources {
             let part = match source {
                 Source::Storage(place) => self.borrow_dependencies(place),
+                Source::Part(place) => {
+                    let mut storage = self.borrow_dependencies(place);
+                    storage.insert(place.local);
+                    storage
+                }
                 Source::Value(place) => self.value_dependencies(place),
             };
             for local in part { found.insert(local); }
@@ -277,7 +304,7 @@ impl Builder<'_, '_> {
         let mut common: Option<BTreeSet<usize>> = None;
         for source in &flow.sources {
             let (place, storage) = match source {
-                Source::Storage(place) => (place, true),
+                Source::Storage(place) | Source::Part(place) => (place, true),
                 Source::Value(place) => (place, false),
             };
             let reborrows = storage && place.projections.contains(&ir::Projection::Deref);

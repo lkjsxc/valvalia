@@ -1,4 +1,4 @@
-// expect: reject E_CONTRACT
+// expect: trap R0009 18
 // The path after a stored reference enters the owner of a row.
 use std::marker::Invariant;
 

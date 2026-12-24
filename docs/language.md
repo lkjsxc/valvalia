@@ -1362,15 +1362,17 @@ initializer that breaks it produces `E_CONTRACT`. A method can
 temporarily violate it while it has exclusive access. Before a boundary,
 the checker proves the current predicate or requires a runtime guard. A
 known violation produces `E_CONTRACT`. An unknown predicate can trap with
-`R0009` at the boundary. An exclusive loan of the owner or an invariant
-dependency may be used locally. Escaping it produces `E_SEAL`. A write to
-part of an owner through an array element or a slice view produces
-`E_CONTRACT`. Call a method on the element, or replace the whole owner through
-a [split view](../tests/conformance/invariants/view_members.vva).
+`R0009` at the boundary. A method
+can lend out a part that the predicate never reads, once every part that it does read
+has its final value. An exclusive loan of a part
+that it does read may be used locally, also by a call, but may not leave the
+method: the owner could no longer be checked, which produces `E_CONTRACT`. An
+element such as `all[i]` is checked before `i` changes, so an update of it that
+takes several statements needs `let p = &mut all[i]`. Replacing a whole owner
+through a reference (`*self = value`) checks the old value first. An owner held by value
+can be replaced or dropped unchecked, unless a destructor would see it.
 
-The checker follows actual loan origins through calls and treats replacement
-of a slice descriptor as a possible change to its length. The ordinary
-[external view write rules](#ownership-storage-and-views) still govern
+The ordinary [external view write rules](#ownership-storage-and-views) still govern
 which assignments are admissible. The rule uses the standard trait's
 declaration identity. An unrelated trait with the same name has ordinary
 trait behavior.

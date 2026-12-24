@@ -1,0 +1,18 @@
+// expect: value 5
+use std::marker::Invariant;
+sealed struct Low { value: usize, items: [usize; 4] }
+impl Invariant for Low { fn holds(&self) -> bool { self.value <= 3usize } }
+fn put(slot: &mut usize, value: usize) { *slot = value; }
+fn pick(slot: &mut usize) -> &mut usize { slot }
+impl Low {
+    fn new(value: usize) -> Self { Self { value, items: [0usize; 4] } }
+    fn read(&self) -> usize { self.value }
+    fn run(n: usize) -> usize {
+        let mut low = Low::new(1usize);
+        let held = &mut low;
+        let slot = &mut held.value;
+        put(slot, n);
+        5usize
+    }
+}
+pub fn probe() -> usize { Low::run(2usize) }

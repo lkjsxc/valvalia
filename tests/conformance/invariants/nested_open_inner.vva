@@ -1,0 +1,11 @@
+// expect: value 40050
+use std::marker::Invariant;
+sealed(Outer) struct Inner { value: usize }
+impl Invariant for Inner { fn holds(&self) -> bool { self.value <= 100usize } }
+sealed struct Outer { inner: Inner, cap: usize }
+impl Invariant for Outer { fn holds(&self) -> bool { self.inner.value <= self.cap } }
+impl Inner { fn new(value: usize) -> Self { Self { value } } fn read(&self) -> usize { self.value } }
+impl Outer { fn new(v: usize, cap: usize) -> Self { Self { inner: Inner::new(v), cap } }
+  fn set(&mut self, n: usize) { self.inner.value = n; }
+  fn read(&self) -> usize { self.inner.value * 1000usize + self.cap } }
+pub fn probe() -> usize { let mut o = Outer::new(5usize, 50usize); o.set(40usize); o.read() }

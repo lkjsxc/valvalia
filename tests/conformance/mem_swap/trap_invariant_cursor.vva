@@ -1,6 +1,6 @@
-// expect: reject E_CONTRACT 15
-// The loop leaves only a bound on where the cursor is, so the swap of a field
-// cannot count as an exchange of the whole owner.
+// expect: trap R0009 15
+// The loop leaves only a bound on where the cursor is. The swap of a field is still
+// a write inside the node that the cursor names, which is checked at its end.
 use std::marker::Invariant;
 struct Inner { count: usize, text: String }
 sealed struct Node { inner: Inner, next: Option<Box<Node>> }

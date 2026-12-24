@@ -1,4 +1,4 @@
-// expect: reject E_CONTRACT
+// expect: trap R0009 16
 // The second part of the tuple lends the value of the owner.
 use std::marker::Invariant;
 

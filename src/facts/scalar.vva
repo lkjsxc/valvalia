@@ -177,6 +177,14 @@ impl Term {
         };
         storage.overlaps(target)
     }
+
+    fn selected_by(&self, local: usize) -> bool {
+        let path = match self {
+            Self::Value(storage) | Self::Length(storage) => &storage.projections,
+            Self::Snapshot(place) => &place.projections,
+        };
+        path.contains(&Projection::Index(local))
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -208,6 +216,11 @@ impl Guard {
         };
         let strict_when_true = matches!(op, BinaryOp::Lt | BinaryOp::Gt);
         Some(Self { origin: origin.clone(), limit, upper_when_true, strict_when_true })
+    }
+
+    fn selected_by(&self, local: usize) -> bool {
+        if self.origin.selected_by(local) { return true; }
+        match &self.limit { Limit::Live(origin) => origin.selected_by(local), Limit::Constant(_) => false }
     }
 
     pub(crate) fn constant_limit(&self) -> bool { matches!(self.limit, Limit::Constant(_)) }
@@ -266,6 +279,17 @@ impl Test {
 }
 
 impl Value {
+    fn selected_by(&self, local: usize) -> bool {
+        match self {
+            Self::Origin(origin) => origin.selected_by(local),
+            Self::Descriptor(descriptor) => descriptor.projections.contains(&Projection::Index(local)),
+            Self::Guard(guard) => guard.selected_by(local),
+            Self::Test(test) => test.left.selected_by(local) || test.right.selected_by(local),
+            Self::Bounded { upper, .. } => upper.iter().any(|term: &Term| term.selected_by(local)),
+            Self::Number(_) | Self::Literal { .. } | Self::Call { .. } => false,
+        }
+    }
+
     pub(crate) fn constant(&self) -> Option<i128> {
         match self {
             Self::Number(interval) => interval.exact(),
@@ -495,6 +519,13 @@ impl State {
         });
         self.intervals.retain(|origin: &Term, _: &mut Interval| !origin.overlaps(target));
         self.orders.retain(|order: &Order, _: &mut bool| !order.lower.overlaps(target) && !order.upper.overlaps(target));
+    }
+
+    /// Forget every fact about an element that this local selects.
+    pub(crate) fn unindex(&mut self, local: usize) {
+        self.values.retain(|_: &Place, value: &mut Value| !value.selected_by(local));
+        self.intervals.retain(|origin: &Term, _: &mut Interval| !origin.selected_by(local));
+        self.orders.retain(|order: &Order, _: &mut bool| !order.lower.selected_by(local) && !order.upper.selected_by(local));
     }
 
     pub(crate) fn kill(&mut self, eligible: &[bool], local: usize) {

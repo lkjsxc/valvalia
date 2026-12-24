@@ -1,0 +1,9 @@
+// expect: value 212
+use std::marker::Invariant;
+struct Bounds { lo: usize, hi: usize }
+sealed struct Win { bounds: Bounds, name: Vec<usize> }
+impl Invariant for Win { fn holds(&self) -> bool { self.bounds.lo <= self.bounds.hi } }
+impl Win { fn new(lo: usize, hi: usize) -> Self { Self { bounds: Bounds { lo, hi }, name: vec![1usize] } }
+  fn merge(self, o: Win) -> Win { let mut b = self.bounds; if o.bounds.hi > b.hi { b.hi = o.bounds.hi; } Win { bounds: b, name: o.name } }
+  fn get(&self) -> usize { self.bounds.lo * 100usize + self.bounds.hi } }
+pub fn probe() -> usize { Win::new(2usize, 9usize).merge(Win::new(3usize, 12usize)).get() }

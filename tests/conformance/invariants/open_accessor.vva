@@ -1,0 +1,10 @@
+// expect: value 42
+use std::marker::Invariant;
+sealed struct Table { rows: Vec<usize>, count: usize }
+impl Invariant for Table { fn holds(&self) -> bool { self.count <= 100usize } }
+impl Table {
+    fn new() -> Table { let mut rows = Vec::new(); rows.push(1usize); Table { rows, count: 1usize } }
+    fn row_mut(&mut self, i: usize) -> &mut usize { &mut self.rows[i] }
+    fn sum(&self) -> usize { self.rows[0] + self.count }
+}
+pub fn probe() -> usize { let mut t = Table::new(); { let r = t.row_mut(0usize); *r = 41usize; } t.sum() }

@@ -1,6 +1,6 @@
 valvalia-ir 1
-# expect: reject E_CONTRACT 81
-# The view names no sealed owner below it, so the write cannot be checked.
+# expect: reject E_CONTRACT 82
+# The write through the view of one value breaks the sealed value inside it, which is checked when the view ends.
 type "()" unit
 type "bool" bool
 type "i32" int 32 signed

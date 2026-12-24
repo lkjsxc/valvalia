@@ -1,4 +1,4 @@
-// expect: reject E_SEAL
+// expect: trap R0009 15
 // The type of a dyn payload does not show that it stores a reference.
 use std::marker::Invariant;
 sealed struct Percent { value: usize }

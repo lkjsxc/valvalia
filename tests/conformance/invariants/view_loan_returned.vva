@@ -1,4 +1,4 @@
-// expect: reject E_SEAL
+// expect: trap R0009 12
 // The callee cannot know that its argument is a part of an owner.
 use std::marker::Invariant;
 

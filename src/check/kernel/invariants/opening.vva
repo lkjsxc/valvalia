@@ -1,0 +1,508 @@
+//! An owner is open from the first exclusive use of a part that its predicate
+//! reads until a proof or a guard. No other operation may meet an open owner.
+//!
+//! An owner is named by the place an instruction writes, never by a resolved
+//! origin. Opening one needs exclusive access to a part of it, so every other
+//! loan around it has ended, and a later one has to pass this same name. The
+//! name is lost when its base or an index changes, so that is a boundary too.
+use super::super::*;
+use super::access::{Access, indexed_descriptor, slice_descriptor};
+use super::placement::Bound;
+use super::{Declaration, GuardSite, Observation, Predicate, failure, flow};
+use crate::facts::scalar;
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Owner {
+    place: Place,
+    ty: usize,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Opened {
+    // The last operation on every path that opened the owner.
+    sites: BTreeSet<usize>,
+    // Locals that hold a shared reference to the open owner, taken to read it.
+    readers: BTreeSet<usize>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Incoming {
+    numbers: scalar::State,
+    open: BTreeMap<Owner, Opened>,
+    // The place that a shared reference in a local lends, while neither changes.
+    lent: BTreeMap<usize, Place>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    // Only the tag of the place is read.
+    Tag,
+    // The place is copied or lent for reading.
+    Observe,
+    // The place is written, moved, dropped or lent exclusively.
+    Change,
+}
+
+// What one operation does with its operands. A local operand is always used whole.
+struct Touch<'a> {
+    place: Option<(&'a Place, Mode)>,
+    locals: Vec<usize>,
+}
+
+fn loan(mutable: bool) -> Mode { if mutable { Mode::Change } else { Mode::Observe } }
+
+// No default arm: a new operation has to be classified here.
+fn touch(op: &Op) -> Touch<'_> {
+    let (place, locals) = match op {
+        Op::Read { place, moving, .. } => (Some((place, loan(*moving))), Vec::new()),
+        Op::Borrow { place, mutable, .. } | Op::SliceBorrow { place, mutable, .. } =>
+            (Some((place, loan(*mutable))), Vec::new()),
+        Op::ViewRange { place, mutable, start, end, .. } => (Some((place, loan(*mutable))), vec![*start, *end]),
+        Op::Assign { place, src } => (Some((place, Mode::Change)), vec![*src]),
+        Op::Drop { place } | Op::DropIf { place } => (Some((place, Mode::Change)), Vec::new()),
+        Op::TagTest { place, .. } => (Some((place, Mode::Tag)), Vec::new()),
+        Op::Unary { src, .. } | Op::Return { src } => (None, vec![*src]),
+        Op::Binary { left, right, .. } => (None, vec![*left, *right]),
+        Op::Call { args, .. } | Op::Intrinsic { args, .. } => (None, args.clone()),
+        Op::Array { elements, .. } => (None, elements.clone()),
+        Op::Struct { fields, .. } | Op::Variant { fields, .. } => (None, fields.clone()),
+        Op::Bind { environment, .. } => (None, vec![*environment]),
+        Op::DynBind { source, .. } => (None, vec![*source]),
+        Op::Invoke { callee, args, .. } | Op::DynCall { callee, args, .. } => {
+            let mut locals = args.clone();
+            locals.push(*callee);
+            (None, locals)
+        }
+        Op::If { condition } => (None, vec![*condition]),
+        // The operand of a tag read stays in place.
+        Op::Discriminant { .. } | Op::Text { .. } | Op::ImageRef { .. } | Op::Int { .. } | Op::Float { .. }
+            | Op::Unit { .. } | Op::Par | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue
+            | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Trap { .. } => (None, Vec::new()),
+    };
+    Touch { place, locals }
+}
+
+impl Touch<'_> {
+    // Locals whose value the operation replaces, consumes or lends exclusively.
+    fn changed(&self, op: &Op) -> Vec<usize> {
+        let mut locals = self.locals.clone();
+        if let Some((place, Mode::Change)) = self.place {
+            if place.projections.is_empty() { locals.push(place.local); }
+        }
+        if let Some(dst) = op.destination() { locals.push(dst); }
+        locals
+    }
+
+    // Whether the operation drops or replaces exactly the storage of this owner, unseen.
+    fn ends(&self, program: &Program, function: &Function, op: &Op, owner: &Place) -> bool {
+        let (Op::Drop { place } | Op::DropIf { place } | Op::Assign { place, .. }) = op else { return false; };
+        place.local == owner.local && is_prefix(&place.projections, &owner.projections)
+            && !self.locals.iter().any(|local| mentions(owner, *local))
+            && unseen(program, function, place.projections.len(), owner)
+    }
+
+    fn meets(&self, owner: &Place, changed: &[usize]) -> bool {
+        if changed.iter().any(|local| mentions(owner, *local)) { return true; }
+        let Some((place, mode)) = self.place else { return false; };
+        mode != Mode::Tag && place.projections.len() <= owner.projections.len()
+            && storage(place).overlaps(&storage(owner))
+    }
+}
+
+// Whether storage around an owner can end without running code that sees the
+// owner: it holds the owner itself, and no type down to the owner has a destructor.
+fn unseen(program: &Program, function: &Function, length: usize, owner: &Place) -> bool {
+    let mut place = Place { local: owner.local, projections: owner.projections[..length].to_vec() };
+    for at in length..owner.projections.len() + 1usize {
+        let ty = place_type(&program.types, function, &place).unwrap();
+        if program.destructors.iter().any(|(dropped, _)| *dropped == ty) { return false; }
+        if at == owner.projections.len() { break; }
+        if !matches!(program.types[ty].kind, TypeKind::Struct { .. } | TypeKind::Enum { .. } | TypeKind::Array { .. }
+            | TypeKind::Vec { .. } | TypeKind::Box { .. }) { return false; }
+        place.projections.push(owner.projections[at].clone());
+    }
+    true
+}
+
+fn storage(place: &Place) -> Origin { holder_origin(place) }
+
+fn mentions(place: &Place, local: usize) -> bool {
+    place.local == local || place.projections.iter().any(|step| *step == Projection::Index(local))
+}
+
+// Every place strictly around this one whose type has a predicate.
+fn around(program: &Program, function: &Function, place: &Place, declarations: &BTreeMap<usize, Declaration>) -> Vec<Owner> {
+    let mut owners = Vec::new();
+    let mut ty = function.locals[place.local].ty;
+    for (length, step) in place.projections.iter().enumerate() {
+        if declarations.contains_key(&ty) {
+            owners.push(Owner { place: Place { local: place.local, projections: place.projections[..length].to_vec() }, ty });
+        }
+        ty = place_step(&program.types, function, ty, step).expect("checked place step");
+    }
+    owners
+}
+
+fn opened(program: &Program, function: &Function, place: &Place, declarations: &BTreeMap<usize, Declaration>) -> Vec<Owner> {
+    let target = storage(place);
+    let mut owners = around(program, function, place, declarations);
+    owners.retain(|owner: &Owner| declarations.get(&owner.ty).unwrap().predicate.overlaps(&storage(&owner.place), &target));
+    owners
+}
+
+// Every owner that an operation of this body may open, except a new value.
+pub(super) fn named(program: &Program, function: &Function, declarations: &BTreeMap<usize, Declaration>) -> BTreeSet<Place> {
+    let mut names = BTreeSet::new();
+    for row in &function.body {
+        if let Some((place, Mode::Change)) = touch(&row.op).place {
+            for owner in opened(program, function, place, declarations) { names.insert(owner.place); }
+        }
+    }
+    names
+}
+
+// Name a place behind a shared reference by the place it lends.
+fn resolved(lent: &BTreeMap<usize, Place>, place: &Place) -> Place {
+    if place.projections.first() == Some(&Projection::Deref) {
+        if let Some(referent) = lent.get(&place.local) {
+            let mut referent = referent.clone();
+            referent.projections.extend_from_slice(&place.projections[1usize..]);
+            return referent;
+        }
+    }
+    place.clone()
+}
+
+fn referent(local: usize) -> Place { Place { local, projections: vec![Projection::Deref] } }
+
+// The scalar flow reads these names. It learns nothing through a loan about
+// the place the loan was taken from, and an exclusive loan ends every fact.
+fn access(program: &Program, function: &Function, op: &Op, touch: &Touch<'_>, lent: &BTreeMap<usize, Place>) -> Access {
+    let mut row = Access::default();
+    let name = |place: &Place| storage(&resolved(lent, place));
+    match op {
+        Op::Read { place, moving, .. } => {
+            row.read = Some(name(place));
+            if !*moving {
+                row.index = indexed_descriptor(program, function, place).map(|(slice, index)| (name(&slice), index));
+            }
+        }
+        Op::Borrow { place, mutable: false, .. } => {
+            row.read = slice_descriptor(program, function, place).map(|slice| name(&slice));
+            row.index = indexed_descriptor(program, function, place).map(|(slice, index)| (name(&slice), index));
+        }
+        Op::Assign { place, .. } => row.write = Some(storage(place)),
+        Op::Call { args, .. } => row.receiver = args.first().map(|actual| name(&referent(*actual))),
+        _ => {}
+    }
+    if let Some((place, Mode::Change)) = touch.place {
+        row.effects.insert(mutations::ActualEffect { kind: mutations::Kind::Write, origin: storage(place), mutable: true });
+    }
+    row
+}
+
+// The place that the shared reference made by this operation lends.
+fn lends(program: &Program, function: &Function, op: &Op, lent: &BTreeMap<usize, Place>) -> Option<(usize, Place)> {
+    match op {
+        Op::Borrow { dst, place, mutable: false } => Some((*dst, resolved(lent, place))),
+        Op::Read { dst, place, .. } if matches!(program.types[function.locals[*dst].ty].kind, TypeKind::Ref { mutable: false, .. }) => {
+            let mut target = place.clone();
+            target.projections.push(Projection::Deref);
+            Some((*dst, resolved(lent, &target)))
+        }
+        _ => None,
+    }
+}
+
+// The local that takes over a reference from another one, and that other one.
+fn passed(op: &Op) -> Option<(usize, usize)> {
+    match op {
+        Op::Read { dst, place, .. } if place.projections.is_empty() => Some((*dst, place.local)),
+        Op::Assign { place, src } if place.projections.is_empty() => Some((place.local, *src)),
+        Op::Borrow { dst, place, mutable: false } if matches!(place.projections.as_slice(), [Projection::Deref]) => Some((*dst, place.local)),
+        _ => None,
+    }
+}
+
+struct Opening<'a> {
+    program: &'a Program,
+    function: &'a Function,
+    index: usize,
+    declarations: &'a BTreeMap<usize, Declaration>,
+    trace: Observation<'a>,
+    methods: &'a BTreeMap<usize, Predicate>,
+    guards: Option<&'a mut BTreeSet<GuardSite>>,
+}
+
+impl Opening<'_> {
+    fn truth(&self, state: &Incoming, owner: &Owner) -> Option<bool> {
+        self.declarations.get(&owner.ty).unwrap().predicate.truth(self.program, &state.numbers, &storage(&owner.place))
+    }
+
+    fn require(&mut self, state: &mut Incoming, owner: &Owner, at: usize, before: usize) -> Result<(), Diagnostic> {
+        match self.truth(state, owner) {
+            Some(true) => {}
+            Some(false) => return Err(failure(self.function, at, "sealed invariant is false at an owner boundary")),
+            None => {
+                let Some(method) = self.declarations.get(&owner.ty).unwrap().method else {
+                    return Err(failure(self.function, at, "an imported invariant has no local definition for this guard"));
+                };
+                let Some(guards) = self.guards.as_mut() else {
+                    return Err(failure(self.function, at, "sealed invariant requires a live guard on this edge"));
+                };
+                // The calls of one fork stay adjacent to it.
+                let mut before = before;
+                let first = if before < 2usize { 0usize } else { before - 2usize };
+                for site in first..before {
+                    if matches!(self.function.body[site].op, Op::Par) { before = site; }
+                }
+                // A loan into the owner may outlive the last write of what the
+                // predicate reads. The guard then goes right after that write.
+                let mut sites = vec![before];
+                if self.trace.blocked.contains(&(before, owner.place.clone())) {
+                    sites = Vec::new();
+                    for opening in &state.open.get(owner).unwrap().sites {
+                        let after = *opening + 1usize;
+                        if self.trace.blocked.contains(&(after, owner.place.clone())) {
+                            return Err(failure(self.function, at, "sealed invariant cannot be checked here while an exclusive loan into its owner is live"));
+                        }
+                        sites.push(after);
+                    }
+                }
+                for before in sites {
+                    guards.insert(GuardSite { function: self.index, before, at, owner: owner.place.clone(), method });
+                }
+            }
+        }
+        self.assume(state, owner);
+        state.open.remove(owner);
+        Ok(())
+    }
+
+    fn open(&self, state: &mut Incoming, owner: Owner, site: usize) {
+        let mut sites: BTreeSet<usize> = BTreeSet::new();
+        sites.insert(site);
+        state.open.insert(owner, Opened { sites, readers: BTreeSet::new() });
+    }
+
+    fn assume(&self, state: &mut Incoming, owner: &Owner) {
+        self.declarations.get(&owner.ty).unwrap().predicate.assume(self.program, &mut state.numbers, &storage(&owner.place));
+    }
+
+    // Whether an operation uses a reader for more than a part of the owner or its predicate.
+    fn shows(&self, op: &Op, touch: &Touch<'_>, owner: &Owner, readers: &BTreeSet<usize>) -> bool {
+        if readers.is_empty() || passed(op).is_some_and(|(_, reader)| readers.contains(&reader)) { return false; }
+        if let Some((place, mode)) = touch.place {
+            if readers.contains(&place.local) {
+                let ends = matches!(op, Op::Drop { .. } | Op::DropIf { .. } | Op::Assign { .. }) && place.projections.is_empty();
+                let part = mode != Mode::Change && place.projections.len() > 1usize;
+                if mode != Mode::Tag && !ends && !part { return true; }
+            }
+        }
+        if !touch.locals.iter().any(|local| readers.contains(local)) { return false; }
+        // A checked predicate only compares numbers.
+        let method = self.declarations.get(&owner.ty).unwrap().method;
+        !matches!(op, Op::Call { function, .. } if touch.locals.len() == 1usize && method == Some(*function))
+    }
+
+    fn step(&mut self, state: &mut Incoming, site: usize, eligible: &[bool]) -> Result<(), Diagnostic> {
+        let operation = self.function.body[site].op.clone();
+        let op = &operation;
+        let touch = touch(op);
+        let changed = touch.changed(op);
+        let returning = matches!(op, Op::Return { .. });
+        let mut required = Vec::new();
+        let mut ended = Vec::new();
+        for (owner, opened) in &state.open {
+            // Lending the whole owner for reading makes a reader.
+            let reading = matches!(op, Op::Borrow { place, mutable: false, .. } if place == &owner.place);
+            let met = (touch.meets(&owner.place, &changed) && !reading) || self.shows(op, &touch, owner, &opened.readers);
+            // Storage of this frame ends unseen unless the result holds it.
+            let leaving = returning && borrowed_projection(&self.program.types, self.function, &owner.place);
+            if touch.ends(self.program, self.function, op, &owner.place) { ended.push(owner.clone()); }
+            else if met || leaving { required.push(owner.clone()); }
+        }
+        for owner in &ended { state.open.remove(owner); }
+        for owner in &required { self.require(state, owner, site, site)?; }
+        // An owner that is not open satisfies its predicate wherever the
+        // checked program can name it.
+        if let Some((place, _)) = touch.place {
+            for owner in around(self.program, self.function, &resolved(&state.lent, place), self.declarations) {
+                if settled(state, place, &owner) { self.assume(state, &owner); }
+            }
+        }
+        let mut passing: Vec<(Owner, usize)> = Vec::new();
+        if let Some((holder, reader)) = passed(op) {
+            for (owner, opened) in &state.open {
+                if opened.readers.contains(&reader) { passing.push((owner.clone(), holder)); }
+            }
+        }
+        let access = access(self.program, self.function, op, &touch, &state.lent);
+        let made = lends(self.program, self.function, op, &state.lent);
+        flow::transfer(self.program, self.function, &mut state.numbers, op, &access, eligible, self.methods);
+        let mut owners: Vec<Owner> = Vec::new();
+        for (owner, _) in &state.open { owners.push(owner.clone()); }
+        for local in &changed {
+            state.numbers.unindex(*local);
+            for owner in &owners { state.open.get_mut(owner).unwrap().readers.remove(local); }
+        }
+        for (owner, holder) in passing { state.open.get_mut(&owner).unwrap().readers.insert(holder); }
+        if let Op::Borrow { dst, place, mutable: false } = op {
+            let ty = place_type(&self.program.types, self.function, place).unwrap();
+            if let Some(opened) = state.open.get_mut(&Owner { place: place.clone(), ty }) { opened.readers.insert(*dst); }
+        }
+        let written = if let Some((place, Mode::Change)) = touch.place { Some(storage(place)) } else { None };
+        let stale = |target: &Place| changed.iter().any(|local| mentions(target, *local))
+            || written.as_ref().is_some_and(|written| written.overlaps(&storage(target)));
+        state.lent.retain(|holder: &usize, target: &mut Place| !changed.contains(holder) && !stale(target));
+        // Moving a reference ends the name it was read from.
+        if let Some((holder, target)) = made {
+            if !stale(&target) { state.lent.insert(holder, target); }
+        }
+        if let Some((place, Mode::Change)) = touch.place {
+            for owner in opened(self.program, self.function, place, self.declarations) { self.open(state, owner, site); }
+        }
+        self.construct(state, site)?;
+        // Facts end at every exclusive loan, so a proof holds against later writes too.
+        if !state.open.is_empty() {
+            let open = state.open.clone();
+            for (owner, _) in open {
+                if self.truth(state, &owner) == Some(true) { state.open.remove(&owner); }
+            }
+        }
+        Ok(())
+    }
+
+    fn construct(&mut self, state: &mut Incoming, site: usize) -> Result<(), Diagnostic> {
+        let dst = match self.function.body[site].op {
+            Op::Struct { dst, .. } | Op::Variant { dst, .. } => dst,
+            _ => return Ok(()),
+        };
+        let ty = self.function.locals[dst].ty;
+        if !self.declarations.contains_key(&ty) { return Ok(()); }
+        let owner = Owner { place: Place::local(dst), ty };
+        self.open(state, owner.clone(), site);
+        // A planned guard follows the construction. The checker accepts one anywhere before a boundary.
+        if self.guards.is_some() || self.truth(state, &owner) == Some(false) {
+            return self.require(state, &owner, site, site + 1usize);
+        }
+        Ok(())
+    }
+
+    // A name ends with its locals. Where they do not reach the target of an
+    // edge, only the edge itself can still read the owner.
+    fn cross(&mut self, state: &mut Incoming, site: usize, target: usize, before: usize) -> Result<(), Diagnostic> {
+        if state.open.is_empty() { return Ok(()); }
+        let mut ending = Vec::new();
+        if let Some(live) = self.trace.live.get(&target) {
+            for owner in state.open.keys() {
+                let based = live.at(owner.place.local) || unseen(self.program, self.function, 0usize, &owner.place);
+                let kept = based && owner.place.projections.iter().all(|step| match step {
+                    Projection::Index(local) => live.at(*local),
+                    _ => true,
+                });
+                if !kept { ending.push(owner.clone()); }
+            }
+        }
+        for owner in &ending { self.require(state, owner, site, before)?; }
+        Ok(())
+    }
+}
+
+// Whether an owner on the way to a place is closed, however the place names it.
+fn settled(state: &Incoming, place: &Place, owner: &Owner) -> bool {
+    let target = storage(&owner.place);
+    !state.open.iter().any(|(open, opened)| opened.readers.contains(&place.local) || storage(&open.place).overlaps(&target))
+}
+
+fn forward(inputs: &mut BTreeMap<usize, Incoming>, queued: &mut BTreeSet<usize>, target: usize, state: Incoming) {
+    if inputs.contains_key(&target) {
+        let previous = inputs.get_mut(&target).unwrap();
+        let before = previous.clone();
+        previous.numbers.join(&state.numbers);
+        for (owner, opened) in state.open {
+            if !previous.open.contains_key(&owner) {
+                previous.open.insert(owner, opened);
+                continue;
+            }
+            let known = previous.open.get_mut(&owner).unwrap();
+            for site in opened.sites { known.sites.insert(site); }
+            for reader in opened.readers { known.readers.insert(reader); }
+        }
+        let lent = state.lent;
+        previous.lent.retain(|holder: &usize, place: &mut Place| lent.get(holder) == Some(&*place));
+        if *previous == before { return; }
+    } else {
+        inputs.insert(target, state);
+    }
+    queued.insert(target);
+}
+
+pub(super) fn check(program: &Program, index: usize, declarations: &BTreeMap<usize, Declaration>,
+    trace: Observation<'_>, methods: &BTreeMap<usize, Predicate>, guards: Option<&mut BTreeSet<GuardSite>>)
+    -> Result<Vec<(usize, Bound)>, Diagnostic> {
+    let function = &program.functions[index];
+    let mut opening = Opening { program, function, index, declarations, trace, methods, guards };
+    let edges = spec_flow::edges(function);
+    let eligible = vec![true; function.locals.len()];
+    let mut inputs: BTreeMap<usize, Incoming> = BTreeMap::new();
+    let mut queued: BTreeSet<usize> = BTreeSet::new();
+    forward(&mut inputs, &mut queued, 0usize,
+        Incoming { numbers: scalar::State::new(), open: BTreeMap::new(), lent: BTreeMap::new() });
+    while let Some(site) = queued.pop_first() {
+        let Some(row) = function.body.get(site) else { continue; };
+        let mut state = inputs.get(&site).unwrap().clone();
+        if !flow::guard(program, &mut state.numbers, &row.op) { continue; }
+        let mut otherwise = None;
+        if let Op::If { condition } = row.op {
+            let mut alternate = state.clone();
+            let entered = flow::condition(&mut state.numbers, condition, true);
+            if flow::condition(&mut alternate.numbers, condition, false) {
+                alternate.numbers.kill(&eligible, condition);
+                alternate.numbers.unindex(condition);
+                alternate.lent.remove(&condition);
+                otherwise = Some(alternate);
+            }
+            if let (Some(mut otherwise), spec_flow::Edge::Branch(target)) = (otherwise, edges[site]) {
+                opening.cross(&mut otherwise, site, target, site)?;
+                forward(&mut inputs, &mut queued, target, otherwise);
+            }
+            if !entered { continue; }
+        }
+        opening.step(&mut state, site, &eligible)?;
+        match edges[site] {
+            spec_flow::Edge::Next | spec_flow::Edge::Branch(_) => {
+                // Both arms of a branch reach the row after its end marker.
+                let before = if matches!(row.op, Op::If { .. } | Op::End) { site } else { site + 1usize };
+                opening.cross(&mut state, site, site + 1usize, before)?;
+                forward(&mut inputs, &mut queued, site + 1usize, state);
+            }
+            spec_flow::Edge::Jump(target) => {
+                opening.cross(&mut state, site, target, site)?;
+                forward(&mut inputs, &mut queued, target, state);
+            }
+            spec_flow::Edge::Reset(target) => {
+                opening.cross(&mut state, site, target, site)?;
+                state.numbers.clear();
+                state.lent = BTreeMap::new();
+                forward(&mut inputs, &mut queued, target, state);
+            }
+            spec_flow::Edge::Stop => {}
+        }
+    }
+    let mut bounds = Vec::new();
+    // Record evidence on the joined incoming state, before the operation consumes operands.
+    for (site, mut incoming) in inputs {
+        let Some(row) = function.body.get(site) else { continue; };
+        let touch = touch(&row.op);
+        if let Some((place, _)) = touch.place {
+            for owner in around(program, function, &resolved(&incoming.lent, place), declarations) {
+                if settled(&incoming, place, &owner) { opening.assume(&mut incoming, &owner); }
+            }
+        }
+        let access = access(program, function, &row.op, &touch, &incoming.lent);
+        if flow::index_proved(program, function, &incoming.numbers, &access) { bounds.push((site, Bound::Index)); }
+        if flow::increment_proved(program, function, &incoming.numbers, &row.op) { bounds.push((site, Bound::Increment)); }
+    }
+    Ok(bounds)
+}

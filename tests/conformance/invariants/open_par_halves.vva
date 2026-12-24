@@ -1,0 +1,16 @@
+// expect: value 20
+use std::marker::Invariant;
+use std::cell::{Cell, RefCell, RefMut};
+#[derive(Clone, Copy)]
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+struct Row { percent: Percent, count: usize, name: [usize; 3], last: Option<usize> }
+fn row(n: usize) -> Row { Row { percent: Percent::new(n), count: n, name: [1usize, 2usize, 3usize], last: Some(1usize) } }
+fn two() -> [Row; 2] { [row(10usize), row(20usize)] }
+fn work(a: &mut [Row]) { let mut i = 0usize; while i < a.len() { a[i].count += 1usize; a[i].percent.set(9usize); i += 1usize; } }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn set(&mut self, v: usize) { if v <= 100usize { self.value = v; } }
+}
+pub fn probe() -> usize { let mut a = two(); { let (l, r) = a.split_at_mut(1); par { work(l), work(r) }; } a[0].count + a[1].percent.read() }

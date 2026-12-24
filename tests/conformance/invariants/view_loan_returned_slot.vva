@@ -1,4 +1,4 @@
-// expect: reject E_SEAL
+// expect: trap R0009 13
 // The callee returns what a stored reference lends, not a part of the holder.
 use std::marker::Invariant;
 sealed struct Percent { value: usize }

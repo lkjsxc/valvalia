@@ -1,0 +1,25 @@
+// expect: trap R0009
+use std::marker::Invariant;
+#[derive(Clone, Copy)]
+sealed struct Span { lo: usize, hi: usize }
+impl Invariant for Span { fn holds(&self) -> bool { self.lo <= self.hi } }
+impl Span {
+    fn new(lo: usize, hi: usize) -> Self { Self { lo, hi } }
+    fn code(&self) -> usize { self.lo * 1000usize + self.hi }
+    fn attack(&mut self, fresh: Span) {
+        self.lo = 5usize;
+        self.hi = 10usize;
+        {
+            let mut other = Span { lo: 0usize, hi: 0usize };
+            let mut s = &mut other;
+            let mut t = (0usize, &mut *self);
+            let mut q = &mut s;
+            let mut i = 0usize;
+            while i < 1usize { { let w = &mut t; q = &mut w.1; } i += 1usize; }
+            **q = fresh;
+        }
+        self.hi = 7usize;
+    }
+}
+fn far(x: usize) -> usize { x }
+pub fn probe() -> usize { let mut p = Span::new(1usize, 2usize); p.attack(Span::new(far(50usize), far(60usize))); p.code() }

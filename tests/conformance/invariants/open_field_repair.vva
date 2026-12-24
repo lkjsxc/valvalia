@@ -1,0 +1,12 @@
+// expect: value 100
+use std::marker::Invariant;
+#[derive(Clone, Copy)]
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+fn clamp(v: &mut usize) { if *v > 100usize { *v = 100usize; } }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn set(&mut self, n: usize) { self.value = n; clamp(&mut self.value); }
+}
+pub fn probe() -> usize { let mut p = Percent::new(1usize); p.set(200usize); p.read() }

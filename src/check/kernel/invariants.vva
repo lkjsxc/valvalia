@@ -4,6 +4,7 @@ use crate::facts::scalar::{self, Integer, Interval, Term, Test};
 mod access;
 mod flow;
 mod images;
+mod opening;
 mod placement;
 pub(super) use placement::Bound;
 
@@ -12,6 +13,9 @@ pub(super) struct Findings {
     pub(super) bounds: BTreeSet<(usize, usize, Bound)>,
 }
 use super::GuardSite;
+
+// Which of the two rules decides. Both stay until the new one is measured.
+const OPENING: bool = true;
 
 const INTERFACE: &str = "dyn $std::marker::Invariant";
 
@@ -40,14 +44,31 @@ pub(super) struct Declaration {
 pub(super) struct Observation<'a> {
     summaries: &'a [mutations::Summary],
     rows: BTreeMap<usize, access::Access>,
+    // Locals that hold a value whenever a site is reached.
+    live: BTreeMap<usize, Facts>,
+    // Owners to plan guards for, and the sites where the ownership state
+    // refuses to lend one of them for reading.
+    owners: BTreeSet<Place>,
+    blocked: BTreeSet<(usize, Place)>,
 }
 
 impl<'a> Observation<'a> {
     fn new(summaries: &'a [mutations::Summary]) -> Self {
-        Self { summaries, rows: BTreeMap::new() }
+        Self { summaries, rows: BTreeMap::new(), live: BTreeMap::new(), owners: BTreeSet::new(), blocked: BTreeSet::new() }
     }
 
     pub(super) fn before(&mut self, program: &Program, function: &Function, state: &State, site: usize) {
+        if OPENING {
+            let live = if let Some(known) = self.live.get(&site) { known.intersection(&state.live) } else { state.live.clone() };
+            self.live.insert(site, live);
+            for owner in &self.owners {
+                if access(state, &program.types, function, owner, false, 0u8, 1usize).is_err()
+                    || resolve_shared_borrow(state, &program.types, function, owner, 1usize).is_err() {
+                    self.blocked.insert((site, owner.clone()));
+                }
+            }
+            return;
+        }
         let row = access::observe(program, function, state, &function.body[site].op, self.summaries);
         if self.rows.contains_key(&site) { self.rows.get_mut(&site).unwrap().join(row); }
         else { self.rows.insert(site, row); }
@@ -317,13 +338,20 @@ fn check_placements(program: &Program, facts: &TypeFacts, summaries: &[mutations
         if imported.get(index).copied().unwrap_or(false) { continue; }
         images::check(program, function, declarations, &mut images)?;
         let mut trace = Observation::new(summaries);
+        if OPENING && plan { trace.owners = opening::named(program, function, declarations); }
         let mut location = None;
         check_function_body(program, function, facts, &mut location, None, None, None, None, Some(&mut trace))?;
-        for (site, bound) in placement::check(program, index, declarations, trace, &methods,
-            if plan { Some(&mut guards) } else { None })? {
+        let guards = if plan { Some(&mut guards) } else { None };
+        let proved = if OPENING { opening::check(program, index, declarations, trace, &methods, guards)? }
+            else { placement::check(program, index, declarations, trace, &methods, guards)? };
+        for (site, bound) in proved {
             findings.bounds.insert((index, site, bound));
         }
     }
-    findings.guards = guards.into_iter().collect();
+    // The guard of an owner may only follow those of the open owners inside it.
+    let mut ordered: Vec<(usize, GuardSite)> = Vec::new();
+    for guard in guards { ordered.push((usize::MAX - guard.owner.projections.len(), guard)); }
+    ordered.sort();
+    for (_, guard) in ordered { findings.guards.push(guard); }
     Ok(findings)
 }

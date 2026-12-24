@@ -1,0 +1,8 @@
+// expect: value 209
+use std::marker::Invariant;
+struct Bounds { lo: usize, hi: usize }
+sealed struct Win { bounds: Bounds }
+impl Invariant for Win { fn holds(&self) -> bool { self.bounds.lo <= self.bounds.hi } }
+impl Win { fn new(lo: usize, hi: usize) -> Self { Self { bounds: Bounds { lo, hi } } }
+  fn into_bounds(self) -> Bounds { self.bounds } }
+pub fn probe() -> usize { let b = Win::new(2usize, 9usize).into_bounds(); b.lo * 100usize + b.hi }

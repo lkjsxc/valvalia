@@ -1,4 +1,4 @@
-// expect: trap R0009 13
+// expect: trap R0009 11
 // entry: probe
 use std::marker::Invariant;
 

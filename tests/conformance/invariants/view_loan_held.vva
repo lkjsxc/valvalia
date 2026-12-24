@@ -1,4 +1,4 @@
-// expect: reject E_CONTRACT
+// expect: trap R0009 16
 // The second field of the struct lends the value of the owner.
 use std::marker::Invariant;
 

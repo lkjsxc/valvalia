@@ -1,4 +1,4 @@
-// expect: reject E_CONTRACT
+// expect: trap R0009 17
 // A loan that a loop passes round reaches the value of the owner.
 use std::marker::Invariant;
 

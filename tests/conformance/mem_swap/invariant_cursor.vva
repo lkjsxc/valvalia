@@ -1,0 +1,17 @@
+// expect: value 5
+// A part of an owner that a cursor names may trade places while the invariant still holds.
+use std::marker::Invariant;
+struct Inner { count: usize, text: String }
+sealed struct Node { inner: Inner, next: Option<Box<Node>> }
+impl Invariant for Node { fn holds(&self) -> bool { self.inner.count <= 100usize } }
+impl Node {
+    fn new(next: Option<Box<Node>>) -> Self { Self { inner: Inner { count: 1usize, text: "a".to_string() }, next } }
+    fn read(&self) -> usize { match &self.next { Some(n) => n.read(), None => self.inner.count } }
+    fn change(&mut self) {
+        let mut cur = self;
+        loop { match &mut cur.next { Some(n) => { cur = n; } None => break } }
+        let mut other = Inner { count: 5usize, text: "e".to_string() };
+        std::mem::swap(&mut cur.inner, &mut other);
+    }
+}
+pub fn probe() -> usize { let mut a = Node::new(Some(Box::new(Node::new(None)))); a.change(); a.read() }

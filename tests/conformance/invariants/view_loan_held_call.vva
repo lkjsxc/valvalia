@@ -1,4 +1,4 @@
-// expect: reject E_CONTRACT
+// expect: trap R0009 15
 // The callee writes through a field that lends the value of the owner.
 use std::marker::Invariant;
 

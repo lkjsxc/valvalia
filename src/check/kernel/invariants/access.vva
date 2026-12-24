@@ -489,7 +489,7 @@ fn ending_alias(ownership: &State, function: &Function, place: &Place, row: &mut
     }
 }
 
-fn slice_descriptor(program: &Program, function: &Function, place: &Place) -> Option<Place> {
+pub(super) fn slice_descriptor(program: &Program, function: &Function, place: &Place) -> Option<Place> {
     if place.projections.last() != Some(&Projection::Deref) { return None; }
     let mut descriptor = place.clone();
     descriptor.projections.pop();
@@ -499,13 +499,17 @@ fn slice_descriptor(program: &Program, function: &Function, place: &Place) -> Op
     Some(descriptor)
 }
 
-fn indexed_descriptor(program: &Program, function: &Function, state: &State, place: &Place) -> Option<(Origin, usize)> {
+fn indexed_origin(program: &Program, function: &Function, state: &State, place: &Place) -> Option<(Origin, usize)> {
+    let (descriptor, index) = indexed_descriptor(program, function, place)?;
+    Some((read(state, &descriptor)?, index))
+}
+
+pub(super) fn indexed_descriptor(program: &Program, function: &Function, place: &Place) -> Option<(Place, usize)> {
     let Some(Projection::Index(index)) = place.projections.last() else { return None; };
     let mut slice = place.clone();
     slice.projections.pop();
     if slice.projections.iter().any(|projection: &Projection| matches!(projection, Projection::Index(_))) { return None; }
-    let descriptor = slice_descriptor(program, function, &slice)?;
-    Some((read(state, &descriptor)?, *index))
+    Some((slice_descriptor(program, function, &slice)?, *index))
 }
 
 fn duplicate(types: &[Type], function: &Function, ownership: &State, place: &Place, row: &mut Access) {
@@ -524,7 +528,7 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
     match op {
         Op::Read { place, moving, .. } => {
             row.read = read(ownership, place);
-            if !*moving { row.index = indexed_descriptor(program, function, ownership, place); }
+            if !*moving { row.index = indexed_origin(program, function, ownership, place); }
             if *moving {
                 effect(program, function, ownership, place, Kind::Extract, &mut row);
             } else {
@@ -550,7 +554,7 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
         Op::Borrow { place, mutable: false, .. } => {
             row.borrowed = read(ownership, place);
             row.read = slice_descriptor(program, function, place).and_then(|descriptor| read(ownership, &descriptor));
-            row.index = indexed_descriptor(program, function, ownership, place);
+            row.index = indexed_origin(program, function, ownership, place);
         }
         Op::Call { function: called, args, .. } => {
             if let Some(actual) = args.first() {

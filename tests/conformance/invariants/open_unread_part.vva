@@ -1,0 +1,18 @@
+// expect: value 6
+use std::marker::Invariant;
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+struct Row { percent: Percent, count: usize }
+struct Holder<'a> { slot: &'a mut usize, n: usize }
+struct Named<'a> { name: &'a str, percent: Percent, count: usize }
+fn row() -> Row { Row { percent: Percent::new(5usize), count: 1usize } }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+}
+fn count<'x, 'a>(row: &'x mut Named<'a>) -> &'x mut usize { &mut row.count }
+fn change(rows: &mut [Named]) { let (l, _r) = rows.split_at_mut(1); *count(&mut l[0]) += 1usize; }
+pub fn probe() -> usize {
+    let mut rows = [Named { name: "a", percent: Percent::new(3usize), count: 1usize }, Named { name: "b", percent: Percent::new(4usize), count: 1usize }];
+    change(&mut rows); rows[0].count + rows[0].percent.read() + rows[1].name.len()
+}

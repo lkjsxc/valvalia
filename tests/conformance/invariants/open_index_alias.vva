@@ -1,0 +1,17 @@
+// expect: trap R0009
+use std::marker::Invariant;
+#[derive(Clone, Copy)]
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+fn far() -> usize { 200usize }
+fn put(v: &mut usize, n: usize) { *v = n; }
+struct Bomb<'a> { slot: &'a mut usize, n: usize }
+impl<'a> Drop for Bomb<'a> { fn drop(&mut self) { *self.slot = self.n; } }
+struct Hold<'a> { r: &'a mut Percent, n: usize }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn set(&mut self, n: usize) { if n <= 100usize { self.value = n; } }
+    fn f(all: &mut [Percent], i: usize, j: usize, n: usize) -> Percent { all[i].value = n; let c = all[j]; all[i].value = 1usize; c }
+}
+pub fn probe() -> usize { let mut v = [Percent::new(1usize), Percent::new(2usize)]; Percent::f(&mut v, 1usize, 1usize, far()).read() }

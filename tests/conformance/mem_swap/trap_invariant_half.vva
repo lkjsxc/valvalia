@@ -1,5 +1,5 @@
-// expect: reject E_CONTRACT 13
-// A swap of a part of an owner is a write below the half, not an exchange of the owner.
+// expect: trap R0009 13
+// A swap of a part of an owner is a write inside it, not an exchange of the owner.
 use std::marker::Invariant;
 struct Inner { count: usize, text: String }
 sealed struct Node { inner: Inner }

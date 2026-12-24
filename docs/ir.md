@@ -1147,42 +1147,51 @@ signature and interprets the selected body in a total fragment of typed
 comparisons over integer values and immutable slice lengths. A predicate
 selector addresses initialized fields starting at the shared receiver.
 
-The checker derives live facts on incoming ownership edges. A whole owner
-is valid at construction and at an admitted typed input. Writes and
-destructive operations invalidate overlapping facts, including transitive
-direct-call effects substituted onto the actual loan origins. Destructors that
-an assignment or a drop runs, and input operations, count as writes through
-every exclusive loan they receive. A slice view encloses its elements without
-naming one, so a write through it may reach an owner that its origin does not
-name. The checker refuses such a write when its path enters an owner toward a part
-that the predicate reads, or when the storage behind the view holds an owner
-with a part of the lent type. The path includes every borrow, range and split
-between the view and the write. Where a reference has several definitions, or
-was held in a struct, a tuple or a variant, each definition gives a path and
-every path has to pass. An exclusive loan of that holder changes nothing unless
-the function stores such a reference through a loan. A call that receives the owner whole checks the owner itself. A call
-may not return a loan that may reach a part that an owner depends on, so a write
-through a returned loan counts the paths of the exclusive arguments and the
-steps after the call. A copy of an owner is a new owner, so a `read` or a
-`clone` that copies an owner, or a larger value that holds one, is a boundary for
-that owner, and so is an `array_repeat` for its operand. An index
-may name any slot. A copy of a part below the owner is not a boundary.
-A guard
-evaluates `holds` on this owner and passes the result to an ordinary call
-with `requires(Param(0))`. Only the success edge establishes the predicate.
-A guard for another owner, a different method, or an invalidated
-comparison supplies no coverage. The producer may insert guards at an
-unknown observation, construction or normal exit. Raw IR must prove each
-boundary or contain a valid guard.
+An owner is *open* from the first exclusive use of a part that its predicate
+reads: a write, a move, a drop, or an exclusive `borrow`, `slice-borrow` or
+`view-range`. A part that the predicate never reads can be lent and changed
+freely. An imported predicate counts as reading every part. Constructing an owner
+opens it too, and a static initializer is closed data that the checker evaluates.
+A proof or a guard closes the owner. While it is open, an operation may still use
+a place inside it, read a tag, or lend the whole owner with a shared `borrow`. That
+reference then counts as a name too. It may read a part, end, pass to another
+local, or be the operand of the predicate itself. Any other use of it is a boundary.
+Every other operation is a boundary, which requires the owner closed first:
 
-A loan that a loop replaces can name only the storage around its referent. A
-write or a copy that goes on through a reference stored there counts for
-everything that reference can lend, and so does a call summary. When every
-borrow behind the loan passes no stored reference, the access stays in the
-storage itself. A reference stored in an array or a recursive value exposes
-what it lends in the same way as one in a field. A static initializer is
-closed data, so the checker evaluates the predicate of each owner in it and
-refuses a false one.
+- a place operand that is the owner or lies around it. Two index steps may
+  select the same element, so they count as equal here;
+- a local operand that is the base of the owner's name;
+- a change of a local in that name, its base or an index. An assignment, a move, a
+  drop, a consuming use or an exclusive borrow of the local is a change. A write
+  through it is not;
+- an edge to an instruction where such a local no longer holds a value;
+- `return`, for every owner behind a reference. Storage of the frame ends unseen.
+
+A `drop`, `drop-if` or `assign` that ends exactly the storage of the owner is no
+boundary, unless a destructor of the owner or of a value around it would run.
+
+The name of an owner is the place as the instruction writes it. The checker
+does not follow the loans that lead out of an owner, so a write through one needs no
+attribution. This is enough because opening an owner takes exclusive access to a
+part of it. Every other loan around the owner has ended then, and a later one has
+to name the owner itself.
+
+Facts follow the same names. A fact about a place comes from a guard, a
+construction, or a read or write of that place as written, and any use of a closed
+owner may assume its predicate. A fact ends when an instruction writes, moves,
+drops or exclusively borrows an overlapping place, or changes a local that the
+place mentions. A write through an exclusive loan therefore teaches nothing about
+the place the loan came from. A shared reference in a local stands for the place
+it lends until either changes. A join keeps the facts of every incoming edge and
+the open owners of any, and a loop edge keeps no fact.
+
+A guard evaluates `holds` on this owner and passes the result to an ordinary call
+with `requires(Param(0))`. Only the success edge establishes the predicate.
+A guard for another owner or a different method supplies no coverage. The
+producer inserts a guard at the boundary. Where an exclusive loan into the owner is
+still live there, the guard goes right after the last operation that opened the
+owner, and a program is refused when the loan already lives at that point. Raw
+IR must prove each boundary or contain a valid guard.
 
 Inferred facts are local to checking. The [authenticated unit
 interface](units.md#function-specifications) carries the nominal declaration's

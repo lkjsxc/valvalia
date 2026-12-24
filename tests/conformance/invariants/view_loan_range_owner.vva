@@ -1,4 +1,4 @@
-// expect: reject E_CONTRACT
+// expect: trap R0009 13
 // A range keeps the owner on the path.
 use std::marker::Invariant;
 

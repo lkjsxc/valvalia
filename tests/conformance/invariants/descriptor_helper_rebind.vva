@@ -1,4 +1,4 @@
-// expect: trap R0009 18
+// expect: trap R0009 19
 // entry: probe
 use std::marker::Invariant;
 
@@ -9,13 +9,14 @@ fn shorten(data: &[u8]) -> &[u8] { &data[..0usize] }
 
 impl<'a> Cursor<'a> {
     fn new(data: &'a [u8]) -> Self { Self { data, at: 0usize } }
+    fn intact(&self) -> bool { self.holds() }
     fn replace(mut self, data: &'a [u8]) -> bool {
         self.at = 1usize;
         {
             let descriptor = &mut self.data;
             *descriptor = shorten(data);
         }
-        self.holds()
+        self.intact()
     }
 }
 
