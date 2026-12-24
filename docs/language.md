@@ -2675,7 +2675,7 @@ comparison bounds; key operations require `Eq + Hash` and a `BuildHasher`.
 
 | Surface | Operations and behavior |
 | --- | --- |
-| Construction and capacity | `new`, `with_capacity`, custom-builder constructors, `default`, `len`, `is_empty`, `capacity`, `reserve`, `hasher`, `clear`. Capacity and reservation describe the bucket load threshold; entry storage grows separately. |
+| Construction and capacity | `new`, `with_capacity`, custom-builder constructors, `default`, `len`, `is_empty`, `capacity`, `reserve`, [`try_reserve`, `shrink_to`, `shrink_to_fit`](../tests/conformance/std_hashmap/capacity_control.vva), `hasher`, `clear`. `try_reserve` returns an error for a size that no address space holds; an allocation the host refuses still traps R0006. Capacity and reservation describe the bucket load threshold; entry storage grows separately. |
 | Map lookup and mutation | `insert`, `get`, `get_mut`, `get_key_value`, `contains_key`, `remove`, `remove_entry`, `retain`, [`extract_if`](../tests/conformance/std_hashmap/extract_if.vva). Insertion returns the replaced value and preserves an equal stored key. |
 | Borrowed lookup | `K: Borrow<Q>` with `Q: ?Sized + Hash + Eq` permits str lookup in a String-keyed map and slice lookup in a Vec-keyed map. |
 | Entry | `entry`, `key`, `or_insert`, `or_insert_with`, `or_insert_with_key`, `insert_entry`, `or_default`, `and_modify`, and occupied/vacant access, insertion and removal. Vacant insertion moves the key once; lazy defaults run only for a vacant entry. `insert_entry` drops a replaced value and returns the [occupied entry](../tests/conformance/std_hashmap/entry_keyed.vva). |

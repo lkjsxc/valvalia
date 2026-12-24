@@ -73,7 +73,7 @@ pub mod array {
 
 pub mod collections {
     pub use crate::{BTreeMap, BTreeSet};
-    pub use crate::hash_map::HashMap;
+    pub use crate::hash_map::{HashMap, TryReserveError};
     pub use crate::hash_set::HashSet;
     pub mod hash_set {
         pub use crate::hash_set::{HashSet, Iter, IntoIter, Drain, Difference, Intersection, Union, SymmetricDifference};
