@@ -1955,7 +1955,8 @@ fn emit_drop(
             a.load(DI, BP, -16);
             a.call(runtime.release);
         }
-        // Subtract first. Only the last handle destroys the payload.
+        // Subtract first. Only the last handle destroys the payload, and the
+        // low bit of the weak word keeps the block until that has finished.
         TypeKind::Rc { inner } => {
             let shared = a.label();
             a.load(DI, BP, -8);
@@ -1971,8 +1972,25 @@ fn emit_drop(
                 drop_child(a, layout, drops, demand, *inner);
                 a.load(DI, BP, -16);
             }
+            a.load(A, DI, 8);
+            a.constant_op(5, A, 1, true);
+            a.store(DI, 8, A);
+            a.test(A, true);
+            a.condition(5, shared);
             a.call(runtime.release);
             a.bind(shared);
+        }
+        TypeKind::Weak { .. } => {
+            let held = a.label();
+            a.load(DI, BP, -8);
+            a.load(DI, DI, 0);
+            a.load(A, DI, 8);
+            a.constant_op(5, A, 2, true);
+            a.store(DI, 8, A);
+            a.test(A, true);
+            a.condition(5, held);
+            a.call(runtime.release);
+            a.bind(held);
         }
         TypeKind::Vec { inner } | TypeKind::Array { inner, .. } => {
             a.load(DI, BP, -8);

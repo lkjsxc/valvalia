@@ -616,11 +616,11 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
             row.observed.insert(Origin::local(args[0usize]));
         }
         // The new handle reaches the payload by a name that no open owner has.
-        Op::Intrinsic { name: IntrinsicOp::RcClone, args, .. } =>
+        Op::Intrinsic { name: IntrinsicOp::RcClone | IntrinsicOp::RcDowngrade, args, .. } =>
             visible(types, function, ownership, args[0usize], false, &mut row),
         // These only pass a loan on, or read through one.
         Op::Intrinsic { name: IntrinsicOp::SplitAtMut | IntrinsicOp::DisjointMut
-            | IntrinsicOp::RcStrongCount | IntrinsicOp::RcUnique
+            | IntrinsicOp::RcStrongCount | IntrinsicOp::RcWeakCount | IntrinsicOp::RcUpgrade | IntrinsicOp::RcUnique
             | IntrinsicOp::VecLen | IntrinsicOp::CellGet | IntrinsicOp::StdoutWrite | IntrinsicOp::StderrWrite, .. } => {}
         // An input operation fills the exclusive views it receives.
         Op::Intrinsic { args, .. } => {

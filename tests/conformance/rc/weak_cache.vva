@@ -1,0 +1,25 @@
+// expect: value 3181
+// witness: {}
+// A cache that shares live values and builds a value again after its last owner ended.
+use std::rc::{Rc, Weak};
+use std::collections::HashMap;
+struct Cache { built: u64, held: HashMap<u64, Weak<String>> }
+impl Cache {
+    fn get(&mut self, key: u64) -> Rc<String> {
+        if let Some(found) = self.held.get(&key).and_then(|w| w.upgrade()) { return found; }
+        self.built += 1;
+        let made = Rc::new(format!("value {key}"));
+        self.held.insert(key, Rc::downgrade(&made));
+        made
+    }
+}
+pub fn probe() -> u64 {
+    let mut c = Cache { built: 0, held: HashMap::new() };
+    let a = c.get(1);
+    let b = c.get(1);
+    let same = Rc::ptr_eq(&a, &b) as u64;
+    let d = c.get(22);
+    drop(a); drop(b);
+    let e = c.get(1);
+    c.built * 1000 + same * 100 + d.len() as u64 * 10 + Rc::strong_count(&e) as u64
+}

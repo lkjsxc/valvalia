@@ -1,17 +1,29 @@
-//! Shared ownership in one thread. An Rc is one address of a counted block. The
-//! frontend authenticates this declaration, selects that sealed storage and
-//! supplies the bodies of the five private primitives. The payload changes or
-//! moves only while one handle is left; interior mutation needs a cell inside
-//! it. A cycle that a cell closes is never freed.
+//! Shared ownership in one thread. An Rc is one address of a counted block, and
+//! a RawWeak another that does not keep the payload. The frontend authenticates
+//! these two declarations, selects that sealed storage and supplies the bodies
+//! of the private primitives. The payload changes or moves only while one Rc is
+//! left; interior mutation needs a cell inside it. A cycle of Rc that a cell
+//! closes is never freed, so one link of a cycle has to be a Weak.
 use crate::prelude::Default;
 
 /// A shared owner of one payload, which the last handle destroys.
 pub struct Rc<T> { value: T }
+struct RawWeak<T> { value: T }
+/// A handle that can become an Rc for as long as one is left. It keeps the
+/// block's storage, but not the payload. `new` makes one without a block.
+pub struct Weak<T> { block: Option<RawWeak<T>> }
 
 fn __valvalia_rc_new<T>(_value: T) -> Rc<T> { panic!("unsealed rc primitive") }
 fn __valvalia_rc_clone<T>(_handle: &Rc<T>) -> Rc<T> { panic!("unsealed rc primitive") }
 fn __valvalia_rc_strong_count<T>(_handle: &Rc<T>) -> usize { panic!("unsealed rc primitive") }
-/// These two trap unless the count is one, so every caller below reads it first.
+fn __valvalia_rc_weak_count<T>(_handle: &Rc<T>) -> usize { panic!("unsealed rc primitive") }
+fn __valvalia_rc_downgrade<T>(_handle: &Rc<T>) -> RawWeak<T> { panic!("unsealed rc primitive") }
+fn __valvalia_weak_clone<T>(_handle: &RawWeak<T>) -> RawWeak<T> { panic!("unsealed rc primitive") }
+fn __valvalia_weak_strong_count<T>(_handle: &RawWeak<T>) -> usize { panic!("unsealed rc primitive") }
+fn __valvalia_weak_weak_count<T>(_handle: &RawWeak<T>) -> usize { panic!("unsealed rc primitive") }
+/// Traps when no Rc is left.
+fn __valvalia_weak_upgrade<T>(_handle: &RawWeak<T>) -> Rc<T> { panic!("unsealed rc primitive") }
+/// `rc_unique` also parts the payload from every Weak. These two trap unless the count is one, so every caller below reads it first.
 fn __valvalia_rc_unique<T>(_handle: &mut Rc<T>) -> &mut T { panic!("unsealed rc primitive") }
 fn __valvalia_rc_take<T>(_handle: Rc<T>) -> T { panic!("unsealed rc primitive") }
 
@@ -22,9 +34,12 @@ impl<T> Rc<T> {
     pub fn clone(this: &Rc<T>) -> Rc<T> { __valvalia_rc_clone(this) }
     /// How many handles share this block.
     pub fn strong_count(this: &Rc<T>) -> usize { __valvalia_rc_strong_count(this) }
-    /// The payload, if this is its only handle.
+    /// How many Weak handles this block has.
+    pub fn weak_count(this: &Rc<T>) -> usize { __valvalia_rc_weak_count(this) }
+    pub fn downgrade(this: &Rc<T>) -> Weak<T> { Weak { block: Some(__valvalia_rc_downgrade(this)) } }
+    /// The payload, if this is its only handle of either kind.
     pub fn get_mut(this: &mut Rc<T>) -> Option<&mut T> {
-        if __valvalia_rc_strong_count(&*this) == 1 { Some(__valvalia_rc_unique(this)) } else { None }
+        if __valvalia_rc_strong_count(&*this) == 1 && __valvalia_rc_weak_count(&*this) == 0 { Some(__valvalia_rc_unique(this)) } else { None }
     }
     /// The payload itself, or the handle again if others share it.
     pub fn try_unwrap(this: Rc<T>) -> Result<T, Rc<T>> {
@@ -45,7 +60,8 @@ impl<T> Rc<T> {
     }
 }
 impl<T: Clone> Rc<T> {
-    /// The payload for writing. A shared payload is cloned into a block of its own first.
+    /// The payload for writing. A shared payload is cloned into a block of its
+    /// own first, and one that only Weak handles share leaves them behind.
     pub fn make_mut(this: &mut Rc<T>) -> &mut T {
         if __valvalia_rc_strong_count(&*this) != 1 {
             let own = Rc::new((**this).clone());
@@ -57,6 +73,50 @@ impl<T: Clone> Rc<T> {
     pub fn unwrap_or_clone(this: Rc<T>) -> T {
         if __valvalia_rc_strong_count(&this) == 1 { __valvalia_rc_take(this) } else { (*this).clone() }
     }
+}
+impl<T> Weak<T> {
+    /// A handle without a block. It never upgrades.
+    pub fn new() -> Weak<T> { Weak { block: None } }
+    /// Another Rc, unless the last one has ended.
+    pub fn upgrade(&self) -> Option<Rc<T>> {
+        match &self.block {
+            Some(block) if __valvalia_weak_strong_count(block) != 0 => Some(__valvalia_weak_upgrade(block)),
+            _ => None,
+        }
+    }
+    pub fn strong_count(&self) -> usize {
+        match &self.block { Some(block) => __valvalia_weak_strong_count(block), None => 0 }
+    }
+    /// How many Weak handles share a payload that still lives, otherwise 0.
+    pub fn weak_count(&self) -> usize {
+        match &self.block {
+            Some(block) if __valvalia_weak_strong_count(block) != 0 => __valvalia_weak_weak_count(block),
+            _ => 0,
+        }
+    }
+    /// Whether both share one block, or both have none. See `Rc::ptr_eq`.
+    pub fn ptr_eq(&self, other: &Weak<T>) -> bool {
+        match (&self.block, &other.block) {
+            (Some(this), Some(other)) => {
+                let before = __valvalia_weak_weak_count(other);
+                let probe = __valvalia_weak_clone(this);
+                let shared = __valvalia_weak_weak_count(other) != before;
+                drop(probe);
+                shared
+            }
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+impl<T> Clone for Weak<T> {
+    fn clone(&self) -> Weak<T> {
+        Weak { block: match &self.block { Some(block) => Some(__valvalia_weak_clone(block)), None => None } }
+    }
+}
+impl<T> Default for Weak<T> { fn default() -> Weak<T> { Weak::new() } }
+impl<T> crate::fmt::Debug for Weak<T> {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result { formatter.write_str("(Weak)") }
 }
 impl<T> Clone for Rc<T> {
     fn clone(&self) -> Rc<T> { __valvalia_rc_clone(self) }

@@ -183,8 +183,8 @@ impl Layouts {
             TypeKind::Guard { .. } => {
                 value.cleanup = true;
             }
-            // The address of a block: the count, then the payload.
-            TypeKind::Rc { .. } => {
+            // The address of a block: the two counts, then the payload.
+            TypeKind::Rc { .. } | TypeKind::Weak { .. } => {
                 value.cleanup = true;
             }
             TypeKind::Box { inner } => {
@@ -275,9 +275,9 @@ impl Layouts {
     pub(super) fn stride(&self, ty: usize) -> u64 {
         self.types[ty].bytes
     }
-    /// Where an rc block holds its payload, after the 64-bit count at 0.
+    /// Where an rc block holds its payload, after the two 64-bit words at 0 and 8.
     pub(super) fn rc_payload(&self, payload: usize) -> u64 {
-        (self.types[payload].alignment as u64).max(8)
+        (self.types[payload].alignment as u64).max(16)
     }
     pub(super) fn field_offset(&self, ty: usize, variant: Option<usize>, field: usize) -> u64 {
         match variant {

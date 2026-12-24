@@ -60,7 +60,7 @@ fn children(program: &ir::Program, ty: usize) -> Vec<usize> {
             inner
         }
         TypeKind::Ref { inner, .. } | TypeKind::Slice { inner, .. } | TypeKind::Array { inner, .. }
-            | TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Cell { inner }
+            | TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Weak { inner } | TypeKind::Cell { inner }
             | TypeKind::RefCell { inner } => vec![*inner],
         _ => Vec::new(),
     }

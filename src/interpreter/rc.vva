@@ -2,7 +2,9 @@
 //! own storage root, so a view made through one handle is a loan on the block
 //! and not on that handle. `access` refuses every write at or below a payload
 //! while its block is counted: no move, drop, assignment or exclusive borrow.
-//! The one exception is a path through a loan that `rc_unique` made.
+//! The one exception is a path through a loan that `rc_unique` made. The two
+//! counts are cells of their own. They retire with the last handle of either
+//! kind, so a weak handle meets a dead payload only as a strong count of 0.
 use super::*;
 
 impl<H: Host> Interpreter<'_, H> {
@@ -28,20 +30,40 @@ impl<H: Host> Interpreter<'_, H> {
     /// The count of a live block. A handle that outlived its block finds the
     /// count's storage retired, or held by a later occupant.
     pub(super) fn rc_count(&self, handle: &RcValue, inner: usize) -> Result<u64, RunError> {
+        let (count, _) = self.rc_words(handle)?;
+        let payload = self.cell(handle.payload)?;
+        if count == 0u64 || payload.ty != inner || !payload.counted || payload.parent.is_some() {
+            return Err(self.invalid("rc handle does not address a live block of its type"));
+        }
+        Ok(count)
+    }
+    /// The strong and the weak count behind a handle of either kind.
+    pub(super) fn rc_words(&self, handle: &RcValue) -> Result<(u64, u64), RunError> {
         let word = self.cells.get(handle.count.index);
         if !word.is_some_and(|word| word.allocated && word.identity == handle.identity) {
             return Err(self.error(InterpreterError::DanglingReference, "rc handle outlived its block"));
         }
-        let Value::Bits(count) = self.value(handle.count)? else {
-            return Err(self.invalid("rc count is not a word"));
-        };
-        let payload = self.cell(handle.payload)?;
-        if *count == 0u64 || payload.ty != inner || !payload.counted || payload.parent.is_some() {
-            return Err(self.invalid("rc handle does not address a live block of its type"));
+        match (self.value(handle.count)?, self.value(handle.weak)?) {
+            (Value::Bits(strong), Value::Bits(weak)) => Ok((*strong, *weak)),
+            _ => Err(self.invalid("rc count is not a word")),
         }
-        Ok(*count)
     }
-    fn rc_shared(&self, values: &[(usize, Value)]) -> Result<(RcValue, usize, usize, u64), RunError> {
+    fn rc_counts(&mut self, payload: Location) -> Result<RcValue, RunError> {
+        let count = self.allocate(ir::U64, Some(Value::Bits(1u64)), false)?;
+        let weak = self.allocate(ir::U64, Some(Value::Bits(0u64)), false)?;
+        Ok(RcValue { count, weak, identity: self.cell(count)?.identity, payload })
+    }
+    /// The counts of a block that has no handle left retire together.
+    fn settle(&mut self, handle: &RcValue, strong: u64, weak: u64) -> Result<(), RunError> {
+        let live = strong != 0u64 || weak != 0u64;
+        self.cells[handle.count.index].value = if live { Some(Value::Bits(strong)) } else { None };
+        self.cells[handle.weak.index].value = if live { Some(Value::Bits(weak)) } else { None };
+        if live { return Ok(()); }
+        self.release(handle.count)?;
+        self.release(handle.weak)
+    }
+    /// The handle behind one shared reference, and whether it is a weak one.
+    fn rc_handle(&self, values: &[(usize, Value)]) -> Result<(RcValue, bool, usize, usize), RunError> {
         let access = match values {
             [(ty, Value::Reference(reference))] if matches!(self.kind(*ty)?, TypeKind::Ref { mutable: false, .. }) =>
                 self.reference_access(reference)?,
@@ -49,10 +71,25 @@ impl<H: Host> Interpreter<'_, H> {
         };
         self.access(&access, false, true)?;
         match (self.kind(access.ty)?, self.value(access.cell)?) {
-            (TypeKind::Rc { inner }, Value::Rc(handle)) =>
-                Ok((*handle, *inner, access.ty, self.rc_count(handle, *inner)?)),
+            (TypeKind::Rc { inner }, Value::Rc(handle)) => {
+                self.rc_count(handle, *inner)?;
+                Ok((*handle, false, *inner, access.ty))
+            }
+            (TypeKind::Weak { inner }, Value::Weak(handle)) => Ok((*handle, true, *inner, access.ty)),
             _ => Err(self.invalid("rc operation requires a handle")),
         }
+    }
+    fn weak_handle(&mut self, handle: &RcValue) -> Result<Value, RunError> {
+        let (strong, weak) = self.rc_words(handle)?;
+        // Native storage keeps this count beside one bit.
+        if weak == 9_223_372_036_854_775_807u64 { return Err(self.trap(1, "integer overflow")); }
+        self.settle(handle, strong, weak + 1u64)?;
+        Ok(Value::Weak(*handle))
+    }
+    pub(super) fn release_weak(&mut self, handle: &RcValue) -> Result<(), RunError> {
+        let (strong, weak) = self.rc_words(handle)?;
+        if weak == 0u64 { return Err(self.invalid("weak handle is not counted")); }
+        self.settle(handle, strong, weak - 1u64)
     }
     pub(super) fn rc_intrinsic(
         &mut self, destination: usize, name: ir::IntrinsicOp, values: &mut Vec<(usize, Value)>,
@@ -68,20 +105,35 @@ impl<H: Host> Interpreter<'_, H> {
                 let payload = self.allocate(ty, Some(value), false)?;
                 self.cells[payload.index].counted = true;
                 self.blocks += 1usize;
-                let count = self.allocate(ir::U64, Some(Value::Bits(1u64)), false)?;
-                Ok(Value::Rc(RcValue { count, identity: self.cell(count)?.identity, payload }))
+                Ok(Value::Rc(self.rc_counts(payload)?))
             }
             ir::IntrinsicOp::RcClone => {
-                let (handle, _, ty, count) = self.rc_shared(values)?;
+                let (handle, weak, _, ty) = self.rc_handle(values)?;
                 if ty != destination { return Err(self.invalid("rc_clone result type differs")); }
-                if count == 18_446_744_073_709_551_615u64 { return Err(self.trap(1, "integer overflow")); }
-                self.cells[handle.count.index].value = Some(Value::Bits(count + 1u64));
-                Ok(Value::Rc(handle))
+                if weak { return self.weak_handle(&handle); }
+                self.strong_handle(&handle)
             }
-            ir::IntrinsicOp::RcStrongCount => {
-                let (_, _, _, count) = self.rc_shared(values)?;
-                if destination != ir::U64 { return Err(self.invalid("rc_strong_count result is not usize")); }
-                Ok(Value::Bits(count))
+            ir::IntrinsicOp::RcDowngrade => {
+                let (handle, weak, inner, _) = self.rc_handle(values)?;
+                if weak || !matches!(self.kind(destination)?, TypeKind::Weak { inner: to } if *to == inner) {
+                    return Err(self.invalid("rc_downgrade result type differs"));
+                }
+                self.weak_handle(&handle)
+            }
+            ir::IntrinsicOp::RcUpgrade => {
+                let (handle, weak, inner, _) = self.rc_handle(values)?;
+                if !weak || !matches!(self.kind(destination)?, TypeKind::Rc { inner: to } if *to == inner) {
+                    return Err(self.invalid("rc_upgrade result type differs"));
+                }
+                if self.rc_words(&handle)?.0 == 0u64 { return Err(self.trap(9, "precondition failed")); }
+                self.rc_count(&handle, inner)?;
+                self.strong_handle(&handle)
+            }
+            ir::IntrinsicOp::RcStrongCount | ir::IntrinsicOp::RcWeakCount => {
+                let (handle, _, _, _) = self.rc_handle(values)?;
+                if destination != ir::U64 { return Err(self.invalid("an rc count is a usize")); }
+                let (strong, weak) = self.rc_words(&handle)?;
+                Ok(Value::Bits(if name == ir::IntrinsicOp::RcWeakCount { weak } else { strong }))
             }
             ir::IntrinsicOp::RcUnique => {
                 let access = match values.as_slice() {
@@ -98,6 +150,13 @@ impl<H: Host> Interpreter<'_, H> {
                     return Err(self.invalid("rc_unique result type differs"));
                 }
                 if self.rc_count(&handle, inner)? != 1u64 { return Err(self.trap(9, "precondition failed")); }
+                // Weak handles keep the old counts and lose the payload.
+                let (_, weak) = self.rc_words(&handle)?;
+                if weak != 0u64 {
+                    self.settle(&handle, 0u64, weak)?;
+                    let own = self.rc_counts(handle.payload)?;
+                    self.cells[access.cell.index].value = Some(Value::Rc(own));
+                }
                 let payload = Access { callable: Slot::none(), witness: Slot::none(), extent: Span::none(),
                     cell: handle.payload, ty: inner, permissions: access.permissions.clone(), writable: true };
                 // The block has one handle, and this loan holds it.
@@ -126,16 +185,19 @@ impl<H: Host> Interpreter<'_, H> {
             _ => Err(self.invalid("invalid rc intrinsic or signature")),
         }
     }
-    /// End one handle. The last one retires the count and hands the payload
-    /// back for destruction, which meets any view that is still live.
+    fn strong_handle(&mut self, handle: &RcValue) -> Result<Value, RunError> {
+        let (strong, weak) = self.rc_words(handle)?;
+        if strong == 18_446_744_073_709_551_615u64 { return Err(self.trap(1, "integer overflow")); }
+        self.settle(handle, strong + 1u64, weak)?;
+        Ok(Value::Rc(*handle))
+    }
+    /// End one handle. The last one hands the payload back for destruction,
+    /// which meets any view that is still live. Weak handles keep the counts.
     pub(super) fn release_rc(&mut self, handle: &RcValue) -> Result<Option<Location>, RunError> {
         let count = self.rc_count(handle, self.cell(handle.payload)?.ty)?;
-        if count > 1u64 {
-            self.cells[handle.count.index].value = Some(Value::Bits(count - 1u64));
-            return Ok(None);
-        }
-        self.cells[handle.count.index].value = None;
-        self.release(handle.count)?;
+        let (_, weak) = self.rc_words(handle)?;
+        self.settle(handle, count - 1u64, weak)?;
+        if count > 1u64 { return Ok(None); }
         self.cells[handle.payload.index].counted = false;
         self.blocks -= 1usize;
         Ok(Some(handle.payload))

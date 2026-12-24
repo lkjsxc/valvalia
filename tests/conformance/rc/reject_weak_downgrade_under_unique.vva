@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+// An upgrade could reach the payload that m changes.
+use std::rc::{Rc, Weak};
+pub fn probe() -> u64 { let mut a = Rc::new(1u64); let m = Rc::get_mut(&mut a).unwrap(); let w = Rc::downgrade(&a); *m = 2; w.strong_count() as u64 }

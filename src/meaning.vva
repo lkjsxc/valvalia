@@ -173,7 +173,7 @@ pub(crate) mod verified {
             }
             ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Slice { inner, .. }
             | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner }
-            | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Cell { inner }
+            | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Weak { inner } | ir::TypeKind::Cell { inner }
             | ir::TypeKind::RefCell { inner } => *inner = *mapping.get(inner).unwrap(),
             ir::TypeKind::Guard { reference, .. } => *reference = *mapping.get(reference).unwrap(),
             _ => {}
@@ -1543,7 +1543,7 @@ fn children(kind: &ir::TypeKind) -> Vec<usize> {
         }
         ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Slice { inner, .. }
         | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner }
-        | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Cell { inner }
+        | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Weak { inner } | ir::TypeKind::Cell { inner }
         | ir::TypeKind::RefCell { inner } => out.push(*inner),
         ir::TypeKind::Guard { reference, .. } => out.push(*reference),
         _ => {}
@@ -1583,7 +1583,7 @@ fn remap_type(value: &mut ir::Type, types: &[Option<usize>], diagnostic_metadata
         }
         ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Slice { inner, .. }
         | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner }
-        | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Cell { inner }
+        | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Weak { inner } | ir::TypeKind::Cell { inner }
         | ir::TypeKind::RefCell { inner } => *inner = types[*inner].unwrap(),
         ir::TypeKind::Guard { reference, .. } => *reference = types[*reference].unwrap(),
         _ => {}

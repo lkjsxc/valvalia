@@ -2725,9 +2725,20 @@ the value; `&Rc<T>` converts to `&T`. `handle.clone()` clones the handle, and
 PartialEq, Eq, Hash, Debug and Display under Rust's bounds, and is neither Send nor
 Sync. Handles have no ordering: compare the values, as in `*a < *b`.
 
+`Rc::downgrade(&handle)` makes a `Weak<T>`, which does not keep the value.
+`weak.upgrade()` returns `Some(handle)` while an Rc is left and `None` as soon as
+the last one ends, also inside the value's own destructor. Use it for the link that
+would close a cycle: from a child to its parent, from a list node to the one before
+it, or from a subject to its observers. `Weak::new()` and `Default` make one without
+a value, `weak.ptr_eq(&other)` compares blocks, and `strong_count`, `weak_count` and
+`Rc::weak_count(&handle)` count as in Rust. The memory of the block, not the value,
+stays until the last Weak ends.
+
 The value can be changed or taken while one handle is left. `Rc::get_mut(&mut handle)`
-returns `Some(&mut value)` then and `None` otherwise. `Rc::make_mut(&mut handle)`
-clones a shared value into a block of its own first. `Rc::try_unwrap(handle)`
+returns `Some(&mut value)` if no other Rc or Weak shares it and `None` otherwise.
+`Rc::make_mut(&mut handle)` clones a value that another Rc shares into a block of its
+own first. If only Weak handles share it, the value moves without a clone and they no
+longer upgrade. `Rc::try_unwrap(handle)`
 returns the value or gives the handle back, `Rc::into_inner(handle)` returns an
 Option and `Rc::unwrap_or_clone(handle)` clones a shared value.
 `Rc::ptr_eq(&a, &b)` tells whether two handles share one block. These are functions
@@ -2756,9 +2767,9 @@ fn main() -> usize {
 | --- | --- | --- |
 | Views of the value | A view borrows the handle it was read through, also when another handle would keep the value alive. | Ending, moving or replacing that handle refuses with `E_BORROW`, as in Rust. |
 | Payloads | Any sized owned value without views, capabilities or linear values. | `Rc<&T>`, which Rust accepts, refuses with `E_BORROW`. Store an owned value or an owner index. `Rc<str>`, `Rc<[T]>` and `Rc<dyn Trait>` refuse: use `Rc<String>`, `Rc<Vec<T>>` or `Rc<Box<dyn Trait>>`. |
-| Cycles | A cell can close a cycle, which is never freed, as in Rust. | None. |
+| Cycles | A cell can close a cycle. It is freed if one link is a `Weak` and never freed otherwise, as in Rust. | None. |
 | `par` | An arm may make and end its own handles. | A handle in an input or a result, at any depth, refuses. |
-| Other forms | None. | `Weak` and `new_cyclic` are not implemented. |
+| Other forms | None. | `Rc::new_cyclic` is not implemented: build the value with `Weak::new()` in a `RefCell` and store the downgraded handle afterwards. |
 
 [Cases](../tests/conformance/rc/). The [representation](ir.md#shared-owners) is part of
 the checked IR.

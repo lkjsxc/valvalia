@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0515"}
+// The view borrows the handle that the upgrade made.
+use std::rc::{Rc, Weak};
+fn view(w: &Weak<String>) -> &String { let a = w.upgrade().unwrap(); &*a }
+pub fn probe() -> u64 { let a = Rc::new(String::from("a")); let w = Rc::downgrade(&a); view(&w).len() as u64 }

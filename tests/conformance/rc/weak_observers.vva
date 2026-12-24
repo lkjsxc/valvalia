@@ -1,0 +1,29 @@
+// expect: value 10322
+// witness: {}
+// A subject keeps weak observers, tells the live ones and forgets the rest.
+use std::rc::{Rc, Weak};
+use std::cell::{Cell, RefCell};
+struct Watcher { seen: Cell<u64>, weight: u64 }
+struct Subject { watchers: RefCell<Vec<Weak<Watcher>>> }
+impl Subject {
+    fn watch(&self, w: &Rc<Watcher>) { self.watchers.borrow_mut().push(Rc::downgrade(w)); }
+    fn tell(&self, value: u64) -> usize {
+        let mut live = 0;
+        for w in self.watchers.borrow().iter() {
+            if let Some(w) = w.upgrade() { w.seen.set(w.seen.get() + value * w.weight); live += 1; }
+        }
+        self.watchers.borrow_mut().retain(|w| w.strong_count() > 0);
+        live
+    }
+}
+pub fn probe() -> u64 {
+    let s = Subject { watchers: RefCell::new(Vec::new()) };
+    let a = Rc::new(Watcher { seen: Cell::new(0), weight: 1 });
+    let b = Rc::new(Watcher { seen: Cell::new(0), weight: 10 });
+    s.watch(&a); s.watch(&b); s.watch(&a);
+    let x = s.tell(3) as u64;
+    drop(b);
+    let y = s.tell(2) as u64;
+    let left = s.watchers.borrow().len() as u64;
+    a.seen.get() * 1000 + x * 100 + y * 10 + left
+}

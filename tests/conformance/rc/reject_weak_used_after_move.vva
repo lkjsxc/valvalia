@@ -1,0 +1,5 @@
+// expect: reject E_MOVE
+// witness: {"rustAccept":false,"rustCode":"E0382"}
+// Weak is an owner like any other.
+use std::rc::{Rc, Weak};
+pub fn probe() -> u64 { let a = Rc::new(1u64); let w = Rc::downgrade(&a); drop(w); w.strong_count() as u64 }

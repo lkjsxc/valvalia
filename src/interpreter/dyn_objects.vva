@@ -342,7 +342,7 @@ impl<H: Host> Interpreter<'_, H> {
                 TypeKind::Ref { .. } | TypeKind::Guard { .. } => {
                     return Err(self.invalid("owned dynamic binding cannot erase stored views"));
                 }
-                TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Array { inner, .. }
+                TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Weak { inner } | TypeKind::Array { inner, .. }
                 | TypeKind::Cell { inner } | TypeKind::RefCell { inner } => types.push(*inner),
                 TypeKind::Struct { fields, .. } => { for field in fields { types.push(field.ty); } }
                 TypeKind::Enum { variants, .. } => {

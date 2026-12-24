@@ -1,0 +1,63 @@
+valvalia-ir 1
+# expect: value 42
+# A payload ends with its last strong handle, and the block with its last weak one.
+# Both counts are exact in between.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Rc<i64>" rc 3
+type "&Rc<i64>" ref shared 7
+type "Weak<i64>" weak 3
+type "&Weak<i64>" ref shared 9
+fn "probe" 0 3
+local "v" 3 let
+local "a" 7 let
+local "ra" 8 let
+local "w" 9 let
+local "rw" 10 let
+local "x" 9 let
+local "b" 7 let
+local "s2" 4 let
+local "w2" 4 let
+local "s0" 4 let
+local "w1" 4 let
+local "seen" 3 let
+local "p" 4 let
+local "q" 4 let
+local "r" 4 let
+local "t" 3 let
+local "out" 3 let
+@1 int 0 36
+@2 intrinsic 1 "rc_new" 0
+@3 borrow 2 shared 1
+@4 intrinsic 3 "rc_downgrade" 2
+@5 borrow 4 shared 3
+@6 intrinsic 5 "rc_clone" 4
+@7 borrow 4 shared 3
+@8 intrinsic 6 "rc_upgrade" 4
+@9 borrow 2 shared 1
+@10 intrinsic 7 "rc_strong_count" 2
+@11 borrow 2 shared 1
+@12 intrinsic 8 "rc_weak_count" 2
+@13 read 11 copy 6 deref
+@14 drop 5
+@15 drop 1
+@16 drop 6
+@17 borrow 4 shared 3
+@18 intrinsic 9 "rc_strong_count" 4
+@19 borrow 4 shared 3
+@20 intrinsic 10 "rc_weak_count" 4
+@21 drop 3
+@22 binary 12 + 7 8
+@23 binary 13 + 9 10
+@24 binary 14 + 12 13
+@25 intrinsic 15 "cast" 14
+@26 int 0 1
+@27 binary 16 + 11 15
+@28 binary 16 + 16 0
+@29 return 16
+endfn

@@ -4,7 +4,8 @@ use super::*;
 
 fn children(kind: &TypeKind) -> Vec<usize> {
     match kind {
-        TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Vec { inner } | TypeKind::Slice { inner, .. } => vec![*inner],
+        TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Weak { inner } | TypeKind::Vec { inner }
+            | TypeKind::Slice { inner, .. } => vec![*inner],
         _ => direct_children(kind),
     }
 }
@@ -498,7 +499,7 @@ pub(super) fn one_inventory(types: &[Type], function: &Function, address: &Origi
         if !seen.insert((at, crossed)) { continue; }
         match &types[at].kind {
             TypeKind::Dyn { .. } | TypeKind::Function { .. } => return false,
-            TypeKind::Ref { inner, .. } | TypeKind::Rc { inner } | TypeKind::Cell { inner } | TypeKind::RefCell { inner }
+            TypeKind::Ref { inner, .. } | TypeKind::Rc { inner } | TypeKind::Weak { inner } | TypeKind::Cell { inner } | TypeKind::RefCell { inner }
                 | TypeKind::Guard { reference: inner, .. } => pending.push((*inner, true)),
             kind => { for child in children(kind) { pending.push((child, crossed)); } }
         }

@@ -1,0 +1,15 @@
+// expect: value 110101100
+// witness: {}
+// Identity of live, dead and empty weak handles.
+use std::rc::{Rc, Weak};
+pub fn probe() -> u64 {
+    let a = Rc::new(5u8); let b = Rc::new(5u8);
+    let (x, y, z) = (Rc::downgrade(&a), Rc::downgrade(&a), Rc::downgrade(&b));
+    let e: Weak<u8> = Weak::new(); let f: Weak<u8> = Weak::new();
+    let bit = |t: bool| t as u64;
+    let live = bit(x.ptr_eq(&y)) * 10 + bit(x.ptr_eq(&z));
+    drop(a); drop(b);
+    let dead = bit(x.ptr_eq(&y)) * 100 + bit(x.ptr_eq(&z)) * 10 + bit(x.ptr_eq(&x));
+    let empty = bit(e.ptr_eq(&f)) * 100 + bit(e.ptr_eq(&x)) * 10 + bit(x.ptr_eq(&e));
+    ((1 * 100 + live) * 1000 + dead) * 1000 + empty
+}

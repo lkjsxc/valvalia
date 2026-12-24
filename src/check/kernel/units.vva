@@ -347,7 +347,7 @@ pub(crate) fn mapped_type(value: &ir::Type, types: &[Option<usize>]) -> Result<i
         }
         ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Slice { inner, .. }
         | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner }
-        | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Cell { inner }
+        | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Weak { inner } | ir::TypeKind::Cell { inner }
         | ir::TypeKind::RefCell { inner } => { *inner = mapped(types, *inner)?; }
         ir::TypeKind::Guard { reference, .. } => { *reference = mapped(types, *reference)?; }
         _ => {}

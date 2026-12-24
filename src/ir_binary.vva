@@ -67,6 +67,7 @@ fn ty(out: &mut Vec<u8>, value: &ir::Type) {
         ir::TypeKind::Vec { inner } => { out.push(10); word(out, *inner); }
         ir::TypeKind::Box { inner } => { out.push(11); word(out, *inner); }
         ir::TypeKind::Rc { inner } => { out.push(52); word(out, *inner); }
+        ir::TypeKind::Weak { inner } => { out.push(53); word(out, *inner); }
         ir::TypeKind::Cell { inner } => { out.push(44); word(out, *inner); }
         ir::TypeKind::RefCell { inner } => { out.push(45); word(out, *inner); }
         ir::TypeKind::Guard { reference, mutable } => { out.push(46); word(out, *reference); boolean(out, *mutable); }
@@ -383,6 +384,7 @@ impl<'a> Reader<'a> {
             10 => ir::TypeKind::Vec { inner: self.word()? },
             11 => ir::TypeKind::Box { inner: self.word()? },
             52 => ir::TypeKind::Rc { inner: self.word()? },
+            53 => ir::TypeKind::Weak { inner: self.word()? },
             44 => ir::TypeKind::Cell { inner: self.word()? },
             45 => ir::TypeKind::RefCell { inner: self.word()? },
             46 => ir::TypeKind::Guard { reference: self.word()?, mutable: self.boolean()? },

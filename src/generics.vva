@@ -2763,6 +2763,7 @@ fn trait_requirements(
             | TypeKind::Vec { inner }
             | TypeKind::Box { inner }
             | TypeKind::Rc { inner }
+            | TypeKind::Weak { inner }
             | TypeKind::Cell { inner }
             | TypeKind::RefCell { inner }
             | TypeKind::Array { inner, .. } => {
@@ -2870,7 +2871,7 @@ fn trait_requirements(
                 }
             }
             // Handles count without atomics, so no thread may share a block.
-            TypeKind::Guard { .. } | TypeKind::Rc { .. } => {
+            TypeKind::Guard { .. } | TypeKind::Rc { .. } | TypeKind::Weak { .. } => {
                 if automatic {
                     return None;
                 }

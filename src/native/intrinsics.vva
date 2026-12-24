@@ -1136,18 +1136,32 @@ impl Body<'_> {
                 self.a.store(BP, self.scratch[0], A);
                 self.a.immediate(C, 1);
                 self.a.store(A, 0, C);
+                self.a.store(A, 8, C);
                 self.a.lea(DI, A, payload as i64);
                 self.copy_from_local(DI, args[0], inner, 0usize);
                 self.a.load(A, BP, self.scratch[0]);
                 self.write(dst, A);
             }
-            IntrinsicOp::RcClone => {
+            // A block starts with the strong count and a word that holds twice
+            // the weak count, plus one while the payload is not yet destroyed.
+            IntrinsicOp::RcClone | IntrinsicOp::RcDowngrade | IntrinsicOp::RcUpgrade => {
                 self.read(args[0], R8);
                 self.a.load(R8, R8, 0);
-                self.a.load(A, R8, 0);
-                self.a.constant_op(0, A, 1, true);
-                self.trap_if(4, 1); // the count was at its maximum
-                self.a.store(R8, 0, A);
+                if matches!(self.program.types[self.ty(dst)].kind, TypeKind::Weak { .. }) {
+                    self.a.load(A, R8, 8);
+                    self.a.constant_op(0, A, 2, true);
+                    self.trap_if(2, 1); // the count was at its maximum
+                    self.a.store(R8, 8, A);
+                } else {
+                    self.a.load(A, R8, 0);
+                    if name == IntrinsicOp::RcUpgrade {
+                        self.a.test(A, true);
+                        self.trap_if(4, 9); // the payload has ended
+                    }
+                    self.a.constant_op(0, A, 1, true);
+                    self.trap_if(4, 1); // the count was at its maximum
+                    self.a.store(R8, 0, A);
+                }
                 self.write(dst, R8);
             }
             IntrinsicOp::RcStrongCount => {
@@ -1156,17 +1170,56 @@ impl Body<'_> {
                 self.a.load(A, A, 0);
                 self.write(dst, A);
             }
+            IntrinsicOp::RcWeakCount => {
+                self.read(args[0], A);
+                self.a.load(A, A, 0);
+                self.a.load(A, A, 8);
+                self.a.shift(A, 5, 1);
+                self.write(dst, A);
+            }
             IntrinsicOp::RcUnique => {
                 let inner = match self.program.types[self.ty(dst)].kind {
                     TypeKind::Ref { inner, .. } => inner,
                     _ => return Err(self.problem("rc_unique result is not a reference")),
                 };
+                let payload = self.layout.rc_payload(inner);
+                let bytes = self.layout.storage(inner).bytes;
+                let sole = self.a.label();
                 self.read(args[0], R8);
-                self.a.load(R8, R8, 0);
-                self.a.load(A, R8, 0);
+                self.a.store(BP, self.scratch[0], R8);
+                self.a.load(C, R8, 0);
+                self.a.load(A, C, 0);
                 self.a.constant_op(7, A, 1, true);
                 self.trap_if(5, 9); // another handle shares the block
-                self.a.lea(A, R8, self.layout.rc_payload(inner) as i64);
+                self.a.load(A, C, 8);
+                self.a.constant_op(7, A, 1, true);
+                self.a.condition(4, sole);
+                // Weak handles keep the old block, without a payload.
+                self.a.immediate(DI, payload + bytes);
+                self.a.call(self.runtime.allocate);
+                self.a.store(BP, self.scratch[1], A);
+                self.a.immediate(C, 1);
+                self.a.store(A, 0, C);
+                self.a.store(A, 8, C);
+                if bytes != 0 {
+                    self.a.load(SI, BP, self.scratch[0]);
+                    self.a.load(SI, SI, 0);
+                    self.a.mov(DI, A);
+                    self.copy_between((DI, payload as i64), (SI, payload as i64), inner, 0usize);
+                }
+                self.a.load(R8, BP, self.scratch[0]);
+                self.a.load(C, R8, 0);
+                self.a.immediate(A, 0);
+                self.a.store(C, 0, A);
+                self.a.load(A, C, 8);
+                self.a.constant_op(5, A, 1, true);
+                self.a.store(C, 8, A);
+                self.a.load(A, BP, self.scratch[1]);
+                self.a.store(R8, 0, A);
+                self.a.bind(sole);
+                self.a.load(R8, BP, self.scratch[0]);
+                self.a.load(R8, R8, 0);
+                self.a.lea(A, R8, payload as i64);
                 self.write(dst, A);
             }
             IntrinsicOp::RcTake => {
@@ -1186,8 +1239,18 @@ impl Body<'_> {
                     self.local_address(dst, DI);
                     self.copy_value(DI, SI, ty, 0usize);
                 }
+                // Weak handles keep the block, without a payload.
+                let held = self.a.label();
                 self.a.load(DI, BP, self.scratch[0]);
+                self.a.immediate(A, 0);
+                self.a.store(DI, 0, A);
+                self.a.load(A, DI, 8);
+                self.a.constant_op(5, A, 1, true);
+                self.a.store(DI, 8, A);
+                self.a.test(A, true);
+                self.a.condition(5, held);
                 self.a.call(self.runtime.release);
+                self.a.bind(held);
                 // The call changes every register that could hold a scalar result.
                 if scalar {
                     self.a.load(A, BP, self.scratch[1]);

@@ -190,6 +190,7 @@ impl<'a> Resolver<'a> {
                 ir::TypeKind::Vec { inner } => format!("Vec<{}>", self.type_name(inner)?),
                 ir::TypeKind::Box { inner } => format!("Box<{}>", self.type_name(inner)?),
             ir::TypeKind::Rc { inner } => format!("Rc<{}>", self.type_name(inner)?),
+                ir::TypeKind::Weak { inner } => format!("Weak<{}>", self.type_name(inner)?),
                 ir::TypeKind::Array { inner, len } if value.name.starts_with('[') => format!("[{};{len}]", self.type_name(inner)?),
                 ir::TypeKind::Struct { fields, .. } if value.name.starts_with('(') => {
                     let mut args = String::new();

@@ -1,0 +1,33 @@
+valvalia-ir 1
+# expect: reject E_TYPE
+# The weak handle names another payload type.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Rc<i64>" rc 3
+type "&Rc<i64>" ref shared 7
+type "Weak<i64>" weak 3
+type "&Weak<i64>" ref shared 9
+type "Weak<f64>" weak 6
+fn "probe" 0 3
+local "v" 3 let
+local "a" 7 let
+local "ra" 8 let
+local "w" 9 let
+local "rw" 10 let
+local "x" 11 let
+@1 int 0 42
+@2 intrinsic 1 "rc_new" 0
+@3 borrow 2 shared 1
+@4 intrinsic 3 "rc_downgrade" 2
+@5 borrow 2 shared 1
+@6 intrinsic 5 "rc_downgrade" 2
+@7 drop 5
+@8 drop 3
+@9 drop 1
+@10 return 0
+endfn

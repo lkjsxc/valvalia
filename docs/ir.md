@@ -94,7 +94,8 @@ The first seven types must match this primitive prefix exactly, including names.
 | `vec TYPE`, `box TYPE` | Owned growable sequence or owned indirection. |
 | `cell TYPE` | Sealed inline storage with its payload's layout. The payload is copied or exchanged whole through a shared reference; no place projection enters it. |
 | `refcell TYPE` | One signed 64-bit borrow word followed by the payload. Only a guard reaches the payload. |
-| `rc TYPE` | One owned address of a shared block: an unsigned 64-bit count, then the payload. |
+| `rc TYPE` | One owned address of a shared block: two counts, then the payload. |
+| `weak TYPE` | One owned address of the block of an `rc TYPE` that does not keep the payload. |
 | `guard shared\|mut REF` | Affine borrow guard. REF must be `ref shared C` with C a `refcell`. It is one address, and its only reference leaf is that sealed REF. |
 | `str` | Unsized immutable UTF-8 text; values require a shared reference. |
 | `dyn [drop-authority OP ...]` ... `endtype` | Sealed unsized interface with ordered monomorphic slots and an owning cleanup ceiling, carried by shared or exclusive references or an owning Box. Omitted cleanup authority is empty. |
@@ -196,7 +197,7 @@ operations even though they are not intrinsic instructions.
 The capability-free intrinsic set is `char_from_u32`, `f32_from_bits`,
 `f32_to_bits`, `f64_from_bits`, `f64_to_bits`, `f32_sqrt`, `f64_sqrt`, `array_repeat`, `str_len`,
 `str_as_bytes`, `str_from_utf8`, `assert`, `vec_new`, `vec_len`, `vec_push`,
-`vec_pop`, `vec_fill`, `slice_copy`, `disjoint_mut`, `split_at_mut`, `replace`, `swap`, `box_new`, `rc_new`, `rc_clone`, `rc_strong_count`, `rc_unique`, `rc_take`, `cast`, `clone`, `cell_new`, `cell_into_inner`,
+`vec_pop`, `vec_fill`, `slice_copy`, `disjoint_mut`, `split_at_mut`, `replace`, `swap`, `box_new`, `rc_new`, `rc_clone`, `rc_strong_count`, `rc_unique`, `rc_take`, `rc_downgrade`, `rc_upgrade`, `rc_weak_count`, `cast`, `clone`, `cell_new`, `cell_into_inner`,
 `cell_get`, `cell_replace`, `refcell_try_borrow`, `refcell_try_borrow_mut`,
 `arena_incarnation` and the [dense slice operations](#dense-slice-intrinsics).
 Their native and interpreter implementations have no user allocator or trap
@@ -582,11 +583,14 @@ The intrinsic signatures are checked in `src/check/kernel.vva` and `src/check/ke
 | `split_at_mut` | Consume `(&mut [T], usize)` for sized T and return a non-Copy two-field struct. Each field has the input slice reference type. Check the cut against the length before lending either half. |
 | `disjoint_mut` | Consume `(&mut [T], usize, usize)` and return a non-Copy two-field struct containing the same `&mut T` type in each field; T must be sized. Both indices must differ and be in bounds, otherwise R0003. The checker mints owner-bound sibling loans; no serialized partition identity is accepted. |
 | `box_new` | Consume one value into Box of that exact type. |
-| `rc_new` | `(T) -> rc T`: a new block with count 1. |
-| `rc_clone` | `(&rc T) -> rc T`: add 1 to the count and return another handle. The largest count traps R0001 before writing. |
-| `rc_strong_count` | `(&rc T) -> u64` (unsigned 64-bit scalar): read the count. |
-| `rc_unique` | `(&mut rc T) -> &mut T`: consume the reference and lend the payload exclusively. A count other than 1 traps R0009. The loan on the handle lives on in the result, so nothing can clone, read or end that handle before the result ends. |
-| `rc_take` | `(rc T) -> T`: end the last handle and its block and return the payload whole, without destroying it. A count other than 1 traps R0009. |
+| `rc_new` | `(T) -> rc T`: a new block with strong count 1 and weak count 0. |
+| `rc_clone` | `(&rc T) -> rc T` or `(&weak T) -> weak T`: add 1 to the count of that kind and return another handle. The largest count, 2^64-1 strong or 2^63-1 weak, traps R0001 before writing. |
+| `rc_strong_count` | `(&rc T) -> u64` or `(&weak T) -> u64` (unsigned 64-bit scalar): the number of `rc` handles. |
+| `rc_weak_count` | `(&rc T) -> u64` or `(&weak T) -> u64`: the number of `weak` handles, also after the payload has ended. |
+| `rc_downgrade` | `(&rc T) -> weak T`: add 1 to the weak count and return a weak handle, with the trap of `rc_clone`. |
+| `rc_upgrade` | `(&weak T) -> rc T`: add 1 to the strong count and return a handle, with the trap of `rc_clone`. A strong count of 0 traps R0009. |
+| `rc_unique` | `(&mut rc T) -> &mut T`: consume the reference and lend the payload exclusively. A strong count other than 1 traps R0009. If the block has weak handles, the payload first moves to a new block that has none, and they keep the old one with strong count 0. The loan on the handle lives on in the result, so nothing can clone, read or end that handle before the result ends. |
+| `rc_take` | `(rc T) -> T`: end the last handle and return the payload whole, without destroying it. A strong count other than 1 traps R0009. Weak handles see a strong count of 0. |
 | `arena_incarnation` | `() -> u64` (unsigned 64-bit scalar): mint the next nonzero execution-local incarnation. One counter shared by all functions and linked units, initially zero; exhaustion traps R0001 before returning or wrapping. No host operation or grant. |
 | `cell_new cell_into_inner` | Consume a payload into `cell` or `refcell` storage of that exact type, with an unused borrow word; or consume the owned storage and return its payload. |
 | `cell_get cell_replace` | `(&cell T) -> T` copies a Copy payload; `(&cell T, T) -> T` exchanges it. Both take a shared reference. |
@@ -1399,13 +1403,21 @@ borrowed, and a release that disagrees with the word.
 
 ## Shared owners
 
-A value of type `rc T` is a handle: the address of a block that holds a count
+A value of type `rc T` is a handle: the address of a block that holds two counts
 and a payload. Handles are never Copy. `rc_new` makes a block with one handle,
-`rc_clone` makes another, and `drop` ends one. No other instruction makes,
-copies or ends a handle, so the count equals the number of initialized handles.
+`rc_clone` makes another, and so does `rc_upgrade` from a weak handle. `drop` ends
+one, and `rc_take` ends the last one. No other instruction makes, copies or ends a
+handle, so the strong count equals the number of initialized handles.
 `drop` subtracts first. At zero it runs the payload's complete destruction and
-then releases the block. A handle that is live needs a `drop` before it is
+then releases the block, unless weak handles are left. A handle that is live needs a `drop` before it is
 overwritten, and `return` refuses a live handle, as for a box.
+
+A `weak T` is a handle of the same block that does not keep the payload. It has
+no `deref`: `rc_upgrade` makes an `rc T` while one is left. `rc_downgrade` and
+`rc_clone` make weak handles, and `drop` ends one without running any
+destructor. The strong count is 0 as soon as the payload's destruction starts, so
+a destructor cannot revive it. The block is released when both counts are 0 and
+that destruction has finished. A cycle in which one link is weak is freed.
 
 `HANDLE deref` is the payload. Its origin is the storage of the handle it was
 read through, as for the payload of a box, so a view of it is a loan on that
@@ -1414,32 +1426,36 @@ while the view or a refcell guard made from it lives, even if another handle
 keeps the block. Nothing below that `deref` is writable or may be moved out or
 dropped. Allowed are Copy reads, shared borrows and tag tests. A cell in the
 payload changes through its own operations. `rc_unique` is the only exclusive
-path to a payload and `rc_take` the only way out of a block. Both need a count
-of 1. While two handles live, the payload's bytes outside cells therefore stay
+path to a payload and `rc_take` the only way out of a block. Both need a strong
+count of 1 and leave no weak handle that could reach the payload. While two handles live, the payload's bytes outside cells therefore stay
 fixed. A payload can be open in the sense of its
 [sealed invariant](#mutable-sealed-invariants) after a write through `rc_unique`,
-so `rc_clone` and `rc_take` are boundaries for it.
+so `rc_clone`, `rc_downgrade` and `rc_take` are boundaries for it.
 
 The payload is a sized value. At any depth it holds no reference, guard,
 must-consume owner or visible capability, and an owning `dyn` in it must have an
 empty cleanup ceiling. Such a `dyn` may hide a capability whose end does nothing;
-its slots still declare their authority. A must-consume payload holds no `rc`. Every drop of a handle is
+its slots still declare their authority. The same holds for the T of `weak T`.
+A must-consume payload holds no `rc` or `weak`. Every drop of an `rc` is
 charged with the payload's complete cleanup, because it may be the last. The
-count is not atomic: `par` refuses an `rc` at any depth of an input or a result,
+counts are not atomic: `par` refuses an `rc` or `weak` at any depth of an input or a result,
 and a unit's [admission key](units.md) records for each foreign sealed type
-whether `par` accepts it. Image data and package actuals refuse `rc`.
+whether `par` accepts it. Image data and package actuals refuse both.
 
 A cycle needs a cell, because every handle in a payload is otherwise older than
 its block. The blocks of a cycle are never freed.
 
-Native storage holds the count at offset 0 and the payload at 8, or at its own
-alignment if that is larger. A load inside a cell of a block must be repeated
+Native storage holds the strong count at offset 0 and the payload at 16, or at
+its own alignment if that is larger. The word at 8 is twice the weak count, plus
+1 until the payload has been destroyed or taken, and the block is released when
+it becomes 0. A load inside a cell of a block must be repeated
 after any call, drop or cell operation: another handle may have changed it. The
-interpreter keeps the count and the payload as two storage roots. It refuses a
+interpreter keeps the counts and the payload as separate storage roots. It refuses a
 handle that outlived its block, and any write, move, drop or exclusive borrow of
-a payload whose count is not zero, except through a loan that `rc_unique` made.
+a payload whose strong count is not zero, except through a loan that `rc_unique` made.
 
-[Accepted handles](../tests/conformance/rc/ir_handles.vvair) and
+[Accepted handles](../tests/conformance/rc/ir_handles.vvair),
+[weak handles](../tests/conformance/rc/ir_weak.vvair) and
 [forged programs](../tests/conformance/rc/).
 
 ## Paired calls

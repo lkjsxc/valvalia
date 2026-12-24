@@ -18,7 +18,7 @@ fn children(kind: &ir::TypeKind) -> Vec<usize> {
             for slot in slots { values.extend_from_slice(&slot.params); values.push(slot.result); }
         }
         ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Slice { inner, .. }
-        | ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } => values.push(*inner),
+        | ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Weak { inner } => values.push(*inner),
         ir::TypeKind::Guard { reference, .. } => values.push(*reference),
         _ => {}
     }

@@ -199,7 +199,7 @@
   [float witness](../tools/float-functions-witness.sh). Adapters on the mutable map
   cursors and user iterators as the argument of `zip` or `chain` remain open.
 - [`Rc<T>`](language.md#shared-ownership) shares, compares and counts handles, and lends or
-  returns its value while one handle is left. [Cases](../tests/conformance/rc/)
+  returns its value while one handle is left. `Weak<T>` observes it without keeping it. [Cases](../tests/conformance/rc/)
 - [Let temporaries](../tests/conformance/let_temporaries/) drop when Rust drops them,
   also beside a borrow and in let else, and `let a;` infers its type.
 

@@ -1,4 +1,4 @@
-owner src/native.vva shared 7657d5bc5919f5e3c9c3197be75552c4247b9c1de8868ed0b1bdfb40b8dccd32
+owner src/native.vva shared 444c29494d7cf52dbc44ed45c4b3507158e12884d8176943de21b44e24a90b66
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -189,6 +189,7 @@ src/native.vva emit_drop
   .call(runtime.release)
   .call(runtime.release)
   .call(runtime.release)
+  .call(runtime.release)
   .call(p.foreign_session_drop)
   helper_site(a,site)
   .call(p.read_region_drop)
@@ -324,7 +325,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared a37472e5eb297842d0a952f02b8c8729da4db35ac87943691513c14b9b2fced7
+owner src/native/intrinsics.vva shared c59a2efd2d81bd19c356f07ca68fc7d87d0a9cffc251b579acc3f0084ba73970
 src/native/intrinsics.vva intrinsic_io
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
   .call(self.platform.argument_count)
@@ -414,9 +415,10 @@ src/native/intrinsics.vva intrinsic_array_repeat
 src/native/intrinsics.vva intrinsic
   .call(self.runtime.allocate)
   .call(self.runtime.allocate)
+  .call(self.runtime.allocate)
   .call(self.runtime.release)
   .call(self.runtime.utf8_validate)
-owner src/native/layout.vva shared 280af6e3654557838d4ceb1959e7b4650993234c542f30782ed3bad1b9061f44
+owner src/native/layout.vva shared 7ff9599bc53c0c56350050d0b9f0ab52f9aa389d6c80c746f24405b3b1d836d7
 owner src/native/lifecycle.vva linux 2b91309f7e88164929650d226248cf313a7052338f0f5f30fe8630f99f83acfa
 src/native/lifecycle.vva entropy
   prologue(a,p,0,Span::default())

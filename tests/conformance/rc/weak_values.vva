@@ -1,0 +1,23 @@
+// expect: value 21227110011100
+// witness: {}
+// Counts, upgrade while and after the block lives, and handles without a block.
+use std::rc::{Rc, Weak};
+pub fn probe() -> u64 {
+    let a: Rc<u64> = Rc::new(7u64);
+    let w: Weak<u64> = Rc::downgrade(&a);
+    let v = w.clone();
+    let mut n = Rc::weak_count(&a) as u64 * 10 + Rc::strong_count(&a) as u64;
+    let b = w.upgrade().unwrap();
+    n = n * 100 + v.weak_count() as u64 * 10 + v.strong_count() as u64;
+    drop(a);
+    n = n * 10 + *b;
+    drop(v);
+    n = n * 100 + Rc::weak_count(&b) as u64 * 10 + Rc::strong_count(&b) as u64;
+    drop(b);
+    n = n * 1000 + w.weak_count() as u64 * 100 + w.strong_count() as u64 * 10 + w.upgrade().is_none() as u64;
+    let z = w.clone();
+    n = n * 10 + z.upgrade().is_none() as u64;
+    let e: Weak<u64> = Weak::new();
+    let f: Weak<u64> = Default::default();
+    n * 1000 + e.upgrade().is_none() as u64 * 100 + e.strong_count() as u64 * 10 + f.weak_count() as u64
+}

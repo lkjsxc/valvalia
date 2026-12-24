@@ -164,6 +164,9 @@ fn effect(op: IntrinsicOp) -> bool {
             | IntrinsicOp::RcStrongCount
             | IntrinsicOp::RcUnique
             | IntrinsicOp::RcTake
+            | IntrinsicOp::RcDowngrade
+            | IntrinsicOp::RcUpgrade
+            | IntrinsicOp::RcWeakCount
             | IntrinsicOp::Cast
             | IntrinsicOp::Clone
             | IntrinsicOp::CellNew

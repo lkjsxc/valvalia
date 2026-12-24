@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":true}
+// A weak handle names the same payload as an Rc, which holds no view.
+use std::rc::Weak;
+pub fn probe() -> u64 { let w: Weak<&u64> = Weak::new(); w.strong_count() as u64 }

@@ -320,6 +320,7 @@ pub fn is_data(types: &[Type], ty: usize) -> bool {
             | TypeKind::Vec { inner }
             | TypeKind::Box { inner }
             | TypeKind::Rc { inner }
+            | TypeKind::Weak { inner }
             | TypeKind::Cell { inner }
             | TypeKind::RefCell { inner }
             | TypeKind::Array { inner, .. } => pending.push(*inner),
@@ -3263,16 +3264,35 @@ fn check_intrinsic(
         }
         // A clone is a shared use of the handle and makes a new owner of the same type.
         IntrinsicOp::RcClone => {
-            ts.len() == 1 && matches!(types[dt].kind, TypeKind::Rc { .. })
+            ts.len() == 1 && matches!(types[dt].kind, TypeKind::Rc { .. } | TypeKind::Weak { .. })
                 && matches!(types[ts[0]].kind, TypeKind::Ref { inner, mutable: false } if inner == dt)
         }
-        IntrinsicOp::RcStrongCount => {
+        IntrinsicOp::RcStrongCount | IntrinsicOp::RcWeakCount => {
             ts.len() == 1 && dt == U64
                 && matches!(types[ts[0]].kind, TypeKind::Ref { inner, mutable: false }
-                    if matches!(types[inner].kind, TypeKind::Rc { .. }))
+                    if matches!(types[inner].kind, TypeKind::Rc { .. } | TypeKind::Weak { .. }))
         }
-        // The only exclusive path to a payload. The engine checks the count, and
-        // the loan on the handle keeps it at one for as long as the result lives.
+        // The other kind of handle of the same block. An upgrade traps when no
+        // strong handle is left, so it never revives a payload that has ended.
+        IntrinsicOp::RcDowngrade => {
+            ts.len() == 1
+                && matches!(types[ts[0]].kind, TypeKind::Ref { inner: handle, mutable: false }
+                    if match (&types[handle].kind, &types[dt].kind) {
+                        (TypeKind::Rc { inner }, TypeKind::Weak { inner: weak }) => inner == weak,
+                        _ => false,
+                    })
+        }
+        IntrinsicOp::RcUpgrade => {
+            ts.len() == 1
+                && matches!(types[ts[0]].kind, TypeKind::Ref { inner: handle, mutable: false }
+                    if match (&types[handle].kind, &types[dt].kind) {
+                        (TypeKind::Weak { inner }, TypeKind::Rc { inner: strong }) => inner == strong,
+                        _ => false,
+                    })
+        }
+        // The only exclusive path to a payload. The engine checks the count and
+        // leaves weak handles without a payload, and the loan on the handle keeps
+        // the count at one for as long as the result lives.
         IntrinsicOp::RcUnique => {
             ts.len() == 1
                 && match (&types[ts[0]].kind, &types[dt].kind) {
@@ -3281,7 +3301,7 @@ fn check_intrinsic(
                     _ => false,
                 }
         }
-        // Ends the last handle and its block, and returns the payload whole.
+        // Ends the last handle and returns the payload whole. Weak handles keep the block.
         IntrinsicOp::RcTake => {
             ts.len() == 1 && matches!(types[ts[0]].kind, TypeKind::Rc { inner } if inner == dt)
         }
@@ -3501,6 +3521,7 @@ fn seal_instruction(program: &Program, f: &Function, denied: &[bool], inst: &Ins
             IntrinsicOp::Replace | IntrinsicOp::Swap | IntrinsicOp::Clone | IntrinsicOp::ArrayRepeat
             | IntrinsicOp::BoxNew | IntrinsicOp::RcNew | IntrinsicOp::RcClone | IntrinsicOp::RcStrongCount
             | IntrinsicOp::RcUnique | IntrinsicOp::RcTake
+            | IntrinsicOp::RcDowngrade | IntrinsicOp::RcUpgrade | IntrinsicOp::RcWeakCount
             | IntrinsicOp::VecNew | IntrinsicOp::VecLen
             | IntrinsicOp::VecPush | IntrinsicOp::VecFill | IntrinsicOp::SliceCopy
             | IntrinsicOp::CellNew | IntrinsicOp::CellIntoInner
@@ -5551,7 +5572,7 @@ fn reference_containment(types: &[Type]) -> Facts {
                 contains.set(parent, true);
                 pending.push(parent);
             }
-            TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Vec { inner } => children.push(inner),
+            TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Weak { inner } | TypeKind::Vec { inner } => children.push(inner),
             _ => {}
         }
         for child in children {
@@ -5664,7 +5685,8 @@ fn obligation_containment(types: &[Type], opaque_only: bool, loans: bool) -> Fac
     let mut parents = vec![Vec::new(); types.len()];
     for (parent, ty) in types.iter().enumerate() {
         let mut children = direct_children(&ty.kind);
-        if let TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } = ty.kind { children.push(inner); }
+        if let TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner }
+            | TypeKind::Weak { inner } = ty.kind { children.push(inner); }
         if loans {
             if let TypeKind::Ref { inner, .. } | TypeKind::Guard { reference: inner, .. } = ty.kind {
                 children.push(inner);
@@ -5762,7 +5784,7 @@ fn declared_children(kind: &TypeKind) -> Vec<usize> {
             }
         }
         TypeKind::Ref { inner, .. } | TypeKind::Slice { inner, .. }
-        | TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } => children.push(*inner),
+        | TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Weak { inner } => children.push(*inner),
         TypeKind::Guard { reference, .. } => children.push(*reference),
         _ => {}
     }
@@ -5784,7 +5806,7 @@ fn shared_payload_problem(types: &[Type], payload: usize) -> Option<&'static str
             TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64 => {}
             TypeKind::Struct { must_consume: true, .. } => return Some("Rc payload cannot contain a must-consume value"),
             TypeKind::Struct { .. } | TypeKind::Enum { .. } | TypeKind::Array { .. } | TypeKind::Vec { .. }
-            | TypeKind::Box { .. } | TypeKind::Rc { .. } | TypeKind::Cell { .. } | TypeKind::RefCell { .. } =>
+            | TypeKind::Box { .. } | TypeKind::Rc { .. } | TypeKind::Weak { .. } | TypeKind::Cell { .. } | TypeKind::RefCell { .. } =>
                 pending.extend_from_slice(&declared_children(&types[ty].kind)),
             // An erased owner keeps its slots outside its storage. What its
             // cleanup may do is all that the payload can hide here.
@@ -5814,7 +5836,7 @@ pub(crate) fn invalid_obligation_payload(types: &[Type]) -> Option<(usize, &'sta
                     return Some((owner, "must-consume payload cannot contain views")),
                 TypeKind::Cell { .. } | TypeKind::RefCell { .. } =>
                     return Some((owner, "must-consume payload cannot contain Cell or RefCell")),
-                TypeKind::Rc { .. } =>
+                TypeKind::Rc { .. } | TypeKind::Weak { .. } =>
                     return Some((owner, "must-consume payload cannot contain Rc because its handles share storage")),
                 TypeKind::Dyn { .. } =>
                     return Some((owner, "must-consume payload cannot contain dyn because its concrete storage is erased")),
@@ -6002,7 +6024,7 @@ fn type_rules(types: &[Type], at: &mut Option<usize>) -> Result<(), Diagnostic> 
     let contains_reference = reference_containment(types);
     for i in 0..types.len() {
         *at = Some(i);
-        if let TypeKind::Rc { inner } = types[i].kind {
+        if let TypeKind::Rc { inner } | TypeKind::Weak { inner } = types[i].kind {
             if let Some(message) = shared_payload_problem(types, inner) { return Err(error(1, "E_TYPE", message)); }
         }
         if let TypeKind::Function { params, result, .. } = &types[i].kind {

@@ -108,7 +108,7 @@ pub(crate) fn derive(program: &Program) -> Result<Vec<Layout>, Diagnostic> {
                     value.bytes = bytes; value.alignment = alignment; value.fields = offsets;
                     value.scalar = false; value.cleanup = cleanup;
                 }
-                TypeKind::Guard { .. } | TypeKind::Rc { .. } => { value.cleanup = true; }
+                TypeKind::Guard { .. } | TypeKind::Rc { .. } | TypeKind::Weak { .. } => { value.cleanup = true; }
                 TypeKind::Box { inner } => {
                     value.cleanup = true;
                     if matches!(program.types[*inner].kind, TypeKind::Dyn { .. }) {

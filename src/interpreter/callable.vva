@@ -37,7 +37,7 @@ impl<H: Host> Interpreter<'_, H> {
                 TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
                 TypeKind::Enum { variants, .. } => { for variant in variants { for field in &variant.fields { pending.push(field.ty); } } }
                 TypeKind::Box { inner } if matches!(self.kind(*inner)?, TypeKind::Dyn { .. }) => {}
-                TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Array { inner, .. }
+                TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Weak { inner } | TypeKind::Array { inner, .. }
                 | TypeKind::Cell { inner } | TypeKind::RefCell { inner } => pending.push(*inner),
                 _ => {}
             }

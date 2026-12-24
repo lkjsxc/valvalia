@@ -41,9 +41,13 @@ pub enum TypeKind {
     Box {
         inner: usize,
     },
-    /// One handle to a counted block: a 64-bit count, then the payload. Handles
+    /// One handle to a counted block: two 64-bit words, then the payload. Handles
     /// share the payload, so every path through one is read-only.
     Rc {
+        inner: usize,
+    },
+    /// An address of an rc block that does not keep its payload.
+    Weak {
         inner: usize,
     },
     /// Sealed inline storage whose payload changes through shared references.
@@ -348,6 +352,9 @@ pub enum IntrinsicOp {
     RcStrongCount,
     RcUnique,
     RcTake,
+    RcDowngrade,
+    RcUpgrade,
+    RcWeakCount,
     Cast,
     Clone,
     WorldStdout,
@@ -483,7 +490,8 @@ impl IntrinsicOp {
             | Self::F32Sqrt | Self::F64Sqrt
             | Self::ArrayRepeat | Self::StrLen | Self::StrAsBytes | Self::StrFromUtf8
             | Self::Assert | Self::VecNew | Self::VecLen | Self::VecPush | Self::VecPop | Self::VecFill | Self::SliceCopy | Self::DisjointMut | Self::SplitAtMut
-            | Self::Replace | Self::Swap | Self::BoxNew | Self::RcNew | Self::RcClone | Self::RcStrongCount | Self::RcUnique | Self::RcTake | Self::Cast | Self::Clone
+            | Self::Replace | Self::Swap | Self::BoxNew | Self::RcNew | Self::RcClone | Self::RcStrongCount | Self::RcUnique | Self::RcTake
+            | Self::RcDowngrade | Self::RcUpgrade | Self::RcWeakCount | Self::Cast | Self::Clone
             | Self::CellNew | Self::CellIntoInner | Self::CellGet | Self::CellReplace
             | Self::RefCellTryBorrow | Self::RefCellTryBorrowMut | Self::ArenaIncarnation
             | Self::F32Dot | Self::F32Axpy | Self::F32Scale | Self::F32Add
@@ -521,6 +529,9 @@ impl IntrinsicOp {
         "rc_strong_count" => Some(IntrinsicOp::RcStrongCount),
         "rc_unique" => Some(IntrinsicOp::RcUnique),
         "rc_take" => Some(IntrinsicOp::RcTake),
+        "rc_downgrade" => Some(IntrinsicOp::RcDowngrade),
+        "rc_upgrade" => Some(IntrinsicOp::RcUpgrade),
+        "rc_weak_count" => Some(IntrinsicOp::RcWeakCount),
             "cast" => Some(IntrinsicOp::Cast),
             "clone" => Some(IntrinsicOp::Clone),
             "world_stdout" => Some(IntrinsicOp::WorldStdout),
@@ -679,6 +690,9 @@ impl IntrinsicOp {
         IntrinsicOp::RcStrongCount => "rc_strong_count",
         IntrinsicOp::RcUnique => "rc_unique",
         IntrinsicOp::RcTake => "rc_take",
+        IntrinsicOp::RcDowngrade => "rc_downgrade",
+        IntrinsicOp::RcUpgrade => "rc_upgrade",
+        IntrinsicOp::RcWeakCount => "rc_weak_count",
             IntrinsicOp::Cast => "cast",
             IntrinsicOp::Clone => "clone",
             IntrinsicOp::WorldStdout => "world_stdout",

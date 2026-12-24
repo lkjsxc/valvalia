@@ -69,6 +69,7 @@ done <<'CASES'
 broken_bounds|E_CONTRACT sealed invariant requires a live guard on this edge|R0001 integer overflow
 broken_clone|E_CONTRACT sealed invariant requires a live guard on this edge|admitted 250
 broken_clone_read|E_CONTRACT sealed invariant requires a live guard on this edge|admitted 250
+broken_downgrade|E_CONTRACT sealed invariant requires a live guard on this edge|admitted 250
 broken_invariant|E_CONTRACT sealed invariant requires a live guard on this edge|admitted 250
 broken_take|E_CONTRACT sealed invariant requires a live guard on this edge|admitted 250
 capability|E_TYPE Rc payload cannot contain a capability|admitted 42
@@ -88,7 +89,7 @@ live_at_return|E_IR return leaves a value without an explicit drop|M_MISSING_DRO
 move_out|E_BORROW cannot move out of a borrow or indexed collection|M_CONFLICTING_ACCESS write to the shared payload of an rc block
 move_under_view|E_BORROW a conflicts with shared borrow held by view|M_CONFLICTING_ACCESS access to location
 overwrite_live|E_IR replacement of an owned value needs an explicit drop|M_MISSING_DROP owned value requires structural destruction
-par|E_BORROW an Rc handle cannot cross par because its count is not atomic|M_INVALID_IR par value is not independently transferable
+par|E_BORROW an Rc or Weak handle cannot cross par because its count is not atomic|M_INVALID_IR par value is not independently transferable
 take_reference|E_TYPE invalid intrinsic or signature|M_INVALID_IR rc_take requires a handle
 take_under|E_BORROW a conflicts with shared borrow held by view|M_CONFLICTING_ACCESS access to location
 unique_clone_under|E_BORROW a conflicts with exclusive borrow held by m|M_CONFLICTING_ACCESS access to location
@@ -100,10 +101,21 @@ unsized_dyn|E_TYPE Rc payload must be a sized value|admitted 42
 unsized_function|E_TYPE Rc payload must be a sized value|admitted 42
 unsized_slice|E_TYPE Rc payload must be a sized value|admitted 42
 unsized_str|E_TYPE Rc payload must be a sized value|admitted 42
+weak_copy|E_MOVE non-Copy value must move|M_INVALID_IR non-Copy value copied
+weak_deref|E_TYPE invalid place projection|M_INVALID_IR dereference requires a reference, Box or Rc
+weak_downgrade_type|E_TYPE invalid intrinsic or signature|M_INVALID_IR rc_downgrade result type differs
+weak_downgrade_under|E_BORROW a conflicts with exclusive borrow held by m|M_CONFLICTING_ACCESS access to location
+weak_linear_owner|E_OBLIGATION must-consume payload cannot contain Rc because its handles share storage|admitted 42
+weak_live_at_return|E_IR return leaves a value without an explicit drop|M_MISSING_DROP return leaves a live local without explicit cleanup
+weak_par|E_BORROW an Rc or Weak handle cannot cross par because its count is not atomic|M_INVALID_IR par value is not independently transferable
+weak_payload_unsized|E_TYPE Rc payload must be a sized value|admitted 42
+weak_payload_view|E_TYPE Rc payload cannot contain views|admitted 42
+weak_upgrade_strong|E_TYPE invalid intrinsic or signature|M_INVALID_IR rc_upgrade result type differs
+weak_upgrade_type|E_TYPE invalid intrinsic or signature|M_INVALID_IR rc_upgrade result type differs
 write_through|E_BORROW assignment through an immutable place|M_CONFLICTING_ACCESS assignment through an immutable place
 CASES
 [[ $forged == $(find "$cases" -name 'forged_*.vvair' | wc -l) ]]
-for name in ir_handles ir_unique; do
+for name in ir_handles ir_unique ir_weak; do
     [[ $("$compiler" run "$cases/$name.vvair" --unchecked-ir --engine interpreter --no-store) == 42 ]]
 done
 printf 'ok rc forged IR: %s checker refusals with independent interpreter verdicts\n' "$forged"
@@ -185,7 +197,19 @@ impl F { pub fn pair() -> (F, F) {
 } }
 SOURCE
 if units handle; then printf 'FAIL units: an old receipt hid a handle from par\n' >&2; exit 1; fi
-grep -Fq 'E_BORROW an Rc handle cannot cross par' "$work/handle.error" || { cat "$work/handle.error" >&2; exit 1; }
+grep -Fq 'E_BORROW an Rc or Weak handle cannot cross par' "$work/handle.error" || { cat "$work/handle.error" >&2; exit 1; }
+version <<'SOURCE'
+use std::rc::Weak;
+pub sealed struct F { v: Vec<u64>, w: Weak<u64> }
+impl F { pub fn pair() -> (F, F) {
+    let h = Rc::new(warm());
+    let more = h.clone();
+    let erased: Box<dyn Tally> = Box::new(P { h: h.clone() });
+    (F { v: vec![1], w: Rc::downgrade(&h) }, F { v: Vec::new(), w: Rc::downgrade(&more) })
+} }
+SOURCE
+if units weak; then printf 'FAIL units: an old receipt hid a weak handle from par\n' >&2; exit 1; fi
+grep -Fq 'E_BORROW an Rc or Weak handle cannot cross par' "$work/weak.error" || { cat "$work/weak.error" >&2; exit 1; }
 version <<'SOURCE'
 pub sealed struct F { v: Vec<u64>, d: Box<dyn Tally> }
 impl F { pub fn pair() -> (F, F) {

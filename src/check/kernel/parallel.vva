@@ -27,8 +27,8 @@ pub(super) fn transferable(types: &[Type], ty: usize, argument: bool, line: usiz
             TypeKind::Ref { inner, .. } => pending.push(*inner),
             TypeKind::Cell { .. } | TypeKind::RefCell { .. } | TypeKind::Guard { .. } =>
                 return Err(error(line, "E_BORROW", "interior mutable storage cannot cross par")),
-            TypeKind::Rc { .. } =>
-                return Err(error(line, "E_BORROW", "an Rc handle cannot cross par because its count is not atomic")),
+            TypeKind::Rc { .. } | TypeKind::Weak { .. } =>
+                return Err(error(line, "E_BORROW", "an Rc or Weak handle cannot cross par because its count is not atomic")),
             _ => return Err(error(line, "E_AUTHORITY", "par cannot transfer capabilities or erased values")),
         }
     }

@@ -544,6 +544,7 @@ struct GuardValue {
 #[derive(Clone, Copy)]
 struct RcValue {
     count: Location,
+    weak: Location,
     identity: u64,
     payload: Location,
 }
@@ -565,6 +566,7 @@ enum Value {
     RefCell { word: i64, payload: Location },
     /// A handle: the count and the payload are separate storage roots.
     Rc(RcValue),
+    Weak(RcValue),
     /// Boxed: two references would make every Value twice as large.
     Guard(Box<GuardValue>),
     World,
@@ -874,7 +876,7 @@ impl<H: Host> Interpreter<'_, H> {
                     for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
                 }
                 TypeKind::Array { inner, .. } | TypeKind::Vec { inner } | TypeKind::Ref { inner, .. }
-                | TypeKind::Slice { inner, .. } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Cell { inner }
+                | TypeKind::Slice { inner, .. } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Weak { inner } | TypeKind::Cell { inner }
                 | TypeKind::RefCell { inner } => pending.push(*inner),
                 TypeKind::Guard { reference, .. } => pending.push(*reference),
                 TypeKind::Function { params, result, .. } => {
@@ -1882,6 +1884,10 @@ impl<H: Host> Interpreter<'_, H> {
                 self.rc_count(handle, *inner)?;
                 true
             }
+            (TypeKind::Weak { inner }, Value::Weak(handle)) => {
+                let (strong, _) = self.rc_words(handle)?;
+                strong == 0u64 || self.rc_count(handle, *inner)? == strong
+            }
             (TypeKind::Guard { reference, mutable }, Value::Guard(guard)) => {
                 !guard.cell.mutable
                     && guard.lease.mutable == *mutable
@@ -2407,6 +2413,7 @@ impl<H: Host> Interpreter<'_, H> {
             Value::Rc(handle) => {
                 if let Some(payload) = self.release_rc(&handle)? { children.push(payload); }
             }
+            Value::Weak(handle) => self.release_weak(&handle)?,
             Value::RefCell { word, payload } => {
                 if word != 0i64 {
                     return Err(self.error(
@@ -2660,6 +2667,7 @@ impl<H: Host> Interpreter<'_, H> {
                 self.require_representation(frame.function, destination.ty)?,
             ir::IntrinsicOp::Replace | ir::IntrinsicOp::Swap | ir::IntrinsicOp::Clone | ir::IntrinsicOp::BoxNew
             | ir::IntrinsicOp::RcNew | ir::IntrinsicOp::RcClone | ir::IntrinsicOp::RcUnique | ir::IntrinsicOp::RcTake
+            | ir::IntrinsicOp::RcDowngrade | ir::IntrinsicOp::RcUpgrade
             | ir::IntrinsicOp::VecNew | ir::IntrinsicOp::VecLen | ir::IntrinsicOp::VecPush
             | ir::IntrinsicOp::VecFill | ir::IntrinsicOp::SliceCopy
             | ir::IntrinsicOp::CellNew | ir::IntrinsicOp::CellIntoInner | ir::IntrinsicOp::CellGet
@@ -2792,7 +2800,8 @@ impl<H: Host> Interpreter<'_, H> {
                 self.cell_intrinsic(destination.ty, name, &mut values)?
             }
             ir::IntrinsicOp::RcNew | ir::IntrinsicOp::RcClone | ir::IntrinsicOp::RcStrongCount
-            | ir::IntrinsicOp::RcUnique | ir::IntrinsicOp::RcTake => {
+            | ir::IntrinsicOp::RcUnique | ir::IntrinsicOp::RcTake | ir::IntrinsicOp::RcDowngrade
+            | ir::IntrinsicOp::RcUpgrade | ir::IntrinsicOp::RcWeakCount => {
                 self.rc_intrinsic(destination.ty, name, &mut values)?
             }
             ir::IntrinsicOp::BoxNew if values.len() == 1 => {

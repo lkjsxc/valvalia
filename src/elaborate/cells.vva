@@ -12,6 +12,7 @@ pub(super) enum Storage {
     Shared,
     Exclusive,
     Counted,
+    Weak,
 }
 
 /// Guards dereference to their payload wherever a reference or Box would.
@@ -30,6 +31,7 @@ pub(super) fn storage(name: &str) -> Option<Storage> {
         "$std::cell::Ref" => Some(Storage::Shared),
         "$std::cell::RefMut" => Some(Storage::Exclusive),
         "$std::rc::Rc" => Some(Storage::Counted),
+        "$std::rc::RawWeak" => Some(Storage::Weak),
         _ => None,
     }
 }
@@ -63,7 +65,7 @@ impl Compiler<'_> {
                     ir::TypeKind::RefCell { inner: field }
                 })
             }
-            Storage::Counted => {
+            Storage::Counted | Storage::Weak => {
                 // Another handle can outlive what the view borrows, and no
                 // handle records the loans of its block.
                 if self.has_view(field) {
@@ -73,7 +75,7 @@ impl Compiler<'_> {
                         "views cannot be stored in an Rc; help: store an owned value or an owner index, and keep views in locals or view structs",
                     ));
                 }
-                Ok(ir::TypeKind::Rc { inner: field })
+                Ok(if storage == Storage::Weak { ir::TypeKind::Weak { inner: field } } else { ir::TypeKind::Rc { inner: field } })
             }
             Storage::Shared | Storage::Exclusive => {
                 let valid = match self.types[field].kind {
@@ -147,8 +149,11 @@ impl Compiler<'_> {
             | "$std::cell::__valvalia_refcell_into_inner" => ir::IntrinsicOp::CellIntoInner,
             "$std::cell::__valvalia_cell_get" => ir::IntrinsicOp::CellGet,
             "$std::rc::__valvalia_rc_new" => ir::IntrinsicOp::RcNew,
-            "$std::rc::__valvalia_rc_clone" => ir::IntrinsicOp::RcClone,
-            "$std::rc::__valvalia_rc_strong_count" => ir::IntrinsicOp::RcStrongCount,
+            "$std::rc::__valvalia_rc_clone" | "$std::rc::__valvalia_weak_clone" => ir::IntrinsicOp::RcClone,
+            "$std::rc::__valvalia_rc_downgrade" => ir::IntrinsicOp::RcDowngrade,
+            "$std::rc::__valvalia_weak_upgrade" => ir::IntrinsicOp::RcUpgrade,
+            "$std::rc::__valvalia_rc_weak_count" | "$std::rc::__valvalia_weak_weak_count" => ir::IntrinsicOp::RcWeakCount,
+            "$std::rc::__valvalia_rc_strong_count" | "$std::rc::__valvalia_weak_strong_count" => ir::IntrinsicOp::RcStrongCount,
             "$std::rc::__valvalia_rc_unique" => ir::IntrinsicOp::RcUnique,
             "$std::rc::__valvalia_rc_take" => ir::IntrinsicOp::RcTake,
             "$std::arena::__valvalia_arena_incarnation" => ir::IntrinsicOp::ArenaIncarnation,

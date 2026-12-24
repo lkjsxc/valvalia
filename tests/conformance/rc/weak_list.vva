@@ -1,0 +1,44 @@
+// expect: value 543215432130
+// witness: {}
+// A doubly linked list: strong forward, weak back. Its blocks all end.
+use std::rc::{Rc, Weak};
+use std::cell::{Cell, RefCell};
+struct Link { v: u64, next: RefCell<Option<Rc<Link>>>, prev: RefCell<Weak<Link>>, live: Rc<Cell<i64>> }
+impl Drop for Link { fn drop(&mut self) { self.live.set(self.live.get() - 1); } }
+struct List { head: Option<Rc<Link>>, tail: Weak<Link>, live: Rc<Cell<i64>> }
+impl List {
+    fn push(&mut self, v: u64) {
+        self.live.set(self.live.get() + 1);
+        let link = Rc::new(Link { v, next: RefCell::new(None), prev: RefCell::new(self.tail.clone()), live: self.live.clone() });
+        let tail = Rc::downgrade(&link);
+        match self.tail.upgrade() {
+            Some(last) => *last.next.borrow_mut() = Some(link),
+            None => self.head = Some(link),
+        }
+        self.tail = tail;
+    }
+    fn pop(&mut self) -> Option<u64> {
+        let last = self.tail.upgrade()?;
+        let before = last.prev.borrow().clone();
+        match before.upgrade() { Some(p) => { *p.next.borrow_mut() = None; } None => { self.head = None; } }
+        self.tail = before;
+        Some(last.v)
+    }
+    fn backward(&self) -> u64 {
+        let mut n = 0;
+        let mut at = self.tail.upgrade();
+        while let Some(link) = at { n = n * 10 + link.v; at = link.prev.borrow().upgrade(); }
+        n
+    }
+}
+pub fn probe() -> u64 {
+    let live: Rc<Cell<i64>> = Rc::new(Cell::new(0));
+    let mut l = List { head: None, tail: Weak::new(), live: live.clone() };
+    for v in 1..=5 { l.push(v); }
+    let whole = l.backward();
+    let popped = l.pop().unwrap() * 10 + l.pop().unwrap();
+    let rest = l.backward();
+    let during = live.get() as u64;
+    drop(l);
+    ((whole * 100 + popped) * 1000 + rest) * 100 + during * 10 + live.get() as u64
+}
