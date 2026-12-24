@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// Another argument's omitted lifetime supplies neither.
+struct Word<'a> { text: &'a str }
+struct Line<'a> { first: Word<'a>, tag: &'a str }
+impl<'a> Line<'a> { fn pick(&self, other: &Word<'a>) -> &Word<'a> { if self.tag.len() > 0 { &self.first } else { other } } }
+pub fn probe() -> usize { Line { first: Word { text: "abcd" }, tag: "" }.pick(&Word { text: "" }).text.len() }

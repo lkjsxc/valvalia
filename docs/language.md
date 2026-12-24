@@ -2146,6 +2146,10 @@ An omitted lifetime in an implementation's header, as in `impl Part<'_>`, is
 [one lifetime for all its methods](../tests/conformance/trait_regions/header_lifetimes.vva), and
 [not that of another input](../tests/conformance/trait_regions/reject_header_record.vva).
 
+A method can return `&Word<'a>` from `&self`. The omitted lifetime is
+[the receiver's](../tests/conformance/receiver_results/values.vva), the named one keeps its own source, and
+[neither supplies the other](../tests/conformance/receiver_results/reject_named.vva).
+
 A fixed closure input cannot satisfy a fresh higher-ranked input.
 On a function type parameter, `F: for<'a> Fn(&'a T) -> U` accepts one named
 binder used once on a direct input reference. `FnMut` and `FnOnce` follow the

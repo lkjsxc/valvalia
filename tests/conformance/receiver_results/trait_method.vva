@@ -1,0 +1,8 @@
+// expect: value 4
+// witness: {}
+// A trait's method and its implementation give the same source.
+struct Word<'a> { text: &'a str }
+struct Line<'a> { first: Word<'a> }
+trait First<'a> { fn first(&self) -> &Word<'a>; }
+impl<'a> First<'a> for Line<'a> { fn first(&self) -> &Word<'a> { &self.first } }
+pub fn probe() -> usize { let line = Line { first: Word { text: "abcd" } }; line.first().text.len() }

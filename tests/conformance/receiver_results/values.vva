@@ -1,0 +1,33 @@
+// expect: value 32359
+// witness: {}
+// An omitted lifetime beside a named one belongs to the receiver.
+struct Word<'a> { text: &'a str }
+struct Line<'a> { first: Word<'a>, words: Vec<Word<'a>>, tag: &'a str }
+impl<'a> Line<'a> {
+    fn first(&self) -> &Word<'a> { &self.first }
+    fn word(&self, i: usize) -> &Word<'a> { &self.words[i] }
+    fn find(&self, i: usize) -> Option<&Word<'a>> { self.words.get(i) }
+    fn all(&self) -> &[Word<'a>] { &self.words }
+    fn tag(&self) -> &&'a str { &self.tag }
+    fn both(&self) -> (&Word<'a>, &'a str) { (&self.first, self.tag) }
+    fn edit(&mut self) -> &mut Word<'a> { &mut self.first }
+    fn longest(&self) -> &Word<'a> {
+        let mut best = &self.words[0];
+        for word in &self.words { if word.text.len() > best.text.len() { best = word; } }
+        best
+    }
+}
+pub fn probe() -> usize {
+    let long = String::from("abcdefg");
+    let kept: &str;
+    let mut total = 0;
+    {
+        let mut line = Line { first: Word { text: &long[..1] }, words: vec![Word { text: "ab" }, Word { text: &long }], tag: &long[..3] };
+        total += line.first().text.len() + line.word(1).text.len() * 10 + line.find(0).map_or(0, |word| word.text.len()) * 100;
+        total += line.all().len() * 1000 + line.tag().len() * 10000 + line.both().0.text.len();
+        total += line.edit().text.len() * 40 + line.longest().text.len();
+        // The text itself is no part of the line.
+        kept = line.both().1;
+    }
+    total + kept.len() + 37
+}

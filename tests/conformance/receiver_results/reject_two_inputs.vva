@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0106"}
+// Two inputs of one lifetime do not say which of them an omitted one means.
+struct Pair<'a, 'b> { one: &'a str, two: &'b str }
+fn turn<'b>(x: &'b str, y: &'b str) -> Pair<'_, 'b> { Pair { one: y, two: x } }
+pub fn probe() -> usize { let pair = turn("ab", "c"); pair.one.len() * 10 + pair.two.len() }

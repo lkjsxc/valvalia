@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The receiver's own lifetime does not supply the named one.
+struct Word<'a> { text: &'a str }
+struct Line<'a> { first: Word<'a> }
+impl<'a> Line<'a> { fn both(&self) -> (&Word<'a>, &'a Word<'a>) { (&self.first, &self.first) } }
+pub fn probe() -> usize { Line { first: Word { text: "abcd" } }.both().0.text.len() }

@@ -1041,17 +1041,31 @@ impl Compiler<'_> {
         locals: &[ir::Local],
         result: usize,
     ) -> Result<Option<Vec<ir::ReturnLeaf>>> {
-        let outputs = self.signature_leaves(source, source_index, source.result, result, false);
-        // Elided lifetimes retain the established elision rule. A rigid type
-        // variable transports its relative leaf paths even at equal concrete
-        // instantiations of otherwise unrelated type parameters.
-        if outputs.is_empty()
-            || outputs
-                .iter()
-                .any(|leaf| matches!(leaf.label, Label::Unknown | Label::Elided { .. }))
-        {
-            return Ok(None);
+        let mut outputs = self.signature_leaves(source, source_index, source.result, result, false);
+        // An omitted lifetime beside a named one, as in `&self -> &Word<'a>`,
+        // belongs to the input that elision selects. The named one keeps its own.
+        if outputs.iter().any(|leaf| matches!(leaf.label, Label::Elided { .. })) {
+            // The named one can lie behind a shared view, which has no leaf of its own.
+            if self.lifetimes(source.result).iter().all(|name| name == "'static") { return Ok(None); }
+            let Some(label) = self.return_elision(source_index, locals, result)? else { return Ok(None); };
+            // Without a receiver one input alone supplies it, even where two name the same lifetime.
+            let receiver = source.params[0usize].name == "self" && matches!(self.types[locals[0usize].ty].kind, ir::TypeKind::Ref { .. });
+            let mut named = 0usize;
+            for (index, parameter) in source.params.iter().enumerate() {
+                let mut supplies = false;
+                for leaf in self.region_leaves(source_index, parameter.ty, locals[index].ty) {
+                    if leaf.label == label { supplies = true; }
+                }
+                if supplies { named += 1; }
+            }
+            if !receiver && named != 1usize { return Ok(None); }
+            for at in 0..outputs.len() {
+                if matches!(outputs[at].label, Label::Elided { .. }) { outputs[at].label = label.clone(); }
+            }
         }
+        // A rigid type variable transports its relative leaf paths even at
+        // equal concrete instantiations of otherwise unrelated type parameters.
+        if outputs.is_empty() || outputs.iter().any(|leaf| matches!(leaf.label, Label::Unknown)) { return Ok(None); }
         let mut inputs: BTreeMap<Label, Vec<Candidate>> = BTreeMap::new();
         for (index, parameter) in source.params.iter().enumerate() {
             for leaf in
@@ -1080,7 +1094,7 @@ impl Compiler<'_> {
         for leaf in outputs {
             let origin = match &leaf.label {
                 Label::Static if !from_static => ir::LeafOrigin::Static,
-                Label::Unknown | Label::Elided { .. } => return Ok(None),
+                Label::Unknown => return Ok(None),
                 label => {
                     let exact = matches!(label, Label::Parameter(_, _) | Label::Associated(_, _))
                         && !leaf.path.iter().any(|step| matches!(step, ir::Projection::Each | ir::Projection::Knot(_) | ir::Projection::Deref))

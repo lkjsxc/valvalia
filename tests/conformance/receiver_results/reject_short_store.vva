@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// A view stored before the return must live as long as the named lifetime.
+struct Word<'a> { text: &'a str }
+struct Line<'a> { first: Word<'a> }
+impl<'a> Line<'a> { fn set<'b>(&mut self, text: &'b str) -> &mut Word<'a> { self.first.text = text; &mut self.first } }
+pub fn probe() -> usize { Line { first: Word { text: "abcd" } }.set("ab").text.len() }
