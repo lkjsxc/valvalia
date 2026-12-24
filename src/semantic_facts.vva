@@ -19,6 +19,36 @@ impl Facts {
 pub fn fact(identity: &str, level: &str, kind: &str, value: &str) -> String {
     format!("{}\tlevel={level}\tfact={kind}\t{value}", semantic::quote(identity))
 }
+/// Kinds whose fact about a source item can follow from the item's metadata.
+pub fn implied_kind(kind: &str) -> bool { matches!(kind, "neighborhood" | "checked-signature") }
+/// The one line of `kind` that a metadata line of a source item settles. Only an
+/// item without a checked instance has no recorded checked signature.
+pub fn implied(kind: &str, identity: &str, meta: &str) -> Option<String> {
+    let prefix = fact(identity, "source-claim", "item", "");
+    if !meta.starts_with(prefix.as_str()) { return None; }
+    let detail = &meta[prefix.len()..];
+    if kind == "checked-signature" {
+        return Some(fact(identity, "protocol", "unavailable",
+            "kind=checked-signature reason=no-demanded-checked-instance source-signature-is-only-a-source-claim"));
+    }
+    let coverage = if complete_references(detail)? { "complete" } else { "partial-unavailable" };
+    Some(fact(identity, "source-claim", "direct-neighborhood",
+        &format!("edges=direct-only transitive=false reference-coverage={coverage} users-coverage=recorded-sites checked-instance-coverage=demanded source-freshness=not-asserted")))
+}
+// Quoted names can contain any text, so only a field outside quotes counts.
+fn complete_references(detail: &str) -> Option<bool> {
+    let bytes = detail.as_bytes();
+    let mut at = 0usize; let mut quoted = false;
+    while at < bytes.len() {
+        if quoted && bytes[at] == b'\\' { at += 2usize; continue; }
+        if bytes[at] == b'"' { quoted = !quoted; }
+        if !quoted && detail[at..].starts_with(" references-complete=") {
+            return Some(detail[at..].starts_with(" references-complete=true"));
+        }
+        at += 1usize;
+    }
+    None
+}
 fn chunks(value: &str) -> Vec<String> {
     let bytes = value.as_bytes();
     let mut result = Vec::new(); let mut start = 0usize;
@@ -294,9 +324,6 @@ pub fn build_emitted(catalog: &semantic::Catalog, checked: &crate::check::Checke
             &format!("kind={} parent={} file={} start={} end={} file-sha256={} item-sha256={} references-complete={}{}",
                 item.kind, semantic::quote(&item.parent), semantic::quote(&item.file), item.start, item.end,
                 item.file_digest, item.text_digest, item.references_complete, origin)));
-        result.add("neighborhood", &item.identity, fact(&item.identity, "source-claim", "direct-neighborhood",
-            &format!("edges=direct-only transitive=false reference-coverage={} users-coverage=recorded-sites checked-instance-coverage=demanded source-freshness=not-asserted",
-                if item.references_complete { "complete" } else { "partial-unavailable" })));
         if item.generated_from.is_empty() {
             result.add("meta", &item.identity, fact(&item.identity, "source-claim", "identity",
                 &format!("signature={} body={} scope=semantic-namespace-path body-locals=token-body-epoch",
@@ -394,12 +421,10 @@ pub fn build_emitted(catalog: &semantic::Catalog, checked: &crate::check::Checke
     let program = checked.program();
     let relations = authority::relations(checked);
     let effects = crate::check::authority_summaries(checked);
-    let mut checked_sources = BTreeSet::new();
     for (index, function) in program.functions.iter().enumerate() {
         let identity = &catalog.instance_ids[index];
         let source = &catalog.instance_sources[index];
         let source_mapping = if source.is_empty() { "unavailable" } else { source.as_str() };
-        if !source.is_empty() { checked_sources.insert(source.clone()); }
         let mut parameters = String::new();
         for parameter in 0usize..function.params {
             if !parameters.is_empty() { parameters.push_str(", "); }
@@ -510,12 +535,6 @@ pub fn build_emitted(catalog: &semantic::Catalog, checked: &crate::check::Checke
                     &format!("caller-instance={} callee-instance={} mapping=source-claim cleanup={}", semantic::quote(identity), semantic::quote(target), cleanup));
                 edge(&mut result, "dependents", target_source, source, "source-claim", "change=signature checked-instance-call=true conservative=true");
             }
-        }
-    }
-    for item in &catalog.items {
-        if !checked_sources.contains(&item.identity) {
-            result.add("checked-signature", &item.identity, fact(&item.identity, "protocol", "unavailable",
-                "kind=checked-signature reason=no-demanded-checked-instance source-signature-is-only-a-source-claim"));
         }
     }
     let layouts = native::semantic::layouts(checked).map_err(|problem| problem.message)?;
