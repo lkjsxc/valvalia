@@ -163,6 +163,8 @@ impl<T: PartialEq> VecContains<T> for Vec<T> {
 /// Append independent clones in source order; the shared source remains usable.
 pub trait VecExtend<T: Clone> {
     fn extend_from_slice(&mut self, values: &[T]);
+    /// Append clones of a range of this vector, in order.
+    fn extend_from_within<R: crate::range::RangeBounds<usize>>(&mut self, range: R);
 }
 
 /// The target already has room for `values` from `start` on. Its length is
@@ -185,6 +187,24 @@ impl<T: Clone> VecExtend<T> for Vec<T> {
         while index < values.len() {
             self.push(values[index].clone());
             index = index + 1;
+        }
+    }
+    fn extend_from_within<R: crate::range::RangeBounds<usize>>(&mut self, range: R) {
+        let (start, end) = checked_range(&range, self.len());
+        // As in extend_from_slice, a short append never repays the bulk operations.
+        if end - start >= 32 && __valvalia_scalar::<T>() {
+            let length = self.len();
+            let first = self[start].clone();
+            __valvalia_vec_fill(self, first, end - start);
+            let (source, added) = self.split_at_mut(length);
+            __valvalia_slice_copy(added, &source[start..end]);
+            return;
+        }
+        let mut index = start;
+        while index < end {
+            let value = self[index].clone();
+            self.push(value);
+            index += 1;
         }
     }
 }
@@ -622,6 +642,82 @@ impl<T> SliceSplitSource<T> for [T] {
             done: false,
         }
     }
+}
+
+/// Predicate split that stops after `left` pieces; the last one is the rest.
+pub struct SliceSplitN<'a, T, F> {
+    pieces: SliceSplit<'a, T, F>,
+    left: usize,
+}
+impl<'a, T, F: FnMut(&T) -> bool> crate::iter::Iterator for SliceSplitN<'a, T, F> {
+    type Item = &'a [T];
+    fn next(&mut self) -> Option<&'a [T]> {
+        if self.left == 0 { return Option::None; }
+        self.left -= 1;
+        if self.left > 0 { return self.pieces.next(); }
+        if self.pieces.done { return Option::None; }
+        self.pieces.done = true;
+        let items = self.pieces.items;
+        Option::Some(&items[self.pieces.start..])
+    }
+}
+/// Consecutive groups counted from the end; only the last one, at the front,
+/// can be shorter.
+pub struct RChunks<'a, T> {
+    items: &'a [T],
+    size: usize,
+}
+impl<'a, T> crate::iter::Iterator for RChunks<'a, T> {
+    type Item = &'a [T];
+    fn next(&mut self) -> Option<&'a [T]> {
+        let items = self.items;
+        let len = items.len();
+        if len == 0 { return Option::None; }
+        let start = if len < self.size { 0 } else { len - self.size };
+        self.items = &items[..start];
+        Option::Some(&items[start..])
+    }
+}
+impl<'a, T> crate::iter::DoubleEndedIterator for RChunks<'a, T> {
+    fn next_back(&mut self) -> Option<&'a [T]> {
+        let items = self.items;
+        let len = items.len();
+        if len == 0 { return Option::None; }
+        let short = len % self.size;
+        let end = if short == 0 { self.size } else { short };
+        self.items = &items[end..];
+        Option::Some(&items[..end])
+    }
+}
+/// More shared slice views; Vec and arrays forward to their whole slice.
+pub trait SliceParts<T> {
+    fn split_at_checked<'a>(&'a self, mid: usize) -> Option<(&'a [T], &'a [T])>;
+    fn rchunks<'a>(&'a self, size: usize) -> RChunks<'a, T>;
+    fn splitn<'a, F: FnMut(&T) -> bool>(&'a self, n: usize, predicate: F) -> SliceSplitN<'a, T, F>;
+}
+impl<T> SliceParts<T> for [T] {
+    fn split_at_checked<'a>(&'a self, mid: usize) -> Option<(&'a [T], &'a [T])> {
+        if mid > self.len() { return Option::None; }
+        Option::Some((&self[..mid], &self[mid..]))
+    }
+    fn rchunks<'a>(&'a self, size: usize) -> RChunks<'a, T> {
+        if size == 0 { panic!("chunk size must be non-zero"); }
+        RChunks { items: self, size }
+    }
+    fn splitn<'a, F: FnMut(&T) -> bool>(&'a self, n: usize, predicate: F) -> SliceSplitN<'a, T, F> {
+        SliceSplitN { pieces: self.split(predicate), left: n }
+    }
+}
+
+impl<T> SliceParts<T> for Vec<T> {
+    fn split_at_checked<'a>(&'a self, mid: usize) -> Option<(&'a [T], &'a [T])> { self.as_slice().split_at_checked(mid) }
+    fn rchunks<'a>(&'a self, size: usize) -> RChunks<'a, T> { self.as_slice().rchunks(size) }
+    fn splitn<'a, F: FnMut(&T) -> bool>(&'a self, n: usize, predicate: F) -> SliceSplitN<'a, T, F> { self.as_slice().splitn(n, predicate) }
+}
+impl<T, const N: usize> SliceParts<T> for [T; N] {
+    fn split_at_checked<'a>(&'a self, mid: usize) -> Option<(&'a [T], &'a [T])> { self.as_slice().split_at_checked(mid) }
+    fn rchunks<'a>(&'a self, size: usize) -> RChunks<'a, T> { self.as_slice().rchunks(size) }
+    fn splitn<'a, F: FnMut(&T) -> bool>(&'a self, n: usize, predicate: F) -> SliceSplitN<'a, T, F> { self.as_slice().splitn(n, predicate) }
 }
 
 /// Normalize a usize range against a length, panicking as slice indexing does.

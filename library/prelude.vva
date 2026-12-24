@@ -6,7 +6,7 @@ pub use crate::string::ToString;
 pub use crate::integer::{ByteAscii, CheckedArithmetic, SaturatingArithmetic, ScalarOrder, ScalarPartialOrder};
 pub use crate::iter::{FromIterator, Extend, DoubleEndedIterator, DoubleEndedIteratorExt, ExactSizeIterator, IntoIterator, IterSource, Iterator, IteratorAggregate, IteratorExt};
 pub use crate::sequence::{
-    SequencePrefix, SliceClone, SliceCopy, SliceSplitSource, VecAccess, VecAccessMut, VecClear,
+    SequencePrefix, SliceClone, SliceCopy, SliceSplitSource, SliceParts, VecAccess, VecAccessMut, VecClear,
     VecContains, VecExtend, VecMutate, VecRemove, VecSort, VecSortByKey,
     VecReshape, VecResize, VecDedup, VecSortBy, VecSortUnstable, SlicePermute, SliceSort,
     SliceViews, ArrayMap, SliceSearch,

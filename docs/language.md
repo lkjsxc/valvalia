@@ -1186,7 +1186,11 @@ lazy forms borrow the vector until dropped, so the visible difference is only
 that `splice` consumes its replacement before returning. A bound with exactly
 one structurally matching implementation fixes unresolved integer literals in
 that implementation's trait arguments before numeric defaults, so `drain(..2)`
-reads `2` as usize. Slices and Vec share `split_at`, `chunks`, `chunks_exact`,
+reads `2` as usize. Slices, Vec and arrays share
+`split_at_checked`, `rchunks` (also from the back) and `splitn`, and Vec has
+`extend_from_within`
+([cases](../tests/conformance/library_slice5/slice_parts.vva)).
+Slices and Vec share `split_at`, `chunks`, `chunks_exact`,
 `windows` and the `binary_search` family, which follows Rust 1.97's probe order,
 so duplicates return the same index. `chunks_exact(size)` returns
 [`ChunksExact`](../tests/conformance/library_slice4/chunks_exact_rest.vva), whose

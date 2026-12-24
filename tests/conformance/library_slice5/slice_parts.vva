@@ -1,0 +1,60 @@
+// expect: value 0
+// split_at_checked, rchunks, splitn and extend_from_within on Vec, arrays and
+// subslices, with the pieces and boundaries that Rust gives.
+fn lists(pieces: Vec<&[i32]>) -> Vec<Vec<i32>> {
+    pieces.iter().map(|piece| piece.to_vec()).collect()
+}
+struct Counted { id: i32, clones: i32 }
+impl Clone for Counted {
+    fn clone(&self) -> Counted { Counted { id: self.id, clones: self.clones + 1 } }
+}
+pub fn probe() -> i32 {
+    let v = vec![1i32, 2, 3, 4, 5];
+    let a = [1i32, 0, 2, 0, 3];
+    match v.split_at_checked(2) {
+        Some((left, right)) => { if left.to_vec() != vec![1, 2] || right.to_vec() != vec![3, 4, 5] { return 1; } }
+        None => { return 2; }
+    }
+    match a.split_at_checked(5) {
+        Some((left, right)) => { if left.len() != 5 || !right.is_empty() { return 3; } }
+        None => { return 4; }
+    }
+    if v.split_at_checked(6).is_some() || v[..3].split_at_checked(4).is_some() { return 5; }
+
+    if lists(v.rchunks(2).collect()) != vec![vec![4, 5], vec![2, 3], vec![1]] { return 6; }
+    if lists(v.rchunks(2).rev().collect()) != vec![vec![1], vec![2, 3], vec![4, 5]] { return 7; }
+    if lists(a.rchunks(5).collect()) != vec![vec![1, 0, 2, 0, 3]] { return 8; }
+    if lists(a.rchunks(usize::MAX).rev().collect()) != vec![vec![1, 0, 2, 0, 3]] { return 9; }
+    if v[..0].rchunks(3).next().is_some() { return 10; }
+    let mut ends = v[..4].rchunks(3);
+    if ends.next_back().unwrap().to_vec() != vec![1] { return 11; }
+    if ends.next().unwrap().to_vec() != vec![2, 3, 4] { return 12; }
+    if ends.next().is_some() || ends.next_back().is_some() { return 13; }
+
+    if lists(a.splitn(2, |x| *x == 0).collect()) != vec![vec![1], vec![2, 0, 3]] { return 14; }
+    if lists(a.splitn(9, |x| *x == 0).collect()) != vec![vec![1], vec![2], vec![3]] { return 15; }
+    if lists(v.splitn(1, |_| true).collect()) != vec![vec![1, 2, 3, 4, 5]] { return 16; }
+    if v.splitn(0, |_| true).next().is_some() { return 17; }
+    if lists(v[..2].splitn(5, |x| *x == 2).collect()) != vec![vec![1], vec![]] { return 18; }
+    // The predicate stops with the last piece but one.
+    let mut asked = 0;
+    let pieces = a.splitn(2, |x| { asked += 1; *x == 0 }).count();
+    if pieces != 2 || asked != 2 { return 19; }
+
+    let mut words = vec![String::from("a"), String::from("b"), String::from("c")];
+    words.extend_from_within(1..);
+    words.extend_from_within(..=0);
+    words.extend_from_within(6..);
+    if words.join("") != "abcbca" { return 20; }
+    let mut owned = vec![Counted { id: 1, clones: 0 }, Counted { id: 2, clones: 0 }];
+    owned.extend_from_within(1..2);
+    if owned.len() != 3 || owned[2].id != 2 || owned[2].clones != 1 || owned[1].clones != 0 { return 21; }
+    // Long scalar ranges take the bulk path.
+    let mut bytes: Vec<u8> = (0u8..100).collect();
+    bytes.extend_from_within(10..=60);
+    if bytes.len() != 151 || bytes[99] != 99 || bytes[100] != 10 || bytes[150] != 60 { return 22; }
+    let mut whole: Vec<i64> = (0i64..32).collect();
+    whole.extend_from_within(..);
+    if whole.len() != 64 || whole[31] != 31 || whole[32] != 0 || whole[63] != 31 { return 23; }
+    0
+}
