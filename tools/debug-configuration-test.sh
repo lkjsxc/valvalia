@@ -12,6 +12,9 @@ trap 'exit 143' HUP TERM
 fail() { printf 'debug-configuration: %s\n' "$*" >&2; exit 1; }
 mkdir "$work/source" "$work/store"
 head -c 32 /dev/urandom > "$work/key"
+# An index holds the facts of the whole library, about 140 MB. The default store
+# keeps only one, and both configurations have to stay selectable here.
+stored=(--store "$work/store" --store-key "$work/key" --store-bytes 1073741824)
 cat > "$work/source/provider.vva" <<'VVA'
 #[cfg(debug_assertions)]
 pub fn provider_number() -> i64 { 7i64 }
@@ -86,9 +89,9 @@ for setting in on off; do
     "$compiler" test "$work/source/worker-$setting.vva" --library-dir "$PWD/library" --debug-assertions "$setting" --jobs 1 --no-store > "$work/worker-$setting.out"
     grep -q '^ok ' "$work/worker-$setting.out" || fail "configured test worker $setting"
     for pass in cold warm; do
-        [[ $("$compiler" run "${args[@]}" --debug-assertions "$setting" --store "$work/store" --store-key "$work/key") == "$expected" ]] || fail "$setting $pass cache"
+        [[ $("$compiler" run "${args[@]}" --debug-assertions "$setting" "${stored[@]}") == "$expected" ]] || fail "$setting $pass cache"
     done
-    "$compiler" build "${snapshot_args[@]}" --debug-assertions "$setting" --index --store "$work/store" --store-key "$work/key" -o "$work/image-$setting" > "$work/index-$setting"
+    "$compiler" build "${snapshot_args[@]}" --debug-assertions "$setting" --index "${stored[@]}" -o "$work/image-$setting" > "$work/index-$setting"
 done
 on_snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" {print $2}' "$work/index-on")
 off_snapshot=$(awk '$1=="VALVALIA_SNAPSHOT" {print $2}' "$work/index-off")
@@ -98,18 +101,18 @@ off_source=$(sed -n 's/.* source=\([^ ]*\).*/\1/p' "$work/index-off")
 [[ ${#on_source} == 64 && ${#off_source} == 64 && $on_source != "$off_source" ]] || fail 'configuration source identity collision'
 # Both config snapshots must remain independently selectable after the opposite build.
 for setting in on off; do
-    "$compiler" query "${snapshot_args[@]}" --debug-assertions "$setting" --store "$work/store" --store-key "$work/key" --kind outline --limit 100 --bytes 32768 > "$work/query-$setting"
+    "$compiler" query "${snapshot_args[@]}" --debug-assertions "$setting" "${stored[@]}" --kind outline --limit 100 --bytes 32768 > "$work/query-$setting"
     active=debug_only; inactive=release_only
     if [[ $setting == off ]]; then active=release_only; inactive=debug_only; fi
     grep -q "$active" "$work/query-$setting" || fail "$setting snapshot lost active declaration"
     if grep -q "$inactive" "$work/query-$setting"; then fail "$setting snapshot used opposite configuration"; fi
     selected_snapshot=$on_snapshot; opposite_snapshot=$off_snapshot
     if [[ $setting == off ]]; then selected_snapshot=$off_snapshot; opposite_snapshot=$on_snapshot; fi
-    "$compiler" query "${snapshot_args[@]}" --debug-assertions "$setting" --store "$work/store" --store-key "$work/key" --snapshot "$selected_snapshot" --kind outline --limit 100 --bytes 32768 > "$work/pinned-$setting"
+    "$compiler" query "${snapshot_args[@]}" --debug-assertions "$setting" "${stored[@]}" --snapshot "$selected_snapshot" --kind outline --limit 100 --bytes 32768 > "$work/pinned-$setting"
     grep -q "$selected_snapshot" "$work/pinned-$setting" || fail 'pinned snapshot identity'
     grep -q "$active" "$work/pinned-$setting" || fail 'pinned active declaration'
     if grep -q "$inactive" "$work/pinned-$setting"; then fail 'pinned opposite declaration'; fi
-    if "$compiler" query "${snapshot_args[@]}" --debug-assertions "$setting" --store "$work/store" --store-key "$work/key" --snapshot "$opposite_snapshot" > "$work/out" 2> "$work/err"; then fail 'snapshot crossed configurations'; fi
+    if "$compiler" query "${snapshot_args[@]}" --debug-assertions "$setting" "${stored[@]}" --snapshot "$opposite_snapshot" > "$work/out" 2> "$work/err"; then fail 'snapshot crossed configurations'; fi
     grep -q E_QUERY_SNAPSHOT "$work/err" || fail 'opposite snapshot diagnostic'
 done
 [[ $("$compiler" run "${args[@]}" --no-opt --no-store) == 41 ]] || fail 'default differs from on'
@@ -161,7 +164,7 @@ for setting in on off; do
         for engine in native interpreter; do
             [[ $("$compiler" run "$work/statement-$specimen-$setting.vvair" --engine "$engine" --no-store) == 42 ]] || fail "statement IR $specimen/$setting/$engine"
         done
-        "$compiler" build "${statement_args[@]}" --index --store "$work/store" --store-key "$work/key" -o "$work/statement-image" > "$work/statement-$specimen-$setting.index"
+        "$compiler" build "${statement_args[@]}" --index "${stored[@]}" -o "$work/statement-image" > "$work/statement-$specimen-$setting.index"
         if [[ -n $witness ]]; then
             { cat "$work/source/statement_$specimen.vva"; printf '\nfn main() { println!("{}", probe()); }\n'; } > "$work/source/statement_$specimen.rs"
             for optimization in 0 3; do
