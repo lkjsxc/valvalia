@@ -139,8 +139,9 @@ pub(super) fn leave(
         if !mutable { continue; }
         let Some(address) = below(types, function, resolved, &path) else { continue; };
         let holder = Place { local: dst, projections: path };
-        value.loans.retain(|loan| loan.holder != holder);
-        value.absent.retain(|absent| *absent != holder);
+        let own = &holder;
+        value.loans.retain(|loan| &loan.holder != own);
+        value.absent.retain(|absent| absent != own);
         let held = content(state, &address);
         if held.absent || held.loan.is_none() { value.absent.push(holder.clone()); }
         if let Some(mut loan) = held.loan {
