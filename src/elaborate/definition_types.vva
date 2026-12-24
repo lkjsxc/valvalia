@@ -190,6 +190,7 @@ pub(super) struct DefinitionTypes {
     call_applications: BTreeMap<a::ExprId, CallApplication>,
     direct_iterators: BTreeSet<a::ExprId>,
     defaulted_indices: BTreeSet<a::ExprId>,
+    once_closures: BTreeSet<a::ExprId>,
     closures: BTreeMap<a::ExprId, closures::Closure>,
     local_paths: Vec<(a::ExprId, super::semantic::LocalTarget)>,
     semantic_bindings: Vec<(a::PatternId, Variable)>,
@@ -215,6 +216,8 @@ pub(super) struct Types {
     pub(super) call_applications: BTreeMap<a::ExprId, CallApplication>,
     pub(super) direct_iterators: BTreeSet<a::ExprId>,
     pub(super) defaulted_indices: BTreeSet<a::ExprId>,
+    /// Closure literals whose declared bound is `FnOnce` alone.
+    pub(super) once_closures: BTreeSet<a::ExprId>,
 }
 impl DefinitionTypes {
     pub(super) fn result_type(&self, compiler: &mut Compiler<'_>,
@@ -250,6 +253,7 @@ impl DefinitionTypes {
         let mut result = Types::default();
         result.direct_iterators = self.direct_iterators.clone();
         result.defaulted_indices = self.defaulted_indices.clone();
+        result.once_closures = self.once_closures.clone();
         for (expression, v) in &self.expressions {
             let span = compiler.source.exprs[*expression].span;
             if let Some(ty) = self.materialize(*v, compiler, substitutions, &mut known, span)? {
@@ -619,6 +623,10 @@ struct Infer<'a, 'b> {
     capture_references: bool,
     capture_frames: Vec<closures::Frame>,
     callable_parameters: BTreeMap<String, (Vec<Variable>, Variable)>,
+    /// Closure literals that are arguments, by the variable of that argument alone.
+    closure_arguments: BTreeMap<Variable, a::ExprId>,
+    /// Type parameters with callable bounds; true while each one is `FnOnce`.
+    once_parameters: BTreeMap<Variable, bool>,
     projections: Vec<BTreeMap<(a::DeclarationId, Vec<Variable>, String), Variable>>,
     projection_headers: Vec<BTreeSet<(a::DeclarationId, Vec<Variable>, String)>>,
     projection_bindings: BTreeMap<Variable, a::Span>,
@@ -1525,9 +1533,11 @@ impl Infer<'_, '_> {
             declared_fields.insert(field.name.clone(), field);
         }
         let generic = !parameters(self.source, declaration).is_empty();
+        self.nominal_callables(declaration, &environment);
         for (name, value) in fields {
             if let Some(field) = declared_fields.get(name) {
                 let expected = self.source_type(field.ty, &environment)?;
+                self.direct_closure(*value, expected);
                 let reason = if !generic {
                     "constructor field type differs"
                 } else {
@@ -1635,6 +1645,7 @@ impl Infer<'_, '_> {
         let mut index = 0;
         while index < parameters.len() && index < values.len() {
             let expected = self.source_type(parameters[index].ty, &environment)?;
+            self.direct_closure(values[index], expected);
             self.coerce(values[index], expected, span)?;
             index += 1;
         }
@@ -2356,7 +2367,7 @@ impl Infer<'_, '_> {
                 let callee_scope = self.source.exprs[callee].scope;
                 let mut values = Vec::new();
                 for arg in &args {
-                    values.push(self.expr(*arg)?);
+                    values.push(self.argument(*arg)?);
                 }
                 let first = self.obligations.len();
                 let path = match &self.source.exprs[callee].kind {
@@ -2524,7 +2535,7 @@ impl Infer<'_, '_> {
                 let receiver = self.expr(receiver)?;
                 let mut arguments = Vec::new();
                 for arg in args {
-                    arguments.push(self.expr(arg)?);
+                    arguments.push(self.argument(arg)?);
                 }
                 let result = self.operation_type();
                 self.obligation(Obligation::Method {
@@ -2584,7 +2595,7 @@ impl Infer<'_, '_> {
             a::Expr::Struct { path, fields, base } => {
                 let mut values = Vec::new();
                 for (name, value) in fields {
-                    values.push((name, self.expr(value)?));
+                    values.push((name, self.argument(value)?));
                 }
                 let value = self
                     .constructor(&path, &values, span)?
@@ -3699,7 +3710,7 @@ pub(super) fn infer(
         source_function: index,
         capture_references,
         capture_frames: Vec::new(),
-        callable_parameters: BTreeMap::new(),
+        callable_parameters: BTreeMap::new(), closure_arguments: BTreeMap::new(), once_parameters: BTreeMap::new(),
         projections: Vec::new(),
         projection_headers: Vec::new(),
         projection_bindings: BTreeMap::new(),
@@ -3720,7 +3731,7 @@ pub(super) fn infer(
             method_applications: BTreeMap::new(),
             call_applications: BTreeMap::new(),
             direct_iterators: BTreeSet::new(),
-            defaulted_indices: BTreeSet::new(),
+            defaulted_indices: BTreeSet::new(), once_closures: BTreeSet::new(),
             closures: BTreeMap::new(), local_paths: Vec::new(), semantic_bindings: Vec::new(), dimension_equations: Vec::new(),
         },
         bindings: semantic::SourceBindings::default(),
@@ -3866,7 +3877,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             source_function: index,
             capture_references,
             capture_frames: Vec::new(),
-            callable_parameters: BTreeMap::new(),
+            callable_parameters: BTreeMap::new(), closure_arguments: BTreeMap::new(), once_parameters: BTreeMap::new(),
             projections: Vec::new(),
             projection_headers: Vec::new(),
             projection_bindings: BTreeMap::new(),
@@ -3887,7 +3898,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
                 method_applications: BTreeMap::new(),
                 call_applications: BTreeMap::new(),
                 direct_iterators: BTreeSet::new(),
-                defaulted_indices: BTreeSet::new(),
+                defaulted_indices: BTreeSet::new(), once_closures: BTreeSet::new(),
                 closures: BTreeMap::new(),
                 local_paths: Vec::new(),
                 semantic_bindings: Vec::new(), dimension_equations: Vec::new(),

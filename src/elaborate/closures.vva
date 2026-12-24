@@ -1663,7 +1663,10 @@ impl Builder<'_, '_> {
                 super::scoped_locals::Body::default(),
             );
         }
-        let (mut kind, mut plans) = (Kind::Shared, Vec::<CapturePlan>::new());
+        // A declared FnOnce bound decides how the call receives the closure. The
+        // captures still follow their uses.
+        let floor = if self.inferred.once_closures.contains(&expression) { Kind::Once } else { Kind::Shared };
+        let (mut kind, mut plans) = (floor, Vec::<CapturePlan>::new());
         for instruction in &function.body {
             let Some((place, mode)) = operation_place(&instruction.op) else {
                 continue;
@@ -1860,7 +1863,8 @@ impl Builder<'_, '_> {
         // Rust resolves this call before it knows what the closure does with its
         // captures, and settles on Fn. A declared bound or dyn type says more.
         if owner.is_some() && proved.is_none() && signature.kind != Kind::Shared
-            && self.compiler.closures.entries.get(&ty).is_some_and(|entry| entry.expression.is_some()
+            && self.compiler.closures.entries.get(&ty).is_some_and(|entry| entry.expression
+                    .is_some_and(|literal| !self.inferred.once_closures.contains(&literal))
                 && self.source_function == Some(entry.source_function)) {
             return Err(err(span, "E_TRAIT", &format!(
                 "closure is {} but a call through its box requires Fn; help: give the box the type Box<dyn {}(..)>",

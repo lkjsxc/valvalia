@@ -2353,6 +2353,12 @@ a captured mutable-reference descriptor retains exclusivity. Capture destruction
 uses capture order, with projections of one root in field order. Last-use cleanup
 may end reference captures while owned captures retain lexical destruction.
 
+A closure literal passed directly to a parameter or field whose only callable bound
+is `FnOnce` is an `FnOnce` closure, as in Rust: its call drops what it captured, and
+a second call moves it unless it is `Copy`. A block passes the bound to its tail. A
+closure first bound to a name, or returned by another call or branch, keeps the kind
+its body needs. An `FnMut` bound does not raise a closure that only reads.
+
 Fn/FnMut/FnOnce choose shared/mutable/consuming calls statically. Rigid bounds and
 specialization retain that selection. Callable equations can infer inputs/results,
 including result-only generic parameters, but grant no origins; signatures still

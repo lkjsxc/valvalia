@@ -1,0 +1,3 @@
+// expect: reject E_MOVE
+fn once<F: FnOnce() -> i32>(f: F) -> F { f }
+fn main() -> i32 { let v = vec![4]; let f = once(move || v[0]); f() + f() }
