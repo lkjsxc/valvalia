@@ -146,7 +146,7 @@ for mode in off on; do
     exact_refusal "$cow/reject_owned_after_move.vva" \
         "$cow/reject_owned_after_move.vva:8:5: E_MOVE value is uninitialized or moved on a reachable path" "$mode"
     exact_refusal "$cow/reject_owned_mismatch.vva" \
-        "$cow/reject_owned_mismatch.vva:7:31: E_TYPE variant field 0 type differs" "$mode"
+        "$cow/reject_owned_mismatch.vva:7:31: E_TYPE type mismatch: expected string::String, found i64; help: make the expression and its declared context use the same type" "$mode"
     exact_refusal "$cow/reject_intrinsic_vec_import.vva" \
         "$cow/reject_intrinsic_vec_import.vva:3:1: E_UNSUPPORTED import aliases for intrinsic types or functions are not implemented" "$mode"
     exact_refusal "$cow/reject_shared_mutation.vva" \
