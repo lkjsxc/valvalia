@@ -1,5 +1,5 @@
 // expect: reject E_PARSE
-// witness: {"root":true,"rustCode":"E0452"}
+// witness: {"root":true,"rustCode":"E0539"}
 pub fn probe() -> i64 {
     #[allow(unused, reason = 42)]
     let value = 42;
