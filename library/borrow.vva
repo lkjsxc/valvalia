@@ -128,6 +128,6 @@ impl<'a, B: ?Sized + ToOwned + crate::fmt::Display> crate::fmt::Display for Cow<
     }
 }
 
-impl Borrow<str> for &str {
-    fn borrow(&self) -> &str { *self }
+impl<'a, T: ?Sized> Borrow<T> for &'a T {
+    fn borrow(&self) -> &T { *self }
 }

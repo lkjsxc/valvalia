@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT 6
+// The map has no key of this type.
+pub fn probe() -> i32 {
+    let mut map: std::collections::BTreeMap<&str, i32> = std::collections::BTreeMap::new();
+    map.insert("a", 1);
+    map[&1u8]
+}

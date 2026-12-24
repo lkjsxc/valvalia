@@ -658,6 +658,8 @@ struct Infer<'a, 'b> {
     projection_headers: Vec<BTreeSet<(a::DeclarationId, Vec<Variable>, String)>>,
     projection_bindings: BTreeMap<Variable, a::Span>,
     trait_headers: Vec<(Variable, a::DeclarationId, Vec<Variable>, BTreeMap<String, Variable>)>,
+    /// Bounds of selected implementations that were read to type a literal.
+    literal_bounds_read: Vec<(usize, Variable, Vec<Variable>)>,
     /// Bounds the checked item states itself, not those a callee requires.
     declared_bounds: Vec<(Variable, a::DeclarationId, Vec<Variable>)>,
     /// Type parameters that a bound of the enclosing declaration gives Clone.
@@ -3768,7 +3770,7 @@ pub(super) fn infer(
         projections: Vec::new(),
         projection_headers: Vec::new(),
         projection_bindings: BTreeMap::new(),
-        trait_headers: Vec::new(),
+        trait_headers: Vec::new(), literal_bounds_read: Vec::new(),
         declared_bounds: Vec::new(),
         cloned_parameters: Vec::new(),
         projection_receivers: Vec::new(),
@@ -3938,7 +3940,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             projections: Vec::new(),
             projection_headers: Vec::new(),
             projection_bindings: BTreeMap::new(),
-            trait_headers: Vec::new(),
+            trait_headers: Vec::new(), literal_bounds_read: Vec::new(),
             declared_bounds: Vec::new(),
             cloned_parameters: Vec::new(),
             projection_receivers: Vec::new(),

@@ -551,8 +551,9 @@ impl Infer<'_, '_> {
         }
         let Some((candidate, matched)) = selected else { return Ok(true); };
         if !self.implementations.callable_blanket(candidate) {
-            if let Some(environment) = matched {
-                self.part_predicates(candidate, &environment, span)?;
+            if let Some(environment) = &matched {
+                self.part_predicates(candidate, environment, span)?;
+                self.literal_bounds(candidate, environment, receiver, arguments, span);
                 return Ok(true);
             }
         }
@@ -617,6 +618,66 @@ impl Infer<'_, '_> {
             self.obligation(Obligation::Predicate { receiver: part, owner, arguments, span });
         }
         Ok(())
+    }
+
+    /// The only implementation that fits also asks for its own bounds, and one
+    /// of them can type a literal: `&T: IndexKey<K>` needs `K: Borrow<T>`, which
+    /// gives the 1 of `map[&1]` the map's key type. Only bounds between type
+    /// parameters are read. Their types are then parts of the ones matched here,
+    /// so with each bound read once this ends for recursive implementations too.
+    fn literal_bounds(&mut self, candidate: usize, environment: &BTreeMap<String, Variable>,
+        receiver: Variable, arguments: &[Variable], span: a::Span) {
+        let mut matched = vec![receiver];
+        matched.extend_from_slice(arguments);
+        if !matched.iter().any(|value| self.holds_open_literal(*value)) { return; }
+        let implementation = self.source.impls[candidate].clone();
+        let mut bounds: Vec<(Variable, a::TypeId)> = Vec::new();
+        for parameter in &implementation.generics {
+            let Some(value) = environment.get(&parameter.name) else { continue; };
+            for bound in &parameter.bounds { bounds.push((*value, *bound)); }
+        }
+        for predicate in &implementation.predicates {
+            let Some(value) = self.parameter_value(predicate.target, environment) else { continue; };
+            for bound in &predicate.bounds { bounds.push((value, *bound)); }
+        }
+        for (value, bound) in bounds {
+            let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
+            let Some(declaration) = path.declaration else { continue; };
+            let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
+            let mut values = Vec::new();
+            for argument in &path.args {
+                if let Some(argument) = self.parameter_value(*argument, environment) { values.push(argument); }
+            }
+            if values.is_empty() || values.len() != self.source.traits[owner].generics.len() { continue; }
+            let mut parts: Vec<Variable> = values.clone();
+            parts.push(value);
+            if !parts.iter().any(|part| self.holds_open_literal(*part))
+                || !parts.iter().all(|part| matched.iter().any(|whole| self.projection_argument_contains(*whole, *part)))
+                || self.literal_bounds_read.iter().any(|(previous, target, given)| *previous == owner
+                    && self.same_projection_receiver(*target, value) && self.same_trait_arguments(given, &values)) { continue; }
+            self.literal_bounds_read.push((owner, value, values.clone()));
+            self.obligation(Obligation::Predicate { receiver: value, owner, arguments: values, span });
+        }
+    }
+
+    fn parameter_value(&self, ty: a::TypeId, environment: &BTreeMap<String, Variable>) -> Option<Variable> {
+        let a::Type::Path(path) = &self.source.types[ty].kind else { return None; };
+        if path.declaration.is_some() || !path.args.is_empty() { return None; }
+        environment.get(&path.name).copied()
+    }
+
+    fn holds_open_literal(&self, value: Variable) -> bool {
+        let mut pending = vec![value];
+        let mut seen = BTreeSet::<Variable>::new();
+        while let Some(variable) = pending.pop() {
+            let root = self.definition.root(variable);
+            if !seen.insert(root) { continue; }
+            match self.shape(root) {
+                Some(shape) => pending.extend_from_slice(&shape.children()),
+                None => if self.definition.nodes[root].integer || self.definition.nodes[root].float { return true; },
+            }
+        }
+        false
     }
 
     fn callable_value(&self, receiver: Variable) -> bool {

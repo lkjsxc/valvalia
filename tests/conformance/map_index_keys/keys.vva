@@ -1,0 +1,44 @@
+// expect: value 0
+// `map[&key]` takes every key type that `get` takes, also one that holds a view.
+use std::collections::{BTreeMap, HashMap};
+fn total<'a>(map: &BTreeMap<&'a str, i32>, names: &[&'a str]) -> i32 {
+    let mut sum = 0;
+    for name in names { sum += map[name]; }
+    sum
+}
+pub fn probe() -> i32 {
+    let text = String::from("one two");
+    let (one, two) = (&text[..3], &text[4..]);
+    let mut words: BTreeMap<&str, i32> = BTreeMap::new();
+    words.insert(one, 1);
+    words.insert(two, 2);
+    if words[&one] != 1 || words[two] != 2 || words["two"] != 2 || total(&words, &[one, two, one]) != 4 { return 1; }
+    let mut hashed: HashMap<&str, i32> = HashMap::new();
+    hashed.insert(one, 1);
+    let key = &one;
+    if hashed[&one] != 1 || hashed[key] != 1 || hashed["one"] != 1 { return 2; }
+    let mut pairs: BTreeMap<(i64, &str), i32> = BTreeMap::new();
+    pairs.insert((3, two), 5);
+    if pairs[&(3, "two")] != 5 { return 3; }
+    let numbers = [4i64, 5];
+    let mut parts: HashMap<&[i64], i32> = HashMap::new();
+    parts.insert(&numbers[..1], 6);
+    let part = &numbers[..1];
+    if parts[&part] != 6 || parts[part] != 6 { return 4; }
+    let number = 7i64;
+    let mut views: BTreeMap<&i64, i32> = BTreeMap::new();
+    views.insert(&number, 8);
+    if views[&&7] != 8 { return 5; }
+    let mut owned: BTreeMap<String, i32> = BTreeMap::new();
+    owned.insert(String::from("k"), 9);
+    let mut name = String::from("k");
+    if owned["k"] != 9 || owned[&name] != 9 || owned[&mut name] != 9 { return 6; }
+    let mut plain = BTreeMap::new();
+    plain.insert(1u64, 10);
+    if plain[&1] != 10 { return 7; }
+    let list = vec!["a", "b"];
+    let mut lists: HashMap<Vec<&str>, i32> = HashMap::new();
+    lists.insert(list.clone(), 11);
+    if lists[&list] != 11 || lists[&list[..]] != 11 { return 8; }
+    0
+}

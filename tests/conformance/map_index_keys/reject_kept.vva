@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// The value is borrowed from the map, whatever the key borrows.
+pub fn probe() -> usize {
+    let name = "a";
+    let mut map: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
+    map.insert(name, String::from("x"));
+    let value = &map[&name]; map.clear();
+    value.len()
+}

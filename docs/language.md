@@ -3003,8 +3003,8 @@ shared-reborrowed for map indexing. Unresolved integer literal queries use the
 integer stored-key type when matching the known receiver leaves only the
 reflexive Borrow implementation. Every query still requires its declared
 Borrow proof.
-Vec/slice borrowed queries work through `get` and related methods; `map[slice]`
-remains a projected slice/positional trait-region witness boundary. Primitive array, Vec and slice
+The key can have any type that `get` takes, such as a slice for Vec keys or `&&str`
+for `&str` keys ([cases](../tests/conformance/map_index_keys/keys.vva)). Primitive array, Vec and slice
 indexing retain their existing paths. An untyped index whose receiver contract
 remains unresolved retains the existing `usize` context for those built-in
 sequences. A nominal receiver whose type inference learns late, such as a clone,

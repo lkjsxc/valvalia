@@ -495,19 +495,20 @@ pub fn __valvalia_step<'a, K, V, S>(entries: &mut IterMut<'a, K, V, S>) -> usize
     index
 }
 
-// This adapter, shared with BTreeMap, gives reference keys a uniform type parameter without
-// adding overlapping blanket implementations to the existing public Deref.
-// Borrow still supplies the stored-key lookup and its ordinary obligations.
-pub trait IndexKey {
-    type Target: ?Sized;
-    fn key(&self) -> &Self::Target;
+// The key looks itself up. A bound that names the key's referent through an
+// associated type would refuse a referent that holds a view, as in `&&str`.
+pub trait IndexKey<K> {
+    fn find<'m, V, S: BuildHasher>(&self, map: &'m HashMap<K, V, S>) -> Option<&'m V>;
 }
-impl<'a, T: ?Sized> IndexKey for &'a T { type Target = T; fn key(&self) -> &T { *self } }
-impl<'a, T: ?Sized> IndexKey for &'a mut T { type Target = T; fn key(&self) -> &T { &**self } }
-impl<K: Eq + Hash, V, S: BuildHasher, I: IndexKey> crate::ops::Index<I> for HashMap<K, V, S>
-where K: Borrow<<I as IndexKey>::Target>, <I as IndexKey>::Target: Hash + Eq {
+impl<'a, K: Eq + Hash + Borrow<T>, T: ?Sized + Hash + Eq> IndexKey<K> for &'a T {
+    fn find<'m, V, S: BuildHasher>(&self, map: &'m HashMap<K, V, S>) -> Option<&'m V> { map.get(*self) }
+}
+impl<'a, K: Eq + Hash + Borrow<T>, T: ?Sized + Hash + Eq> IndexKey<K> for &'a mut T {
+    fn find<'m, V, S: BuildHasher>(&self, map: &'m HashMap<K, V, S>) -> Option<&'m V> { map.get(&**self) }
+}
+impl<K: Eq + Hash, V, S: BuildHasher, I: IndexKey<K>> crate::ops::Index<I> for HashMap<K, V, S> {
     type Output = V;
     fn index(&self, index: I) -> &V {
-        match self.get(index.key()) { Some(value) => value, None => panic!("no entry found for key") }
+        match index.find(self) { Some(value) => value, None => panic!("no entry found for key") }
     }
 }

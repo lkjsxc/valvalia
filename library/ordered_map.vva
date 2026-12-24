@@ -722,11 +722,18 @@ impl<'a, IR, V> crate::iter::DoubleEndedIterator for Iter<'a, IR, V> {
     }
 }
 impl<'a, IR, V> crate::iter::ExactSizeIterator for Iter<'a, IR, V> { fn len(&self) -> usize { self.remaining } }
-impl<IR: Ord, V, I: crate::hash_map::IndexKey> crate::ops::Index<I> for BTreeMap<IR, V>
-where IR: Borrow<<I as crate::hash_map::IndexKey>::Target>, <I as crate::hash_map::IndexKey>::Target: Ord {
+// The key looks itself up, as in HashMap.
+pub trait IndexKey<IR> { fn find<'m, V>(&self, map: &'m BTreeMap<IR, V>) -> Option<&'m V>; }
+impl<'a, IR: Ord + Borrow<T>, T: ?Sized + Ord> IndexKey<IR> for &'a T {
+    fn find<'m, V>(&self, map: &'m BTreeMap<IR, V>) -> Option<&'m V> { map.get(*self) }
+}
+impl<'a, IR: Ord + Borrow<T>, T: ?Sized + Ord> IndexKey<IR> for &'a mut T {
+    fn find<'m, V>(&self, map: &'m BTreeMap<IR, V>) -> Option<&'m V> { map.get(&**self) }
+}
+impl<IR: Ord, V, I: IndexKey<IR>> crate::ops::Index<I> for BTreeMap<IR, V> {
     type Output = V;
     fn index(&self, index: I) -> &V {
-        match self.get(index.key()) { Option::Some(value) => value, Option::None => panic!("no entry found for key") }
+        match index.find(self) { Option::Some(value) => value, Option::None => panic!("no entry found for key") }
     }
 }
 impl<'a, IR, V> crate::iter::IntoIterator for &'a BTreeMap<IR, V> {
