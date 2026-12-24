@@ -680,6 +680,7 @@ pub(crate) fn review_source(name: &str, entry: &str, source: &ast::Program,
         if !names.is_empty() { private_declarations.insert(index, names); }
     }
     if private_declarations.is_empty() { return Ok(ReviewSource { private, references: Vec::new() }); }
+    let parameters = crate::generics::const_arguments::Parameters::new(source);
     let resolver = crate::resolve::Resolver::new(source).map_err(|diagnostic| error(&diagnostic.message))?;
     let prefix = virtual_prefix(name);
     let mut sites: BTreeMap<(String, usize, usize), Vec<String>> = BTreeMap::new();
@@ -717,7 +718,7 @@ pub(crate) fn review_source(name: &str, entry: &str, source: &ast::Program,
                         if ast::macros::source_name(name) == spelling { ambiguous = true; }
                     }
                 }
-                if ambiguous || crate::generics::const_arguments::declared(source, node.span, spelling) {
+                if ambiguous || parameters.declared(node.span, spelling) {
                     return Err(error("retained private helper binding has ambiguous lexical shadowing"));
                 }
             } else {

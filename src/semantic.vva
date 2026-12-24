@@ -244,8 +244,8 @@ fn token_at(tokens: &[syntax::SemanticToken], position: usize) -> usize {
 }
 /// References from the operands of a computed dimension to named constants.
 /// A call's operands start after its first bracket, a product's at once.
-fn constant_operands(result: &mut Catalog, files: &[SourceText], program: &a::Program, resolver: &resolve::Resolver<'_>,
-    owner: &str, scope: a::ModuleId, span: a::Span, start: usize) {
+fn constant_operands(result: &mut Catalog, files: &[SourceText], program: &a::Program, parameters: &crate::generics::const_arguments::Parameters,
+    resolver: &resolve::Resolver<'_>, owner: &str, scope: a::ModuleId, span: a::Span, start: usize) {
     let tokens = &files[span.file].tokens;
     let mut at = token_at(tokens, span.start);
     let mut operands = start == span.start;
@@ -264,7 +264,7 @@ fn constant_operands(result: &mut Catalog, files: &[SourceText], program: &a::Pr
         }
         at += 1usize;
         let site = a::Span { file: span.file, end: last.end, ..first };
-        if crate::generics::const_arguments::declared(program, site, &name) && !resolver.block_value_imported(scope, &name, site) { continue; }
+        if parameters.declared(site, &name) && !resolver.block_value_imported(scope, &name, site) { continue; }
         let path = a::Path { name, declaration: None, qualification: None, args: Vec::new(), bindings: Vec::new() };
         let Ok(path) = resolver.value_path(scope, &path, site) else { continue; };
         let Some(declaration) = path.declaration else { continue; };
@@ -276,9 +276,9 @@ fn constant_operands(result: &mut Catalog, files: &[SourceText], program: &a::Pr
     }
 }
 /// Every constant and const parameter in a dimension call or length expression.
-fn dimension_operands(result: &mut Catalog, files: &[SourceText], program: &a::Program, resolver: &resolve::Resolver<'_>,
-    owner: &str, scope: a::ModuleId, span: a::Span, expression: bool) {
-    constant_operands(result, files, program, resolver, owner, scope, span, if expression { span.start } else { usize::MAX });
+fn dimension_operands(result: &mut Catalog, files: &[SourceText], program: &a::Program, parameters: &crate::generics::const_arguments::Parameters,
+    resolver: &resolve::Resolver<'_>, owner: &str, scope: a::ModuleId, span: a::Span, expression: bool) {
+    constant_operands(result, files, program, parameters, resolver, owner, scope, span, if expression { span.start } else { usize::MAX });
     let file = &files[span.file];
     let mut at = token_at(&file.tokens, span.start);
     let mut operands = expression;
@@ -286,7 +286,7 @@ fn dimension_operands(result: &mut Catalog, files: &[SourceText], program: &a::P
         let token = &file.tokens[at];
         if token.text == "(" || token.text == "<" { operands = true; }
         let name = syntax::identifier_name(&token.text);
-        if operands && token.kind == 0u8 && crate::generics::const_arguments::declared(program, span, name) {
+        if operands && token.kind == 0u8 && parameters.declared(span, name) {
             constant_reference(result, files, owner, name, a::Span { file: span.file, ..token.span });
         }
         at += 1usize;
@@ -1064,7 +1064,8 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
     }
     if include_references {
         copies::open_templates(&mut result, &files, program);
-        let has_constant_parameters = crate::generics::const_arguments::has_parameters(program);
+        let parameters = crate::generics::const_arguments::Parameters::new(program);
+        let has_constant_parameters = !parameters.is_empty();
         let owners = Owners::new(&result);
         let self_traits = self_trait_owners(program);
         lifetime_predicate_references(&mut result, &files, program);
@@ -1089,7 +1090,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
                 if expression {
                     if !origins.types.contains_key(&type_index) && !origins.macros.types.contains_key(&type_index) {
                         if let Some(owner) = owners.get(&files[span.file].path, span.start, span.end) {
-                            dimension_operands(&mut result, &files, program, &resolver, &owner, node.scope, span, true);
+                            dimension_operands(&mut result, &files, program, &parameters, &resolver, &owner, node.scope, span, true);
                         }
                     }
                     continue;
@@ -1100,7 +1101,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
                         if let Some(owner) = owners.get(&files[span.file].path, span.start, span.end) {
                             path_qualifications(&mut result, &files, program, &resolver, &owner, node.scope, span);
                             path_reference(&mut result, &files, owner.clone(), target, span, "dimension-call", &resolver, node.scope, false);
-                            dimension_operands(&mut result, &files, program, &resolver, &owner, node.scope, span, false);
+                            dimension_operands(&mut result, &files, program, &parameters, &resolver, &owner, node.scope, span, false);
                         }
                     }
                 }
@@ -1114,7 +1115,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
                 if written.contains('*') || written.contains('(') {
                     if !origins.types.contains_key(&type_index) && !origins.macros.types.contains_key(&type_index) {
                         if let Some(owner) = owners.get(&files[span.file].path, span.start, span.end) {
-                            constant_operands(&mut result, &files, program, &resolver, &owner, node.scope, span, span.start);
+                            constant_operands(&mut result, &files, program, &parameters, &resolver, &owner, node.scope, span, span.start);
                         }
                     }
                 } else
@@ -1155,7 +1156,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
                                 let token = &file.tokens[at];
                                 let name = syntax::identifier_name(&token.text);
                                 if token.kind == 0u8 && parts.iter().any(|part| part == name)
-                                    && crate::generics::const_arguments::declared(program, node.span, name) {
+                                    && parameters.declared(node.span, name) {
                                     constant_reference(&mut result, &files, &owner, name, a::Span { file: span.file, ..token.span });
                                 }
                                 at += 1usize;
@@ -1183,7 +1184,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
             if let a::Type::Path(path) = &node.kind {
                 let file = &files[node.span.file];
                 let Some(owner) = owners.get(&file.path, node.span.start, node.span.end) else { continue; };
-                if has_constant_parameters && crate::generics::const_arguments::declared(program, node.span, &path.name) {
+                if has_constant_parameters && parameters.declared(node.span, &path.name) {
                     constant_reference(&mut result, &files, &owner, &path.name, node.span);
                     continue;
                 }
@@ -1341,7 +1342,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
             } else { result.expression_types.insert(key, ty); }
             match &node.kind {
                 a::Expr::Path(path) | a::Expr::Struct { path, .. } => {
-                    if has_constant_parameters && matches!(node.kind, a::Expr::Path(_)) && crate::generics::const_arguments::declared(program, node.span, &path.name) {
+                    if has_constant_parameters && matches!(node.kind, a::Expr::Path(_)) && parameters.declared(node.span, &path.name) {
                         constant_reference(&mut result, &files, &owner, &path.name, node.span);
                         continue;
                     }
