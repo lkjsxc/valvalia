@@ -193,8 +193,8 @@
   `std::array::from_fn`; Unicode casing and classes; every libm-style f64 and f32
   method; `from_str_radix`; lending `iter_mut` and `values_mut`.
   [Cases](../tests/conformance/library_slice4/) ·
-  [float witness](../tools/float-functions-witness.sh). Adapters on `iter_mut` and
-  user iterators as the argument of `zip` or `chain` remain open.
+  [float witness](../tools/float-functions-witness.sh). Adapters on the mutable map
+  cursors and user iterators as the argument of `zip` or `chain` remain open.
 - [Let temporaries](../tests/conformance/let_temporaries/) drop when Rust drops them,
   also beside a borrow and in let else, and `let a;` infers its type.
 
