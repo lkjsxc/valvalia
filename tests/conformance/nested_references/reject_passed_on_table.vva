@@ -1,0 +1,8 @@
+// expect: reject E_BORROW 6
+// The items are the table's own strings.
+pub fn probe() -> usize {
+    let table = vec![vec![1u8, 2], vec![3u8]];
+    let views: Vec<&[u8]> = table.iter().map(|p| &p[..]).collect();
+    drop(table);
+    views.len()
+}

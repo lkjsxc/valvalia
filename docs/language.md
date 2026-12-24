@@ -2132,7 +2132,10 @@ lifetime. An unresolved caller type cannot establish this condition.
 
 The checked body determines the origin of a returned view. Returning
 the input itself preserves its identity. Returning an array element
-borrows from the array. A static result cannot satisfy a lending bound
+borrows from the array. A closure or adapter that copies a stored view out,
+as `table.iter().map(|p| *p)` does, returns the stored view's own loan, so the
+result can outlive the table
+([case](../tests/conformance/nested_references/passed_on.vva)). A static result cannot satisfy a lending bound
 even when the input and result have the same written lifetime.
 Static inputs, named inputs through aliases, nested views and tied inputs
 remain outside this form. A lifetime that occurs only on the result still

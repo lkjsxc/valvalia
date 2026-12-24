@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 8
+// One branch borrows from the pair itself.
+struct Pair<'a> { left: &'a [u8], own: Vec<u8> }
+pub fn probe() -> usize {
+    let bytes = vec![1u8, 2];
+    let table = vec![Pair { left: &bytes, own: vec![3u8] }];
+    let views: Vec<&[u8]> = table.iter().map(|p| if p.left.len() > 1 { &p.own[..] } else { p.left }).collect();
+    drop(table);
+    views.len()
+}

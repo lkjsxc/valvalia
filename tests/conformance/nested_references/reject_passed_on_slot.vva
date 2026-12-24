@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// The result refers to the slot, not to the view in it.
+pub fn probe() -> usize {
+    let bytes = vec![1u8, 2];
+    let table = vec![&bytes[..]];
+    let views: Vec<&&[u8]> = table.iter().filter(|p| p.len() > 1).collect();
+    drop(table);
+    views.len()
+}

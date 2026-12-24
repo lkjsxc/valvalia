@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 8
+// The views leave the table, but not the bytes they show.
+pub fn probe() -> usize {
+    let mut bytes = vec![1u8, 2];
+    let table = vec![&bytes[..]];
+    let views: Vec<&[u8]> = table.iter().map(|p| *p).collect();
+    drop(table);
+    bytes[0] = 9;
+    views.len()
+}
