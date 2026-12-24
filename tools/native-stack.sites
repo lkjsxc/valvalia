@@ -1,4 +1,4 @@
-owner src/native.vva shared 46846e127f3ce1bc48dc2a94e40ec9bd9abba1b62c806c0913b6bfee5ea70d2a
+owner src/native.vva shared 7657d5bc5919f5e3c9c3197be75552c4247b9c1de8868ed0b1bdfb40b8dccd32
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
