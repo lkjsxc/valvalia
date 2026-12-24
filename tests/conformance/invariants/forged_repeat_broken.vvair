@@ -1,0 +1,64 @@
+valvalia-ir 1
+# expect: reject E_CONTRACT
+# The operand owns a value of 250 where the limit is 100. Its elements would hide that.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Percent" struct sealed copy "value" 4
+seal-members 7 1 2 3
+type "dyn $std::marker::Invariant" dyn
+slot "holds" shared 1
+endtype
+type "&Percent" ref shared 7
+type "&dyn" ref shared 8
+type "[Percent; 3]" array 7 3
+witness borrowed 8 7 none 1
+fn "probe" 0 4
+local "n" 4 let
+local "b" 11 let
+local "r" 9 let
+local "v" 4 let
+local "i" 4 let
+@20 int 0 250
+@21 call 1 2 0
+@21 int 4 1
+@22 borrow 2 shared 1 index 4
+@23 call 3 3 2
+@24 drop 4
+@24 drop 1
+@24 return 3
+endfn
+fn "holds" 1 1
+local "self" 9 let
+local "v" 4 let
+local "h" 4 let
+local "ok" 1 let
+@4 read 1 copy 0 deref field 0
+@4 int 2 100
+@4 binary 3 "<=" 1 2
+@4 drop 0
+@4 return 3
+endfn
+fn "leak" 1 11
+local "n" 4 let
+local "z" 4 let
+local "p" 7 mut
+local "b" 11 let
+local "s" 9 let
+@7 int 1 100
+@7 struct 2 1
+@8 assign 0 2 field 0
+@9 intrinsic 3 "array_repeat" 2
+@9 return 3
+endfn
+fn "get" 1 4
+local "self" 9 let
+local "v" 4 let
+@10 read 1 copy 0 deref field 0
+@10 drop 0
+@10 return 1
+endfn

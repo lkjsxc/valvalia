@@ -1137,8 +1137,9 @@ every path has to pass. An exclusive loan of that holder changes nothing unless
 the function stores such a reference through a loan. A call that receives the owner whole checks the owner itself. A call
 may not return a loan that may reach a part that an owner depends on, so a write
 through a returned loan counts the paths of the exclusive arguments and the
-steps after the call. A copy of an owner is a new owner, so a `read` that copies
-an owner, or a larger value that holds one, is a boundary for that owner. An index
+steps after the call. A copy of an owner is a new owner, so a `read` or a
+`clone` that copies an owner, or a larger value that holds one, is a boundary for
+that owner, and so is an `array_repeat` for its operand. An index
 may name any slot. A copy of a part below the owner is not a boundary.
 A guard
 evaluates `holds` on this owner and passes the result to an ordinary call

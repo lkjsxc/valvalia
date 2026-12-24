@@ -1,0 +1,21 @@
+// expect: trap R0009
+// Each element would hold 250.
+use std::marker::Invariant;
+
+#[derive(Clone, Copy)]
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+#[derive(Clone, Copy)]
+struct Row { percent: Percent, count: usize }
+impl Percent {
+    fn read(&self) -> usize { self.value }
+    fn three(value: usize) -> [Percent; 3] {
+        let mut one = Percent { value: 1usize };
+        one.value = value;
+        let all = [one; 3];
+        one.value = 2usize;
+        all
+    }
+}
+
+pub fn probe() -> usize { Percent::three(250usize)[1].read() }

@@ -501,6 +501,14 @@ fn indexed_descriptor(program: &Program, function: &Function, state: &State, pla
     Some((read(state, &descriptor)?, *index))
 }
 
+fn duplicate(types: &[Type], function: &Function, ownership: &State, place: &Place, row: &mut Access) {
+    if matches!(types[place_type(types, function, place).unwrap()].kind, TypeKind::Unit | TypeKind::Bool
+        | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64 | TypeKind::Ref { .. }) { return; }
+    // A reference in an array or a recursive value keeps its loan
+    // under the class of its path, which only the typed walk finds.
+    for source in resolve_place(ownership, types, function, place).sources { row.copied.insert(source.origin); }
+}
+
 pub(super) fn observe(program: &Program, function: &Function, ownership: &State, op: &Op, summaries: &[Summary]) -> Access {
     let mut row = Access::default();
     let types = &program.types;
@@ -510,11 +518,8 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
             if !*moving { row.index = indexed_descriptor(program, function, ownership, place); }
             if *moving {
                 effect(program, function, ownership, place, Kind::Extract, &mut row);
-            } else if !matches!(types[place_type(types, function, place).unwrap()].kind, TypeKind::Unit | TypeKind::Bool
-                | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64 | TypeKind::Ref { .. }) {
-                // A reference in an array or a recursive value keeps its loan
-                // under the class of its path, which only the typed walk finds.
-                for source in resolve_place(ownership, types, function, place).sources { row.copied.insert(source.origin); }
+            } else {
+                duplicate(types, function, ownership, place, &mut row);
             }
         }
         Op::Assign { place, src } => {
@@ -584,12 +589,15 @@ pub(super) fn observe(program: &Program, function: &Function, ownership: &State,
             row.write = None;
             for value in args { visible(ownership, *value, false, &mut row); }
         }
-        // The operand becomes the content of new storage, as a field does.
-        Op::Intrinsic { name: IntrinsicOp::BoxNew | IntrinsicOp::RcNew | IntrinsicOp::CellNew, args, .. } => {
+        Op::Intrinsic { name: IntrinsicOp::Clone, args, .. } =>
+            duplicate(types, function, ownership, &Place { local: args[0usize], projections: vec![Projection::Deref] }, &mut row),
+        // The operand becomes the content of new storage, as a field does. An
+        // array holds a copy of it in every element.
+        Op::Intrinsic { name: IntrinsicOp::BoxNew | IntrinsicOp::RcNew | IntrinsicOp::CellNew | IntrinsicOp::ArrayRepeat, args, .. } => {
             row.observed.insert(Origin::local(args[0usize]));
         }
         // These only pass a loan on, or read through one.
-        Op::Intrinsic { name: IntrinsicOp::SplitAtMut | IntrinsicOp::DisjointMut | IntrinsicOp::Clone
+        Op::Intrinsic { name: IntrinsicOp::SplitAtMut | IntrinsicOp::DisjointMut
             | IntrinsicOp::RcClone | IntrinsicOp::RcStrongCount
             | IntrinsicOp::VecLen | IntrinsicOp::CellGet | IntrinsicOp::StdoutWrite | IntrinsicOp::StderrWrite, .. } => {}
         // An input operation fills the exclusive views it receives.

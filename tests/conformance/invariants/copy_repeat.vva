@@ -1,0 +1,25 @@
+// expect: value 63
+// Copies of an owner that holds need nothing more.
+use std::marker::Invariant;
+
+#[derive(Clone, Copy)]
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+#[derive(Clone, Copy)]
+struct Row { percent: Percent, count: usize }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn three(value: usize) -> [Percent; 3] {
+        let mut one = Percent { value: 1usize };
+        one.value = value;
+        [one; 3]
+    }
+}
+fn twice(row: &Row) -> [Row; 2] { [row.clone(), *row] }
+
+pub fn probe() -> usize {
+    let all = Percent::three(20usize);
+    let rows = twice(&Row { percent: Percent::new(1usize), count: 1usize });
+    all[0].read() + all[1].read() + all[2].read() + rows[0].percent.read() + rows[1].percent.read() + rows[1].count
+}
