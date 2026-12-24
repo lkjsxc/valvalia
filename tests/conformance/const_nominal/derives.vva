@@ -1,0 +1,22 @@
+// expect: value 319
+// witness: {}
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)] struct Row<const N: usize>([u8; N]);
+#[derive(Clone, Debug, PartialEq)] enum Held<T, const N: usize> { Many([T; N]), One(T), Not }
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)] struct Table<T, const N: usize> { rows: Vec<T>, last: Row<N> }
+fn twice<T: Copy>(x: T) -> (T, T) { (x, x) }
+fn both<T: Clone + PartialEq, const N: usize>(x: &Held<T, N>) -> bool { x.clone() == *x }
+pub fn probe() -> i64 {
+    let mut sum = 0;
+    let (a, b) = twice(Row([7, 1, 2]));
+    sum += a.0[0] as i64 + b.0[2] as i64;
+    if Row([1, 9]) < Row([2, 3]) { sum += 10; }
+    if Row([2, 3]).max(Row([1, 9])) == Row([2, 3]) { sum += 20; }
+    let many: Held<String, 2> = Held::Many(["a".to_string(), "bc".to_string()]);
+    if both(&many) && many != Held::One("a".to_string()) && many != Held::Not { sum += 40; }
+    if format!("{:?}", many) == "Many([\"a\", \"bc\"])" { sum += 80; }
+    let first = Table { rows: vec![Row([1, 2]), Row([3, 4])], last: Row([9, 9, 9]) };
+    let mut second = first.clone();
+    second.rows[1] = Row([3, 5]);
+    if first < second && first == first.clone() { sum += 160; }
+    sum
+}

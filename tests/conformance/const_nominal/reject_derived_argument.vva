@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustCode":"E0277"}
+#[derive(Clone, Copy)] struct Row<T, const N: usize>([T; N]);
+fn twice<T: Copy>(x: T) -> (T, T) { (x, x) }
+pub fn probe() -> usize { let (a, _) = twice(Row(["x".to_string()])); a.0[0].len() }

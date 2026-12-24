@@ -1,0 +1,4 @@
+// expect: reject E_TRAIT 3
+// witness: {"rustCode":"E0277"}
+#[derive(PartialEq, Eq)] struct Row<const N: usize>([f64; N]);
+pub fn probe() -> bool { let row = Row([1.0]); row == row }

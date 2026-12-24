@@ -1,0 +1,4 @@
+// expect: reject E_TYPE 3
+// witness: {"rustCode":"E0204"}
+#[derive(Clone, Copy)] struct Row<const N: usize> { cells: Vec<[u8; N]> }
+pub fn probe() -> usize { let row = Row::<1> { cells: vec![[1]] }; row.cells.len() }

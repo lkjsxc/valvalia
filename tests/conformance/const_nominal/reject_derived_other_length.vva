@@ -1,0 +1,4 @@
+// expect: reject E_TYPE 4
+// witness: {"rustCode":"E0308"}
+#[derive(PartialEq)] struct Row<const N: usize> { v: i64 }
+pub fn probe() -> bool { Row::<1> { v: 1 } == Row::<2> { v: 1 } }

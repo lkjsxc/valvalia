@@ -1860,7 +1860,8 @@ contain each const parameter, as in
 [converts from an array](../tests/conformance/trait_paths/arrays.vva) this way,
 also one of [borrowed keys and values](../tests/conformance/trait_paths/borrowed_pairs.vva).
 Nominal applications retain the defining declaration and every const argument,
-even when a parameter does not affect storage. Constructors infer standalone dimensions from their fields or accept explicit arguments, such as
+even when a parameter does not affect storage. A type with const parameters can derive `Copy`, `Clone` and the comparisons
+([cases](../tests/conformance/const_nominal/derives.vva)). Constructors infer standalone dimensions from their fields or accept explicit arguments, such as
 `Matrix::<2, 3> { rows: [[1i64, 2, 3], [4, 5, 6]] }`.
 Const parameters can appear as array lengths, repeat counts, ordinary `usize`
 expressions and explicit function/method arguments. Calls infer const values

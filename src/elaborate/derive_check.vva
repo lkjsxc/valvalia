@@ -147,8 +147,11 @@ pub(super) fn validate(compiler: &mut Compiler<'_>) -> Result<()> {
                     _ => Vec::new(),
                 };
                 compiler.declare_parameters_with_predicates(&parameters, &predicates, &mut substitutions)?;
-                for ty in substitutions.values() {
-                    compiler.assume_builtin(*ty, bound);
+                // Only a type parameter meets the trait; a const parameter is a value.
+                for parameter in &parameters {
+                    if parameter.lifetime || parameter.constant { continue; }
+                    let ty = *substitutions.get(&parameter.name).unwrap();
+                    compiler.assume_builtin(ty, bound);
                 }
                 for field in &fields {
                     let ty = compiler.resolve(field.ty, &substitutions)?;
