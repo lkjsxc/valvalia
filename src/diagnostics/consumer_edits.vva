@@ -129,19 +129,6 @@ fn repeated_reborrow(program: &a::Program, problem: &Diagnostic) -> Option<(Stri
 fn advice(program: &a::Program, problem: &Diagnostic) -> Option<(String, Vec<Edit>)> {
     if problem.code == "E_TYPE" { return branch_slices(program, problem); }
     if problem.code == "E_MOVE" { return repeated_reborrow(program, problem); }
-    if problem.code == "E_UNSUPPORTED" && problem.message.contains("static lifetime constraints") {
-        for item in &program.structs {
-            for field in &item.fields {
-                let node = &program.types[field.ty];
-                if !primary(problem, node.span) { continue; }
-                if let Type::Ref { lifetime, inner, .. } = &node.kind {
-                    if lifetime == "'static" && matches!(&program.types[*inner].kind, Type::Path(path) if path.name == "str") {
-                        return Some((format!("struct field {}.{} declares an explicit static view; source static constraints on fields are unsupported; help: own this label as String and convert incoming text with to_string() (docs/language.md, Ownership, storage and views)", item.name, field.name), Vec::new()));
-                    }
-                }
-            }
-        }
-    }
     None
 }
 
