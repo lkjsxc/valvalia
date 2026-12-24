@@ -1165,14 +1165,14 @@ comparison supplies no coverage. The producer may insert guards at an
 unknown observation, construction or normal exit. Raw IR must prove each
 boundary or contain a valid guard.
 
-A static initializer is closed data, so the checker evaluates the predicate of
-each owner in it and refuses a false one. A loan that a loop replaces can name
-only the storage around its referent. When a write goes on through a reference
-stored there, the call summary counts it for everything that reference can
-lend. A reference stored in an array or a recursive value exposes what it lends
-in the same way as one in a field. One gap is open: in the body of a member, a
-write or a copy through a reference that a loop replaces counts only for the
-storage that holds the reference.
+A loan that a loop replaces can name only the storage around its referent. A
+write or a copy that goes on through a reference stored there counts for
+everything that reference can lend, and so does a call summary. When every
+borrow behind the loan passes no stored reference, the access stays in the
+storage itself. A reference stored in an array or a recursive value exposes
+what it lends in the same way as one in a field. A static initializer is
+closed data, so the checker evaluates the predicate of each owner in it and
+refuses a false one.
 
 Inferred facts are local to checking. The [authenticated unit
 interface](units.md#function-specifications) carries the nominal declaration's

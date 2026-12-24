@@ -1,0 +1,20 @@
+// expect: trap R0009
+// A loop leaves q the bound of t. The write through q reaches the part that t lends.
+use std::marker::Invariant;
+#[derive(Clone, Copy)]
+sealed struct Percent { value: usize }
+impl Invariant for Percent { fn holds(&self) -> bool { self.value <= 100usize } }
+impl Percent {
+    fn new(value: usize) -> Self { Self { value } }
+    fn read(&self) -> usize { self.value }
+    fn change(&mut self, x: usize) {
+        let mut m = 0usize;
+        let mut s = &mut m;
+        let mut t = (0usize, &mut self.value);
+        let mut q = &mut s;
+        let mut i = 0usize;
+        while i < 1usize { { let w = &mut t; q = &mut w.1; } i += 1usize; }
+        **q = x;
+    }
+}
+pub fn probe() -> usize { let mut p = Percent::new(5usize); p.change(200usize); p.read() }

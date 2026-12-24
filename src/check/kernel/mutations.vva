@@ -224,7 +224,7 @@ pub(super) fn check_destructive(facts: &TypeFacts, types: &[Type], function: &Fu
                 return Err(destructive(line));
             }
         }
-        for source in &nested(types, function, state, place, &resolved.sources) {
+        for source in &nested(types, function, state, place, &resolved.sources, false) {
             if target(facts, types, function, source, place_type(types, function, place), true).depth == Depth::Payload {
                 return Err(destructive(line));
             }
@@ -236,7 +236,7 @@ pub(super) fn check_destructive(facts: &TypeFacts, types: &[Type], function: &Fu
 // The loans of the references stored at or below a place, each with its path
 // from there. A reference in an array or a recursive value keeps its loan
 // under the class of its path.
-fn held(state: &State, types: &[Type], function: &Function, origin: &Origin) -> Vec<(Place, Vec<Projection>)> {
+pub(super) fn held(state: &State, types: &[Type], function: &Function, origin: &Origin) -> Vec<(Place, Vec<Projection>)> {
     let Root::Local(local) = origin.root else { return Vec::new(); };
     let holders = state.loans.for_holder(local);
     if holders.is_empty() { return Vec::new(); }
@@ -320,8 +320,8 @@ fn direct(types: &[Type], function: &Function, local: usize, seen: &mut BTreeSet
 
 // A bound names the storage around a referent. When the path goes on through
 // a reference stored there, the access reaches what that reference lends.
-fn nested(types: &[Type], function: &Function, state: &State, place: &Place, sources: &[SourceBound])
-    -> BTreeSet<SourceBound> {
+pub(super) fn nested(types: &[Type], function: &Function, state: &State, place: &Place, sources: &[SourceBound],
+    shared: bool) -> BTreeSet<SourceBound> {
     let mut result = BTreeSet::new();
     let mut pending: Vec<Origin> = Vec::new();
     for source in sources {
@@ -332,7 +332,7 @@ fn nested(types: &[Type], function: &Function, state: &State, place: &Place, sou
     let mut part = whole;
     while let TypeKind::Slice { inner, .. } | TypeKind::Array { inner, .. } = types[part].kind { part = inner; }
     // A shared reference to a cell lends it for writing too.
-    let shared = matches!(types[part].kind, TypeKind::Cell { .. } | TypeKind::RefCell { .. });
+    let shared = shared || matches!(types[part].kind, TypeKind::Cell { .. } | TypeKind::RefCell { .. });
     let mut seen: BTreeSet<Origin> = BTreeSet::new();
     while let Some(origin) = pending.pop() {
         if !seen.insert(origin.clone()) { continue; }
@@ -438,7 +438,7 @@ fn place_effect(body: &mut Body, facts: &TypeFacts, types: &[Type], function: &F
         let target = target(facts, types, function, source, place_type(types, function, place), !resolved.parents.is_empty());
         record(body, target, kind, line)?;
     }
-    for source in &nested(types, function, state, place, &resolved.sources) {
+    for source in &nested(types, function, state, place, &resolved.sources, false) {
         record(body, target(facts, types, function, source, place_type(types, function, place), true), kind, line)?;
     }
     // A guard's payload dereference uses its hidden cell loan. Report a write

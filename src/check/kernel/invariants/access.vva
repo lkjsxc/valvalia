@@ -307,12 +307,19 @@ fn returned(program: &Program, function: &Function, place: &Place, args: &[usize
 }
 
 fn effect(program: &Program, function: &Function, ownership: &State, place: &Place, kind: Kind, row: &mut Access) {
+    let types = &program.types;
     let resolved = resolve_origin(ownership, place);
     if kind == Kind::Write { row.write = exact(&resolved); }
-    for source in resolved.sources {
+    let mut sources = resolved.sources;
+    for source in mutations::nested(types, function, ownership, place, &sources, false) { sources.push(source); }
+    // The type test covers every loan before the last one that a route names,
+    // so a route also serves the storage that a stored reference lends.
+    let ways: Vec<(Referent, Vec<Crossed>)> = if sources.iter().all(|source: &SourceBound| source.exact) { Vec::new() }
+        else { routes(program, function, place) };
+    for source in sources {
         if !source.exact {
-            for (referent, crossed) in routes(program, function, place) {
-                row.enclosed.insert(Enclosed { origin: source.origin.clone(), referent, crossed });
+            for (referent, crossed) in &ways {
+                row.enclosed.insert(Enclosed { origin: source.origin.clone(), referent: *referent, crossed: crossed.clone() });
             }
         }
         row.effects.insert(ActualEffect { kind, origin: source.origin, mutable: true });
@@ -326,8 +333,7 @@ fn visible(types: &[Type], function: &Function, ownership: &State, value: usize,
 
 fn expose(types: &[Type], function: &Function, ownership: &State, value: &Place, captured: bool, row: &mut Access) {
     let mut pending = Vec::new();
-    for holder in ownership.loans.for_holder(value.local) {
-        if !within(&holder, value) { continue; }
+    for (holder, _) in mutations::held(ownership, types, function, &holder_origin(value)) {
         let loan = ownership.loans.get(&holder).unwrap();
         if !loan_active(ownership, loan) { continue; }
         for source in &loan.sources { pending.push((source.clone(), true, loan.mutable)); }
@@ -366,17 +372,16 @@ fn lent_routes(program: &Program, function: &Function, holder: &Place) -> Vec<(R
 // Every exclusive loan that these sources lead to, with the route to it.
 fn spread(program: &Program, function: &Function, ownership: &State, mut pending: Vec<(SourceBound, Referent, Vec<Crossed>)>,
     write: bool, row: &mut Access) {
+    let types = &program.types;
     let mut seen: BTreeSet<(SourceBound, Referent, Vec<Crossed>)> = BTreeSet::new();
     while let Some(next) = pending.pop() {
         if !seen.insert(next.clone()) { continue; }
         let (source, referent, crossed) = next;
-        if let Root::Local(local) = source.origin.root {
-            for holder in ownership.loans.for_holder(local) {
-                let nested = ownership.loans.get(&holder).unwrap();
-                if !nested.mutable || !is_prefix(&source.origin.projections, &holder.projections) { continue; }
-                for (inner, entered) in lent_routes(program, function, &holder) {
-                    for source in &nested.sources { pending.push((source.clone(), inner, entered.clone())); }
-                }
+        for (holder, _) in mutations::held(ownership, types, function, &source.origin) {
+            let nested = ownership.loans.get(&holder).unwrap();
+            if !nested.mutable { continue; }
+            for (inner, entered) in lent_routes(program, function, &holder) {
+                for source in &nested.sources { pending.push((source.clone(), inner, entered.clone())); }
             }
         }
         if write {
@@ -389,9 +394,9 @@ fn spread(program: &Program, function: &Function, ownership: &State, mut pending
 // A destructor or an operation may write through every exclusive loan that
 // the value holds. It keeps none of them.
 fn writable(program: &Program, function: &Function, ownership: &State, value: &Place, row: &mut Access) {
+    let types = &program.types;
     let mut pending = Vec::new();
-    for holder in ownership.loans.for_holder(value.local) {
-        if !within(&holder, value) { continue; }
+    for (holder, _) in mutations::held(ownership, types, function, &holder_origin(value)) {
         let loan = ownership.loans.get(&holder).unwrap();
         if !loan.mutable || !loan_active(ownership, loan) { continue; }
         for (referent, crossed) in lent_routes(program, function, &holder) {
@@ -506,7 +511,9 @@ fn duplicate(types: &[Type], function: &Function, ownership: &State, place: &Pla
         | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64 | TypeKind::Ref { .. }) { return; }
     // A reference in an array or a recursive value keeps its loan
     // under the class of its path, which only the typed walk finds.
-    for source in resolve_place(ownership, types, function, place).sources { row.copied.insert(source.origin); }
+    let sources = resolve_place(ownership, types, function, place).sources;
+    for source in mutations::nested(types, function, ownership, place, &sources, true) { row.copied.insert(source.origin); }
+    for source in sources { row.copied.insert(source.origin); }
 }
 
 pub(super) fn observe(program: &Program, function: &Function, ownership: &State, op: &Op, summaries: &[Summary]) -> Access {
