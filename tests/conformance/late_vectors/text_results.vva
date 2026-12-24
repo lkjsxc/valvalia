@@ -1,0 +1,8 @@
+// expect: value 5631
+fn main() -> usize {
+    let mut out = Vec::new();
+    for t in ["a", "bcb"] { out.push((t.replace("b", "xy"), t.repeat(2), t.find('c'), t.contains("a"), t.to_ascii_uppercase())); }
+    let mut low = Vec::new(); low.push("ABC".to_ascii_lowercase()); let mut flag = None; flag = Some("x".starts_with('x'));
+    let last = Some("abcabc".rfind("b")); let f = || "q".repeat(3); let g = f();
+    out[1].0.len() * 1000 + out[1].1.len() * 100 + out[1].2.map(|i| i + 1).unwrap() * 10 + low[0].len() + if out[0].3 && flag.unwrap() { 1 } else { 0 } + last.flatten().unwrap() + g.len()
+}

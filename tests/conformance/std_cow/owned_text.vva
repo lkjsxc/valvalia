@@ -1,10 +1,8 @@
-// expect: value 42
-// witness: {}
-use std::borrow::{Borrow, Cow, ToOwned};
-use std::ops::Deref;
-pub fn probe() -> usize {
-    let value: Cow<'_, str> = Cow::Owned(String::from("answer"));
-    let count = value.deref().len();
-    let owned = value.into_owned();
-    count * owned.len() + 6usize
+// expect: value 611
+use std::borrow::{Cow, ToOwned};
+fn own<T: ToOwned + ?Sized>(t: &T) -> T::Owned { t.to_owned() }
+fn main() -> usize {
+    let lossy = String::from_utf8_lossy(b"abc").into_owned(); let plain = "abc".to_owned(); let made = own("a");
+    let list: Cow<[usize]> = Cow::Borrowed(&[1, 2, 3]); let list = list.into_owned();
+    let sum = |t: &str| t.len(); lossy.chars().map(|c| c as u32 as usize).sum::<usize>() + plain.chars().map(|c| c as u32 as usize).sum::<usize>() - made.chars().map(|c| c as u32 as usize).sum::<usize>() + list.iter().map(|x| *x * 20).sum::<usize>() - 1 + sum("abc") - 2
 }

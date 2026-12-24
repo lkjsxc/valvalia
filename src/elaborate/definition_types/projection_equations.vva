@@ -435,6 +435,17 @@ impl Infer<'_, '_> {
             };
             resolved.insert(name, actual);
         }
+        // `impl<T> Trait for T` leaves out str, slices and dyn types unless it
+        // says ?Sized, so it does not compete with an implementation for str.
+        for parameter in &implementation.generics {
+            let Some(value) = resolved.get(&parameter.name) else { continue; };
+            let unsized_value = match self.shape(*value) {
+                Some(Shape::Atom(name)) => name == "str",
+                Some(Shape::Slice(_) | Shape::Dyn(_)) => true,
+                _ => false,
+            };
+            if unsized_value && crate::generics::parameter_requires_sized(self.source, parameter) { return Ok(Match::No); }
+        }
         resolved.insert("Self".to_string(), receiver);
         resolved.insert(format!("$family::implementation:{index}"), receiver);
         Ok(Match::Yes(resolved))

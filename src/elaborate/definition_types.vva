@@ -3341,16 +3341,33 @@ impl Infer<'_, '_> {
                         let usize = self.atom("usize");
                         self.unify(result, usize, span)?;
                     }
-                    ("is_empty", Shape::Atom(atom)) => {
+                    ("is_empty" | "is_ascii", Shape::Atom(atom)) => {
                         if atom != "str" || !arguments.is_empty() {
                             return Ok(false);
                         }
                         let boolean = self.atom("bool");
                         self.unify(result, boolean, span)?;
                     }
-                    ("to_string", Shape::Atom(atom)) if atom == "str" && arguments.is_empty() => {
-                        // The direct text method calls the library's String::from_str.
-                        // Its result can determine a capture as well as a closure body.
+                    ("starts_with" | "ends_with" | "contains" | "eq_ignore_ascii_case", Shape::Atom(atom))
+                        if atom == "str" && arguments.len() == 1 =>
+                    {
+                        let boolean = self.atom("bool");
+                        self.unify(result, boolean, span)?;
+                    }
+                    ("find" | "rfind", Shape::Atom(atom)) if atom == "str" && arguments.len() == 1 => {
+                        let path = self.names.library_type("prelude", "Option", span)?;
+                        let Some(option) = path.declaration else {
+                            return Err(err(span, "E_TYPE", "Option declaration is unavailable"));
+                        };
+                        let usize = self.atom("usize");
+                        let output = self.shaped(Shape::Nominal(option, vec![usize]));
+                        self.unify(result, output, span)?;
+                    }
+                    ("to_string" | "to_ascii_lowercase" | "to_ascii_uppercase" | "repeat" | "replace", Shape::Atom(atom))
+                        if atom == "str" && arguments.len() == match name.as_str() { "repeat" => 1usize, "replace" => 2usize, _ => 0usize } =>
+                    {
+                        // The direct text methods build a library String. The result
+                        // can determine a capture as well as a closure body.
                         let path = self.names.library_type("string", "String", span)?;
                         let Some(string) = path.declaration else {
                             return Err(err(span, "E_TYPE", "String declaration is unavailable"));

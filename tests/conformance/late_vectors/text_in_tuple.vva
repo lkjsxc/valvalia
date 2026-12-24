@@ -1,0 +1,6 @@
+// expect: value 1
+fn main() -> usize {
+    let mut out = Vec::new();
+    for t in ["a"] { let a: Vec<String> = t.split("").map(|s| s.to_string()).collect(); out.push((a, t.replace("", "!"))); }
+    out.len()
+}
