@@ -496,6 +496,44 @@ limit 64, side by side on devmain:
 | Peak memory | 3.58 GB | 3.76 GB | +5.1% |
 | Compiler size | 64.6 MB | 53.9 MB | −16.6% |
 
+## Words of small aggregates in registers (2026-12-24)
+
+Tried and not kept. A local of at most four words that is never borrowed or
+returned was split into its words, and each word competed for a register like
+any other scalar. Operations that need the aggregate in memory, such as calls,
+stored the words to its frame slot before and loaded them after.
+
+Before is `03cb6dcb`, after is the same code generator with this change. Both
+built the programs from the same source and library. User instructions of one
+run on devmain, with identical output bytes:
+
+| Program | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| particle fluid | 2.01 G | 1.95 G | −2.9% |
+| order report | 11.77 G | 11.89 G | +1.1% |
+| SAT solver, 150 variables | 2.78 G | 2.85 G | +2.5% |
+| SAT solver, 200 variables | 13.07 G | 13.38 G | +2.4% |
+| script interpreter | 2.99 G | 2.98 G | −0.4% |
+| ordered store | 0.44 G | 0.44 G | +0.4% |
+| state explorer | 7.42 G | 7.43 G | +0.1% |
+
+Nine runs of small loop programs stayed equal or took up to 1.7% more. Cycles
+varied more between runs than between the two compilers.
+
+The likely reason, from reading the hottest code: many small aggregates come from
+a call or go to one, so a register saves a load and pays a store, and copies
+that share one frame slot were already free. The change added about 630 lines to
+the code generator, and two faults in it miscompiled programs before the tests
+found them.
+The final version passed 17 conformance groups and random programs.
+
+An earlier comparison credited it with 16% on the SAT solver and 20% on the
+ordered store. Its two sides used different libraries, and the newer library
+made that difference. Build both sides with one library.
+
+It may be worth another look if small aggregates are passed to calls in
+registers.
+
 ## Dense slice operations (2026-12-22)
 
 Move the three CPUID reads and XGETBV from each full-block call to Linux
