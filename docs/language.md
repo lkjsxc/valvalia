@@ -2171,12 +2171,17 @@ A generic result borrows from every argument whose region it shares, whatever th
 [keeps `w` borrowed too](../tests/conformance/signature_sources/reject_iterator.vva), so an edit inside the body cannot break a
 caller. An argument [with a region of its own](../tests/conformance/signature_sources/values.vva) can end first. For a member such as
 `G::Out` the implementation [decides which regions are shared](../tests/conformance/signature_sources/reject_member.vva).
+This does not reach every signature yet. An exclusive result does not keep a shared argument of its region borrowed, and a
+member taken from behind `&mut I`, as in `fn one<I: Iterator>(a: &mut I, b: &mut I) -> Option<I::Item>`, still borrows from what
+the body returns. Rust refuses more callers there.
 
 A recursive type can give the next node its lifetimes [in the other order](../tests/conformance/exchanged_regions/values.vva).
 The checker does not tell its nodes apart. A function that keeps the two lifetimes separate can read
 such a value, but it cannot [store](../tests/conformance/exchanged_regions/reject_store.vva),
 [return](../tests/conformance/exchanged_regions/reject_read.vva) or
 [move](../tests/conformance/exchanged_regions/reject_closure.vva) a view under either of them, even where Rust accepts it.
+A generic function can return the [whole value](../tests/conformance/result_regions/exchanged.vva), but
+[not one of its nodes](../tests/conformance/result_regions/reject_exchanged.vva).
 
 A fixed closure input cannot satisfy a fresh higher-ranked input.
 On a function type parameter, `F: for<'a> Fn(&'a T) -> U` accepts one named

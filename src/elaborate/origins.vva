@@ -79,6 +79,18 @@ fn join_occurrences(leaves: Vec<Leaf>) -> Vec<Leaf> {
     }
     joined
 }
+fn region_labels(leaves: Vec<Leaf>) -> Vec<RegionLeaf> {
+    let mut regions = Vec::new();
+    for leaf in leaves {
+        regions.push(RegionLeaf {
+            path: leaf.path,
+            label: leaf.label,
+            preserve: leaf.borrowed,
+            mutable_storage: leaf.mutable_storage,
+        });
+    }
+    regions
+}
 /// Whether two environments give every name the same lifetimes.
 fn same_regions(source: &a::Program, environments: &[Environment], left: usize, right: usize, depth: usize) -> bool {
     if left == right { return true; }
@@ -178,22 +190,26 @@ impl Compiler<'_> {
         concrete: usize,
     ) -> Vec<RegionLeaf> {
         let source = &self.source.functions[source_index];
-        let mut regions = Vec::new();
-        for leaf in self.signature_leaf_inventory(
-            source,
-            source_index,
-            syntax,
-            concrete,
-            LeafPurpose::Regions,
-        ) {
-            regions.push(RegionLeaf {
-                path: leaf.path,
-                label: leaf.label,
-                preserve: leaf.borrowed,
-                mutable_storage: leaf.mutable_storage,
-            });
+        region_labels(self.signature_leaf_inventory(source, source_index, syntax, concrete, LeafPurpose::Regions))
+    }
+
+    /// The same leaves with each class named after its outermost occurrence.
+    /// Only a check that adds demands may use these names: the class can also
+    /// hold views of other regions.
+    pub(super) fn outer_region_leaves(&self, source_index: usize, syntax: usize, concrete: usize) -> Vec<RegionLeaf> {
+        let source = &self.source.functions[source_index];
+        let mut seen: BTreeSet<Vec<ir::Projection>> = BTreeSet::new();
+        let mut leaves = Vec::new();
+        for leaf in self.signature_leaf_walk(source, source_index, syntax, concrete, LeafPurpose::Regions).0 {
+            if seen.insert(leaf.path.clone()) { leaves.push(leaf); }
         }
-        regions
+        region_labels(leaves)
+    }
+
+    /// Whether a class of this type holds views of several regions.
+    pub(super) fn joins_regions(&self, source_index: usize, syntax: usize, concrete: usize) -> bool {
+        self.exchanges_regions(source_index, syntax, concrete)
+            && self.region_leaves(source_index, syntax, concrete).iter().any(|leaf| leaf.label == Label::Unknown)
     }
 
     fn signature_leaf_inventory(
@@ -204,7 +220,8 @@ impl Compiler<'_> {
         concrete: usize,
         purpose: LeafPurpose,
     ) -> Vec<Leaf> {
-        self.signature_leaf_walk(source, source_index, syntax, concrete, purpose).0
+        let (leaves, exchanged) = self.signature_leaf_walk(source, source_index, syntax, concrete, purpose);
+        if exchanged { join_occurrences(leaves) } else { leaves }
     }
 
     /// Whether a type inside this one returns to itself with other lifetimes.
@@ -539,7 +556,6 @@ impl Compiler<'_> {
                 result[index].path = path;
             }
         }
-        if exchanged { result = join_occurrences(result); }
         (result, exchanged)
     }
 

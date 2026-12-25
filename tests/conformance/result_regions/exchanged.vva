@@ -1,0 +1,16 @@
+// expect: value 575
+// witness: {}
+// A definition can return the tree it was given, its list of children, or a child
+// when both lifetimes are one.
+struct Tree<'a, 'b, T> { value: &'a T, children: Vec<Tree<'b, 'a, T>> }
+fn same<'x, 'a, 'b, T>(tree: &'x Tree<'a, 'b, T>) -> &'x Tree<'a, 'b, T> { tree }
+fn list<'x, 'a, 'b, T>(tree: &'x Tree<'a, 'b, T>) -> &'x [Tree<'b, 'a, T>] { &tree.children }
+fn child<'x, 'a, T>(tree: &'x Tree<'a, 'a, T>) -> &'x Tree<'a, 'a, T> { &tree.children[0] }
+fn grown<'x, 'a, 'b, T>(tree: &'x Tree<'a, 'b, T>) -> &'x T { tree.children[0].value }
+pub fn probe() -> i64 {
+    let long = 5i64;
+    let short = 7i64;
+    let tree = Tree { value: &long, children: vec![Tree { value: &short, children: vec![] }] };
+    let sum = *same(&tree).value * 100 + *list(&tree)[0].value * 10;
+    sum + *child(&tree).value + *grown(&tree) - 9
+}

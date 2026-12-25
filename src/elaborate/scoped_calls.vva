@@ -203,6 +203,15 @@ impl Compiler<'_> {
         false
     }
     fn source_scope(&self, instance: &Instance, function: &ir::Function) -> Result<Scope> {
+        self.named_scope(instance, function, false)
+    }
+    /// With `outer`, a class of a recursive type that holds several regions has
+    /// the name of its outermost occurrence.
+    fn named_scope(&self, instance: &Instance, function: &ir::Function, outer: bool) -> Result<Scope> {
+        let leaves_of = |syntax: usize, concrete: usize| {
+            if outer { self.outer_region_leaves(instance.source, syntax, concrete) }
+            else { self.region_leaves(instance.source, syntax, concrete) }
+        };
         let source = &self.source.functions[instance.source];
         let type_bounds = crate::generics::type_outlives::declared(self.source, instance.source);
         let mut scope = Scope {
@@ -216,8 +225,7 @@ impl Compiler<'_> {
         let mut elisions: BTreeMap<Label, Region> = BTreeMap::new();
         let mut input_regions: BTreeMap<Label, Region> = BTreeMap::new();
         for (index, parameter) in source.params.iter().enumerate() {
-            let leaves =
-                self.region_leaves(instance.source, parameter.ty, function.locals[index].ty);
+            let leaves = leaves_of(parameter.ty, function.locals[index].ty);
             for (leaf_index, leaf) in leaves.into_iter().enumerate() {
                 let region = if let Some(named) = named_region(instance.source, &leaf.label) {
                     named
@@ -271,7 +279,7 @@ impl Compiler<'_> {
         // An opaque lifetime bounds the whole hidden value. It does not rename
         // an invariant reference stored inside that value to the bound's name.
         let opaque_result = super::opaque::result_lifetime(self.source, source.result).is_some();
-        for leaf in self.region_leaves(instance.source, source.result, function.result) {
+        for leaf in leaves_of(source.result, function.result) {
             let required = if matches!(leaf.label, Label::Elided { .. }) && supplied {
                 None
             } else if matches!(leaf.label, Label::Elided { .. }) {
@@ -787,6 +795,24 @@ impl Compiler<'_> {
                         scope.calls.insert(*instruction, Vec::new());
                     }
                     scope.calls.get_mut(instruction).unwrap().extend_from_slice(requirements);
+                }
+            }
+            if let Some(instance) = instances.get(function_index) {
+                let result = self.source.functions[instance.source].result;
+                // The result's contract cannot name a class that holds several
+                // regions, so the definition compares the outermost occurrence.
+                if self.joins_regions(instance.source, result, function.result) {
+                    let alone = scope.calls.is_empty() && scope.annotations.bindings.is_empty()
+                        && scope.annotations.checkpoints.is_empty() && scope.constructions.is_empty() && scope.environment.is_none();
+                    if !alone {
+                        problems.push(err(self.source.types[result].span, "E_UNSUPPORTED",
+                            "a result whose recursive type exchanges its lifetimes needs a body without fixed-region calls or closures"));
+                        continue;
+                    }
+                    match self.named_scope(instance, function, true) {
+                        Ok(named) => scope = named,
+                        Err(problem) => { problems.push(problem); continue; }
+                    }
                 }
             }
             scope.covered = !self.result_scope_required(function, &scope);

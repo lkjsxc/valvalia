@@ -1,0 +1,11 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustCode":""}
+// The child has the lifetimes in the other order, also behind a method's receiver.
+struct Tree<'a, 'b, T> { value: &'a T, children: Vec<Tree<'b, 'a, T>> }
+impl<'a, 'b, T> Tree<'a, 'b, T> { fn child(&self) -> &Tree<'a, 'b, T> { &self.children[0] } }
+pub fn probe() -> i64 {
+    let long = 5i64;
+    let short = 7i64;
+    let tree = Tree { value: &long, children: vec![Tree { value: &short, children: vec![] }] };
+    *tree.child().value
+}
