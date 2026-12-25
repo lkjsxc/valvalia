@@ -1,0 +1,7 @@
+// expect: trap R0004
+pub fn probe() -> usize {
+    let mut v = vec![1usize];
+    v.reserve_exact(usize::MAX);
+    v.len()
+}
+// runtime-message: capacity overflow
