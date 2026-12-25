@@ -1,25 +1,27 @@
-//! Which writes of a named local may reach the value a function returns.
-//! Computed from one checked body. Local names are the producer's labels, so
-//! this describes the body under those labels and admits nothing.
+//! Which writes of a named local may reach what a function hands on: the
+//! value it returns, the storage its parameters reach, and the host calls it
+//! makes. Computed from one checked body. Local names are the producer's
+//! labels, so this describes the body under those labels and admits nothing.
 //!
-//! A place is a named local that is only assigned whole. A local is outside
-//! when part of it is assigned, when it or a part of it is mutably borrowed,
-//! or when its own storage holds a Cell or RefCell. Writing or borrowing
-//! through a reference the local holds leaves the local itself a place.
-//! A value read from an outside local carries no writer.
+//! Every local holds the writers its present value may be computed from. An
+//! assignment to a whole local replaces them. A write to a part of a local or
+//! through a reference adds to them, and to every local that may share that
+//! storage, and replaces nothing. A call is taken to write everything it is
+//! passed through each argument that is a callable or that reaches a mutable
+//! reference, a Cell, a RefCell or a host handle. Locals share storage when
+//! one is borrowed from the other or a value that can carry a reference moves
+//! between them; that grouping does not follow the order of instructions.
 use crate::ir::{Function, Op, Place, Program, Projection, TypeKind};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The writes of every place of one name, as (line, column) in body order.
+/// The writes of every local of one name, as (line, column) in body order.
 pub(crate) struct Name {
-    /// Writes a returned value may be computed from.
+    /// Writes that something the function hands on may be computed from.
     pub feeding: Vec<(usize, usize)>,
-    /// Writes no returned value is computed from.
+    /// Writes that nothing the function hands on is computed from.
     pub idle: Vec<(usize, usize)>,
     /// Idle writes to a local that no instruction reads.
     pub unread: Vec<(usize, usize)>,
-    /// Some local of this name is outside, so its writes are not counted.
-    pub outside: bool,
 }
 
 pub(crate) struct Summary {
@@ -31,49 +33,73 @@ fn named(function: &Function, local: usize) -> bool {
     !name.is_empty() && !name.starts_with('$')
 }
 
-fn shared_mutable(program: &Program, ty: usize, seen: &mut BTreeSet<usize>) -> bool {
-    if !seen.insert(ty) { return false; }
+/// What a value of one type may stand for beyond its own bytes.
+#[derive(Clone, Copy)]
+struct Reach {
+    /// A holder can change what it reaches without assigning the holding local.
+    written: bool,
+    /// It reaches a host handle.
+    host: bool,
+}
+
+fn reach(program: &Program, ty: usize, seen: &mut BTreeSet<usize>, out: &mut Reach) {
+    if !seen.insert(ty) { return; }
     match &program.types[ty].kind {
-        TypeKind::Cell { .. } | TypeKind::RefCell { .. } => true,
+        TypeKind::Ref { inner, mutable } | TypeKind::Slice { inner, mutable } => {
+            if *mutable { out.written = true; }
+            reach(program, *inner, seen, out);
+        }
+        TypeKind::Guard { reference, mutable } => {
+            if *mutable { out.written = true; }
+            reach(program, *reference, seen, out);
+        }
+        TypeKind::Cell { inner } | TypeKind::RefCell { inner } => {
+            out.written = true;
+            reach(program, *inner, seen, out);
+        }
         TypeKind::Struct { fields, .. } => {
-            for field in fields {
-                if shared_mutable(program, field.ty, seen) { return true; }
-            }
-            false
+            for field in fields { reach(program, field.ty, seen, out); }
         }
         TypeKind::Enum { variants, .. } => {
             for variant in variants {
-                for field in &variant.fields {
-                    if shared_mutable(program, field.ty, seen) { return true; }
-                }
+                for field in &variant.fields { reach(program, field.ty, seen, out); }
             }
-            false
         }
-        TypeKind::Array { inner, .. } => shared_mutable(program, *inner, seen),
-        TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Weak { inner } =>
-            shared_mutable(program, *inner, seen),
-        // A reference, view or guard is a handle: what it reaches is not this local's storage.
-        TypeKind::Ref { .. } | TypeKind::Slice { .. } | TypeKind::Guard { .. } => false,
+        TypeKind::Array { inner, .. } => reach(program, *inner, seen, out),
+        TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Weak { inner } => reach(program, *inner, seen, out),
+        // What a callable captured or an erased value holds is not in its type.
+        TypeKind::Function { .. } | TypeKind::Dyn { .. } => out.written = true,
         TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64
-            | TypeKind::Function { .. } | TypeKind::Dyn { .. } | TypeKind::Str | TypeKind::Text | TypeKind::World
+            | TypeKind::Str | TypeKind::Text => {}
+        TypeKind::World
             | TypeKind::Arguments | TypeKind::Environment | TypeKind::ExitStatus | TypeKind::Stdout
             | TypeKind::Stdin | TypeKind::Stderr | TypeKind::Directory | TypeKind::ReadDirectory
             | TypeKind::ReadFile | TypeKind::ForeignCommand | TypeKind::ForeignSession | TypeKind::Image
             | TypeKind::Channel | TypeKind::Worker | TypeKind::ReadRegion | TypeKind::NullDevice
             | TypeKind::File | TypeKind::Process | TypeKind::Clock | TypeKind::Child | TypeKind::Listener
             | TypeKind::Connector | TypeKind::TcpPort | TypeKind::TemporaryFiles | TypeKind::Readiness
-            | TypeKind::Entropy | TypeKind::Stop | TypeKind::Threads => false,
+            | TypeKind::Entropy | TypeKind::Stop | TypeKind::Threads => {
+            out.written = true;
+            out.host = true;
+        }
     }
 }
 
-fn handle(program: &Program, function: &Function, local: usize) -> bool {
-    matches!(program.types[function.locals[local].ty].kind,
-        TypeKind::Ref { .. } | TypeKind::Slice { .. } | TypeKind::Guard { .. })
+/// The local that stands for the group `local` shares storage with.
+fn root(class: &mut Vec<usize>, local: usize) -> usize {
+    let mut at = local;
+    while class[at] != at {
+        let above = class[at];
+        class[at] = class[above];
+        at = above;
+    }
+    at
 }
 
-/// Whether a projected place lies in the local's own storage.
-fn own_part(program: &Program, function: &Function, place: &Place) -> bool {
-    !place.projections.is_empty() && !handle(program, function, place.local)
+fn merge(class: &mut Vec<usize>, left: usize, right: usize) {
+    let first = root(class, left);
+    let second = root(class, right);
+    if first != second { class[first] = second; }
 }
 
 fn place_uses(place: &Place, uses: &mut Vec<usize>) {
@@ -185,25 +211,70 @@ fn join(into: &mut Option<Vec<u64>>, other: &Option<Vec<u64>>) {
 struct Flow<'a> {
     function: &'a Function,
     words: usize,
-    outside: Vec<bool>,
-    /// The writer number of each instruction that assigns a place.
+    /// The group of locals that may share storage with each local.
+    class: Vec<usize>,
+    members: Vec<Vec<usize>>,
+    written: Vec<bool>,
+    host: Vec<bool>,
+    /// The parameters whose storage the caller still sees.
+    sinks: Vec<usize>,
+    /// The writer number of each instruction that assigns a named local whole.
     writer: Vec<Option<usize>>,
+    /// The writer number of each (instruction, named local) where the
+    /// instruction may change the local's own storage in part or through a borrow.
+    site: BTreeMap<(usize, usize), usize>,
     partner: Vec<(usize, usize)>,
     loops: Vec<Frame>,
     returned: Vec<u64>,
 }
 
 impl Flow<'_> {
-    fn step(&self, at: usize, state: &mut Vec<u64>) {
-        let op = &self.function.body[at].op;
-        let Some(destination) = target(op) else { return; };
+    /// Add `value` to every local that may share storage with `local`.
+    fn spread(&self, at: usize, local: usize, value: &[u64], state: &mut Vec<u64>) {
+        for member in &self.members[self.class[local]] {
+            for word in 0usize..self.words { state[*member * self.words + word] |= value[word]; }
+            if let Some(number) = self.site.get(&(at, *member)) {
+                state[*member * self.words + *number / 64usize] |= 1u64 << ((*number % 64usize) as u64);
+            }
+        }
+    }
+
+    fn pass(&mut self, at: usize, args: &[usize], value: &[u64], state: &mut Vec<u64>) {
+        for argument in args {
+            if self.written[*argument] { self.spread(at, *argument, value, state); }
+            if self.host[*argument] {
+                for word in 0usize..self.words { self.returned[word] |= value[word]; }
+            }
+        }
+    }
+
+    fn step(&mut self, at: usize, state: &mut Vec<u64>) {
+        let function = self.function;
+        let op = &function.body[at].op;
         let mut uses: Vec<usize> = Vec::new();
         operands(op, &mut uses);
         let mut value = vec![0u64; self.words];
         for local in uses {
-            if self.outside[local] { continue; }
             for word in 0usize..self.words { value[word] |= state[local * self.words + word]; }
         }
+        match op {
+            Op::Assign { place, .. } => {
+                if !place.projections.is_empty() { self.spread(at, place.local, &value, state); }
+            }
+            Op::Call { args, .. } | Op::Intrinsic { args, .. } => self.pass(at, args, &value, state),
+            Op::Invoke { callee, args, .. } | Op::DynCall { callee, args, .. } => {
+                self.spread(at, *callee, &value, state);
+                self.pass(at, args, &value, state);
+            }
+            Op::Text { .. } | Op::ImageRef { .. } | Op::Int { .. } | Op::Float { .. } | Op::Unit { .. }
+                | Op::Read { .. } | Op::Borrow { .. } | Op::SliceBorrow { .. } | Op::ViewRange { .. }
+                | Op::Array { .. } | Op::Drop { .. } | Op::DropIf { .. } | Op::Unary { .. } | Op::Binary { .. }
+                | Op::Par | Op::Bind { .. } | Op::DynBind { .. } | Op::Struct { .. } | Op::Variant { .. }
+                | Op::Discriminant { .. } | Op::TagTest { .. } | Op::If { .. } | Op::Else | Op::End | Op::Loop
+                | Op::Break | Op::Continue | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Return { .. }
+                | Op::Trap { .. } => {}
+        }
+        let Some(destination) = target(op) else { return; };
         if let Some(number) = self.writer[at] { value[number / 64usize] |= 1u64 << ((number % 64usize) as u64); }
         for word in 0usize..self.words { state[destination * self.words + word] = value[word]; }
     }
@@ -262,8 +333,10 @@ impl Flow<'_> {
                 Op::ContinueTo { depth } => { self.leave(*depth, false, &state)?; state = None; }
                 Op::Return { src } => {
                     if let Some(values) = &state {
-                        if !self.outside[*src] {
-                            for word in 0usize..self.words { self.returned[word] |= values[*src * self.words + word]; }
+                        for word in 0usize..self.words { self.returned[word] |= values[*src * self.words + word]; }
+                        for index in 0usize..self.sinks.len() {
+                            let parameter = self.sinks[index];
+                            for word in 0usize..self.words { self.returned[word] |= values[parameter * self.words + word]; }
                         }
                     }
                     state = None;
@@ -287,25 +360,41 @@ impl Flow<'_> {
 
 pub(crate) fn summary(program: &Program, function: &Function) -> Result<Summary, String> {
     let locals = function.locals.len();
-    let mut outside = vec![false; locals];
-    let mut read = vec![false; locals];
+    let mut kinds: BTreeMap<usize, Reach> = BTreeMap::new();
+    let mut written = vec![false; locals];
+    let mut host = vec![false; locals];
+    let mut owner = vec![false; locals];
     for local in 0usize..locals {
-        let mut seen: BTreeSet<usize> = BTreeSet::new();
-        if shared_mutable(program, function.locals[local].ty, &mut seen) { outside[local] = true; }
+        let ty = function.locals[local].ty;
+        if !kinds.contains_key(&ty) {
+            let mut seen: BTreeSet<usize> = BTreeSet::new();
+            let mut found = Reach { written: false, host: false };
+            reach(program, ty, &mut seen, &mut found);
+            kinds.insert(ty, found);
+        }
+        let found = *kinds.get(&ty).unwrap();
+        written[local] = found.written;
+        host[local] = found.host;
+        // A named local that holds its value itself: not a reference, not a host handle.
+        owner[local] = named(function, local) && !found.host && !matches!(program.types[ty].kind,
+            TypeKind::Ref { .. } | TypeKind::Slice { .. } | TypeKind::Guard { .. });
     }
+    // Locals share storage over a borrow or a move of something a holder can write through.
+    let mut chain: Vec<usize> = Vec::new();
+    for local in 0usize..locals { chain.push(local); }
+    let mut read = vec![false; locals];
     for instruction in &function.body {
         let mut uses: Vec<usize> = Vec::new();
         operands(&instruction.op, &mut uses);
-        for local in uses { read[local] = true; }
+        for local in &uses { read[*local] = true; }
         match &instruction.op {
-            Op::Assign { place, .. } => {
-                if own_part(program, function, place) { outside[place.local] = true; }
-            }
-            Op::Borrow { place, mutable, .. } | Op::SliceBorrow { place, mutable, .. }
-                | Op::ViewRange { place, mutable, .. } => {
-                if *mutable && (place.projections.is_empty() || own_part(program, function, place)) {
-                    outside[place.local] = true;
+            Op::Borrow { place, .. } | Op::SliceBorrow { place, .. } | Op::ViewRange { place, .. } => {
+                if let Some(destination) = instruction.op.destination() {
+                    if written[destination] { merge(&mut chain, destination, place.local); }
                 }
+            }
+            Op::Assign { place, src } => {
+                if written[*src] { merge(&mut chain, place.local, *src); }
             }
             Op::Text { .. } | Op::ImageRef { .. } | Op::Int { .. } | Op::Float { .. } | Op::Unit { .. }
                 | Op::Read { .. } | Op::Array { .. } | Op::Drop { .. } | Op::DropIf { .. } | Op::Unary { .. }
@@ -313,21 +402,75 @@ pub(crate) fn summary(program: &Program, function: &Function) -> Result<Summary,
                 | Op::DynBind { .. } | Op::DynCall { .. } | Op::Struct { .. } | Op::Variant { .. }
                 | Op::Discriminant { .. } | Op::TagTest { .. } | Op::Intrinsic { .. } | Op::If { .. }
                 | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue | Op::BreakTo { .. }
-                | Op::ContinueTo { .. } | Op::Return { .. } | Op::Trap { .. } => {}
+                | Op::ContinueTo { .. } | Op::Return { .. } | Op::Trap { .. } => {
+                if let Some(destination) = instruction.op.destination() {
+                    if written[destination] {
+                        for local in &uses {
+                            if written[*local] { merge(&mut chain, destination, *local); }
+                        }
+                    }
+                }
+            }
         }
     }
+    let mut class = vec![0usize; locals];
+    let mut members: Vec<Vec<usize>> = vec![Vec::new(); locals];
+    for local in 0usize..locals {
+        let group = root(&mut chain, local);
+        class[local] = group;
+        members[group].push(local);
+    }
+    let mut sinks: Vec<usize> = Vec::new();
+    for parameter in 0usize..function.params {
+        if written[parameter] { sinks.push(parameter); }
+    }
+    // Every write as (instruction, local), in body order.
+    let mut writers: Vec<(usize, usize)> = Vec::new();
     let mut writer: Vec<Option<usize>> = vec![None; function.body.len()];
-    let mut writers: Vec<usize> = Vec::new();
+    let mut site: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     for (at, instruction) in function.body.iter().enumerate() {
+        let mut through: Vec<usize> = Vec::new();
+        match &instruction.op {
+            Op::Assign { place, .. } => {
+                if !place.projections.is_empty() { through.push(place.local); }
+            }
+            Op::Call { args, .. } | Op::Intrinsic { args, .. } => {
+                for argument in args {
+                    if written[*argument] { through.push(*argument); }
+                }
+            }
+            Op::Invoke { callee, args, .. } | Op::DynCall { callee, args, .. } => {
+                through.push(*callee);
+                for argument in args {
+                    if written[*argument] { through.push(*argument); }
+                }
+            }
+            Op::Text { .. } | Op::ImageRef { .. } | Op::Int { .. } | Op::Float { .. } | Op::Unit { .. }
+                | Op::Read { .. } | Op::Borrow { .. } | Op::SliceBorrow { .. } | Op::ViewRange { .. }
+                | Op::Array { .. } | Op::Drop { .. } | Op::DropIf { .. } | Op::Unary { .. } | Op::Binary { .. }
+                | Op::Par | Op::Bind { .. } | Op::DynBind { .. } | Op::Struct { .. } | Op::Variant { .. }
+                | Op::Discriminant { .. } | Op::TagTest { .. } | Op::If { .. } | Op::Else | Op::End | Op::Loop
+                | Op::Break | Op::Continue | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Return { .. }
+                | Op::Trap { .. } => {}
+        }
+        for local in through {
+            for member in &members[class[local]] {
+                if owner[*member] && !site.contains_key(&(at, *member)) {
+                    site.insert((at, *member), writers.len());
+                    writers.push((at, *member));
+                }
+            }
+        }
         let Some(local) = target(&instruction.op) else { continue; };
-        if named(function, local) && !outside[local] {
+        if named(function, local) {
             writer[at] = Some(writers.len());
-            writers.push(at);
+            writers.push((at, local));
         }
     }
     let words = writers.len() / 64usize + 1usize;
     let partner = structure(function)?;
-    let mut flow = Flow { function, words, outside, writer, partner, loops: Vec::new(), returned: vec![0u64; words] };
+    let mut flow = Flow { function, words, class, members, written, host, sinks, writer, site, partner,
+        loops: Vec::new(), returned: vec![0u64; words] };
     let entry = vec![0u64; locals * words];
     flow.block(0usize, function.body.len(), Some(entry))?;
     let mut names: BTreeMap<String, Name> = BTreeMap::new();
@@ -335,19 +478,20 @@ pub(crate) fn summary(program: &Program, function: &Function) -> Result<Summary,
         if !named(function, local) { continue; }
         let name = &function.locals[local].name;
         if !names.contains_key(name) {
-            names.insert(name.clone(), Name { feeding: Vec::new(), idle: Vec::new(), unread: Vec::new(), outside: false });
+            names.insert(name.clone(), Name { feeding: Vec::new(), idle: Vec::new(), unread: Vec::new() });
         }
-        if flow.outside[local] { names.get_mut(name).unwrap().outside = true; }
     }
-    for (number, at) in writers.iter().enumerate() {
-        let instruction = &function.body[*at];
-        let local = target(&instruction.op).unwrap();
+    for (number, write) in writers.iter().enumerate() {
+        let (at, local) = *write;
+        let instruction = &function.body[at];
         let entry = names.get_mut(&function.locals[local].name).unwrap();
-        let site = (instruction.line, instruction.column);
-        if flow.returned[number / 64usize] & (1u64 << ((number % 64usize) as u64)) != 0u64 { entry.feeding.push(site); }
+        let position = (instruction.line, instruction.column);
+        if flow.returned[number / 64usize] & (1u64 << ((number % 64usize) as u64)) != 0u64 { entry.feeding.push(position); }
         else {
-            entry.idle.push(site);
-            if !read[local] { entry.unread.push(site); }
+            entry.idle.push(position);
+            if let Some(whole) = flow.writer[at] {
+                if whole == number && !read[local] { entry.unread.push(position); }
+            }
         }
     }
     Ok(Summary { names })

@@ -454,24 +454,44 @@ loaded module. One `add-item` may hold several items.
 
 **Every function whose text a written change alters, and which has a body
 before and after, is claimed to keep four things.** A JSON request and
-`--against` claim nothing.
+`--against` claim nothing. A function that a `macro_rules!` invocation
+generates counts when its generated body or signature differs; a derived
+function does not. A function declared inside a block is paired by the item it
+stands in and its name, because its identity counts the blocks above it; when
+that does not single one out, its claims are `UNDECIDED`
+(`reason=inner-function-not-paired`).
 
 | claim | meaning, for every checked instance of the function |
 | --- | --- |
 | `contracts` | The ordered `requires` and `ensures` graphs are identical and observe the same slot types (`contracts-unchanged`). |
-| `authority` | The candidate reaches no host operation that the parent did not reach, cleanup included, and the declared ceiling is identical. A lost operation is shown and allowed. |
-| `callers` | The signature and return origins are the same; the parent's `requires` imply the candidate's; the parent's `requires` and the candidate's `ensures` imply the parent's `ensures`. This is the opposite direction to `certificate --policy`. |
-| `writers` | For every local name, at least as many of its writes may feed the returned value as in the parent. |
+| `authority` | The candidate reaches no host operation that the parent did not reach, cleanup included, and the declared ceiling is identical. What a function reaches includes every closure and erased value that it, or a function it calls, constructs: what it can hand to someone else to run. A lost operation is shown and allowed. |
+| `callers` | The signature and return origins are the same, or the signature is the same as written, the contracts are identical, no clause observes a slot whose type changed and nothing is returned by reference (`signature=as-written`: a type it names changed under its name); the parent's `requires` imply the candidate's; the parent's `requires` and the candidate's `ensures` imply the parent's `ensures`. This is the opposite direction to `certificate --policy`. |
+| `writers` | For every local name, at least as many of its writes may feed what the function hands on as in the parent, in its own body and in the body of each closure it makes. |
 
-A *place* is a named local that is only assigned whole. A *writer* is an
-instruction that assigns a place. It *feeds* the result when the returned
-value may be computed from it over some path, the path that skips a loop
-included. Only data counts: a value that only decides a branch does not feed.
-A local is not a place when part of it is assigned, when it or a part of it
-is mutably borrowed, or when its own storage holds a `Cell` or `RefCell`.
-Such a local is listed as `not-compared`, and nothing is followed through it.
-Writing or borrowing through a reference that a local holds leaves the local
-a place.
+A *writer* of a named local is an instruction that assigns it whole, assigns a
+part of it, or may change its own storage through a mutable borrow (a call
+that is passed `&mut total`, `values.push(x)`). A reference, a host handle and
+a callable hold nothing themselves, so writing through one is a write of the
+local it was borrowed from, if that local is in this body. A plain parameter
+of a function arrives written and has no writer; a parameter that a pattern
+takes apart, and every parameter of a closure, is bound by an instruction and
+has one. A writer *feeds*
+when something the function hands on may be computed from it over some path,
+the path that skips a loop included. The function hands on the value it
+returns, what its parameters reach when a holder can change that (a mutable
+reference, a `Cell`, a `RefCell`, a host handle, a callable), and every
+argument of a call that is passed a host handle. Only data counts: a value
+that only decides a branch does not feed.
+
+An assignment to a whole local replaces what it was computed from. A write to
+a part, or through a reference, adds and replaces nothing, and reaches every
+local that may share the storage: locals are grouped when one is borrowed from
+the other or a value that a holder can write through moves between them,
+without regard to the order of instructions. A call is taken to write
+everything it is passed through each argument that can be written through.
+A struct, tuple, array or vector is one local: `p.a` is computed from every
+write of `p`. The closures of the two bodies are paired in the order they are
+made; a different number of them is `UNDECIDED` (`reason=closures-changed`).
 
 Each claim prints one row, in the order above:
 
@@ -491,8 +511,8 @@ a result that the candidate's `ensures` allow and the parent's forbid
 carries the place of its statement. `new-binding-never-read` is a write of
 that name to a local that no instruction reads. `UNDECIDED` covers no checked
 instance (a generic function that nothing instantiates), a changed instance set, a changed
-signature, an implication with neither proof nor refuting values, and a
-candidate that newly takes a local out of the compared places.
+signature, an implication with neither proof nor refuting values, an inner
+function that cannot be paired, and a changed number of closures.
 
 Anything but `PROVEN` refuses with `E_EDIT_CLAIM` before publication, keeps
 source and writer state, and prints the line that gives the claim up:
@@ -509,10 +529,11 @@ The claims compare two programs that the checker already admitted whole, and
 admit nothing themselves. Local names and the map from instance to item are the
 producer's. `callers` is about declared contracts, which stay runtime guards:
 it does not say that the lost input is reachable or that results are equal.
-`writers` says nothing about writes through borrows, about fields, about values
-that only reach a call, a store or a branch, or about the values written. A
-rewrite that merges two writes into one, or renames a local, makes the claim
-false as stated and needs its line. See [the change test](../tools/structure-change-test.sh).
+`writers` counts writes and compares no values. It does not tell the fields of
+one local apart, takes every call to write through whatever it could, and
+follows nothing into a callee, so a write may count as feeding when it does
+not. A rewrite that merges two writes into one, or renames a local, makes the
+claim false as stated and needs its line. See [the change test](../tools/structure-change-test.sh).
 
 `valvalia compare CANDIDATE --against PARENT --claims` prints the same rows for
 two source trees, and the lines a written change between them would need. It

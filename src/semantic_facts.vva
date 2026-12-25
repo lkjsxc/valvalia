@@ -264,15 +264,21 @@ fn same(predicate: &str, old: &Contract, new: &Contract) -> Option<bool> {
 /// PROVEN requires one exact equal contract for every checked instance on both
 /// sides. Any unequal instance is VIOLATED; incomplete coverage is UNKNOWN.
 pub fn require(predicate: &str, identity: &str, before: &Contracts, after: &Contracts) -> (String, String) {
-    let mut old_ids: BTreeSet<String> = BTreeSet::new();
-    let mut new_ids: BTreeSet<String> = BTreeSet::new();
-    for (id, (source, _)) in &before.instances { if source == identity { old_ids.insert(id.clone()); } }
-    for (id, (source, _)) in &after.instances { if source == identity { new_ids.insert(id.clone()); } }
+    let mut old_ids: BTreeMap<String, String> = BTreeMap::new();
+    let mut new_ids: BTreeMap<String, String> = BTreeMap::new();
+    for (id, (source, _)) in &before.instances { if source == identity { old_ids.insert(id.clone(), id.clone()); } }
+    for (id, (source, _)) in &after.instances { if source == identity { new_ids.insert(id.clone(), id.clone()); } }
+    require_paired(predicate, before, after, &old_ids, &new_ids)
+}
+/// The same decision over instances that the caller pairs by key. Each map takes
+/// a key to the checked instance identity it stands for on its own side.
+pub fn require_paired(predicate: &str, before: &Contracts, after: &Contracts,
+    old_ids: &BTreeMap<String, String>, new_ids: &BTreeMap<String, String>) -> (String, String) {
     let mut incomparable = false;
-    for id in &old_ids {
-        if !new_ids.contains(id) { continue; }
+    for (key, id) in old_ids {
+        let Some(other) = new_ids.get(key) else { continue; };
         let old = &before.instances.get(id).unwrap().1;
-        let new = &after.instances.get(id).unwrap().1;
+        let new = &after.instances.get(other).unwrap().1;
         match same(predicate, old, new) {
             Some(false) => {
                 let mut detail = format!("instance={}", semantic::quote(id));
@@ -288,7 +294,11 @@ pub fn require(predicate: &str, identity: &str, before: &Contracts, after: &Cont
     if old_ids.is_empty() && new_ids.is_empty() {
         return ("UNKNOWN".to_string(), "reason=no-checked-instance".to_string());
     }
-    if old_ids != new_ids {
+    let mut same_keys = old_ids.len() == new_ids.len();
+    for (key, _) in old_ids {
+        if !new_ids.contains_key(key) { same_keys = false; }
+    }
+    if !same_keys {
         return ("UNKNOWN".to_string(), format!("reason=instance-coverage-changed before={} after={}", old_ids.len(), new_ids.len()));
     }
     if incomparable {

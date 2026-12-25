@@ -60,32 +60,122 @@ fn ceiling(function: &ir::Function) -> String {
     }
 }
 
-/// The functions with a body on both sides whose authored text differs.
-pub fn altered(before: &semantic::Catalog, after: &semantic::Catalog) -> Vec<String> {
-    let mut result: Vec<String> = Vec::new();
+/// Whether the item is a function someone wrote a body for: in place, or
+/// through the macro that generates it. A derived function is neither.
+fn bodied(item: &semantic::Item) -> bool {
+    if item.kind != "function" { return false; }
+    if item.generated_from.is_empty() { return item.body.is_some(); }
+    item.generated_expansion == "macro-rules" && !item.body_digest.is_empty()
+}
+
+fn differs(old: &semantic::Item, new: &semantic::Item) -> bool {
+    if old.generated_from.is_empty() && new.generated_from.is_empty() { return old.text_digest != new.text_digest; }
+    old.body_digest != new.body_digest || old.signature_digest != new.signature_digest
+}
+
+/// A function declared inside a block. Its identity counts the blocks of its
+/// module, so the same function has another identity once a block above gains
+/// or loses an item.
+fn inner(item: &semantic::Item) -> bool {
+    bodied(item) && item.identity.contains("$block")
+}
+
+fn twins(catalog: &semantic::Catalog, like: &semantic::Item) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for item in &catalog.items {
+        if inner(item) && item.parent == like.parent && item.name == like.name { found.push(item.identity.clone()); }
+    }
+    found
+}
+
+/// The functions with a body on both sides whose body or text differs, as the
+/// parent's identity and the candidate's. The candidate's is empty when an
+/// inner function of the parent cannot be told apart from another one.
+pub fn altered(before: &semantic::Catalog, after: &semantic::Catalog) -> Vec<(String, String)> {
+    let mut result: Vec<(String, String)> = Vec::new();
     for (identity, index) in &before.by_identity {
         let old = &before.items[*index];
-        if old.kind != "function" || old.body.is_none() || !old.generated_from.is_empty() { continue; }
-        let Some(other) = after.by_identity.get(identity) else { continue; };
-        let new = &after.items[*other];
-        if new.kind != "function" || new.body.is_none() || !new.generated_from.is_empty() { continue; }
-        if old.text_digest != new.text_digest { result.push(identity.clone()); }
+        if !bodied(old) { continue; }
+        if let Some(other) = after.by_identity.get(identity) {
+            let new = &after.items[*other];
+            if !inner(old) || new.parent == old.parent {
+                if bodied(new) && differs(old, new) { result.push((identity.clone(), identity.clone())); }
+                continue;
+            }
+        }
+        if !inner(old) { continue; }
+        // Pair it by the item it stands in and its name.
+        let here = twins(before, old);
+        let there = twins(after, old);
+        if here.len() == 1usize && there.len() == 1usize {
+            let new = &after.items[*after.by_identity.get(&there[0usize]).unwrap()];
+            if differs(old, new) { result.push((identity.clone(), there[0usize].clone())); }
+        } else if !there.is_empty() || (old.parent.contains("$block") && !after.by_identity.contains_key(&old.parent)) {
+            result.push((identity.clone(), String::new()));
+        }
     }
     result
 }
 
 struct Side<'a> {
     program: &'a ir::Program,
-    /// Checked instance identity to function index, for one source item.
+    /// The key of each checked instance of one source item, to its function index.
     instances: BTreeMap<String, usize>,
+    /// The same keys, to the checked instance identity.
+    names: BTreeMap<String, String>,
+}
+
+/// An instance identity without the ordinal of the implementation, trait or
+/// body block that its item stands in. Every instance of one item carries the
+/// same ordinal, and the ordinal moves when a block is added above.
+fn unnumbered(id: &str) -> String {
+    let bytes = id.as_bytes();
+    let mut out = String::new();
+    let mut from = 0usize;
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let rest = &id[at..];
+        let marker = if rest.starts_with("$family::implementation:") { "$family::implementation:".len() }
+            else if rest.starts_with("$family::trait:") { "$family::trait:".len() }
+            else if rest.starts_with("$block") { "$block".len() }
+            else { 0usize };
+        if marker == 0usize {
+            // Step over one whole character.
+            at += 1usize;
+            while at < bytes.len() && bytes[at] & 192u8 == 128u8 { at += 1usize; }
+            continue;
+        }
+        at += marker;
+        out.push_str(&id[from..at]);
+        while at < bytes.len() && bytes[at].is_ascii_digit() { at += 1usize; }
+        from = at;
+    }
+    out.push_str(&id[from..]);
+    out
 }
 
 fn side<'a>(catalog: &semantic::Catalog, program: &'a ir::Program, identity: &str) -> Side<'a> {
     let mut instances: BTreeMap<String, usize> = BTreeMap::new();
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    let mut count = 0usize;
     for (index, source) in catalog.instance_sources.iter().enumerate() {
-        if source == identity { instances.insert(catalog.instance_ids[index].clone(), index); }
+        if source != identity { continue; }
+        count += 1usize;
+        let key = unnumbered(&catalog.instance_ids[index]);
+        instances.insert(key.clone(), index);
+        names.insert(key, catalog.instance_ids[index].clone());
     }
-    Side { program, instances }
+    if instances.len() != count {
+        // Two instances differ in the ordinal alone: keep the identities as they are.
+        instances.clear();
+        names.clear();
+        for (index, source) in catalog.instance_sources.iter().enumerate() {
+            if source != identity { continue; }
+            instances.insert(catalog.instance_ids[index].clone(), index);
+            names.insert(catalog.instance_ids[index].clone(), catalog.instance_ids[index].clone());
+        }
+    }
+    Side { program, instances, names }
 }
 
 /// A reason no claim about this item can be decided, or nothing.
@@ -104,7 +194,7 @@ fn coverage(old: &Side<'_>, new: &Side<'_>) -> String {
 pub fn instanced(catalog: &semantic::Catalog, identity: &str) -> bool {
     let Some(index) = catalog.by_identity.get(&identity.to_string()) else { return true; };
     let item = &catalog.items[*index];
-    if item.kind != "function" || item.body.is_none() { return true; }
+    if !bodied(item) { return true; }
     for source in &catalog.instance_sources {
         if source == identity { return true; }
     }
@@ -115,9 +205,10 @@ pub fn instanced(catalog: &semantic::Catalog, identity: &str) -> bool {
 /// instances on both sides, so that no claim about it can be decided here.
 pub fn uncovered(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
     after: &semantic::Catalog, new: &crate::check::CheckedProgram) -> bool {
-    for identity in &altered(before, after) {
-        let parent = side(before, old.program(), identity);
-        let candidate = side(after, new.program(), identity);
+    for pair in &altered(before, after) {
+        if pair.1.is_empty() { return true; }
+        let parent = side(before, old.program(), &pair.0);
+        let candidate = side(after, new.program(), &pair.1);
         if !coverage(&parent, &candidate).is_empty() { return true; }
     }
     false
@@ -127,9 +218,9 @@ fn verdict_word(word: &str) -> &'static str {
     if word == "PROVEN" { "PROVEN" } else if word == "VIOLATED" { "REFUTED" } else { "UNDECIDED" }
 }
 
-fn contracts(identity: &str, old: &Side<'_>, new: &Side<'_>,
+fn contracts(old: &Side<'_>, new: &Side<'_>,
     before: &semantic_facts::Contracts, after: &semantic_facts::Contracts) -> (&'static str, String) {
-    let (word, detail) = semantic_facts::require("contracts-unchanged", identity, before, after);
+    let (word, detail) = semantic_facts::require_paired("contracts-unchanged", before, after, &old.names, &new.names);
     if word != "VIOLATED" { return (verdict_word(&word), detail); }
     // Name the kind that differs in the first differing instance.
     for (id, index) in &old.instances {
@@ -142,9 +233,66 @@ fn contracts(identity: &str, old: &Side<'_>, new: &Side<'_>,
             if !kinds.is_empty() { kinds.push(','); }
             kinds.push_str("ensures");
         }
-        if !kinds.is_empty() { return ("REFUTED", format!("instance={} changed={kinds}", semantic::quote(id))); }
+        if !kinds.is_empty() { return ("REFUTED", format!("instance={} changed={kinds}", semantic::quote(old.names.get(id).unwrap_or(id)))); }
     }
     ("REFUTED", detail)
+}
+
+/// The bodies of each closure type: a closure is a value of its own type, and
+/// its body takes that value, or a reference to it, as its first parameter.
+fn closure_bodies(program: &ir::Program) -> BTreeMap<usize, Vec<usize>> {
+    let mut found: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (index, function) in program.functions.iter().enumerate() {
+        if !function.name.starts_with("$closure:") || function.params == 0usize { continue; }
+        let mut ty = function.locals[0usize].ty;
+        if let ir::TypeKind::Ref { inner, .. } = &program.types[ty].kind { ty = *inner; }
+        if !found.contains_key(&ty) { found.insert(ty, Vec::new()); }
+        found.get_mut(&ty).unwrap().push(index);
+    }
+    found
+}
+
+/// The closures a body makes, in body order.
+fn closures(bodies: &BTreeMap<usize, Vec<usize>>, maker: &ir::Function) -> Vec<usize> {
+    let mut found: Vec<usize> = Vec::new();
+    for instruction in &maker.body {
+        match &instruction.op {
+            ir::Op::Struct { dst, .. } => {
+                if let Some(made) = bodies.get(&maker.locals[*dst].ty) {
+                    for index in made { found.push(*index); }
+                }
+            }
+            ir::Op::Bind { function, .. } => found.push(*function),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The operations of one function and of every closure and erased value it
+/// or a function it calls constructs: what it may do, and what it may hand
+/// to someone else to do.
+fn reaching(program: &ir::Program, effects: &[BTreeSet<String>], start: usize) -> BTreeSet<String> {
+    let bodies = closure_bodies(program);
+    let mut found: BTreeSet<String> = BTreeSet::new();
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    let mut pending: Vec<usize> = vec![start];
+    while let Some(index) = pending.pop() {
+        if !seen.insert(index) { continue; }
+        for operation in &effects[index] { found.insert(operation.clone()); }
+        for closure in closures(&bodies, &program.functions[index]) { pending.push(closure); }
+        for instruction in &program.functions[index].body {
+            match &instruction.op {
+                ir::Op::Call { function, .. } => pending.push(*function),
+                ir::Op::DynBind { witness, .. } => {
+                    for method in &program.dyn_witnesses[*witness].methods { pending.push(*method); }
+                    if let Some(destructor) = program.dyn_witnesses[*witness].drop { pending.push(destructor); }
+                }
+                _ => {}
+            }
+        }
+    }
+    found
 }
 
 fn authority(old: &Side<'_>, new: &Side<'_>, before: &[BTreeSet<String>], after: &[BTreeSet<String>])
@@ -152,21 +300,23 @@ fn authority(old: &Side<'_>, new: &Side<'_>, before: &[BTreeSet<String>], after:
     let mut lost: BTreeSet<String> = BTreeSet::new();
     for (id, index) in &old.instances {
         let other = *new.instances.get(id).unwrap();
+        let was = reaching(old.program, before, *index);
+        let now = reaching(new.program, after, other);
         let mut gained: BTreeSet<String> = BTreeSet::new();
-        for operation in &after[other] {
-            if !before[*index].contains(operation) { gained.insert(operation.clone()); }
+        for operation in &now {
+            if !was.contains(operation) { gained.insert(operation.clone()); }
         }
         if !gained.is_empty() {
-            return ("REFUTED", format!("instance={} gained={}", semantic::quote(id), semantic::quote(&joined(&gained))));
+            return ("REFUTED", format!("instance={} gained={}", semantic::quote(old.names.get(id).unwrap_or(id)), semantic::quote(&joined(&gained))));
         }
         let parent = &old.program.functions[*index];
         let candidate = &new.program.functions[other];
         if !ir::same_authority(&parent.authority, &candidate.authority) {
-            return ("REFUTED", format!("instance={} ceiling-before={} ceiling-after={}", semantic::quote(id),
+            return ("REFUTED", format!("instance={} ceiling-before={} ceiling-after={}", semantic::quote(old.names.get(id).unwrap_or(id)),
                 semantic::quote(&ceiling(parent)), semantic::quote(&ceiling(candidate))));
         }
-        for operation in &before[*index] {
-            if !after[other].contains(operation) { lost.insert(operation.clone()); }
+        for operation in &was {
+            if !now.contains(operation) { lost.insert(operation.clone()); }
         }
     }
     let mut detail = format!("instances={}", old.instances.len());
@@ -190,12 +340,34 @@ fn implied(program: &ir::Program, function: &ir::Function, premise: &[ir::SpecCl
     Err((false, format!("unproved={} sha256={}", semantic::quote(&reason), crate::sha256::hex_digest(sequent.as_bytes()))))
 }
 
-fn callers(identity: &str, old: &Side<'_>, new: &Side<'_>,
-    before: &semantic_facts::Contracts, after: &semantic_facts::Contracts) -> (&'static str, String) {
-    for predicate in ["same-signature", "same-return-origins"] {
-        let (word, detail) = semantic_facts::require(predicate, identity, before, after);
-        if word != "PROVEN" { return ("UNDECIDED", format!("reason=signature-changed {predicate}={word} {detail}")); }
+/// Whether every instance takes as many parameters as before and returns nothing by reference.
+fn plain(old: &Side<'_>, new: &Side<'_>) -> bool {
+    for (id, index) in &old.instances {
+        let Some(other) = new.instances.get(id) else { return false; };
+        let parent = &old.program.functions[*index];
+        let candidate = &new.program.functions[*other];
+        if parent.params != candidate.params || parent.return_source.is_some() || candidate.return_source.is_some() {
+            return false;
+        }
     }
+    true
+}
+
+fn callers(old: &Side<'_>, new: &Side<'_>, before: &semantic_facts::Contracts,
+    after: &semantic_facts::Contracts, written: bool) -> (&'static str, String) {
+    let (word, detail) = semantic_facts::require_paired("same-signature", before, after, &old.names, &new.names);
+    if word != "PROVEN" {
+        // A type the signature names may have changed under its name. When the
+        // signature is the same as written, no clause observes a changed slot
+        // and nothing is returned by reference, each caller is served as before.
+        if written && word == "VIOLATED" && plain(old, new)
+            && semantic_facts::require_paired("contracts-unchanged", before, after, &old.names, &new.names).0 == "PROVEN" {
+            return ("PROVEN", format!("instances={} signature=as-written", old.instances.len()));
+        }
+        return ("UNDECIDED", format!("reason=signature-changed same-signature={word} {detail}"));
+    }
+    let (word, detail) = semantic_facts::require_paired("same-return-origins", before, after, &old.names, &new.names);
+    if word != "PROVEN" { return ("UNDECIDED", format!("reason=signature-changed same-return-origins={word} {detail}")); }
     let mut undecided = String::new();
     for (id, index) in &old.instances {
         let other = *new.instances.get(id).unwrap();
@@ -206,9 +378,9 @@ fn callers(identity: &str, old: &Side<'_>, new: &Side<'_>,
             match implied(old.program, parent, &parent.requires, &candidate.requires) {
                 Ok(()) => {}
                 Err((true, values)) => return ("REFUTED", format!("instance={} changed=requires lost-input={}",
-                    semantic::quote(id), semantic::quote(&values))),
+                    semantic::quote(old.names.get(id).unwrap_or(id)), semantic::quote(&values))),
                 Err((false, reason)) => if undecided.is_empty() {
-                    undecided = format!("instance={} changed=requires {reason}", semantic::quote(id));
+                    undecided = format!("instance={} changed=requires {reason}", semantic::quote(old.names.get(id).unwrap_or(id)));
                 },
             }
         }
@@ -218,9 +390,9 @@ fn callers(identity: &str, old: &Side<'_>, new: &Side<'_>,
             match implied(old.program, parent, &premise, &parent.ensures) {
                 Ok(()) => {}
                 Err((true, values)) => return ("REFUTED", format!("instance={} changed=ensures lost-promise={}",
-                    semantic::quote(id), semantic::quote(&values))),
+                    semantic::quote(old.names.get(id).unwrap_or(id)), semantic::quote(&values))),
                 Err((false, reason)) => if undecided.is_empty() {
-                    undecided = format!("instance={} changed=ensures {reason}", semantic::quote(id));
+                    undecided = format!("instance={} changed=ensures {reason}", semantic::quote(old.names.get(id).unwrap_or(id)));
                 },
             }
         }
@@ -230,55 +402,52 @@ fn callers(identity: &str, old: &Side<'_>, new: &Side<'_>,
 }
 
 fn writers(old: &Side<'_>, new: &Side<'_>) -> (&'static str, String) {
-    let mut undecided = String::new();
     let mut compared = 0usize;
-    let mut outside: BTreeSet<String> = BTreeSet::new();
+    let old_bodies = closure_bodies(old.program);
+    let new_bodies = closure_bodies(new.program);
     for (id, index) in &old.instances {
-        let other = *new.instances.get(id).unwrap();
-        let parent = match super::writers::summary(old.program, &old.program.functions[*index]) {
-            Ok(summary) => summary,
-            Err(problem) => return ("UNDECIDED", format!("instance={} reason=parent-body {}", semantic::quote(id), semantic::quote(&problem))),
-        };
-        let candidate = match super::writers::summary(new.program, &new.program.functions[other]) {
-            Ok(summary) => summary,
-            Err(problem) => return ("UNDECIDED", format!("instance={} reason=candidate-body {}", semantic::quote(id), semantic::quote(&problem))),
-        };
-        // A local the candidate newly writes in part or borrows mutably hides
-        // what flows through it, so a shortfall beside it is not a lost update.
-        let mut hidden = String::new();
-        for (name, after) in &candidate.names {
-            if !after.outside || !hidden.is_empty() { continue; }
-            if !parent.names.get(name).is_some_and(|before| before.outside) { hidden = name.clone(); }
-        }
-        let mut lost = String::new();
-        for (name, before) in &parent.names {
-            if before.outside { outside.insert(name.clone()); }
-            if before.feeding.is_empty() { continue; }
-            compared += 1usize;
-            let none: Vec<(usize, usize)> = Vec::new();
-            let (feeding, unread, uncounted) = match candidate.names.get(name) {
-                Some(after) => (&after.feeding, &after.unread, after.outside),
-                None => (&none, &none, false),
-            };
-            if feeding.len() >= before.feeding.len() { continue; }
-            if uncounted || !hidden.is_empty() {
-                if undecided.is_empty() {
-                    undecided = format!("instance={} reason=candidate-local-not-compared name={}", semantic::quote(id),
-                        semantic::quote(if uncounted { name.as_str() } else { hidden.as_str() }));
-                }
-                continue;
+        // The body of the instance, then the body of each closure it makes.
+        let mut pending: Vec<(usize, usize)> = vec![(*index, *new.instances.get(id).unwrap())];
+        let mut at = 0usize;
+        while at < pending.len() {
+            let (first, second) = pending[at];
+            at += 1usize;
+            let before = &old.program.functions[first];
+            let after = &new.program.functions[second];
+            let made = closures(&old_bodies, before);
+            let makes = closures(&new_bodies, after);
+            if made.len() != makes.len() {
+                return ("UNDECIDED", format!("instance={} reason=closures-changed before={} after={}", semantic::quote(old.names.get(id).unwrap_or(id)),
+                    made.len(), makes.len()));
             }
-            if !lost.is_empty() { lost.push(' '); }
-            lost.push_str(&format!("lost-update={} parent-writers={} candidate-writers={}",
-                semantic::quote(name), sites(&before.feeding), sites(feeding)));
-            if !unread.is_empty() { lost.push_str(&format!(" new-binding-never-read={}", sites(unread))); }
+            for (position, closure) in made.iter().enumerate() { pending.push((*closure, makes[position])); }
+            let parent = match super::writers::summary(old.program, before) {
+                Ok(summary) => summary,
+                Err(problem) => return ("UNDECIDED", format!("instance={} reason=parent-body {}", semantic::quote(old.names.get(id).unwrap_or(id)), semantic::quote(&problem))),
+            };
+            let candidate = match super::writers::summary(new.program, after) {
+                Ok(summary) => summary,
+                Err(problem) => return ("UNDECIDED", format!("instance={} reason=candidate-body {}", semantic::quote(old.names.get(id).unwrap_or(id)), semantic::quote(&problem))),
+            };
+            let mut lost = String::new();
+            for (name, was) in &parent.names {
+                if was.feeding.is_empty() { continue; }
+                compared += 1usize;
+                let none: Vec<(usize, usize)> = Vec::new();
+                let (feeding, unread) = match candidate.names.get(name) {
+                    Some(now) => (&now.feeding, &now.unread),
+                    None => (&none, &none),
+                };
+                if feeding.len() >= was.feeding.len() { continue; }
+                if !lost.is_empty() { lost.push(' '); }
+                lost.push_str(&format!("lost-update={} parent-writers={} candidate-writers={}",
+                    semantic::quote(name), sites(&was.feeding), sites(feeding)));
+                if !unread.is_empty() { lost.push_str(&format!(" new-binding-never-read={}", sites(unread))); }
+            }
+            if !lost.is_empty() { return ("REFUTED", format!("instance={} {lost}", semantic::quote(old.names.get(id).unwrap_or(id)))); }
         }
-        if !lost.is_empty() { return ("REFUTED", format!("instance={} {lost}", semantic::quote(id))); }
     }
-    if !undecided.is_empty() { return ("UNDECIDED", undecided); }
-    let mut detail = format!("instances={} names={compared}", old.instances.len());
-    if !outside.is_empty() { detail.push_str(&format!(" not-compared={}", semantic::quote(&joined(&outside)))); }
-    ("PROVEN", detail)
+    ("PROVEN", format!("instances={} names={compared}", old.instances.len()))
 }
 
 /// One row per claim of every altered function, and the lines that would
@@ -288,7 +457,7 @@ pub fn rows(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
     let functions = altered(before, after);
     let mut given: BTreeSet<(String, String)> = BTreeSet::new();
     for departure in departures {
-        if !functions.contains(&departure.identity) {
+        if !functions.iter().any(|pair| pair.0 == departure.identity) {
             return Err(format!("{} E_EDIT_CHANGE `changes {} of` names no function with a body whose text this change alters",
                 semantic::quote(&departure.identity), departure.claim));
         }
@@ -303,16 +472,23 @@ pub fn rows(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
     let new_effects = semantic_facts::reachable_effects(new);
     let mut report = String::new();
     let mut missing = String::new();
-    for identity in &functions {
+    for pair in &functions {
+        let identity = &pair.0;
+        let twin = &pair.1;
         let parent = side(before, old.program(), identity);
-        let candidate = side(after, new.program(), identity);
-        let uncovered = coverage(&parent, &candidate);
+        let candidate = side(after, new.program(), twin);
+        let uncovered = if twin.is_empty() { "reason=inner-function-not-paired".to_string() }
+            else { coverage(&parent, &candidate) };
+        let written = match (before.by_identity.get(identity), after.by_identity.get(twin)) {
+            (Some(first), Some(second)) => before.items[*first].signature_digest == after.items[*second].signature_digest,
+            _ => false,
+        };
         for index in 0usize..4usize {
             let name = match index { 0usize => "contracts", 1usize => "authority", 2usize => "callers", _ => "writers" };
             let (verdict, detail) = if !uncovered.is_empty() { ("UNDECIDED", uncovered.clone()) }
-                else if name == "contracts" { contracts(identity, &parent, &candidate, &old_contracts, &new_contracts) }
+                else if name == "contracts" { contracts(&parent, &candidate, &old_contracts, &new_contracts) }
                 else if name == "authority" { authority(&parent, &candidate, &old_effects, &new_effects) }
-                else if name == "callers" { callers(identity, &parent, &candidate, &old_contracts, &new_contracts) }
+                else if name == "callers" { callers(&parent, &candidate, &old_contracts, &new_contracts, written) }
                 else { writers(&parent, &candidate) };
             let kept = !given.contains(&(identity.clone(), name.to_string()));
             report.push_str(&format!("claim {} {}={name} verdict={verdict} level=checked-ir {detail}\n",
