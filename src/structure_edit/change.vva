@@ -59,7 +59,8 @@ fn scan(bytes: &[u8], start: usize) -> Option<usize> {
                 else if bytes[at] == b'*' && next == b'/' { nested -= 1usize; at += 2usize; }
                 else { at += 1usize; }
             }
-        } else if byte == b'r' && (following == b'"' || following == b'#') && !name_byte(bytes[at - 1usize]) {
+        } else if byte == b'r' && (following == b'"' || following == b'#') && (!name_byte(bytes[at - 1usize])
+            || (bytes[at - 1usize] == b'b' && (at < 2usize || !name_byte(bytes[at - 2usize])))) {
             // A raw string ends at a quote followed by the hashes that opened it.
             let mut probe = at + 1usize;
             while probe < bytes.len() && bytes[probe] == b'#' { probe += 1usize; }
@@ -84,11 +85,9 @@ fn scan(bytes: &[u8], start: usize) -> Option<usize> {
             }
             at += 1usize;
         } else if byte == b'\'' && following == b'\\' {
-            at += 2usize;
-            while at < bytes.len() && bytes[at] != b'\'' {
-                if bytes[at] == b'\\' { at += 1usize; }
-                at += 1usize;
-            }
+            // An escaped character: the byte after the backslash is taken as it stands.
+            at += 3usize;
+            while at < bytes.len() && bytes[at] != b'\'' { at += 1usize; }
             at += 1usize;
         } else if byte == b'\'' {
             // A character literal closes right after one character; a lifetime does not close.

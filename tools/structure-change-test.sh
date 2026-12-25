@@ -98,7 +98,7 @@ proven() {
     printf 'claim "%s" keeps=callers verdict=PROVEN level=checked-ir instances=1\n' "$1"
 }
 
-# 1. The lost update (Meeting 24, p1). `let best` in the loop writes a new local
+# 1. The lost update. `let best` in the loop writes a new local
 # that nothing reads: the returned `best` keeps one writer of two, and the
 # line no longer reaches the result at all.
 project p1 library <<'SOURCE'
@@ -175,7 +175,7 @@ request p1-json <<'JSON'
 JSON
 accept
 
-# 2. The lost input (Meeting 24, p2). A stronger precondition refuses callers
+# 2. The lost input. A stronger precondition refuses callers
 # that were served before; (1, 1) is such a call.
 cp -r examples/schedule_units "$fixture/p2"
 open "$fixture/p2" whole.vva library
@@ -219,8 +219,10 @@ accept
 
 # 3. Which writes feed the result, over loops, exits and branches. Replacing
 # each body by a constant loses every feeding write, so the refusal lists them.
-# A value that only decides a branch does not feed (seen, flag), and nothing
-# is read through a local that is mutably borrowed (slots).
+# Some writes arrive only over one exit: a `continue` (route), a `break` (route),
+# a labelled `break` past a write that would replace it (search).
+# A value that only decides a branch does not feed (seen, flag). A call that
+# borrows a local mutably is one more write of it (slots).
 project shapes plain <<'SOURCE'
 fn pick(values: &[usize; 4], limit: usize) -> usize {
     let mut total = 0usize;
@@ -266,10 +268,42 @@ fn nested(rows: &[[usize; 2]; 2]) -> usize {
     }
     best
 }
+fn clamp(value: usize, top: usize) -> usize {
+    let mut result = value;
+    if value > top { result = top; }
+    result
+}
+fn route(values: &[usize; 4], stop: usize) -> usize {
+    let mut last = 0usize;
+    let mut index = 0usize;
+    let mut found = 0usize;
+    while index < 4usize {
+        let value = values[index];
+        index = index + 1usize;
+        if value == stop { found = index; break; }
+        if value > stop { last = value; continue; }
+    }
+    last + found
+}
+fn search(rows: &[[usize; 2]; 2], want: usize) -> usize {
+    let mut at = 0usize;
+    let mut row = 0usize;
+    'rows: while row < 2usize {
+        let mut cell = 0usize;
+        while cell < 2usize {
+            if rows[row][cell] == want { at = row + 1usize; break 'rows; }
+            cell = cell + 1usize;
+        }
+        at = 0usize;
+        row = row + 1usize;
+    }
+    at
+}
 pub fn main() -> usize {
     let values = [3usize, 1usize, 4usize, 1usize];
     let rows = [[1usize, 2usize], [5usize, 0usize]];
     pick(&values, 10usize) + choose(true, 1usize, 2usize) + through(1usize) + nested(&rows)
+        + clamp(9usize, 5usize) + route(&values, 4usize) + search(&rows, 5usize)
 }
 SOURCE
 change shapes-constant <<'CHANGE'
@@ -278,17 +312,46 @@ replace body pick { 0usize }
 replace body choose { 0usize }
 replace body through { 0usize }
 replace body nested { 0usize }
+replace body route { 0usize }
+replace body search { 0usize }
 CHANGE
 mapfile -t choose < <(proven value@choose)
 mapfile -t nested < <(proven value@nested)
 mapfile -t pick < <(proven value@pick)
+mapfile -t route < <(proven value@route)
+mapfile -t search < <(proven value@search)
 mapfile -t through < <(proven value@through)
 refuse E_EDIT_CLAIM 'no source was published' \
     "${choose[@]}" 'claim "value@choose" keeps=writers verdict=REFUTED level=checked-ir instance="ir:choose" lost-update="answer" parent-writers=18:1,19:15 candidate-writers=none lost-update="picked" parent-writers=17:1 candidate-writers=none' \
     "${nested[@]}" 'claim "value@nested" keeps=writers verdict=REFUTED level=checked-ir instance="ir:nested" lost-update="best" parent-writers=30:1,40:25 candidate-writers=none lost-update="cell" parent-writers=34:1,38:13 candidate-writers=none lost-update="row" parent-writers=31:1,41:9 candidate-writers=none lost-update="sum" parent-writers=33:1,37:13 candidate-writers=none' \
     "${pick[@]}" 'claim "value@pick" keeps=writers verdict=REFUTED level=checked-ir instance="ir:pick" lost-update="index" parent-writers=4:1,7:9 candidate-writers=none lost-update="total" parent-writers=2:1,10:9 candidate-writers=none lost-update="value" parent-writers=6:1 candidate-writers=none' \
-    "${through[@]}" 'claim "value@through" keeps=writers verdict=REFUTED level=checked-ir instance="ir:through" lost-update="step" parent-writers=25:1 candidate-writers=none' \
-    -- 'changes writers of value@choose' 'changes writers of value@nested' 'changes writers of value@pick' 'changes writers of value@through'
+    "${route[@]}" 'claim "value@route" keeps=writers verdict=REFUTED level=checked-ir instance="ir:route" lost-update="found" parent-writers=53:1,57:28 candidate-writers=none lost-update="index" parent-writers=52:1,56:9 candidate-writers=none lost-update="last" parent-writers=51:1,58:27 candidate-writers=none lost-update="value" parent-writers=55:1 candidate-writers=none' \
+    "${search[@]}" 'claim "value@search" keeps=writers verdict=REFUTED level=checked-ir instance="ir:search" lost-update="at" parent-writers=63:1,68:42,71:9 candidate-writers=none lost-update="row" parent-writers=64:1,72:9 candidate-writers=none' \
+    "${through[@]}" 'claim "value@through" keeps=writers verdict=REFUTED level=checked-ir instance="ir:through" lost-update="slots" parent-writers=24:1,26:5 candidate-writers=none lost-update="step" parent-writers=25:1 candidate-writers=none' \
+    -- 'changes writers of value@choose' 'changes writers of value@nested' 'changes writers of value@pick' 'changes writers of value@route' 'changes writers of value@search' 'changes writers of value@through'
+# The lost update outside a loop: the write in the branch replaced the first one
+# on one path only, and the new binding takes it away on that path.
+change shapes-branch-shadowed <<'CHANGE'
+change "clamp into a new binding"
+replace body clamp {
+    let mut result = value;
+    if value > top { let result = top; }
+    result
+}
+CHANGE
+mapfile -t clamp < <(proven value@clamp)
+refuse E_EDIT_CLAIM 'no source was published' "${clamp[@]}" \
+    'claim "value@clamp" keeps=writers verdict=REFUTED level=checked-ir instance="ir:clamp" lost-update="result" parent-writers=46:1,47:22 candidate-writers=46:1 new-binding-never-read=47:5' \
+    -- 'changes writers of value@clamp'
+change shapes-branch-kept <<'CHANGE'
+change "compare from the other side"
+replace body clamp {
+    let mut result = value;
+    if top < value { result = top; }
+    result
+}
+CHANGE
+accept "${clamp[@]}" 'claim "value@clamp" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1'
 # A renamed local is a new name: the claim as stated is false, and one line gives it up.
 change shapes-renamed <<'CHANGE'
 change "call the sum a sum"
@@ -321,7 +384,8 @@ replace body pick {
 }
 CHANGE
 accept "${pick[@]}" 'claim "value@pick" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3'
-# A candidate that starts to borrow a compared local mutably cannot be counted.
+# A write through a mutable borrow counts as the assignment it replaces, and
+# taking it away is a lost update like any other.
 change shapes-borrowed <<'CHANGE'
 change "bump the answer"
 replace body choose {
@@ -331,10 +395,8 @@ replace body choose {
     answer
 }
 CHANGE
-refuse E_EDIT_CLAIM 'no source was published' "${choose[@]}" \
-    'claim "value@choose" keeps=writers verdict=UNDECIDED level=checked-ir instance="ir:choose" reason=candidate-local-not-compared name="answer"' \
-    -- 'changes writers of value@choose'
-change shapes-not-compared <<'CHANGE'
+accept "${choose[@]}" 'claim "value@choose" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+change shapes-borrow-kept <<'CHANGE'
 change "another step"
 replace body through {
     let mut slots = start;
@@ -343,7 +405,225 @@ replace body through {
     slots + step
 }
 CHANGE
-accept "${through[@]}" 'claim "value@through" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1 not-compared="slots"'
+accept "${through[@]}" 'claim "value@through" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+change shapes-borrow-dropped <<'CHANGE'
+change "no bump"
+replace body through {
+    let mut slots = start;
+    let step = 2usize;
+    slots + step
+}
+CHANGE
+refuse E_EDIT_CLAIM 'no source was published' "${through[@]}" \
+    'claim "value@through" keeps=writers verdict=REFUTED level=checked-ir instance="ir:through" lost-update="slots" parent-writers=24:1,26:5 candidate-writers=24:1' \
+    -- 'changes writers of value@through'
+
+# What the flow follows beyond named locals: a temporary that a method borrows
+# mutably (once), the iterator of a loop (widest), a write through a reference
+# parameter that is read back (store) or that only the caller reads (fill),
+# and the body of a closure (tally). Each cut is refused, each reshaping passes.
+# A closure binds its argument to `v` where it is written, so `v` has a writer,
+# and the cut leaves that writer deciding a branch only.
+project reach library <<'SOURCE'
+struct Counter { n: usize }
+impl Counter {
+    fn take(&mut self) -> usize { self.n }
+}
+struct Slot { n: usize }
+fn once(a: usize, b: usize) -> usize {
+    let x = a + b;
+    Counter { n: x }.take()
+}
+fn widest(a: usize) -> usize {
+    let floor = a + 1usize;
+    let widths = [floor, 7usize, 9usize];
+    let mut best = 0usize;
+    for width in widths.iter() {
+        if *width > best { best = *width; }
+    }
+    best
+}
+fn store(slot: &mut Slot, a: usize) -> usize {
+    let y = a + 1usize;
+    slot.n = y;
+    slot.n
+}
+fn fill(out: &mut Vec<usize>, a: usize) {
+    let y = a + 2usize;
+    out.push(y);
+}
+fn tally(a: usize, b: usize) -> usize {
+    let pick = |v: usize| -> usize {
+        let mut best = 0usize;
+        if v > best { best = v; }
+        best
+    };
+    pick(a) + b
+}
+pub fn main() -> usize {
+    let mut slot = Slot { n: 0usize };
+    let mut out: Vec<usize> = Vec::new();
+    fill(&mut out, 1usize);
+    once(1usize, 2usize) + widest(3usize) + store(&mut slot, 4usize) + out[0usize] + tally(3usize, 4usize)
+}
+SOURCE
+change reach-cut <<'CHANGE'
+change "drop what flowed"
+replace body once {
+    let x = a + b;
+    Counter { n: a }.take()
+}
+replace body widest {
+    let floor = a + 1usize;
+    let widths = [0usize, 7usize, 9usize];
+    let mut best = 0usize;
+    for width in widths.iter() {
+        if *width > best { best = *width; }
+    }
+    best
+}
+replace body store {
+    let y = a + 1usize;
+    slot.n = a;
+    slot.n
+}
+replace body fill {
+    let y = a + 2usize;
+    out.push(a);
+}
+replace body tally {
+    let pick = |v: usize| -> usize {
+        let mut best = 0usize;
+        if v > best { let best = v; }
+        best
+    };
+    pick(a) + b
+}
+CHANGE
+mapfile -t fill < <(proven value@fill)
+mapfile -t once < <(proven value@once)
+mapfile -t store < <(proven value@store)
+mapfile -t tally < <(proven value@tally)
+mapfile -t widest < <(proven value@widest)
+refuse E_EDIT_CLAIM 'no source was published' \
+    "${fill[@]}" 'claim "value@fill" keeps=writers verdict=REFUTED level=checked-ir instance="ir:fill" lost-update="y" parent-writers=25:1 candidate-writers=none new-binding-never-read=25:1' \
+    "${once[@]}" 'claim "value@once" keeps=writers verdict=REFUTED level=checked-ir instance="ir:once" lost-update="x" parent-writers=7:1 candidate-writers=none new-binding-never-read=7:1' \
+    "${store[@]}" 'claim "value@store" keeps=writers verdict=REFUTED level=checked-ir instance="ir:store" lost-update="y" parent-writers=20:1 candidate-writers=none new-binding-never-read=20:1' \
+    "${tally[@]}" 'claim "value@tally" keeps=writers verdict=REFUTED level=checked-ir instance="ir:tally" lost-update="best" parent-writers=30:1,31:23 candidate-writers=30:1 new-binding-never-read=31:9 lost-update="v" parent-writers=29:16 candidate-writers=none' \
+    "${widest[@]}" 'claim "value@widest" keeps=writers verdict=REFUTED level=checked-ir instance="ir:widest" lost-update="floor" parent-writers=11:1 candidate-writers=none new-binding-never-read=11:1' \
+    -- 'changes writers of value@fill' 'changes writers of value@once' 'changes writers of value@store' 'changes writers of value@tally' 'changes writers of value@widest'
+change reach-kept <<'CHANGE'
+change "the same flows, written the other way round"
+replace body once {
+    let x = b + a;
+    Counter { n: x }.take()
+}
+replace body widest {
+    let floor = 1usize + a;
+    let widths = [7usize, floor, 9usize];
+    let mut best = 0usize;
+    for width in widths.iter() {
+        if best < *width { best = *width; }
+    }
+    best
+}
+replace body store {
+    let y = 1usize + a;
+    slot.n = y;
+    slot.n
+}
+replace body fill {
+    let y = 2usize + a;
+    out.push(y);
+}
+replace body tally {
+    let pick = |v: usize| -> usize {
+        let mut best = 0usize;
+        if best < v { best = v; }
+        best
+    };
+    pick(a) + b
+}
+CHANGE
+accept "${fill[@]}" 'claim "value@fill" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
+    "${once[@]}" 'claim "value@once" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
+    "${store[@]}" 'claim "value@store" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
+    "${tally[@]}" 'claim "value@tally" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
+    "${widest[@]}" 'claim "value@widest" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=4'
+
+# A function declared in a block is named by the count of blocks above it, and a
+# function a macro generates has no text of its own. Both are still compared.
+project inner plain <<'SOURCE'
+fn first(a: usize) -> usize { a }
+fn f(a: usize, b: usize) -> usize {
+    fn g(v: usize) -> usize {
+        let mut best = 0usize;
+        if v > best { best = v; }
+        best
+    }
+    g(a) + b
+}
+macro_rules! def { ($name:ident, $p:ident, $body:expr) => { fn $name($p: usize) -> usize { $body } } }
+def!(made, a, { let x = a + 1usize; x });
+pub fn main() -> usize { first(1usize) + f(3usize, 4usize) + made(3usize) }
+SOURCE
+shifted() {
+    printf 'change "a helper in first, and another g"
+'
+    printf 'replace body first { fn h(v: usize) -> usize { v } h(a) }
+'
+    printf 'replace body "value@$block0::g" {\n        let mut best = 0usize;\n        %s\n        best\n    }\n' "$1"
+}
+mapfile -t first < <(proven value@first)
+mapfile -t f < <(proven value@f)
+mapfile -t g < <(proven 'value@$block0::g')
+change inner-shifted < <(shifted 'if v > best { let best = v; }')
+refuse E_EDIT_CLAIM 'no source was published' \
+    "${g[@]}" 'claim "value@$block0::g" keeps=writers verdict=REFUTED level=checked-ir instance="ir:$block0::g" lost-update="best" parent-writers=4:1,5:23 candidate-writers=4:1 new-binding-never-read=5:9' \
+    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    "${first[@]}" 'claim "value@first" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    -- 'changes writers of value@$block0::g'
+change inner-shifted-kept < <(shifted 'if best < v { best = v; }')
+accept "${g[@]}" 'claim "value@$block0::g" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
+    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    "${first[@]}" 'claim "value@first" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+mapfile -t made < <(proven value@made)
+change macro-cut <<'CHANGE'
+change "made returns its argument"
+replace item macro-invocation:0 { def!(made, a, { let x = a + 1usize; a }); }
+CHANGE
+refuse E_EDIT_CLAIM 'no source was published' \
+    "${made[@]}" 'claim "value@made" keeps=writers verdict=REFUTED level=checked-ir instance="ir:made" lost-update="x" parent-writers=11:15 candidate-writers=none new-binding-never-read=11:15' \
+    -- 'changes writers of value@made'
+change macro-kept <<'CHANGE'
+change "made adds from the other side"
+replace item macro-invocation:0 { def!(made, a, { let x = 1usize + a; x }); }
+CHANGE
+accept "${made[@]}" 'claim "value@made" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1'
+
+# A block added above renumbers the implementation blocks, and with them the
+# identity of every instance below. The instances of one item are still paired.
+project blocks plain <<'SOURCE'
+struct Held<'a> { value: &'a i64 }
+impl<'a> Held<'a> {
+    fn get(&self) -> i64 { *self.value }
+}
+pub fn main() -> i64 {
+    let n = 1i64;
+    let held = Held { value: &n };
+    held.get()
+}
+SOURCE
+change blocks-added-above <<'CHANGE'
+change "another block above"
+add to main.vva before "type@Held" {
+    struct Zero { w: i64 }
+    impl Zero { fn zero(&self) -> i64 { self.w - self.w } }
+}
+replace body "Held<'a>::get" { *self.value + 0i64 }
+CHANGE
+mapfile -t held < <(proven "Held<'a>::get")
+accept "${held[@]}" "claim \"Held<'a>::get\" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0"
 
 # 4. Contracts and callers, in both directions, and a generic function nothing instantiates.
 project promises plain <<'SOURCE'
@@ -411,6 +691,36 @@ accept "${main_kept[@]}" 'claim "value@main" keeps=writers verdict=PROVEN level=
     'claim "value@step" gives-up=callers verdict=UNDECIDED level=checked-ir reason=signature-changed same-signature=VIOLATED instance="ir:step"' \
     'claim "value@step" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 
+# A type the signature names gains a field. The signature is the same as
+# written and no contract observes it, so the callers are kept.
+project named plain <<'SOURCE'
+struct Pile { n: usize }
+impl Pile {
+    fn count(&self) -> usize { self.n }
+}
+pub fn main() -> usize {
+    let p = Pile { n: 3usize };
+    p.count()
+}
+SOURCE
+change named-field-added <<'CHANGE'
+change "a spare field"
+replace item "type@Pile" { struct Pile { n: usize, spare: usize } }
+replace body Pile::count { self.n + self.spare }
+replace body main {
+    let p = Pile { n: 3usize, spare: 0usize };
+    p.count()
+}
+CHANGE
+accept 'claim "Pile::count" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
+    'claim "Pile::count" keeps=authority verdict=PROVEN level=checked-ir instances=1' \
+    'claim "Pile::count" keeps=callers verdict=PROVEN level=checked-ir instances=1 signature=as-written' \
+    'claim "Pile::count" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    'claim "value@main" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@main" keeps=authority verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@main" keeps=callers verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@main" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1'
+
 # 5. Authority: a new host operation is refused, and shown when given up.
 project effects library <<'SOURCE'
 fn report(out: &mut Stdout, value: i64) -> i64 { value + 1i64 }
@@ -433,6 +743,28 @@ accept 'claim "value@report" keeps=contracts verdict=PROVEN level=checked-ir ins
     "claim \"value@report\" gives-up=authority $gained" \
     'claim "value@report" keeps=callers verdict=PROVEN level=checked-ir instances=1' \
     'claim "value@report" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+
+# A closure the function hands back is part of what the function may do.
+project handed library <<'SOURCE'
+fn make(value: i64) -> impl Fn(&mut Stdout) -> i64 { move |o: &mut Stdout| { value + 1i64 } }
+pub fn main(mut out: Stdout) -> i64 { let g = make(41i64); g(&mut out) }
+SOURCE
+mapfile -t make < <(proven value@make)
+change handed-gained <<'CHANGE'
+change "the returned closure writes"
+replace body make { move |o: &mut Stdout| { let _ = o.write(b"x\n"); value + 1i64 } }
+CHANGE
+refuse E_EDIT_CLAIM 'no source was published' \
+    'claim "value@make" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@make" keeps=authority verdict=REFUTED level=checked-ir instance="ir:make" gained="stdout_write"' \
+    'claim "value@make" keeps=callers verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@make" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    -- 'changes authority of value@make'
+change handed-kept <<'CHANGE'
+change "the returned closure adds two"
+replace body make { move |o: &mut Stdout| { value + 2i64 } }
+CHANGE
+accept "${make[@]}" 'claim "value@make" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 
 # 6. The written form: every operation, source that holds braces in strings,
 # characters and comments, and a module named by its file.
@@ -529,6 +861,26 @@ form=(--change "$fixture/form-fault.change" --request "$fixture/form-json-path.j
 name=form-two-requests
 refuse E_USAGE 'edit accepts one of --change, --request or --against'
 
+# Escaped characters: a backslash, and a quote beside a brace.
+project escapes plain <<'SOURCE'
+fn kind(c: char) -> i64 { 0i64 }
+fn other(c: char) -> i64 { 0i64 }
+pub fn main() -> i64 { kind('a') + other('b') }
+SOURCE
+change form-escapes <<'CHANGE'
+change "escaped characters"
+replace body kind {
+    if c == '\\' { 1i64 } else { 0i64 }
+}
+replace body other {
+    match c { '\''|'}' => 1i64, _ => 0i64 }
+}
+CHANGE
+mapfile -t kind < <(proven value@kind)
+mapfile -t other < <(proven value@other)
+accept "${kind[@]}" 'claim "value@kind" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    "${other[@]}" 'claim "value@other" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+
 # 7. A library file. The two programs are compared as SOURCE demands them, and
 # every library body of the candidate is admitted in a pass of its own. Where
 # the comparison needs a function SOURCE never calls, both sides are elaborated
@@ -603,5 +955,5 @@ request library-require <<'JSON'
 JSON
 accept
 validation all
-printf 'ok change cases=%s; expected=48 %s\n' "$cases" "$([[ $cases == 48 ]] && echo complete || echo partial)"
-[[ $cases == 48 ]]
+printf 'ok change cases=%s; expected=62 %s\n' "$cases" "$([[ $cases == 62 ]] && echo complete || echo partial)"
+[[ $cases == 62 ]]
