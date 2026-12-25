@@ -1,0 +1,19 @@
+// expect: reject E_BORROW
+// The next node is another object with another text, also beside an erased owner.
+trait Shape { fn area(&self) -> i64; }
+struct Square(i64);
+impl Shape for Square { fn area(&self) -> i64 { self.0 } }
+struct Node<'a> { shape: Box<dyn Shape>, text: &'a str, next: Option<&'a Node<'a>> }
+struct Walk<'a> { cur: &'a Node<'a> }
+impl<'a> Walk<'a> { fn step(&mut self) { if let Some(next) = self.cur.next { self.cur = next; } } }
+fn main() -> i64 {
+    let one = String::from("one");
+    let mut two = String::from("three");
+    let b = Node { shape: Box::new(Square(1)), text: &two, next: None };
+    let a = Node { shape: Box::new(Square(2)), text: &one, next: Some(&b) };
+    let mut w = Walk { cur: &a };
+    w.step();
+    let text = w.cur.text;
+    two.push_str("a longer text that moves the buffer");
+    text.len() as i64
+}

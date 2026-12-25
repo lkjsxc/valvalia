@@ -1,0 +1,16 @@
+// expect: value 42
+// A shared cursor moves on into a tree that an erased node owns.
+trait Inner { fn next(&self) -> &Tree; }
+struct Hold { t: Tree }
+impl Inner for Hold { fn next(&self) -> &Tree { &self.t } }
+struct Tree { v: i64, kids: Vec<Box<dyn Inner>> }
+struct Walk<'a> { cur: &'a Tree }
+impl<'a> Walk<'a> { fn down(&mut self) { self.cur = self.cur.kids[0].next(); } }
+fn main() -> i64 {
+    let mut root = Tree { v: 7, kids: vec![Box::new(Hold { t: Tree { v: 42, kids: Vec::new() } })] };
+    let mut w = Walk { cur: &root };
+    w.down();
+    let r = w.cur.v;
+    root.kids = Vec::new();
+    r + root.v - 7
+}

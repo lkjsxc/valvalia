@@ -1,0 +1,17 @@
+// expect: reject E_BORROW 14
+// The number lies in the node that the write frees, though the caller names it by the root.
+trait Inner { fn next(&self) -> &Tree; }
+struct Hold { t: Tree }
+impl Inner for Hold { fn next(&self) -> &Tree { &self.t } }
+struct Tree { v: i64, kids: Vec<Box<dyn Inner>> }
+struct Walk<'a> { cur: &'a Tree }
+impl<'a> Walk<'a> { fn down(&mut self) { self.cur = self.cur.kids[0].next(); } }
+fn main() -> i64 {
+    let mut root = Tree { v: 7, kids: vec![Box::new(Hold { t: Tree { v: 42, kids: Vec::new() } })] };
+    let mut w = Walk { cur: &root };
+    w.down();
+    let p = &w.cur.v;
+    root.kids = Vec::new();
+    let other = Box::new(Hold { t: Tree { v: 99, kids: Vec::new() } });
+    *p + other.t.v - 99
+}

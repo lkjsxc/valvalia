@@ -45,10 +45,10 @@ fn slot(types: &[Type], function: &Function, address: &Origin) -> bool {
     // A caller keeps its exact name for the holder when the slot moves on without
     // a taken result. Unless it is a slice, the referent may then have no proper
     // part of its own type: the name would stand for other storage, whose tags
-    // and contents differ.
+    // and contents differ. An erased owner could hide such a part.
     let TypeKind::Ref { inner, mutable: true } = types[ty].kind else { return false; };
     borrowed && (matches!(types[inner].kind, TypeKind::Slice { .. }) || !classes::same_knot(types, inner, inner))
-        && classes::one_inventory(types, function, address)
+        && classes::one_inventory(types, function, address, false)
 }
 fn selected(types: &[Type], function: &Function, input: &InputLeaf) -> Option<Origin> {
     if input.index >= function.params { return None; }

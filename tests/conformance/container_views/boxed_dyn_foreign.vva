@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// The new view lies in no storage that the caller lent for this element.
+trait Shape { fn area(&self) -> i64; }
+fn put(views: &mut Vec<&Box<dyn Shape>>, other: &Box<dyn Shape>) { views[0] = other; }
+fn main() -> i64 { 42 }

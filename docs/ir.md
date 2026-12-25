@@ -1005,7 +1005,9 @@ sources is static, or is the entry referent or an owned part of it, and it has n
 parents. The caller goes on naming the lent referent and reads the views stored
 behind it by their classes. So the referent's type, or a slice's element type, must
 not reach itself through a reference, a cell or an erased type: the same type there
-is another object whose views the caller does not name. A stored exclusive view
+is another object whose views the caller does not name. An erased type in a box is no
+such case: an owning dynamic binding refuses a payload with views, so nothing is
+hidden there. A stored exclusive view
 follows the rule for [taken views](#taken-views).
 
 An access that reads the stored reference reads its storage, and
@@ -1738,7 +1740,8 @@ through exclusive references, struct fields and enum fields only. No type on the
 path contains itself. The slot's referent, or its element type, must not reach
 itself through a reference, a cell or an erased type. A referent that is not a
 slice must not contain its own type at all: a slot may move on without a taken
-result, and the caller would then use the name of the whole for that part. Two
+result, and the caller would then use the name of the whole for that part. An erased
+type in a box counts here too: its payload may own such a part. Two
 selected slots are equal, or neither is a prefix of the other. The leaf is no store and no
 `disjoint` leaf. Binary origin tag 5 precedes the parameter index and selector.
 

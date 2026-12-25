@@ -1,0 +1,22 @@
+// expect: value 42
+// A callee orders views of boxed trait objects. An erased owner holds no view
+// that a later read could look for, so every element serves for every other.
+trait Shape { fn area(&self) -> i64; }
+struct Square(i64);
+impl Shape for Square { fn area(&self) -> i64 { self.0 * self.0 } }
+struct Strip { width: i64, inner: Box<dyn Shape> }
+impl Shape for Strip { fn area(&self) -> i64 { self.width * self.inner.area() } }
+fn order(shapes: &[Box<dyn Shape>]) -> i64 {
+    let mut views: Vec<&Box<dyn Shape>> = shapes.iter().collect();
+    views.sort_by(|a, b| a.area().cmp(&b.area()));
+    let least = views[0].area();
+    views.swap(0, 2);
+    let most = views[0].area();
+    views.reverse();
+    views.sort_by_key(|shape| -shape.area());
+    views.retain(|shape| shape.area() != 9);
+    most * 2 + least * 2 + views.len() as i64
+}
+fn main() -> i64 {
+    order(&[Box::new(Square(4)), Box::new(Strip { width: 1, inner: Box::new(Square(2)) }), Box::new(Square(3))])
+}

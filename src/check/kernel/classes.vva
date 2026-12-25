@@ -474,10 +474,11 @@ pub(super) fn install(state: &mut State, mut loan: Loan, types: &[Type], functio
 // - a part of a slice is a run of its elements, which have one class;
 // - behind a reference the same type can be another object with other views. So
 //   the type must not reach itself through one. A cell counts as a reference:
-//   its payload has no name. A dynamic or callable type hides what it reaches.
+//   its payload has no name. A dynamic or callable type hides what it reaches,
+//   except in a box, whose payload has no views.
 pub(super) fn advances(types: &[Type], function: &Function, address: &Origin, loan: &Loan) -> bool {
     !loan.sources.is_empty() && loan.sources.iter().all(|source| advanced(address, loan, source))
-        && one_inventory(types, function, address)
+        && one_inventory(types, function, address, true)
 }
 fn advanced(address: &Origin, loan: &Loan, source: &SourceBound) -> bool {
     let original = entry(address);
@@ -485,7 +486,11 @@ fn advanced(address: &Origin, loan: &Loan, source: &SourceBound) -> bool {
         || source.cut == original.cut && source.partitions.is_empty()
             && is_prefix(&original.origin.projections, &source.origin.projections) && source.origin.root == original.origin.root)
 }
-pub(super) fn one_inventory(types: &[Type], function: &Function, address: &Origin) -> bool {
+// `boxed` admits an erased owner. It holds no view at any depth, because
+// `dyn_objects::binding` refuses a payload that has one, but it may hide an owned
+// part of the referent's own type. A shared view may move on into such a part.
+// An exclusive one may not: `same_knot` does not see through an erased type.
+pub(super) fn one_inventory(types: &[Type], function: &Function, address: &Origin, boxed: bool) -> bool {
     let Some(mut ty) = base(types, function, &address.root) else { return false; };
     for projection in &entry(address).origin.projections {
         let Some(next) = concrete_step(types, ty, projection) else { return false; };
@@ -498,6 +503,7 @@ pub(super) fn one_inventory(types: &[Type], function: &Function, address: &Origi
         if crossed && at == ty { return false; }
         if !seen.insert((at, crossed)) { continue; }
         match &types[at].kind {
+            TypeKind::Box { inner } if boxed && matches!(types[*inner].kind, TypeKind::Dyn { .. }) => {}
             TypeKind::Dyn { .. } | TypeKind::Function { .. } => return false,
             TypeKind::Ref { inner, .. } | TypeKind::Rc { inner } | TypeKind::Weak { inner } | TypeKind::Cell { inner } | TypeKind::RefCell { inner }
                 | TypeKind::Guard { reference: inner, .. } => pending.push((*inner, true)),
@@ -525,7 +531,7 @@ pub(super) fn external(
                 input.origin.root == source.origin.root && input.cut == source.cut
                 && is_prefix(&input.origin.projections, &source.origin.projections)) { continue; }
         }
-        if advanced(address, loan, source) && one_inventory(types, function, address) { continue; }
+        if advanced(address, loan, source) && one_inventory(types, function, address, true) { continue; }
         return Err(error(line, "E_BORROW", "write changes external view provenance without a declared mutation contract"));
     }
     Ok(())

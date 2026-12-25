@@ -1,0 +1,137 @@
+valvalia-ir 1
+# expect: reject E_BORROW
+# A20 behind an erased owner. The slot moves on into a part of its own type that a dyn hides.
+# The caller would write that part under the name of the whole, and read the wrong variant.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "T" enum move
+variant "Leaf" "0" 4
+variant "Node" "0" 8
+endtype
+type "Box<Inner>" box 15
+type "&mut T" ref mut 7
+type "At" enum move
+variant "None"
+variant "Some" "0" 9
+endtype
+type "Cur" struct move "at" 10
+type "&mut Cur" ref mut 11
+type "&mut At" ref mut 10
+type "&mut &mut T" ref mut 9
+type "Inner" dyn
+slot "next" mut 9
+slot-return-leaf 0 bound 0
+endtype
+type "&mut Inner" ref mut 15
+type "Hold" struct move "t" 7
+type "&mut Hold" ref mut 17
+type "Box<Hold>" box 17
+witness owned 15 17 none 2
+fn "advance" 1 0
+local "c" 12 let
+local "slot" 13 let
+local "none" 10 let
+local "old" 10 let
+local "some" 1 let
+local "node" 9 let
+local "inside" 1 let
+local "o" 16 let
+local "b" 9 let
+local "filled" 10 let
+local "slot2" 13 let
+local "old2" 10 let
+local "$" 0 let
+@1 borrow 1 mut 0 deref field 0
+@2 variant 2 0
+@3 intrinsic 3 "replace" 1 2
+@4 tag-test-place 4 1 3
+@5 if 4
+@6 read 5 move 3 variant 1 0
+@7 drop 3
+@8 tag-test-place 6 1 5 deref
+@9 if 6
+@10 borrow 7 mut 5 deref variant 1 0 deref
+@11 drop 5
+@12 dyn-call 8 7 0
+@13 variant 9 1 8
+@14 borrow 10 mut 0 deref field 0
+@15 intrinsic 11 "replace" 10 9
+@16 drop 11
+@17 else
+@18 drop 5
+@19 end
+@20 else
+@21 drop 3
+@22 end
+@23 drop 0
+@24 unit 12
+@25 return 12
+endfn
+fn "probe" 0 4
+local "n" 4 let
+local "leaf" 7 let
+local "hold" 17 let
+local "made" 7 let
+local "head" 7 mut
+local "view" 9 let
+local "at" 10 let
+local "made2" 11 let
+local "cur" 11 mut
+local "arg" 12 let
+local "$" 0 let
+local "slot" 13 let
+local "some" 1 let
+local "cell" 14 let
+local "q" 9 let
+local "seven" 4 let
+local "new" 7 let
+local "old" 7 let
+local "x" 4 let
+local "boxed" 19 let
+local "erased" 8 let
+@41 int 0 65
+@42 variant 1 0 0
+@43 struct 2 1
+@44 intrinsic 19 "box_new" 2
+@45 dyn-bind 20 0 19
+@46 variant 3 1 20
+@47 assign 3 4
+@48 borrow 5 mut 4
+@49 variant 6 1 5
+@50 struct 7 6
+@51 assign 7 8
+@52 borrow 9 mut 8
+@53 call 10 0 9
+@54 drop 10
+@55 borrow 11 mut 8 field 0
+@56 tag-test-place 12 1 11 deref
+@57 if 12
+@58 borrow 13 mut 11 deref variant 1 0
+@59 drop 11
+@60 borrow 14 mut 13 deref deref
+@61 drop 13
+@62 int 15 7
+@63 variant 16 0 15
+@64 intrinsic 17 "replace" 14 16
+@65 drop 8
+@66 drop 17
+@67 else
+@68 trap "none"
+@69 end
+@70 read 18 copy 4 variant 0 0
+@71 drop 4
+@72 return 18
+endfn
+fn "next" 1 9
+return-leaf 0 bound 0
+local "self" 18 let
+local "t" 9 let
+@101 borrow 1 mut 0 deref field 0
+@102 drop 0
+@103 return 1
+endfn
