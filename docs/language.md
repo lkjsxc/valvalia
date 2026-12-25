@@ -1857,7 +1857,8 @@ as in `sort_by(Ord::cmp)`, for a type
 The path of a method, an associated function or a tuple constructor
 [is a value](../tests/conformance/trait_paths/values.vva) where nothing calls it:
 `map(String::len)`, `map(Shape::Line)`, `unwrap_or_else(Vec::new)`. The value is the
-closure that calls the path. It takes
+closure that calls the path. A path on `str` types its call too,
+[as in `map(str::trim)`](../tests/conformance/trait_paths/str_values.vva). It takes
 [as many arguments](../tests/conformance/trait_paths/reject_value_count.vva) as the function,
 sees [no private one](../tests/conformance/trait_paths/reject_value_private.vva), and its result
 [borrows from its argument](../tests/conformance/trait_paths/reject_value_view.vva) as in the call.

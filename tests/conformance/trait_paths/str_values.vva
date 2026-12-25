@@ -1,0 +1,20 @@
+// expect: value 141
+// witness: {}
+// A path on the primitive str types its call, so nothing else must state the result.
+trait Size { fn size(&self) -> usize; }
+impl Size for str { fn size(&self) -> usize { self.len() } }
+pub fn probe() -> i64 {
+    let parts: Vec<_> = "a | bc|d ".split('|').map(str::trim).collect();
+    let mut total = parts.len() * 10 + parts[1].len();
+    let closed: Vec<_> = "a | bc|d ".split('|').map(|part| str::trim(part)).collect();
+    total += closed[2].len();
+    let upper: Vec<_> = "x yz".split(' ').map(str::to_uppercase).collect();
+    if upper[1] == "YZ" { total += 5; }
+    let sizes: Vec<_> = "a|bc".split('|').map(str::size).collect();
+    total += sizes[0] * 10 + sizes[1];
+    let mut rest = "x| ab ".split('|');
+    rest.next();
+    let kept = rest.next().map(str::trim).filter(|part| !part.is_empty()).map(str::to_owned);
+    if kept.unwrap() == "ab" { total += 90; }
+    total as i64 + 1
+}

@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The part keeps the borrow of the text that it was trimmed from.
+pub fn probe() -> i64 {
+    let first;
+    { let text = String::from(" ab "); first = Some(text.as_str()).map(str::trim); }
+    first.unwrap().len() as i64
+}

@@ -1,0 +1,8 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0308"}
+// The path gives the type that str's method returns and no other.
+pub fn probe() -> i64 {
+    let parts: Vec<_> = "a | bc".split('|').map(str::trim).collect();
+    let first: String = parts[0];
+    first.len() as i64
+}

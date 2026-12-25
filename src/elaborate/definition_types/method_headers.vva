@@ -657,7 +657,7 @@ impl Infer<'_, '_> {
                         item.methods.iter().any(|index| self.source.functions[*index].name.as_str() == name)) { return Ok(result); }
                     return self.builtin_member_header(callee, receiver, method, arguments, span);
                 }
-                if !matches!(owner, "bool" | "char" | "f32" | "f64") && !integer_name(owner) { return Ok(result); }
+                if !matches!(owner, "bool" | "char" | "str" | "f32" | "f64") && !integer_name(owner) { return Ok(result); }
                 self.atom(owner)
             }
         };
