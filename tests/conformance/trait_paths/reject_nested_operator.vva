@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The text inside the vector keeps its loan through the generic call.
+use std::ops::Add;
+struct First;
+impl<'a, T> Add<&'a Vec<T>> for First { type Output = &'a T; fn add(self, all: &'a Vec<T>) -> &'a T { &all[0] } }
+fn sum<T, U: Add<T>>(left: U, right: T) -> U::Output { left + right }
+pub fn probe() -> usize {
+    let kept: &str;
+    { let text = String::from("gone"); let words = vec![text.as_str()]; kept = *sum(First, &words); }
+    kept.len()
+}
