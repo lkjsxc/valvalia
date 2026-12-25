@@ -56,6 +56,7 @@ fn complete_library(files: &mut Vec<source::SourceInput>) {
         "$std/vec_deque.vva".to_string(),
         "$std/binary_heap.vva".to_string(),
         "$std/core.vva".to_string(),
+        "$std/error.vva".to_string(),
         "$std/borrow.vva".to_string(),
         "$std/cell.vva".to_string(),
         "$std/rc.vva".to_string(),

@@ -1,0 +1,25 @@
+// expect: value 42
+// A program's error and the library's share one trait.
+use std::error::Error;
+use std::fmt;
+#[derive(Debug, PartialEq)]
+enum Fault { Missing(String), Line { at: usize } }
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Fault::Missing(key) => write!(f, "missing {}", key),
+            Fault::Line { at } => write!(f, "line {}", at),
+        }
+    }
+}
+impl Error for Fault {}
+struct Quiet;
+trait Code { fn code(&self) -> i64; }
+impl Code for Quiet { fn code(&self) -> i64 { 2 } }
+fn width<E: Error>(fault: E) -> i64 { fault.to_string().len() as i64 }
+fn main() -> i64 {
+    let number = "x".parse::<i64>().unwrap_err();
+    if width(number) != 29 || width(fmt::Error) != 45 { return 1; }
+    if format!("{:?}", Fault::Line { at: 3 }) != "Line { at: 3 }" { return 2; }
+    width(Fault::Missing(String::from("name"))) + width(Box::new(Fault::Line { at: 7 })) * 3 + Quiet.code() + 10
+}

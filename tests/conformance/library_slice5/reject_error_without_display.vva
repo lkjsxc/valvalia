@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+use std::error::Error;
+#[derive(Debug)]
+struct Fault;
+impl Error for Fault {}
+fn main() -> i64 { 42 }

@@ -1,0 +1,19 @@
+//! The trait that the errors of a program and of this library share: a message
+//! for people and a debug form. `source` and `dyn Error` wait for trait objects
+//! whose trait has supertraits.
+pub trait Error: crate::fmt::Debug + crate::fmt::Display {}
+impl<T: Error> Error for Box<T> {}
+impl Error for crate::fmt::Error {}
+impl Error for crate::io_values::Error {}
+impl Error for crate::str::ParseIntError {}
+impl Error for crate::str::ParseFloatError {}
+impl Error for crate::str::ParseBoolError {}
+impl Error for crate::str::Utf8Error {}
+impl Error for crate::string::FromUtf8Error {}
+impl Error for crate::char::ParseCharError {}
+impl Error for crate::num::TryFromIntError {}
+impl Error for crate::cell::BorrowError {}
+impl Error for crate::cell::BorrowMutError {}
+impl Error for crate::duration::TryFromFloatSecsError {}
+impl Error for crate::hash_map::TryReserveError {}
+impl Error for crate::net::AddrParseError {}

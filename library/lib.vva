@@ -36,6 +36,7 @@ mod io_values;
 pub mod iter;
 pub mod core;
 pub mod borrow;
+pub mod error;
 pub mod cell;
 pub mod rc;
 pub mod simd;
@@ -110,6 +111,9 @@ pub mod default {
 }
 
 mod alloc {
+    pub mod error {
+        pub use crate::error::Error;
+    }
     pub mod borrow {
         pub use crate::borrow::{Borrow, BorrowMut, Cow, ToOwned};
     }

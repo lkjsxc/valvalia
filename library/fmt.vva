@@ -792,6 +792,9 @@ impl Debug for bool {
         formatter.pad(if *self { "true" } else { "false" })
     }
 }
+impl Display for Error {
+    fn fmt(&self, formatter: &mut Formatter) -> Result { formatter.write_str("an error occurred when formatting an argument") }
+}
 impl Debug for Error {
     fn fmt(&self, formatter: &mut Formatter) -> Result { formatter.write_str("Error") }
 }
