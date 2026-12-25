@@ -291,8 +291,9 @@ fn compare(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8
     if request.claims {
         // What a written change between these two trees would have to give up.
         let none: [meaning::claims::Departure; 0] = [];
+        let places = meaning::places::places(&old_catalog, &before.source_inputs, &new_catalog, &after.source_inputs);
         let (rows, missing) = meaning::claims::rows(&old_catalog, old.original().checked(),
-            &new_catalog, new.original().checked(), &none)?;
+            &new_catalog, new.original().checked(), &places, &none)?;
         out.push_str(&rows);
         if !missing.is_empty() { out.push_str(&missing[1usize..]); out.push('\n'); }
     }
@@ -678,8 +679,9 @@ fn transact(world: &mut World, request: &Request, stats: &mut Stats, writer: &mu
     if let Some((title, _)) = &written {
         verdicts.push_str(&format!("change title={} operations={} departures={}\n", semantic::quote(title),
             operations.operations.len(), departures.len()));
+        let places = meaning::places::places(&old_catalog, &before.source_inputs, &new_catalog, &after.source_inputs);
         verdicts.push_str(&meaning::claims::decide(&old_catalog, old.original().checked(),
-            &new_catalog, new.original().checked(), &departures)?);
+            &new_catalog, new.original().checked(), &places, &departures)?);
     }
     prepared.verify(&draft)?;
     unchanged_inputs(world, &before, &after, Some(&prepared))?;

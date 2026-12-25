@@ -4,6 +4,10 @@
 //! gives a claim up in writing. Both programs were admitted whole before this
 //! runs; a claim decides nothing about admission.
 //!
+//! Before any claim comes the account: what the change touched, and what
+//! became of each function. A function whose pairing is not sure has its
+//! claims UNDECIDED; none goes without a line.
+//!
 //! The catalog maps each checked instance to its source item and each local
 //! to its name. Both maps are the producer's claims.
 use crate::{ir, semantic, semantic_facts};
@@ -80,12 +84,97 @@ fn inner(item: &semantic::Item) -> bool {
     bodied(item) && item.identity.contains("$block")
 }
 
-fn twins(catalog: &semantic::Catalog, like: &semantic::Item) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
-    for item in &catalog.items {
-        if inner(item) && item.parent == like.parent && item.name == like.name { found.push(item.identity.clone()); }
+/// The nearest item around an inner function whose identity counts no block:
+/// the function or type that every block on the way stands in.
+fn anchor(catalog: &semantic::Catalog, item: &semantic::Item) -> String {
+    let mut at = item.parent.clone();
+    let mut steps = 0usize;
+    while at.contains("$block") && steps < 64usize {
+        let Some(index) = catalog.by_identity.get(&at) else { break; };
+        at = catalog.items[*index].parent.clone();
+        steps += 1usize;
+    }
+    unnumbered(&at)
+}
+
+/// The inner functions of one name that stand in the same item, in source
+/// order. The item is compared without its ordinals, which move like the
+/// function's own, and by the nearest item around it that has none.
+fn family(catalog: &semantic::Catalog, parent: &str, around: &str, name: &str) -> Vec<usize> {
+    let mut found: Vec<usize> = Vec::new();
+    for (index, item) in catalog.items.iter().enumerate() {
+        if !inner(item) || item.name != name || unnumbered(&item.parent) != parent || anchor(catalog, item) != around { continue; }
+        let mut at = found.len();
+        found.push(index);
+        while at > 0usize {
+            let above = &catalog.items[found[at - 1usize]];
+            if above.file < item.file || (above.file == item.file && above.start <= item.start) { break; }
+            found[at] = found[at - 1usize];
+            found[at - 1usize] = index;
+            at -= 1usize;
+        }
     }
     found
+}
+
+/// What the pairing says of one function of the parent that has a body.
+struct Ruled {
+    identity: String,
+    /// The candidate's function. Empty when there is none, or several could be meant.
+    twin: String,
+    /// Several functions of the candidate could be meant.
+    unsure: bool,
+    /// The text of the two differs, or their generated body or signature.
+    differs: bool,
+    /// An inner function with others of its name in its item, before or after.
+    among: bool,
+}
+
+/// Every function of the parent that has a body, with the function the
+/// candidate has for it, and the candidate's inner functions that could not be
+/// told apart. A function is paired by its identity. An inner function never
+/// is: a block added above gives its identity to another function. Nor by its
+/// text: a copy placed elsewhere would stand in for it. It is paired by the
+/// item it stands in, its name and its place among the functions of that name
+/// there.
+fn ruled(before: &semantic::Catalog, after: &semantic::Catalog) -> (Vec<Ruled>, BTreeSet<String>) {
+    let mut result: Vec<Ruled> = Vec::new();
+    let mut loose: BTreeSet<String> = BTreeSet::new();
+    for (identity, index) in &before.by_identity {
+        let old = &before.items[*index];
+        if !bodied(old) { continue; }
+        let mut entry = Ruled { identity: identity.clone(), twin: String::new(), unsure: false, differs: false, among: false };
+        if !inner(old) {
+            if let Some(other) = after.by_identity.get(identity) {
+                let new = &after.items[*other];
+                if bodied(new) {
+                    entry.twin = identity.clone();
+                    entry.differs = differs(old, new);
+                }
+            }
+            result.push(entry);
+            continue;
+        }
+        let parent = unnumbered(&old.parent);
+        let around = anchor(before, old);
+        let here = family(before, &parent, &around, &old.name);
+        let there = family(after, &parent, &around, &old.name);
+        entry.among = here.len() > 1usize || there.len() > 1usize;
+        let mut rank = 0usize;
+        while rank < here.len() && here[rank] != *index { rank += 1usize; }
+        if there.is_empty() {
+            // The candidate has no function of that name there.
+        } else if here.len() != there.len() || rank == here.len() {
+            entry.unsure = true;
+            for other in &there { loose.insert(after.items[*other].identity.clone()); }
+        } else {
+            let new = &after.items[there[rank]];
+            entry.twin = new.identity.clone();
+            entry.differs = differs(old, new);
+        }
+        result.push(entry);
+    }
+    (result, loose)
 }
 
 /// The functions with a body on both sides whose body or text differs, as the
@@ -93,28 +182,131 @@ fn twins(catalog: &semantic::Catalog, like: &semantic::Item) -> Vec<String> {
 /// inner function of the parent cannot be told apart from another one.
 pub fn altered(before: &semantic::Catalog, after: &semantic::Catalog) -> Vec<(String, String)> {
     let mut result: Vec<(String, String)> = Vec::new();
-    for (identity, index) in &before.by_identity {
-        let old = &before.items[*index];
-        if !bodied(old) { continue; }
-        if let Some(other) = after.by_identity.get(identity) {
-            let new = &after.items[*other];
-            if !inner(old) || new.parent == old.parent {
-                if bodied(new) && differs(old, new) { result.push((identity.clone(), identity.clone())); }
-                continue;
-            }
-        }
-        if !inner(old) { continue; }
-        // Pair it by the item it stands in and its name.
-        let here = twins(before, old);
-        let there = twins(after, old);
-        if here.len() == 1usize && there.len() == 1usize {
-            let new = &after.items[*after.by_identity.get(&there[0usize]).unwrap()];
-            if differs(old, new) { result.push((identity.clone(), there[0usize].clone())); }
-        } else if !there.is_empty() || (old.parent.contains("$block") && !after.by_identity.contains_key(&old.parent)) {
-            result.push((identity.clone(), String::new()));
+    for entry in &ruled(before, after).0 {
+        if entry.unsure || (!entry.twin.is_empty() && entry.differs) {
+            result.push((entry.identity.clone(), entry.twin.clone()));
         }
     }
     result
+}
+
+/// A function of the parent whose claims are decided, or cannot be.
+struct Entry {
+    identity: String,
+    /// The candidate's function, or nothing when none is held to be this one.
+    twin: String,
+    /// Why none is, or nothing.
+    reason: String,
+}
+
+/// An item that carries no claim and is told apart by its identity alone.
+fn unclaimed(item: &semantic::Item) -> bool {
+    if !item.generated_from.is_empty() { return false; }
+    if item.kind == "function" { return item.body.is_none(); }
+    matches!(item.kind.as_str(), "struct" | "enum" | "alias" | "constant" | "trait")
+}
+
+/// The account of a change, made before any claim is decided: every function
+/// with a body that the text of the change touched, or that the pairing sees
+/// altered, with what became of it, and every other item the change altered,
+/// added or removed. A function is `paired` and its claims are decided,
+/// `not-matched` and its claims are UNDECIDED, or `excluded` and carries none.
+///
+/// The pairing is `ruled`; what was touched and where a name stands come from
+/// the text alone (`places`). A function that the text touched cannot end
+/// without a line here. An inner function is paired only when the function
+/// that the pairing gives it stands where it stood; when the change replaced
+/// its name, only when no other function of that name is in its item.
+fn account(before: &semantic::Catalog, after: &semantic::Catalog, places: &super::places::Places) -> (String, Vec<Entry>) {
+    let (pairs, loose) = ruled(before, after);
+    let mut lines = String::new();
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut taken: BTreeSet<String> = BTreeSet::new();
+    let mut held: BTreeSet<String> = BTreeSet::new();
+    for (_, there) in &places.stands { held.insert(there.clone()); }
+    let mut paired = 0usize;
+    let mut unmatched = 0usize;
+    let mut excluded = 0usize;
+    for entry in &pairs {
+        let old = &before.items[*before.by_identity.get(&entry.identity).unwrap()];
+        let authored = old.generated_from.is_empty();
+        let touched = if authored { places.touched.contains(&entry.identity) } else { entry.differs };
+        let stands = places.stands.get(&entry.identity);
+        let place = if !authored { "generated".to_string() } else {
+            match stands {
+                Some(there) => { if *there == entry.twin { "same".to_string() } else { semantic::quote(there) } }
+                None => "none".to_string(),
+            }
+        };
+        if !entry.twin.is_empty() { taken.insert(entry.twin.clone()); }
+        if entry.unsure {
+            lines.push_str(&format!("account {} not-matched reason=count-changed place={place}\n", semantic::quote(&entry.identity)));
+            entries.push(Entry { identity: entry.identity.clone(), twin: String::new(), reason: "inner-function-not-paired".to_string() });
+            unmatched += 1usize;
+            continue;
+        }
+        if entry.twin.is_empty() {
+            let reason = if after.by_identity.contains_key(&entry.identity) { "no-body" } else { "removed" };
+            lines.push_str(&format!("account {} excluded reason={reason} place={place}\n", semantic::quote(&entry.identity)));
+            excluded += 1usize;
+            continue;
+        }
+        // Untouched, and the same text as the function paired with it.
+        if !touched && !entry.differs { continue; }
+        let mut sure = true;
+        if authored && inner(old) {
+            sure = match stands {
+                Some(there) => *there == entry.twin,
+                None => !entry.among && !held.contains(&entry.twin),
+            };
+        }
+        if !sure {
+            let reason = if stands.is_some() { "place-differs" } else { "no-place" };
+            lines.push_str(&format!("account {} not-matched reason={reason} place={place} rule={}\n",
+                semantic::quote(&entry.identity), semantic::quote(&entry.twin)));
+            entries.push(Entry { identity: entry.identity.clone(), twin: String::new(), reason: "inner-function-not-paired".to_string() });
+            unmatched += 1usize;
+        } else if entry.differs {
+            lines.push_str(&format!("account {} paired={} place={place}\n", semantic::quote(&entry.identity), semantic::quote(&entry.twin)));
+            entries.push(Entry { identity: entry.identity.clone(), twin: entry.twin.clone(), reason: String::new() });
+            paired += 1usize;
+        } else {
+            lines.push_str(&format!("account {} excluded reason=same-text paired={} place={place}\n",
+                semantic::quote(&entry.identity), semantic::quote(&entry.twin)));
+            excluded += 1usize;
+        }
+    }
+    for (identity, index) in &after.by_identity {
+        if !bodied(&after.items[*index]) || taken.contains(identity) || loose.contains(identity) { continue; }
+        let reason = if before.by_identity.contains_key(identity) { "no-body" } else { "added" };
+        lines.push_str(&format!("account {} excluded reason={reason}\n", semantic::quote(identity)));
+        excluded += 1usize;
+    }
+    for (identity, index) in &before.by_identity {
+        let old = &before.items[*index];
+        if !unclaimed(old) { continue; }
+        let change = match after.by_identity.get(identity) {
+            None => "removed",
+            Some(other) => {
+                let new = &after.items[*other];
+                // Its bodied functions are accounted for above; a trait is its heading.
+                if bodied(new) { continue; }
+                let same = if old.kind == "trait" && new.kind == "trait" { old.signature_digest == new.signature_digest }
+                    else { old.kind == new.kind && old.text_digest == new.text_digest };
+                if same { continue; }
+                "altered"
+            }
+        };
+        lines.push_str(&format!("account {} excluded reason=no-claim kind={} change={change}\n", semantic::quote(identity), old.kind));
+        excluded += 1usize;
+    }
+    for (identity, index) in &after.by_identity {
+        let new = &after.items[*index];
+        if !unclaimed(new) || before.by_identity.contains_key(identity) { continue; }
+        lines.push_str(&format!("account {} excluded reason=no-claim kind={} change=added\n", semantic::quote(identity), new.kind));
+        excluded += 1usize;
+    }
+    (format!("account level=source-claim paired={paired} not-matched={unmatched} excluded={excluded}\n{lines}"), entries)
 }
 
 struct Side<'a> {
@@ -269,11 +461,58 @@ fn closures(bodies: &BTreeMap<usize, Vec<usize>>, maker: &ir::Function) -> Vec<u
     found
 }
 
-/// The operations of one function and of every closure and erased value it
-/// or a function it calls constructs: what it may do, and what it may hand
-/// to someone else to do.
+/// The erased type behind a reference or an owning pointer, if there is one.
+fn erased(program: &ir::Program, ty: usize) -> Option<usize> {
+    let mut at = ty;
+    let mut steps = 0usize;
+    while steps < 8usize {
+        match &program.types[at].kind {
+            ir::TypeKind::Dyn { .. } => return Some(at),
+            ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } => at = *inner,
+            _ => return None,
+        }
+        steps += 1usize;
+    }
+    None
+}
+
+/// The type of a callable without the references to it.
+fn callable(program: &ir::Program, ty: usize) -> usize {
+    let mut at = ty;
+    let mut steps = 0usize;
+    while steps < 8usize {
+        match &program.types[at].kind {
+            ir::TypeKind::Ref { inner, .. } => at = *inner,
+            _ => return at,
+        }
+        steps += 1usize;
+    }
+    at
+}
+
+/// The functions bound into a callable of each type, anywhere in the program.
+fn bound(program: &ir::Program) -> BTreeMap<usize, Vec<usize>> {
+    let mut found: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for maker in &program.functions {
+        for instruction in &maker.body {
+            if let ir::Op::Bind { dst, function, .. } = &instruction.op {
+                let ty = callable(program, maker.locals[*dst].ty);
+                if !found.contains_key(&ty) { found.insert(ty, Vec::new()); }
+                found.get_mut(&ty).unwrap().push(*function);
+            }
+        }
+    }
+    found
+}
+
+/// The operations of one function and of every closure, erased value and
+/// value with a destructor that it or a function it calls constructs: what it
+/// may do, and what it may hand to someone else to do. A call through an
+/// erased value or a callable may be a call of any function that was put
+/// behind one of that type.
 fn reaching(program: &ir::Program, effects: &[BTreeSet<String>], start: usize) -> BTreeSet<String> {
     let bodies = closure_bodies(program);
+    let callables = bound(program);
     let mut found: BTreeSet<String> = BTreeSet::new();
     let mut seen: BTreeSet<usize> = BTreeSet::new();
     let mut pending: Vec<usize> = vec![start];
@@ -287,6 +526,27 @@ fn reaching(program: &ir::Program, effects: &[BTreeSet<String>], start: usize) -
                 ir::Op::DynBind { witness, .. } => {
                     for method in &program.dyn_witnesses[*witness].methods { pending.push(*method); }
                     if let Some(destructor) = program.dyn_witnesses[*witness].drop { pending.push(destructor); }
+                }
+                ir::Op::DynCall { callee, slot, .. } => {
+                    let interface = erased(program, program.functions[index].locals[*callee].ty);
+                    for witness in &program.dyn_witnesses {
+                        if (interface.is_none() || interface == Some(witness.interface)) && *slot < witness.methods.len() {
+                            pending.push(witness.methods[*slot]);
+                        }
+                    }
+                }
+                ir::Op::Invoke { callee, .. } => {
+                    let ty = callable(program, program.functions[index].locals[*callee].ty);
+                    if let Some(made) = callables.get(&ty) {
+                        for function in made { pending.push(*function); }
+                    }
+                }
+                // Whoever ends the value runs its destructor.
+                ir::Op::Struct { dst, .. } | ir::Op::Variant { dst, .. } => {
+                    let ty = program.functions[index].locals[*dst].ty;
+                    for entry in &program.destructors {
+                        if entry.0 == ty { pending.push(entry.1); }
+                    }
                 }
                 _ => {}
             }
@@ -457,14 +717,17 @@ fn writers(old: &Side<'_>, new: &Side<'_>) -> (&'static str, String) {
     ("PROVEN", format!("instances={} names={compared}", old.instances.len()))
 }
 
-/// One row per claim of every altered function, and the lines that would
-/// give up each kept claim that is not PROVEN. A claim given up is still decided.
+/// The account, then one row per claim of every function it pairs or cannot
+/// match, and the lines that would give up each kept claim that is not PROVEN.
+/// A claim given up is still decided.
 pub fn rows(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
-    after: &semantic::Catalog, new: &crate::check::CheckedProgram, departures: &[Departure]) -> Result<(String, String), String> {
-    let functions = altered(before, after);
+    after: &semantic::Catalog, new: &crate::check::CheckedProgram, places: &super::places::Places,
+    departures: &[Departure]) -> Result<(String, String), String> {
+    let (lines, functions) = account(before, after, places);
+    let mut report = lines;
     let mut given: BTreeSet<(String, String)> = BTreeSet::new();
     for departure in departures {
-        if !functions.iter().any(|pair| pair.0 == departure.identity) {
+        if !functions.iter().any(|entry| entry.identity == departure.identity) {
             return Err(format!("{} E_EDIT_CHANGE `changes {} of` names no function with a body whose text this change alters",
                 semantic::quote(&departure.identity), departure.claim));
         }
@@ -472,19 +735,18 @@ pub fn rows(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
             return Err(format!("{} E_EDIT_CHANGE `changes {} of` is written twice", semantic::quote(&departure.identity), departure.claim));
         }
     }
-    if functions.is_empty() { return Ok(("claims functions=0\n".to_string(), String::new())); }
+    if functions.is_empty() { return Ok((report, String::new())); }
     let old_contracts = semantic_facts::contracts(before, old)?;
     let new_contracts = semantic_facts::contracts(after, new)?;
     let old_effects = semantic_facts::reachable_effects(old);
     let new_effects = semantic_facts::reachable_effects(new);
-    let mut report = String::new();
     let mut missing = String::new();
-    for pair in &functions {
-        let identity = &pair.0;
-        let twin = &pair.1;
+    for entry in &functions {
+        let identity = &entry.identity;
+        let twin = &entry.twin;
         let parent = side(before, old.program(), identity);
         let candidate = side(after, new.program(), twin);
-        let uncovered = if twin.is_empty() { "reason=inner-function-not-paired".to_string() }
+        let uncovered = if !entry.reason.is_empty() { format!("reason={}", entry.reason) }
             else { coverage(&parent, &candidate) };
         let written = match (before.by_identity.get(identity), after.by_identity.get(twin)) {
             (Some(first), Some(second)) => before.items[*first].signature_digest == after.items[*second].signature_digest,
@@ -498,7 +760,9 @@ pub fn rows(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
                 else if name == "callers" { callers(&parent, &candidate, &old_contracts, &new_contracts, written) }
                 else { writers(&parent, &candidate) };
             let kept = !given.contains(&(identity.clone(), name.to_string()));
-            report.push_str(&format!("claim {} {}={name} verdict={verdict} level=checked-ir {detail}\n",
+            // The direction asked: the opposite of `certificate --policy`.
+            let asks = if name == "callers" { " asks=allowed-before=>allowed-now,promised-before=>promised-now" } else { "" };
+            report.push_str(&format!("claim {} {}={name} verdict={verdict} level=checked-ir{asks} {detail}\n",
                 semantic::quote(identity), if kept { "keeps" } else { "gives-up" }));
             if kept && verdict != "PROVEN" {
                 missing.push_str(&format!("\nchanges {name} of {}", spelled(identity)));
@@ -510,8 +774,9 @@ pub fn rows(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
 
 /// The rows of a written change. A kept claim that is not PROVEN refuses it.
 pub fn decide(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
-    after: &semantic::Catalog, new: &crate::check::CheckedProgram, departures: &[Departure]) -> Result<String, String> {
-    let (report, missing) = rows(before, old, after, new, departures)?;
+    after: &semantic::Catalog, new: &crate::check::CheckedProgram, places: &super::places::Places,
+    departures: &[Departure]) -> Result<String, String> {
+    let (report, missing) = rows(before, old, after, new, places, departures)?;
     if missing.is_empty() { return Ok(report); }
     Err(format!("transaction E_EDIT_CLAIM a claim this change keeps is not PROVEN; no source was published\n{report}To give a claim up, add its line to the change:{missing}"))
 }
