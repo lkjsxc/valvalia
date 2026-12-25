@@ -1,0 +1,18 @@
+// expect: value 0
+// witness: {}
+use std::collections::VecDeque;
+pub fn probe() -> usize {
+    let mut queue: VecDeque<usize> = (0..3usize).collect();
+    queue.pop_front();
+    queue.extend([5usize, 6]);
+    let more = vec![7usize, 8];
+    queue.extend(more.iter().map(|value| value * 2));
+    if queue.iter().fold(0, |all, value| all * 100 + *value) != 10205061416 { return 1; }
+    let names: VecDeque<String> = "a b".split(' ').map(|name| name.to_string()).collect();
+    if names.len() != 2 || names[1] != "b" { return 2; }
+    let parsed: Result<VecDeque<usize>, std::num::ParseIntError> = "1 x".split(' ').map(|text| text.parse::<usize>()).collect();
+    if parsed.is_ok() { return 3; }
+    let (even, odd): (VecDeque<usize>, VecDeque<usize>) = (0..5usize).partition(|value| value % 2 == 0);
+    if even.len() != 3 || odd.len() != 2 { return 4; }
+    0
+}

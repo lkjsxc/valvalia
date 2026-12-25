@@ -211,6 +211,18 @@ impl<T> VecDeque<T> {
     pub fn iter<'a>(&'a self) -> Iter<'a, T> {
         Iter { deque: self, front: 0, back: self.length }
     }
+    /// The iterator holds one exclusive slice, so a ring that passes the end of
+    /// its storage is first turned to start there. That moves each cell once.
+    pub fn iter_mut<'a>(&'a mut self) -> IterMut<'a, T> {
+        let length = self.length;
+        if length > self.slots.len() - self.head {
+            self.slots.rotate_left(self.head);
+            self.head = 0;
+        }
+        let (_, rest) = self.slots.as_mut_slice().split_at_mut(self.head);
+        let (occupied, _) = rest.split_at_mut(length);
+        IterMut { cells: occupied.iter_mut() }
+    }
 }
 impl<T> Drop for VecDeque<T> {
     fn drop(&mut self) { self.clear(); }
@@ -279,6 +291,26 @@ impl<'a, T> IntoIterator for &'a VecDeque<T> {
     fn into_iter(self) -> Iter<'a, T> { self.iter() }
 }
 
+pub struct IterMut<'a, T> { cells: crate::slice::IterMut<'a, Option<T>> }
+fn occupied<'a, T>(cell: &'a mut Option<T>) -> Option<&'a mut T> {
+    match cell { Some(value) => Some(value), None => None }
+}
+impl<'a, T> Iterator for IterMut<'a, T> {
+    type Item = &'a mut T;
+    fn next(&mut self) -> Option<&'a mut T> { occupied(self.cells.next()?) }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.cells.len()) }
+}
+impl<'a, T> DoubleEndedIterator for IterMut<'a, T> {
+    fn next_back(&mut self) -> Option<&'a mut T> { occupied(self.cells.next_back()?) }
+}
+impl<'a, T> crate::iter::ExactSizeIterator for IterMut<'a, T> {
+    fn len(&self) -> usize { self.cells.len() }
+}
+impl<'a, T> IntoIterator for &'a mut VecDeque<T> {
+    type IntoIter = IterMut<'a, T>;
+    fn into_iter(self) -> IterMut<'a, T> { self.iter_mut() }
+}
+
 pub struct IntoIter<T> { deque: VecDeque<T> }
 impl<T> Iterator for IntoIter<T> {
     type Item = T;
@@ -306,5 +338,18 @@ impl<T> crate::ops::Index<usize> for VecDeque<T> {
             Some(value) => value,
             None => panic!("Out of bounds access"),
         }
+    }
+}
+impl<T> crate::iter::Extend<T> for VecDeque<T> {
+    fn extend<I: IntoIterator>(&mut self, values: I) where I::IntoIter: Iterator<Item = T> {
+        let mut incoming = values.into_iter();
+        while let Some(value) = crate::iter::__valvalia_next(&mut incoming) { self.push_back(value); }
+    }
+}
+impl<T> crate::iter::FromIterator<T> for VecDeque<T> {
+    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
+        let mut result = Self::new();
+        <Self as crate::iter::Extend<T>>::extend(&mut result, values);
+        result
     }
 }

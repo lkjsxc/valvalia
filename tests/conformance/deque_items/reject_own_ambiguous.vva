@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 6
+// witness: {"rustCode":"E0034"}
+use std::collections::VecDeque;
+trait Own { fn into_iter(self) -> u8; }
+impl Own for &mut VecDeque<usize> { fn into_iter(self) -> u8 { 9 } }
+pub fn probe() -> u8 { let mut queue = VecDeque::from(vec![1usize]); (&mut queue).into_iter() }

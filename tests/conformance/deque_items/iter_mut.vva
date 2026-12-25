@@ -1,0 +1,56 @@
+// expect: value 0
+// witness: {}
+// Exclusive iteration in order, also over a ring that passes the end of its storage.
+use std::collections::VecDeque;
+trait Own { fn into_iter(&self) -> std::ops::Range<usize>; }
+impl Own for &mut VecDeque<usize> { fn into_iter(&self) -> std::ops::Range<usize> { 0..9 } }
+struct Job { name: String, tries: usize }
+struct Line { jobs: VecDeque<Job> }
+impl Line {
+    fn retry(&mut self) { for job in &mut self.jobs { job.tries += 1; job.name.push('!'); } }
+}
+fn wrapped() -> VecDeque<usize> {
+    let mut queue = VecDeque::with_capacity(4);
+    for value in 0..4usize { queue.push_back(value); }
+    queue.pop_front();
+    queue.pop_front();
+    queue.push_back(8);
+    queue
+}
+fn list(queue: &VecDeque<usize>) -> usize { queue.iter().fold(0, |all, value| all * 100 + *value) }
+pub fn probe() -> usize {
+    let mut queue = wrapped();
+    for value in &mut queue { *value += 10; }
+    if list(&queue) != 121318 { return 1; }
+    let mut queue = wrapped();
+    for (index, value) in queue.iter_mut().enumerate() { *value += 10 * index; }
+    if list(&queue) != 21328 { return 2; }
+    let mut queue = wrapped();
+    let mut count = 0;
+    for value in queue.iter_mut().rev() { count += 1; *value = count; }
+    if list(&queue) != 30201 { return 3; }
+    let mut queue = wrapped();
+    {
+        let mut items = queue.iter_mut();
+        let first = items.next().unwrap();
+        let last = items.next_back().unwrap();
+        std::mem::swap(first, last);
+        if items.len() != 1 { return 4; }
+        *items.next().unwrap() += 1;
+        if items.next().is_some() || items.next_back().is_some() { return 5; }
+    }
+    if list(&queue) != 80402 { return 6; }
+    queue.push_back(5);
+    if queue.pop_front() != Some(8) || list(&queue) != 40205 { return 7; }
+    if let Some(value) = queue.iter_mut().find(|value| **value == 2) { *value = 7; }
+    if list(&queue) != 40705 { return 8; }
+    if (&mut queue).into_iter().count() != 3 { return 9; }
+    let mut line = Line { jobs: VecDeque::new() };
+    line.jobs.push_back(Job { name: "a".to_string(), tries: 1 });
+    line.retry();
+    if line.jobs[0].tries != 2 || line.jobs[0].name != "a!" { return 10; }
+    let mut empty: VecDeque<usize> = VecDeque::new();
+    for value in &mut empty { *value = 1; }
+    if empty.iter_mut().next().is_some() { return 11; }
+    0
+}

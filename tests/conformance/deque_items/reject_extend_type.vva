@@ -1,0 +1,4 @@
+// expect: reject E_TYPE 4
+// witness: {"rustCode":"E0277"}
+use std::collections::VecDeque;
+pub fn probe() -> usize { let mut queue: VecDeque<usize> = VecDeque::new(); queue.extend(["a"]); queue.len() }

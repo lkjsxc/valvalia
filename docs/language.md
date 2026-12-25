@@ -2672,8 +2672,11 @@ front/back push and pop, checked access, reserve/capacity, clear, truncate,
 append, [`insert` and `remove`](../tests/conformance/library_slice4/deque_edit.vva)
 at any position (moving the shorter side; `insert` panics past the length and
 `remove` returns None), `retain`/`retain_mut` (refused elements drop after the last call), `rotate_left`/`rotate_right` (panicking past the length), `Index<usize>`,
-shared and owning iteration, Clone, Default and conversion from Vec, also as
-`VecDeque::from(vec)`.
+shared, [exclusive](../tests/conformance/deque_items/iter_mut.vva) and owning iteration,
+[`extend` and `collect`](../tests/conformance/deque_items/extend_collect.vva), Clone, Default and
+conversion from Vec, also as `VecDeque::from(vec)`. `iter_mut` first moves a ring that
+passes the end of its storage to the start, because an iterator holds one exclusive
+slice. The cells are optional, so there is no `make_contiguous` or `as_slices`.
 Growth and wraparound preserve logical order. Truncate and cleanup destroy
 removed elements in forward logical order. It shares the existing heap-element
 and view restrictions. The qualified intrinsic `std::vec::Vec<T>` path keeps

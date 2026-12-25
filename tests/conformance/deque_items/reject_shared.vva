@@ -1,0 +1,4 @@
+// expect: reject E_BORROW 4
+// witness: {"rustCode":"E0596"}
+use std::collections::VecDeque;
+pub fn probe() -> usize { let queue: VecDeque<usize> = VecDeque::new(); for value in queue.iter_mut() { *value = 1; } 0 }
