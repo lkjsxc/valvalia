@@ -335,20 +335,6 @@ fn member_owner_term(source: &Program, first: usize, receiver: usize, member: &s
     selected
 }
 
-// Both declaration spellings introduce a supertrait of this exact Self.
-pub(crate) fn self_supertraits(source: &Program, index: usize) -> Vec<TypeId> {
-    let declaration = &source.traits[index];
-    let mut bounds = declaration.bounds.clone();
-    for predicate in &declaration.predicates {
-        let Type::Path(path) = &source.types[predicate.target].kind else { continue; };
-        if path.qualification.is_none() && path.declaration.is_none()
-            && path.name == "Self" && path.args.is_empty() && path.bindings.is_empty() {
-            bounds.extend_from_slice(&predicate.bounds);
-        }
-    }
-    bounds
-}
-
 // Resolve declaration reachability before evaluating parent arguments. Otherwise
 // B<Self::T> can recursively search B while T is declared only by another parent.
 pub(crate) fn self_member_reachable(source: &Program, first: usize, member: &str) -> bool {
@@ -357,7 +343,7 @@ pub(crate) fn self_member_reachable(source: &Program, first: usize, member: &str
     while let Some(owner) = pending.pop() {
         if !seen.insert(owner) { continue; }
         for item in &source.traits[owner].associated { if item.name.as_str() == member { return true; } }
-        for bound in self_supertraits(source, owner) {
+        for bound in source.traits[owner].bounds.clone() {
             let Type::Path(path) = &source.types[bound].kind else { continue; };
             if let Some(parent) = bound_identity(source, path).declaration() { pending.push(parent); }
         }
@@ -399,7 +385,7 @@ fn self_trait_terms(source: &Program, first: usize, receiver: usize, member: &st
             let value = value.unwrap_or_else(|| push(terms, Term::Named(projection_name(item.name.as_str()), vec![receiver, bound])));
             environment.insert(format!("Self::{}", item.name), value);
         }
-        for parent in self_supertraits(source, index) {
+        for parent in source.traits[index].bounds.clone() {
             if !member.is_empty() {
                 let Type::Path(path) = &source.types[parent].kind else { continue; };
                 let Some(owner) = bound_identity(source, path).declaration() else { continue; };
@@ -3805,7 +3791,7 @@ fn signatures(source: &Program) -> Result<(), Diagnostic> {
         for bound in where_bounds(source, &implementation.predicates, &actual_env, &mut terms)? {
             known.push(bound);
         }
-        for bound in self_supertraits(source, trait_index) {
+        for bound in source.traits[trait_index].bounds.clone() {
             let constraint = signature_type(source, bound, &expected_env, &mut terms)?;
             if !signature_bounds::prove(source, &implementations, &mut terms, target, constraint, &known)? {
                 return Err(Diagnostic::new(implementation.span, "E_TRAIT",

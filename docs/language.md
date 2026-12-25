@@ -1753,8 +1753,8 @@ Queries retain binding syntax and resolved member references; checked function c
 `Self::Item` retains the current trait's own associated declaration when one
 exists. Otherwise it denotes `<Self as Parent>::Item` only when the enclosing
 trait's supertrait closure has one distinct applied declaring owner. The closure
-includes both `trait Child: Parent` and trait-level `where Self: Parent`
-predicates. A diamond reaching the same applied parent twice is unambiguous;
+includes both `trait Child: Parent` and trait-level `where Self: Parent`,
+which declare the same supertrait. A diamond reaching the same applied parent twice is unambiguous;
 different owners or different applications remain ambiguous even when their
 concrete associated results happen to be equal. Unknown members and ambiguous
 members produce located `E_TRAIT` refusals, without selecting an unrelated
@@ -1773,7 +1773,7 @@ selected implementation's complete premises, then refreshes projected impl
 predicates. Predicate checking retains the enclosing implementation identity.
 This adds no checked-IR type, operation or trusted trait evidence. The existing
 current-trait precedence is an valvalia extension: Rust reports E0221 when a
-trait and a parent both declare that name. The [32 focused cases](../tests/conformance/self_item)
+trait and a parent both declare that name. The [35 focused cases](../tests/conformance/self_item)
 and [source/IR/refusal and optional Rust matrix](../tools/self-item-test.sh)
 keep that extension separate from the shared Rust outcomes.
 
@@ -2277,9 +2277,10 @@ so it [cannot be returned under another](../tests/conformance/trait_paths/reject
 even in a function that nothing calls. Through a closure, `let g = || t.one(); g()`,
 that is reported only where the function is used. An implementation must
 [agree with its supertrait's](../tests/conformance/trait_paths/reject_supertrait.vva)
-on the lifetime. Not every disagreement is reported at the implementation: not for a
-supertrait with type parameters or written as `where Self: Trait<'a>`, nor where only
-a bound or an array length relates the two. A call that would read a dead value
+on the lifetime, also when it is
+[written as `where Self: Trait<'a>`](../tests/conformance/trait_paths/reject_where_supertrait.vva).
+Not every disagreement is reported at the implementation: not for a supertrait with
+type parameters, nor where only a bound or an array length relates the two. A call that would read a dead value
 through one is still refused.
 
 The lifetimes in the signature are the contract of such a call:

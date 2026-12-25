@@ -53,8 +53,7 @@ pub(crate) fn owner(source: &Program, ty: TypeId) -> Result<usize, Diagnostic> {
         return Err(Diagnostic::new(node.span, "E_TRAIT", "dyn interface requires one declared trait"));
     };
     let declaration = &source.traits[index];
-    if declaration.bounds.iter().any(|bound| sized_bound(source, *bound))
-        || sized_predicate(source, &declaration.predicates) {
+    if declaration.bounds.iter().any(|bound| sized_bound(source, *bound)) {
         return Err(Diagnostic::new(node.span, "E0038", "trait is not dyn compatible: Self requires Sized"));
     }
     if !declaration.generics.is_empty() || !path.args.is_empty() {

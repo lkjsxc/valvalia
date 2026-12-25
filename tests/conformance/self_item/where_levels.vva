@@ -1,0 +1,11 @@
+// expect: value 42
+// witness: {}
+trait Base { type Item; fn base(&self) -> Self::Item; }
+trait Middle where Self: Base {}
+trait Top where Self::Item: Copy, Self: Middle {}
+struct Number {}
+impl Base for Number { type Item = i64; fn base(&self) -> i64 { 42 } }
+impl Middle for Number {}
+impl Top for Number {}
+fn take<T: Top>(value: &T) -> T::Item where T::Item: Copy { value.base() }
+pub fn probe() -> i64 { take(&Number {}) }
