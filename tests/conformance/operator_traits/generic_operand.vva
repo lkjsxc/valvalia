@@ -1,0 +1,10 @@
+// expect: value 205
+// witness: {"rustAccept":true}
+// Inside the trait, its own supertrait types the 2, although Self has two Add.
+use std::ops::Add;
+#[derive(Clone, Copy)] struct W(i64);
+impl Add<u32> for W { type Output = i64; fn add(self, o: u32) -> i64 { self.0 + o as i64 * 100 } }
+impl Add<i32> for W { type Output = i64; fn add(self, o: i32) -> i64 { self.0 + o as i64 } }
+trait Both: Copy + Add<u32, Output = i64> { fn go(self) -> i64 { self + 2 } }
+impl Both for W {}
+pub fn probe() -> i64 { W(5).go() }
