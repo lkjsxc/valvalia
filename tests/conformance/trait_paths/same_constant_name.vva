@@ -1,0 +1,17 @@
+// expect: value 12343
+// Constants of one name from two traits are different values in a generic body.
+struct S;
+struct Other;
+trait First { const SIZE: i64; }
+trait Second { const SIZE: i64; }
+trait Both: First + Second { fn both() -> i64 { <Self as First>::SIZE * 10 + <Self as Second>::SIZE } }
+impl First for S { const SIZE: i64 = 1; }
+impl Second for S { const SIZE: i64 = 2; }
+impl First for Other { const SIZE: i64 = 3; }
+impl Second for Other { const SIZE: i64 = 4; }
+impl Both for S {}
+impl Both for Other {}
+fn sum<T: First + Second>() -> i64 { <T as First>::SIZE + <T as Second>::SIZE }
+pub fn probe() -> i64 {
+    (S::both() * 100 + Other::both()) * 10 + sum::<S>()
+}

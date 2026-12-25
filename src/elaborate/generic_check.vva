@@ -1547,9 +1547,11 @@ impl Compiler<'_> {
             return *index;
         }
         let index = self.functions.len();
+        // Two traits may each declare this name.
+        let ordinal = self.contracts.as_ref().unwrap().constants.len();
         self.functions.push(ir::Function { requires: Vec::new(), ensures: Vec::new(), authority: None,
             file: span.file,
-            name: format!("$contract:constant:{name}:{receiver}"),
+            name: format!("$contract:constant:{name}:{receiver}:{ordinal}"),
             params: 0,
             result: ty,
             return_source: None,

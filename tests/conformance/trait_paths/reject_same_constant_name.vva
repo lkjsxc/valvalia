@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT 6
+// witness: {"rustCode":"E0277"}
+struct S;
+trait First { const SIZE: i64; }
+trait Second { const SIZE: i64; }
+fn sum<T: First>() -> i64 { <T as First>::SIZE + <T as Second>::SIZE }
+impl First for S { const SIZE: i64 = 1; }
+pub fn probe() -> i64 { sum::<S>() }
