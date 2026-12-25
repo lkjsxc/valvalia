@@ -2,7 +2,7 @@
 pub use crate::convert::{AsMut, AsRef, From, Into, TryFrom, TryInto};
 pub use crate::borrow::ToOwned;
 pub use crate::slice::SliceIterMut;
-pub use crate::string::ToString;
+pub use crate::string::{StringText, ToString};
 pub use crate::integer::{ByteAscii, CheckedArithmetic, SaturatingArithmetic, ScalarOrder, ScalarPartialOrder};
 pub use crate::iter::{FromIterator, Extend, DoubleEndedIterator, DoubleEndedIteratorExt, ExactSizeIterator, IntoIterator, IterSource, Iterator, IteratorAggregate, IteratorExt};
 pub use crate::sequence::{

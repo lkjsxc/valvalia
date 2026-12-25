@@ -1,0 +1,5 @@
+// expect: reject E_UNSUPPORTED
+// A String has no escape_debug of its own, so Rust takes the one of str behind it.
+trait Count { fn escape_debug(&self) -> usize; }
+impl Count for str { fn escape_debug(&self) -> usize { 0 } }
+pub fn probe() -> usize { let text = String::from("abc"); text.escape_debug() }

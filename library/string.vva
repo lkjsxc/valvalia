@@ -138,46 +138,6 @@ impl String {
         __valvalia_text_push(&mut self.text, value);
     }
 
-    pub fn starts_with<P: crate::str::Pattern>(&self, pattern: P) -> bool {
-        crate::str::__valvalia_starts_with(self.as_str(), pattern)
-    }
-    pub fn ends_with<P: crate::str::Pattern>(&self, pattern: P) -> bool {
-        crate::str::__valvalia_ends_with(self.as_str(), pattern)
-    }
-    pub fn contains<P: crate::str::Pattern>(&self, pattern: P) -> bool {
-        crate::str::__valvalia_contains(self.as_str(), pattern)
-    }
-    pub fn find<P: crate::str::Pattern>(&self, pattern: P) -> crate::Option<usize> {
-        crate::str::__valvalia_find(self.as_str(), pattern)
-    }
-    pub fn rfind<P: crate::str::Pattern>(&self, pattern: P) -> crate::Option<usize> {
-        crate::str::__valvalia_rfind(self.as_str(), pattern)
-    }
-    pub fn is_ascii(&self) -> bool {
-        crate::str::__valvalia_is_ascii(self.as_str())
-    }
-    pub fn to_ascii_lowercase(&self) -> String {
-        crate::str::__valvalia_to_ascii_lowercase(self.as_str())
-    }
-    pub fn to_ascii_uppercase(&self) -> String {
-        crate::str::__valvalia_to_ascii_uppercase(self.as_str())
-    }
-    pub fn make_ascii_lowercase(&mut self) {
-        *self = self.to_ascii_lowercase();
-    }
-    pub fn make_ascii_uppercase(&mut self) {
-        *self = self.to_ascii_uppercase();
-    }
-    pub fn eq_ignore_ascii_case(&self, other: &str) -> bool {
-        crate::str::__valvalia_eq_ignore_ascii_case(self.as_str(), other)
-    }
-    pub fn repeat(&self, count: usize) -> String {
-        crate::str::__valvalia_repeat(self.as_str(), count)
-    }
-    pub fn replace<P: crate::str::Pattern>(&self, pattern: P, replacement: &str) -> String {
-        crate::str::__valvalia_replace(self.as_str(), pattern, replacement)
-    }
-
     pub fn to_string(&self) -> String {
         self.clone()
     }
@@ -311,6 +271,66 @@ impl String {
         let tail = String::from_str(&self.as_str()[at..]);
         __valvalia_text_truncate(&mut self.text, at);
         tail
+    }
+}
+
+/// Methods that Rust declares on `str`, for a String. They are not String's own:
+/// a trait's method on String comes before them.
+#[doc(hidden)]
+pub trait StringText {
+    fn starts_with<P: crate::str::Pattern>(&self, pattern: P) -> bool;
+    fn ends_with<P: crate::str::Pattern>(&self, pattern: P) -> bool;
+    fn contains<P: crate::str::Pattern>(&self, pattern: P) -> bool;
+    fn find<P: crate::str::Pattern>(&self, pattern: P) -> crate::Option<usize>;
+    fn rfind<P: crate::str::Pattern>(&self, pattern: P) -> crate::Option<usize>;
+    fn is_ascii(&self) -> bool;
+    fn to_ascii_lowercase(&self) -> String;
+    fn to_ascii_uppercase(&self) -> String;
+    fn make_ascii_lowercase(&mut self);
+    fn make_ascii_uppercase(&mut self);
+    fn eq_ignore_ascii_case(&self, other: &str) -> bool;
+    fn repeat(&self, count: usize) -> String;
+    fn replace<P: crate::str::Pattern>(&self, pattern: P, replacement: &str) -> String;
+}
+impl StringText for String {
+    fn starts_with<P: crate::str::Pattern>(&self, pattern: P) -> bool {
+        crate::str::__valvalia_starts_with(self.as_str(), pattern)
+    }
+    fn ends_with<P: crate::str::Pattern>(&self, pattern: P) -> bool {
+        crate::str::__valvalia_ends_with(self.as_str(), pattern)
+    }
+    fn contains<P: crate::str::Pattern>(&self, pattern: P) -> bool {
+        crate::str::__valvalia_contains(self.as_str(), pattern)
+    }
+    fn find<P: crate::str::Pattern>(&self, pattern: P) -> crate::Option<usize> {
+        crate::str::__valvalia_find(self.as_str(), pattern)
+    }
+    fn rfind<P: crate::str::Pattern>(&self, pattern: P) -> crate::Option<usize> {
+        crate::str::__valvalia_rfind(self.as_str(), pattern)
+    }
+    fn is_ascii(&self) -> bool {
+        crate::str::__valvalia_is_ascii(self.as_str())
+    }
+    fn to_ascii_lowercase(&self) -> String {
+        crate::str::__valvalia_to_ascii_lowercase(self.as_str())
+    }
+    fn to_ascii_uppercase(&self) -> String {
+        crate::str::__valvalia_to_ascii_uppercase(self.as_str())
+    }
+    fn make_ascii_lowercase(&mut self) {
+        *self = self.to_ascii_lowercase();
+    }
+    fn make_ascii_uppercase(&mut self) {
+        *self = self.to_ascii_uppercase();
+    }
+    fn eq_ignore_ascii_case(&self, other: &str) -> bool {
+        crate::str::__valvalia_eq_ignore_ascii_case(self.as_str(), other)
+    }
+    fn repeat(&self, count: usize) -> String {
+        crate::str::__valvalia_repeat(self.as_str(), count)
+    }
+    fn replace<P: crate::str::Pattern>(&self, pattern: P, replacement: &str) -> String {
+        crate::str::__valvalia_replace(self.as_str(), pattern, replacement)
     }
 }
 

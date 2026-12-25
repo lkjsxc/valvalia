@@ -1,6 +1,8 @@
 //! One inventory of methods implemented directly by the front end. Candidate
 //! discovery can use this inventory without manufacturing a IR receiver layout.
 use super::{a, ir};
+use super::primitive_methods::Receiver as Form;
+use crate::resolve::library_owners::{self, Elements, Member};
 
 /// Where Rust declares a method that a library implementation writes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -14,53 +16,51 @@ pub(super) enum Owner {
     View,
 }
 
+/// The type of the table that this implementation is written for.
+fn holder(source: &a::Program, implementation: usize) -> Option<library_owners::Owner> {
+    let head = match &source.types[source.impls[implementation].target].kind {
+        a::Type::Array { .. } => return Some(library_owners::Owner::Array),
+        a::Type::Slice(_) => return Some(library_owners::Owner::Slice),
+        a::Type::Path(path) => match path.declaration {
+            Some(declaration) => source.declarations[declaration].name.as_str(),
+            None => path.name.as_str(),
+        },
+        _ => return None,
+    };
+    match head {
+        "Vec" => Some(library_owners::Owner::Vec),
+        "$std::string::String" => Some(library_owners::Owner::String),
+        "str" => Some(library_owners::Owner::Str),
+        _ => None,
+    }
+}
+
+/// Whether the library has a body for a method that the table gives to this type.
+/// Candidate lists hold the implementations for slices and arrays whatever the
+/// receiver is, so the one for bytes must not count for `str::trim_ascii`.
+fn provides(source: &a::Program, implementation: usize, owner: library_owners::Owner, name: &str) -> bool {
+    source.impls[implementation].module.starts_with("$std") && holder(source, implementation) == Some(owner)
+        && own_member(source, implementation, name)
+}
+
 /// The library writes most methods of text and sequences in traits of its own,
 /// and repeats those of `str` and `[T]` for String, Vec and arrays. Rust has no
 /// such traits, so the name and the type tell where the method belongs.
 pub(super) fn method_owner(source: &a::Program, implementation: usize, name: &str) -> Owner {
     let owner = &source.impls[implementation];
     let library = owner.module.starts_with("$std");
-    let head = match &source.types[owner.target].kind {
-        a::Type::Path(path) if path.declaration.is_none() => path.name.as_str(),
-        a::Type::Path(path) => source.declarations[path.declaration.unwrap()].name.as_str(),
-        a::Type::Array { .. } => "[T; N]",
-        a::Type::Slice(_) => "[T]",
-        _ => "",
-    };
     let Some(bound) = owner.trait_ty else {
-        let view = library && head == "$std::string::String" && !string_member(name);
-        return if view { Owner::View } else { Owner::Type };
+        // The library may write only String's own methods here; see `check_library_owner`.
+        return Owner::Type;
     };
     if !library { return Owner::Trait; }
     let a::Type::Path(path) = &source.types[bound].kind else { return Owner::Trait; };
     let Some(declaration) = path.declaration else { return Owner::Trait; };
     let supplier = source.declarations[declaration].name.as_str();
     if supplier == "$std::str::FromStr" || !(supplier.starts_with("$std::sequence::") || supplier.starts_with("$std::slice::")
-        || supplier.starts_with("$std::str::") || supplier == "$std::iter::IterSource") { return Owner::Trait; }
-    let own = match head {
-        "Vec" => vector_member(name),
-        "[T; N]" => matches!(name, "as_mut_slice" | "as_slice" | "map"),
-        "$std::string::String" => false,
-        "[T]" | "str" => true,
-        _ => return Owner::Trait,
-    };
-    if own { Owner::Type } else { Owner::View }
-}
-
-/// The names that Rust declares on `Vec` itself, of those that the library has.
-fn vector_member(name: &str) -> bool {
-    matches!(name, "append" | "as_mut_slice" | "as_slice" | "clear" | "dedup" | "dedup_by" | "dedup_by_key" | "drain"
-        | "extend_from_slice" | "extend_from_within" | "extract_if" | "insert" | "is_empty" | "len" | "pop" | "pop_if"
-        | "push" | "remove" | "resize" | "resize_with" | "retain" | "retain_mut" | "splice" | "split_off"
-        | "swap_remove" | "truncate")
-}
-
-/// The same for String. `to_string` is a trait's in Rust.
-fn string_member(name: &str) -> bool {
-    matches!(name, "as_bytes" | "as_str" | "clear" | "drain" | "from" | "from_str" | "from_utf16" | "from_utf16_lossy"
-        | "from_utf8" | "from_utf8_lossy" | "insert" | "insert_str" | "into_bytes" | "is_empty" | "len" | "new" | "pop"
-        | "push" | "push_str" | "remove" | "replace_range" | "retain" | "split_off" | "to_string" | "truncate"
-        | "with_capacity")
+        || supplier.starts_with("$std::str::") || supplier == "$std::iter::IterSource" || supplier == "$std::string::StringText") { return Owner::Trait; }
+    let Some(owned) = holder(source, implementation) else { return Owner::Trait; };
+    if library_owners::member(owned, name).is_some() { Owner::Type } else { Owner::View }
 }
 
 /// Whether this implementation gives the type the method itself, not through a trait.
@@ -104,39 +104,83 @@ pub(super) fn view_member(source: &a::Program, implementation: usize, name: &str
     method_owner(source, implementation, name) == Owner::View
 }
 
-/// Whether Rust declares this name on `Vec` or String and the library lacks it. A
-/// trait's method of that name must not stand in for it without a word.
-pub(super) fn missing_member(types: &[ir::Type], owner: usize, string: bool, name: &str) -> bool {
-    if string {
-        return matches!(name, "as_mut_str" | "as_mut_vec" | "capacity" | "extend_from_within" | "from_raw_parts"
-            | "from_utf8_lossy_owned" | "from_utf8_unchecked" | "into_boxed_str" | "into_chars" | "into_raw_parts" | "leak"
-            | "reserve" | "reserve_exact" | "shrink_to" | "shrink_to_fit" | "try_reserve" | "try_reserve_exact");
+/// A method that Rust declares on a type and the library lacks. A trait's method
+/// of that name must not stand in for it without a word.
+#[derive(Clone, Copy)]
+pub(super) struct Missing { owner: library_owners::Owner, member: Member }
+
+impl Missing {
+    /// The rank of the method among the receiver's forms. None where it does not
+    /// apply: a function without a receiver, or one that takes a box or a lent slice.
+    pub(super) fn rank(&self, references: &[bool]) -> Option<usize> {
+        let depth = references.len();
+        let form = match self.member.form() {
+            library_owners::Form::Value => Form::Value,
+            library_owners::Form::Shared => Form::Shared,
+            library_owners::Form::Mutable => Form::Mutable,
+            library_owners::Form::Lent | library_owners::Form::LentMutable => {
+                let mutable = self.member.form() == library_owners::Form::LentMutable;
+                if depth == 0usize || references[depth - 1usize] != mutable { return None; }
+                return super::primitive_methods::adapted_rank(references, depth - 1usize, None, Form::Mutable);
+            }
+            library_owners::Form::Boxed | library_owners::Form::Associated => return None,
+        };
+        super::primitive_methods::adapted_rank(references, depth, None, form)
     }
-    let ir::TypeKind::Vec { inner } = types[owner].kind else { return false; };
-    match name {
-        "allocator" | "as_mut_ptr" | "as_ptr" | "capacity" | "from_fn" | "from_parts" | "from_raw_parts" | "insert_mut"
-            | "into_boxed_slice" | "into_parts" | "into_raw_parts" | "leak" | "push_mut" | "reserve" | "reserve_exact"
-            | "set_len" | "shrink_to" | "shrink_to_fit" | "spare_capacity_mut" | "try_remove" | "try_reserve"
-            | "try_reserve_exact" => true,
-        "into_flattened" => matches!(types[inner].kind, ir::TypeKind::Array { .. }),
-        _ => false,
+
+    pub(super) fn problem(&self, name: &str, span: a::Span) -> a::Diagnostic {
+        let owner = match self.owner {
+            library_owners::Owner::Str => "str",
+            library_owners::Owner::String => "String",
+            library_owners::Owner::Vec => "Vec",
+            library_owners::Owner::Slice => "[T]",
+            library_owners::Owner::Array => "[T; N]",
+        };
+        super::err(span, "E_UNSUPPORTED", &format!(
+            "{owner}::{name} is not provided, and a trait's method of that name does not take its place"))
     }
 }
 
-/// The form in which such a method takes its receiver. None for one without.
-pub(super) fn missing_form(name: &str) -> Option<super::primitive_methods::Receiver> {
-    match name {
-        "from_fn" | "from_parts" | "from_raw_parts" | "from_utf8_lossy_owned" | "from_utf8_unchecked" => None,
-        "allocator" | "as_ptr" | "capacity" => Some(super::primitive_methods::Receiver::Shared),
-        "into_boxed_slice" | "into_boxed_str" | "into_chars" | "into_flattened" | "into_parts" | "into_raw_parts" | "leak" =>
-            Some(super::primitive_methods::Receiver::Value),
-        _ => Some(super::primitive_methods::Receiver::Mutable),
-    }
+/// Whether a trait outside the library has a method of this name.
+fn program_trait(source: &a::Program, name: &str) -> bool {
+    source.traits.iter().any(|declaration| declaration.methods.iter().any(|method| {
+        let function = &source.functions[*method];
+        function.name == name && !function.module.starts_with("$std")
+    }))
 }
 
-pub(super) fn missing_problem(string: bool, name: &str, span: a::Span) -> a::Diagnostic {
-    super::err(span, "E_UNSUPPORTED", &format!(
-        "{}::{name} is not provided, and a trait's method of that name does not take its place", if string { "String" } else { "Vec" }))
+impl super::Builder<'_, '_> {
+    /// The row that Rust has for this type and name, if the library has no body
+    /// for it and a trait of the program could be taken instead.
+    pub(super) fn missing_member(&self, base: usize, name: &str, span: a::Span) -> Option<Missing> {
+        let string = self.library_string(base, span);
+        if !string && self.compiler.applications.contains_key(&base) { return None; }
+        let kind = &self.compiler.types[base].kind;
+        let (owner, element) = match kind {
+            _ if string => (library_owners::Owner::String, None),
+            ir::TypeKind::Str => (library_owners::Owner::Str, None),
+            ir::TypeKind::Vec { inner } => (library_owners::Owner::Vec, Some(*inner)),
+            ir::TypeKind::Slice { inner, .. } => (library_owners::Owner::Slice, Some(*inner)),
+            ir::TypeKind::Array { inner, .. } => (library_owners::Owner::Array, Some(*inner)),
+            _ => return None,
+        };
+        let member = library_owners::member(owner, name)?;
+        let applies = match member.elements() {
+            Elements::Any => true,
+            Elements::Byte => element == Some(ir::U8),
+            Elements::Array => element.is_some_and(|inner| matches!(self.compiler.types[inner].kind, ir::TypeKind::Array { .. })),
+            Elements::Uninit => false,
+        };
+        if !applies || !program_trait(self.compiler.source, name) { return None; }
+        if !string && direct(receiver(kind), name).is_some() { return None; }
+        let provided = self.compiler.implementations.receiver_method_candidates(self.compiler.source,
+            &self.compiler.types, &self.compiler.applications, base, name);
+        if provided.iter().any(|index| provides(self.compiler.source, *index, owner, name)) { return None; }
+        let provided = self.compiler.implementations.associated_method_candidates(self.compiler.source,
+            &self.compiler.types, &self.compiler.applications, base, name);
+        if provided.iter().any(|index| provides(self.compiler.source, *index, owner, name)) { return None; }
+        Some(Missing { owner, member })
+    }
 }
 
 /// A library method that gives way to any other of the name: one that belongs to
