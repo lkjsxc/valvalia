@@ -1,4 +1,4 @@
-// expect: reject E_UNSUPPORTED
+// expect: reject E_BORROW
 // witness: {}
 use std::borrow::{Borrow, Cow, ToOwned};
 use std::ops::Deref;
