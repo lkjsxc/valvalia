@@ -1,0 +1,18 @@
+// expect: value 5164
+// witness: {}
+// An operand may write a field beside the Vec behind the same reference, and read the Vec.
+struct Owner { items: Vec<i64>, count: usize }
+struct Holder<'a> { owner: &'a mut Owner }
+impl<'a> Holder<'a> {
+    fn read(&mut self) -> i64 { self.owner.items[{ self.owner.count = 1; self.owner.items.len() - 1 }] }
+    fn grow(&mut self) { self.owner.items.push({ self.owner.count = 3; self.owner.items.len() as i64 + 4 }); }
+}
+fn last(mut owner: &mut Owner) -> i64 { owner.items[{ owner.count = 1; owner.items.len() - 1 }] }
+pub fn probe() -> i64 {
+    let mut owner = Owner { items: vec![4, 5], count: 0 };
+    let first = last(&mut owner) * 10 + owner.count as i64;
+    let mut holder = Holder { owner: &mut owner };
+    let second = holder.read();
+    holder.grow();
+    first * 100 + (second + owner.count as i64 - 2) * 10 + owner.items[2] - 2
+}

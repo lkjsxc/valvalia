@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0499"}
+// A value moved into the argument that can write to the Vec still conflicts.
+use std::ops::Neg;
+struct Writer<'a> { items: &'a mut Vec<i64> }
+impl<'a> Neg for Writer<'a> { type Output = i64; fn neg(self) -> i64 { self.items[0] = 9; 0 } }
+pub fn probe() -> i64 { let mut v = vec![1i64, 2]; let w = Writer { items: &mut v }; v.push(-w); v[0] }

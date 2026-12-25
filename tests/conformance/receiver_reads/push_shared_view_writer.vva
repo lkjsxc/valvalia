@@ -1,0 +1,11 @@
+// expect: value 494
+// witness: {}
+// Also when the argument writes to other storage as well.
+pub fn probe() -> i64 {
+    let mut v = vec![4i64];
+    let mut other = vec![1i64];
+    let w = &mut other;
+    let last = v.last();
+    v.push({ w.push(9); *last.unwrap() });
+    v[1] * 100 + other[1] * 10 + v[0]
+}

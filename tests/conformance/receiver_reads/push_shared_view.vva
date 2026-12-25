@@ -1,0 +1,15 @@
+// expect: value 4474
+// witness: {}
+// An argument of push may hold a shared view of the Vec in any type: it cannot write.
+fn grow(v: &mut Vec<i64>) { let first = v.first(); v.push(*first.unwrap()); }
+pub fn probe() -> i64 {
+    let mut v = vec![4i64];
+    let last = v.last();
+    v.push(*last.unwrap());
+    let mut it = v.iter();
+    v.push(*it.next().unwrap() + 3);
+    let count = || v.len() as i64;
+    v.push(count() + 1);
+    grow(&mut v);
+    v[0] * 1000 + v[1] * 100 + v[2] * 10 + v[4]
+}

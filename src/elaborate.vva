@@ -5912,9 +5912,7 @@ impl Builder<'_, '_> {
                     _ => return Err(err(span, "E_TYPE", "partition requires a collection")),
                 };
                 let mut operands = vec![0usize];
-                let reserved = if args.iter().any(|arg| self.may_change(*arg, &target)) {
-                    Some(self.reserve_receiver(target.clone(), true, args, span.line)?)
-                } else { None };
+                let reserved = self.reserve_builtin(target.clone(), args, span.line)?;
                 for arg in args {
                     operands.push(self.expr(*arg, Some(ir::U64))?.0);
                 }
@@ -5974,13 +5972,11 @@ impl Builder<'_, '_> {
                     ir::TypeKind::Vec { inner } => inner,
                     _ => return Err(err(span, "E_TYPE", "push requires Vec")),
                 };
-                let (value, r) = if self.may_change(args[0], &target) {
-                    let receiver = self.reserve_receiver(target, true, args, span.line)?;
-                    let value = self.expr(args[0], Some(inner))?;
-                    (value, self.claim_receiver(receiver, span.line)?)
-                } else {
-                    let value = self.expr(args[0], Some(inner))?;
-                    (value, self.borrow(target, true, span.line)?.0)
+                let reserved = self.reserve_builtin(target.clone(), args, span.line)?;
+                let value = self.expr(args[0], Some(inner))?;
+                let r = match reserved {
+                    Some(receiver) => self.claim_receiver(receiver, span.line)?,
+                    None => self.borrow(target, true, span.line)?.0,
                 };
                 let dst = self.temp(ir::UNIT);
                 self.emit(

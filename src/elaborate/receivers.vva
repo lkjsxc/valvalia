@@ -179,8 +179,7 @@ impl Builder<'_, '_> {
             };
             if place.local < self.function.params && !self.function.locals[place.local].mutable { continue; }
             if place_type(&self.compiler.types, self.function, &place)
-                .is_some_and(|ty| !matches!(self.compiler.types[ty].kind, ir::TypeKind::Ref { mutable: false, .. })
-                    && self.compiler.has_view(ty)) { return true; }
+                .is_some_and(|ty| self.can_write(ty)) { return true; }
         }
         false
     }
@@ -217,7 +216,29 @@ impl Builder<'_, '_> {
             let Some(field) = fields.iter().find(|field| field.name == name) else { return false; };
             ty = field.ty;
         }
-        !matches!(types[ty].kind, ir::TypeKind::Ref { mutable: false, .. }) && self.compiler.has_view(ty)
+        self.can_write(ty)
+    }
+
+    /// Whether a value of this type holds exclusive access to other storage. Nothing
+    /// behind a shared reference does, so `Option<&T>` or an iterator only reads.
+    fn can_write(&self, ty: usize) -> bool {
+        let types = &self.compiler.types;
+        let mut todo = vec![ty];
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(at) = todo.pop() {
+            if !seen.insert(at) { continue; }
+            match &types[at].kind {
+                ir::TypeKind::Ref { mutable: true, .. } | ir::TypeKind::Slice { mutable: true, .. }
+                | ir::TypeKind::Guard { .. } => return true,
+                ir::TypeKind::Struct { fields, .. } => { for field in fields { todo.push(field.ty); } }
+                ir::TypeKind::Enum { variants, .. } => {
+                    for variant in variants { for field in &variant.fields { todo.push(field.ty); } }
+                }
+                ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } => todo.push(*inner),
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Whether Rust reaches this indexed value through a call, which takes the base
@@ -240,6 +261,21 @@ impl Builder<'_, '_> {
     /// borrows hold the base until `release_base`.
     pub(super) fn hold_base(&mut self, base: ir::Place, ty: usize, index: a::ExprId, line: usize) -> Result<(ir::Place, Vec<usize>)> {
         if !self.indexed_by_call(&base, ty) || !self.may_change(index, &base) { return Ok((base, Vec::new())); }
+        self.hold_place(base, &[index], line)
+    }
+
+    /// The receiver of a builtin whose arguments could reach it, or None. An argument
+    /// that points the receiver's reference elsewhere needs the exclusive borrow first.
+    pub(super) fn reserve_builtin(&mut self, target: ir::Place, args: &[a::ExprId], line: usize) -> Result<Option<Receiver>> {
+        if !args.iter().any(|arg| self.may_change(*arg, &target)) { return Ok(None); }
+        if args.iter().any(|arg| self.assigns_path(*arg, &target)) {
+            return Ok(Some(self.reserve_receiver(target, true, args, line)?));
+        }
+        let (target, held) = self.hold_place(target, args, line)?;
+        Ok(Some(Receiver { borrowed: target.local, held, exclusive: Some(target) }))
+    }
+
+    fn hold_place(&mut self, base: ir::Place, operands: &[a::ExprId], line: usize) -> Result<(ir::Place, Vec<usize>)> {
         let mut exclusive: Vec<ir::Place> = Vec::new();
         for back in 0..base.projections.len() {
             let at = base.projections.len() - 1usize - back;
@@ -256,7 +292,7 @@ impl Builder<'_, '_> {
         }
         let mut held: Vec<usize> = Vec::new();
         // Holding the reference itself also stops exclusive use of what lies beside the base.
-        if self.assigns_path(index, &base) {
+        if operands.iter().any(|operand| self.assigns_path(*operand, &base)) {
             for holder in exclusive { held.push(self.borrow(holder, false, line)?.0); }
         }
         held.push(self.borrow(base.clone(), false, line)?.0);
@@ -275,7 +311,19 @@ impl Builder<'_, '_> {
         let path = self.steps(target);
         a::walk::expressions(source, operand).iter().any(|id| {
             let a::Expr::Assign { op, place, .. } = &source.exprs[*id].kind else { return false; };
-            op == "=" && a::walk::expressions(source, *place).iter().any(|written| {
+            if op != "=" { return false; }
+            let nodes = a::walk::expressions(source, *place);
+            // `o.n = 1` assigns a field and leaves `o` as it is.
+            let mut inner: BTreeSet<usize> = BTreeSet::new();
+            for node in &nodes {
+                match &source.exprs[*node].kind {
+                    a::Expr::Field { value, .. } | a::Expr::Index { value, .. } => { inner.insert(*value); }
+                    a::Expr::Unary { op, value } if op == "*" => { inner.insert(*value); }
+                    _ => {}
+                }
+            }
+            nodes.iter().any(|written| {
+                if inner.contains(written) { return false; }
                 let Some(named) = self.named_steps(*written, target.local) else { return false; };
                 named.len() <= path.len()
                     && !(0..named.len()).any(|at| named[at].is_some() && path[at].is_some() && named[at] != path[at])

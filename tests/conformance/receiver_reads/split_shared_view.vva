@@ -1,0 +1,10 @@
+// expect: value 25
+// witness: {}
+// split_at_mut follows the same rule.
+pub fn probe() -> i64 {
+    let mut a = [1usize, 2, 3];
+    let s = &mut a[..];
+    let first = s.first();
+    { let (_left, right) = s.split_at_mut(*first.unwrap()); right[1] = 5; }
+    (a[1] * 10 + a[2]) as i64
+}
