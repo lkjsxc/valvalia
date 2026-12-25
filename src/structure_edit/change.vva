@@ -1,0 +1,265 @@
+//! The written form of a change. Source stands in braces as it will stand in
+//! the file; identities are bare up to white space or quoted as the compiler
+//! prints them. Every operation lowers to one ordinary request operation.
+//!
+//!     change "TITLE"
+//!     replace body ID { ... }
+//!     replace item ID { ITEM }
+//!     add to MODULE [before ID] { ITEMS }
+//!     insert in ID after { STATEMENT } { STATEMENTS }
+//!     remove ID
+//!     changes contracts|authority|callers|writers of ID
+use super::{Operation, Request};
+use crate::syntax;
+
+/// One claim the change gives up, with the identity as written.
+pub struct Departure {
+    pub claim: String,
+    pub identity: String,
+}
+
+pub struct Change {
+    pub title: String,
+    pub request: Request,
+    pub departures: Vec<Departure>,
+}
+
+struct Reader<'a> {
+    text: &'a str,
+    at: usize,
+}
+
+fn fault(text: &str, at: usize, detail: &str) -> String {
+    let mut line = 1usize;
+    for byte in text.as_bytes()[..at].iter() {
+        if *byte == b'\n' { line += 1usize; }
+    }
+    format!("{} E_EDIT_CHANGE line {line}: {detail}\nSee valvalia edit --help for the written form of a change.",
+        crate::semantic::quote("change"))
+}
+
+fn name_byte(byte: u8) -> bool { byte.is_ascii_alphanumeric() || byte == b'_' }
+
+/// The end of the braced block that starts at `start`, by a plain scan of
+/// comments, strings, character literals and braces.
+fn scan(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut at = start;
+    let mut depth = 0usize;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        let following = if at + 1usize < bytes.len() { bytes[at + 1usize] } else { 0u8 };
+        if byte == b'/' && following == b'/' {
+            while at < bytes.len() && bytes[at] != b'\n' { at += 1usize; }
+        } else if byte == b'/' && following == b'*' {
+            let mut nested = 1usize;
+            at += 2usize;
+            while at < bytes.len() && nested != 0usize {
+                let next = if at + 1usize < bytes.len() { bytes[at + 1usize] } else { 0u8 };
+                if bytes[at] == b'/' && next == b'*' { nested += 1usize; at += 2usize; }
+                else if bytes[at] == b'*' && next == b'/' { nested -= 1usize; at += 2usize; }
+                else { at += 1usize; }
+            }
+        } else if byte == b'r' && (following == b'"' || following == b'#') && !name_byte(bytes[at - 1usize]) {
+            // A raw string ends at a quote followed by the hashes that opened it.
+            let mut probe = at + 1usize;
+            while probe < bytes.len() && bytes[probe] == b'#' { probe += 1usize; }
+            let hashes = probe - at - 1usize;
+            if probe < bytes.len() && bytes[probe] == b'"' {
+                at = probe + 1usize;
+                while at < bytes.len() {
+                    if bytes[at] == b'"' {
+                        let mut closing = 0usize;
+                        while closing < hashes && at + 1usize + closing < bytes.len() && bytes[at + 1usize + closing] == b'#' { closing += 1usize; }
+                        if closing == hashes { break; }
+                    }
+                    at += 1usize;
+                }
+                at += 1usize + hashes;
+            } else { at += 1usize; }
+        } else if byte == b'"' {
+            at += 1usize;
+            while at < bytes.len() && bytes[at] != b'"' {
+                if bytes[at] == b'\\' { at += 1usize; }
+                at += 1usize;
+            }
+            at += 1usize;
+        } else if byte == b'\'' && following == b'\\' {
+            at += 2usize;
+            while at < bytes.len() && bytes[at] != b'\'' {
+                if bytes[at] == b'\\' { at += 1usize; }
+                at += 1usize;
+            }
+            at += 1usize;
+        } else if byte == b'\'' {
+            // A character literal closes right after one character; a lifetime does not close.
+            let mut next = at + 2usize;
+            while next < bytes.len() && bytes[next] & 192u8 == 128u8 { next += 1usize; }
+            if next < bytes.len() && bytes[next] == b'\'' { at = next + 1usize; } else { at += 1usize; }
+        } else {
+            if byte == b'{' { depth += 1usize; }
+            if byte == b'}' {
+                depth -= 1usize;
+                if depth == 0usize { return Some(at + 1usize); }
+            }
+            at += 1usize;
+        }
+    }
+    None
+}
+
+impl Reader<'_> {
+    /// Skip white space and `//` comments between the words of a change.
+    fn space(&mut self) {
+        let bytes = self.text.as_bytes();
+        loop {
+            while self.at < bytes.len() && bytes[self.at].is_ascii_whitespace() { self.at += 1usize; }
+            if self.at + 1usize < bytes.len() && bytes[self.at] == b'/' && bytes[self.at + 1usize] == b'/' {
+                while self.at < bytes.len() && bytes[self.at] != b'\n' { self.at += 1usize; }
+            } else { return; }
+        }
+    }
+
+    fn word(&mut self) -> String {
+        self.space();
+        let bytes = self.text.as_bytes();
+        let start = self.at;
+        while self.at < bytes.len() && bytes[self.at].is_ascii_alphabetic() { self.at += 1usize; }
+        self.text[start..self.at].to_string()
+    }
+
+    fn expect(&mut self, wanted: &str) -> Result<(), String> {
+        self.space();
+        let start = self.at;
+        let found = self.word();
+        if found == wanted { Ok(()) }
+        else { Err(fault(self.text, start, &format!("expected `{wanted}`"))) }
+    }
+
+    /// A quoted string in the compiler's spelling, or bare text up to white space or a brace.
+    fn name(&mut self, what: &str) -> Result<String, String> {
+        self.space();
+        let bytes = self.text.as_bytes();
+        let start = self.at;
+        if self.at < bytes.len() && bytes[self.at] == b'"' {
+            self.at += 1usize;
+            while self.at < bytes.len() && bytes[self.at] != b'"' {
+                if bytes[self.at] == b'\\' { self.at += 1usize; }
+                self.at += 1usize;
+            }
+            if self.at >= bytes.len() { return Err(fault(self.text, start, &format!("{what} has no closing quote"))); }
+            self.at += 1usize;
+            return match super::unquote(&self.text[start..self.at]) {
+                Some(value) => Ok(value),
+                None => Err(fault(self.text, start, &format!("{what} is not a string as the compiler quotes it"))),
+            };
+        }
+        while self.at < bytes.len() && !bytes[self.at].is_ascii_whitespace() && bytes[self.at] != b'{' { self.at += 1usize; }
+        if self.at == start { return Err(fault(self.text, start, &format!("expected {what}"))); }
+        Ok(self.text[start..self.at].to_string())
+    }
+
+    /// The braced block here as a byte range, braces included. The language's
+    /// lexer must read exactly that range as one balanced block.
+    fn block(&mut self) -> Result<(usize, usize), String> {
+        self.space();
+        let bytes = self.text.as_bytes();
+        let start = self.at;
+        if start >= bytes.len() || bytes[start] != b'{' { return Err(fault(self.text, start, "expected `{`")); }
+        let Some(end) = scan(bytes, start) else { return Err(fault(self.text, start, "this `{` is never closed")); };
+        let block = &self.text[start..end];
+        let tokens = match syntax::semantic_tokens(block) {
+            Ok(tokens) => tokens,
+            Err(problem) => return Err(fault(self.text, start, &format!("source in braces does not lex: {}", problem.message))),
+        };
+        let mut open = 0usize;
+        let mut closed = tokens.len();
+        for (index, token) in tokens.iter().enumerate() {
+            if token.kind != 6u8 { continue; }
+            if token.text == "{" { open += 1usize; }
+            else if token.text == "}" {
+                if open == 0usize { break; }
+                open -= 1usize;
+                if open == 0usize { closed = index; break; }
+            }
+        }
+        if tokens.is_empty() || tokens[0usize].kind != 6u8 || tokens[0usize].text != "{"
+            || closed + 1usize != tokens.len() || tokens[closed].span.end != block.len() {
+            return Err(fault(self.text, start, "the braces of this source do not balance as the language reads them"));
+        }
+        self.at = end;
+        Ok((start, end))
+    }
+}
+
+/// The text between the braces, without the white space around it.
+fn inner(block: &str) -> &str {
+    let bytes = block.as_bytes();
+    let mut start = 1usize;
+    let mut end = bytes.len() - 1usize;
+    while start < end && bytes[start].is_ascii_whitespace() { start += 1usize; }
+    while end > start && bytes[end - 1usize].is_ascii_whitespace() { end -= 1usize; }
+    &block[start..end]
+}
+
+pub fn parse(bytes: &[u8]) -> Result<Change, String> {
+    let owned = String::from_utf8(bytes.to_vec())
+        .map_err(|_| -> String { format!("{} E_EDIT_CHANGE the change is not UTF-8", crate::semantic::quote("change")) })?;
+    let text = owned.as_str();
+    let mut reader = Reader { text, at: 0usize };
+    reader.expect("change")?;
+    let title = reader.name("a title")?;
+    let mut operations: Vec<Operation> = Vec::new();
+    let mut departures: Vec<Departure> = Vec::new();
+    loop {
+        reader.space();
+        if reader.at == text.len() { break; }
+        let start = reader.at;
+        let verb = reader.word();
+        if verb == "replace" {
+            reader.space();
+            let start = reader.at;
+            let what = reader.word();
+            if what != "body" && what != "item" { return Err(fault(text, start, "expected `replace body ID {...}` or `replace item ID {...}`")); }
+            let identity = reader.name("an identity")?;
+            let (open, close) = reader.block()?;
+            if what == "body" { operations.push(super::operation("replace-body", &identity, &text[open..close], "", "")?); }
+            else { operations.push(super::operation("replace-item", &identity, inner(&text[open..close]), "", "")?); }
+        } else if verb == "add" {
+            reader.expect("to")?;
+            let module = reader.name("a module identity or its file")?;
+            reader.space();
+            let mut before = String::new();
+            if reader.at < text.len() && text.as_bytes()[reader.at] != b'{' {
+                reader.expect("before")?;
+                before = reader.name("an identity")?;
+            }
+            let (open, close) = reader.block()?;
+            operations.push(super::operation("add-item", &module, inner(&text[open..close]), "", &before)?);
+        } else if verb == "insert" {
+            reader.expect("in")?;
+            let identity = reader.name("an identity")?;
+            reader.expect("after")?;
+            let (anchor_open, anchor_close) = reader.block()?;
+            let (open, close) = reader.block()?;
+            operations.push(super::operation("insert-statements", &identity, inner(&text[open..close]),
+                inner(&text[anchor_open..anchor_close]), "")?);
+        } else if verb == "remove" {
+            let identity = reader.name("an identity")?;
+            operations.push(super::operation("remove-item", &identity, "", "", "")?);
+        } else if verb == "changes" {
+            reader.space();
+            let start = reader.at;
+            let claim = reader.word();
+            if !matches!(claim.as_str(), "contracts" | "authority" | "callers" | "writers") {
+                return Err(fault(text, start, "expected `changes contracts|authority|callers|writers of ID`"));
+            }
+            reader.expect("of")?;
+            let identity = reader.name("an identity")?;
+            departures.push(Departure { claim, identity });
+        } else {
+            return Err(fault(text, start, "expected `replace`, `add to`, `insert in`, `remove` or `changes`"));
+        }
+    }
+    if operations.is_empty() { return Err(fault(text, text.len(), "the change has no operation")); }
+    Ok(Change { title, request: Request { snapshot: String::new(), operations, require: Vec::new() }, departures })
+}
