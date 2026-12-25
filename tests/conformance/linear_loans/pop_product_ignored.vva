@@ -1,0 +1,8 @@
+// expect: reject E_OBLIGATION 7
+// The tag alone cannot discharge a discarded payload.
+linear struct Ticket { n: Box<usize> }
+pub fn probe() {
+    let mut q = Vec::new();
+    q.push((Ticket { n: Box::new(3usize) }, false));
+    while let Some((_, _flag)) = q.pop() {}
+}
