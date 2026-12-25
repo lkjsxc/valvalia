@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 8
+// witness: {"rustAccept":false}
+fn rows<'a, I: Iterator<Item = &'a usize>>(it: I) -> Vec<&'a usize> { it.collect() }
+
+pub fn probe() -> usize {
+    let mut v = vec![1usize, 2];
+    let saved = rows(v.iter());
+    v[0] = 3;
+    *saved[0]
+}

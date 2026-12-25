@@ -407,6 +407,46 @@ impl Compiler<'_> {
         Some(())
     }
 
+    /// A borrowed parameter can implement a trait by forwarding a member
+    /// of its referent. Only the selected definition `type M = T::M` for
+    /// `&T` or `&mut T` carries that member through the temporary borrow.
+    /// In a discarded definition, recover its modeled input fields.
+    pub(super) fn forwarded_views(&self, index: usize, substitutions: &BTreeMap<String, usize>,
+        output: &Label) -> Option<(String, Vec<usize>)> {
+        let contracts = self.contracts.as_ref()?;
+        let Label::Associated(name, path) = output else { return None; };
+        if !path.is_empty() { return None; }
+        let end = name.as_str().find("::")?;
+        let owner = name.as_str()[..end].to_string();
+        let member = &name.as_str()[end + 2usize..];
+        let receiver = *substitutions.get(&owner)?;
+        let ir::TypeKind::Ref { inner, .. } = self.types[receiver].kind else { return None; };
+        if !contracts.member_view_owners.contains(&inner) { return None; }
+        let mut scope = Scope::default();
+        self.plain_traits(&mut scope, &owner, &self.parameter_bounds(index, &owner));
+        let declared = self.declaring_trait(scope.traits.get(&owner)?, member)?;
+        if !self.source.traits[declared].generics.is_empty() { return None; }
+        let identity = TraitIdentity::Declared(declared);
+        let ty = *contracts.equalities.get(&(inner, identity.clone(), member.to_string()))?;
+        let witness = crate::generics::select_implementation(self.source, &self.implementations, &self.types,
+            &self.applications, receiver, &identity)?;
+        let definition = self.associated_definition(witness.implementation, member)?;
+        let Some(value) = definition.value else { return None; };
+        let a::Type::Path(projected) = &self.source.types[value].kind else { return None; };
+        let target = self.source.impls[witness.implementation].target;
+        let a::Type::Ref { inner: syntax, .. } = self.source.types[target].kind else { return None; };
+        let a::Type::Path(parameter) = &self.source.types[syntax].kind else { return None; };
+        if !definition.generics.is_empty() || projected.qualification.is_some() || !projected.args.is_empty()
+            || projected.name != format!("{}::{member}", parameter.name)
+            || witness.substitutions.get(&parameter.name).copied() != Some(inner) { return None; }
+        let ir::TypeKind::Struct { fields, .. } = &self.types[inner].kind else { return None; };
+        let mut found = Vec::new();
+        for (at, field) in fields.iter().enumerate() {
+            if field.ty == ty { found.push(at); }
+        }
+        if found.is_empty() { None } else { Some((owner, found)) }
+    }
+
     /// The implementation of a trait for one type, with its header applied.
     fn chosen(&self, regions: &mut Regions, shape: &Shape, actual: usize, identity: &TraitIdentity) -> Option<(usize, Scope)> {
         regions.spend()?;

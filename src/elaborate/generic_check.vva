@@ -1,7 +1,8 @@
 //! Definition-site verification through the production elaborator and IR checker.
 //!
 //! Rigid IDs are abstract type variables, not sampled concrete instantiations.
-//! Their private IR storage shape supplies only affine/Copy behavior. Trait proof
+//! Their private IR storage shape supplies affine/Copy behavior and the shared
+//! references named in associated equalities. Trait proof
 //! consults the explicit assumptions below before structural rules, and source
 //! cannot name or construct these IDs. Verification programs are consumed here;
 //! no abstract value, assumed method, or verification artifact reaches emission.
@@ -107,6 +108,7 @@ pub(super) type MethodSelections = BTreeMap<a::ExprId, MethodSelection>;
 pub(super) struct Contracts {
     pub(super) active_scope: usize,
     pub(super) rigid: BTreeMap<usize, BTreeSet<TraitIdentity>>,
+    pub(super) member_view_owners: BTreeSet<usize>,
     pub(super) type_outlives: BTreeMap<usize, BTreeSet<crate::check::scoped::Region>>,
     // (rigid receiver, trait) -> the regions its lifetime parameters stand for.
     pub(super) trait_lifetimes: BTreeMap<(usize, usize), BTreeMap<String, crate::check::scoped::Region>>,
@@ -1107,6 +1109,7 @@ impl Compiler<'_> {
             substitutions = self.trait_parameters(owner.index)?;
         }
         self.declare_parameters_with_predicates(&function.generics, &function.predicates, &mut substitutions)?;
+        self.assume_member_views(index, &substitutions)?;
         self.assume_input_type_outlives(index, &substitutions);
         self.assume_trait_lifetimes(index, &substitutions);
         Ok(substitutions)

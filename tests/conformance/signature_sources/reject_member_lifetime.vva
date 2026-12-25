@@ -1,0 +1,6 @@
+// expect: reject E_BORROW 3
+// witness: {"rustAccept":false}
+fn wrong<'a, 'b, I: Iterator<Item = &'a usize>>(mut it: I, _other: &'b usize) -> Option<&'b usize> {
+    it.next()
+}
+pub fn probe() -> usize { 0 }

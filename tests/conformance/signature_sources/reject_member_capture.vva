@@ -1,0 +1,7 @@
+// expect: reject E_BORROW 4
+// witness: {"rustAccept":false}
+fn choose<I: Iterator, F: FnMut() -> I::Item>(_it: I, mut f: F) -> I::Item { f() }
+fn wrong<'a, 'b, I: Iterator<Item = &'a usize>>(it: I, other: &'b usize) -> &'a usize {
+    choose(it, move || other)
+}
+pub fn probe() -> usize { 0 }
