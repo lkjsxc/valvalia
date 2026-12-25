@@ -143,6 +143,13 @@
   (its claims are `UNDECIDED`) or excluded with the reason. `writers` is advice: a shadowed update
   is published with a `REFUTED` row that names its writes. The row counts writes and compares no
   values, and attacks found lost updates it reads as `PROVEN`.
+- `valvalia query SOURCE` with no store [asks the source as it is](structure.md#asking-the-source-as-it-is):
+  it compiles in the run and also answers for a program the compiler refuses, with each refusal
+  placed in its declaration and no checked fact. `find`, `files` and `problems` need no identity,
+  and a refusal ends with the next command to type, or with what to correct when no command can
+  answer. [The live test](../tools/query-live-test.sh) runs 31 cases and every next command they
+  print. Each question catalogs the whole library again: on a program that uses it a question
+  takes 11 to 14 CPU seconds where a check takes under 4.
 - [Certificate policy](structure.md#certificate-output-and-policy) checks
   candidate ⇒ baseline separately for `requires` and `ensures` in whole programs
   and units. The [paired controls](../tools/certificate-implication-test.sh)

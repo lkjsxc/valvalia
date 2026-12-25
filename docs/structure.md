@@ -5,6 +5,88 @@ checks a complete candidate, then publishes that projection through an
 authenticated recovery protocol. These operations do not introduce a second
 trusted program representation.
 
+## Asking the source as it is
+
+`valvalia query SOURCE --kind KIND --id ID` with no `--store` reads the source
+now, compiles it in this run and answers from that. It needs no store, no key
+and no earlier build. `SOURCE` is the program's entry file, with the same
+`--source-dir`, `--library-dir` and `--no-library` as a check of it. The first
+line of the answer says `validation=compiled-in-this-run`,
+`freshness=read-in-this-run` and `selection=live`. Nothing is written anywhere.
+Every question costs one compilation of the program, so for many questions
+about one large unchanged program publish an index and ask that (next section).
+
+Three kinds find a place without a known identity. `find --id NAME` lists the
+declarations whose own name is `NAME` and the files that end in `NAME.vva`; the
+match ignores case and takes the last name of a longer path, so
+`--id std::vec::Vec` asks for `Vec`. Locals, call sites and parameters are not
+listed: ask their function. `files` lists every indexed file. `problems` lists
+what the compiler refused, all of it or under one `--id`.
+
+A program that the compiler refuses is still answered when it parses and its
+modules and imports resolve. A method the library lacks, a type error, a
+borrow conflict and a name that does not resolve inside a body are all such
+refusals. Then the first line says `current-check=refused`,
+`checked-ir=unavailable`, the number of problems and the first one. The source
+claims are there: outlines, text, signatures, types as written and the
+references that name resolution settles
+(`source-reference-coverage=resolved-names-only`: a method call that needs a
+type to find its target is not recorded, so an empty `uses` answer says
+`claim=resolved-names-only
+not-recorded=uses-that-need-a-type-such-as-method-calls` and proves no
+absence). Each refusal is a
+`level=compiler fact=refused` line with file, line, column, code and message.
+It stands under `crate`, in the metadata of the innermost declaration that
+holds its place, in the outline of that declaration's parent, and in the
+outline of its file. No checked fact exists: `callers`, `callees`,
+`instances`, `layout`, `authority` and `contracts` answer
+`fact=unavailable reason=the-compiler-refused-this-source`, and a
+neighborhood says `users-coverage=resolved-names-only
+checked-instance-coverage=none`. The compiler stops at its first refusing
+stage, so a declaration without a refusal line is not thereby checked:
+`problems` under such a declaration answers
+`claim=no-refusal-is-placed-in-this-declaration checked=no`. A
+refused program is never published to a store: `build --index` refuses it as
+before and names the query that reads the source instead.
+
+A program that does not parse, or one of whose modules or imports does not
+resolve, has no identities to index. The query then reads once more with an
+empty entry file, which leaves the library the program would have used, and
+answers from that: the first line adds `indexed=library-only
+reason=the-program-does-not-parse-or-resolve`, `problems` lists the program's
+refusals under `crate`, and a question about the program's own declarations is
+refused with that reason. An import that the library lacks is the usual cause,
+and `find` in the library is the usual next question. With `--no-library`
+nothing is left to index: the query prints the compiler's located refusals and
+`E_QUERY_SOURCE`, and writes nothing to stdout. No command answers before the
+source is corrected, so this refusal names no next command. It ends with
+`fix: correct FILE:LINE:COLUMN, then ask again`, the place of the first
+refusal.
+
+A query whose entry file does not exist, or that names no entry file and
+asks about no file, also ends with `fix:`: the entry is not known, so no
+command can be printed whole.
+
+Every other refusal ends with `next:` and a command that can be typed as
+printed. A query without `SOURCE` that asks about a file takes that file as
+the entry. A missed identity lists the declarations of its last name. A name
+is found whatever its case, but the next command asks only a declaration
+written as typed, and of several such one under the owner that was typed
+(`Ledger::total` finds `ledger::total`). When the typed owner holds none of
+them, or the name differs in case, the next command is `find` on the name and
+the refusal says so; a type that the compiler builds in, such as `Vec`, is
+named as declared in no file. A stale impl block identity is answered with the
+`impls` of its type, since the hash it ends in changes with the block. A
+missed path lists the indexed files of that name and asks the first of them,
+or lists every indexed file in one answer. A byte bound that
+is too small names the `--bytes` value that fits. A stored question that finds
+no index names both the build that publishes one and the same question without
+a store.
+
+A cursor of a live answer is bound to the digest of the source read and to the
+question, not to a key. After the source changes it is refused, and the next
+command is the question from its start.
+
 ## Asking without reopening source
 
 Build with `--index --store DIRECTORY --store-key KEY` and retain the printed
