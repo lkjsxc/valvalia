@@ -551,6 +551,151 @@ accept "${fill[@]}" 'claim "value@fill" keeps=writers verdict=PROVEN level=check
     "${tally[@]}" 'claim "value@tally" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
     "${widest[@]}" 'claim "value@widest" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=4'
 
+# Writes that leave by another door: a destructor that stores what it was
+# given (flushed), a reference that a call stored in another argument (linked),
+# a captured local written in the body of the closure (bump), and a parameter
+# that is assigned anew after the caller's storage was written through it
+# (repoint, clear). Each cut takes one write away and is refused; the same
+# writes in another order pass. A cut body is one line shorter, so the
+# candidate's writes stand one line higher for every cut above them.
+project keep library <<'SOURCE'
+use std::cell::Cell;
+struct Flush<'a> { out: &'a mut usize, value: usize }
+impl Drop for Flush<'_> {
+    fn drop(&mut self) { *self.out = self.value; }
+}
+fn flushed(out: &mut usize, a: usize) {
+    let mut total = a;
+    total = total + 1usize;
+    let flush = Flush { out, value: total };
+}
+fn linked(a: usize) -> usize {
+    let cell = Cell::new(0usize);
+    let mut cells: Vec<&Cell<usize>> = Vec::new();
+    cells.push(&cell);
+    let mut total = a;
+    total = total + 1usize;
+    cells[0usize].set(total);
+    cell.get()
+}
+fn bump(a: usize) -> usize {
+    let mut n = a;
+    let mut step = |d: usize| { n = n + d; n = n * d; };
+    step(3usize);
+    n
+}
+fn repoint(mut out: &mut usize, a: usize) {
+    let mut total = a;
+    total = total + 1usize;
+    *out = total;
+    let mut scratch = 0usize;
+    out = &mut scratch;
+    *out = 7usize;
+}
+fn clear(mut slot: Option<&mut usize>, a: usize) {
+    let mut total = a;
+    total = total + 1usize;
+    if let Some(inner) = &mut slot { **inner = total; }
+    slot = None;
+}
+pub fn main() -> usize {
+    let mut first = 0usize;
+    let mut second = 0usize;
+    let mut third = 0usize;
+    flushed(&mut first, 1usize);
+    repoint(&mut second, 1usize);
+    clear(Some(&mut third), 1usize);
+    first + second + third + linked(1usize) + bump(1usize)
+}
+SOURCE
+change keep-cut <<'CHANGE'
+change "one write less behind each door"
+replace body flushed {
+    let mut total = a;
+    let flush = Flush { out, value: total };
+}
+replace body linked {
+    let cell = Cell::new(0usize);
+    let mut cells: Vec<&Cell<usize>> = Vec::new();
+    cells.push(&cell);
+    let mut total = a;
+    cells[0usize].set(total);
+    cell.get()
+}
+replace body bump {
+    let mut n = a;
+    let mut step = |d: usize| { n = n + d; };
+    step(3usize);
+    n
+}
+replace body repoint {
+    let mut total = a;
+    *out = total;
+    let mut scratch = 0usize;
+    out = &mut scratch;
+    *out = 7usize;
+}
+replace body clear {
+    let mut total = a;
+    if let Some(inner) = &mut slot { **inner = total; }
+    slot = None;
+}
+CHANGE
+mapfile -t bump < <(proven value@bump)
+mapfile -t clear < <(proven value@clear)
+mapfile -t flushed < <(proven value@flushed)
+mapfile -t linked < <(proven value@linked)
+mapfile -t repoint < <(proven value@repoint)
+refuse E_EDIT_CLAIM 'no source was published' \
+    "${bump[@]}" 'claim "value@bump" keeps=writers verdict=REFUTED level=checked-ir instance="ir:bump" lost-update="n" parent-writers=22:33,22:44 candidate-writers=20:33' \
+    "${clear[@]}" 'claim "value@clear" keeps=writers verdict=REFUTED level=checked-ir instance="ir:clear" lost-update="total" parent-writers=35:1,36:5 candidate-writers=32:1' \
+    "${flushed[@]}" 'claim "value@flushed" keeps=writers verdict=REFUTED level=checked-ir instance="ir:flushed" lost-update="total" parent-writers=7:1,8:5 candidate-writers=7:1' \
+    "${linked[@]}" 'claim "value@linked" keeps=writers verdict=REFUTED level=checked-ir instance="ir:linked" lost-update="total" parent-writers=15:1,16:5 candidate-writers=14:1' \
+    "${repoint[@]}" 'claim "value@repoint" keeps=writers verdict=REFUTED level=checked-ir instance="ir:repoint" lost-update="total" parent-writers=27:1,28:5 candidate-writers=25:1' \
+    -- 'changes writers of value@bump' 'changes writers of value@clear' 'changes writers of value@flushed' 'changes writers of value@linked' 'changes writers of value@repoint'
+change keep-kept <<'CHANGE'
+change "the same writes, each sum turned round"
+replace body flushed {
+    let mut total = a;
+    total = 1usize + total;
+    let flush = Flush { out, value: total };
+}
+replace body linked {
+    let cell = Cell::new(0usize);
+    let mut cells: Vec<&Cell<usize>> = Vec::new();
+    cells.push(&cell);
+    let mut total = a;
+    total = 1usize + total;
+    cells[0usize].set(total);
+    cell.get()
+}
+replace body bump {
+    let mut n = a;
+    let mut step = |d: usize| { n = d + n; n = d * n; };
+    step(3usize);
+    n
+}
+replace body repoint {
+    let mut total = a;
+    total = 1usize + total;
+    *out = total;
+    let mut scratch = 0usize;
+    out = &mut scratch;
+    *out = 7usize;
+}
+replace body clear {
+    let mut total = a;
+    total = 1usize + total;
+    if let Some(inner) = &mut slot { **inner = total; }
+    slot = None;
+}
+CHANGE
+accept "${bump[@]}" 'claim "value@bump" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=4' \
+    "${clear[@]}" 'claim "value@clear" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
+    "${flushed[@]}" 'claim "value@flushed" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2' \
+    "${linked[@]}" 'claim "value@linked" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
+    "${repoint[@]}" 'claim "value@repoint" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3'
+
 # A function declared in a block is named by the count of blocks above it, and a
 # function a macro generates has no text of its own. Both are still compared.
 project inner plain <<'SOURCE'
@@ -955,5 +1100,5 @@ request library-require <<'JSON'
 JSON
 accept
 validation all
-printf 'ok change cases=%s; expected=62 %s\n' "$cases" "$([[ $cases == 62 ]] && echo complete || echo partial)"
-[[ $cases == 62 ]]
+printf 'ok change cases=%s; expected=64 %s\n' "$cases" "$([[ $cases == 64 ]] && echo complete || echo partial)"
+[[ $cases == 64 ]]
