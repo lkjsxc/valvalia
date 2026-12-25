@@ -75,21 +75,31 @@ impl PatternPlan {
         self.nodes.push(PatternNode { ty, span, kind });
         id
     }
-    /// Root references only select the place. Payload tests and non-final
-    /// defaults stay on the general path, even when another arm is flat.
+    /// A binding, even inside a product, needs no test. Nested tags,
+    /// dynamic lengths and alternative choices still need the full plan.
+    fn bindings_only(&self, fields: &[(ir::Projection, usize)]) -> bool {
+        let mut pending = Vec::new();
+        for (_, id) in fields { pending.push(*id); }
+        while let Some(id) = pending.pop() {
+            match &self.nodes[id].kind {
+                PatternKind::Any | PatternKind::Bind { .. } => {}
+                PatternKind::Deref(inner) | PatternKind::At { inner, .. } => pending.push(*inner),
+                PatternKind::Product(parts) | PatternKind::Sequence { fields: parts, length: Some(_), .. } => {
+                    for (_, part) in parts { pending.push(*part); }
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+    /// Keep the tag test as the branch predicate so failure still proves
+    /// the other tag of a two-variant enum, including after a Vec pop.
     pub(super) fn flat_match_arm(&self, mut id: usize, final_arm: bool) -> bool {
         loop {
             match &self.nodes[id].kind {
-                PatternKind::Deref(inner) => id = *inner,
+                PatternKind::Deref(inner) | PatternKind::At { inner, .. } => id = *inner,
                 PatternKind::Any | PatternKind::Bind { .. } => return final_arm,
-                PatternKind::Variant { fields, .. } => {
-                    for (_, child) in fields {
-                        if !matches!(self.nodes[*child].kind, PatternKind::Any | PatternKind::Bind { .. }) {
-                            return false;
-                        }
-                    }
-                    return true;
-                }
+                PatternKind::Variant { fields, .. } => return self.bindings_only(fields),
                 _ => return false,
             }
         }
@@ -989,6 +999,7 @@ impl Builder<'_, '_> {
         let node = &plan.nodes[id];
         match &node.kind {
             PatternKind::Any | PatternKind::Bind { .. } => None,
+            PatternKind::At { inner, .. } => self.flat_pattern_condition(plan, *inner, place),
             PatternKind::Deref(inner) => {
                 place.projections.push(ir::Projection::Deref);
                 self.flat_pattern_condition(plan, *inner, place)

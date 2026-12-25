@@ -1,0 +1,12 @@
+// expect: reject E_OBLIGATION 11
+// A failed field test may still have popped a live ticket.
+linear struct Ticket { n: Box<usize> }
+impl Ticket {
+    fn new(n: usize) -> Ticket { Ticket { n: Box::new(n) } }
+    fn close(self) -> usize { let n = self.n; *n }
+}
+pub fn probe() {
+    let mut q = Vec::new();
+    q.push((Ticket::new(3), false));
+    while let Some((t, true)) = q.pop() { t.close(); }
+}

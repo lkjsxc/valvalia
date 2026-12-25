@@ -1,0 +1,14 @@
+// expect: value 73
+linear struct Ticket { n: Box<usize> }
+impl Ticket {
+    fn new(n: usize) -> Ticket { Ticket { n: Box::new(n) } }
+    fn close(self) -> usize { let n = self.n; *n }
+}
+pub fn probe() -> usize {
+    let mut q = Vec::new();
+    q.push((Ticket::new(3), true));
+    q.push((Ticket::new(7), false));
+    let mut n = 0usize;
+    while let Some((t, _flag)) = q.pop() { n = 10 * n + t.close(); }
+    n
+}
