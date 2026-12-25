@@ -1,0 +1,27 @@
+// expect: value 235
+// witness: {}
+fn first<'a, I: Iterator<Item = &'a usize>>(it: &mut I) -> Option<&'a usize> { it.next() }
+fn pick<'a, I: Iterator<Item = &'a usize>>(mut it: I, wanted: usize) -> Option<&'a usize> {
+    it.find(|x| **x == wanted)
+}
+fn finish<'a, I: Iterator<Item = &'a usize>>(it: &mut I) -> Option<&'a usize> {
+    it.by_ref().last()
+}
+fn rows<'a, I>(it: I) -> Vec<&'a usize> where I: Iterator<Item = &'a usize> { it.collect() }
+fn words<'a, I: Iterator<Item = &'a str>>(it: I) -> Vec<&'a str> { it.collect() }
+
+pub fn probe() -> usize {
+    let v = vec![2usize, 3, 5];
+    let mut it = v.iter();
+    let a = first(&mut it).unwrap();
+    let b = it.next().unwrap();
+    let c = pick(it, 5).unwrap();
+    let mut again = v.iter();
+    let tail = finish(&mut again);
+    if again.next().is_some() || tail != Some(c) { return 0; }
+    let list = rows(v.iter());
+    let s = String::from("five");
+    let names = words(vec![s.as_str()].into_iter());
+    if list[1] != b || names[0].len() != 4 { return 0; }
+    *a * 100 + *b * 10 + *c
+}
