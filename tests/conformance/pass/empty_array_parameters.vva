@@ -1,0 +1,18 @@
+// expect: value 42
+// witness: {}
+// A parameter without storage leaves the other arguments where they arrived.
+use std::marker::PhantomData;
+struct Text<'a> { text: &'a str }
+fn scalar(x: i64, y: [i64; 0]) -> i64 { let _ = y; x }
+fn between(x: i64, y: [i64; 0], z: i64) -> i64 { let _ = y; x * 10 + z }
+fn view<'a>(x: &'a i64, y: [i64; 0]) -> &'a i64 { let _ = y; x }
+fn before<'a>(y: [i64; 0], x: &'a i64) -> &'a i64 { let _ = y; x }
+fn add(x: &mut i64, y: [i64; 0]) { let _ = y; *x += 1; }
+fn marked<'a>(x: &'a Text<'a>, _: PhantomData<i64>) -> &'a Text<'a> { x }
+pub fn probe() -> i64 {
+    let mut value = 2i64;
+    add(&mut value, []);
+    let text = Text { text: "abc" };
+    scalar(7, []) + between(1, [], 5) + *view(&value, []) + *before([], &value) + value
+        + marked(&text, PhantomData).text.len() as i64 + 8
+}
