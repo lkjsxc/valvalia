@@ -10,12 +10,236 @@ pub struct Options {
     pub bytes: usize,
     pub snapshot: Option<String>,
     pub cursor: Option<String>,
+    /// The identity as typed, before a path was placed under its root.
+    pub typed: String,
+    /// The command as typed without its question, to print the next command whole.
+    pub command: String,
+    /// The same command without its store, which reads the source as it is now.
+    pub live_command: String,
+    /// The roots that stored file paths begin with, to print a path as it is typed.
+    pub source_directory: Option<String>,
+    pub library_directory: String,
 }
 impl Options {
     pub fn new() -> Self {
         Self { kind: "outline".to_string(), identity: "crate".to_string(), depth: 1usize,
-            limit: 30usize, bytes: 16384usize, snapshot: None, cursor: None }
+            limit: 30usize, bytes: 16384usize, snapshot: None, cursor: None,
+            typed: "crate".to_string(), command: "valvalia query SOURCE".to_string(), live_command: "valvalia query SOURCE".to_string(),
+            source_directory: None, library_directory: "library".to_string() }
     }
+}
+/// One argument as a shell takes it.
+pub fn shell(value: &str) -> String {
+    let mut plain = !value.is_empty();
+    for byte in value.bytes() {
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'/' | b':' | b'@' | b'=' | b'-' | b'+' | b',')) { plain = false; }
+    }
+    if plain { return value.to_string(); }
+    let mut out = "'".to_string();
+    for part in value.chars() {
+        if part == '\'' { out.push_str("'\\''"); } else { out.push(part); }
+    }
+    out.push('\''); out
+}
+/// A stored file path as `--id` takes it.
+fn typed_path(options: &Options, stored: &str) -> String {
+    let library = format!("{}/", options.library_directory);
+    if stored.starts_with(library.as_str()) { return format!("$std/{}", &stored[library.len()..]); }
+    if let Some(directory) = &options.source_directory {
+        let root = format!("{directory}/");
+        if stored.starts_with(root.as_str()) { return stored[root.len()..].to_string(); }
+    }
+    stored.to_string()
+}
+fn ask(options: &Options, kind: &str, identity: &str) -> String {
+    format!("{} --kind {kind} --id {}", options.command, shell(identity))
+}
+fn name_byte(byte: u8) -> bool { byte.is_ascii_alphanumeric() || byte == b'_' }
+/// Whether `word` stands in `text` as a whole name, whatever its case.
+fn mentions(text: &str, word: &str) -> bool {
+    let lowered = text.to_ascii_lowercase(); let wanted = word.to_ascii_lowercase();
+    let all = lowered.as_bytes(); let name = wanted.as_bytes();
+    if name.is_empty() { return false; }
+    let mut at = 0usize;
+    while at + name.len() <= all.len() {
+        let end = at + name.len();
+        if &all[at..end] == name && (at == 0usize || !name_byte(all[at - 1usize])) && (end == all.len() || !name_byte(all[end])) { return true; }
+        at += 1usize;
+    }
+    false
+}
+/// Whether an identity ends in exactly this name, its case included.
+fn ends_in(identity: &str, name: &str) -> bool {
+    if semantic_facts::leaf_name(identity) == name { return true; }
+    identity.len() > name.len() && identity.ends_with(name) && !name_byte(identity.as_bytes()[identity.len() - name.len() - 1usize])
+}
+fn listed(identities: &[String]) -> String {
+    let mut list = String::new();
+    for (index, identity) in identities.iter().enumerate() {
+        if index == 6usize { break; }
+        if index != 0usize { list.push_str(", "); }
+        list.push_str(&semantic::quote(identity));
+    }
+    list
+}
+/// A type the compiler builds in is declared in no file. What the library adds to it
+/// is in impl blocks, and `find` lists those under the type's name.
+fn built_in(name: &str, blocks: bool) -> String {
+    if !crate::resolve::intrinsic_type_name(name) { return String::new(); }
+    if blocks {
+        return format!(" ({name} is built into the compiler and no file declares it; the library gives it methods in impl blocks, and --kind find --id {name} lists those blocks; a method in none of them is built in too, or does not exist)");
+    }
+    format!(" ({name} is built into the compiler and no file declares it)")
+}
+/// What is found under a name: the declarations written exactly so, those that differ
+/// in case, the number of impl blocks of a type written exactly so, and the name of a
+/// type with impl blocks that differs in case.
+struct Found {
+    exact: Vec<String>,
+    near: Vec<String>,
+    blocks: usize,
+    cased: String,
+}
+fn found<Q: store::QueryAccess>(store: &mut Q, reader: &mut semantic_store::Reader, name: &str) -> Result<Found, String> {
+    let mut result = Found { exact: Vec::new(), near: Vec::new(), blocks: 0usize, cased: String::new() };
+    if name.is_empty() { return Ok(result); }
+    let key = semantic_facts::lookup_name(name);
+    // Declarations, then the impl blocks of a type of the name: its own, then its trait blocks.
+    for record in 0usize..3usize {
+        let kind = if record == 0usize { "@find" } else if record == 1usize { "@find-block" } else { "@find-trait-block" };
+        let mut number = Some(0usize);
+        while let Some(index) = number {
+            number = None;
+            if let Some(page) = reader.page(&mut *store, kind, &key, index)? {
+                for identity in &page.lines {
+                    if record != 0usize {
+                        let owner = semantic_facts::block_owner(identity);
+                        if owner == name { result.blocks += 1usize; }
+                        else if result.cased.is_empty() { result.cased = owner.to_string(); }
+                    } else if ends_in(identity, name) { result.exact.push(identity.clone()); }
+                    else { result.near.push(identity.clone()); }
+                }
+                if result.exact.len() + result.near.len() + result.blocks < 512usize { number = page.next; }
+            }
+        }
+    }
+    Ok(result)
+}
+/// What to type after a guessed identity missed: the declarations of its last name.
+/// A name is found whatever its case, but a command is printed only for a declaration
+/// written as typed, and of several only for one under the owner that was typed. When
+/// that owner is a type and holds none, the command asks what the type has.
+fn named<Q: store::QueryAccess>(store: &mut Q, reader: &mut semantic_store::Reader, options: &Options, kind: &str) -> Result<String, String> {
+    // An impl block is named by its type and a hash of its members' names: the name to look for is the type's.
+    let block = options.typed.starts_with("impl:");
+    let mut typed = options.typed.as_str();
+    if block {
+        if let Some(at) = typed.rfind('#') { typed = &typed[..at]; }
+        if typed.starts_with("impl:<") {
+            if let Some(at) = typed.find(" as ") { typed = &typed[6usize..at]; }
+        }
+    }
+    let (start, _) = semantic_facts::leaf_span(typed);
+    let leaf = semantic_facts::leaf_name(typed);
+    let owner = if typed[..start].ends_with("::") { semantic_facts::leaf_name(&typed[..start - 2usize]) } else { "" };
+    let hits = found(&mut *store, &mut *reader, leaf)?;
+    let quoted = semantic::quote(leaf);
+    if hits.exact.is_empty() {
+        let note = built_in(leaf, hits.blocks != 0usize);
+        if hits.near.is_empty() {
+            if hits.blocks != 0usize {
+                // Only impl blocks carry the name: they are what a file says of this type.
+                return Ok(format!("no indexed declaration is named {quoted}{note}; impl blocks of a type of that name: {}; next: {}",
+                    hits.blocks, ask(options, "find", leaf)));
+            }
+            // No name to offer: say how an identity is chosen at all.
+            return Ok(format!("use --kind outline --id crate to select an ID, then --kind neighborhood --id math::increment (use that ID) for definition/dependencies; no indexed declaration is named {quoted}{note}{}; next: {}",
+                if note.is_empty() { "; --kind find --id NAME asks for another name" } else { "" }, ask(options, "outline", "crate")));
+        }
+        return Ok(format!("no indexed declaration is named {quoted}{note}; these differ from it in case: {}; next: {}",
+            listed(&hits.near), ask(options, "find", leaf)));
+    }
+    let mut under: Vec<String> = Vec::new(); let mut others: Vec<String> = Vec::new();
+    for identity in &hits.exact {
+        if !owner.is_empty() && mentions(identity, owner) { under.push(identity.clone()); } else { others.push(identity.clone()); }
+    }
+    let count = under.len() + others.len();
+    let more = if count > 6usize { format!(" and more (--kind find --id {} lists them)", shell(leaf)) } else { String::new() };
+    if under.is_empty() && !owner.is_empty() && !block {
+        let held = found(&mut *store, &mut *reader, owner)?;
+        // The owner that was typed is a type when it has impl blocks or the compiler builds it in. Then a
+        // member of that type was asked, and a declaration of the name elsewhere is not it: none is chosen,
+        // and the next command lists what the type has.
+        if held.blocks != 0usize || crate::resolve::intrinsic_type_name(owner) {
+            let next = if held.blocks != 0usize { ask(options, "find", owner) } else { ask(options, "find", leaf) };
+            return Ok(format!("declarations named {quoted}: {}{more}; none of them is under {}{}; next: {next}",
+                listed(&others), semantic::quote(owner), built_in(owner, held.blocks != 0usize)));
+        }
+        // Otherwise a path was guessed. Of several declarations none is chosen; a single one is what the
+        // name means, wherever it is declared.
+        if count > 1usize {
+            return Ok(format!("declarations named {quoted}: {}{more}; none of them is under {}; next: {}",
+                listed(&others), semantic::quote(owner), ask(options, "find", leaf)));
+        }
+    }
+    let mut ordered = under;
+    for identity in others { ordered.push(identity); }
+    if block {
+        let mut chosen = ordered[0usize].clone();
+        for identity in &ordered {
+            if identity.starts_with("type@") { chosen = identity.clone(); break; }
+        }
+        return Ok(format!("an impl block is named by its type and a hash of the names of its members, and the hash changes when a member is added, removed or renamed; --kind impls lists the blocks of {} as they are now; next: {}",
+            semantic::quote(&chosen), ask(options, "impls", &chosen)));
+    }
+    let target = if matches!(kind, "find" | "files" | "problems" | "file-outline") { "neighborhood" } else { kind };
+    Ok(format!("declarations named {quoted}: {}{more}; {}next: {}", listed(&ordered),
+        if count > 1usize { "any of these identities can be asked; " } else { "" }, ask(options, target, &ordered[0usize])))
+}
+/// The name a guessed path asks for: the name it ends in, and for `a/b/mod.vva` the directory `b`.
+fn asked_stem(path: &str) -> &str {
+    let stem = semantic_facts::file_stem(path);
+    if stem != "mod" { return stem; }
+    match path.rfind('/') {
+        Some(at) => semantic_facts::file_stem(&path[..at]),
+        None => stem,
+    }
+}
+/// What to type after a guessed file path missed: the indexed files of that name; or
+/// the declarations and impl blocks of that name, when no file has it; or every
+/// indexed file in one answer.
+fn named_file<Q: store::QueryAccess>(store: &mut Q, reader: &mut semantic_store::Reader, options: &Options, kind: &str) -> Result<String, String> {
+    let stem = asked_stem(&options.typed);
+    let files = if stem.is_empty() { None } else { reader.page(&mut *store, "@find-file", &semantic_facts::lookup_name(stem), 0usize)? };
+    let Some(page) = files else {
+        let hits = found(&mut *store, &mut *reader, stem)?;
+        // A type the compiler builds in has no file: the library's impl blocks for it are what there is to read.
+        let built = if hits.blocks != 0usize && crate::resolve::intrinsic_type_name(stem) { stem }
+            else if crate::resolve::intrinsic_type_name(&hits.cased) { hits.cased.as_str() } else { "" };
+        if !built.is_empty() {
+            return Ok(format!("no indexed file is named {}{}; next: {}", semantic::quote(stem), built_in(built, true), ask(options, "find", built)));
+        }
+        // A module can be written inside another file, and a type's file need not have its name.
+        let mut all: Vec<String> = Vec::new();
+        for identity in &hits.exact { all.push(identity.clone()); }
+        for identity in &hits.near { all.push(identity.clone()); }
+        if !all.is_empty() {
+            return Ok(format!("no indexed file is named {}; declarations of that name, whatever its case, are in other files: {}; next: {}",
+                semantic::quote(stem), listed(&all), ask(options, "find", stem)));
+        }
+        if hits.blocks != 0usize || !hits.cased.is_empty() {
+            return Ok(format!("no indexed file is named {}; impl blocks of a type of that name are in other files; next: {}", semantic::quote(stem), ask(options, "find", stem)));
+        }
+        return Ok(format!("no indexed file is named {}; next: {} --kind files --limit 500 --bytes 65536", semantic::quote(stem), options.command));
+    };
+    let mut list = String::new();
+    for (index, file) in page.lines.iter().enumerate() {
+        if index == 6usize { break; }
+        if index != 0usize { list.push_str(", "); }
+        list.push_str(&semantic::quote(&typed_path(options, file)));
+    }
+    Ok(format!("indexed files named {}: {list}; {}next: {}", semantic::quote(stem),
+        if page.lines.len() > 1usize { "any of these files can be asked; " } else { "" }, ask(options, kind, &typed_path(options, &page.lines[0usize]))))
 }
 #[derive(Clone)]
 struct Work {
@@ -117,26 +341,113 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
     }
     Some(out)
 }
-pub fn run<Q: store::QueryAccess>(store: &mut Q, selector: &str, options: &Options) -> Result<String, String> {
-    if !matches!(options.kind.as_str(), "outline" | "file-outline" | "neighborhood" | "item" | "text" | "slice" | "signature" | "meta" | "references" |
-        "uses" | "callers" | "callees" | "impls" | "instances" | "type" | "layout" | "authority" | "contracts" | "dependents") {
-        return Err("E_QUERY_KIND expected neighborhood|outline|file-outline|signature|meta|text|item|slice|references|uses|callers|callees|impls|instances|type|layout|authority|contracts|dependents; see valvalia query --help".to_string());
+const KINDS: &str = "neighborhood|find|files|problems|outline|file-outline|signature|meta|text|item|slice|references|uses|callers|callees|impls|instances|type|layout|authority|contracts|dependents";
+fn known(kind: &str) -> bool {
+    matches!(kind, "outline" | "file-outline" | "neighborhood" | "item" | "text" | "slice" | "signature" | "meta" | "references" |
+        "uses" | "callers" | "callees" | "impls" | "instances" | "type" | "layout" | "authority" | "contracts" | "dependents" | "find" | "files" | "problems")
+}
+/// The refusal of a kind that does not exist. Its next command is one that answers:
+/// the neighborhood of what was typed when that is indexed as typed, else the
+/// declarations of its name, else the outline of the program.
+fn unknown_kind<Q: store::QueryAccess>(store: &mut Q, reader: &mut semantic_store::Reader, options: &Options) -> Result<String, String> {
+    let leaf = semantic_facts::leaf_name(&options.typed);
+    let mut next = ask(options, "outline", "crate");
+    if !options.typed.is_empty() && options.typed != "crate" && !options.typed.ends_with(".vva") {
+        let mut indexed = 0usize;
+        if let Ok(candidates) = semantic::selector_candidates(&options.identity, "QUERY") {
+            for candidate in candidates {
+                if reader.page(&mut *store, "meta", &candidate, 0usize)?.is_some() { indexed += 1usize; }
+            }
+        }
+        if indexed == 1usize { next = ask(options, "neighborhood", &options.typed); }
+        else {
+            // `find` answers when a declaration, an impl block or a file has the name, whatever its case.
+            let hits = found(&mut *store, &mut *reader, leaf)?;
+            let file = !leaf.is_empty() && reader.page(&mut *store, "find-file", &semantic_facts::lookup_name(leaf), 0usize)?.is_some();
+            if file || !hits.exact.is_empty() || !hits.near.is_empty() || hits.blocks != 0usize || !hits.cased.is_empty() { next = ask(options, "find", leaf); }
+        }
+    } else if options.typed.ends_with(".vva") {
+        // The indexed file of that name, written as `--id` takes it; or every indexed file.
+        next = format!("{} --kind files", options.command);
+        let stem = asked_stem(&options.typed);
+        if !stem.is_empty() {
+            if let Some(page) = reader.page(&mut *store, "@find-file", &semantic_facts::lookup_name(stem), 0usize)? {
+                next = ask(options, "file-outline", &typed_path(options, &page.lines[0usize]));
+            }
+        }
     }
+    Ok(format!("E_QUERY_KIND expected {}; see valvalia query --help; next: {}", KINDS, next))
+}
+fn validate(options: &Options) -> Result<(), String> {
     if options.limit == 0usize || options.bytes == 0usize || options.depth == 0usize {
-        return Err("E_QUERY_BOUND --limit, --bytes and --depth must be positive".to_string());
+        return Err(format!("E_QUERY_BOUND --limit, --bytes and --depth must be positive; ask within the usual bounds; next: {}",
+            ask(options, &options.kind, &options.typed)));
     }
     if options.kind == "neighborhood" && options.depth != 1usize {
-        return Err("E_QUERY_BOUND neighborhood only reports direct edges; use --depth 1".to_string());
+        return Err(format!("E_QUERY_BOUND neighborhood only reports direct edges; use --depth 1; next: {}", ask(options, "neighborhood", &options.typed)));
     }
+    Ok(())
+}
+/// The same question with room for more than its first fact: the usual bound, or
+/// twice what the first fact takes when that is more.
+fn roomier(options: &Options, bytes: usize) -> String {
+    let mut text = ask(options, &options.kind, &options.typed);
+    if options.depth != 1usize { text.push_str(&format!(" --depth {}", options.depth)); }
+    if options.limit != 30usize { text.push_str(&format!(" --limit {}", options.limit)); }
+    if let Some(cursor) = &options.cursor { text.push_str(&format!(" --cursor {cursor}")); }
+    let room = if bytes <= 8192usize { 16384usize } else { bytes.checked_mul(2usize).unwrap_or(bytes) };
+    text.push_str(&format!(" --bytes {room}"));
+    text
+}
+pub fn run<Q: store::QueryAccess>(store: &mut Q, selector: &str, options: &Options) -> Result<String, String> {
+    // A kind that does not exist is refused once the index can say which command answers.
+    if known(&options.kind) { validate(options)?; }
     let snapshot = semantic_store::open(&mut *store, selector, &options.snapshot)?;
     // Selection reads authenticated metadata, never the current source tree.
-    // Literal historical, source-namespace and structural type keys have equal precedence.
     let mut reader = semantic_store::Reader::new(snapshot.clone());
+    let origin = format!("version=3 producer={} validation=authenticated-producing-compiler current-check=not-performed snapshot={} source={} checked-ir={}",
+        snapshot.producer, snapshot.identity, snapshot.source, snapshot.checked_ir);
+    let coverage = format!("freshness=not-asserted source-reference-coverage=recorded-sites instance-coverage=demanded selection={}",
+        if options.snapshot.is_some() { "explicit" } else { "stored-pointer" });
+    answer(store, &mut reader, &snapshot.identity, &origin, &coverage, false, options)
+}
+/// Answer from the facts of the source as this process compiled it. `problems`
+/// are the compiler's refusals; with any, no checked fact of the program exists.
+pub fn run_live(records: std::collections::BTreeMap<String, Vec<String>>, source: &str, problems: &[String], library_only: bool,
+    unreferenced: &Option<String>, options: &Options) -> Result<String, String> {
+    let snapshot = semantic_store::live_snapshot(source, records.len());
+    let refused = !problems.is_empty();
+    let mut reader = semantic_store::Reader::live(snapshot.clone(), records, refused);
+    let origin = format!("version=3 producer=this-compiler validation=compiled-in-this-run current-check={} snapshot=live source={} checked-ir={}",
+        if refused { "refused" } else { "passed" }, snapshot.source, if refused { "unavailable" } else { "checked-in-this-run" });
+    let mut coverage = format!("freshness=read-in-this-run source-reference-coverage={} instance-coverage={} selection=live",
+        if unreferenced.is_some() { "none" } else if refused { "resolved-names-only" } else { "recorded-sites" }, if refused { "none" } else { "demanded" });
+    // The references of the refused source could not be named: only its declarations answer.
+    if let Some(reason) = unreferenced { coverage.push_str(&format!(" references-unavailable={}", semantic::quote(reason))); }
+    if refused {
+        coverage.push_str(&format!(" problems={} first-problem={} all-problems={}", problems.len(), semantic::quote(&problems[0usize]),
+            semantic::quote(&format!("{} --kind problems", options.command))));
+    }
+    // The program gave no identities; what answers is the library it would have used.
+    if library_only { coverage.push_str(" indexed=library-only reason=the-program-does-not-parse-or-resolve"); }
+    let mut access = semantic_store::Live;
+    answer(&mut access, &mut reader, &snapshot.identity, &origin, &coverage, refused, options)
+}
+fn answer<Q: store::QueryAccess>(store: &mut Q, reader: &mut semantic_store::Reader, snapshot: &str, origin: &str, coverage: &str,
+    refused: bool, options: &Options) -> Result<String, String> {
+    if !known(&options.kind) { return Err(unknown_kind(&mut *store, &mut *reader, options)?); }
+    validate(options)?;
+    // Literal historical, source-namespace and structural type keys have equal precedence.
     let mut choices: Vec<String> = Vec::new();
     let mut detail = String::new();
     let file_outline = options.kind == "file-outline" ||
         (options.kind == "neighborhood" && options.identity.ends_with(".vva"));
-    let candidates = if file_outline { Vec::new() } else { semantic::selector_candidates(&options.identity, "QUERY")? };
+    let unselected = file_outline || matches!(options.kind.as_str(), "find" | "files");
+    let candidates = if unselected { Vec::new() } else {
+        semantic::selector_candidates(&options.identity, "QUERY").map_err(|problem: String| -> String {
+            format!("{problem}; next: {}", ask(options, "find", semantic_facts::leaf_name(&options.typed)))
+        })?
+    };
     for candidate in candidates {
         if let Some(page) = reader.page(&mut *store, "meta", &candidate, 0usize)? {
             let mut kind = "recorded identity".to_string();
@@ -151,41 +462,78 @@ pub fn run<Q: store::QueryAccess>(store: &mut Q, selector: &str, options: &Optio
         }
     }
     if choices.len() > 1usize {
-        return Err(format!("{} E_QUERY_AMBIGUOUS select one canonical identity: {}; inspect its definition/dependencies with --kind neighborhood --id math::increment (use the selected identity)", semantic::quote(&options.identity), detail));
+        return Err(format!("{} E_QUERY_AMBIGUOUS select one canonical identity: {}; inspect its definition/dependencies with --kind neighborhood --id math::increment (use the selected identity); any of these identities can be asked; next: {}",
+            semantic::quote(&options.identity), detail, ask(options, &options.kind, &choices[0usize])));
     }
     let requested = options.identity.clone();
     let mut selected = options.clone();
     if let Some(identity) = choices.pop() { selected.identity = identity; }
-    else if !file_outline {
+    else if file_outline {
+        // A path can be typed as the index holds it, without its root.
+        let record = if options.kind == "file-outline" { "file-outline" } else { "@file-neighborhood" };
+        if options.typed != options.identity && reader.page(&mut *store, record, &options.identity, 0usize)?.is_none()
+            && reader.page(&mut *store, record, &options.typed, 0usize)?.is_some() {
+            selected.identity = options.typed.clone();
+        }
+    } else if options.kind == "files" { selected.identity = "crate".to_string(); }
+    else if options.kind == "find" { selected.identity = semantic_facts::lookup_name(semantic_facts::leaf_name(&options.typed)); }
+    else {
         if let Some(page) = reader.page(&mut *store, "@namespace-slot", &options.identity, 0usize)? {
             let owner = page.lines.first().map_or("", |line| line.as_str());
-            return Err(format!("{} E_QUERY_ID constructor slot belongs to {}; inspect the owner with --kind neighborhood --id {}", semantic::quote(&options.identity), semantic::quote(owner), semantic::quote(owner)));
+            return Err(format!("{} E_QUERY_ID constructor slot belongs to {}; inspect the owner with --kind neighborhood --id {}; next: {}",
+                semantic::quote(&options.identity), semantic::quote(owner), semantic::quote(owner), ask(options, "neighborhood", owner)));
         }
     }
     let options = &selected;
-    let request = identity(&snapshot.identity, options);
+    let request = identity(snapshot, options);
     let mut state = match &options.cursor {
         Some(cursor) => {
-            let raw = unhex(cursor).ok_or("E_QUERY_CURSOR malformed cursor")?;
-            let bytes = store.open_query_cursor(&request, &raw).ok_or("E_QUERY_CURSOR cursor does not authenticate for this snapshot and question")?;
-            decode(&bytes).ok_or("E_QUERY_CURSOR malformed authenticated state")?
+            // Written as matches: the seed compiler refuses a closure here that names `options`.
+            let again = format!("ask the same question from its start; next: {}", ask(options, &options.kind, &options.typed));
+            let raw = match unhex(cursor) {
+                Some(raw) => raw,
+                None => return Err(format!("E_QUERY_CURSOR malformed cursor: a cursor is the cursor= value of the answer before, copied whole; {again}")),
+            };
+            let bytes = match store.open_query_cursor(&request, &raw) {
+                Some(bytes) => bytes,
+                None => return Err(format!("E_QUERY_CURSOR cursor does not authenticate for this snapshot and question; {again}")),
+            };
+            match decode(&bytes) {
+                Some(state) => state,
+                None => return Err(format!("E_QUERY_CURSOR malformed authenticated state; {again}")),
+            }
         }
-        None => start(options),
+        None => if options.kind == "find" {
+            // The last is answered first: files, declarations, a type's own impl blocks, its trait blocks.
+            vec![work("@find-trait-block", &options.identity, 1usize), work("@find-block", &options.identity, 1usize),
+                work("@find", &options.identity, 1usize), work("find-file", &options.identity, 1usize)]
+        } else { start(options) },
     };
     let mut output = semantic_facts::fact(&requested, "protocol", "query",
-        &format!("version=3 producer={} validation=authenticated-producing-compiler current-check=not-performed snapshot={} source={} checked-ir={} kind={} depth={} freshness=not-asserted source-reference-coverage=recorded-sites instance-coverage=demanded selection={}",
-            snapshot.producer, snapshot.identity, snapshot.source, snapshot.checked_ir, options.kind, options.depth,
-            if options.snapshot.is_some() { "explicit" } else { "stored-pointer" }));
+        &format!("{origin} kind={} depth={} {coverage}", options.kind, options.depth));
     if requested != options.identity { output.push_str(&format!(" selected={}", semantic::quote(&options.identity))); }
+    if options.kind == "find" && crate::resolve::intrinsic_type_name(semantic_facts::leaf_name(&options.typed)) {
+        output.push_str(" built-in=\"this type is built into the compiler and no file declares it; an impl block listed here is where the library gives it methods\"");
+    }
+    // Only the last name of a longer path is looked up: say so where a reader sees it.
+    let name_only = options.kind == "find" && options.cursor.is_none() && semantic_facts::leaf_name(&options.typed) != options.typed.as_str();
     // This is reader guidance in the bounded protocol header, not a source
     // or checked fact. The authenticated traversal and cursors are unchanged.
-    if matches!(options.kind.as_str(), "file-outline" | "outline") {
+    if matches!(options.kind.as_str(), "file-outline" | "outline" | "find") {
         output.push_str(" next-query=\"For a returned declaration's definition and direct dependencies/users: query --kind neighborhood --id math::increment (use its returned ID)\"");
+    } else if options.kind == "files" {
+        output.push_str(" next-query=\"For the declarations of a returned file: query --kind file-outline --id PATH (use its returned path; a library file is '$std/NAME.vva')\"");
     } else if matches!(options.kind.as_str(), "item" | "text" | "slice" | "signature" | "meta") {
         let hint = format!("Definition and direct dependencies/users: query --kind neighborhood --id {}", semantic::quote(&options.identity));
         output.push_str(&format!(" next-query={}", semantic::quote(&hint)));
     }
     output.push('\n');
+    if name_only {
+        output.push_str(&semantic_facts::fact(&options.identity, "protocol", "name-only",
+            &format!("typed={} looked-up={} claim=the-path-or-owner-before-the-name-selects-nothing listed=every-declaration-of-the-name",
+                semantic::quote(&options.typed), semantic::quote(semantic_facts::leaf_name(&options.typed)))));
+        output.push('\n');
+    }
     let mut emitted = 0usize; let mut steps = 0usize;
     let budget = options.limit.checked_mul(8usize).unwrap_or(!0usize - 32usize).checked_add(32usize).unwrap_or(!0usize);
     while let Some(mut current) = state.pop() {
@@ -206,30 +554,54 @@ pub fn run<Q: store::QueryAccess>(store: &mut Q, selector: &str, options: &Optio
             Some(page) => page,
             None => {
                 if current.kind == "@file-neighborhood" {
-                    return Err(format!("E_QUERY_ID no authenticated file neighborhood for {} in this snapshot; build with --index; see valvalia query --help", semantic::quote(&current.identity)));
+                    return Err(format!("E_QUERY_ID no authenticated file neighborhood for {} in this snapshot; build with --index; see valvalia query --help; {}",
+                        semantic::quote(&options.typed), named_file(&mut *store, &mut *reader, options, "neighborhood")?));
                 }
-                if hidden { continue; }
+                if hidden || current.kind == "find-file" { continue; }
                 if current.kind == "file-outline" {
-                    return Err(format!("E_QUERY_ID no file outline for {} in this snapshot; use an indexed source path; for definition/dependencies: --kind neighborhood --id math::increment (use a declaration ID)", semantic::quote(&current.identity)));
+                    return Err(format!("E_QUERY_ID no file outline for {} in this snapshot; use an indexed source path; for definition/dependencies: --kind neighborhood --id math::increment (use a declaration ID); {}",
+                        semantic::quote(&options.typed), named_file(&mut *store, &mut *reader, options, "file-outline")?));
                 }
                 if neighbor {
                     semantic_store::Page { lines: vec![semantic_facts::fact(&current.identity, "protocol", "unavailable",
                         &format!("kind={} reason=missing-authenticated-{}-fact", current.kind, query_kind))], next: None }
+                } else if current.kind == "problems" && current.identity == "crate" && !refused {
+                    semantic_store::Page { lines: vec![semantic_facts::fact("crate", "protocol", "no-problems",
+                        "claim=the-compiler-accepted-the-indexed-source")], next: None }
                 } else {
                     if reader.page(&mut *store, "meta", &current.identity, 0usize)?.is_none() {
                         if current.identity.ends_with(".vva") {
-                            return Err(format!("E_QUERY_ID no {} fact for {}; use --kind neighborhood --id src/math.vva (use your path) for definitions/dependencies, or file-outline for IDs",
-                                current.kind, semantic::quote(&current.identity)));
+                            return Err(format!("E_QUERY_ID --kind {} asks about a declaration, and {} is a file; use --kind neighborhood --id src/math.vva (use your path) for definitions/dependencies, or file-outline for IDs; next: {}",
+                                options.kind, semantic::quote(&options.typed), ask(options, "file-outline", &options.typed)));
                         }
-                        return Err(format!("E_QUERY_ID no {} fact for {}; use --kind outline --id crate to select an ID, then --kind neighborhood --id math::increment (use that ID) for definition/dependencies", current.kind, semantic::quote(&current.identity)));
+                        return Err(format!("E_QUERY_ID no declaration is indexed as {}; {}",
+                            semantic::quote(&current.identity), named(&mut *store, &mut *reader, options, &options.kind)?));
                     }
-                    semantic_store::Page { lines: vec![semantic_facts::fact(&current.identity, "protocol", "empty-indexed-result",
-                        &format!("kind={} claim=recorded-facts-only", current.kind))], next: None }
+                    if refused && matches!(current.kind.as_str(), "callers" | "callees" | "instances" | "layout" | "authority" | "contracts" | "type") {
+                        semantic_store::Page { lines: vec![semantic_facts::fact(&current.identity, "protocol", "unavailable",
+                            &format!("kind={} reason=the-compiler-refused-this-source see=problems", current.kind))], next: None }
+                    } else if current.kind == "problems" && !refused {
+                        semantic_store::Page { lines: vec![semantic_facts::fact(&current.identity, "protocol", "no-problems",
+                            "claim=the-compiler-accepted-the-indexed-source")], next: None }
+                    } else if current.kind == "problems" {
+                        // The compiler stops at its first refusing stage: no refusal here is not a check passed.
+                        semantic_store::Page { lines: vec![semantic_facts::fact(&current.identity, "protocol", "empty-indexed-result",
+                            "kind=problems claim=no-refusal-is-placed-in-this-declaration checked=no reason=the-compiler-stopped-at-the-refusals-listed-under-crate")], next: None }
+                    } else if refused && matches!(current.kind.as_str(), "uses" | "references" | "dependents") {
+                        // Of a refused source only the references that name resolution settles are recorded.
+                        semantic_store::Page { lines: vec![semantic_facts::fact(&current.identity, "protocol", "empty-indexed-result",
+                            &format!("kind={} claim=resolved-names-only not-recorded=uses-that-need-a-type-such-as-method-calls reason=the-compiler-refused-this-source", current.kind))], next: None }
+                    } else {
+                        semantic_store::Page { lines: vec![semantic_facts::fact(&current.identity, "protocol", "empty-indexed-result",
+                            &format!("kind={} claim=recorded-facts-only", current.kind))], next: None }
+                    }
                 }
             }
         };
         if current.offset >= page.lines.len() {
-            if current.offset > page.lines.len() { return Err("E_QUERY_CURSOR cursor exceeds its fact page".to_string()); }
+            if current.offset > page.lines.len() {
+                return Err(format!("E_QUERY_CURSOR cursor exceeds its fact page; ask the same question from its start; next: {}", ask(options, &options.kind, &options.typed)));
+            }
             if let Some(next) = page.next { current.page = next; current.offset = 0usize; state.push(current); }
             continue;
         }
@@ -240,6 +612,7 @@ pub fn run<Q: store::QueryAccess>(store: &mut Q, selector: &str, options: &Optio
             let is_slice = current.kind == "@slice";
             let is_file_member = current.kind == "@file-neighborhood";
             let is_neighbor = matches!(current.kind.as_str(), "@neighborhood-references" | "@neighborhood-uses");
+            let is_found = matches!(current.kind.as_str(), "@find" | "@find-block" | "@find-trait-block");
             let child_kind = if is_slice { "signature".to_string() } else { current.kind[1usize..].to_string() };
             state.push(current);
             // The hidden edge keys carry canonical declaration IDs from the
@@ -248,7 +621,10 @@ pub fn run<Q: store::QueryAccess>(store: &mut Q, selector: &str, options: &Optio
             for ancestor in &state { if ancestor.identity == line { cyclic = true; } }
             if !cyclic {
                 if is_file_member { neighborhood(&mut state, &line); }
-                else if is_neighbor {
+                else if is_found {
+                    state.push(work("neighbor-signature", &line, 1usize));
+                    state.push(work("neighbor-meta", &line, 1usize));
+                } else if is_neighbor {
                     state.push(work("neighbor-checked-signature", &line, 1usize));
                     state.push(work("neighbor-signature", &line, 1usize));
                     state.push(work("neighbor-meta", &line, 1usize));
@@ -264,11 +640,18 @@ pub fn run<Q: store::QueryAccess>(store: &mut Q, selector: &str, options: &Optio
                 + (crate::reuse::header_size() + encode(&continuation_state).len()) * 2usize;
             if output.len() + line.len() + 1usize + continuation_reserve > options.bytes {
                 current.offset -= 1usize; state.push(current);
-                if emitted == 0usize { return Err(format!("E_QUERY_BOUND one fact requires at least {} bytes", output.len() + line.len() + 1usize + continuation_reserve)); }
+                if emitted == 0usize {
+                    let needed = output.len() + line.len() + 1usize + continuation_reserve;
+                    return Err(format!("E_QUERY_BOUND the first line, the first fact and the cursor that continues the answer take {needed} bytes, and --bytes allows {}; the usual bound is 16384; next: {}", options.bytes, roomier(options, needed)));
+                }
                 break;
             }
             output.push_str(&line); output.push('\n'); emitted += 1usize; state.push(current);
         }
+    }
+    if options.kind == "find" && emitted == 0usize && state.is_empty() && options.cursor.is_none() {
+        return Err(format!("E_QUERY_ID no indexed declaration or file is named {} (a name is exact but for its case); --kind files lists the indexed files; next: {}",
+            semantic::quote(&options.typed), ask(options, "outline", "crate")));
     }
     let continuation = if state.is_empty() { "none".to_string() }
         else { hex(&store.query_cursor(&request, &encode(&state))) };
@@ -276,7 +659,7 @@ pub fn run<Q: store::QueryAccess>(store: &mut Q, selector: &str, options: &Optio
         &format!("cursor={} facts={} pages-read={} traversal-steps={}", continuation, emitted, reader.reads, steps)));
     output.push('\n');
     if output.len() > options.bytes {
-        return Err(format!("E_QUERY_BOUND protocol and continuation require {} bytes", output.len()));
+        return Err(format!("E_QUERY_BOUND protocol and continuation require {} bytes; next: {}", output.len(), roomier(options, output.len() + 64usize)));
     }
     Ok(output)
 }
