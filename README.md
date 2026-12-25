@@ -302,5 +302,5 @@ Rust is an optional witness under `witness/`. `bash witness/check.sh` compares
 compiler bytes and marked source cases using Rust, with a native coordinator.
 Its real-program comparison uses Node. The [advisory workflow](.github/workflows/witness.yml)
 shares one digest-verified compiler within the run and divides the comparisons
-among seven runners. Only the producer shard builds the Cargo crate. Dispatch
+among eight runners. Only the producer shard builds the Cargo crate. Dispatch
 the workflow manually for all comparisons on a branch.

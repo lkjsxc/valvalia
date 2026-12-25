@@ -1,15 +1,17 @@
 # Exact partition of the gate's non-shared suites. See gate-plan.sh.
 # Balanced on suite times from hosted run 51314797495, scaled to the median
-# runner speed. Runner speeds in one run differed by up to 1.9 times.
+# runner speed. conformance needs every worker of its runner for 34 minutes, so
+# shard-9 runs nothing else (hosted run 51781677484). Runner speeds in one run
+# differed by up to 1.9 times.
 shard-1 container-views specification-proofs macro-providers attributes-cfg configuration-origins-native fragment-integrity trait-default structure-refactor numeric-traits source-units cache-budget cache-read
-shard-2 witness-shell qualified-paths maybe-sized debug-format format-args paired-calls unit-file match-footprint nominal-derive operator-traits type-identity document-units conformance-fail
+shard-2 witness-shell qualified-paths maybe-sized debug-format format-args paired-calls unit-file match-footprint nominal-derive operator-traits type-identity document-units conformance-fail proved-bounds
 shard-3 trait-constants authority-ceiling transport-contracts proved-bounds-reuse query-signature literal-statics unsafe-footprint query-publication directory-publication structure-help type-defaults-origins resources cache-io site conformance-late
-shard-4 tool-build macro-origins-native macro-origins-expression macro-origins-statement macro-origins-type-fragment-lexical macro-pattern-edits toolchain world std-hashmap module-path core-facade generated-source partial-nominal structure-projection structure-alternate-race unit-native warm-identity
-shard-5 partial-check structure-edit catalog-roots history-replay unit-boundaries history-change-rules tcp-port unix-stream object-graphs proof-kernel package-source concrete-unit-policy structure-change
+shard-4 tool-build macro-origins-native macro-origins-expression macro-origins-statement macro-origins-type-fragment-lexical macro-pattern-edits toolchain world std-hashmap module-path core-facade generated-source partial-nominal structure-projection structure-alternate-race unit-native warm-identity trait-contract std-values const-functions type-defaults associated-bindings trait-method-arguments structure-change
+shard-5 partial-check structure-edit catalog-roots history-replay unit-boundaries history-change-rules tcp-port unix-stream object-graphs proof-kernel package-source concrete-unit-policy
 shard-6 macro-origins-edits opaque-callable-return const-generics wide-scalars ir-effects-roles self-item derive-hash-origins specification-guards trait-authority file-line history connect-deadline child-image foreign-child llama runtime-admission
-shard-7 generate semantic-query argument-impl-trait std-cow block-items no-std macro-statements type-outlives structure-embedded program-directory journal stop desk-events foreign-session process-workers generated
+shard-7 generate semantic-query argument-impl-trait std-cow block-items no-std macro-statements type-outlives structure-embedded program-directory journal stop desk-events foreign-session process-workers generated method-choices semantic-index-page structure-call catalog-namespace directory-identity stop-interpreter
 shard-8 closed-build macro-pattern-parity closed-semantics closed-proof-attacks ir-effects-loans specification-contracts macro-provider-generated-origins container-closure structure-create-kills checked-meaning positional-traits profiler store temporary-files schedule-units semantic-structure semantic-host
-shard-9 const-functions std-values proved-bounds trait-contract semantic-index-page directory-identity structure-call catalog-namespace method-choices associated-bindings trait-method-arguments type-defaults stop-interpreter conformance
+shard-9 conformance
 shard-10 macro-pattern-recovery associated-query return-impl-trait macro-provider-dependencies provider-paths macro-provider-generated debug-configuration query-store structure-create type-families trait-equality-inference optimizer desk conformance-pass
 shard-11 macro-pattern-bindings std-cow-bounds f32 origin-rule derive-hash outlives-where borrowed-callable specification-units specification-requires census-identity unit-certificate certificate-refactor real-programs pool-publication semantic-cases unnoticed
 shard-12 harness-closure-test parallel-suites independence collection-ordering loan-index-scan declarative-macros configuration-origins-interpreter structure-module structure-require checked-units unit-manifest diagnostic-cases http history-revision history-request lending-callables references ir-mutation macro-argument-places

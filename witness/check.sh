@@ -27,7 +27,7 @@ witness_step() {
 }
 
 # Contiguous groups preserve the local order. Only producer needs Cargo.
-# In hosted run 51314797615 the steps of each group took 36 to 47 minutes in all.
+# In hosted run 51781677574 the steps of each group took 18 to 30 minutes in all.
 witness_producer() {
     witness_step cargo-build cargo build --manifest-path witness/Cargo.toml --release --quiet
     mkdir -p target/witness
@@ -92,6 +92,9 @@ witness_library() {
     witness_step wide-scalars-test bash tools/wide-scalars-test.sh target/valvalia "$witness_rustc"
     witness_step wide-scalars-witness bash tools/wide-scalars-witness.sh target/valvalia "$witness_rustc"
     witness_step f32-witness bash tools/f32-witness.sh target/valvalia "$witness_rustc"
+}
+
+witness_language() {
     witness_step derive-hash-test bash tools/derive-hash-test.sh target/valvalia "$witness_rustc"
     witness_step self-item-test bash tools/self-item-test.sh target/valvalia "$witness_rustc"
     witness_step derive-hash-origins-test bash tools/derive-hash-origins-test.sh target/valvalia --interpreter
@@ -102,7 +105,7 @@ witness_library() {
     witness_step no-std-test bash tools/no-std-test.sh target/valvalia "$witness_rustc"
 }
 
-shards=(producer providers fragments footprints types nominals library)
+shards=(producer providers fragments footprints types nominals library language)
 case $#:${1:-} in
     0:) selected=("${shards[@]}") ;;
     1:--matrix)
