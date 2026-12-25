@@ -1,0 +1,16 @@
+// expect: value 42
+// A blanket method that takes self by value runs for the reference it is called on.
+trait Kind { fn kind(self) -> usize; }
+impl Kind for usize { fn kind(self) -> usize { 1 } }
+impl Kind for &usize { fn kind(self) -> usize { 2 } }
+trait Rank { fn rank(self) -> usize; }
+impl<T: Kind> Rank for T { fn rank(self) -> usize { self.kind() } }
+trait Same: Sized { fn same(self) -> Self; }
+impl<T> Same for T { fn same(self) -> Self { self } }
+pub fn probe() -> usize {
+    let values = vec![3usize, 4];
+    let sum = values.iter().map(|x| x.rank()).sum::<usize>();
+    let n = 3usize;
+    let kept: &usize = (&n).same();
+    sum * 10 + (&n).rank() + n.rank() - 4 + *kept
+}

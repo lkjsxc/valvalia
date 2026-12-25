@@ -1,0 +1,6 @@
+// expect: reject E_TYPE 6
+// witness: {"rustCode":"E0308"}
+// The result has the type of the receiver, a reference, not of the value behind it.
+trait Same: Sized { fn same(self) -> Self; }
+impl<T> Same for T { fn same(self) -> Self { self } }
+pub fn probe() -> usize { let n = 3usize; let k: usize = (&n).same(); k }
