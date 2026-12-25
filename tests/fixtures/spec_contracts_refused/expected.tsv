@@ -114,3 +114,6 @@ arith_old_scalar.vva|1:1|old requires exactly a named owned-container|E_CONTRACT
 arith_wide_signed.vva|1:1|equality requires matching scalar or widened usize operands|E_CONTRACT
 discharge_strict_literal.vva|4:31|cannot prove precondition of `need`: arg0 >= 4usize|E_CONTRACT
 discharge_sub_lower.vva|4:33|cannot prove precondition of `three`: arg0 >= 3usize|E_CONTRACT
+loan_length_silent.vva|1:1|write old(marks.len()) for its length at entry, or return the new length and use result|E_CONTRACT
+loan_length_growth.vva|1:1|write old(queue.len()) for its length at entry, or return the new length and use result|E_CONTRACT
+loan_length_text.vva|3:56|write old(text.len()) for its length at entry, or return the new length and use result|E_CONTRACT

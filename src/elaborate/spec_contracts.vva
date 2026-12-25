@@ -239,6 +239,15 @@ impl Parser<'_> {
         self.push(ir::SpecOp::Param(index), kind);
         Ok(())
     }
+    /// The body can change what a `&mut` parameter holds, so a reader takes its
+    /// bare length in a postcondition for the one at return. The observation is
+    /// the entry count, and `old` has to say so.
+    fn refuse_loan_length(&self, token: &str) -> Result<()> {
+        let Some(ir::SpecOp::ParamOwnedLen(index)) = self.nodes.last() else { return Ok(()); };
+        if !matches!(self.types.get(self.locals[*index].ty).map(|ty: &ir::Type| &ty.kind),
+            Some(ir::TypeKind::Ref { mutable: true, .. })) { return Ok(()); }
+        Err(self.problem(&format!("{token}.len() in a postcondition is ambiguous: {token} is a &mut parameter; help: write old({token}.len()) for its length at entry, or return the new length and use result")))
+    }
     fn parse(mut self) -> Result<ir::SpecClause> {
         let mut at = 0usize;
         let mut operand = true;
@@ -303,6 +312,7 @@ impl Parser<'_> {
                         at += 4usize;
                     }
                     self.atom(&token, observe_length)?;
+                    if self.post && observe_length { self.refuse_loan_length(&token)?; }
                 }
                 operand = false;
                 continue;

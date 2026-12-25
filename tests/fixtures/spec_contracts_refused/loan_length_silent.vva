@@ -1,0 +1,3 @@
+#[ensures(marks.len() == old(marks.len()))]
+fn tidy(marks: &mut Vec<i64>) { marks.sort(); marks.dedup(); }
+fn main() -> usize { let mut marks = vec![3i64, 1, 3]; tidy(&mut marks); marks.len() }
