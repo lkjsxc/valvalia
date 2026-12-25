@@ -7,6 +7,9 @@
 //! held as well: otherwise `r.add({ let k = r.n; r = other; k })` would reach the
 //! new referent. Holding a reference also stops exclusive use of its other fields,
 //! so arguments that do not read the receiver keep the borrow that comes first.
+//! An index into a Vec, and the argument of a builtin Vec or slice method, follow the
+//! same order: `v[{ v.clear(); 0 }]` is refused, and `s[{ s = &other; 0 }]` reads the
+//! Vec that `s` named before the index ran.
 use super::{Builder, Result, a, ir, place_type};
 use std::collections::BTreeSet;
 
@@ -130,5 +133,117 @@ impl Builder<'_, '_> {
                 .is_some_and(|ty| matches!(self.compiler.types[ty].kind, ir::TypeKind::Ref { .. })) { return true; }
         }
         false
+    }
+
+    /// Whether running this operand could change what the place names: it has an
+    /// effect, and it uses storage that overlaps the place or a value that can write
+    /// elsewhere. A sibling field of the place cannot reach it, and neither can what
+    /// another parameter lends, unless the body assigns that parameter.
+    pub(super) fn may_change(&self, operand: a::ExprId, target: &ir::Place) -> bool {
+        let source = self.compiler.source;
+        let nodes = a::walk::expressions(source, operand);
+        let effect = nodes.iter().any(|id| matches!(&source.exprs[*id].kind, a::Expr::Assign { .. }
+            | a::Expr::Call { .. } | a::Expr::Method { .. } | a::Expr::Borrow { mutable: true, .. }));
+        if !effect { return false; }
+        let mut inner: BTreeSet<usize> = BTreeSet::new();
+        for id in &nodes {
+            match &source.exprs[*id].kind {
+                a::Expr::Field { value, .. } | a::Expr::Index { value, .. } => { inner.insert(*value); }
+                a::Expr::Unary { op, value } if op == "*" => { inner.insert(*value); }
+                _ => {}
+            }
+        }
+        let path = self.steps(target);
+        for id in &nodes {
+            if let Some(named) = self.named_steps(*id, target.local) {
+                if inner.contains(id) { continue; }
+                let shared = if named.len() < path.len() { named.len() } else { path.len() };
+                if !(0..shared).any(|at| named[at].is_some() && path[at].is_some() && named[at] != path[at]) { return true; }
+                continue;
+            }
+            let place = match self.capture_aliases.get(id) {
+                Some(place) => place.clone(),
+                None => {
+                    let a::Expr::Path(written) = &source.exprs[*id].kind else { continue; };
+                    if written.qualification.is_some() { continue; }
+                    match self.guard_binding(&written.name) {
+                        Some(place) => place.clone(),
+                        None => match self.binding(&written.name) {
+                            Some(local) => ir::Place::local(local),
+                            None => continue,
+                        },
+                    }
+                }
+            };
+            if place.local < self.function.params && !self.function.locals[place.local].mutable { continue; }
+            if place_type(&self.compiler.types, self.function, &place)
+                .is_some_and(|ty| !matches!(self.compiler.types[ty].kind, ir::TypeKind::Ref { mutable: false, .. })
+                    && self.compiler.has_view(ty)) { return true; }
+        }
+        false
+    }
+
+    /// Whether Rust reaches this indexed value through a call, which takes the base
+    /// before the index runs. A plain array or slice is read after its index.
+    fn indexed_by_call(&self, base: &ir::Place, ty: usize) -> bool {
+        matches!(self.compiler.types[ty].kind, ir::TypeKind::Vec { .. }) || (0..base.projections.len()).any(|at| {
+            let owner = ir::Place { local: base.local, projections: base.projections[..at].to_vec() };
+            let Some(owner) = place_type(&self.compiler.types, self.function, &owner) else { return false; };
+            match &base.projections[at] {
+                ir::Projection::Deref => matches!(self.compiler.types[owner].kind,
+                    ir::TypeKind::Rc { .. } | ir::TypeKind::Guard { .. }),
+                ir::Projection::Index(_) => matches!(self.compiler.types[owner].kind, ir::TypeKind::Vec { .. }),
+                _ => false,
+            }
+        })
+    }
+
+    /// Fixes the base of an index before the index runs. Behind a shared reference
+    /// nothing can change, so a copy of the innermost one is enough. Otherwise shared
+    /// borrows hold the base until `release_base`.
+    pub(super) fn hold_base(&mut self, base: ir::Place, ty: usize, index: a::ExprId, line: usize) -> Result<(ir::Place, Vec<usize>)> {
+        if !self.indexed_by_call(&base, ty) || !self.may_change(index, &base) { return Ok((base, Vec::new())); }
+        let mut exclusive: Vec<ir::Place> = Vec::new();
+        for back in 0..base.projections.len() {
+            let at = base.projections.len() - 1usize - back;
+            if !matches!(base.projections[at], ir::Projection::Deref) { continue; }
+            let holder = ir::Place { local: base.local, projections: base.projections[..at].to_vec() };
+            let Some(held) = place_type(&self.compiler.types, self.function, &holder) else { continue; };
+            let ir::TypeKind::Ref { mutable, .. } = self.compiler.types[held].kind else { continue; };
+            if !mutable {
+                if at == 0usize && !self.function.locals[base.local].mutable { return Ok((base, Vec::new())); }
+                let copy = self.read(holder, line)?.0;
+                return Ok((ir::Place { local: copy, projections: base.projections[at..].to_vec() }, Vec::new()));
+            }
+            if at != 0usize || self.function.locals[base.local].mutable { exclusive.push(holder); }
+        }
+        let mut held: Vec<usize> = Vec::new();
+        // Holding the reference itself also stops exclusive use of what lies beside the base.
+        if self.assigns_path(index, &base) {
+            for holder in exclusive { held.push(self.borrow(holder, false, line)?.0); }
+        }
+        held.push(self.borrow(base.clone(), false, line)?.0);
+        Ok((base, held))
+    }
+
+    /// A use here is what keeps the shared borrows alive through the index.
+    pub(super) fn release_base(&mut self, held: Vec<usize>, line: usize) -> Result<()> {
+        for local in held { self.read(ir::Place::local(local), line)?; }
+        Ok(())
+    }
+
+    /// Whether the operand assigns a reference on the way to this place.
+    fn assigns_path(&self, operand: a::ExprId, target: &ir::Place) -> bool {
+        let source = self.compiler.source;
+        let path = self.steps(target);
+        a::walk::expressions(source, operand).iter().any(|id| {
+            let a::Expr::Assign { op, place, .. } = &source.exprs[*id].kind else { return false; };
+            op == "=" && a::walk::expressions(source, *place).iter().any(|written| {
+                let Some(named) = self.named_steps(*written, target.local) else { return false; };
+                named.len() <= path.len()
+                    && !(0..named.len()).any(|at| named[at].is_some() && path[at].is_some() && named[at] != path[at])
+                    && self.crosses_reference(target, named.len())
+            })
+        })
     }
 }

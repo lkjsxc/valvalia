@@ -1,0 +1,5 @@
+// expect: value 23
+// witness: {}
+// What another parameter lends cannot reach the Vec, so an argument that uses it needs no hold.
+fn move_last(from: &mut Vec<usize>, to: &mut Vec<usize>) -> usize { to.push(from.pop().unwrap()); to[from.pop().unwrap()] }
+pub fn probe() -> usize { let mut a = vec![0usize, 23]; let mut b = Vec::new(); move_last(&mut a, &mut b) }

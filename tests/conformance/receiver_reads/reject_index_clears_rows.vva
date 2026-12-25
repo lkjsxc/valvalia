@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// Nor the Vec around the array that it indexes.
+pub fn probe() -> i64 { let mut b = vec![[1i64, 2]]; b[0][{ b.clear(); 1 }] }

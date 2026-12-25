@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0499"}
+// Nor may it through a Box.
+pub fn probe() -> i64 { let mut b = Box::new(vec![1i64, 2]); b[{ b.clear(); 1 }] = 4; 3 }

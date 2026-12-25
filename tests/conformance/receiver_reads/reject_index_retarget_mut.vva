@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":true}
+// An index may not point an exclusive reference on the way to its Vec elsewhere. Rust lets it, and indexes the old Vec.
+pub fn probe() -> i64 { let mut a = vec![1i64, 2]; let mut c = vec![7i64]; let mut s = &mut a; s[{ s = &mut c; 0 }] = 5; s[0] = 6; a[0] * 10 + c[0] }

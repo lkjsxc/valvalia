@@ -2735,10 +2735,17 @@ impl Builder<'_, '_> {
                 } else {
                     None
                 };
-                place.projections.push(match projection {
+                let projection = match projection {
                     Some(slot) => ir::Projection::Field(slot),
-                    None => ir::Projection::Index(self.expr(index, Some(ir::U64))?.0),
-                });
+                    None => {
+                        let (base, held) = self.hold_base(place, ty, index, node.span.line)?;
+                        place = base;
+                        let position = self.expr(index, Some(ir::U64))?.0;
+                        self.release_base(held, node.span.line)?;
+                        ir::Projection::Index(position)
+                    }
+                };
+                place.projections.push(projection);
                 Ok(place)
             }
             _ => Err(err(node.span, "E_TYPE", "expression is not a place")),
@@ -5905,9 +5912,19 @@ impl Builder<'_, '_> {
                     _ => return Err(err(span, "E_TYPE", "partition requires a collection")),
                 };
                 let mut operands = vec![0usize];
+                let reserved = if args.iter().any(|arg| self.may_change(*arg, &target)) {
+                    Some(self.reserve_receiver(target.clone(), true, args, span.line)?)
+                } else { None };
                 for arg in args {
                     operands.push(self.expr(*arg, Some(ir::U64))?.0);
                 }
+                let target = match reserved {
+                    Some(receiver) => ir::Place {
+                        local: self.claim_receiver(receiver, span.line)?,
+                        projections: vec![ir::Projection::Deref],
+                    },
+                    None => target,
+                };
                 let receiver = if matches!(self.compiler.types[base].kind, ir::TypeKind::Slice { .. }) {
                     self.borrow(target, true, span.line)?.0
                 } else {
@@ -5957,8 +5974,14 @@ impl Builder<'_, '_> {
                     ir::TypeKind::Vec { inner } => inner,
                     _ => return Err(err(span, "E_TYPE", "push requires Vec")),
                 };
-                let value = self.expr(args[0], Some(inner))?;
-                let r = self.borrow(target, true, span.line)?.0;
+                let (value, r) = if self.may_change(args[0], &target) {
+                    let receiver = self.reserve_receiver(target, true, args, span.line)?;
+                    let value = self.expr(args[0], Some(inner))?;
+                    (value, self.claim_receiver(receiver, span.line)?)
+                } else {
+                    let value = self.expr(args[0], Some(inner))?;
+                    (value, self.borrow(target, true, span.line)?.0)
+                };
                 let dst = self.temp(ir::UNIT);
                 self.emit(
                     ir::Op::Intrinsic {

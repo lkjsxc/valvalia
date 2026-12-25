@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0499"}
+// The argument of push may not change the Vec.
+pub fn probe() -> i64 { let mut b = vec![7i64]; b.push({ b.clear(); 3 }); b.len() as i64 }

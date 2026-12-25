@@ -1,0 +1,17 @@
+// expect: value 768
+// witness: {}
+// An index may read its Vec, change a sibling field and call through self.
+struct S { v: Vec<i64>, k: Vec<usize> }
+impl S {
+    fn at(&self, i: usize) -> usize { self.k[i] }
+    fn get(&self, i: usize) -> i64 { self.v[self.at(i)] }
+    fn sibling(&mut self) -> i64 { self.v[{ self.k[0] += 1; self.k[0] }] }
+    fn last(&mut self) { let end = self.v.len() - 1; self.v[end] = 8; }
+}
+pub fn probe() -> i64 {
+    let mut s = S { v: vec![4, 7, 6], k: vec![1, 0] };
+    let a = s.get(0);
+    let b = s.sibling();
+    s.last();
+    a * 100 + b * 10 + s.v[s.v.len() - 1]
+}

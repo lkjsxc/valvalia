@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// Nor through the guard that lends the Vec.
+use std::cell::RefCell;
+pub fn probe() -> i64 { let c = RefCell::new(vec![1i64, 2]); let mut g = c.borrow_mut(); g[{ g.clear(); 1 }] }

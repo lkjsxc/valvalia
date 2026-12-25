@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// An index may not change the Vec that it indexes.
+pub fn probe() -> i64 { let mut b = vec![1i64, 2]; b[{ b.clear(); 1 }] }

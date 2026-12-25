@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// Nor through a method of the owner.
+struct S { v: Vec<i64> }
+impl S { fn cut(&mut self) -> usize { self.v.clear(); 0 } fn get(&mut self) -> i64 { self.v[self.cut()] } }
+pub fn probe() -> i64 { let mut s = S { v: vec![1] }; s.get() }

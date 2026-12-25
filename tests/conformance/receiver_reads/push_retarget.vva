@@ -1,0 +1,11 @@
+// expect: value 22
+// witness: {}
+// push reaches the Vec that the reference named before the argument ran.
+pub fn probe() -> i64 {
+    let mut a = vec![7i64];
+    let mut c = vec![1i64];
+    let mut r = &mut a;
+    r.push({ r = &mut c; 3 });
+    r.push(1);
+    (a.len() * 10 + c.len()) as i64
+}

@@ -1,0 +1,17 @@
+// expect: value 1731
+// witness: {}
+// An index into a Vec reads the Vec that the reference named before the index ran.
+struct Two<'a> { v: &'a Vec<i64> }
+pub fn probe() -> i64 {
+    let a = vec![1i64, 2];
+    let c = vec![7i64];
+    let mut s = &a;
+    let first = s[{ s = &c; 0 }] * 10 + s[0];
+    let mut t = Two { v: &a };
+    let field = t.v[{ t.v = &c; 0 }];
+    let words = vec![String::from("abc")];
+    let other = vec![String::from("z")];
+    let mut w = &words;
+    let length = w[{ w = &other; 0 }].len() as i64;
+    first * 100 + length * 10 + field + w[0].len() as i64 - 1
+}

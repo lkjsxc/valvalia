@@ -1,0 +1,13 @@
+// expect: value 736
+// witness: {}
+// An index or an argument that only uses a sibling field leaves the Vec alone, also behind a reference from a call.
+use std::rc::Rc;
+#[derive(Clone)]
+struct State { text: String, marks: Vec<usize> }
+pub fn probe() -> usize {
+    let mut now = Rc::new(State { text: String::from("abc"), marks: vec![7] });
+    let state = Rc::make_mut(&mut now);
+    state.marks.push(state.text.len());
+    let first = state.marks[{ state.text.push_str("def"); 0 }];
+    first * 100 + state.marks[1] * 10 + state.text.len()
+}

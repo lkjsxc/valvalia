@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// Nor by calling a closure that holds the Vec.
+pub fn probe() -> i64 { let mut b = vec![1i64, 2]; let mut c = || { b.clear(); 0usize }; b[c()] }

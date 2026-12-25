@@ -1,0 +1,10 @@
+// expect: value 28
+// witness: {}
+// The first index of a row is part of the base of the second, also when the row is an array.
+pub fn probe() -> i64 {
+    let a = vec![[1i64, 2]];
+    let c = vec![[7i64, 8]];
+    let mut s = &a;
+    let row = s[0][{ s = &c; 1 }];
+    row * 10 + s[0][1]
+}
