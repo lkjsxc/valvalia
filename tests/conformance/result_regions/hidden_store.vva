@@ -1,0 +1,26 @@
+// expect: value 1013
+// witness: {}
+// A returned closure may store a view that outlives the region of its place.
+struct Two<'a, 'b> { one: &'a str, two: &'b str }
+fn same<'x, 'a>(t: &'x mut Two<'a, 'a>) -> impl FnMut() -> usize + 'x { move || { t.one = t.two; 1 } }
+fn longer<'x, 'a, 'b: 'a>(t: &'x mut Two<'a, 'b>) -> impl FnMut() -> usize + 'x { move || { t.one = t.two; t.one.len() } }
+fn apart<'x, 'a, 'b>(t: &'x mut Two<'a, 'b>) -> impl FnMut() -> usize + 'x { move || { t.one = "zzz"; t.two.len() } }
+fn push<'x, 'a>(t: &'x mut (Vec<&'a str>, &'a str)) -> impl FnMut() -> usize + 'x { move || { t.0.push(t.1); t.0.len() } }
+fn any<'x, T: Copy>(t: &'x mut (T, T)) -> impl FnMut() -> usize + 'x { move || { t.0 = t.1; 1 } }
+// An omitted lifetime behind 'x outlives it. Only the definition is checked.
+fn inner<'x>(t: &'x mut (&'x str, Vec<&str>)) -> impl FnMut() -> usize + 'x { move || { t.0 = t.1[0]; t.0.len() } }
+pub fn probe() -> i64 {
+    let k = String::from("k");
+    let mut total = 0usize;
+    let mut first = Two { one: "", two: &k };
+    { let mut run = same(&mut first); total += run(); }
+    let mut second = Two { one: "", two: &k };
+    { let mut run = longer(&mut second); total += run(); }
+    let mut third = Two { one: "", two: &k };
+    { let mut run = apart(&mut third); total += run(); }
+    let mut list = (Vec::new(), k.as_str());
+    { let mut run = push(&mut list); total += run(); }
+    let mut pair = ("", k.as_str());
+    { let mut run = any(&mut pair); total += run(); }
+    (total * 200 + first.one.len() + second.one.len() + third.one.len() * 3 + list.0.len() + pair.0.len()) as i64
+}

@@ -452,6 +452,7 @@ fn verify_batch(
     }
     compiler.propagate_stores();
     problems.extend_from_slice(&compiler.exchanged_moves());
+    problems.extend_from_slice(&compiler.hidden_moves());
     let mut program = ir::Program {
         sources: super::source_paths(compiler.source), types: std::mem::replace(&mut compiler.types, Vec::new()),
         functions: std::mem::replace(&mut compiler.functions, Vec::new()),

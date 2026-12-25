@@ -199,6 +199,50 @@ impl Compiler<'_> {
         problems
     }
 
+    /// Nobody writes the regions of a closure's captures, and a caller of a
+    /// hidden closure sees no signature of its stores. The function that returns
+    /// it answers for them: a view it moves must outlive the region of its place.
+    pub(super) fn hidden_moves(&self) -> Vec<a::Diagnostic> {
+        let mut problems = Vec::new();
+        let mut hiding: BTreeSet<usize> = BTreeSet::new();
+        for form in self.source.impl_traits.values() {
+            if let Some(owner) = form.result { hiding.insert(owner); }
+        }
+        if hiding.is_empty() { return problems; }
+        for ((source, _), id) in &self.instance_names {
+            if !hiding.contains(source) { continue; }
+            let function = &self.functions[*id];
+            let authored = &self.source.functions[*source];
+            if !(0usize..authored.params.len()).any(|index: usize| self.lends_storage(function.locals[index].ty)) { continue; }
+            if !self.inner_bodies(*id).iter().any(|(_, _, built)| *built) { continue; }
+            let mut leaves = Vec::new();
+            for (index, parameter) in authored.params.iter().enumerate() {
+                leaves.push(self.region_leaves(*source, parameter.ty, function.locals[index].ty));
+            }
+            for (to, from) in self.class_moves(*id) {
+                let Some(short) = region_label(&leaves[to.0], &to.1) else { continue; };
+                // A view also outlives every reference that it lies behind.
+                let mut known = false;
+                let mut kept = false;
+                for leaf in &leaves[from.0] {
+                    if !from.1.starts_with(&leaf.path) { continue; }
+                    known |= leaf.path.len() == from.1.len();
+                    kept |= match (&leaf.label, &short) {
+                        (Label::Lifetime(long), Label::Lifetime(short)) => self.declared_outlives(*source, long, short),
+                        (Label::Lifetime(_) | Label::Elided { .. }, Label::Lifetime(_) | Label::Elided { .. } | Label::Static) => leaf.label == short,
+                        _ => true,
+                    };
+                }
+                kept |= !known;
+                if kept { continue; }
+                problems.push(super::err(self.source.types[authored.params[to.0].ty].span, "E_BORROW",
+                    "the returned closure stores a view under a lifetime that it is not declared to outlive"));
+                break;
+            }
+        }
+        problems
+    }
+
     /// The views that a body moves between its parameters, itself, through a
     /// callee or in a closure that it writes. Two parameters of a callee, or two
     /// captures, can be places of one recursive class in the caller.

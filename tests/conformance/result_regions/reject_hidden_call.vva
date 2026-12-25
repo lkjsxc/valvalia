@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The same where a function that the closure calls makes the store.
+struct Two<'a, 'b> { one: &'a str, two: &'b str }
+fn put<'a>(t: &mut Two<'a, 'a>) { t.one = t.two; }
+fn wrong<'x, 'a: 'b, 'b>(t: &'x mut Two<'a, 'b>) -> impl FnMut() -> usize + 'x { move || { put(t); 1 } }
+pub fn probe() -> i64 { let k = String::from("k"); let mut t = Two { one: "", two: &k }; wrong(&mut t)() as i64 }
