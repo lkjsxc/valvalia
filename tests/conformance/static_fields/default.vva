@@ -1,0 +1,15 @@
+// expect: value 13
+// witness: {}
+// The default of a &'static str is a literal, and a record that has one fits in a container.
+#[derive(Default)]
+struct Label { text: &'static str, count: usize }
+#[derive(Default)]
+struct Board { labels: Vec<Label>, last: Option<Label> }
+pub fn probe() -> i64 {
+    let label = Label::default();
+    let mut board = Board::default();
+    if board.last.is_some() || !label.text.is_empty() || label.count != 0 { return 0; }
+    board.labels.push(Label { text: "abc", count: 10 });
+    let more = Vec::<Label>::new();
+    (board.labels[0].text.len() + board.labels[0].count + more.len()) as i64
+}

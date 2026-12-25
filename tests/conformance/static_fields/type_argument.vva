@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+struct Label { text: &'static str }
+pub fn probe() -> usize { let name = String::from("ab"); let mut labels = Vec::<Label>::new(); labels.push(Label { text: name.as_str() }); labels[0].text.len() }

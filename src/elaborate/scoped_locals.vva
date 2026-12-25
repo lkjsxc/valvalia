@@ -185,6 +185,11 @@ impl Builder<'_, '_> {
                                 _ => continue,
                             };
                         let mut names = BTreeSet::new();
+                        // `Vec::<Label>::new()` chooses no region for a &'static
+                        // field: the declaration fixed it, and construction checks it.
+                        if !matches!(self.compiler.source.declarations[id].item, a::Item::Alias(_)) {
+                            names.insert("'static".to_string());
+                        }
                         for parameter in parameters {
                             if parameter.lifetime {
                                 names.insert(parameter.name.clone());

@@ -1309,6 +1309,8 @@ adds a promise that elaboration guards: a value that enters such a field or
 parameter must lead, on every path, to a literal, a static item, another place
 declared `&'static T` or a call that returns one. Such a field cannot be borrowed
 mutably; assign it instead. A closure cannot pass on a captured static value yet.
+A derived `Default` gives a `&'static str` field
+[the empty literal](../tests/conformance/static_fields/default.vva).
 Static locals, aliases, bounds and a nested form such as `Vec<&'static str>`
 remain unsupported. `&[]` of bytes is static data, as `b""` is.
 [Static fields](../tests/conformance/static_fields/).

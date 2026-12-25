@@ -70,6 +70,17 @@ impl Parser {
         target_path.args = inferred;
         let mut fields = Vec::new();
         for field in &definition.fields {
+            // The default of a &'static str is a literal, which keeps its promise.
+            let text = match &self.program.types[field.ty].kind {
+                Type::Ref { lifetime, mutable: false, inner } if lifetime == "'static" =>
+                    matches!(&self.program.types[*inner].kind, Type::Path(path) if path.name == "str" && path.qualification.is_none()),
+                _ => false,
+            };
+            if text {
+                let value = self.add_expr(Expr::String(String::new()), field.span);
+                fields.push((field.name.clone(), value));
+                continue;
+            }
             let callee = self.add_expr(
                 Expr::Path(Path {
                     qualification: None, bindings: Vec::new(),
