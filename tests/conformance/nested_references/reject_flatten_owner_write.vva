@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// witness: {"rustCode":"E0506"}
+pub fn probe() -> usize {
+    let mut a = 3usize;
+    let v: Vec<Option<&usize>> = vec![None, Some(&a)];
+    let flat = v.into_iter().flatten();
+    a = 5;
+    flat.sum::<usize>() + a
+}
