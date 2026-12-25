@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+fn view<T: AsRef<str>>(text: &T) -> &str { text.as_ref() }
+pub fn probe() -> usize { let kept: &str; { let owned = String::from("ab"); kept = view(&owned); } kept.len() }

@@ -1,0 +1,17 @@
+// expect: value 32
+// Text, vectors, arrays and references to them lend str, bytes or elements.
+struct Name { text: String }
+impl Name { fn new<S: AsRef<str>>(text: S) -> Self { Name { text: text.as_ref().to_string() } } }
+impl AsRef<str> for Name { fn as_ref(&self) -> &str { &self.text } }
+fn length<T: AsRef<str>>(text: T) -> usize { text.as_ref().len() }
+fn first(bytes: impl AsRef<[u8]>) -> usize { bytes.as_ref()[0] as usize }
+fn joined<S: AsRef<str>>(parts: &[S]) -> String { let mut out = String::new(); for part in parts { out.push_str(part.as_ref()); } out }
+fn count<T, S: AsRef<[T]> + ?Sized>(items: &S) -> usize { items.as_ref().len() }
+pub fn probe() -> usize {
+    let owned = String::from("abc");
+    let name = Name::new("xy");
+    let mut other = Name::new(String::from("z"));
+    let lent = length(&owned) + length("ab") + length(&&owned) + (&name).as_ref().len() + length(&mut other);
+    let joined = if joined(&[name, other]) == "xyz" && joined(&["a", "b"]) == "ab" { 1 } else { 0 };
+    lent + length(owned) + joined + first("\u{1}") + first(vec![2u8]) + first([3u8, 9]) + first(String::from("\u{4}")) + count(&vec![1, 2]) + count(&[1, 2, 3]) + count("word") - 2
+}

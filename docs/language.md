@@ -2644,6 +2644,10 @@ view; cloning an owned Cow uses the referent's `ToOwned` implementation.
 Ordinary enum cleanup drops each owned payload exactly once. `Borrow`, `AsRef`,
 `PartialEq`, `Eq`, `Debug` and `Display` delegate to the declared referent
 contracts. Owned payloads that contain views retain those external origins.
+`AsRef<str>` and `AsRef<[u8]>` cover String and str, `AsRef<[T]>` covers Vec, slices
+and arrays, and references forward to what they view, so `fn f<S: AsRef<str>>(s: S)`
+takes a String, `&String` or text ([case](../tests/conformance/text_conversions/as_ref.vva)).
+`owned.as_ref()` on a String itself is refused as ambiguous: call `as_str()` or `as_bytes()`.
 
 `std::ops::Deref` declares `type Target: ?Sized`. Unary `*` on a source
 implementer calls the ordinary checked `deref` helper, while references and

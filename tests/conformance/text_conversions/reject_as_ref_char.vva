@@ -1,0 +1,4 @@
+// expect: reject E_TRAIT 4
+// witness: {"rustCode":"E0277"}
+fn length<T: AsRef<str>>(text: T) -> usize { text.as_ref().len() }
+pub fn probe() -> usize { length('a') }
