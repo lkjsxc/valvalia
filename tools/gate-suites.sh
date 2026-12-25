@@ -146,6 +146,7 @@ gate_parallel_suites() {
     parallel_step 1 query-store timeout --kill-after=10s "${check_timeout[600]}" bash tools/query-store-test.sh "$check_binary"
     parallel_step 1 semantic-index-page timeout --kill-after=10s "${check_timeout[600]}" bash tools/semantic-index-page-test.sh "$check_binary"
     parallel_step 1 query-publication timeout --kill-after=10s "${check_timeout[600]}" bash tools/query-publication-test.sh "$check_binary"
+    parallel_step 1 query-live timeout --kill-after=10s "${check_timeout[600]}" bash tools/query-live-test.sh "$check_binary"
     parallel_step 1 directory-publication timeout --kill-after=10s "${check_timeout[600]}" bash tools/directory-rename-new-test.sh "$check_binary"
     parallel_step 1 directory-identity timeout --kill-after=10s "${check_timeout[600]}" bash tools/directory-identity-test.sh "$check_binary"
     parallel_step 1 structure-projection timeout --kill-after=10s "${check_timeout[600]}" bash tools/structure-projection-test.sh "$check_binary"

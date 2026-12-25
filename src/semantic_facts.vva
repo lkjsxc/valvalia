@@ -23,17 +23,26 @@ pub fn fact(identity: &str, level: &str, kind: &str, value: &str) -> String {
 pub fn implied_kind(kind: &str) -> bool { matches!(kind, "neighborhood" | "checked-signature") }
 /// The one line of `kind` that a metadata line of a source item settles. Only an
 /// item without a checked instance has no recorded checked signature.
-pub fn implied(kind: &str, identity: &str, meta: &str) -> Option<String> {
+pub fn implied(kind: &str, identity: &str, meta: &str) -> Option<String> { implied_as(kind, identity, meta, None) }
+/// The same line for an answer from the source as this run compiled it: `live` is
+/// `Some`, and `Some(true)` when the compiler refused that source. A refused source
+/// has no checked instance at all, and of its uses only those that names settle.
+pub fn implied_as(kind: &str, identity: &str, meta: &str, live: Option<bool>) -> Option<String> {
     let prefix = fact(identity, "source-claim", "item", "");
     if !meta.starts_with(prefix.as_str()) { return None; }
     let detail = &meta[prefix.len()..];
+    let refused = matches!(live, Some(true));
     if kind == "checked-signature" {
+        let reason = if refused { "the-compiler-refused-this-source see=problems" } else { "no-demanded-checked-instance" };
         return Some(fact(identity, "protocol", "unavailable",
-            "kind=checked-signature reason=no-demanded-checked-instance source-signature-is-only-a-source-claim"));
+            &format!("kind=checked-signature reason={reason} source-signature-is-only-a-source-claim")));
     }
     let coverage = if complete_references(detail)? { "complete" } else { "partial-unavailable" };
+    let users = if refused { "resolved-names-only" } else { "recorded-sites" };
+    let instances = if refused { "none" } else { "demanded" };
+    let freshness = if live.is_some() { "read-in-this-run" } else { "not-asserted" };
     Some(fact(identity, "source-claim", "direct-neighborhood",
-        &format!("edges=direct-only transitive=false reference-coverage={coverage} users-coverage=recorded-sites checked-instance-coverage=demanded source-freshness=not-asserted")))
+        &format!("edges=direct-only transitive=false reference-coverage={coverage} users-coverage={users} checked-instance-coverage={instances} source-freshness={freshness}")))
 }
 // Quoted names can contain any text, so only a field outside quotes counts.
 fn complete_references(detail: &str) -> Option<bool> {
@@ -310,6 +319,138 @@ pub fn require_paired(predicate: &str, before: &Contracts, after: &Contracts,
 pub fn build(catalog: &semantic::Catalog, checked: &crate::check::CheckedProgram) -> Result<Facts, String> {
     build_emitted(catalog, checked, &BTreeMap::new())
 }
+/// The key under which a name or a file stem is found: its ASCII lowercase.
+pub fn lookup_name(value: &str) -> String { value.to_ascii_lowercase() }
+/// The name a path ends in, without `.vva`.
+pub fn file_stem(path: &str) -> &str {
+    let name = match path.rfind('/') { Some(at) => &path[at + 1usize..], None => path };
+    if name.ends_with(".vva") { &name[..name.len() - 4usize] } else { name }
+}
+/// The last name of a guessed identity: `a::B<T>::c` gives `c`, `type@a::B<T>` gives `B`.
+pub fn leaf_name(identity: &str) -> &str {
+    let (start, end) = leaf_span(identity);
+    &identity[start..end]
+}
+/// Where that name starts and ends in the identity.
+pub fn leaf_span(identity: &str) -> (usize, usize) {
+    let bytes = identity.as_bytes();
+    let mut end = bytes.len();
+    if end != 0usize && bytes[end - 1usize] == b'>' {
+        let mut depth = 0usize; let mut at = end;
+        while at != 0usize {
+            at -= 1usize;
+            if bytes[at] == b'>' { depth += 1usize; }
+            else if bytes[at] == b'<' { depth -= 1usize; if depth == 0usize { break; } }
+        }
+        if depth == 0usize { end = at; }
+    }
+    let mut start = end;
+    while start != 0usize && !matches!(bytes[start - 1usize], b':' | b'@' | b' ' | b'/' | b'<' | b'>' | b'#') { start -= 1usize; }
+    (start, end)
+}
+/// The name of the type an impl block is for: `impl:a::B<T>#hash` and
+/// `impl:<B<T> as a::C>#hash` give `B`. A type without a name of its own (a tuple,
+/// a reference, an array) gives nothing.
+pub fn block_owner(identity: &str) -> &str {
+    if !identity.starts_with("impl:") { return ""; }
+    let mut text = &identity[5usize..];
+    if let Some(at) = text.rfind('#') { text = &text[..at]; }
+    if text.starts_with('<') {
+        match text.find(" as ") {
+            Some(at) => { text = &text[1usize..at]; }
+            None => { return ""; }
+        }
+    }
+    let name = leaf_name(text);
+    if name.is_empty() { return ""; }
+    for byte in name.bytes() {
+        if !(byte.is_ascii_alphanumeric() || byte == b'_') { return ""; }
+    }
+    name
+}
+/// What a reader who has not seen an identity can ask for: every indexed file, a
+/// file by the name it ends in, a declaration by its own name, an impl block by the
+/// name of its type. Locals, call sites and parameters are found through their function.
+fn lookup_facts(result: &mut Facts, catalog: &semantic::Catalog) {
+    for source in &catalog.module_sources {
+        let line = fact(&source.file, "source-claim", "file", &format!("module={}", semantic::quote(&source.identity)));
+        result.add("files", "crate", line.clone());
+        let stem = lookup_name(file_stem(&source.file));
+        result.add("find-file", &stem, line);
+        result.add("@find-file", &stem, source.file.clone());
+    }
+    for item in &catalog.items {
+        // A type's methods are in its impl blocks, and of a type the compiler builds in
+        // those blocks are all that a file says. They are kept apart from the declarations
+        // of the name, so that an answer lists the declarations first, then the type's own
+        // blocks, then its trait blocks.
+        if item.kind == "implementation" {
+            let owner = block_owner(&item.identity);
+            if !owner.is_empty() {
+                let record = if item.identity.starts_with("impl:<") { "@find-trait-block" } else { "@find-block" };
+                result.add(record, &lookup_name(owner), item.identity.clone());
+            }
+            continue;
+        }
+        if item.name.is_empty() || matches!(item.kind.as_str(), "binding" | "call-site" | "parameter" | "generic-parameter") { continue; }
+        result.add("@find", &lookup_name(&item.name), item.identity.clone());
+    }
+}
+/// One refusal of the compiler, placed in the file it names.
+pub struct Problem {
+    pub file: String,
+    pub line: usize,
+    pub column: usize,
+    /// Byte offset of the place in its file, when the file was read.
+    pub offset: Option<usize>,
+    pub code: String,
+    pub message: String,
+}
+/// The compiler refused this source, so no checked fact exists. Every refusal is
+/// listed under `crate` and under the innermost declaration that holds its place;
+/// the outline of that declaration's parent and of its file say so too.
+pub fn mark_refused(result: &mut Facts, catalog: &semantic::Catalog, problems: &[Problem]) {
+    for problem in problems {
+        let mut owner: Option<usize> = None;
+        if let Some(offset) = problem.offset {
+            for (index, item) in catalog.items.iter().enumerate() {
+                if item.file != problem.file || !item.generated_from.is_empty() || offset < item.start || offset >= item.end
+                    || matches!(item.kind.as_str(), "binding" | "call-site" | "parameter" | "generic-parameter") { continue; }
+                if owner.is_none_or(|old| item.end - item.start < catalog.items[old].end - catalog.items[old].start) { owner = Some(index); }
+            }
+        }
+        let place = format!("file={} line={} column={} code={} message={}", semantic::quote(&problem.file),
+            problem.line, problem.column, problem.code, semantic::quote(&problem.message));
+        match owner {
+            Some(index) => {
+                let item = &catalog.items[index];
+                let line = fact(&item.identity, "compiler", "refused", &place);
+                result.add("problems", "crate", line.clone());
+                result.add("problems", &item.identity, line.clone());
+                result.add("meta", &item.identity, line.clone());
+                result.add("outline", &item.parent, line.clone());
+                let top = !catalog.by_identity.get(&item.parent).is_some_and(|parent| catalog.items[*parent].file == item.file);
+                if top { result.add("file-outline", &item.file, line); }
+                else {
+                    // A member is not in its file's outline: say there that its owner holds a refusal.
+                    let mut at = index;
+                    while let Some(parent) = catalog.by_identity.get(&catalog.items[at].parent) {
+                        if catalog.items[*parent].file != item.file { break; }
+                        at = *parent;
+                    }
+                    result.add("file-outline", &item.file, fact(&catalog.items[at].identity, "compiler", "refused",
+                        &format!("inside={} {place}", semantic::quote(&item.identity))));
+                }
+            }
+            None => {
+                // No declaration holds the place: the file is not indexed, or the place is outside every item.
+                let line = fact("crate", "compiler", "refused", &place);
+                if result.records.contains_key(&key("file-outline", &problem.file)) { result.add("file-outline", &problem.file, line.clone()); }
+                result.add("problems", "crate", line);
+            }
+        }
+    }
+}
 pub fn build_emitted(catalog: &semantic::Catalog, checked: &crate::check::CheckedProgram, native_sizes: &BTreeMap<String, usize>) -> Result<Facts, String> {
     let mut result = Facts::new();
     result.add("meta", "crate", fact("crate", "source-claim", "snapshot",
@@ -580,6 +721,7 @@ pub fn build_emitted(catalog: &semantic::Catalog, checked: &crate::check::Checke
                 &format!("target=linux-x86_64 bytes={} alignment={} source-claim={} representation-id={} representation-domain=valvalia-ir-type-identity-linux-x86_64-1", layout.bytes, layout.alignment, semantic::quote(&base_identity), type_ids[index])));
         }
     }
+    lookup_facts(&mut result, catalog);
     let records = std::mem::replace(&mut result.records, BTreeMap::new());
     let mut metadata_count = 0usize;
     for (key, mut lines) in records {
