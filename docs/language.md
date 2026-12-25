@@ -2031,7 +2031,7 @@ them. Rigid verification types/functions never reach execution.
 | --- | --- | --- |
 | Clone / PartialEq methods | Typed receiver/argument/result contracts; Copy provides Clone evidence and Eq provides PartialEq. Explicit builtin nominal implementations validate required methods, modes and arity. | Ambiguous builtin/source methods reject. Same-spelled user traits are distinct. |
 | == / != | Evaluate operands once left-to-right. Read scalar left before RHS effects; borrow nominal owners. Same-type references compare referents. Beside a String, an operand of still unknown type may be text; it is read as String only when nothing else types it. Explicit ne executes, otherwise negate eq. | Inherent methods/user PartialEq spellings do not replace the selected builtin contract. |
-| Copy/Clone/PartialEq/Eq/PartialOrd/Ord derives | Validate structural fields, supertraits, conditional generic assumptions and coherence even when unused. A derived Clone or comparison also needs that trait for every type argument, as in Rust, so `Shared<T>` around an `Rc<T>` is Clone only where `T` is ([case](../tests/conformance/deref_methods/reject_derive_unmet.vva)). Generated monomorphic functions use ordinary IR checking and memoized identities. | Duplicate/overlapping implementations and invalid fields reject. Other unsupported derives report E_UNSUPPORTED. |
+| Copy/Clone/PartialEq/Eq/PartialOrd/Ord derives | Validate structural fields, supertraits, conditional generic assumptions and coherence even when unused. Generated monomorphic functions use ordinary IR checking and memoized identities. | Duplicate/overlapping implementations and invalid fields reject. Other unsupported derives report E_UNSUPPORTED. |
 | Clone derive | Visit fields in order, selecting builtin traits rather than inherent methods. Nongeneric Copy nominal derives copy wholesale, including lifetime-only declarations; type-generic derives call field Clone even if a specialization is Copy. Explicit Clone still wins. | Default view-bearing clone_from needs a mutation contract. |
 | Equality derive | Compare tags and short-circuit active fields in declaration order, including tuples/arrays/nested Vec/boxed recursion. Eq has no method. | Fields need the proper selected evidence. |
 | Ordering derive | Nominal fields and enum declaration order; arrays/slices/Vec lexicographic. A decisive unordered float stops comparison and makes all four relations false. str/String compare UTF-8 bytes. | Ordering does not use custom PartialEq as an equality oracle. |
@@ -2361,6 +2361,8 @@ The same steps decide when a type and a trait both have a method of that name:
 the receiver's own type, then `&T`, then `&mut T`, then the same after each
 dereference. The type's own method wins only within one step. A trait's
 `count(self)` therefore comes before the type's own `count(&self)` on a value.
+Inside a trait, `self` has the methods of that trait and its supertraits, and an
+iterator's only if a supertrait makes it one.
 [Cases](../tests/conformance/method_forms).
 
 A `Box<T>` is one such dereference: a method that the box does not have itself
