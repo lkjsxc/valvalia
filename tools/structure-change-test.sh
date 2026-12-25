@@ -1,0 +1,530 @@
+#!/usr/bin/env bash
+# The written change: `valvalia edit --change` and the four claims it keeps.
+# Every expected row below is authored by hand from the source beside it,
+# not produced by the engine. A refused fault comes with the nearby valid
+# change that passes.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+compiler=${1:-target/valvalia}
+case "$compiler" in /*) ;; *) compiler="$PWD/$compiler";; esac
+fixture=$(mktemp -d "$PWD/target/compiler-structure-change.XXXXXX")
+trap 'rm -rf "$fixture"' EXIT HUP INT TERM
+umask 077
+head -c 32 /dev/urandom > "$fixture/key"
+cases=0
+name=setup
+
+fail() {
+    printf 'change case %s: %s\n' "$name" "$*" >&2
+    cat "$fixture/out" "$fixture/error" >&2 || true
+    exit 1
+}
+# open DIRECTORY SOURCE LIBRARY: select a project and initialize its writer lock.
+open() {
+    directory=$1 source=$2
+    if [[ $3 == library ]]; then libraries=(--library-dir "$PWD/library"); else libraries=(--no-library); fi
+    "$compiler" edit "$source" --source-dir "$directory" "${libraries[@]}" --no-store \
+        --recover --store-key "$fixture/key" > "$fixture/out" 2> "$fixture/error" || { name=$directory; fail 'writer initialization failed'; }
+}
+# project NAME LIBRARY: a fresh one-file project from standard input.
+project() {
+    mkdir "$fixture/$1"
+    cat > "$fixture/$1/main.vva"
+    open "$fixture/$1" main.vva "$2"
+}
+# change NAME: the change text of the next case, from standard input.
+change() { name=$1; form=(--change "$fixture/$name.change"); cat > "$fixture/$name.change"; }
+request() { name=$1; form=(--request "$fixture/$name.json"); cat > "$fixture/$name.json"; }
+edit() {
+    "$compiler" edit "$source" --source-dir "$directory" "${libraries[@]}" --no-store \
+        "${form[@]}" "$@" > "$fixture/out" 2> "$fixture/error"
+}
+state() {
+    (cd "$directory" && find . -printf '%P\t%y\t%s\t%m\n' | LC_ALL=C sort \
+        && find . -type f -exec sha256sum {} + | LC_ALL=C sort)
+}
+claims() {
+    local file=$1
+    shift
+    grep '^claim ' "$file" > "$fixture/actual" || true
+    if (($#)); then printf '%s\n' "$@" > "$fixture/expected"; else : > "$fixture/expected"; fi
+    cmp -s "$fixture/expected" "$fixture/actual"
+}
+# refuse CODE REASON [CLAIM_ROW ...] [-- GIVE_UP_LINE ...]: an applied change must
+# refuse with exactly these rows and lines and leave every byte in place.
+refuse() {
+    local code=$1 reason=$2
+    shift 2
+    local expected=()
+    while (($#)) && [[ $1 != -- ]]; do expected+=("$1"); shift; done
+    if (($#)); then shift; fi
+    state > "$fixture/before"
+    if edit --store-key "$fixture/key"; then fail 'change was accepted'; fi
+    [[ ! -s "$fixture/out" ]] || fail 'refusal wrote a report'
+    grep -Fq "$code" "$fixture/error" || fail "expected $code"
+    grep -Fq -- "$reason" "$fixture/error" || fail "expected reason $reason"
+    claims "$fixture/error" "${expected[@]}" || fail 'unexpected claim rows'
+    grep '^changes ' "$fixture/error" > "$fixture/actual" || true
+    if (($#)); then printf '%s\n' "$@" > "$fixture/expected"; else : > "$fixture/expected"; fi
+    cmp -s "$fixture/expected" "$fixture/actual" || fail 'unexpected lines to give up'
+    state > "$fixture/after"
+    cmp -s "$fixture/before" "$fixture/after" || fail 'refusal changed source or writer state'
+    cases=$((cases + 1))
+    printf 'ok change %s refused\n' "$name"
+}
+# accept [CLAIM_ROW ...]: a dry run must pass with exactly these rows and change nothing.
+accept() {
+    state > "$fixture/before"
+    edit --dry-run --plan-only || fail 'change was refused'
+    claims "$fixture/out" "$@" || fail 'unexpected claim rows'
+    grep -q 'mode=dry-run' "$fixture/out" || fail 'missing dry-run report'
+    state > "$fixture/after"
+    cmp -s "$fixture/before" "$fixture/after" || fail 'dry run changed source or writer state'
+    cases=$((cases + 1))
+    printf 'ok change %s accepted\n' "$name"
+}
+# apply: publish the change of the present case.
+apply() {
+    edit --store-key "$fixture/key" || fail 'apply was refused'
+    grep -q 'mode=apply' "$fixture/out" || fail 'missing apply report'
+    cases=$((cases + 1))
+    printf 'ok change %s applied\n' "$name"
+}
+proven() {
+    printf 'claim "%s" keeps=contracts verdict=PROVEN level=checked-ir instances=1\n' "$1"
+    printf 'claim "%s" keeps=authority verdict=PROVEN level=checked-ir instances=1\n' "$1"
+    printf 'claim "%s" keeps=callers verdict=PROVEN level=checked-ir instances=1\n' "$1"
+}
+
+# 1. The lost update (Meeting 24, p1). `let best` in the loop writes a new local
+# that nothing reads: the returned `best` keeps one writer of two, and the
+# line no longer reaches the result at all.
+project p1 library <<'SOURCE'
+struct Report { lines: Vec<String> }
+
+fn record(mut report: Report, line: &str) -> Report {
+    report.lines.push(line.to_string());
+    report
+}
+
+fn longest(report: &Report) -> usize {
+    let mut best = 0usize;
+    for line in &report.lines {
+        if line.len() > best { best = line.len(); }
+    }
+    best
+}
+
+pub fn main(mut world: World) {
+    let mut out = world.stdout();
+    let report = Report { lines: Vec::new() };
+    let report = record(report, "parsed 3 modules");
+    let report = record(report, "checked 41 functions");
+    let count = report.lines.len();
+    let width = longest(&report);
+    out.write(format!("{count} lines, widest {width}\n").as_bytes());
+}
+SOURCE
+shadow() {
+    printf 'change "shadow best in the loop"\n%s' "$1"
+    cat <<'CHANGE'
+replace body longest {
+    let mut best = 0usize;
+    for line in &report.lines {
+        if line.len() > best { let best = line.len(); }
+    }
+    best
+}
+CHANGE
+}
+mapfile -t kept < <(proven value@longest)
+lost='verdict=REFUTED level=checked-ir instance="ir:longest" lost-update="best" parent-writers=9:1,11:32 candidate-writers=9:1 new-binding-never-read=11:9 lost-update="line" parent-writers=10:5 candidate-writers=none'
+change p1-shadow < <(shadow '')
+refuse E_EDIT_CLAIM 'no source was published' "${kept[@]}" \
+    "claim \"value@longest\" keeps=writers $lost" -- 'changes writers of value@longest'
+change p1-shadow-given-up < <(shadow $'changes writers of longest\n')
+accept "${kept[@]}" "claim \"value@longest\" gives-up=writers $lost"
+change p1-ties <<'CHANGE'
+change "widest line counts ties"
+replace body longest {
+    let mut best = 0usize;
+    for line in &report.lines {
+        if line.len() >= best { best = line.len(); }
+    }
+    best
+}
+CHANGE
+accept "${kept[@]}" 'claim "value@longest" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+change p1-length-once <<'CHANGE'
+change "take the length once"
+replace body longest {
+    let mut best = 0usize;
+    for line in &report.lines {
+        let n = line.len();
+        if n > best { best = n; }
+    }
+    best
+}
+CHANGE
+accept "${kept[@]}" 'claim "value@longest" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+# The same fault as a JSON request claims nothing and is accepted as before.
+request p1-json <<'JSON'
+{"version":1,"operations":[{"op":"replace-body","id":"longest","source":"{\n    let mut best = 0usize;\n    for line in &report.lines {\n        if line.len() > best { let best = line.len(); }\n    }\n    best\n}"}]}
+JSON
+accept
+
+# 2. The lost input (Meeting 24, p2). A stronger precondition refuses callers
+# that were served before; (1, 1) is such a call.
+cp -r examples/schedule_units "$fixture/p2"
+open "$fixture/p2" whole.vva library
+capacity() {
+    printf 'change "%s"\n%s' "$1" "$3"
+    cat <<CHANGE
+replace item planner::effort_days {
+#[authority()]
+#[requires($2)]
+#[requires(effort >= 1usize)]
+#[ensures(result >= 1usize)]
+pub fn effort_days(effort: usize, capacity: usize) -> usize {
+    (effort - 1usize) / capacity + 1usize
+}
+}
+CHANGE
+}
+days=value@planner::effort_days
+changed='verdict=REFUTED level=checked-ir instance="ir:planner::effort_days" changed=requires'
+rest=(
+    "claim \"$days\" keeps=authority verdict=PROVEN level=checked-ir instances=1"
+    "claim \"$days\" keeps=callers $changed lost-input=\"effort=1 capacity=1\""
+    "claim \"$days\" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0"
+)
+change p2-contracts-given-up < <(capacity 'capacity of two' 'capacity >= 2usize' $'changes contracts of planner::effort_days\n')
+refuse E_EDIT_CLAIM 'no source was published' "claim \"$days\" gives-up=contracts $changed" "${rest[@]}" \
+    -- "changes callers of $days"
+change p2-nothing-given-up < <(capacity 'capacity of two' 'capacity >= 2usize' '')
+refuse E_EDIT_CLAIM 'no source was published' "claim \"$days\" keeps=contracts $changed" "${rest[@]}" \
+    -- "changes contracts of $days" "changes callers of $days"
+change p2-both-given-up < <(capacity 'capacity of two' 'capacity >= 2usize' "changes contracts of $days"$'\n'"changes callers of \"$days\""$'\n')
+accept "claim \"$days\" gives-up=contracts $changed" "${rest[0]}" \
+    "claim \"$days\" gives-up=callers $changed lost-input=\"effort=1 capacity=1\"" "${rest[2]}"
+change p2-same-inputs < <(capacity 'capacity is positive' 'capacity > 0usize' $'changes contracts of planner::effort_days\n')
+accept "claim \"$days\" gives-up=contracts $changed" "${rest[0]}" \
+    "claim \"$days\" keeps=callers verdict=PROVEN level=checked-ir instances=1" "${rest[2]}"
+request p2-json <<'JSON'
+{"version":1,"operations":[{"op":"replace-item","id":"planner::effort_days","source":"#[authority()]\n#[requires(capacity >= 2usize)]\n#[requires(effort >= 1usize)]\n#[ensures(result >= 1usize)]\npub fn effort_days(effort: usize, capacity: usize) -> usize {\n    (effort - 1usize) / capacity + 1usize\n}"}]}
+JSON
+accept
+
+# 3. Which writes feed the result, over loops, exits and branches. Replacing
+# each body by a constant loses every feeding write, so the refusal lists them.
+# A value that only decides a branch does not feed (seen, flag), and nothing
+# is read through a local that is mutably borrowed (slots).
+project shapes plain <<'SOURCE'
+fn pick(values: &[usize; 4], limit: usize) -> usize {
+    let mut total = 0usize;
+    let mut seen = 0usize;
+    let mut index = 0usize;
+    while index < 4usize {
+        let value = values[index];
+        index = index + 1usize;
+        if value > limit { continue; }
+        if value == 0usize { break; }
+        total = total + value;
+        seen = seen + 1usize;
+    }
+    if seen == 0usize { return limit; }
+    total
+}
+fn choose(flag: bool, left: usize, right: usize) -> usize {
+    let picked = if flag { left } else { right };
+    let mut answer = picked;
+    if flag { answer = answer + 1usize; }
+    answer
+}
+fn bump(slot: &mut usize) { *slot = *slot + 1usize; }
+fn through(start: usize) -> usize {
+    let mut slots = start;
+    let step = 2usize;
+    bump(&mut slots);
+    slots + step
+}
+fn nested(rows: &[[usize; 2]; 2]) -> usize {
+    let mut best = 0usize;
+    let mut row = 0usize;
+    while row < 2usize {
+        let mut sum = 0usize;
+        let mut cell = 0usize;
+        loop {
+            if cell == 2usize { break; }
+            sum = sum + rows[row][cell];
+            cell = cell + 1usize;
+        }
+        if sum > best { best = sum; }
+        row = row + 1usize;
+    }
+    best
+}
+pub fn main() -> usize {
+    let values = [3usize, 1usize, 4usize, 1usize];
+    let rows = [[1usize, 2usize], [5usize, 0usize]];
+    pick(&values, 10usize) + choose(true, 1usize, 2usize) + through(1usize) + nested(&rows)
+}
+SOURCE
+change shapes-constant <<'CHANGE'
+change "every body a constant"
+replace body pick { 0usize }
+replace body choose { 0usize }
+replace body through { 0usize }
+replace body nested { 0usize }
+CHANGE
+mapfile -t choose < <(proven value@choose)
+mapfile -t nested < <(proven value@nested)
+mapfile -t pick < <(proven value@pick)
+mapfile -t through < <(proven value@through)
+refuse E_EDIT_CLAIM 'no source was published' \
+    "${choose[@]}" 'claim "value@choose" keeps=writers verdict=REFUTED level=checked-ir instance="ir:choose" lost-update="answer" parent-writers=18:1,19:15 candidate-writers=none lost-update="picked" parent-writers=17:1 candidate-writers=none' \
+    "${nested[@]}" 'claim "value@nested" keeps=writers verdict=REFUTED level=checked-ir instance="ir:nested" lost-update="best" parent-writers=30:1,40:25 candidate-writers=none lost-update="cell" parent-writers=34:1,38:13 candidate-writers=none lost-update="row" parent-writers=31:1,41:9 candidate-writers=none lost-update="sum" parent-writers=33:1,37:13 candidate-writers=none' \
+    "${pick[@]}" 'claim "value@pick" keeps=writers verdict=REFUTED level=checked-ir instance="ir:pick" lost-update="index" parent-writers=4:1,7:9 candidate-writers=none lost-update="total" parent-writers=2:1,10:9 candidate-writers=none lost-update="value" parent-writers=6:1 candidate-writers=none' \
+    "${through[@]}" 'claim "value@through" keeps=writers verdict=REFUTED level=checked-ir instance="ir:through" lost-update="step" parent-writers=25:1 candidate-writers=none' \
+    -- 'changes writers of value@choose' 'changes writers of value@nested' 'changes writers of value@pick' 'changes writers of value@through'
+# A renamed local is a new name: the claim as stated is false, and one line gives it up.
+change shapes-renamed <<'CHANGE'
+change "call the sum a sum"
+replace body choose {
+    let picked = if flag { left } else { right };
+    let mut outcome = picked;
+    if flag { outcome = outcome + 1usize; }
+    outcome
+}
+CHANGE
+refuse E_EDIT_CLAIM 'no source was published' "${choose[@]}" \
+    'claim "value@choose" keeps=writers verdict=REFUTED level=checked-ir instance="ir:choose" lost-update="answer" parent-writers=18:1,19:15 candidate-writers=none' \
+    -- 'changes writers of value@choose'
+# The same count in another shape passes; the claim does not compare the values written.
+change shapes-reordered <<'CHANGE'
+change "count before the exits"
+replace body pick {
+    let mut total = 0usize;
+    let mut seen = 0usize;
+    let mut index = 0usize;
+    while index < 4usize {
+        let value = values[index];
+        index = index + 1usize;
+        if value > limit || value == 0usize { continue; }
+        seen = seen + 1usize;
+        total = total + value;
+    }
+    if seen == 0usize { return limit; }
+    total
+}
+CHANGE
+accept "${pick[@]}" 'claim "value@pick" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3'
+# A candidate that starts to borrow a compared local mutably cannot be counted.
+change shapes-borrowed <<'CHANGE'
+change "bump the answer"
+replace body choose {
+    let picked = if flag { left } else { right };
+    let mut answer = picked;
+    if flag { bump(&mut answer); }
+    answer
+}
+CHANGE
+refuse E_EDIT_CLAIM 'no source was published' "${choose[@]}" \
+    'claim "value@choose" keeps=writers verdict=UNDECIDED level=checked-ir instance="ir:choose" reason=candidate-local-not-compared name="answer"' \
+    -- 'changes writers of value@choose'
+change shapes-not-compared <<'CHANGE'
+change "another step"
+replace body through {
+    let mut slots = start;
+    let step = 3usize;
+    bump(&mut slots);
+    slots + step
+}
+CHANGE
+accept "${through[@]}" 'claim "value@through" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1 not-compared="slots"'
+
+# 4. Contracts and callers, in both directions, and a generic function nothing instantiates.
+project promises plain <<'SOURCE'
+#[requires(n >= 2)]
+#[ensures(result >= 1)]
+fn step(n: i64) -> i64 { n - 1i64 }
+fn spare<T>(value: T) -> T { value }
+pub fn main() -> i64 { step(4i64) }
+SOURCE
+promise() {
+    printf 'change "%s"\n%s' "$1" "$4"
+    printf 'replace item step {\n#[requires(%s)]\n#[ensures(%s)]\nfn step(n: i64) -> i64 { n - 1i64 }\n}\n' "$2" "$3"
+}
+step_rest=(
+    'claim "value@step" keeps=authority verdict=PROVEN level=checked-ir instances=1'
+    'claim "value@step" keeps=callers verdict=PROVEN level=checked-ir instances=1'
+    'claim "value@step" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+)
+# More inputs and a stronger promise serve every old caller: only the contract text changed.
+change promises-weaker-requires < <(promise 'serve one too' 'n >= 1' 'result >= 1' '')
+refuse E_EDIT_CLAIM 'no source was published' \
+    'claim "value@step" keeps=contracts verdict=REFUTED level=checked-ir instance="ir:step" changed=requires' "${step_rest[@]}" \
+    -- 'changes contracts of value@step'
+change promises-weaker-requires-given-up < <(promise 'serve one too' 'n >= 1' 'result >= 1' $'changes contracts of step\n')
+accept 'claim "value@step" gives-up=contracts verdict=REFUTED level=checked-ir instance="ir:step" changed=requires' "${step_rest[@]}"
+change promises-stronger-ensures < <(promise 'promise two' 'n >= 2' 'result >= 2' $'changes contracts of step\n')
+accept 'claim "value@step" gives-up=contracts verdict=REFUTED level=checked-ir instance="ir:step" changed=ensures' "${step_rest[@]}"
+# A weaker promise is a lost promise: a caller could rely on a result of at least one.
+change promises-weaker-ensures < <(promise 'promise less' 'n >= 2' 'result >= 0' $'changes contracts of step\n')
+refuse E_EDIT_CLAIM 'no source was published' \
+    'claim "value@step" gives-up=contracts verdict=REFUTED level=checked-ir instance="ir:step" changed=ensures' "${step_rest[0]}" \
+    'claim "value@step" keeps=callers verdict=REFUTED level=checked-ir instance="ir:step" changed=ensures lost-promise="n=2 result=0"' "${step_rest[2]}" \
+    -- 'changes callers of value@step'
+# A departure must name a function the change alters, once.
+change promises-unaltered < <({ promise 'serve one too' 'n >= 1' 'result >= 1' $'changes contracts of step\n'; echo 'changes callers of main'; })
+refuse E_EDIT_CHANGE 'names no function with a body whose text this change alters'
+change promises-twice < <(promise 'serve one too' 'n >= 1' 'result >= 1' $'changes contracts of step\nchanges contracts of value@step\n')
+refuse E_EDIT_CHANGE 'is written twice'
+# Nothing instantiates `spare`, so no checked instance exists and nothing is decided.
+change promises-uninstantiated <<'CHANGE'
+change "name the spare"
+replace body spare { let kept = value; kept }
+CHANGE
+undecided=()
+for kind in contracts authority callers writers; do
+    undecided+=("claim \"value@spare\" keeps=$kind verdict=UNDECIDED level=checked-ir reason=no-checked-instance")
+done
+refuse E_EDIT_CLAIM 'no source was published' "${undecided[@]}" -- 'changes contracts of value@spare' \
+    'changes authority of value@spare' 'changes callers of value@spare' 'changes writers of value@spare'
+# A changed signature leaves the callers claim undecided; the caller is altered in the same change.
+change promises-signature <<'CHANGE'
+change "a second argument"
+changes callers of step
+replace item step {
+#[requires(n >= 2)]
+#[ensures(result >= 1)]
+fn step(n: i64, by: i64) -> i64 { n - by }
+}
+replace body main { step(4i64, 1i64) }
+CHANGE
+mapfile -t main_kept < <(proven value@main)
+accept "${main_kept[@]}" 'claim "value@main" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    'claim "value@step" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@step" keeps=authority verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@step" gives-up=callers verdict=UNDECIDED level=checked-ir reason=signature-changed same-signature=VIOLATED instance="ir:step"' \
+    'claim "value@step" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+
+# 5. Authority: a new host operation is refused, and shown when given up.
+project effects library <<'SOURCE'
+fn report(out: &mut Stdout, value: i64) -> i64 { value + 1i64 }
+pub fn main(mut out: Stdout) -> i64 { report(&mut out, 41i64) }
+SOURCE
+loud() {
+    printf 'change "say so"\n%s' "$1"
+    printf 'replace body report { let _ = out.write(b"changed\\n"); value + 1i64 }\n'
+}
+gained='verdict=REFUTED level=checked-ir instance="ir:report" gained="stdout_write"'
+change effects-gained < <(loud '')
+refuse E_EDIT_CLAIM 'no source was published' \
+    'claim "value@report" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
+    "claim \"value@report\" keeps=authority $gained" \
+    'claim "value@report" keeps=callers verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@report" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    -- 'changes authority of value@report'
+change effects-given-up < <(loud $'changes authority of report\n')
+accept 'claim "value@report" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
+    "claim \"value@report\" gives-up=authority $gained" \
+    'claim "value@report" keeps=callers verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@report" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+
+# 6. The written form: every operation, source that holds braces in strings,
+# characters and comments, and a module named by its file.
+mkdir "$fixture/modules" "$fixture/modules/a" "$fixture/modules/b"
+cat > "$fixture/modules/main.vva" <<'SOURCE'
+mod util;
+mod a;
+mod b;
+fn unused() -> i64 { 0i64 }
+pub fn main() -> i64 {
+    let first = util::one();
+    first + a::two() + b::three()
+}
+SOURCE
+printf 'pub fn one() -> i64 { 1i64 }\n' > "$fixture/modules/util.vva"
+printf 'pub fn two() -> i64 { 2i64 }\n' > "$fixture/modules/a/mod.vva"
+printf 'pub fn three() -> i64 { 3i64 }\n' > "$fixture/modules/b/mod.vva"
+open "$fixture/modules" main.vva plain
+change form-operations <<'CHANGE'
+// Comments stand between operations.
+change "every operation"
+add to util.vva {
+    pub fn four() -> i64 { 4i64 }
+    /// A brace in a string "}" or a comment } closes nothing.
+    pub fn brace() -> i64 {
+        let _close = "}"; // }
+        let open = '{'; /* } */
+        if open == '{' { 5i64 } else { 0i64 }
+    }
+}
+add to "type@a" before a::two { pub fn zero() -> i64 { 0i64 } }
+insert in main after { let first = util::one(); } { let first = first + util::four() + util::brace(); }
+replace item b::three { pub fn three() -> i64 { 3i64 + crate::a::zero() } }
+remove unused
+CHANGE
+apply
+claims "$fixture/out" 'claim "value@b::three" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@b::three" keeps=authority verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@b::three" keeps=callers verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@b::three" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    'claim "value@main" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@main" keeps=authority verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@main" keeps=callers verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@main" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' || fail 'unexpected claim rows'
+grep -Fxq 'change title="every operation" operations=5 departures=0' "$fixture/out" || fail 'missing change row'
+grep -Fq 'pub fn four() -> i64 { 4i64 }' "$directory/util.vva" || fail 'first added item is missing'
+grep -Fq 'pub fn brace() -> i64 {' "$directory/util.vva" || fail 'second added item is missing'
+zero=$(grep -n 'pub fn zero() -> i64 { 0i64 }' "$directory/a/mod.vva" | cut -d: -f1)
+two=$(grep -n 'pub fn two()' "$directory/a/mod.vva" | cut -d: -f1)
+[[ -n $zero && -n $two && $zero -lt $two ]] || fail 'item was not added before its anchor'
+! grep -q unused "$directory/main.vva" || fail 'item was not removed'
+for engine in native interpreter; do
+    [[ $("$compiler" run main.vva --source-dir "$directory" --no-library --no-store --engine "$engine") == 15 ]] \
+        || fail "wrong $engine result"
+done
+# The same path and several items in a JSON request.
+request form-json-path <<'JSON'
+{"version":1,"operations":[{"op":"add-item","id":"a/mod.vva","source":"pub fn six() -> i64 { 6i64 }\npub fn seven() -> i64 { 7i64 }"},
+ {"op":"add-item","id":"main.vva","source":"fn eight() -> i64 { 8i64 }"}]}
+JSON
+accept
+grep -Fq '"type@a" level=source-claim operation-target' "$fixture/out" || fail 'path did not select its module'
+grep -Fq '"crate" level=source-claim operation-target' "$fixture/out" || fail 'root path did not select the crate'
+request form-json-no-item <<'JSON'
+{"version":1,"operations":[{"op":"add-item","id":"util.vva","source":""}]}
+JSON
+refuse E_EDIT_ITEM 'add-item source must contain at least one item'
+change form-two-files <<'CHANGE'
+change "which mod.vva"
+add to mod.vva { pub fn nine() -> i64 { 9i64 } }
+CHANGE
+refuse E_EDIT_AMBIGUOUS 'this path names several loaded module files'
+change form-no-file <<'CHANGE'
+change "no such file"
+add to missing.vva { pub fn nine() -> i64 { 9i64 } }
+CHANGE
+refuse E_EDIT_IDENTITY 'no loaded module has this source file'
+while IFS=';' read -r reason text; do
+    printf '%b' "$text" > "$fixture/form-fault.change"
+    name=form-fault form=(--change "$fixture/form-fault.change")
+    refuse E_EDIT_CHANGE "$reason"
+done <<'FAULTS'
+line 1: expected `change`;replace body main { 1i64 }\n
+line 2: expected `replace`, `add to`, `insert in`, `remove` or `changes`;change "t"\nrename main other\n
+line 2: this `{` is never closed;change "t"\nreplace body main { 1i64\n
+line 2: this `{` is never closed;change "t"\nreplace body main { "}\n
+line 3: expected `{`;change "t"\nreplace body main\n
+line 2: expected `replace body ID {...}` or `replace item ID {...}`;change "t"\nreplace call main { 1i64 }\n
+line 3: expected `changes contracts|authority|callers|writers of ID`;change "t"\nreplace body main { 1i64 }\nchanges speed of main\n
+line 3: the change has no operation;change "t"\nchanges callers of main\n
+line 1: a title has no closing quote;change "t\n
+FAULTS
+form=(--change "$fixture/form-fault.change" --request "$fixture/form-json-path.json")
+name=form-two-requests
+refuse E_USAGE 'edit accepts one of --change, --request or --against'
+printf 'ok change cases=%s; expected=40 %s\n' "$cases" "$([[ $cases == 40 ]] && echo complete || echo partial)"
+[[ $cases == 40 ]]

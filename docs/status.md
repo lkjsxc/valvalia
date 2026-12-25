@@ -135,6 +135,10 @@
   [Warm replay](../bench/compiler-warm-check.md) rebuilt one definition for each called and unused Counter method edit and reused 8,141/8,142 compiler definitions.
 - `contracts-unchanged` accepts moved guards and atomically refuses graph edits or deletion.
   [Checked editing](structure.md#inspecting-function-specifications)
+- A [written change](structure.md#a-written-change-and-its-claims) keeps the contracts, authority,
+  callers and writers of every function it alters unless it gives one up in writing.
+  [The change test](../tools/structure-change-test.sh) refuses a tightened precondition with the
+  lost input and a shadowed update with its writes, and passes the nearby valid change of each.
 - [Certificate policy](structure.md#certificate-output-and-policy) checks
   candidate ⇒ baseline separately for `requires` and `ensures` in whole programs
   and units. The [paired controls](../tools/certificate-implication-test.sh)

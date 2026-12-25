@@ -219,6 +219,13 @@ fn writers(old: &Side<'_>, new: &Side<'_>) -> (&'static str, String) {
             Ok(summary) => summary,
             Err(problem) => return ("UNDECIDED", format!("instance={} reason=candidate-body {}", semantic::quote(id), semantic::quote(&problem))),
         };
+        // A local the candidate newly writes in part or borrows mutably hides
+        // what flows through it, so a shortfall beside it is not a lost update.
+        let mut hidden = String::new();
+        for (name, after) in &candidate.names {
+            if !after.outside || !hidden.is_empty() { continue; }
+            if !parent.names.get(name).is_some_and(|before| before.outside) { hidden = name.clone(); }
+        }
         let mut lost = String::new();
         for (name, before) in &parent.names {
             if before.outside { outside.insert(name.clone()); }
@@ -230,9 +237,10 @@ fn writers(old: &Side<'_>, new: &Side<'_>) -> (&'static str, String) {
                 None => (&none, &none, false),
             };
             if feeding.len() >= before.feeding.len() { continue; }
-            if uncounted {
+            if uncounted || !hidden.is_empty() {
                 if undecided.is_empty() {
-                    undecided = format!("instance={} reason=candidate-local-not-compared name={}", semantic::quote(id), semantic::quote(name));
+                    undecided = format!("instance={} reason=candidate-local-not-compared name={}", semantic::quote(id),
+                        semantic::quote(if uncounted { name.as_str() } else { hidden.as_str() }));
                 }
                 continue;
             }
@@ -249,10 +257,10 @@ fn writers(old: &Side<'_>, new: &Side<'_>) -> (&'static str, String) {
     ("PROVEN", detail)
 }
 
-/// One row per claim of every altered function. A kept claim that is not
-/// PROVEN refuses the change; a claim given up is still decided and shown.
-pub fn decide(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
-    after: &semantic::Catalog, new: &crate::check::CheckedProgram, departures: &[Departure]) -> Result<String, String> {
+/// One row per claim of every altered function, and the lines that would
+/// give up each kept claim that is not PROVEN. A claim given up is still decided.
+pub fn rows(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
+    after: &semantic::Catalog, new: &crate::check::CheckedProgram, departures: &[Departure]) -> Result<(String, String), String> {
     let functions = altered(before, after);
     let mut given: BTreeSet<(String, String)> = BTreeSet::new();
     for departure in departures {
@@ -264,7 +272,7 @@ pub fn decide(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
             return Err(format!("{} E_EDIT_CHANGE `changes {} of` is written twice", semantic::quote(&departure.identity), departure.claim));
         }
     }
-    if functions.is_empty() { return Ok("claims functions=0\n".to_string()); }
+    if functions.is_empty() { return Ok(("claims functions=0\n".to_string(), String::new())); }
     let old_contracts = semantic_facts::contracts(before, old)?;
     let new_contracts = semantic_facts::contracts(after, new)?;
     let old_effects = semantic_facts::reachable_effects(old);
@@ -290,6 +298,13 @@ pub fn decide(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
             }
         }
     }
+    Ok((report, missing))
+}
+
+/// The rows of a written change. A kept claim that is not PROVEN refuses it.
+pub fn decide(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
+    after: &semantic::Catalog, new: &crate::check::CheckedProgram, departures: &[Departure]) -> Result<String, String> {
+    let (report, missing) = rows(before, old, after, new, departures)?;
     if missing.is_empty() { return Ok(report); }
     Err(format!("transaction E_EDIT_CLAIM a claim this change keeps is not PROVEN; no source was published\n{report}To give a claim up, add its line to the change:{missing}"))
 }

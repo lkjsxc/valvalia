@@ -423,11 +423,105 @@ result types changed. `VIOLATED` and `UNKNOWN` refuse with `E_EDIT_REQUIRE`
 before publication and preserve source and writer state.
 See [the require test](../tools/structure-require-test.sh).
 
+### A written change and its claims
+
+`--change FILE` takes the same operations as text. Source stands in braces as
+it will stand in the file, so nothing is escaped, and the change says in
+writing what it gives up.
+
+```
+change "widest line counts ties"
+replace body report::longest {
+    let mut best = 0usize;
+    for line in &report.lines { if line.len() >= best { best = line.len(); } }
+    best
+}
+```
+
+The first line is `change "TITLE"`. The operations are `replace body ID {…}`
+(the braces are the body), `replace item ID {…}`, `add to MODULE {…}`,
+`add to MODULE before ID {…}`, `insert in ID after {…} {…}` and `remove ID`.
+An identity is bare up to white space or quoted as the compiler prints it.
+`//` comments may stand between operations. Each operation lowers to the
+request operation of the same name and goes through the same transaction.
+The end of a braced block is checked against the language's own tokens, so a
+brace in a string, a character or a comment closes nothing.
+
+Where `add-item` or `add to` wants a module, the path of the module's source
+file names it too (`library/sequence.vva`). The path is the compiler's own
+spelling of the file or ends it at a directory boundary, and must select one
+loaded module. One `add-item` may hold several items.
+
+**Every function whose text a written change alters, and which has a body
+before and after, is claimed to keep four things.** A JSON request and
+`--against` claim nothing.
+
+| claim | meaning, for every checked instance of the function |
+| --- | --- |
+| `contracts` | The ordered `requires` and `ensures` graphs are identical and observe the same slot types (`contracts-unchanged`). |
+| `authority` | The candidate reaches no host operation that the parent did not reach, cleanup included, and the declared ceiling is identical. A lost operation is shown and allowed. |
+| `callers` | The signature and return origins are the same; the parent's `requires` imply the candidate's; the parent's `requires` and the candidate's `ensures` imply the parent's `ensures`. This is the opposite direction to `certificate --policy`. |
+| `writers` | For every local name, at least as many of its writes may feed the returned value as in the parent. |
+
+A *place* is a named local that is only assigned whole. A *writer* is an
+instruction that assigns a place. It *feeds* the result when the returned
+value may be computed from it over some path, the path that skips a loop
+included. Only data counts: a value that only decides a branch does not feed.
+A local is not a place when part of it is assigned, when it or a part of it
+is mutably borrowed, or when its own storage holds a `Cell` or `RefCell`.
+Such a local is listed as `not-compared`, and nothing is followed through it.
+Writing or borrowing through a reference that a local holds leaves the local
+a place.
+
+Each claim prints one row, in the order above:
+
+```
+claim "value@planner::effort_days" keeps=callers verdict=REFUTED level=checked-ir instance="ir:planner::effort_days" changed=requires lost-input="effort=1 capacity=1"
+claim "value@longest" keeps=writers verdict=REFUTED level=checked-ir instance="ir:longest" lost-update="best" parent-writers=9:1,11:32 candidate-writers=9:1 new-binding-never-read=11:9
+```
+
+`PROVEN` needs every checked instance. `REFUTED` carries evidence: the kind
+of contract that differs, the gained operations, slot values on which the
+parent's `requires` hold and the candidate's do not (`lost-input`), values with
+a result that the candidate's `ensures` allow and the parent's forbid
+(`lost-promise`), or a name with its feeding writes on both sides
+(`lost-update`). Writes are `line:column` of the checked instruction; a `let`
+carries the place of its statement. `new-binding-never-read` is a write of
+that name to a local that no instruction reads. `UNDECIDED` covers no checked
+instance (a generic function that nothing instantiates), a changed instance set, a changed
+signature, an implication with neither proof nor refuting values, and a
+candidate that newly takes a local out of the compared places.
+
+Anything but `PROVEN` refuses with `E_EDIT_CLAIM` before publication, keeps
+source and writer state, and prints the line that gives the claim up:
+
+```
+changes callers of value@planner::effort_days
+```
+
+Written in the change, that line gives up one claim for one function. The
+claim is still decided and its row reads `gives-up=callers`. A line that names
+a function the change does not alter refuses with `E_EDIT_CHANGE`.
+
+The claims compare two programs that the checker already admitted whole, and
+admit nothing themselves. Local names and the map from instance to item are the
+producer's. `callers` is about declared contracts, which stay runtime guards:
+it does not say that the lost input is reachable or that results are equal.
+`writers` says nothing about writes through borrows, about fields, about values
+that only reach a call, a store or a branch, or about the values written. A
+rewrite that merges two writes into one, or renames a local, makes the claim
+false as stated and needs its line. See [the change test](../tools/structure-change-test.sh).
+
+`valvalia compare CANDIDATE --against PARENT --claims` prints the same rows for
+two source trees, and the lines a written change between them would need. It
+refuses nothing.
+
 The basic operations are `replace-body`, `replace-item`, `replace-call`,
 `insert-statements`, `add-item`, `remove-item`, `rename` and `move`. Replacement source must parse as exactly
 one body, one item or one expression as the operation requires, and is elaborated
 in its real surrounding scope, including
-visibility, generics and imports. `add-item` names a module; `before` is an
+visibility, generics and imports. `add-item` names a module, by identity or by
+the path of its source file, and takes one or more items; `before` is an
 optional existing child identity. The basic move planner only changes position
 within the same module. Refactor planners extend these forms; their supported
 cases, evaluation order and explicit decision sites are in
