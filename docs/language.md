@@ -3110,6 +3110,11 @@ can keep or return one from `for field in &self.fields`
 ([case](../tests/conformance/pass/method_loop_returns_view.vva)).
 A shared borrow of an array iterates its elements.
 
+`into_iter()` on a reference takes the conversion written for that reference first,
+as Rust does: `(&a).into_iter()` gives `&T` and `(&mut a).into_iter()` gives `&mut T`,
+also for a local or a parameter that is a reference. Only `a.into_iter()` gives `T`
+([cases](../tests/conformance/trait_resolution/into_iter_reference.vva)).
+
 When the elements of a shared Vec, slice or array hold borrows of their own, the
 loop lends them by index as the `&mut` loop below does. So
 `for part in row { out.push(T::parse(*part)); }` over `row: &[&'a str]`
@@ -3124,9 +3129,10 @@ once. Each round borrows one element exclusively. A later iteration can
 when that ends the previous loan. The [owner stays borrowed](../tests/conformance/mutable_iteration/element_kept_owner_write.vva)
 while the saved reference remains live. A loop that [only sometimes replaces it](../tests/conformance/mutable_iteration/element_kept_sometimes.vva)
 is still refused, even though Rust accepts it.
-It lowers to a counted index loop in ordinary checked IR and adds no
-Iterator implementation: a generic `I: IntoIterator` parameter still refuses
-these types. A nominal type's own implementation for `&mut Type`
+It lowers to a counted index loop in ordinary checked IR. A generic
+`I: IntoIterator` parameter takes these types through the iterator that `iter_mut()`
+gives
+([case](../tests/conformance/mutable_iteration/generic_bound.vva)). A nominal type's own implementation for `&mut Type`
 is used as written. [Mutable iteration cases](../tests/conformance/mutable_iteration/).
 
 `iter_mut()` on a Vec, slice or array gives an `Iterator` with `Item = &'a mut T`.

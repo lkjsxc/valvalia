@@ -1,0 +1,3 @@
+// expect: reject E_TRAIT
+// The items are references, so they do not build a Vec of values.
+pub fn probe() -> usize { let a = [2usize, 3]; let v: Vec<usize> = (&a).into_iter().collect(); v[0] }

@@ -1,0 +1,2 @@
+// expect: reject E_TRAIT
+pub fn probe() -> usize { let mut a = [2usize, 3]; let v: Vec<usize> = (&mut a).into_iter().collect(); v[0] }

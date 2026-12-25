@@ -1,0 +1,39 @@
+// expect: value 0
+// `into_iter()` through a reference gives references to the elements, not the
+// elements: the conversion of `&[T; N]` comes before that of `[T; N]`.
+use std::collections::{BTreeMap, HashMap, VecDeque};
+trait Tag { fn tag(self) -> usize; }
+impl Tag for usize { fn tag(self) -> usize { self + 1 } }
+impl Tag for &usize { fn tag(self) -> usize { *self + 10 } }
+impl Tag for &mut usize { fn tag(self) -> usize { *self += 1; *self + 100 } }
+fn tag<T: Tag>(x: T) -> usize { x.tag() }
+fn of_array(r: &[usize; 2]) -> usize { tag(r.into_iter().next().unwrap()) }
+fn of_slice(r: &[usize]) -> usize { tag(r.into_iter().next().unwrap()) }
+fn double(r: &mut [usize]) { for x in r.into_iter() { *x *= 2; } }
+pub fn probe() -> usize {
+    let mut fixed = [2usize, 3];
+    if tag((&fixed).into_iter().next().unwrap()) != 12 { return 1; }
+    if tag((&&fixed).into_iter().next().unwrap()) != 12 { return 2; }
+    if tag(fixed.into_iter().next().unwrap()) != 3 { return 3; }
+    if of_array(&fixed) != 12 || of_slice(&fixed) != 12 { return 4; }
+    if (&fixed).into_iter().map(|x| *x).sum::<usize>() != 5 { return 5; }
+    let copied: Vec<usize> = (&fixed).into_iter().copied().collect();
+    if copied[1] != 3 { return 6; }
+    if tag((&mut fixed).into_iter().next().unwrap()) != 103 { return 7; }
+    double(&mut fixed);
+    if fixed[0] != 6 || fixed[1] != 6 { return 8; }
+    let mut one = Some(2usize);
+    if tag((&one).into_iter().next().unwrap()) != 12 { return 9; }
+    if tag((&mut one).into_iter().next().unwrap()) != 103 || one != Some(3) { return 10; }
+    let list = vec![Box::new(4usize)];
+    if (&list).into_iter().map(|x| **x).sum::<usize>() != 4 || *list[0] != 4 { return 11; }
+    let queue = VecDeque::from(vec![2usize]);
+    if tag((&queue).into_iter().next().unwrap()) != 12 { return 12; }
+    let map = BTreeMap::from([(1usize, 2usize)]);
+    let (key, value) = (&map).into_iter().next().unwrap();
+    if tag(key) != 11 || tag(value) != 12 || map.len() != 1 { return 13; }
+    let mut hashed = HashMap::new();
+    hashed.insert(1usize, 2usize);
+    for (key, value) in (&hashed).into_iter() { if tag(key) + tag(value) != 23 { return 14; } }
+    0
+}

@@ -1,4 +1,11 @@
-// expect: reject E_TRAIT
-// The loop form adds no IntoIterator implementation for exclusive sequences.
+// expect: value 9
+// A generic function takes an exclusive sequence and gives its elements on.
 fn count<I: IntoIterator>(items: I) -> usize { let mut n = 0; for _ in items { n += 1; } n }
-pub fn probe() -> usize { let mut xs = vec![1usize]; count(&mut xs) }
+fn first<I: IntoIterator>(items: I) -> Option<<I::IntoIter as Iterator>::Item> { items.into_iter().next() }
+pub fn probe() -> usize {
+    let mut xs = vec![1usize, 2];
+    let mut fixed = [3u8; 4];
+    let counted = count(&mut xs) + count(&mut fixed) + count(&mut xs[1..]);
+    { let kept = first(&mut xs).unwrap(); *kept = 0; }
+    counted + xs[0] + xs[1]
+}

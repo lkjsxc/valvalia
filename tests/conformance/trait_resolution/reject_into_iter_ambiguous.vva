@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+// Two traits convert `&[usize; 2]` by value.
+trait Other { fn into_iter(self) -> u8; }
+impl Other for &[usize; 2] { fn into_iter(self) -> u8 { 7 } }
+pub fn probe() -> usize { let a = [2usize, 3]; (&a).into_iter() as usize }

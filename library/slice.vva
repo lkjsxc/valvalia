@@ -231,6 +231,20 @@ impl<'a, T> ExactSizeIterator for IterMut<'a, T> {
         match &self.rest { Option::Some(rest) => rest.len(), Option::None => 0 }
     }
 }
+// A `for` over these types counts through the elements itself. An adapter or a
+// generic function takes the iterator.
+impl<'a, T> IntoIterator for &'a mut [T] {
+    type IntoIter = IterMut<'a, T>;
+    fn into_iter(self) -> IterMut<'a, T> { self.iter_mut() }
+}
+impl<'a, T> IntoIterator for &'a mut Vec<T> {
+    type IntoIter = IterMut<'a, T>;
+    fn into_iter(self) -> IterMut<'a, T> { self.iter_mut() }
+}
+impl<'a, T, const N: usize> IntoIterator for &'a mut [T; N] {
+    type IntoIter = IterMut<'a, T>;
+    fn into_iter(self) -> IterMut<'a, T> { self.iter_mut() }
+}
 pub trait SliceIterMut<T> {
     fn iter_mut<'a>(&'a mut self) -> IterMut<'a, T>;
 }

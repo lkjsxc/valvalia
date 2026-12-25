@@ -2227,7 +2227,7 @@ pub(crate) struct ImplementationIndex {
     /// Methods that take self by value in a trait implemented for every type, or
     /// for every one with some bound. A reference can be such a type.
     blanket_methods: BTreeSet<String>,
-    /// Methods of blanket implementations that also cover references.
+    /// Methods of the implementations that `covers_references` names.
     covering_methods: BTreeSet<String>,
     clone_trait: bool,
     conversion: Option<usize>,
@@ -2249,14 +2249,24 @@ pub(crate) fn blanket_parameter(source: &Program, implementation: &Impl) -> Opti
         !parameter.lifetime && !parameter.constant && parameter.name == path.name)
 }
 
-/// A blanket implementation whose type a program can observe, so that a dot call
-/// must tell `&T` from `T`: every one that a program writes, and ToOwned, whose
-/// result names the type. The other library ones give the same result for both.
+/// An implementation that holds for references and whose type a program can
+/// observe, so that a dot call must tell `&T` from `T`: every blanket one that a
+/// program writes, ToOwned, whose result names the type, and the conversions
+/// that the library writes for a reference to a collection, whose items are
+/// references. The other library ones give the same result for both.
 pub(crate) fn covers_references(source: &Program, implementation: &Impl) -> bool {
+    let Some(bound) = implementation.trait_ty else { return false; };
+    let library = implementation.module.starts_with("$std");
+    if matches!(source.types[implementation.target].kind, Type::Ref { .. }) {
+        return library && names_trait(source, bound, "$std::iter::IntoIterator");
+    }
     if blanket_parameter(source, implementation).is_none() { return false; }
-    if !implementation.module.starts_with("$std") { return true; }
-    implementation.module == "$std::borrow" && matches!(&source.types[implementation.trait_ty.unwrap()].kind,
-        Type::Path(path) if path.declaration.is_some_and(|id| source.declarations[id].name == "$std::borrow::ToOwned"))
+    !library || names_trait(source, bound, "$std::borrow::ToOwned")
+}
+
+fn names_trait(source: &Program, bound: TypeId, name: &str) -> bool {
+    matches!(&source.types[bound].kind,
+        Type::Path(path) if path.declaration.is_some_and(|id| source.declarations[id].name == name))
 }
 
 /// A method declared with plain `self`.

@@ -6,7 +6,8 @@
 //! `self` method comes before the type's own `&self` method, which only wins
 //! within one form. Library implementations for references forward to their
 //! referent, so they are weighed only when `T` has such a choice; otherwise
-//! ordinary lookup keeps choosing among them.
+//! ordinary lookup keeps choosing among them. The conversions of `IntoIterator`
+//! do not forward: `(&a).into_iter()` lends the elements that `a` would give.
 //! A method that takes self by value is different: `iterator.by_ref().take(2)`
 //! consumes the exclusive reference, not the iterator behind it. A trait that
 //! every type implements, as Into, takes any reference itself: `"abc".into()`.
