@@ -536,6 +536,20 @@ impl super::Builder<'_, '_> {
             }
         }
 
+        if candidates.len() > 1usize {
+            // The library gives `String` the text methods through helper traits that
+            // Rust does not have. Where a trait of the program has the same name,
+            // `String::parse(text)` means the program's.
+            let mut own = Vec::new();
+            for (implementation, source, substitutions) in &candidates {
+                let library = super::library_file(self.compiler.source,
+                    self.compiler.source.impls[*implementation].span.file);
+                let method = self.compiler.source.functions[*source].params.first()
+                    .is_some_and(|parameter| parameter.name == "self");
+                if !library || !method { own.push((*implementation, *source, substitutions.clone())); }
+            }
+            if !own.is_empty() { candidates = own; }
+        }
         // Different applications of one declared trait are resolved by the
         // ordinary argument equations (for example From<String> versus the
         // identity From<Self>). Distinct traits remain ambiguous, and this
