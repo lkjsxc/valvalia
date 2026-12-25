@@ -1,0 +1,95 @@
+// expect: value 0
+// The type of the inner iterator bounds `flatten` and `flat_map`: N items for an array,
+// at most one for an Option, a Result or `once`.
+mod flat_arr {
+    pub fn values() -> String { format!("{:?}", vec![[1, 2], [3, 4]].into_iter().flatten().size_hint()) }
+}
+mod flat_arr_iter {
+    pub fn values() -> String { format!("{:?}", [[1, 2], [3, 4], [5, 6]].iter().flatten().size_hint()) }
+}
+mod flat_arr_part {
+    pub fn values() -> String { let mut i = vec![[1, 2, 3], [3, 4, 5]].into_iter().flatten(); i.next(); let a = i.size_hint(); i.next_back(); format!("{:?}{:?}", a, i.size_hint()) }
+}
+mod flat_opt {
+    pub fn values() -> String { format!("{:?}", vec![Some(1), None].into_iter().flatten().size_hint()) }
+}
+mod flat_opt_ref {
+    pub fn values() -> String { format!("{:?}", vec![Some(1), None].iter().flatten().size_hint()) }
+}
+mod flat_vec {
+    pub fn values() -> String { format!("{:?}", vec![vec![1], vec![2, 3]].into_iter().flatten().size_hint()) }
+}
+mod flat_vec_one {
+    pub fn values() -> String { let mut i = vec![vec![1, 2, 3]].into_iter().flatten(); i.next(); format!("{:?}", i.size_hint()) }
+}
+mod flat_empty {
+    pub fn values() -> String { format!("{:?}", Vec::<Vec<i32>>::new().into_iter().flatten().size_hint()) }
+}
+mod flat_zero_arr {
+    pub fn values() -> String { format!("{:?}", vec![[0i32; 0], [0i32; 0]].into_iter().flatten().size_hint()) }
+}
+mod flatmap_arr {
+    pub fn values() -> String { format!("{:?}", (0..5).flat_map(|x| [x, x]).size_hint()) }
+}
+mod flatmap_opt {
+    pub fn values() -> String { format!("{:?}", (0..5).flat_map(|x| if x > 1 { Some(x) } else { None }).size_hint()) }
+}
+mod flatmap_vec {
+    pub fn values() -> String { format!("{:?}", (0..5).flat_map(|x| vec![x; 2]).size_hint()) }
+}
+mod flatmap_empty {
+    pub fn values() -> String { format!("{:?}", (0..0).flat_map(|x| vec![x; 2]).size_hint()) }
+}
+mod flatmap_inf {
+    pub fn values() -> String { format!("{:?}", (0u64..).flat_map(|x| [x, x]).size_hint()) }
+}
+mod flatmap_chars {
+    pub fn values() -> String { format!("{:?}", "ab".chars().flat_map(|c| c.to_uppercase()).size_hint()) }
+}
+mod flat_filter {
+    pub fn values() -> String { format!("{:?}", (0..9).filter(|x| x % 2 == 0).flat_map(|x| [x; 3]).size_hint()) }
+}
+mod flat_res {
+    pub fn values() -> String { format!("{:?}", vec![Ok::<i32, i32>(1), Err(2)].into_iter().flatten().size_hint()) }
+}
+mod flat_once {
+    pub fn values() -> String { format!("{:?}", vec![std::iter::once(1), std::iter::once(2)].into_iter().flatten().size_hint()) }
+}
+mod flat_overflow {
+    pub fn values() -> String { format!("{:?}", std::iter::repeat([1u8, 2]).flatten().size_hint()) }
+}
+mod flat_take_overflow {
+    pub fn values() -> String { format!("{:?}", std::iter::repeat([1u8, 2]).take(usize::MAX).flatten().size_hint()) }
+}
+mod flat_nested {
+    pub fn values() -> String { format!("{:?}", vec![[[1, 2], [3, 4]]].into_iter().flatten().flatten().size_hint()) }
+}
+mod flat_user_iter {
+    struct Q(u8); impl Iterator for Q { type Item = u8; fn next(&mut self) -> Option<u8> { if self.0 == 0 { None } else { self.0 -= 1; Some(self.0) } } }
+    pub fn values() -> String { let i = vec![Q(1), Q(2)].into_iter().flatten(); format!("{:?}{:?}", i.size_hint(), i.collect::<Vec<u8>>()) }
+}
+pub fn probe() -> i32 {
+    assert_eq!(flat_arr::values(), "(4, Some(4))");
+    assert_eq!(flat_arr_iter::values(), "(6, Some(6))");
+    assert_eq!(flat_arr_part::values(), "(5, Some(5))(4, Some(4))");
+    assert_eq!(flat_opt::values(), "(0, Some(2))");
+    assert_eq!(flat_opt_ref::values(), "(0, Some(2))");
+    assert_eq!(flat_vec::values(), "(0, None)");
+    assert_eq!(flat_vec_one::values(), "(2, Some(2))");
+    assert_eq!(flat_empty::values(), "(0, Some(0))");
+    assert_eq!(flat_zero_arr::values(), "(0, Some(0))");
+    assert_eq!(flatmap_arr::values(), "(10, Some(10))");
+    assert_eq!(flatmap_opt::values(), "(0, Some(5))");
+    assert_eq!(flatmap_vec::values(), "(0, None)");
+    assert_eq!(flatmap_empty::values(), "(0, Some(0))");
+    assert_eq!(flatmap_inf::values(), "(18446744073709551615, None)");
+    assert_eq!(flatmap_chars::values(), "(0, None)");
+    assert_eq!(flat_filter::values(), "(0, Some(27))");
+    assert_eq!(flat_res::values(), "(0, Some(2))");
+    assert_eq!(flat_once::values(), "(0, Some(2))");
+    assert_eq!(flat_overflow::values(), "(18446744073709551615, None)");
+    assert_eq!(flat_take_overflow::values(), "(18446744073709551615, None)");
+    assert_eq!(flat_nested::values(), "(4, Some(4))");
+    assert_eq!(flat_user_iter::values(), "(0, None)[0, 1, 0]");
+    0
+}

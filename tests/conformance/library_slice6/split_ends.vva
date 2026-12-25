@@ -1,0 +1,82 @@
+// expect: value 0
+// The split family from both ends, with an empty pattern, a limit and an ended text.
+mod split_emptypat {
+    pub fn values() -> String { format!("{:?}", "aé".split("").collect::<Vec<_>>()) }
+}
+mod splitn_emptypat {
+    pub fn values() -> String { format!("{:?}", ("abc".splitn(1, "").collect::<Vec<_>>(), "abc".splitn(2, "").collect::<Vec<_>>(), "abc".splitn(3, "").collect::<Vec<_>>(), "abc".splitn(9, "").collect::<Vec<_>>())) }
+}
+mod rsplitn {
+    pub fn values() -> String { format!("{:?}", ("a,b,c".rsplitn(2, ',').collect::<Vec<_>>(), "a,b,c".rsplitn(0, ',').count(), "a,b".rsplitn(9, ',').collect::<Vec<_>>(), "".rsplitn(1, ',').collect::<Vec<_>>())) }
+}
+mod rsplitn_emptypat {
+    pub fn values() -> String { format!("{:?}", ("abc".rsplitn(1, "").collect::<Vec<_>>(), "abc".rsplitn(2, "").collect::<Vec<_>>(), "abc".rsplitn(3, "").collect::<Vec<_>>(), "abc".rsplitn(9, "").collect::<Vec<_>>())) }
+}
+mod rsplitn_closure {
+    pub fn values() -> String { format!("{:?}", "a1b2c".rsplitn(2, |c: char| c.is_ascii_digit()).collect::<Vec<_>>()) }
+}
+mod rsplit {
+    pub fn values() -> String { format!("{:?}", ("a--b--c".rsplit("--").collect::<Vec<_>>(), "aaaa".rsplit("aa").collect::<Vec<_>>(), "aaa".rsplit("aa").collect::<Vec<_>>(), "aé".rsplit("").collect::<Vec<_>>())) }
+}
+mod term {
+    pub fn values() -> String { format!("{:?}", ("a;b;".split_terminator(';').collect::<Vec<_>>(), "".split_terminator(';').count(), ";".split_terminator(';').collect::<Vec<_>>(), "a;;".split_terminator(';').collect::<Vec<_>>())) }
+}
+mod term_emptypat {
+    pub fn values() -> String { format!("{:?}", "ab".split_terminator("").collect::<Vec<_>>()) }
+}
+mod rterm {
+    pub fn values() -> String { format!("{:?}", ("a;b;".rsplit_terminator(';').collect::<Vec<_>>(), "".rsplit_terminator(';').count(), "a;b".rsplit_terminator(";").collect::<Vec<_>>(), ";;".rsplit_terminator(';').collect::<Vec<_>>())) }
+}
+mod term_rev {
+    pub fn values() -> String { format!("{:?}", "a;b;".split_terminator(';').rev().collect::<Vec<_>>()) }
+}
+mod incl {
+    pub fn values() -> String { format!("{:?}", ("a\nb\n".split_inclusive('\n').collect::<Vec<_>>(), "a\nb".split_inclusive("\n").collect::<Vec<_>>(), "".split_inclusive('x').count(), "xx".split_inclusive('x').collect::<Vec<_>>())) }
+}
+mod incl_rev {
+    pub fn values() -> String { format!("{:?}", ("a\nb\n".split_inclusive('\n').rev().collect::<Vec<_>>(), "a\nb".split_inclusive('\n').rev().collect::<Vec<_>>())) }
+}
+mod incl_emptypat {
+    pub fn values() -> String { format!("{:?}", "ab".split_inclusive("").collect::<Vec<_>>()) }
+}
+mod split_ends {
+    pub fn values() -> String { let mut s = "a,b,c,d".split(','); let a = (s.next(), s.next_back(), s.next(), s.next_back(), s.next()); format!("{:?}", a) }
+}
+mod rsplit_rev {
+    pub fn values() -> String { format!("{:?}", "a,b,c".rsplit(',').rev().collect::<Vec<_>>()) }
+}
+mod clone {
+    pub fn values() -> String { let s = "a,b,c".split(','); let t = s.clone(); let w = "a b".split_whitespace(); let l = "a\nb".lines(); format!("{}{:?}{}{}", s.count(), t.last(), w.clone().count() + w.count(), l.clone().count() + l.count()) }
+}
+mod clone_more {
+    pub fn values() -> String { let a = "a,b".splitn(2, ','); let b = "a,b".matches(','); let c = "a,b".match_indices(','); let d = "a,b".split_inclusive(','); let e = "a,b".rsplit(','); let f = "a,b".split_terminator(','); format!("{}{}{}{}{}{}", a.clone().count(), b.clone().count(), c.clone().count(), d.clone().count(), e.clone().count(), f.clone().count()) }
+}
+mod types2 {
+    fn f<'a>(s: &'a str) -> std::str::SplitN<'a, char> { s.splitn(2, ',') } fn g<'a>(s: &'a str) -> std::str::RSplitN<'a, &'a str> { s.rsplitn(2, ",") } fn h<'a>(s: &'a str) -> std::iter::Rev<std::str::CharIndices<'a>> { s.char_indices().rev() }
+    pub fn values() -> String { format!("{}{}{}", f("a,b,c").last().unwrap(), g("a,b,c").last().unwrap(), h("ab").count()) }
+}
+mod lines {
+    pub fn values() -> String { format!("{:?}", ("a\r\nb\n\nc".lines().collect::<Vec<_>>(), "a\n".lines().rev().collect::<Vec<_>>(), "\n".lines().count(), "".lines().count(), "a\r".lines().collect::<Vec<_>>())) }
+}
+pub fn probe() -> i32 {
+    assert_eq!(split_emptypat::values(), "[\"\", \"a\", \"é\", \"\"]");
+    assert_eq!(splitn_emptypat::values(), "([\"abc\"], [\"\", \"abc\"], [\"\", \"a\", \"bc\"], [\"\", \"a\", \"b\", \"c\", \"\"])");
+    assert_eq!(rsplitn::values(), "([\"c\", \"a,b\"], 0, [\"b\", \"a\"], [\"\"])");
+    assert_eq!(rsplitn_emptypat::values(), "([\"abc\"], [\"\", \"abc\"], [\"\", \"c\", \"ab\"], [\"\", \"c\", \"b\", \"a\", \"\"])");
+    assert_eq!(rsplitn_closure::values(), "[\"c\", \"a1b\"]");
+    assert_eq!(rsplit::values(), "([\"c\", \"b\", \"a\"], [\"\", \"\", \"\"], [\"\", \"a\"], [\"\", \"é\", \"a\", \"\"])");
+    assert_eq!(term::values(), "([\"a\", \"b\"], 0, [\"\"], [\"a\", \"\"])");
+    assert_eq!(term_emptypat::values(), "[\"\", \"a\", \"b\"]");
+    assert_eq!(rterm::values(), "([\"b\", \"a\"], 0, [\"b\", \"a\"], [\"\", \"\"])");
+    assert_eq!(term_rev::values(), "[\"b\", \"a\"]");
+    assert_eq!(incl::values(), "([\"a\\n\", \"b\\n\"], [\"a\\n\", \"b\"], 0, [\"x\", \"x\"])");
+    assert_eq!(incl_rev::values(), "([\"b\\n\", \"a\\n\"], [\"b\", \"a\\n\"])");
+    assert_eq!(incl_emptypat::values(), "[\"\", \"a\", \"b\"]");
+    assert_eq!(split_ends::values(), "(Some(\"a\"), Some(\"d\"), Some(\"b\"), Some(\"c\"), None)");
+    assert_eq!(rsplit_rev::values(), "[\"a\", \"b\", \"c\"]");
+    assert_eq!(clone::values(), "3Some(\"c\")44");
+    assert_eq!(clone_more::values(), "211222");
+    assert_eq!(types2::values(), "b,ca,b2");
+    assert_eq!(lines::values(), "([\"a\", \"b\", \"\", \"c\"], [\"a\"], 1, 0, [\"a\\r\"])");
+    0
+}

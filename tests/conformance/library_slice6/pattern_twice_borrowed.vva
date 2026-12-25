@@ -1,0 +1,9 @@
+// expect: value 0
+// witness: {}
+// A pattern may stand behind two references.
+pub fn probe() -> i32 {
+    let mark: &&str = &"-";
+    assert_eq!("a-b".split(mark).count(), 2usize);
+    assert!("a-b".contains(mark));
+    0
+}

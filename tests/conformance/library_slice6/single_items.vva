@@ -1,0 +1,92 @@
+// expect: value 0
+// `once_with`, `empty`, `repeat_n`, and `zip` and `chain` of three.
+mod oncewith {
+    pub fn values() -> String { let mut n = 0; { let mut i = std::iter::once_with(|| { n += 1; n }); let h = i.size_hint(); let a = i.next(); let b = i.next(); assert!(h == (1, Some(1)) && a == Some(1) && b == None && i.size_hint() == (0, Some(0))); } format!("{n}") }
+}
+mod oncewith_lazy {
+    pub fn values() -> String { let c = std::cell::Cell::new(0); { let _i = std::iter::once_with(|| c.set(1)); } format!("{}", c.get()) }
+}
+mod oncewith_chain {
+    pub fn values() -> String { format!("{:?}", [1, 2].into_iter().chain(std::iter::once_with(|| 3)).rev().collect::<Vec<_>>()) }
+}
+mod oncewith_owned {
+    pub fn values() -> String { let s = String::from("a"); let v: Vec<String> = std::iter::once_with(move || s).collect(); format!("{:?}", v) }
+}
+mod oncewith_named {
+    fn g<F: FnOnce() -> u8>(f: F) -> std::iter::OnceWith<F> { std::iter::once_with(f) }
+    pub fn values() -> String { format!("{:?}", g(|| 3).next_back()) }
+}
+mod empty {
+    pub fn values() -> String { format!("{:?}", std::iter::empty::<i32>().collect::<Vec<_>>()) }
+}
+mod empty_hint {
+    pub fn values() -> String { let mut e = std::iter::empty::<u8>(); format!("{:?}{:?}{:?}{}", e.size_hint(), e.next(), e.next_back(), e.len()) }
+}
+mod empty_infer {
+    pub fn values() -> String { format!("{:?}", std::iter::empty().chain([1, 2]).collect::<Vec<i32>>()) }
+}
+mod empty_named {
+    struct H { e: std::iter::Empty<String> }
+    pub fn values() -> String { let h = H { e: std::iter::empty() }; let d: std::iter::Empty<u8> = Default::default(); format!("{:?}{:?}", h.e.count(), d.clone().count()) }
+}
+mod empty_debug {
+    pub fn values() -> String { format!("{:?}", std::iter::empty::<i32>()) }
+}
+mod repeatn {
+    pub fn values() -> String { format!("{:?}", std::iter::repeat_n(String::from("a"), 3).collect::<Vec<_>>()) }
+}
+mod repeatn_hint {
+    pub fn values() -> String { let mut r = std::iter::repeat_n(5, 3); let a = r.next_back(); format!("{:?}{:?}{}", a, r.size_hint(), r.len()) }
+}
+mod repeatn_drops {
+    struct D<'a>(&'a std::cell::Cell<i32>); impl Clone for D<'_> { fn clone(&self) -> Self { self.0.set(self.0.get() + 1); D(self.0) } }
+    pub fn values() -> String { let c = std::cell::Cell::new(0); let n = std::iter::repeat_n(D(&c), 3).count(); let _ = std::iter::repeat_n(D(&c), 3).collect::<Vec<_>>(); format!("{n}{}", c.get()) }
+}
+mod zipfn {
+    pub fn values() -> String { format!("{:?}", std::iter::zip([1, 2, 3], ["a", "b"]).collect::<Vec<_>>()) }
+}
+mod zipfn_ref {
+    pub fn values() -> String { let a = vec![1, 2]; let b = vec![3, 4]; let s: i32 = std::iter::zip(&a, &b).map(|(x, y)| x * y).sum(); format!("{s}") }
+}
+mod zip3_owned {
+    pub fn values() -> String { let (a, b, c) = (vec![1, 2, 3], vec!['x', 'y'], vec!["p", "q", "r"]); let v: Vec<(i32, char, &str)> = a.into_iter().zip(b).zip(c).map(|((a, b), c)| (a, b, c)).collect(); format!("{:?}", v) }
+}
+mod zip3_mut {
+    pub fn values() -> String { let mut a = [1, 2]; let b = [3, 4]; let c = [5, 6]; for ((x, y), z) in a.iter_mut().zip(&b).zip(&c) { *x += y * z; } format!("{:?}", a) }
+}
+mod zip3_rev {
+    pub fn values() -> String { format!("{:?}", [1, 2].iter().zip([3, 4].iter()).zip([5, 6].iter()).rev().collect::<Vec<_>>()) }
+}
+mod zip3_unzip {
+    pub fn values() -> String { let ((a, b), c): ((Vec<i32>, Vec<i32>), Vec<i32>) = vec![((1, 2), 3), ((4, 5), 6)].into_iter().unzip(); format!("{:?}{:?}{:?}", a, b, c) }
+}
+mod zipfn3 {
+    pub fn values() -> String { format!("{:?}", std::iter::zip(std::iter::zip([1, 2], [3, 4]), [5, 6]).map(|((a, b), c)| a + b + c).collect::<Vec<i32>>()) }
+}
+mod chainfn {
+    pub fn values() -> String { format!("{:?}", std::iter::once(1).chain(std::iter::once(2)).chain(None).chain(Some(3)).collect::<Vec<_>>()) }
+}
+pub fn probe() -> i32 {
+    assert_eq!(oncewith::values(), "1");
+    assert_eq!(oncewith_lazy::values(), "0");
+    assert_eq!(oncewith_chain::values(), "[3, 2, 1]");
+    assert_eq!(oncewith_owned::values(), "[\"a\"]");
+    assert_eq!(oncewith_named::values(), "Some(3)");
+    assert_eq!(empty::values(), "[]");
+    assert_eq!(empty_hint::values(), "(0, Some(0))NoneNone0");
+    assert_eq!(empty_infer::values(), "[1, 2]");
+    assert_eq!(empty_named::values(), "00");
+    assert_eq!(empty_debug::values(), "Empty");
+    assert_eq!(repeatn::values(), "[\"a\", \"a\", \"a\"]");
+    assert_eq!(repeatn_hint::values(), "Some(5)(2, Some(2))2");
+    assert_eq!(repeatn_drops::values(), "32");
+    assert_eq!(zipfn::values(), "[(1, \"a\"), (2, \"b\")]");
+    assert_eq!(zipfn_ref::values(), "11");
+    assert_eq!(zip3_owned::values(), "[(1, 'x', \"p\"), (2, 'y', \"q\")]");
+    assert_eq!(zip3_mut::values(), "[16, 26]");
+    assert_eq!(zip3_rev::values(), "[((2, 4), 6), ((1, 3), 5)]");
+    assert_eq!(zip3_unzip::values(), "[1, 4][2, 5][3, 6]");
+    assert_eq!(zipfn3::values(), "[9, 12]");
+    assert_eq!(chainfn::values(), "[1, 2, 3]");
+    0
+}

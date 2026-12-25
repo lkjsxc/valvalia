@@ -1,0 +1,2 @@
+// expect: reject E_BORROW
+pub fn probe() -> String { let f; { let n = String::from("a/b"); f = std::iter::successors(Some(n.as_str()), |p| p.split_once('/').map(|x| x.1)); } format!("{}", f.count()) }

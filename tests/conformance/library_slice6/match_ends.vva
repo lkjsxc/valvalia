@@ -1,0 +1,45 @@
+// expect: value 0
+// `matches`, `match_indices` and `char_indices` from both ends.
+mod ci_rev {
+    pub fn values() -> String { format!("{:?}", "aéz".char_indices().rev().collect::<Vec<_>>()) }
+}
+mod ci_ends {
+    pub fn values() -> String { let mut c = "aé日z".char_indices(); let a = (c.next_back(), c.next(), c.next_back(), c.offset(), c.as_str().len(), c.next(), c.next()); format!("{:?}", a) }
+}
+mod ci_hint {
+    pub fn values() -> String { format!("{:?}", ("aé日".char_indices().size_hint(), "aé日".char_indices().count(), "aé日".char_indices().last(), "aé".char_indices().rev().next())) }
+}
+mod ci_rfind {
+    pub fn values() -> String { format!("{:?}", ("a b c".char_indices().rfind(|(_, c)| *c == ' '), "a b c".char_indices().rev().find(|&(_, c)| c == ' ').map(|(i, _)| i), "abc".char_indices().rev().skip(1).map(|(i, _)| i).collect::<Vec<_>>())) }
+}
+mod chars_asstr {
+    pub fn values() -> String { let mut c = "héllo".chars(); c.next(); let a = c.as_str().to_string(); c.next_back(); format!("{a} {}", c.as_str()) }
+}
+mod matches_ref {
+    pub fn values() -> String { let p = String::from("ab"); let c = [ 'a', 'b' ]; format!("{:?}{:?}{:?}", "abab".matches(&p).count(), "abab".matches(&c[..]).count(), "abab".matches(&*p).count()) }
+}
+mod midx {
+    pub fn values() -> String { format!("{:?}", ("abcab".match_indices("ab").collect::<Vec<_>>(), "aaa".rmatch_indices("aa").collect::<Vec<_>>(), "aé".match_indices("").collect::<Vec<_>>(), "aé".rmatch_indices("").collect::<Vec<_>>(), "a,b".match_indices(',').rev().collect::<Vec<_>>())) }
+}
+mod debug {
+    pub fn values() -> String { format!("{:?}", ("ab".chars(), "a".bytes().count())) }
+}
+mod chars_rev_string {
+    pub fn values() -> String { format!("{:?}", ("añb".chars().rev().collect::<String>(), "añb".chars().rev().enumerate().collect::<Vec<_>>(), "abc".chars().rev().step_by(2).collect::<String>())) }
+}
+mod string_recv {
+    pub fn values() -> String { let s = String::from("a.b.c"); let e = s.rsplitn(2, '.').next().unwrap(); let r: Vec<&str> = s.rsplitn(2, '.').collect(); let i = s.char_indices().rev().find(|(_, c)| *c == '.').unwrap().0; format!("{e}{:?}{i}{}", r, s.rmatches('.').count()) }
+}
+pub fn probe() -> i32 {
+    assert_eq!(ci_rev::values(), "[(3, 'z'), (1, 'é'), (0, 'a')]");
+    assert_eq!(ci_ends::values(), "(Some((6, 'z')), Some((0, 'a')), Some((3, '日')), 1, 2, Some((1, 'é')), None)");
+    assert_eq!(ci_hint::values(), "((2, Some(6)), 3, Some((3, '日')), Some((1, 'é')))");
+    assert_eq!(ci_rfind::values(), "(Some((3, ' ')), Some(3), [1, 0])");
+    assert_eq!(chars_asstr::values(), "éllo éll");
+    assert_eq!(matches_ref::values(), "242");
+    assert_eq!(midx::values(), "([(0, \"ab\"), (3, \"ab\")], [(1, \"aa\")], [(0, \"\"), (1, \"\"), (3, \"\")], [(3, \"\"), (1, \"\"), (0, \"\")], [(1, \",\")])");
+    assert_eq!(debug::values(), "(Chars(['a', 'b']), 1)");
+    assert_eq!(chars_rev_string::values(), "(\"bña\", [(0, 'b'), (1, 'ñ'), (2, 'a')], \"ca\")");
+    assert_eq!(string_recv::values(), "c[\"c\", \"a.b\"]32");
+    0
+}

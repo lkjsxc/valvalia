@@ -1,0 +1,62 @@
+// expect: value 0
+// `from_fn`, `successors`, `repeat_with`: lazy, one call per item, no end after a None.
+mod fromfn {
+    pub fn values() -> String { let mut n = 0; let v: Vec<i32> = std::iter::from_fn(|| { n += 1; if n < 4 { Some(n) } else { None } }).collect(); format!("{:?}{n}", v) }
+}
+mod fromfn_move {
+    fn count(to: i32) -> impl Iterator<Item = i32> { let mut n = 0; std::iter::from_fn(move || { if n == to { None } else { n += 1; Some(n) } }) }
+    pub fn values() -> String { format!("{:?}{:?}", count(3).collect::<Vec<_>>(), count(3).size_hint()) }
+}
+mod fromfn_adapt {
+    use std::iter;
+    pub fn values() -> String { let mut c = "a1b2".chars().peekable(); let d: String = iter::from_fn(|| c.next_if(|x| x.is_alphabetic())).collect(); format!("{d}{:?}", c.next()) }
+}
+mod fromfn_named {
+    fn g<F: FnMut() -> Option<u8>>(f: F) -> std::iter::FromFn<F> { std::iter::from_fn(f) }
+    pub fn values() -> String { let mut n = 0; format!("{:?}", g(|| { n += 1; (n < 3).then_some(n) }).collect::<Vec<u8>>()) }
+}
+mod fromfn_fuse {
+    pub fn values() -> String { let mut n = 0; let mut i = std::iter::from_fn(|| { n += 1; if n == 2 { None } else { Some(n) } }); let a = (i.next(), i.next(), i.next()); format!("{:?}", a) }
+}
+mod succ {
+    pub fn values() -> String { format!("{:?}", std::iter::successors(Some(1u32), |x| x.checked_mul(10)).collect::<Vec<_>>()) }
+}
+mod succ_str {
+    pub fn values() -> String { format!("{:?}", std::iter::successors(Some("a/b/c"), |p| p.rsplit_once('/').map(|x| x.0)).collect::<Vec<&str>>()) }
+}
+mod succ_node {
+    struct N { v: i32, next: Option<Box<N>> }
+    pub fn values() -> String { let n = N { v: 1, next: Some(Box::new(N { v: 2, next: None })) }; let v: Vec<i32> = std::iter::successors(Some(&n), |n| n.next.as_deref()).map(|n| n.v).collect(); format!("{:?}", v) }
+}
+mod repwith {
+    pub fn values() -> String { let mut n = 1; let v: Vec<i32> = std::iter::repeat_with(|| { n *= 2; n }).take(4).collect(); format!("{:?}", v) }
+}
+mod repwith_hint {
+    pub fn values() -> String { format!("{:?}", std::iter::repeat_with(|| 1).size_hint()) }
+}
+mod repwith_zip {
+    pub fn values() -> String { let mut n = 0; let v: Vec<(char, i32)> = "ab".chars().zip(std::iter::repeat_with(|| { n += 1; n })).collect(); format!("{:?}{n}", v) }
+}
+mod repwith_named {
+    fn g<F: FnMut() -> u8>(f: F) -> std::iter::RepeatWith<F> { std::iter::repeat_with(f) }
+    pub fn values() -> String { format!("{:?}", g(|| 3).take(2).collect::<Vec<u8>>()) }
+}
+mod repwith_tryfold {
+    pub fn values() -> String { let mut n = 0; let r = std::iter::repeat_with(|| { n += 1; n }).find(|x| x % 7 == 0); format!("{:?}", r) }
+}
+pub fn probe() -> i32 {
+    assert_eq!(fromfn::values(), "[1, 2, 3]4");
+    assert_eq!(fromfn_move::values(), "[1, 2, 3](0, None)");
+    assert_eq!(fromfn_adapt::values(), "aSome('1')");
+    assert_eq!(fromfn_named::values(), "[1, 2]");
+    assert_eq!(fromfn_fuse::values(), "(Some(1), None, Some(3))");
+    assert_eq!(succ::values(), "[1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000]");
+    assert_eq!(succ_str::values(), "[\"a/b/c\", \"a/b\", \"a\"]");
+    assert_eq!(succ_node::values(), "[1, 2]");
+    assert_eq!(repwith::values(), "[2, 4, 8, 16]");
+    assert_eq!(repwith_hint::values(), "(18446744073709551615, None)");
+    assert_eq!(repwith_zip::values(), "[('a', 1), ('b', 2)]2");
+    assert_eq!(repwith_named::values(), "[3, 3]");
+    assert_eq!(repwith_tryfold::values(), "Some(7)");
+    0
+}

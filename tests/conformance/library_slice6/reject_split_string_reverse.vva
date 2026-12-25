@@ -1,0 +1,2 @@
+// expect: reject E_TRAIT
+pub fn probe() -> String { format!("{:?}", "a;b;".split_terminator(";").rev().count()) }

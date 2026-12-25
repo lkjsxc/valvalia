@@ -1,0 +1,2 @@
+// expect: reject E_TRAIT
+pub fn probe() -> String { let s = String::from("a"); let v: Vec<String> = std::iter::repeat_with(move || s).take(2).collect(); format!("{:?}", v) }

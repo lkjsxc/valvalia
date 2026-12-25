@@ -25,6 +25,8 @@ pub trait Iterator {
         while let Some(value) = self.next() { last = value; }
         Some(last)
     }
+    // Bounds on the items of every value of this type, which `flatten` multiplies.
+    fn __valvalia_sizes() -> (usize, Option<usize>) { (0, None) }
 }
 // A borrowed iterator lends its position: an adapter over it leaves the rest.
 // Its `last` must exhaust the owner's iterator, so it walks. The walk is on the
@@ -39,6 +41,7 @@ impl<I: Iterator> Iterator for &mut I {
         while let Some(value) = (**self).next() { last = value; }
         Some(last)
     }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { I::__valvalia_sizes() }
 }
 impl<I: DoubleEndedIterator> DoubleEndedIterator for &mut I {
     fn next_back(&mut self) -> Option<I::Item> { (**self).next_back() }
@@ -53,6 +56,15 @@ fn add_hints(left: (usize, Option<usize>), right: (usize, Option<usize>)) -> (us
     let upper = match (left.1, right.1) { (Some(a), Some(b)) => a.checked_add(b), _ => None };
     (left.0.saturating_add(right.0), upper)
 }
+// The hint of `count` sequences whose sizes are all inside `each`.
+fn times_hint(count: (usize, Option<usize>), each: (usize, Option<usize>)) -> (usize, Option<usize>) {
+    let upper = match (count.1, each.1) {
+        (Some(0), _) => Some(0),
+        (Some(a), Some(b)) => a.checked_mul(b),
+        _ => None,
+    };
+    (count.0.saturating_mul(each.0), upper)
+}
 fn at_end(hint: (usize, Option<usize>)) -> bool { hint.0 == 0 && hint.1 == Some(0) }
 
 // As in Rust, an implementation states Item, and its iterator must yield it.
@@ -60,12 +72,14 @@ pub trait IntoIterator {
     type Item;
     type IntoIter: Iterator<Item = Self::Item>;
     fn into_iter(self) -> Self::IntoIter;
+    fn __valvalia_sizes() -> (usize, Option<usize>) { (0, None) }
 }
 // Selection visits this header last, so a sequence keeps its own conversion.
 impl<I: Iterator> IntoIterator for I {
     type Item = I::Item;
     type IntoIter = I;
     fn into_iter(self) -> I { self }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { <I as Iterator>::__valvalia_sizes() }
 }
 
 pub struct Iter<'a, T> {
@@ -111,6 +125,7 @@ impl<'a, T, const N: usize> IntoIterator for &'a [T; N] {
     fn into_iter(self) -> Iter<'a, T> {
         shared(self.as_slice())
     }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { exact(N) }
 }
 impl<'a, T> IntoIterator for &'a Vec<T> {
     type Item = &'a T;
@@ -171,6 +186,7 @@ impl<T, const N: usize> IterSource<T> for [T; N] {
 
 pub use crate::range::{RangeFrom, range_from};
 
+#[derive(Clone)]
 pub struct Successors<T, F> {
     next: Option<T>,
     successor: F,
@@ -186,6 +202,70 @@ impl<T, F: FnMut(&T) -> Option<T>> Iterator for Successors<T, F> {
         Some(value)
     }
     fn size_hint(&self) -> (usize, Option<usize>) { if self.next.is_some() { (1, None) } else { exact(0) } }
+}
+
+/// Every call of the function is one poll. A None does not end the iterator.
+#[derive(Clone)]
+pub struct FromFn<F> { function: F }
+pub fn from_fn<T, F: FnMut() -> Option<T>>(function: F) -> FromFn<F> { FromFn { function } }
+impl<T, F: FnMut() -> Option<T>> Iterator for FromFn<F> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> { (self.function)() }
+}
+
+/// Yield a new value of the function forever.
+#[derive(Clone)]
+pub struct RepeatWith<F> { function: F }
+pub fn repeat_with<T, F: FnMut() -> T>(function: F) -> RepeatWith<F> { RepeatWith { function } }
+impl<T, F: FnMut() -> T> Iterator for RepeatWith<F> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> { Some((self.function)()) }
+    fn size_hint(&self) -> (usize, Option<usize>) { (usize::MAX, None) }
+}
+
+/// Yield the one value of the function, which runs when it is asked for.
+#[derive(Clone)]
+pub struct OnceWith<F> { function: Option<F> }
+pub fn once_with<T, F: FnOnce() -> T>(function: F) -> OnceWith<F> { OnceWith { function: Some(function) } }
+impl<T, F: FnOnce() -> T> Iterator for OnceWith<F> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> {
+        let function = self.function.take()?;
+        Some(function())
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) { exact(if self.function.is_some() { 1 } else { 0 }) }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { (0, Some(1)) }
+}
+impl<T, F: FnOnce() -> T> DoubleEndedIterator for OnceWith<F> {
+    fn next_back(&mut self) -> Option<T> { self.next() }
+}
+impl<T, F: FnOnce() -> T> ExactSizeIterator for OnceWith<F> {
+    fn len(&self) -> usize { if self.function.is_some() { 1 } else { 0 } }
+}
+
+/// No items of the given type.
+pub struct Empty<T> { item: crate::marker::PhantomData<T> }
+pub fn empty<T>() -> Empty<T> { Empty { item: crate::marker::PhantomData } }
+impl<T> Iterator for Empty<T> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> { None }
+    fn size_hint(&self) -> (usize, Option<usize>) { exact(0) }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { exact(0) }
+}
+impl<T> DoubleEndedIterator for Empty<T> {
+    fn next_back(&mut self) -> Option<T> { None }
+}
+impl<T> ExactSizeIterator for Empty<T> {
+    fn len(&self) -> usize { 0 }
+}
+impl<T> Clone for Empty<T> {
+    fn clone(&self) -> Self { empty() }
+}
+impl<T> crate::prelude::Default for Empty<T> {
+    fn default() -> Self { empty() }
+}
+impl<T> crate::fmt::Debug for Empty<T> {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result { formatter.write_str("Empty") }
 }
 
 #[derive(Clone)]
@@ -296,22 +376,16 @@ pub struct Zip<I, J> {
     left: I,
     right: J,
 }
-pub fn zip<I: Iterator, J: IntoIterator>(left: I, right: J) -> Zip<I, J::IntoIter> {
-    Zip {
-        left,
-        right: right.into_iter(),
-    }
+pub fn zip<I: IntoIterator, J: IntoIterator>(left: I, right: J) -> Zip<I::IntoIter, J::IntoIter> {
+    Zip { left: left.into_iter(), right: right.into_iter() }
 }
 impl<I: Iterator, J: Iterator> Iterator for Zip<I, J> {
     type Item = (I::Item, J::Item);
+    // Each end returns on its own, so that both sides may give exclusive items.
     fn next(&mut self) -> Option<Self::Item> {
-        match self.left.next() {
-            Some(left) => match self.right.next() {
-                Some(right) => Some((left, right)),
-                None => None,
-            },
-            None => None,
-        }
+        let left = self.left.next()?;
+        let right = self.right.next()?;
+        Some((left, right))
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         let (left, left_upper) = self.left.size_hint();
@@ -332,8 +406,8 @@ pub struct Chain<I, J> {
     left: Option<I>,
     right: Option<J>,
 }
-pub fn chain<T, I: Iterator<Item = T>, J: IntoIterator<Item = T>>(left: I, right: J) -> Chain<I, J::IntoIter> {
-    Chain { left: Some(left), right: Some(right.into_iter()) }
+pub fn chain<T, I: IntoIterator<Item = T>, J: IntoIterator<Item = T>>(left: I, right: J) -> Chain<I::IntoIter, J::IntoIter> {
+    Chain { left: Some(left.into_iter()), right: Some(right.into_iter()) }
 }
 impl<T, I: Iterator<Item = T>, J: Iterator<Item = T>> Iterator for Chain<I, J> {
     type Item = T;
@@ -483,7 +557,7 @@ impl<I: Iterator> IteratorExt<I> for I {
         skip(self, remaining)
     }
     fn zip<J: IntoIterator>(self, right: J) -> Zip<I, J::IntoIter> {
-        zip(self, right)
+        Zip { left: self, right: right.into_iter() }
     }
     fn chain<J: IntoIterator<Item = I::Item>>(self, right: J) -> Chain<I, J::IntoIter> {
         Chain { left: Some(self), right: Some(right.into_iter()) }
@@ -708,6 +782,7 @@ impl<I: Iterator, B, F: FnMut(I::Item) -> B> Iterator for Map<I, F> {
         }
     }
     fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { I::__valvalia_sizes() }
 }
 pub struct TakeWhile<I, F> {
     iterator: I,
@@ -788,6 +863,7 @@ impl<I: Iterator, F: FnMut(&I::Item) -> bool> Iterator for Filter<I, F> {
         }
     }
     fn size_hint(&self) -> (usize, Option<usize>) { at_most(&self.iterator) }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { (0, I::__valvalia_sizes().1) }
 }
 pub struct FilterMap<I, F> {
     iterator: I,
@@ -813,6 +889,7 @@ impl<I: Iterator, B, F: FnMut(I::Item) -> Option<B>> Iterator for FilterMap<I, F
         }
     }
     fn size_hint(&self) -> (usize, Option<usize>) { at_most(&self.iterator) }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { (0, I::__valvalia_sizes().1) }
 }
 /// Visit the items of each sequence that the iterator yields. The next outer
 /// item is requested only after the current inner sequence ends. Each end keeps
@@ -855,7 +932,8 @@ impl<U: IntoIterator, I: Iterator<Item = U>, J: Iterator> Iterator for FlattenSt
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         let inner = add_hints(inner_hint(&self.front), inner_hint(&self.back));
-        if self.ended || at_end(self.iterator.size_hint()) { inner } else { (inner.0, None) }
+        if self.ended { return inner; }
+        add_hints(inner, times_hint(self.iterator.size_hint(), <U as IntoIterator>::__valvalia_sizes()))
     }
 }
 impl<U: IntoIterator, I: DoubleEndedIterator + Iterator<Item = U>, J: DoubleEndedIterator> DoubleEndedIterator for FlattenState<I, J>
@@ -920,7 +998,8 @@ impl<I: Iterator, U: IntoIterator, F: FnMut(I::Item) -> U, J: Iterator> Iterator
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         let inner = add_hints(inner_hint(&self.front), inner_hint(&self.back));
-        if self.ended || at_end(self.iterator.size_hint()) { inner } else { (inner.0, None) }
+        if self.ended { return inner; }
+        add_hints(inner, times_hint(self.iterator.size_hint(), <U as IntoIterator>::__valvalia_sizes()))
     }
 }
 impl<I: DoubleEndedIterator, U: IntoIterator, F: FnMut(I::Item) -> U, J: DoubleEndedIterator> DoubleEndedIterator for FlatMapState<I, F, J>
@@ -1074,6 +1153,34 @@ impl<I: Iterator> Iterator for Fuse<I> {
     }
 }
 
+/// Yield clones of one value a fixed number of times. The last item is the value itself.
+#[derive(Clone)]
+pub struct RepeatN<T> { value: Option<T>, count: usize }
+pub fn repeat_n<T: Clone>(value: T, count: usize) -> RepeatN<T> {
+    RepeatN { value: if count == 0 { None } else { Some(value) }, count }
+}
+impl<T: Clone> Iterator for RepeatN<T> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> {
+        if self.count <= 1 { self.count = 0; return self.value.take(); }
+        self.count -= 1;
+        self.value.clone()
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) { exact(self.count) }
+    fn __valvalia_advance(&mut self, count: usize) -> usize {
+        let passed = if count < self.count { count } else { self.count };
+        self.count -= passed;
+        if self.count == 0 { self.value = None; }
+        passed
+    }
+}
+impl<T: Clone> DoubleEndedIterator for RepeatN<T> {
+    fn next_back(&mut self) -> Option<T> { self.next() }
+}
+impl<T: Clone> ExactSizeIterator for RepeatN<T> {
+    fn len(&self) -> usize { self.count }
+}
+
 /// Yield clones of one value forever.
 #[derive(Clone)]
 pub struct Repeat<T> {
@@ -1221,6 +1328,7 @@ impl<T, const N: usize> IntoIterator for [T; N] {
     fn into_iter(self) -> IntoIter<T> {
         owned(Vec::from_array(self))
     }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { exact(N) }
 }
 impl<T> IntoIterator for Vec<T> {
     type Item = T;
@@ -1333,6 +1441,7 @@ impl<T> Iterator for OptionIter<T> {
         self.value.take()
     }
     fn size_hint(&self) -> (usize, Option<usize>) { exact(if self.value.is_some() { 1 } else { 0 }) }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { (0, Some(1)) }
 }
 impl<T> IntoIterator for Option<T> {
     type Item = T;
@@ -1340,31 +1449,37 @@ impl<T> IntoIterator for Option<T> {
     fn into_iter(self) -> OptionIter<T> {
         OptionIter { value: self }
     }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { (0, Some(1)) }
 }
 impl<T, E> IntoIterator for Result<T, E> {
     type Item = T;
     type IntoIter = OptionIter<T>;
     fn into_iter(self) -> OptionIter<T> { self.ok().into_iter() }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { (0, Some(1)) }
 }
 impl<'a, T> IntoIterator for &'a Option<T> {
     type Item = &'a T;
     type IntoIter = OptionIter<&'a T>;
     fn into_iter(self) -> OptionIter<&'a T> { self.iter() }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { (0, Some(1)) }
 }
 impl<'a, T> IntoIterator for &'a mut Option<T> {
     type Item = &'a mut T;
     type IntoIter = OptionIter<&'a mut T>;
     fn into_iter(self) -> OptionIter<&'a mut T> { self.iter_mut() }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { (0, Some(1)) }
 }
 impl<'a, T, E> IntoIterator for &'a Result<T, E> {
     type Item = &'a T;
     type IntoIter = OptionIter<&'a T>;
     fn into_iter(self) -> OptionIter<&'a T> { self.iter() }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { (0, Some(1)) }
 }
 impl<'a, T, E> IntoIterator for &'a mut Result<T, E> {
     type Item = &'a mut T;
     type IntoIter = OptionIter<&'a mut T>;
     fn into_iter(self) -> OptionIter<&'a mut T> { self.iter_mut() }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { (0, Some(1)) }
 }
 
 /// Copy each borrowed item, retaining the input borrow.
@@ -1380,6 +1495,7 @@ impl<'a, T: Copy, I: Iterator<Item = &'a T>> Iterator for Copied<I> {
     fn __valvalia_last(&mut self) -> Option<T> {
         match self.iterator.__valvalia_last() { Some(value) => Some(*value), None => None }
     }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { I::__valvalia_sizes() }
 }
 /// Clone each borrowed item once; the adapter owns only the iterator.
 #[derive(Clone)]
@@ -1390,6 +1506,7 @@ impl<'a, T: Clone, I: Iterator<Item = &'a T>> Iterator for Cloned<I> {
         match self.iterator.next() { Some(value) => Some(value.clone()), None => None }
     }
     fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
+    fn __valvalia_sizes() -> (usize, Option<usize>) { I::__valvalia_sizes() }
 }
 
 /// Both ends share the same remaining sequence; consumed positions never repeat.
@@ -1883,6 +2000,16 @@ pub trait FromIterator<A> {
 }
 pub trait Extend<A> {
     fn extend<I: IntoIterator<Item = A>>(&mut self, values: I);
+}
+
+// A pair of collections takes a sequence of pairs, so `unzip` nests.
+impl<A, B, L: Extend<A>, M: Extend<B>> Extend<(A, B)> for (L, M) {
+    fn extend<I: IntoIterator>(&mut self, values: I) where I::IntoIter: Iterator<Item = (A, B)> {
+        for (a, b) in values {
+            self.0.extend(Some(a));
+            self.1.extend(Some(b));
+        }
+    }
 }
 
 // An Iterator can be collected without implementing IntoIterator itself.
