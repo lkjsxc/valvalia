@@ -41,6 +41,18 @@ fn empty(v: Vec<u8>) -> usize { v.len() }
 #[ensures(result > old(v.len()))]
 fn borrow_text(v: &mut String) -> usize { v.push_str("é"); v.len() }
 
+// The accepted forms of what refused/loan_length_* write with a bare length.
+#[requires(marks.len() > 0usize)]
+#[ensures(result <= old(marks.len()))]
+fn tidy(marks: &mut Vec<i64>) -> usize { marks.sort(); marks.dedup(); marks.len() }
+
+#[ensures(result == old(queue.len()) + 1usize)]
+fn enqueue(queue: &mut Vec<i64>, value: i64) -> usize { queue.push(value); queue.len() }
+
+// The caller keeps nothing of an owned parameter: its bare length is the entry count.
+#[ensures(result.len() == label.len() + 1usize)]
+fn mark(mut label: String) -> String { label.push_str("!"); label }
+
 fn main() -> i64 {
     let mut v: Vec<u8> = Vec::new();
     v.push(1u8);
@@ -74,5 +86,9 @@ fn main() -> i64 {
     assert_eq!(gate.grow(&mut borrowed), 3usize);
     let mut other = String::from("x");
     assert_eq!(borrow_text(&mut other), 3usize);
+    let mut marks = vec![3i64, 1i64, 3i64];
+    assert_eq!(tidy(&mut marks), 2usize);
+    assert_eq!(enqueue(&mut marks, 9i64), 3usize);
+    assert_eq!(mark(String::from("x")).len(), 2usize);
     42i64
 }

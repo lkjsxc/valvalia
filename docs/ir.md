@@ -294,7 +294,8 @@ Parameter observations snapshot the count **once at entry**, before any body
 mutation, including through an exclusive receiver. `old(v.len())` in an
 `ensures` clause denotes exactly this owned-parameter snapshot and lowers to
 `param_owned_len`; it is not a second read at return. Bare `v.len()` already
-has entry-snapshot semantics as other parameter observations do. `old` is
+has entry-snapshot semantics as other parameter observations do; source
+`ensures` clauses refuse the bare form for a `&mut` parameter. `old` is
 refused in preconditions, on results, on non-owned parameters, and on any
 other expression; it has no general arbitrary-expression semantics.
 `result.len()` reads the owned result count at a normal return, before

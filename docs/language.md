@@ -3521,8 +3521,10 @@ reassignment. A binding such as `mut input: &[u8]` is permitted: only its entry
 length is captured. Snapshots contain scalar words, never references to later
 storage. An owned-container parameter is captured once at entry, even if its
 exclusive loan changes its length later. In an `ensures` clause only,
-`old(v.len())` explicitly names that entry count for an owned parameter.
-Bare `v.len()` also means entry count; `result.len()` means return count.
+`old(v.len())` explicitly names that entry count for an owned-container parameter,
+and `result.len()` means return count. Bare `v.len()` also means entry count, but
+an `ensures` clause refuses it for a `&mut` parameter, where a reader expects the
+length at return: write `old(v.len())`, or return the new length and use `result`.
 `old` on a result, shared receiver, arbitrary expression, or in a `requires`
 clause is refused. A specification `+` or binary `-` accepts exactly two `usize` operands,
 including length observations. The result is an exact widened signed count

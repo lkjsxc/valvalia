@@ -1,0 +1,3 @@
+#[ensures(result > text.len())]
+fn extend<T>(text: &mut String, item: T) -> usize { text.push_str("x"); text.len() }
+fn main() -> usize { let mut text = String::from("x"); extend(&mut text, 1i64) }
