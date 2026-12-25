@@ -583,7 +583,9 @@ impl Compiler<'_> {
                 if path.len() == leaf.projections.len() {
                     associated = matches!(label, Label::Associated(_, _));
                     for input in from {
-                        let mut known = false;
+                        // No name ties a type parameter to an input of another
+                        // type. The body takes the view from there, so a bound does.
+                        let mut known = matches!(label, Label::Parameter(_, _));
                         for (candidate, other) in &inputs {
                             if candidate == input && covers(other, label) { known = true; }
                         }

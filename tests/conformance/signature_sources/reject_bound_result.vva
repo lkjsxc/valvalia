@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// Only a bound ties the result of `make` to its argument.
+struct Text<'a> { text: &'a str }
+trait Make<T> { fn make(value: T) -> Self; }
+impl<T> Make<T> for Option<T> { fn make(value: T) -> Option<T> { Some(value) } }
+fn make<T, B: Make<T>>(value: T) -> B { B::make(value) }
+fn wrong<'a, 'b>(x: &'a Text<'a>) -> Option<&'a Text<'b>> { make(x) }
+pub fn probe() -> i64 { 1 }

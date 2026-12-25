@@ -1,0 +1,27 @@
+// expect: value 1234
+// witness: {}
+// A result whose type is a parameter of the call keeps the lifetimes of its source.
+struct Text<'a> { text: &'a str }
+impl<'a> Text<'a> { fn get(&self) -> &'a str { self.text } }
+trait Make<T> { fn make(value: T) -> Self; }
+impl<T> Make<T> for Option<T> { fn make(value: T) -> Option<T> { Some(value) } }
+fn make<T, B: Make<T>>(value: T) -> B { B::make(value) }
+fn all<'x, 'a>(from: &'x Vec<Text<'a>>) -> Vec<&'x Text<'a>> { from.iter().collect() }
+fn pairs<'x, 'a>(from: &'x Vec<Text<'a>>) -> Vec<(usize, &'x Text<'a>)> { from.iter().enumerate().collect() }
+fn shorter<'x, 'a: 'b, 'b: 'x>(from: &'x Vec<Text<'a>>) -> Vec<&'x Text<'b>> { from.iter().collect() }
+fn one<'x, 'a>(from: &'x Text<'a>) -> Option<&'x Text<'a>> { make(from) }
+pub fn probe() -> i64 {
+    let owner = String::from("abcd");
+    let kept: &str;
+    {
+        let list = vec![Text { text: &owner[..1] }, Text { text: &owner }];
+        let found = all(&list);
+        kept = found[1].get();
+        let numbered = pairs(&list);
+        let (at, last) = numbered[1];
+        let short = shorter(&list);
+        let single = one(&list[0]).unwrap();
+        if at != 1 || last.text.len() != 4 || short[0].text != "a" || single.text != "a" { return 0; }
+    }
+    1230 + kept.len() as i64
+}

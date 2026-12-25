@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The same behind an adapter that puts each element into a pair.
+struct Text<'a> { text: &'a str }
+fn wrong<'a, 'b>(all: &'a Vec<Text<'a>>) -> Vec<(usize, &'a Text<'b>)> { all.iter().enumerate().collect() }
+pub fn probe() -> i64 { 1 }
