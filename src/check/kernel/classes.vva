@@ -519,8 +519,15 @@ fn advanced(address: &Origin, loan: &Loan, source: &SourceBound) -> bool {
 }
 // `boxed` admits an erased owner. It holds no view at any depth, because
 // `dyn_objects::binding` refuses a payload that has one, but it may hide an owned
-// part of the referent's own type. A shared view may move on into such a part.
-// An exclusive one may not: `same_knot` does not see through an erased type.
+// part of the referent's own type. Then that type stores no view either, so the
+// classes stay right. What is left is the name: the caller goes on using that of
+// the whole. A shared view and a slice may move on into a part of their own type,
+// seen or hidden. Any other exclusive referent may not, and `same_knot` does not
+// see through an erased type. A borrowed payload has no such check.
+// Behind an Rc the box may own values of the elements' type. `Rc::get_mut` lends
+// that payload only while one handle is left, and the loan of the whole refuses
+// `&Rc`, so no second handle appears. RefCell lends its content only by a guard:
+// a `RefCell::get_mut` needs this rule checked again.
 pub(super) fn one_inventory(types: &[Type], function: &Function, address: &Origin, boxed: bool) -> bool {
     let Some(mut ty) = base(types, function, &address.root) else { return false; };
     for projection in &entry(address).origin.projections {

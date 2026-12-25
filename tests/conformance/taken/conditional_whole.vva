@@ -1,0 +1,12 @@
+// expect: value 2
+// After the branch, a part of `rest` is written beside an item of the other part.
+pub fn probe() -> usize {
+    let mut values = vec![1usize, 2, 3, 4];
+    let mut rest = values.as_mut_slice();
+    if rest.len() > 3 { let (_, later) = rest.split_at_mut(1); rest = later; }
+    let (head, tail) = rest.split_at_mut(1);
+    let item = &mut head[0];
+    tail[0] = 7;
+    *item += 1;
+    tail.len()
+}

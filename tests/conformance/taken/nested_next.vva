@@ -1,0 +1,23 @@
+// expect: value 498410
+// Iterators driven by hand, three deep. Each inner one is a part of a split that the
+// outer loop made.
+pub fn probe() -> usize {
+    let mut v: Vec<usize> = (0..24).collect();
+    let mut n = 0usize;
+    let mut a = v.chunks_mut(12);
+    while let Some(x) = a.next() {
+        let mut b = x.chunks_mut(6);
+        while let Some(y) = b.next() {
+            let mut c = y.chunks_mut(2);
+            while let Some(z) = c.next() { n += 1; z[1] += n; }
+        }
+    }
+    let mut grid = vec![vec![1usize, 2], vec![3usize]];
+    let mut rows = grid.iter_mut();
+    while let Some(row) = rows.next() {
+        let mut cells = row.iter_mut();
+        while let Some(cell) = cells.next() { *cell += 1; }
+    }
+    assert_eq!(grid, vec![vec![2usize, 3], vec![4usize]]);
+    v.iter().fold(0, |a, x| (a * 7 + x) % 1000003)
+}

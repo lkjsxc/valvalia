@@ -39,6 +39,10 @@ pub(super) fn valid(types: &[Type], function: &Function, leaves: &[ReturnLeaf]) 
     together
 }
 
+/// A retired link may name a site of an earlier pass only if the loop's entry has
+/// the link, and `loop_view` lets no split made in a loop into its entry.
+/// `classes::widen` copies the links of a grouped shared loan as they are; such a
+/// link can only restrict.
 pub(super) fn fresh_site(state: &State, site: usize, line: usize) -> Result<(), Diagnostic> {
     if state.loans.values.values().any(|loan| loan.sources.iter().any(|source|
         source.partitions.iter().any(|part| part.0 == site)))

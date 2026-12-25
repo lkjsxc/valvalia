@@ -779,8 +779,7 @@ fn bound_covers(outer: &SourceBound, inner: &SourceBound) -> bool {
         && outer.cut == inner.cut
         && is_prefix(&outer.origin.projections, &inner.origin.projections)
         && !holds_reference(outer, inner)
-        && outer.partitions.len() <= inner.partitions.len()
-        && (0..outer.partitions.len()).all(|index| outer.partitions[index] == inner.partitions[index])
+        && divides(&outer.partitions, &inner.partitions)
 }
 fn covered_retired(loan: &Loan, parent: &Parent) -> bool {
     match &parent.retired {
@@ -844,9 +843,10 @@ fn loop_view(types: &[Type], function: &Function, entry: Option<&Loan>, loan: &L
                 if old.instruction.is_some() { outer.extend_from_slice(&old.sources); }
             }
         }
-        let _ = loop_bounds(&mut outer, &none);
+        let _ = loop_bounds(&mut outer, &none, &none);
     }
-    let mut finite = loop_bounds(&mut view.sources, &outer);
+    let known: &[SourceBound] = match entry { Some(entry) => &entry.sources, None => &none };
+    let mut finite = loop_bounds(&mut view.sources, &outer, known);
     view.parents = Vec::new();
     let mut joined = view.clone();
     if let Some(entry) = entry { joined.sources.extend_from_slice(&entry.sources); }
@@ -856,13 +856,13 @@ fn loop_view(types: &[Type], function: &Function, entry: Option<&Loan>, loan: &L
             if covered_retired(&joined, &parent) { continue; }
             if !links_to(entry?, &parent) { return None; }
         } else if let Some(old) = parent.retired.as_mut() {
-            finite &= loop_bounds(&mut old.sources, &none);
+            finite &= loop_bounds(&mut old.sources, &none, &none);
         }
         if parent.definite && !parent.only.is_empty() {
             // Name the proven sources as the view does.
             let (mut proven, mut unproven) = split_proven(Some(&parent), &loan.sources);
-            let _ = loop_bounds(&mut proven, &outer);
-            let _ = loop_bounds(&mut unproven, &outer);
+            let _ = loop_bounds(&mut proven, &outer, known);
+            let _ = loop_bounds(&mut unproven, &outer, known);
             parent.only = exclusive_bounds(&proven, &unproven);
             parent.definite = !parent.only.is_empty();
         }
@@ -874,9 +874,11 @@ fn loop_view(types: &[Type], function: &Function, entry: Option<&Loan>, loan: &L
 fn links_to(loan: &Loan, link: &Parent) -> bool {
     loan.parents.iter().any(|known| known.same_loan(link))
 }
-// Names each source by the widest of `outer` that covers it, or by itself.
+// Names each source by the widest of `outer` that covers it, or by itself. What
+// the body split off a view of the entry, `known`, is still a part of that view
+// and takes its name, with the splits that made the view.
 // Returns whether every source was kept.
-fn loop_bounds(sources: &mut Vec<SourceBound>, outer: &[SourceBound]) -> bool {
+fn loop_bounds(sources: &mut Vec<SourceBound>, outer: &[SourceBound], known: &[SourceBound]) -> bool {
     let mut kept = true;
     for index in 0..sources.len() {
         for wide in outer {
@@ -886,7 +888,12 @@ fn loop_bounds(sources: &mut Vec<SourceBound>, outer: &[SourceBound]) -> bool {
                 kept = false;
             }
         }
-        if !loop_source(&sources[index]) {
+        let part = sources[index].clone();
+        if let Some(view) = known.iter().find(|view: &&SourceBound| !part.partitions.is_empty()
+            && view.origin == part.origin && bound_covers(*view, &part)) {
+            kept &= *view == part;
+            sources[index].partitions = view.partitions.clone();
+        } else if !loop_source(&sources[index]) {
             classes::bound(&mut sources[index]);
             kept = false;
         }
@@ -1204,19 +1211,32 @@ fn site_history(site: Option<(usize, usize)>) -> Vec<(usize, usize)> {
     }
     result
 }
+// Alternatives of one place: a part of a split adds nothing beside the whole, or
+// beside a larger part that includes it. A bound also subsumes the exact source
+// with the same prefix. The next split then divides one name, not two that only
+// share its last step.
 fn normalize_sources(sources: &mut Vec<SourceBound>) {
+    // A path sorts after each of its prefixes.
     sources.sort();
-    // A bound subsumes the exact source with the same prefix.
     let original = std::mem::replace(sources, Vec::new());
     let mut distinct: Vec<SourceBound> = Vec::new();
     for source in original {
-        if distinct.is_empty() || distinct[distinct.len() - 1].origin != source.origin
-            || distinct[distinct.len() - 1].partitions != source.partitions
-            || distinct[distinct.len() - 1].cut != source.cut {
-            distinct.push(source);
+        let mut covered = false;
+        let mut index = distinct.len();
+        while index > 0 && !covered && distinct[index - 1].origin == source.origin {
+            index -= 1;
+            if distinct[index].cut == source.cut && divides(&distinct[index].partitions, &source.partitions) {
+                distinct[index].exact &= source.exact;
+                covered = true;
+            }
         }
+        if !covered { distinct.push(source); }
     }
     *sources = distinct;
+}
+// Whether `inner` is `outer` or a part that later splits took from it.
+fn divides(outer: &[(usize, usize)], inner: &[(usize, usize)]) -> bool {
+    outer.len() <= inner.len() && (0..outer.len()).all(|index| outer[index] == inner[index])
 }
 fn source_origins(sources: &[SourceBound]) -> Vec<Origin> {
     let mut origins: Vec<Origin> = Vec::new();

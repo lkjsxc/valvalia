@@ -1,0 +1,27 @@
+// expect: value 1243567
+// After a branch the iterator holds the whole or a part of a split. The whole covers
+// the part, so the next split still separates its item from the rest.
+fn drained() -> usize {
+    let mut v = [1, 2, 3, 4, 5];
+    let mut b = v.chunks_mut(2);
+    if b.len() != 3 || b.next_back().is_none() || b.next().is_none() || b.next().is_none() || b.next().is_some() { 5 } else { 0 }
+}
+fn both(open: bool) -> usize {
+    let mut v = [1, 2, 3];
+    let mut b = v.iter_mut();
+    if (open && b.next().is_none()) && b.next().is_none() { 1 } else { b.count() }
+}
+pub fn probe() -> usize {
+    assert_eq!(drained(), 0);
+    assert_eq!((both(true), both(false)), (2, 3));
+    let mut v = vec![1usize, 2, 3, 4, 5, 6, 7];
+    let mut b = v.iter_mut();
+    let c = b.len() > 3;
+    if c { b.next(); }
+    if !c { b.next(); }
+    if c { b.next(); }
+    let x = b.next().unwrap();
+    let y = b.next().unwrap();
+    std::mem::swap(x, y);
+    v.iter().fold(0, |a, x| a * 10 + x)
+}

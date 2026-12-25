@@ -1062,7 +1062,9 @@ reference holders join the loop entry as they join after a branch, in four parts
   view present. A leaf with neither a loan nor evidence of absence on one edge
   refuses, and so does a leaf that is shared on one edge and exclusive on the other.
 - **Origins.** The entry takes the union, retaining a bound when both a bound and
-  its exact counterpart occur. A subset on a backedge is covered. An origin is kept
+  its exact counterpart occur. A subset on a backedge is covered. A part that the
+  body split off a view of the entry [takes that view's name](../tests/conformance/taken/nested_next.vva),
+  with the splits that made the view. Any other origin is kept
   as it is if it has no partition and names static storage, or a local or parameter
   root followed by fields and variant fields, at most one element, and at most one
   dereference: that of a shared reference stored in the parameter. A longer path
@@ -1679,8 +1681,10 @@ of one checker-private partition to their source bounds. Partition identity is
 the intrinsic's instruction position within the checked function, never a source
 coordinate, scalar comparison fact, type name or producer annotation. Two bounds
 are separated only when their first different partition edges are siblings of
-the same operation. Each bound's nested path is conjunctive; alternative bounds
-remain separate at joins. Ordinary owner/index access has no such partition and
+the same operation. Each bound's nested path is conjunctive. Alternative bounds
+remain separate at joins, except that a bound covers the parts that later splits
+took from it, so [a split after a branch](../tests/conformance/taken/conditional_next.vva)
+divides the whole. Ordinary owner/index access has no such partition and
 continues to overlap both leaves.
 
 Moves, reborrows, aggregates and parameter-derived lending retain this metadata.
@@ -1746,10 +1750,12 @@ return-leaf 0 variant 1 0 taken 0 deref field 0 variant 1 0
 The input is one slot: a path from an exclusive parameter to a `&mut` leaf,
 through exclusive references, struct fields and enum fields only. No type on the
 path contains itself. The slot's referent, or its element type, must not reach
-itself through a reference, a cell or an erased type. A referent that is not a
+itself through a reference, a cell or an erased type. An erased type in a box hides
+no view, as above. A referent that is not a
 slice must not contain its own type at all: a slot may move on without a taken
 result, and the caller would then use the name of the whole for that part. An erased
-type in a box counts here too: its payload may own such a part. Two
+type in a box counts here too: its payload may own such a part. The elements of a slice may
+[own boxed `dyn` values](../tests/conformance/taken/dynamic_items.vva). Two
 selected slots are equal, or neither is a prefix of the other. The leaf is no store and no
 `disjoint` leaf. Binary origin tag 5 precedes the parameter index and selector.
 

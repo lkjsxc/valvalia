@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 8
+// As nested_next.vva, but the inner loop writes the row that its iterator still holds.
+pub fn probe() -> usize {
+    let mut values = vec![1usize, 2, 3, 4];
+    let mut rows = values.chunks_mut(2);
+    while let Some(row) = rows.next() {
+        let mut cells = row.iter_mut();
+        while let Some(cell) = cells.next() { row[0] = 9; *cell += 1; }
+    }
+    values[0]
+}

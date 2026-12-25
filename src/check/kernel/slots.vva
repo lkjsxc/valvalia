@@ -47,8 +47,9 @@ fn slot(types: &[Type], function: &Function, address: &Origin) -> bool {
     // part of its own type: the name would stand for other storage, whose tags
     // and contents differ. An erased owner could hide such a part.
     let TypeKind::Ref { inner, mutable: true } = types[ty].kind else { return false; };
-    borrowed && (matches!(types[inner].kind, TypeKind::Slice { .. }) || !classes::same_knot(types, inner, inner))
-        && classes::one_inventory(types, function, address, false)
+    let slice = matches!(types[inner].kind, TypeKind::Slice { .. });
+    borrowed && (slice || !classes::same_knot(types, inner, inner))
+        && classes::one_inventory(types, function, address, slice)
 }
 fn selected(types: &[Type], function: &Function, input: &InputLeaf) -> Option<Origin> {
     if input.index >= function.params { return None; }

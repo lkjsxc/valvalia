@@ -1,0 +1,16 @@
+// expect: reject E_BORROW 13
+// As split_in_loop.vva, but the loop goes on with the part that `kept` points into.
+pub fn probe() -> usize {
+    let mut values = vec![1usize, 2, 3, 4];
+    let mut rest = values.as_mut_slice();
+    let mut kept: Option<&mut usize> = None;
+    let mut turns = 0;
+    while turns < 2 {
+        turns += 1;
+        let (first, _) = rest.split_at_mut(1);
+        if let Some(cell) = kept { *cell += 1; }
+        kept = Some(&mut first[0]);
+        rest = &mut first[..];
+    }
+    turns
+}

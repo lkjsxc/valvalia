@@ -1,0 +1,13 @@
+// expect: reject E_BORROW 10
+// As conditional_next.vva: the view after the branch covers its parts, so it cannot be
+// used beside an item of one. Through `tail` instead of `rest` the write is accepted.
+pub fn probe() -> usize {
+    let mut values = vec![1usize, 2, 3, 4];
+    let mut rest = values.as_mut_slice();
+    if rest.len() > 3 { let (_, later) = rest.split_at_mut(1); rest = later; }
+    let (head, tail) = rest.split_at_mut(1);
+    let item = &mut head[0];
+    rest[0] = 7;
+    *item += 1;
+    tail.len()
+}

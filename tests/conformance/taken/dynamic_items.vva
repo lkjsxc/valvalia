@@ -1,0 +1,22 @@
+// expect: value 721
+// A boxed dynamic value holds no view, so a slice of them leaves its slot as others do.
+trait Cell { fn get(&self) -> i64; fn set(&mut self, n: i64); }
+struct One(i64);
+impl Cell for One { fn get(&self) -> i64 { self.0 } fn set(&mut self, n: i64) { self.0 = n; } }
+fn calls() -> i64 {
+    let mut v: Vec<Box<dyn Fn(i64) -> i64>> = vec![Box::new(|x| x + 1), Box::new(|x| x * 2)];
+    v.chunks_mut(2).for_each(|c| c.swap(0, 1));
+    let mut it = v.chunks_mut(2);
+    while let Some(c) = it.next() { c.swap(0, 1); }
+    v[0](5) * 100 + v[1](5)
+}
+pub fn probe() -> i64 {
+    assert_eq!(calls(), 610);
+    let mut v: Vec<Box<dyn Cell>> = vec![Box::new(One(1)), Box::new(One(2)), Box::new(One(3))];
+    let mut it = v.iter_mut();
+    let a = it.next().unwrap();
+    let b = it.next_back().unwrap();
+    std::mem::swap(a, b);
+    a.set(7);
+    v.iter().fold(0, |n, x| n * 10 + x.get())
+}

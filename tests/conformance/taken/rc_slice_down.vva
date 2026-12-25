@@ -1,0 +1,36 @@
+// expect: value 91
+// A slice in a slot moves on into elements that a boxed dynamic value behind an Rc owns.
+use std::rc::Rc;
+trait Inner { fn items(&mut self) -> &mut [T]; }
+struct T { f: i64, kid: Option<Rc<Box<dyn Inner>>> }
+struct Hold { t: Vec<T> }
+impl Inner for Hold { fn items(&mut self) -> &mut [T] { &mut self.t[..] } }
+fn leaf(n: i64) -> T { T { f: n, kid: None } }
+fn node(n: i64, t: Vec<T>) -> T {
+    let kid: Box<dyn Inner> = Box::new(Hold { t });
+    T { f: n, kid: Some(Rc::new(kid)) }
+}
+struct Cursor<'a> { at: Option<&'a mut [T]> }
+impl<'a> Cursor<'a> {
+    fn down(&mut self) {
+        let Some(s) = self.at.take() else { return; };
+        if let Some(kid) = &mut s[0].kid {
+            if let Some(inner) = Rc::get_mut(kid) { self.at = Some(inner.items()); }
+        }
+    }
+    fn all(self) -> &'a mut [T] { match self.at { Some(v) => v, None => &mut [] } }
+}
+pub fn probe() -> i64 {
+    let mut whole = vec![node(1, vec![leaf(5), leaf(6)])];
+    {
+        let mut c = Cursor { at: Some(&mut whole[..]) };
+        c.down();
+        let v = c.all();
+        v.swap(0, 1);
+        v[0].f += 3;
+    }
+    let mut c = Cursor { at: Some(&mut whole[..]) };
+    c.down();
+    let below = c.all()[0].f;
+    below * 10 + whole[0].f
+}
