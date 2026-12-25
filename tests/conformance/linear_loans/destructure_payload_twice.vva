@@ -1,0 +1,12 @@
+// expect: reject E_MOVE 8
+struct Pair(i64, i64);
+linear struct Ticket { pair: Pair }
+impl Ticket {
+    fn new() -> Self { Self { pair: Pair(2i64, 5i64) } }
+    fn finish(self) -> i64 {
+        let Pair(first, _) = self.pair;
+        let Ticket { pair } = self;
+        first + pair.1
+    }
+}
+pub fn probe() -> i64 { Ticket::new().finish() }

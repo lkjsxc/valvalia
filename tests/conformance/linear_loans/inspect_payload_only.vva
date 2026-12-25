@@ -1,0 +1,11 @@
+// expect: reject E_OBLIGATION 5
+struct Pair(i64, i64);
+linear struct Ticket { pair: Pair }
+impl Ticket {
+    fn finish(self) -> i64 {
+        let Pair(_, _) = self.pair;
+        let Pair(ref a, _) = self.pair;
+        *a
+    }
+}
+pub fn probe() -> i64 { 0i64 }

@@ -2461,6 +2461,14 @@ impl Builder<'_, '_> {
     fn read(&mut self, place: ir::Place, line: usize) -> Result<(usize, usize)> {
         self.read_place(place, false, line)
     }
+    fn owned_linear_payload(&self, place: &ir::Place) -> bool {
+        if !matches!(place.projections.last(), Some(ir::Projection::Field(0))) { return false; }
+        let owner = ir::Place { local: place.local,
+            projections: place.projections[..place.projections.len() - 1usize].to_vec() };
+        place_type(&self.compiler.types, self.function, &owner)
+            .is_some_and(|ty| matches!(self.compiler.types[ty].kind, ir::TypeKind::Struct { must_consume: true, .. }))
+            && !borrowed_projection(&self.compiler.types, self.function, place)
+    }
     fn read_place(&mut self, place: ir::Place, take_payload: bool, line: usize) -> Result<(usize, usize)> {
         let ty = place_type(&self.compiler.types, self.function, &place).ok_or_else(|| {
             err(
@@ -2473,13 +2481,7 @@ impl Builder<'_, '_> {
             )
         })?;
         let dst = self.temp(ty);
-        let moving = !is_copy(&self.compiler.types, ty) || (take_payload
-            && !place.projections.is_empty() && matches!(place.projections.last(), Some(ir::Projection::Field(0)))
-            && !borrowed_projection(&self.compiler.types, self.function, &place)
-            && place_type(&self.compiler.types, self.function, &ir::Place { local: place.local,
-                projections: place.projections[..place.projections.len() - 1usize].to_vec() })
-                .is_some_and(|owner| matches!(self.compiler.types[owner].kind,
-                    ir::TypeKind::Struct { must_consume: true, .. })));
+        let moving = !is_copy(&self.compiler.types, ty) || (take_payload && self.owned_linear_payload(&place));
         self.emit(ir::Op::Read { dst, place, moving }, line);
         Ok((dst, ty))
     }

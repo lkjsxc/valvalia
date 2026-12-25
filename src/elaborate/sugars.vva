@@ -331,8 +331,18 @@ impl Builder<'_, '_> {
                 "let binding requires an irrefutable pattern",
             ));
         }
-        self.annotation_initializer(annotation, place.clone())?;
         if existing { self.check_named_element(&plan, root, &place, line)?; }
+        // Bind the fields of an extracted payload, just as for two successive
+        // lets. A pattern with no bindings or a borrow keeps its original place.
+        let place = if existing && self.owned_linear_payload(&place) {
+            let bindings = plan.bindings(root, place.clone());
+            let mut extract = !bindings.is_empty();
+            for binding in bindings {
+                if binding.borrow.is_some() { extract = false; break; }
+            }
+            if extract { ir::Place::local(self.read_place(place, true, line)?.0) } else { place }
+        } else { place };
+        self.annotation_initializer(annotation, place.clone())?;
         let result = self.bind_pattern_plan(&plan, root, place, line);
         self.typed_bindings.clear();
         result

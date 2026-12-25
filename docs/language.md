@@ -1419,9 +1419,11 @@ impl Pending {
 
 Move a linear value to another local, return it, or transfer it to a direct
 call. On every normal exit the owner must transfer each complete token or
-explicitly extract its sole payload. A non-Copy field move or a destructuring
-binding of the payload performs that extraction. An ordinary scalar field
-read copies the scalar and leaves the token live. Dropping a live token or
+explicitly extract its sole payload. A non-Copy field move or a
+[by-value destructuring binding](../tests/conformance/linear_loans/destructure_payload.vva)
+extracts the payload as a whole, including when every bound field is Copy.
+[Borrowing or ignoring the fields](../tests/conformance/linear_loans/inspect_before_extract.vva)
+leaves the token live, as does an ordinary scalar field read. Dropping a live token or
 replacing its attached payload raises `E_OBLIGATION`. An extracted shell can
 be destroyed.
 

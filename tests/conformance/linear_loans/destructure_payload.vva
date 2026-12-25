@@ -1,0 +1,19 @@
+// expect: value 35
+linear struct Pair { parts: (Box<i64>, i64) }
+impl Pair {
+    fn new() -> Self { Self { parts: (Box::new(1i64), 2i64) } }
+    fn release(self) -> i64 {
+        let (a, b) = self.parts;
+        *a + b
+    }
+}
+struct Detail { count: i64, spare: i64 }
+linear struct Ticket { detail: Detail }
+impl Ticket {
+    fn new() -> Self { Self { detail: Detail { count: 5i64, spare: 2i64 } } }
+    fn release(self) -> i64 {
+        let Detail { count, spare: _ } = self.detail;
+        count
+    }
+}
+pub fn probe() -> i64 { Pair::new().release() * 10i64 + Ticket::new().release() }

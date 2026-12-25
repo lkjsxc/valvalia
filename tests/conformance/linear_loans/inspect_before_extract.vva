@@ -1,0 +1,17 @@
+// expect: value 16
+struct Pair(i64, i64);
+linear struct Ticket { pair: Pair }
+impl Ticket {
+    fn new() -> Self { Self { pair: Pair(2i64, 5i64) } }
+    fn seen(&self) -> i64 { let Pair(a, _) = self.pair; a }
+    fn finish(self) -> i64 {
+        let Pair(_, _) = self.pair;
+        let Pair(ref a, ref b) = self.pair;
+        let sum = *a + *b;
+        let Pair(ref first, second) = self.pair;
+        let mixed = *first + second;
+        let Ticket { pair } = self;
+        sum + mixed
+    }
+}
+pub fn probe() -> i64 { let t = Ticket::new(); t.seen() + t.finish() }
