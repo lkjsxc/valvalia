@@ -1,0 +1,8 @@
+// expect: reject E_TYPE 6
+// witness: {"rustCode":"E0631"}
+struct Word;
+impl Word {
+    fn weigh(value: i64) -> usize { value as usize }
+    fn score(text: &str) -> usize { text.chars().map(Self::weigh).sum() }
+}
+pub fn probe() -> usize { Word::score("abc") }

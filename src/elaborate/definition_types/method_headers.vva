@@ -709,6 +709,15 @@ impl Infer<'_, '_> {
                 let parameter = self.environment.get(&owner.to_string()).copied();
                 if let Some(receiver) = parameter {
                     let Some(method) = BuiltinMethod::named(name) else {
+                        if owner == "Self" {
+                            if let Some(typed) = self.own_trait_header(receiver, name, &types, arguments, span)? { return Ok(typed); }
+                            // `Self::value(c)` in an implementation reads the methods of its target, as `G::value(c)` does.
+                            if !matches!(self.shape(receiver), Some(Shape::Rigid(_))) {
+                                self.obligation(Obligation::Associated { callee, receiver, name: name.to_string(), types, scope,
+                                    arguments: arguments.to_vec(), result, span });
+                                return Ok(result);
+                            }
+                        }
                         // `T::from(1 << 40)`: the bound that T declares has the signature.
                         if !matches!(self.shape(receiver), Some(Shape::Rigid(_))) { return Ok(result); }
                         let typed = self.unknown();

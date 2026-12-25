@@ -1,0 +1,23 @@
+// expect: value 45
+// `Self::member(..)` has the member's signature wherever it is written, so a
+// closure around it needs no annotation.
+struct Tally<T> { items: Vec<T> }
+impl<T: Clone> Tally<T> {
+    fn copies(item: &T) -> Vec<T> { vec![item.clone(), item.clone()] }
+    fn all(&self) -> usize { self.items.iter().map(|item| Self::copies(item)).map(|pair| pair.len()).sum() }
+}
+struct Word;
+impl Word {
+    fn weigh(letter: char) -> usize { if letter == 'a' { 1 } else { 2 } }
+    fn wide(value: u64) -> u64 { value }
+    fn score(text: &str) -> usize { text.chars().map(Self::weigh).sum() }
+    fn high() -> usize { (Self::wide(1 << 40) >> 38) as usize }
+}
+trait Scale<A> {
+    fn scale(item: A) -> usize;
+    fn total(items: Vec<A>) -> usize { items.into_iter().map(|item| Self::scale(item)).sum() }
+}
+impl Scale<u8> for Word { fn scale(item: u8) -> usize { item as usize * 10 } }
+pub fn probe() -> usize {
+    Tally { items: vec![1u8, 2, 3] }.all() + Word::score("abc") + Word::high() + Word::total(vec![1, 2])
+}

@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The result goes on borrowing from the argument.
+struct Word;
+impl Word {
+    fn text(word: &String) -> &str { word.as_str() }
+    fn size() -> usize {
+        let mut kept: &str = "";
+        { let word = String::from("ab"); kept = Some(&word).map(|word| Self::text(word)).unwrap(); }
+        kept.len()
+    }
+}
+pub fn probe() -> usize { Word::size() }

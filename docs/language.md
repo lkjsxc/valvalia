@@ -1902,6 +1902,8 @@ Members that the compiler provides
 `Option::as_mut(&mut value)` the
 [first argument gives the receiver](../tests/conformance/trait_paths/exclusive_members.vva),
 not the declared type of the result.
+`Self::member(..)` [has the signature](../tests/conformance/trait_paths/self_calls.vva) of the
+member it names, in an implementation and in a trait's own body, so a closure around it needs no annotation.
 
 Const `usize` parameters are supported on structs, enums, free functions,
 inherent functions and implementation blocks whose receiver or trait arguments

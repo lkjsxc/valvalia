@@ -1,0 +1,12 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0034"}
+// The trait and its supertrait both declare the member.
+trait Base { fn scale(item: usize) -> usize; }
+trait More: Base {
+    fn scale(item: usize) -> usize;
+    fn total() -> usize { vec![1usize, 2].into_iter().map(|item| Self::scale(item)).sum() }
+}
+struct Word;
+impl Base for Word { fn scale(item: usize) -> usize { item * 3 } }
+impl More for Word { fn scale(item: usize) -> usize { item } }
+pub fn probe() -> usize { Word::total() }

@@ -126,6 +126,27 @@ impl Infer<'_, '_> {
         None
     }
 
+    /// `Self::member(..)` in a trait's own body: the trait declares the signature.
+    pub(super) fn own_trait_header(&mut self, receiver: Variable, name: &str, types: &Vec<a::TypeId>, arguments: &[Variable],
+        span: a::Span) -> Result<Option<Variable>> {
+        let a::FunctionOwner::Trait(owner) = self.source.function_owner(a::FunctionId { index: self.source_function }) else { return Ok(None); };
+        let owner = owner.index;
+        let Some(method) = self.trait_member(owner, name) else { return Ok(None); };
+        if self.source.functions[method].params.len() != arguments.len() { return Ok(None); }
+        let Some(declaration) = self.source.declarations.iter().position(|item| item.item == a::Item::Trait(owner)) else { return Ok(None); };
+        let mut environment = BTreeMap::new();
+        environment.insert("Self".to_string(), receiver);
+        environment.insert(format!("$family::trait:{owner}"), receiver);
+        let mut trait_arguments = Vec::new();
+        for parameter in &self.source.traits[owner].generics {
+            if parameter.lifetime { continue; }
+            let Some(value) = self.environment.get(&parameter.name).copied() else { return Ok(None); };
+            trait_arguments.push(value);
+            environment.insert(parameter.name.clone(), value);
+        }
+        Ok(Some(self.trait_member_header(receiver, declaration, &trait_arguments, environment, (method, types), arguments, span)?))
+    }
+
     fn trait_member_header(&mut self, receiver: Variable, declaration: a::DeclarationId, trait_arguments: &[Variable],
         environment: BTreeMap<String, Variable>, selected: (usize, &Vec<a::TypeId>), arguments: &[Variable], span: a::Span) -> Result<Variable> {
         let mut environment = environment;
