@@ -64,7 +64,10 @@ impl Infer<'_, '_> {
         }
         let mut seen: Vec<(a::DeclarationId, Vec<Variable>)> = Vec::new();
         let mut method: Option<(usize, BTreeMap<String, Variable>)> = None;
-        for (target, declaration, trait_arguments, environment) in self.trait_headers.clone() {
+        // A preceding call can add obligations for this same receiver. Its
+        // applied trait never becomes a declaration on the caller.
+        for index in self.declared_bounds.clone() {
+            let (target, declaration, trait_arguments, environment) = self.trait_headers[index].clone();
             if self.definition.root(target) != self.definition.root(receiver) { continue; }
             if seen.iter().any(|(owner, previous)| *owner == declaration && self.same_trait_arguments(previous, &trait_arguments)) { continue; }
             seen.push((declaration, trait_arguments));
@@ -325,9 +328,10 @@ impl Infer<'_, '_> {
         if abstract_receiver {
             // A written interface retains precedence even when its own method
             // header is ambiguous or still lacks an argument equation.
-            for (target, declaration, _, _) in self.trait_headers.clone() {
-                if self.definition.root(target) != self.definition.root(receiver) { continue; }
-                let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
+            for index in &self.declared_bounds {
+                let (target, declaration, _, _) = &self.trait_headers[*index];
+                if self.definition.root(*target) != self.definition.root(receiver) { continue; }
+                let a::Item::Trait(owner) = self.source.declarations[*declaration].item else { continue; };
                 if self.source.traits[owner].methods.iter().any(|method|
                     self.source.functions[*method].name == name) { return Ok(false); }
             }

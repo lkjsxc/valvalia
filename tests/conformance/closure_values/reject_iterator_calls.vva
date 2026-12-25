@@ -1,0 +1,6 @@
+// expect: reject E_TYPE 4
+fn scan<'a, I: Iterator<Item = &'a usize>>(mut it: I) -> bool {
+    let _ = it.nth(0);
+    it.any(|x: &'a bool| *x)
+}
+pub fn probe() -> bool { scan([1usize, 2].iter()) }

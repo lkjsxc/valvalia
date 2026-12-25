@@ -1,0 +1,28 @@
+// expect: value true
+trait Give {
+    type Item;
+    fn get(&self) -> Self::Item;
+}
+
+trait Extra<S: Give> {
+    fn warm(&self);
+    fn matches<F: FnMut(S::Item) -> bool>(&self, f: F) -> bool;
+}
+
+impl<S: Give> Extra<S> for S {
+    fn warm(&self) {}
+    fn matches<F: FnMut(S::Item) -> bool>(&self, mut f: F) -> bool { f(self.get()) }
+}
+
+struct Source {}
+impl Give for Source {
+    type Item = usize;
+    fn get(&self) -> usize { 31 }
+}
+
+fn test<S: Give<Item = usize>>(s: S) -> bool {
+    s.warm();
+    s.matches(|x| x == 31)
+}
+
+pub fn probe() -> bool { test(Source {}) }
