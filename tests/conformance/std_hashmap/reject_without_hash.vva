@@ -8,4 +8,4 @@ pub fn probe() -> i64 {
     map.insert(Key { value: 1 }, 42);
     42
 }
-// exact: $LIBRARY/hash_map.vva:184:6: E_TRAIT Key does not implement $std::hash::Hash
+// exact: $LIBRARY/hash_map.vva:185:6: E_TRAIT Key does not implement $std::hash::Hash
