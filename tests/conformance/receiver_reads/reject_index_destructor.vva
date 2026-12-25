@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// So does the destructor of a value that the index moves.
+struct Writer<'a> { items: &'a mut Vec<i64> }
+impl<'a> Drop for Writer<'a> { fn drop(&mut self) { self.items[0] = 9; } }
+pub fn probe() -> i64 { let mut v = vec![1i64, 2]; let w = Writer { items: &mut v }; v[{ let _last = w; 0 }] }

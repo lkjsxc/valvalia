@@ -1,0 +1,13 @@
+// expect: value 29
+// witness: {}
+// An operator in the index may write to another Vec.
+use std::ops::Neg;
+struct Writer<'a> { items: &'a mut Vec<i64> }
+impl<'a> Neg for Writer<'a> { type Output = usize; fn neg(self) -> usize { self.items[0] = 9; 1 } }
+pub fn probe() -> i64 {
+    let v = vec![1i64, 2];
+    let mut other = vec![3i64];
+    let w = Writer { items: &mut other };
+    let read = v[-w];
+    read * 10 + other[0]
+}

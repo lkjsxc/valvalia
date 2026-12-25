@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// An operator of the program runs without a call in the text.
+use std::ops::Neg;
+struct Writer<'a> { items: &'a mut Vec<i64> }
+impl<'a> Neg for Writer<'a> { type Output = usize; fn neg(self) -> usize { self.items[0] = 9; 0 } }
+pub fn probe() -> i64 { let mut v = vec![1i64, 2]; let w = Writer { items: &mut v }; v[-w] }

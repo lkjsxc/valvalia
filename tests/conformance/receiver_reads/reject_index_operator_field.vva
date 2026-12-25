@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// The same through a field of a tuple.
+use std::ops::Add;
+struct Writer<'a> { items: &'a mut Vec<i64> }
+impl<'a> Add<usize> for Writer<'a> { type Output = usize; fn add(self, other: usize) -> usize { self.items.clear(); other } }
+pub fn probe() -> i64 { let mut v = vec![1i64, 2]; let pair = (Writer { items: &mut v }, 1usize); v[pair.0 + 1] }

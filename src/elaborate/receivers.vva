@@ -144,7 +144,6 @@ impl Builder<'_, '_> {
         let nodes = a::walk::expressions(source, operand);
         let effect = nodes.iter().any(|id| matches!(&source.exprs[*id].kind, a::Expr::Assign { .. }
             | a::Expr::Call { .. } | a::Expr::Method { .. } | a::Expr::Borrow { mutable: true, .. }));
-        if !effect { return false; }
         let mut inner: BTreeSet<usize> = BTreeSet::new();
         for id in &nodes {
             match &source.exprs[*id].kind {
@@ -153,6 +152,9 @@ impl Builder<'_, '_> {
                 _ => {}
             }
         }
+        // An operator, a loop or a destructor runs code of the program without a call
+        // in the text. It can only write through a value that is moved to it.
+        if !effect && !nodes.iter().any(|id| !inner.contains(id) && self.moves_view(*id)) { return false; }
         let path = self.steps(target);
         for id in &nodes {
             if let Some(named) = self.named_steps(*id, target.local) {
@@ -181,6 +183,41 @@ impl Builder<'_, '_> {
                     && self.compiler.has_view(ty)) { return true; }
         }
         false
+    }
+
+    /// Whether this path names a value that could be moved and that can write
+    /// elsewhere. What lies behind a reference or in an element can only be copied.
+    fn moves_view(&self, expression: a::ExprId) -> bool {
+        let types = &self.compiler.types;
+        let mut written: Vec<Option<String>> = Vec::new();
+        let mut at = expression;
+        let start = loop {
+            if let Some(place) = self.capture_aliases.get(&at) { break place.clone(); }
+            match &self.compiler.source.exprs[at].kind {
+                a::Expr::Path(path) => {
+                    if path.qualification.is_some() { return false; }
+                    if let Some(place) = self.guard_binding(&path.name) { break place.clone(); }
+                    let Some(local) = self.binding(&path.name) else { return false; };
+                    break ir::Place::local(local);
+                }
+                a::Expr::Field { value, name } => { written.push(Some(name.clone())); at = *value; }
+                a::Expr::Unary { op, value } if op == "*" => { written.push(None); at = *value; }
+                _ => return false,
+            }
+        };
+        let Some(mut ty) = place_type(types, self.function, &start) else { return false; };
+        while let Some(step) = written.pop() {
+            let Some(name) = step else {
+                let ir::TypeKind::Box { inner } = types[ty].kind else { return false; };
+                ty = inner;
+                continue;
+            };
+            while let ir::TypeKind::Box { inner } = types[ty].kind { ty = inner; }
+            let ir::TypeKind::Struct { fields, .. } = &types[ty].kind else { return false; };
+            let Some(field) = fields.iter().find(|field| field.name == name) else { return false; };
+            ty = field.ty;
+        }
+        !matches!(types[ty].kind, ir::TypeKind::Ref { mutable: false, .. }) && self.compiler.has_view(ty)
     }
 
     /// Whether Rust reaches this indexed value through a call, which takes the base
