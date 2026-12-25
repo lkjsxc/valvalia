@@ -11,3 +11,4 @@ pub fn probe() -> usize {
     *item += 1;
     tail.len()
 }
+// diagnostic: 10:5: E_BORROW rest.*[$] conflicts with exclusive borrow held by tail (created at 8:24)

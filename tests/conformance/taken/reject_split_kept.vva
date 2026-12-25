@@ -14,3 +14,4 @@ pub fn probe() -> usize {
     }
     turns
 }
+// diagnostic: 13:16: E_BORROW first.* conflicts with exclusive borrow held by kept::Some.0 (created at 12:21)

@@ -28,3 +28,4 @@ pub fn probe() -> i64 {
     whole.pop();
     v[0].f
 }
+// diagnostic: 28:5: E_BORROW whole conflicts with exclusive borrow held by v (created at 27:13)

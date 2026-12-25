@@ -9,3 +9,4 @@ pub fn probe() -> usize {
     }
     values[0]
 }
+// diagnostic: 8:47: E_BORROW row.*[$] conflicts with exclusive borrow held by cells.rest::Some.0 (created at 7:25)
