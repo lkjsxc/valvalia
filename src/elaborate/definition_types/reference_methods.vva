@@ -248,7 +248,7 @@ impl Infer<'_, '_> {
             own.insert("Self".to_string(), base);
             let Some(method) = crate::generics::implementation_method(self.source, *index, name) else { continue; };
             if let Some(form) = self.receiver_form(method, base, &own) {
-                found.push((form, self.source.impls[*index].trait_ty.is_none()));
+                found.push((form, super::super::methods::own_member(self.source, *index, name)));
             }
         }
         Ok(Some(found))
@@ -318,7 +318,7 @@ impl Infer<'_, '_> {
         // name may also apply, as the ordinary selector decides it.
         let mut own: Option<usize> = None;
         if before.is_none() && !matches!(shape, Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _) | Shape::Dyn(_))
-            && competing(self.source, &implementations, builtin) {
+            && competing(self.source, &implementations, builtin, name) {
             let Some(found) = self.referent_methods(base, &implementations, name, scope, span)? else {
                 self.watch_shape(receiver, id);
                 return Ok(Some(false));
@@ -356,7 +356,7 @@ impl Infer<'_, '_> {
             let direct = depth == references.len() && autoref.is_none();
             let considered = if direct { implementations.clone() } else { candidates(self.source, self.implementations, None, name) };
             for candidate in considered {
-                if self.source.impls[candidate].trait_ty.is_none() || !self.visible_trait(candidate, scope, span)
+                if super::super::methods::own_member(self.source, candidate, name) || !self.visible_trait(candidate, scope, span)
                     || before.is_some() && builtin_trait(self.source, candidate) { continue; }
                 let covers = covering && crate::generics::covers_references(self.source, &self.source.impls[candidate]);
                 if covers && !self.reference_covered(candidate, owner)? { continue; }
@@ -385,7 +385,8 @@ impl Infer<'_, '_> {
                         selected_fallback = false;
                     }
                     Some(previous) if previous < rank => {}
-                    Some(previous) if previous == rank => uncertain = true,
+                    // The type's own method decides between two traits in one form.
+                    Some(previous) if previous == rank => uncertain |= !own.is_some_and(|own| own <= rank),
                     _ => {
                         selected = Some((rank, candidate, method, environment));
                         selected_fallback = fallback;

@@ -275,7 +275,8 @@ impl Infer<'_, '_> {
                 a::Type::Path(path) => path.declaration,
                 _ => None,
             });
-            let canonical = provider.is_some() && trait_declaration == provider;
+            let canonical = provider.is_some() && trait_declaration == provider
+                || super::super::methods::vector_member(self.source, candidate, name);
             if !canonical && trait_declaration.is_some_and(|declaration| !self.names.trait_in_scope(scope, declaration, span)) {
                 continue;
             }

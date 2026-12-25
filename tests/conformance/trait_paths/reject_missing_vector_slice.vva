@@ -1,0 +1,5 @@
+// expect: reject E_UNSUPPORTED
+// Nor does a method that Rust would find only on the slice behind the vector.
+trait Room { fn capacity(&self) -> usize; }
+impl Room for [usize] { fn capacity(&self) -> usize { 0 } }
+pub fn probe() -> usize { let row = vec![1usize, 2]; row.capacity() }
