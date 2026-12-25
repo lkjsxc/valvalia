@@ -524,7 +524,7 @@ use `read ... copy` to retain a value. Destinations must be uninitialized.
 | --- | --- |
 | `unit DST` | Initialize unit. |
 | `int DST VALUE` | Initialize an integer, bool (0/1), or valid Unicode scalar. VALUE remains a signed 64-bit bit pattern; a 128-bit destination sign-extends it for both signednesses. |
-| `float DST BITS` | Initialize f32 or f64 from an unsigned bit pattern. All bits must fit the destination width. NaN literals are `0x7fc00000` for f32 and `0x7ff8000000000000` for f64. |
+| `float DST BITS` | Initialize f32 or f64 from an unsigned bit pattern. An f64 destination has type ID 6, the f64 of the primitive prefix. All bits must fit the destination width. NaN literals are `0x7fc00000` for f32 and `0x7ff8000000000000` for f64. |
 | `text DST HEX_BYTES` | Immutable module-lifetime str or exact-length u8-array reference; str bytes must be UTF-8. |
 | `read DST copy\|move PLACE` | Copy a Copy value or transfer ownership from PLACE. |
 | `borrow DST shared\|mut PLACE` | Create a checked reference and its loan. |
@@ -618,7 +618,7 @@ The intrinsic signatures are checked in `src/check/kernel.vva` and `src/check/ke
 | `refcell_try_borrow refcell_try_borrow_mut` | `(&refcell T) -> Option<guard>`: a non-Copy enum `None`, `Some(guard)` whose guard has the matching exclusivity and exactly the argument's reference type. |
 | `replace` | Exchange through an exclusive reference and return the old owned value. |
 | `swap` | `(&mut T, &mut T) -> ()`: exchange two separate places. Nothing is dropped. T is sized and holds no references: the loan behind each reference would have to move with its value. |
-| `clone` | Copy a Copy referent; general source Clone dispatch is an ordinary call. |
+| `clone` | Copy a Copy referent that is not itself a reference or a slice; `read copy` through a dereference copies an inner reference. General source Clone dispatch is an ordinary call. |
 | `str_len str_as_bytes str_from_utf8` | Byte length, immutable byte view, or UTF-8 validation preserving the source lifetime. |
 | `text_from_utf8` | `(vec u8) -> enum`: the first alternative holds a `text` of the same bytes if they are valid UTF-8, the second returns the `vec` unchanged. |
 | `text_into_bytes` | `(text) -> vec u8`: give up the text and keep its bytes. |
@@ -628,8 +628,8 @@ The intrinsic signatures are checked in `src/check/kernel.vva` and `src/check/ke
 | `text_truncate` | `(&mut text, u64) -> ()`: keep that many bytes. R0003 before any write unless a character starts or the text ends there. |
 | `char_from_u32` | Return None or Some(valid Unicode scalar). |
 | `cast` | Checked scalar type combinations, including both 128-bit integers; references and capabilities cannot be cast. |
-| `f32_from_bits f32_to_bits`, `f64_from_bits f64_to_bits` | Bit-preserving conversion between floats and unsigned integers of the same width, including NaN payloads. |
-| `f32_sqrt f64_sqrt` | `(f32) -> f32` or `(f64) -> f64`: the IEEE 754 square root, rounded to nearest with ties to even. Negative zero returns itself. Any other negative operand and every NaN return the positive quiet NaN without payload, `0x7fc00000` or `0x7ff8000000000000`. |
+| `f32_from_bits f32_to_bits`, `f64_from_bits f64_to_bits` | Bit-preserving conversion between floats and unsigned integers of the same width, including NaN payloads. The f64 forms take or give type ID 6. |
+| `f32_sqrt f64_sqrt` | `(f32) -> f32` or `(f64) -> f64`, with type ID 6 for f64: the IEEE 754 square root, rounded to nearest with ties to even. Negative zero returns itself. Any other negative operand and every NaN return the positive quiet NaN without payload, `0x7fc00000` or `0x7ff8000000000000`. |
 | `u64_leading_zeros u64_trailing_zeros` | `(u64) -> u32`: the zeros above the highest or below the lowest set bit, and 64 for zero. |
 | `u64_swap_bytes` | `(u64) -> u64`: the eight bytes in reverse order. |
 | `assert` | Consume bool, returning unit or trapping. |
