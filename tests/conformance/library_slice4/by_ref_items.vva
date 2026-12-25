@@ -42,7 +42,9 @@ pub fn probe() -> i32 {
     assert_eq!(items, vec![144, 9, 130, 9, 1, 5]);
     let (mut left, mut right) = (vec![1, 2, 3], vec![4, 5]);
     for (a, b) in left.iter_mut().zip(right.iter_mut()) { std::mem::swap(a, b); }
-    for (n, _) in [(1, 'a')].iter_mut().map(|(n, c)| (n, c)) { *n += 1; }
+    let mut pairs = [(1, 'a'), (2, 'b')];
+    for n in pairs.iter_mut().map(|(n, _)| n) { *n += 1; }
+    assert_eq!(pairs, [(2, 'a'), (3, 'b')]);
     assert_eq!(left, vec![4, 5, 3]); assert_eq!(right, vec![1, 2]);
     0
 }
