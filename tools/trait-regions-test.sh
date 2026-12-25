@@ -63,8 +63,8 @@ if [[ -n $rustc ]]; then
                     "$work/probe.rs" -o "$work/probe" > "$work/output" 2> "$work/error"; then
                     if grep -Fq '"rustAccept":true' "$source"; then
                         boundaries=$((boundaries + 1))
-                    elif grep -Fqx '// expect: value 42' "$source"; then
-                        [[ $("$work/probe") == 42 ]] || { printf 'FAIL Rust value %s\n' "$name" >&2; exit 1; }
+                    elif grep -Eqx '// expect: value [0-9]+' "$source"; then
+                        [[ "// expect: value $("$work/probe")" == "$(grep -m 1 '^// expect: ' "$source")" ]] || { printf 'FAIL Rust value %s\n' "$name" >&2; exit 1; }
                         values=$((values + 1))
                     else
                         printf 'FAIL Rust accepted %s\n' "$name" >&2
@@ -75,7 +75,7 @@ if [[ -n $rustc ]]; then
                         fixed_is_not_fresh) reason='implementation of `Read` is not general enough' ;;
                         fixed_assumption_is_not_fresh) reason='error[E0277]' ;;
                         fixed_call_with_local) reason='error[E0597]' ;;
-                        named_different) reason='lifetime may not live long enough' ;;
+                        named_different|reject_header_lifetime|reject_header_record) reason='lifetime may not live long enough' ;;
                         wrong_impl_method_region) reason='error[E0308]' ;;
                         higher_ranked_outlives) reason='expected type, found lifetime' ;;
                         *) cat "$work/error" >&2; exit 1 ;;
