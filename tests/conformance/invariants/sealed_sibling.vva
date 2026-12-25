@@ -1,0 +1,32 @@
+// expect: value 47
+// A sealed view shares a lifetime with the field beside it. No method of the
+// record can name what the view holds, so its contract leaves that out.
+mod select {
+    pub sealed struct View<'d> { source: &'d Vec<i64> }
+    impl<'d> View<'d> {
+        pub fn of(source: &'d Vec<i64>) -> View<'d> { View { source } }
+        pub fn first(&self) -> i64 { self.source[0] }
+        pub fn set(&mut self, source: &'d Vec<i64>) { self.source = source; }
+    }
+}
+struct Body<'a, 'b> { seen: i64, declared: &'b select::View<'a>, other: &'a Vec<i64> }
+impl Body<'_, '_> {
+    fn next(&mut self) -> i64 { self.seen += 1; self.declared.first() + self.seen }
+    fn count(&mut self, more: Self) { self.seen += more.seen; }
+}
+impl<'a, 'b> Body<'a, 'b> {
+    fn named(&mut self) -> i64 { self.seen += 1; self.declared.first() * self.seen }
+    fn turn(&mut self, other: &'a Vec<i64>) { self.other = other; }
+}
+pub fn probe() -> i64 {
+    let source = vec![9];
+    let last = vec![4];
+    let mut view = select::View::of(&last);
+    view.set(&source);
+    let mut body = Body { seen: 0, declared: &view, other: &source };
+    let mut total = body.next();
+    body.count(Body { seen: 2, declared: &view, other: &source });
+    total += body.named() - 3;
+    body.turn(&last);
+    total + body.other[0]
+}

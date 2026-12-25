@@ -1,0 +1,24 @@
+// expect: reject E_SEAL
+// Only the defining unit can name what a sealed view holds, so a method of
+// another type that keeps it has no contract.
+mod select {
+    pub sealed struct View<'d> { source: &'d Vec<i64> }
+    impl<'d> View<'d> {
+        pub fn of(source: &'d Vec<i64>) -> View<'d> { View { source } }
+        pub fn whole(&self) -> &'d Vec<i64> { self.source }
+    }
+}
+struct Body<'a, 'b> { declared: &'b select::View<'a>, other: &'a Vec<i64> }
+impl<'a, 'b> Body<'a, 'b> { fn keep(&mut self) { self.other = self.declared.whole(); } }
+pub fn probe() -> i64 {
+    let last = vec![4];
+    let mut kept = &last;
+    {
+        let source = vec![9];
+        let view = select::View::of(&source);
+        let mut body = Body { declared: &view, other: kept };
+        body.keep();
+        kept = body.other;
+    }
+    kept[0]
+}

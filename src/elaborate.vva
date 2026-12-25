@@ -670,6 +670,18 @@ impl Compiler<'_> {
         Err(err(attribute.span, "E_SEAL", "sealed companion must resolve to a nominal declaration in the same unit"))
     }
 
+    /// Whether the declaration of a sealed type names a companion, whose methods
+    /// may name its fields too.
+    fn has_companion(&self, ty: usize) -> bool {
+        let Some(id) = self.nominal_declaration(ty) else { return false; };
+        let attrs = match self.source.declarations[id].item {
+            a::Item::Struct(index) => &self.source.structs[index].attrs,
+            a::Item::Enum(index) => &self.source.enums[index].attrs,
+            _ => return false,
+        };
+        attrs.iter().any(|attribute| attribute.name == "sealed" && !attribute.args.is_empty())
+    }
+
     fn seal_members(&mut self) -> Result<()> {
         let mut companions = BTreeMap::new();
         for (id, declaration) in self.source.declarations.iter().enumerate() {
@@ -1382,7 +1394,8 @@ impl Compiler<'_> {
     ) -> Result<(Option<ir::ReturnSource>, Option<Inferred>)> {
         let (previous, infer) = self.result_contract(source_index, source, locals, result, substitutions)?;
         let previous = self.with_static_fields(source_index, source, locals, result, previous);
-        Ok((self.store_contract(source_index, source, locals, result, previous), infer))
+        let own = substitutions.get(&"Self".to_string()).copied();
+        Ok((self.store_contract(source_index, source, locals, result, previous, own), infer))
     }
     fn infer_returns(&mut self, id: usize, inferred: Option<Inferred>) {
         let Some(Inferred { fallback, named }) = inferred else { return; };
