@@ -86,11 +86,11 @@ pub(super) fn builtin_form(method: BuiltinMethod) -> Receiver {
 
 /// Whether these implementations can leave a choice between receiver forms:
 /// the type's own method beside a trait's, or two traits.
-pub(super) fn competing(source: &a::Program, implementations: &[usize], supplied: Supplied) -> bool {
+pub(super) fn competing(source: &a::Program, implementations: &[usize], supplied: Supplied, name: &str) -> bool {
     let mut own = matches!(supplied, Supplied::Inherent(_));
     let mut traits = 0usize;
     for index in implementations {
-        if source.impls[*index].trait_ty.is_none() { own = true; } else { traits += 1usize; }
+        if methods::own_member(source, *index, name) { own = true; } else { traits += 1usize; }
     }
     traits > 1usize || own && traits == 1usize
 }
@@ -258,7 +258,7 @@ impl Builder<'_, '_> {
             let Some(form) = self.receiver_form(method, base, &substitutions) else { continue; };
             if !self.form_application(expression, index, method, &mut substitutions)
                 || self.compiler.implementation_bounds(index, &substitutions).is_err() { continue; }
-            found.push(Applicable { form, inherent: implementation.trait_ty.is_none(),
+            found.push(Applicable { form, inherent: methods::own_member(self.compiler.source, index, name),
                 fallback: methods::library_fallback(self.compiler.source, index, name) });
         }
         Ok(found)
@@ -272,7 +272,7 @@ impl Builder<'_, '_> {
             || matches!(self.compiler.types[base].kind, ir::TypeKind::Dyn { .. }) { return Ok(None); }
         let implementations = self.compiler.implementations.receiver_method_candidates(self.compiler.source,
             &self.compiler.types, &self.compiler.applications, base, name);
-        if !competing(self.compiler.source, &implementations, builtin) { return Ok(None); }
+        if !competing(self.compiler.source, &implementations, builtin, name) { return Ok(None); }
         let mut own = match builtin {
             Supplied::Inherent(form) => adapted_rank(references, references.len(), None, form),
             _ => None,
@@ -325,6 +325,20 @@ impl Builder<'_, '_> {
             else { methods::receiver(&self.compiler.types[base].kind) };
         let builtin = supplied(kind, name);
         if builtin == Supplied::Always { return self.builtin_selection(base, &references, name, expression, span); }
+        if methods::missing_vector_member(&self.compiler.types, base, name) {
+            if let Some(form) = methods::missing_vector_form(name) {
+                // Only a trait's method in an earlier form comes before the one that is missing.
+                let own = adapted_rank(&references, references.len(), None, form);
+                if let Some((rank, ambiguous, selection)) =
+                    self.earliest_method(&owners, &references, true, blanket, false, name, expression, span)? {
+                    if own.is_none_or(|own| rank < own) {
+                        if ambiguous { return Err(err(span, "E_TRAIT", &format!("method {name} is ambiguous between traits of the receiver and its reference"))); }
+                        return Ok(Some(selection));
+                    }
+                }
+                return Err(methods::missing_vector_problem(name, span));
+            }
+        }
         let own = self.contested(base, &references, builtin, name, expression, span)?;
         if own.is_none() && !blanket && !covering && !self.compiler.implementations.reference_method(name) { return Ok(None); }
         let selected = self.earliest_method(&owners, &references, own.is_some(), blanket, false, name, expression, span)?;
@@ -399,7 +413,7 @@ impl Builder<'_, '_> {
             } else { candidates(self.compiler.source, &self.compiler.implementations, None, name) };
             for index in implementations {
                 let universal = by_value && universal_by_value(self.compiler.source, index, name);
-                if self.compiler.source.impls[index].trait_ty.is_none()
+                if methods::own_member(self.compiler.source, index, name)
                     || name == "clone" && builtin_trait(self.compiler.source, index)
                     || !contested && !universal && !authored(self.compiler.source, index)
                         && !(!references.is_empty()
