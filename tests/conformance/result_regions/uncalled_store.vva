@@ -1,0 +1,10 @@
+// expect: value 7
+// witness: {}
+// Nobody calls these functions; their stores keep the order that the signature declares.
+struct Two<'a, 'b> { one: &'a str, two: &'b str }
+impl<'a> Two<'a, 'a> { fn own<'x>(&'x mut self) -> impl FnMut() -> usize + 'x { move || { self.one = self.two; 1 } } }
+fn same<'x, 'a, T: Copy>(t: &'x mut Two<'a, 'a>, _q: T) -> impl FnMut() -> usize + 'x { move || { t.one = t.two; 1 } }
+fn longer<'x, 'a, 'b: 'a, T: Copy>(t: &'x mut Two<'a, 'b>, _q: T) -> impl FnMut() -> usize + 'x { move || { t.one = t.two; 1 } }
+fn before<'x, 'a, T: Copy>(t: &'x mut Two<'a, 'a>, _q: T) -> impl Fn() -> usize + 'x { t.one = t.two; move || { t.one.len() } }
+fn any<'x, T: Copy, U>(t: &'x mut (T, T), _u: U) -> impl FnMut() -> usize + 'x { move || { t.0 = t.1; 1 } }
+pub fn probe() -> i64 { 7 }

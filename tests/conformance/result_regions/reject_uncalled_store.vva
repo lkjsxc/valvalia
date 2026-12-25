@@ -1,0 +1,6 @@
+// expect: reject E_BORROW 5
+// witness: {"rustAccept":false}
+// A generic definition answers for the closure it returns although nobody calls it.
+struct Two<'a, 'b> { one: &'a str, two: &'b str }
+fn wrong<'x, 'a, 'b, T: Copy>(t: &'x mut Two<'a, 'b>, _q: T) -> impl FnMut() -> usize + 'x { move || { t.one = t.two; 1 } }
+pub fn probe() -> i64 { 1 }

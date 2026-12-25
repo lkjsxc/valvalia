@@ -130,13 +130,22 @@ impl Compiler<'_> {
         found
     }
 
+    /// The bodies of authored functions, each with its declaration. The definition of
+    /// a function with an `impl Trait` result is checked under an id of its own.
+    fn authored_bodies(&self) -> Vec<(usize, usize)> {
+        let mut bodies: Vec<(usize, usize)> = Vec::new();
+        for ((source, _), id) in &self.instance_names { bodies.push((*source, *id)); }
+        for (source, id) in &self.opaque.checked { bodies.push((*source, *id)); }
+        bodies
+    }
+
     /// Give bodies the exchanges that they make within one exclusive input:
     /// their own writes from a sibling view, and those of their direct calls.
     pub(super) fn propagate_stores(&mut self) {
         let mut callers: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
         let mut pending: BTreeSet<usize> = BTreeSet::new();
         let mut sources: BTreeMap<usize, usize> = BTreeMap::new();
-        for ((source, _), id) in &self.instance_names { sources.insert(*id, *source); }
+        for (source, id) in self.authored_bodies() { sources.insert(id, source); }
         for index in 0usize..self.functions.len() {
             let function = &self.functions[index];
             if !function.locals[..function.params].iter().any(|local: &ir::Local| -> bool { self.lends_storage(local.ty) }) { continue; }
@@ -177,7 +186,7 @@ impl Compiler<'_> {
             matches!(self.types[ty].kind, ir::TypeKind::Struct { .. } | ir::TypeKind::Enum { .. }) && self.has_view(ty)
                 && crate::check::reference_paths(&self.types, ty).iter().any(|(path, _)| recurs(path))
         }) { return problems; }
-        for ((source, _), id) in &self.instance_names {
+        for (source, id) in &self.authored_bodies() {
             let function = &self.functions[*id];
             let authored = &self.source.functions[*source];
             let mut declared: Vec<usize> = Vec::new();
@@ -209,7 +218,7 @@ impl Compiler<'_> {
             if let Some(owner) = form.result { hiding.insert(owner); }
         }
         if hiding.is_empty() { return problems; }
-        for ((source, _), id) in &self.instance_names {
+        for (source, id) in &self.authored_bodies() {
             if !hiding.contains(source) { continue; }
             let function = &self.functions[*id];
             let authored = &self.source.functions[*source];

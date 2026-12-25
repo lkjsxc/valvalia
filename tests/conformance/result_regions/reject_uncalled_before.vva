@@ -1,0 +1,6 @@
+// expect: reject E_BORROW 5
+// witness: {"rustAccept":false}
+// The same for a store that the function makes itself, before it returns the closure.
+struct Two<'a, 'b> { one: &'a str, two: &'b str }
+fn wrong<'x, 'a, 'b, T: Copy>(t: &'x mut Two<'a, 'b>, _q: T) -> impl Fn() -> usize + 'x { t.one = t.two; move || { t.one.len() } }
+pub fn probe() -> i64 { 1 }

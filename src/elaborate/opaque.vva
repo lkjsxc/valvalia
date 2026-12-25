@@ -14,7 +14,7 @@ pub(super) struct Catalog {
     pub(super) names: BTreeMap<usize, a::TypeId>,
     pub(super) compiled: BTreeSet<usize>,
     pub(super) checked_functions: BTreeSet<usize>,
-    checked: BTreeMap<usize, usize>,
+    pub(super) checked: BTreeMap<usize, usize>,
     checking: BTreeSet<usize>,
     verified_library: BTreeSet<usize>,
 }
