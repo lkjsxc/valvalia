@@ -82,7 +82,7 @@ impl Infer<'_, '_> {
                         if ancestors.contains(&owner) { continue; }
                         ancestors.push(owner);
                         declared.insert(format!("$family::self-lookup:{owner}:{member}"), receiver);
-                        for bound in crate::generics::self_supertraits(self.source, owner) {
+                        for bound in self.source.traits[owner].bounds.clone() {
                             let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
                             let Some(parent_owner) = crate::generics::bound_identity(self.source, &path).declaration() else { continue; };
                             if !crate::generics::self_member_reachable(self.source, parent_owner, &member) { continue; }

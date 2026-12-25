@@ -242,7 +242,7 @@ fn regions(source: &Program, implementation: &Impl, item: &Nominal, names: &BTre
                 inner.insert(parameter.name.clone(), environment.get(name).unwrap_or(name).clone());
             }
         }
-        for parent in self_supertraits(source, index) { pending.push((receiver.clone(), parent, inner.clone())); }
+        for parent in source.traits[index].bounds.clone() { pending.push((receiver.clone(), parent, inner.clone())); }
     }
     for (receiver, bound) in required {
         // Outlives bounds on types have their own located refusal.

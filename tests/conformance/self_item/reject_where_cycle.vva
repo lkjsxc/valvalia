@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0391"}
+trait Grow<T> where Self: Grow<Vec<T>> {}
+pub fn probe() -> i64 { 42 }
+// exact: $SOURCE:3:27: E_TRAIT supertrait declarations form a cycle
+// diagnostics: 2

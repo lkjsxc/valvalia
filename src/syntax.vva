@@ -4017,12 +4017,21 @@ impl Parser {
         self.expect("trait")?;
         let name = self.ident()?;
         let mut generics = self.generics()?;
-        let bounds = if self.take(":") {
+        let mut bounds = if self.take(":") {
             self.bounds()?
         } else {
             Vec::new()
         };
-        let predicates = self.where_clause(&mut generics)?;
+        // `where Self: Parent` declares a supertrait, so it joins the header's bounds.
+        let mut predicates = Vec::new();
+        for predicate in self.where_clause(&mut generics)? {
+            let own = match &self.program.types[predicate.target].kind {
+                Type::Path(path) => path.qualification.is_none() && path.name == "Self"
+                    && path.args.is_empty() && path.bindings.is_empty(),
+                _ => false,
+            };
+            if own { bounds.extend_from_slice(&predicate.bounds); } else { predicates.push(predicate); }
+        }
         self.expect("{")?;
         let mut methods = Vec::new();
         let mut associated = Vec::new();
