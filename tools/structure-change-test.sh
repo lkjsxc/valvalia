@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The written change: `valvalia edit --change` and the four claims it keeps.
-# Every expected row below is authored by hand from the source beside it,
-# not produced by the engine. A refused fault comes with the nearby valid
-# change that passes.
+# The written change: `valvalia edit --change`, the three claims it keeps and
+# the writers row it prints as advice. Every expected row below is authored by
+# hand from the source beside it, not produced by the engine. A fault that is
+# refused, or that the advice finds, comes with the nearby valid change that passes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 compiler=${1:-target/valvalia}
@@ -52,6 +52,18 @@ claims() {
     if (($#)); then printf '%s\n' "$@" > "$fixture/expected"; else : > "$fixture/expected"; fi
     cmp -s "$fixture/expected" "$fixture/actual"
 }
+# advice FILE ROW...: one line counts the advised rows that are not PROVEN,
+# and a reply without such a row has no such line.
+advice() {
+    local file=$1 count=0 row
+    shift
+    for row in "$@"; do
+        [[ $row != *' advises=writers verdict='* || $row == *' advises=writers verdict=PROVEN '* ]] || count=$((count + 1))
+    done
+    grep '^advice ' "$file" > "$fixture/actual" || true
+    if ((count)); then printf 'advice claim=writers not-proven=%s refuses=nothing\n' "$count" > "$fixture/expected"; else : > "$fixture/expected"; fi
+    cmp -s "$fixture/expected" "$fixture/actual"
+}
 # account ROW...: the account of the last reply, line for line.
 account() {
     grep -h '^account ' "$fixture/out" "$fixture/error" > "$fixture/actual" || true
@@ -72,6 +84,7 @@ refuse() {
     grep -Fq "$code" "$fixture/error" || fail "expected $code"
     grep -Fq -- "$reason" "$fixture/error" || fail "expected reason $reason"
     claims "$fixture/error" "${expected[@]}" || fail 'unexpected claim rows'
+    advice "$fixture/error" "${expected[@]}" || fail 'unexpected advice line'
     grep '^changes ' "$fixture/error" > "$fixture/actual" || true
     if (($#)); then printf '%s\n' "$@" > "$fixture/expected"; else : > "$fixture/expected"; fi
     cmp -s "$fixture/expected" "$fixture/actual" || fail 'unexpected lines to give up'
@@ -81,10 +94,12 @@ refuse() {
     printf 'ok change %s refused\n' "$name"
 }
 # accept [CLAIM_ROW ...]: a dry run must pass with exactly these rows and change nothing.
+# An advised row that is not PROVEN is among them: it refuses nothing.
 accept() {
     state > "$fixture/before"
     edit --dry-run --plan-only || fail 'change was refused'
     claims "$fixture/out" "$@" || fail 'unexpected claim rows'
+    advice "$fixture/out" "$@" || fail 'unexpected advice line'
     grep -q 'mode=dry-run' "$fixture/out" || fail 'missing dry-run report'
     state > "$fixture/after"
     cmp -s "$fixture/before" "$fixture/after" || fail 'dry run changed source or writer state'
@@ -107,7 +122,8 @@ proven() {
 
 # 1. The lost update. `let best` in the loop writes a new local
 # that nothing reads: the returned `best` keeps one writer of two, and the
-# line no longer reaches the result at all.
+# line no longer reaches the result at all. The writers row says so and is
+# advice: the change is not refused for it.
 project p1 library <<'SOURCE'
 struct Report { lines: Vec<String> }
 
@@ -149,8 +165,8 @@ CHANGE
 mapfile -t kept < <(proven value@longest)
 lost='verdict=REFUTED level=checked-ir instance="ir:longest" lost-update="best" parent-writers=9:1,11:32 candidate-writers=9:1 new-binding-never-read=11:9 lost-update="line" parent-writers=10:5 candidate-writers=none'
 change p1-shadow < <(shadow '')
-refuse E_EDIT_CLAIM 'no source was published' "${kept[@]}" \
-    "claim \"value@longest\" keeps=writers $lost" -- 'changes writers of value@longest'
+accept "${kept[@]}" \
+    "claim \"value@longest\" advises=writers $lost"
 # The account comes before the claims: the one function the change touched, found where it stood.
 account 'account level=source-claim paired=1 not-matched=0 excluded=0' \
     'account "value@longest" paired="value@longest" place=same'
@@ -166,7 +182,7 @@ replace body longest {
     best
 }
 CHANGE
-accept "${kept[@]}" 'claim "value@longest" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+accept "${kept[@]}" 'claim "value@longest" advises=writers verdict=PROVEN level=checked-ir instances=1 names=2'
 change p1-length-once <<'CHANGE'
 change "take the length once"
 replace body longest {
@@ -178,12 +194,18 @@ replace body longest {
     best
 }
 CHANGE
-accept "${kept[@]}" 'claim "value@longest" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+accept "${kept[@]}" 'claim "value@longest" advises=writers verdict=PROVEN level=checked-ir instances=1 names=2'
 # The same fault as a JSON request claims nothing and is accepted as before.
 request p1-json <<'JSON'
 {"version":1,"operations":[{"op":"replace-body","id":"longest","source":"{\n    let mut best = 0usize;\n    for line in &report.lines {\n        if line.len() > best { let best = line.len(); }\n    }\n    best\n}"}]}
 JSON
 accept
+# Applied, the written fault is published, with its row and the advice line.
+change p1-shadow-applied < <(shadow '')
+apply
+claims "$fixture/out" "${kept[@]}" "claim \"value@longest\" advises=writers $lost" || fail 'unexpected claim rows'
+advice "$fixture/out" "claim \"value@longest\" advises=writers $lost" || fail 'unexpected advice line'
+grep -Fq 'if line.len() > best { let best = line.len(); }' "$fixture/p1/main.vva" || fail 'the change was not published'
 
 # 2. The lost input. A stronger precondition refuses callers
 # that were served before; (1, 1) is such a call.
@@ -208,7 +230,7 @@ changed='verdict=REFUTED level=checked-ir instance="ir:planner::effort_days" cha
 rest=(
     "claim \"$days\" keeps=authority verdict=PROVEN level=checked-ir instances=1"
     "claim \"$days\" keeps=callers ${changed/checked-ir/checked-ir $asks} lost-input=\"effort=1 capacity=1\""
-    "claim \"$days\" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0"
+    "claim \"$days\" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0"
 )
 change p2-contracts-given-up < <(capacity 'capacity of two' 'capacity >= 2usize' $'changes contracts of planner::effort_days\n')
 refuse E_EDIT_CLAIM 'no source was published' "claim \"$days\" gives-up=contracts $changed" "${rest[@]}" \
@@ -228,7 +250,7 @@ JSON
 accept
 
 # 3. Which writes feed the result, over loops, exits and branches. Replacing
-# each body by a constant loses every feeding write, so the refusal lists them.
+# each body by a constant loses every feeding write, so the rows list them.
 # Some writes arrive only over one exit: a `continue` (route), a `break` (route),
 # a labelled `break` past a write that would replace it (search).
 # A value that only decides a branch does not feed (seen, flag). A call that
@@ -331,14 +353,13 @@ mapfile -t pick < <(proven value@pick)
 mapfile -t route < <(proven value@route)
 mapfile -t search < <(proven value@search)
 mapfile -t through < <(proven value@through)
-refuse E_EDIT_CLAIM 'no source was published' \
-    "${choose[@]}" 'claim "value@choose" keeps=writers verdict=REFUTED level=checked-ir instance="ir:choose" lost-update="answer" parent-writers=18:1,19:15 candidate-writers=none lost-update="picked" parent-writers=17:1 candidate-writers=none' \
-    "${nested[@]}" 'claim "value@nested" keeps=writers verdict=REFUTED level=checked-ir instance="ir:nested" lost-update="best" parent-writers=30:1,40:25 candidate-writers=none lost-update="cell" parent-writers=34:1,38:13 candidate-writers=none lost-update="row" parent-writers=31:1,41:9 candidate-writers=none lost-update="sum" parent-writers=33:1,37:13 candidate-writers=none' \
-    "${pick[@]}" 'claim "value@pick" keeps=writers verdict=REFUTED level=checked-ir instance="ir:pick" lost-update="index" parent-writers=4:1,7:9 candidate-writers=none lost-update="total" parent-writers=2:1,10:9 candidate-writers=none lost-update="value" parent-writers=6:1 candidate-writers=none' \
-    "${route[@]}" 'claim "value@route" keeps=writers verdict=REFUTED level=checked-ir instance="ir:route" lost-update="found" parent-writers=53:1,57:28 candidate-writers=none lost-update="index" parent-writers=52:1,56:9 candidate-writers=none lost-update="last" parent-writers=51:1,58:27 candidate-writers=none lost-update="value" parent-writers=55:1 candidate-writers=none' \
-    "${search[@]}" 'claim "value@search" keeps=writers verdict=REFUTED level=checked-ir instance="ir:search" lost-update="at" parent-writers=63:1,68:42,71:9 candidate-writers=none lost-update="row" parent-writers=64:1,72:9 candidate-writers=none' \
-    "${through[@]}" 'claim "value@through" keeps=writers verdict=REFUTED level=checked-ir instance="ir:through" lost-update="slots" parent-writers=24:1,26:5 candidate-writers=none lost-update="step" parent-writers=25:1 candidate-writers=none' \
-    -- 'changes writers of value@choose' 'changes writers of value@nested' 'changes writers of value@pick' 'changes writers of value@route' 'changes writers of value@search' 'changes writers of value@through'
+accept \
+    "${choose[@]}" 'claim "value@choose" advises=writers verdict=REFUTED level=checked-ir instance="ir:choose" lost-update="answer" parent-writers=18:1,19:15 candidate-writers=none lost-update="picked" parent-writers=17:1 candidate-writers=none' \
+    "${nested[@]}" 'claim "value@nested" advises=writers verdict=REFUTED level=checked-ir instance="ir:nested" lost-update="best" parent-writers=30:1,40:25 candidate-writers=none lost-update="cell" parent-writers=34:1,38:13 candidate-writers=none lost-update="row" parent-writers=31:1,41:9 candidate-writers=none lost-update="sum" parent-writers=33:1,37:13 candidate-writers=none' \
+    "${pick[@]}" 'claim "value@pick" advises=writers verdict=REFUTED level=checked-ir instance="ir:pick" lost-update="index" parent-writers=4:1,7:9 candidate-writers=none lost-update="total" parent-writers=2:1,10:9 candidate-writers=none lost-update="value" parent-writers=6:1 candidate-writers=none' \
+    "${route[@]}" 'claim "value@route" advises=writers verdict=REFUTED level=checked-ir instance="ir:route" lost-update="found" parent-writers=53:1,57:28 candidate-writers=none lost-update="index" parent-writers=52:1,56:9 candidate-writers=none lost-update="last" parent-writers=51:1,58:27 candidate-writers=none lost-update="value" parent-writers=55:1 candidate-writers=none' \
+    "${search[@]}" 'claim "value@search" advises=writers verdict=REFUTED level=checked-ir instance="ir:search" lost-update="at" parent-writers=63:1,68:42,71:9 candidate-writers=none lost-update="row" parent-writers=64:1,72:9 candidate-writers=none' \
+    "${through[@]}" 'claim "value@through" advises=writers verdict=REFUTED level=checked-ir instance="ir:through" lost-update="slots" parent-writers=24:1,26:5 candidate-writers=none lost-update="step" parent-writers=25:1 candidate-writers=none'
 # The lost update outside a loop: the write in the branch replaced the first one
 # on one path only, and the new binding takes it away on that path.
 change shapes-branch-shadowed <<'CHANGE'
@@ -350,9 +371,8 @@ replace body clamp {
 }
 CHANGE
 mapfile -t clamp < <(proven value@clamp)
-refuse E_EDIT_CLAIM 'no source was published' "${clamp[@]}" \
-    'claim "value@clamp" keeps=writers verdict=REFUTED level=checked-ir instance="ir:clamp" lost-update="result" parent-writers=46:1,47:22 candidate-writers=46:1 new-binding-never-read=47:5' \
-    -- 'changes writers of value@clamp'
+accept "${clamp[@]}" \
+    'claim "value@clamp" advises=writers verdict=REFUTED level=checked-ir instance="ir:clamp" lost-update="result" parent-writers=46:1,47:22 candidate-writers=46:1 new-binding-never-read=47:5'
 change shapes-branch-kept <<'CHANGE'
 change "compare from the other side"
 replace body clamp {
@@ -361,8 +381,8 @@ replace body clamp {
     result
 }
 CHANGE
-accept "${clamp[@]}" 'claim "value@clamp" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1'
-# A renamed local is a new name: the claim as stated is false, and one line gives it up.
+accept "${clamp[@]}" 'claim "value@clamp" advises=writers verdict=PROVEN level=checked-ir instances=1 names=1'
+# A renamed local is a new name: the row is REFUTED though nothing is lost.
 change shapes-renamed <<'CHANGE'
 change "call the sum a sum"
 replace body choose {
@@ -372,10 +392,9 @@ replace body choose {
     outcome
 }
 CHANGE
-refuse E_EDIT_CLAIM 'no source was published' "${choose[@]}" \
-    'claim "value@choose" keeps=writers verdict=REFUTED level=checked-ir instance="ir:choose" lost-update="answer" parent-writers=18:1,19:15 candidate-writers=none' \
-    -- 'changes writers of value@choose'
-# The same count in another shape passes; the claim does not compare the values written.
+accept "${choose[@]}" \
+    'claim "value@choose" advises=writers verdict=REFUTED level=checked-ir instance="ir:choose" lost-update="answer" parent-writers=18:1,19:15 candidate-writers=none'
+# The same count in another shape is PROVEN; the row does not compare the values written.
 change shapes-reordered <<'CHANGE'
 change "count before the exits"
 replace body pick {
@@ -393,7 +412,7 @@ replace body pick {
     total
 }
 CHANGE
-accept "${pick[@]}" 'claim "value@pick" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3'
+accept "${pick[@]}" 'claim "value@pick" advises=writers verdict=PROVEN level=checked-ir instances=1 names=3'
 # A write through a mutable borrow counts as the assignment it replaces, and
 # taking it away is a lost update like any other.
 change shapes-borrowed <<'CHANGE'
@@ -405,7 +424,7 @@ replace body choose {
     answer
 }
 CHANGE
-accept "${choose[@]}" 'claim "value@choose" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+accept "${choose[@]}" 'claim "value@choose" advises=writers verdict=PROVEN level=checked-ir instances=1 names=2'
 change shapes-borrow-kept <<'CHANGE'
 change "another step"
 replace body through {
@@ -415,7 +434,7 @@ replace body through {
     slots + step
 }
 CHANGE
-accept "${through[@]}" 'claim "value@through" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+accept "${through[@]}" 'claim "value@through" advises=writers verdict=PROVEN level=checked-ir instances=1 names=2'
 change shapes-borrow-dropped <<'CHANGE'
 change "no bump"
 replace body through {
@@ -424,14 +443,13 @@ replace body through {
     slots + step
 }
 CHANGE
-refuse E_EDIT_CLAIM 'no source was published' "${through[@]}" \
-    'claim "value@through" keeps=writers verdict=REFUTED level=checked-ir instance="ir:through" lost-update="slots" parent-writers=24:1,26:5 candidate-writers=24:1' \
-    -- 'changes writers of value@through'
+accept "${through[@]}" \
+    'claim "value@through" advises=writers verdict=REFUTED level=checked-ir instance="ir:through" lost-update="slots" parent-writers=24:1,26:5 candidate-writers=24:1'
 
 # What the flow follows beyond named locals: a temporary that a method borrows
 # mutably (once), the iterator of a loop (widest), a write through a reference
 # parameter that is read back (store) or that only the caller reads (fill),
-# and the body of a closure (tally). Each cut is refused, each reshaping passes.
+# and the body of a closure (tally). Each cut is REFUTED, each reshaping PROVEN.
 # A closure binds its argument to `v` where it is written, so `v` has a writer,
 # and the cut leaves that writer deciding a branch only.
 project reach library <<'SOURCE'
@@ -515,13 +533,12 @@ mapfile -t once < <(proven value@once)
 mapfile -t store < <(proven value@store)
 mapfile -t tally < <(proven value@tally)
 mapfile -t widest < <(proven value@widest)
-refuse E_EDIT_CLAIM 'no source was published' \
-    "${fill[@]}" 'claim "value@fill" keeps=writers verdict=REFUTED level=checked-ir instance="ir:fill" lost-update="y" parent-writers=25:1 candidate-writers=none new-binding-never-read=25:1' \
-    "${once[@]}" 'claim "value@once" keeps=writers verdict=REFUTED level=checked-ir instance="ir:once" lost-update="x" parent-writers=7:1 candidate-writers=none new-binding-never-read=7:1' \
-    "${store[@]}" 'claim "value@store" keeps=writers verdict=REFUTED level=checked-ir instance="ir:store" lost-update="y" parent-writers=20:1 candidate-writers=none new-binding-never-read=20:1' \
-    "${tally[@]}" 'claim "value@tally" keeps=writers verdict=REFUTED level=checked-ir instance="ir:tally" lost-update="best" parent-writers=30:1,31:23 candidate-writers=30:1 new-binding-never-read=31:9 lost-update="v" parent-writers=29:16 candidate-writers=none' \
-    "${widest[@]}" 'claim "value@widest" keeps=writers verdict=REFUTED level=checked-ir instance="ir:widest" lost-update="floor" parent-writers=11:1 candidate-writers=none new-binding-never-read=11:1' \
-    -- 'changes writers of value@fill' 'changes writers of value@once' 'changes writers of value@store' 'changes writers of value@tally' 'changes writers of value@widest'
+accept \
+    "${fill[@]}" 'claim "value@fill" advises=writers verdict=REFUTED level=checked-ir instance="ir:fill" lost-update="y" parent-writers=25:1 candidate-writers=none new-binding-never-read=25:1' \
+    "${once[@]}" 'claim "value@once" advises=writers verdict=REFUTED level=checked-ir instance="ir:once" lost-update="x" parent-writers=7:1 candidate-writers=none new-binding-never-read=7:1' \
+    "${store[@]}" 'claim "value@store" advises=writers verdict=REFUTED level=checked-ir instance="ir:store" lost-update="y" parent-writers=20:1 candidate-writers=none new-binding-never-read=20:1' \
+    "${tally[@]}" 'claim "value@tally" advises=writers verdict=REFUTED level=checked-ir instance="ir:tally" lost-update="best" parent-writers=30:1,31:23 candidate-writers=30:1 new-binding-never-read=31:9 lost-update="v" parent-writers=29:16 candidate-writers=none' \
+    "${widest[@]}" 'claim "value@widest" advises=writers verdict=REFUTED level=checked-ir instance="ir:widest" lost-update="floor" parent-writers=11:1 candidate-writers=none new-binding-never-read=11:1'
 change reach-kept <<'CHANGE'
 change "the same flows, written the other way round"
 replace body once {
@@ -555,18 +572,18 @@ replace body tally {
     pick(a) + b
 }
 CHANGE
-accept "${fill[@]}" 'claim "value@fill" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
-    "${once[@]}" 'claim "value@once" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
-    "${store[@]}" 'claim "value@store" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
-    "${tally[@]}" 'claim "value@tally" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
-    "${widest[@]}" 'claim "value@widest" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=4'
+accept "${fill[@]}" 'claim "value@fill" advises=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
+    "${once[@]}" 'claim "value@once" advises=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
+    "${store[@]}" 'claim "value@store" advises=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
+    "${tally[@]}" 'claim "value@tally" advises=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
+    "${widest[@]}" 'claim "value@widest" advises=writers verdict=PROVEN level=checked-ir instances=1 names=4'
 
 # Writes that leave by another door: a destructor that stores what it was
 # given (flushed), a reference that a call stored in another argument (linked),
 # a captured local written in the body of the closure (bump), and a parameter
 # that is assigned anew after the caller's storage was written through it
-# (repoint, clear). Each cut takes one write away and is refused; the same
-# writes in another order pass. A cut body is one line shorter, so the
+# (repoint, clear). Each cut takes one write away and is REFUTED; the same
+# writes in another order are PROVEN. A cut body is one line shorter, so the
 # candidate's writes stand one line higher for every cut above them.
 project keep library <<'SOURCE'
 use std::cell::Cell;
@@ -656,13 +673,12 @@ mapfile -t clear < <(proven value@clear)
 mapfile -t flushed < <(proven value@flushed)
 mapfile -t linked < <(proven value@linked)
 mapfile -t repoint < <(proven value@repoint)
-refuse E_EDIT_CLAIM 'no source was published' \
-    "${bump[@]}" 'claim "value@bump" keeps=writers verdict=REFUTED level=checked-ir instance="ir:bump" lost-update="n" parent-writers=22:33,22:44 candidate-writers=20:33' \
-    "${clear[@]}" 'claim "value@clear" keeps=writers verdict=REFUTED level=checked-ir instance="ir:clear" lost-update="total" parent-writers=35:1,36:5 candidate-writers=32:1' \
-    "${flushed[@]}" 'claim "value@flushed" keeps=writers verdict=REFUTED level=checked-ir instance="ir:flushed" lost-update="total" parent-writers=7:1,8:5 candidate-writers=7:1' \
-    "${linked[@]}" 'claim "value@linked" keeps=writers verdict=REFUTED level=checked-ir instance="ir:linked" lost-update="total" parent-writers=15:1,16:5 candidate-writers=14:1' \
-    "${repoint[@]}" 'claim "value@repoint" keeps=writers verdict=REFUTED level=checked-ir instance="ir:repoint" lost-update="total" parent-writers=27:1,28:5 candidate-writers=25:1' \
-    -- 'changes writers of value@bump' 'changes writers of value@clear' 'changes writers of value@flushed' 'changes writers of value@linked' 'changes writers of value@repoint'
+accept \
+    "${bump[@]}" 'claim "value@bump" advises=writers verdict=REFUTED level=checked-ir instance="ir:bump" lost-update="n" parent-writers=22:33,22:44 candidate-writers=20:33' \
+    "${clear[@]}" 'claim "value@clear" advises=writers verdict=REFUTED level=checked-ir instance="ir:clear" lost-update="total" parent-writers=35:1,36:5 candidate-writers=32:1' \
+    "${flushed[@]}" 'claim "value@flushed" advises=writers verdict=REFUTED level=checked-ir instance="ir:flushed" lost-update="total" parent-writers=7:1,8:5 candidate-writers=7:1' \
+    "${linked[@]}" 'claim "value@linked" advises=writers verdict=REFUTED level=checked-ir instance="ir:linked" lost-update="total" parent-writers=15:1,16:5 candidate-writers=14:1' \
+    "${repoint[@]}" 'claim "value@repoint" advises=writers verdict=REFUTED level=checked-ir instance="ir:repoint" lost-update="total" parent-writers=27:1,28:5 candidate-writers=25:1'
 change keep-kept <<'CHANGE'
 change "the same writes, each sum turned round"
 replace body flushed {
@@ -700,11 +716,11 @@ replace body clear {
     slot = None;
 }
 CHANGE
-accept "${bump[@]}" 'claim "value@bump" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=4' \
-    "${clear[@]}" 'claim "value@clear" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
-    "${flushed[@]}" 'claim "value@flushed" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2' \
-    "${linked[@]}" 'claim "value@linked" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
-    "${repoint[@]}" 'claim "value@repoint" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3'
+accept "${bump[@]}" 'claim "value@bump" advises=writers verdict=PROVEN level=checked-ir instances=1 names=4' \
+    "${clear[@]}" 'claim "value@clear" advises=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
+    "${flushed[@]}" 'claim "value@flushed" advises=writers verdict=PROVEN level=checked-ir instances=1 names=2' \
+    "${linked[@]}" 'claim "value@linked" advises=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
+    "${repoint[@]}" 'claim "value@repoint" advises=writers verdict=PROVEN level=checked-ir instances=1 names=3'
 
 # What a local shares with others: a struct that keeps a host handle beside a
 # field of its own is still written when the field is (count), a write through
@@ -764,11 +780,10 @@ CHANGE
 mapfile -t back < <(proven value@back)
 mapfile -t count < <(proven value@count)
 mapfile -t fail < <(proven value@fail)
-refuse E_EDIT_CLAIM 'no source was published' \
-    "${back[@]}" 'claim "value@back" keeps=writers verdict=REFUTED level=checked-ir instance="ir:back" lost-update="total" parent-writers=12:1,14:5,15:5 candidate-writers=11:1,13:5' \
-    "${count[@]}" 'claim "value@count" keeps=writers verdict=REFUTED level=checked-ir instance="ir:count" lost-update="log" parent-writers=6:1,7:5,8:5 candidate-writers=6:1,7:5' \
-    "${fail[@]}" 'claim "value@fail" keeps=writers verdict=REFUTED level=checked-ir instance="ir:fail" lost-update="code" parent-writers=19:1,20:5 candidate-writers=17:1' \
-    -- 'changes writers of value@back' 'changes writers of value@count' 'changes writers of value@fail'
+accept \
+    "${back[@]}" 'claim "value@back" advises=writers verdict=REFUTED level=checked-ir instance="ir:back" lost-update="total" parent-writers=12:1,14:5,15:5 candidate-writers=11:1,13:5' \
+    "${count[@]}" 'claim "value@count" advises=writers verdict=REFUTED level=checked-ir instance="ir:count" lost-update="log" parent-writers=6:1,7:5,8:5 candidate-writers=6:1,7:5' \
+    "${fail[@]}" 'claim "value@fail" advises=writers verdict=REFUTED level=checked-ir instance="ir:fail" lost-update="code" parent-writers=19:1,20:5 candidate-writers=17:1'
 change aliases-kept <<'CHANGE'
 change "the same writes, each sum turned round"
 replace body count {
@@ -791,9 +806,9 @@ replace body fail {
     panic!("stop")
 }
 CHANGE
-accept "${back[@]}" 'claim "value@back" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2' \
-    "${count[@]}" 'claim "value@count" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
-    "${fail[@]}" 'claim "value@fail" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1'
+accept "${back[@]}" 'claim "value@back" advises=writers verdict=PROVEN level=checked-ir instances=1 names=2' \
+    "${count[@]}" 'claim "value@count" advises=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
+    "${fail[@]}" 'claim "value@fail" advises=writers verdict=PROVEN level=checked-ir instances=1 names=1'
 
 # What a closure shares with the body that makes it, and what one instruction
 # counts for. A closure that captured a local and a reference to it writes the
@@ -858,11 +873,10 @@ CHANGE
 mapfile -t alias < <(proven value@alias)
 mapfile -t fields < <(proven value@fields)
 mapfile -t shadowed < <(proven value@shadowed)
-refuse E_EDIT_CLAIM 'no source was published' \
-    "${alias[@]}" 'claim "value@alias" keeps=writers verdict=REFUTED level=checked-ir instance="ir:alias" lost-update="c" parent-writers=6:33,6:27,6:53,6:47,6:70 candidate-writers=6:33,6:27,6:47' \
-    "${fields[@]}" 'claim "value@fields" keeps=writers verdict=REFUTED level=checked-ir instance="ir:fields" lost-update="p" parent-writers=11:31,11:46,11:64 candidate-writers=11:31,11:46' \
-    "${shadowed[@]}" 'claim "value@shadowed" keeps=writers verdict=REFUTED level=checked-ir instance="ir:shadowed" lost-update="n" parent-writers=16:1,18:1,19:14,19:5,20:14,20:5,21:5 candidate-writers=16:1,18:1,19:14,19:5,20:5,22:5' \
-    -- 'changes writers of value@alias' 'changes writers of value@fields' 'changes writers of value@shadowed'
+accept \
+    "${alias[@]}" 'claim "value@alias" advises=writers verdict=REFUTED level=checked-ir instance="ir:alias" lost-update="c" parent-writers=6:33,6:27,6:53,6:47,6:70 candidate-writers=6:33,6:27,6:47' \
+    "${fields[@]}" 'claim "value@fields" advises=writers verdict=REFUTED level=checked-ir instance="ir:fields" lost-update="p" parent-writers=11:31,11:46,11:64 candidate-writers=11:31,11:46' \
+    "${shadowed[@]}" 'claim "value@shadowed" advises=writers verdict=REFUTED level=checked-ir instance="ir:shadowed" lost-update="n" parent-writers=16:1,18:1,19:14,19:5,20:14,20:5,21:5 candidate-writers=16:1,18:1,19:14,19:5,20:5,22:5'
 change captured-kept <<'CHANGE'
 change "every write kept beside the borrow that links"
 replace body alias {
@@ -888,9 +902,9 @@ replace body shadowed {
     keep.get() + n.get()
 }
 CHANGE
-accept "${alias[@]}" 'claim "value@alias" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=5' \
-    "${fields[@]}" 'claim "value@fields" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=4' \
-    "${shadowed[@]}" 'claim "value@shadowed" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+accept "${alias[@]}" 'claim "value@alias" advises=writers verdict=PROVEN level=checked-ir instances=1 names=5' \
+    "${fields[@]}" 'claim "value@fields" advises=writers verdict=PROVEN level=checked-ir instances=1 names=4' \
+    "${shadowed[@]}" 'claim "value@shadowed" advises=writers verdict=PROVEN level=checked-ir instances=1 names=2'
 
 # A loop that always overwrites still leaves the first write in the result
 # when the loop runs no time at all: the path that skips the loop.
@@ -916,9 +930,8 @@ replace body last {
     seen
 }
 CHANGE
-refuse E_EDIT_CLAIM 'no source was published' \
-    "${last[@]}" 'claim "value@last" keeps=writers verdict=REFUTED level=checked-ir instance="ir:last" lost-update="seen" parent-writers=2:1,3:23 candidate-writers=2:1 new-binding-never-read=3:5 lost-update="v" parent-writers=3:5 candidate-writers=none' \
-    -- 'changes writers of value@last'
+accept \
+    "${last[@]}" 'claim "value@last" advises=writers verdict=REFUTED level=checked-ir instance="ir:last" lost-update="seen" parent-writers=2:1,3:23 candidate-writers=2:1 new-binding-never-read=3:5 lost-update="v" parent-writers=3:5 candidate-writers=none'
 change overwritten-kept <<'CHANGE'
 change "name what was seen first"
 replace body last {
@@ -927,7 +940,7 @@ replace body last {
     seen
 }
 CHANGE
-accept "${last[@]}" 'claim "value@last" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+accept "${last[@]}" 'claim "value@last" advises=writers verdict=PROVEN level=checked-ir instances=1 names=2'
 
 # A function declared in a block is named by the count of blocks above it, and a
 # function a macro generates has no text of its own. Both are still compared.
@@ -956,28 +969,26 @@ mapfile -t first < <(proven value@first)
 mapfile -t f < <(proven value@f)
 mapfile -t g < <(proven 'value@$block0::g')
 change inner-shifted < <(shifted 'if v > best { let best = v; }')
-refuse E_EDIT_CLAIM 'no source was published' \
-    "${g[@]}" 'claim "value@$block0::g" keeps=writers verdict=REFUTED level=checked-ir instance="ir:$block0::g" lost-update="best" parent-writers=4:1,5:23 candidate-writers=4:1 new-binding-never-read=5:9' \
-    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
-    "${first[@]}" 'claim "value@first" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
-    -- 'changes writers of value@$block0::g'
+accept \
+    "${g[@]}" 'claim "value@$block0::g" advises=writers verdict=REFUTED level=checked-ir instance="ir:$block0::g" lost-update="best" parent-writers=4:1,5:23 candidate-writers=4:1 new-binding-never-read=5:9' \
+    "${f[@]}" 'claim "value@f" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    "${first[@]}" 'claim "value@first" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 change inner-shifted-kept < <(shifted 'if best < v { best = v; }')
-accept "${g[@]}" 'claim "value@$block0::g" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
-    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
-    "${first[@]}" 'claim "value@first" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+accept "${g[@]}" 'claim "value@$block0::g" advises=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
+    "${f[@]}" 'claim "value@f" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    "${first[@]}" 'claim "value@first" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 mapfile -t made < <(proven value@made)
 change macro-cut <<'CHANGE'
 change "made returns its argument"
 replace item macro-invocation:0 { def!(made, a, { let x = a + 1usize; a }); }
 CHANGE
-refuse E_EDIT_CLAIM 'no source was published' \
-    "${made[@]}" 'claim "value@made" keeps=writers verdict=REFUTED level=checked-ir instance="ir:made" lost-update="x" parent-writers=11:15 candidate-writers=none new-binding-never-read=11:15' \
-    -- 'changes writers of value@made'
+accept \
+    "${made[@]}" 'claim "value@made" advises=writers verdict=REFUTED level=checked-ir instance="ir:made" lost-update="x" parent-writers=11:15 candidate-writers=none new-binding-never-read=11:15'
 change macro-kept <<'CHANGE'
 change "made adds from the other side"
 replace item macro-invocation:0 { def!(made, a, { let x = 1usize + a; x }); }
 CHANGE
-accept "${made[@]}" 'claim "value@made" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1'
+accept "${made[@]}" 'claim "value@made" advises=writers verdict=PROVEN level=checked-ir instances=1 names=1'
 
 # A block added above renumbers the implementation blocks, and with them the
 # identity of every instance below. The instances of one item are still paired.
@@ -1001,7 +1012,7 @@ add to main.vva before "type@Held" {
 replace body "Held<'a>::get" { *self.value + 0i64 }
 CHANGE
 mapfile -t held < <(proven "Held<'a>::get")
-accept "${held[@]}" "claim \"Held<'a>::get\" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0"
+accept "${held[@]}" "claim \"Held<'a>::get\" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0"
 
 # Two blocks of one function each declare `helper`, so the item and the name
 # do not single one out, and the block ordinal is no guide: a block added above
@@ -1020,13 +1031,13 @@ pub fn main() -> i32 { f(1i32) }
 SOURCE
 mapfile -t f < <(proven value@f)
 unpaired() {
-    printf 'claim "value@$block0::helper" keeps=%s verdict=UNDECIDED level=checked-ir%s reason=inner-function-not-paired\n' \
-        contracts '' authority '' callers " $asks" writers ''
+    printf 'claim "value@$block0::helper" %s verdict=UNDECIDED level=checked-ir%s reason=inner-function-not-paired\n' \
+        keeps=contracts '' keeps=authority '' keeps=callers " $asks" advises=writers ''
 }
 mapfile -t helper < <(unpaired)
-# every CLAIM...: the line that gives up each claim of both helpers.
+# every CLAIM...: the line that gives up each kept claim of both helpers.
 every() { printf 'changes %s of value@$block0::helper\n' "$@"; printf 'changes %s of value@$block1::helper\n' "$@"; }
-mapfile -t lines < <(every contracts authority callers writers)
+mapfile -t lines < <(every contracts authority callers)
 change helpers-added-above <<'CHANGE'
 change "a third helper above, the first one a write shorter"
 replace body f {
@@ -1037,7 +1048,7 @@ replace body f {
 }
 CHANGE
 refuse E_EDIT_CLAIM 'no source was published' "${helper[@]}" "${helper[@]//block0/block1}" \
-    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2' \
+    "${f[@]}" 'claim "value@f" advises=writers verdict=PROVEN level=checked-ir instances=1 names=2' \
     -- "${lines[@]}"
 # The line of `b` is as it was, so its helper is found in the third block. The
 # line of `a` shares more words with the new first line than with its own.
@@ -1054,7 +1065,7 @@ replace body f {
     a * 100i32 + b + z
 }
 CHANGE
-accept "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+accept "${f[@]}" 'claim "value@f" advises=writers verdict=PROVEN level=checked-ir instances=1 names=2'
 account 'account level=source-claim paired=1 not-matched=0 excluded=1' \
     'account "value@f" paired="value@f" place=same' \
     'account "value@$block0::other" excluded reason=added'
@@ -1070,11 +1081,10 @@ replace body f {
 CHANGE
 mapfile -t first < <(proven 'value@$block0::helper')
 mapfile -t second < <(proven 'value@$block1::helper')
-refuse E_EDIT_CLAIM 'no source was published' \
-    "${first[@]}" 'claim "value@$block0::helper" keeps=writers verdict=REFUTED level=checked-ir instance="ir:$block0::helper" lost-update="t" parent-writers=2:15,2:57,2:71 candidate-writers=2:15,2:57' \
-    "${second[@]}" 'claim "value@$block1::helper" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
-    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2' \
-    -- 'changes writers of value@$block0::helper'
+accept \
+    "${first[@]}" 'claim "value@$block0::helper" advises=writers verdict=REFUTED level=checked-ir instance="ir:$block0::helper" lost-update="t" parent-writers=2:15,2:57,2:71 candidate-writers=2:15,2:57' \
+    "${second[@]}" 'claim "value@$block1::helper" advises=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
+    "${f[@]}" 'claim "value@f" advises=writers verdict=PROVEN level=checked-ir instances=1 names=2'
 account 'account level=source-claim paired=3 not-matched=0 excluded=0' \
     'account "value@$block0::helper" paired="value@$block0::helper" place=same' \
     'account "value@$block1::helper" paired="value@$block1::helper" place=same' \
@@ -1086,8 +1096,8 @@ account 'account level=source-claim paired=3 not-matched=0 excluded=0' \
 # move, so the pairing is not held, and the first helper, whose name is gone,
 # is one of several. When the new helper is a copy of the old text, the order
 # finds nothing altered at all, and the text still shows the helper touched.
-# The cut alone is refused with its evidence, and an edit in place that keeps
-# the writes passes.
+# The cut alone is REFUTED with its evidence, and an edit in place that keeps
+# the writes is PROVEN.
 project placed plain <<'SOURCE'
 fn f(x: i32) -> i32 {
     let a = {
@@ -1121,12 +1131,12 @@ places=('account level=source-claim paired=1 not-matched=2 excluded=0'
     'account "value@f" paired="value@f" place=same')
 change placed-cut-beside-swap < <(swapped 't = t + 5i32;' 't = t * 7i32;')
 refuse E_EDIT_CLAIM 'no source was published' "${helper[@]}" "${helper[@]//block0/block1}" \
-    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
+    "${f[@]}" 'claim "value@f" advises=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
     -- "${lines[@]}"
 account "${places[@]}"
 change placed-cut-beside-copy < <(swapped 't = t + 1i32;' 't = t * 2i32;')
 refuse E_EDIT_CLAIM 'no source was published' "${helper[@]}" "${helper[@]//block0/block1}" \
-    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
+    "${f[@]}" 'claim "value@f" advises=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
     -- "${lines[@]}"
 account "${places[@]}"
 # placed STATEMENT: the body of `f` with one statement in place of the doubling.
@@ -1136,13 +1146,12 @@ placed() {
     printf '        let once = helper(x);\n        once\n    };\n    a + b\n}\n'
 }
 change placed-cut-only < <(placed 'a write less' '')
-refuse E_EDIT_CLAIM 'no source was published' \
-    "${second[@]}" 'claim "value@$block1::helper" keeps=writers verdict=REFUTED level=checked-ir instance="ir:$block1::helper" lost-update="t" parent-writers=8:1,9:13,10:13 candidate-writers=8:1,9:13' \
-    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
-    -- 'changes writers of value@$block1::helper'
+accept \
+    "${second[@]}" 'claim "value@$block1::helper" advises=writers verdict=REFUTED level=checked-ir instance="ir:$block1::helper" lost-update="t" parent-writers=8:1,9:13,10:13 candidate-writers=8:1,9:13' \
+    "${f[@]}" 'claim "value@f" advises=writers verdict=PROVEN level=checked-ir instances=1 names=3'
 change placed-kept < <(placed 'three times' $'            t = t * 3i32;\n')
-accept "${second[@]}" 'claim "value@$block1::helper" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
-    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3'
+accept "${second[@]}" 'claim "value@$block1::helper" advises=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
+    "${f[@]}" 'claim "value@f" advises=writers verdict=PROVEN level=checked-ir instances=1 names=3'
 account 'account level=source-claim paired=2 not-matched=0 excluded=0' \
     'account "value@$block1::helper" paired="value@$block1::helper" place=same' \
     'account "value@f" paired="value@f" place=same'
@@ -1182,12 +1191,11 @@ CHANGE
 mapfile -t mid < <(proven 'value@$block0::mid')
 mapfile -t g < <(proven value@g)
 change copied-cut < <(copied 'a write less, the old text elsewhere' '')
-refuse E_EDIT_CLAIM 'no source was published' \
-    "${mid[@]}" 'claim "value@$block0::mid" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
-    "${second[@]}" 'claim "value@$block1::helper" keeps=writers verdict=REFUTED level=checked-ir instance="ir:$block1::helper" lost-update="t" parent-writers=3:9,3:51,3:65 candidate-writers=3:9,3:51' \
-    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
-    "${g[@]}" 'claim "value@g" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
-    -- 'changes writers of value@$block1::helper'
+accept \
+    "${mid[@]}" 'claim "value@$block0::mid" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    "${second[@]}" 'claim "value@$block1::helper" advises=writers verdict=REFUTED level=checked-ir instance="ir:$block1::helper" lost-update="t" parent-writers=3:9,3:51,3:65 candidate-writers=3:9,3:51' \
+    "${f[@]}" 'claim "value@f" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    "${g[@]}" 'claim "value@g" advises=writers verdict=PROVEN level=checked-ir instances=1 names=1'
 account 'account level=source-claim paired=4 not-matched=0 excluded=2' \
     'account "value@$block0::mid" paired="value@$block0::mid" place=same' \
     'account "value@$block1::helper" paired="value@$block1::helper" place=same' \
@@ -1196,7 +1204,7 @@ account 'account level=source-claim paired=4 not-matched=0 excluded=2' \
     'account "value@$block2::mid" excluded reason=added' \
     'account "value@$block3::helper" excluded reason=added'
 change copied-kept < <(copied 'the same text elsewhere' 't = t * 2i32; ')
-accept "${g[@]}" 'claim "value@g" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1'
+accept "${g[@]}" 'claim "value@g" advises=writers verdict=PROVEN level=checked-ir instances=1 names=1'
 account 'account level=source-claim paired=1 not-matched=0 excluded=2' \
     'account "value@g" paired="value@g" place=same' \
     'account "value@$block2::mid" excluded reason=added' \
@@ -1225,11 +1233,10 @@ linked() {
     printf '    n.set(n.get() + 3i32);\n%s    m.set(m.get() + 1i32);\n    m.set(m.get() + 1i32);\n    n.get() + m.get()\n}\n' "$2"
 }
 change linked-cut < <(linked 'borrow both, double no more' '')
-refuse E_EDIT_CLAIM 'no source was published' "${f[@]}" \
-    'claim "value@f" keeps=writers verdict=REFUTED level=checked-ir instance="ir:f" lost-update="n" parent-writers=3:1,5:11,5:5,6:11,6:5 candidate-writers=3:1,6:11,6:5,9:5' \
-    -- 'changes writers of value@f'
+accept "${f[@]}" \
+    'claim "value@f" advises=writers verdict=REFUTED level=checked-ir instance="ir:f" lost-update="n" parent-writers=3:1,5:11,5:5,6:11,6:5 candidate-writers=3:1,6:11,6:5,9:5'
 change linked-kept < <(linked 'borrow both' $'    n.set(n.get() * 2i32);\n')
-accept "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+accept "${f[@]}" 'claim "value@f" advises=writers verdict=PROVEN level=checked-ir instances=1 names=2'
 
 # The same in the body of a closure: two captures are not one storage because
 # one closure holds both. The doubling moves from `n` to `m`.
@@ -1250,11 +1257,10 @@ moved() {
     printf '    let step = |d: i32| { n.set(n.get() + d); %s m.set(m.get() + 1i32); };\n    step(3i32);\n    n.get() * 10i32 + m.get()\n}\n' "$2"
 }
 change moved-cut < <(moved 'double the other cell' 'm.set(m.get() * 2i32);')
-refuse E_EDIT_CLAIM 'no source was published' "${f[@]}" \
-    'claim "value@f" keeps=writers verdict=REFUTED level=checked-ir instance="ir:f" lost-update="n" parent-writers=5:33,5:27,5:53,5:47 candidate-writers=5:33,5:27' \
-    -- 'changes writers of value@f'
+accept "${f[@]}" \
+    'claim "value@f" advises=writers verdict=REFUTED level=checked-ir instance="ir:f" lost-update="n" parent-writers=5:33,5:27,5:53,5:47 candidate-writers=5:33,5:27'
 change moved-kept < <(moved 'three times' 'n.set(n.get() * 3i32);')
-accept "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=6'
+accept "${f[@]}" 'claim "value@f" advises=writers verdict=PROVEN level=checked-ir instances=1 names=6'
 
 # 4. Contracts and callers, in both directions, and a generic function nothing instantiates.
 project promises plain <<'SOURCE'
@@ -1271,7 +1277,7 @@ promise() {
 step_rest=(
     'claim "value@step" keeps=authority verdict=PROVEN level=checked-ir instances=1'
     'claim "value@step" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1'
-    'claim "value@step" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+    'claim "value@step" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 )
 # More inputs and a stronger promise serve every old caller: only the contract text changed.
 change promises-weaker-requires < <(promise 'serve one too' 'n >= 1' 'result >= 1' '')
@@ -1300,10 +1306,10 @@ replace body spare { let kept = value; kept }
 CHANGE
 undecided=()
 for kind in contracts authority callers writers; do
-    undecided+=("claim \"value@spare\" keeps=$kind verdict=UNDECIDED level=checked-ir$([[ $kind != callers ]] || echo " $asks") reason=no-checked-instance")
+    undecided+=("claim \"value@spare\" $([[ $kind == writers ]] && echo advises || echo keeps)=$kind verdict=UNDECIDED level=checked-ir$([[ $kind != callers ]] || echo " $asks") reason=no-checked-instance")
 done
 refuse E_EDIT_CLAIM 'no source was published' "${undecided[@]}" -- 'changes contracts of value@spare' \
-    'changes authority of value@spare' 'changes callers of value@spare' 'changes writers of value@spare'
+    'changes authority of value@spare' 'changes callers of value@spare'
 # A changed signature leaves the callers claim undecided; the caller is altered in the same change.
 change promises-signature <<'CHANGE'
 change "a second argument"
@@ -1316,11 +1322,11 @@ fn step(n: i64, by: i64) -> i64 { n - by }
 replace body main { step(4i64, 1i64) }
 CHANGE
 mapfile -t main_kept < <(proven value@main)
-accept "${main_kept[@]}" 'claim "value@main" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+accept "${main_kept[@]}" 'claim "value@main" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
     'claim "value@step" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     'claim "value@step" keeps=authority verdict=PROVEN level=checked-ir instances=1' \
     'claim "value@step" gives-up=callers verdict=UNDECIDED level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now reason=signature-changed same-signature=VIOLATED instance="ir:step"' \
-    'claim "value@step" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+    'claim "value@step" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 
 # A type the signature names gains a field. The signature is the same as
 # written and no contract observes it, so the callers are kept.
@@ -1346,11 +1352,11 @@ CHANGE
 accept 'claim "Pile::count" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     'claim "Pile::count" keeps=authority verdict=PROVEN level=checked-ir instances=1' \
     'claim "Pile::count" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1 signature=as-written' \
-    'claim "Pile::count" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    'claim "Pile::count" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
     'claim "value@main" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     'claim "value@main" keeps=authority verdict=PROVEN level=checked-ir instances=1' \
     'claim "value@main" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1' \
-    'claim "value@main" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1'
+    'claim "value@main" advises=writers verdict=PROVEN level=checked-ir instances=1 names=1'
 # The struct carries no claim, and the account says so.
 account 'account level=source-claim paired=2 not-matched=0 excluded=1' \
     'account "Pile::count" paired="Pile::count" place=same' \
@@ -1372,13 +1378,13 @@ refuse E_EDIT_CLAIM 'no source was published' \
     'claim "value@report" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     "claim \"value@report\" keeps=authority $gained" \
     'claim "value@report" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1' \
-    'claim "value@report" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    'claim "value@report" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
     -- 'changes authority of value@report'
 change effects-given-up < <(loud $'changes authority of report\n')
 accept 'claim "value@report" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     "claim \"value@report\" gives-up=authority $gained" \
     'claim "value@report" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1' \
-    'claim "value@report" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+    'claim "value@report" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 
 # A closure the function hands back is part of what the function may do.
 project handed library <<'SOURCE'
@@ -1394,13 +1400,13 @@ refuse E_EDIT_CLAIM 'no source was published' \
     'claim "value@make" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     'claim "value@make" keeps=authority verdict=REFUTED level=checked-ir instance="ir:make" gained="stdout_write"' \
     'claim "value@make" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1' \
-    'claim "value@make" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    'claim "value@make" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
     -- 'changes authority of value@make'
 change handed-kept <<'CHANGE'
 change "the returned closure adds two"
 replace body make { move |o: &mut Stdout| { value + 2i64 } }
 CHANGE
-accept "${make[@]}" 'claim "value@make" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+accept "${make[@]}" 'claim "value@make" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 
 # A value whose destructor writes, built and handed back, is something the
 # function gives its caller to end. A destructor that reaches no host operation
@@ -1421,13 +1427,13 @@ replace body arm { let code = b; Slot::Full(Line { out, b: code }) }
 CHANGE
 refuse E_EDIT_CLAIM 'no source was published' \
     "${arm[0]}" 'claim "value@arm" keeps=authority verdict=REFUTED level=checked-ir instance="ir:arm" gained="stdout_write"' "${arm[2]}" \
-    'claim "value@arm" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    'claim "value@arm" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
     -- 'changes authority of value@arm'
 change ended-kept <<'CHANGE'
 change "hand back a value that ends quietly"
 replace body arm { let code = b; Slot::Still(Quiet { b: code }) }
 CHANGE
-accept "${arm[@]}" 'claim "value@arm" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+accept "${arm[@]}" 'claim "value@arm" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 
 # The same value built behind a call through an erased value: the call may be
 # a call of any function the program puts behind that trait, so what `make`
@@ -1453,13 +1459,13 @@ replace body arm { let code = b; maker.make(out, code) }
 CHANGE
 refuse E_EDIT_CLAIM 'no source was published' \
     "${arm[0]}" 'claim "value@arm" keeps=authority verdict=REFUTED level=checked-ir instance="ir:arm" gained="stdout_write"' "${arm[2]}" \
-    'claim "value@arm" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    'claim "value@arm" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
     -- 'changes authority of value@arm'
 change built-kept <<'CHANGE'
 change "let the calm one build a quiet value"
 replace body arm { let code = b; calm.rest(code) }
 CHANGE
-accept "${arm[@]}" 'claim "value@arm" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+accept "${arm[@]}" 'claim "value@arm" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 
 # 6. The written form: every operation, source that holds braces in strings,
 # characters and comments, and a module named by its file.
@@ -1499,11 +1505,11 @@ apply
 claims "$fixture/out" 'claim "value@b::three" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     'claim "value@b::three" keeps=authority verdict=PROVEN level=checked-ir instances=1' \
     'claim "value@b::three" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1' \
-    'claim "value@b::three" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    'claim "value@b::three" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
     'claim "value@main" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     'claim "value@main" keeps=authority verdict=PROVEN level=checked-ir instances=1' \
     'claim "value@main" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1' \
-    'claim "value@main" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' || fail 'unexpected claim rows'
+    'claim "value@main" advises=writers verdict=PROVEN level=checked-ir instances=1 names=1' || fail 'unexpected claim rows'
 grep -Fxq 'change title="every operation" operations=5 departures=0' "$fixture/out" || fail 'missing change row'
 # Added and removed functions carry no claim; each has its line.
 account 'account level=source-claim paired=2 not-matched=0 excluded=4' \
@@ -1581,8 +1587,8 @@ replace body other {
 CHANGE
 mapfile -t kind < <(proven value@kind)
 mapfile -t other < <(proven value@other)
-accept "${kind[@]}" 'claim "value@kind" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
-    "${other[@]}" 'claim "value@other" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+accept "${kind[@]}" 'claim "value@kind" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    "${other[@]}" 'claim "value@other" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 
 # 7. A library file. The two programs are compared as SOURCE demands them, and
 # every library body of the candidate is admitted in a pass of its own. Where
@@ -1621,14 +1627,14 @@ change library-claims-called <<'CHANGE'
 change "double by multiplying"
 replace body std::double { value * 2i64 }
 CHANGE
-accept "${double[@]}" 'claim "value@std::double" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+accept "${double[@]}" 'claim "value@std::double" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 validation 'all library-comparison=demanded'
 # A claim about a function SOURCE never calls is decided with every library body.
 change library-claims-uncalled <<'CHANGE'
 change "one more"
 replace body std::spare { double(value) + 2i64 }
 CHANGE
-accept "${spare[@]}" 'claim "value@std::spare" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+accept "${spare[@]}" 'claim "value@std::spare" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 validation all
 change library-claims-uncalled-refused <<'CHANGE'
 change "spare wants a positive value"
@@ -1640,7 +1646,7 @@ CHANGE
 narrowed='verdict=REFUTED level=checked-ir instance="ir:std::spare" changed=requires'
 refuse E_EDIT_CLAIM 'no source was published' "claim \"value@std::spare\" keeps=contracts $narrowed" "${spare[1]}" \
     "claim \"value@std::spare\" keeps=callers ${narrowed/checked-ir/checked-ir $asks} lost-input=\"value=0\"" \
-    'claim "value@std::spare" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    'claim "value@std::spare" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
     -- 'changes contracts of value@std::spare' 'changes callers of value@std::spare'
 # The change itself takes away the only call: the comparison starts again whole.
 change library-claims-call-removed <<'CHANGE'
@@ -1649,8 +1655,8 @@ replace body main { 8i64 }
 replace body std::double { value * 2i64 }
 CHANGE
 mapfile -t main_lib < <(proven value@main)
-accept "${main_lib[@]}" 'claim "value@main" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
-    "${double[@]}" 'claim "value@std::double" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+accept "${main_lib[@]}" 'claim "value@main" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    "${double[@]}" 'claim "value@std::double" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 validation all
 request library-require <<'JSON'
 {"version":1,"operations":[{"op":"replace-body","id":"std::double","source":"{ value * 2i64 }"}],
@@ -1658,5 +1664,5 @@ request library-require <<'JSON'
 JSON
 accept
 validation all
-printf 'ok change cases=%s; expected=87 %s\n' "$cases" "$([[ $cases == 87 ]] && echo complete || echo partial)"
-[[ $cases == 87 ]]
+printf 'ok change cases=%s; expected=88 %s\n' "$cases" "$([[ $cases == 88 ]] && echo complete || echo partial)"
+[[ $cases == 88 ]]

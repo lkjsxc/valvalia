@@ -1,8 +1,9 @@
 //! The claims of a written change. Every function whose authored text the
 //! change alters, and which has a body on both sides, is claimed to keep its
-//! contracts, its authority, its callers and its writers, unless the change
-//! gives a claim up in writing. Both programs were admitted whole before this
-//! runs; a claim decides nothing about admission.
+//! contracts, its authority and its callers, unless the change gives a claim
+//! up in writing. Its writers are decided and printed as advice: that row
+//! refuses nothing. Both programs were admitted whole before this runs; a
+//! claim decides nothing about admission.
 //!
 //! Before any claim comes the account: what the change touched, and what
 //! became of each function. A function whose pairing is not sure has its
@@ -22,6 +23,14 @@ pub struct Departure {
 
 pub fn claim(name: &str) -> bool {
     matches!(name, "contracts" | "authority" | "callers" | "writers")
+}
+
+/// A claim whose row is printed and refuses nothing. The writer analysis has
+/// passed changes that lose a feeding write in every attack made on it, so it
+/// is evidence to read. It becomes a kept claim again when a generated attack
+/// runs in the gate and finds none.
+fn advised(name: &str) -> bool {
+    name == "writers"
 }
 
 /// The identity as a change may write it: bare when it has no space, quote or brace.
@@ -719,7 +728,8 @@ fn writers(old: &Side<'_>, new: &Side<'_>) -> (&'static str, String) {
 
 /// The account, then one row per claim of every function it pairs or cannot
 /// match, and the lines that would give up each kept claim that is not PROVEN.
-/// A claim given up is still decided.
+/// A claim given up is still decided. An advised claim asks for no line; the
+/// report ends by counting the advised rows that are not PROVEN.
 pub fn rows(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
     after: &semantic::Catalog, new: &crate::check::CheckedProgram, places: &super::places::Places,
     departures: &[Departure]) -> Result<(String, String), String> {
@@ -741,6 +751,7 @@ pub fn rows(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
     let old_effects = semantic_facts::reachable_effects(old);
     let new_effects = semantic_facts::reachable_effects(new);
     let mut missing = String::new();
+    let mut noted = 0usize;
     for entry in &functions {
         let identity = &entry.identity;
         let twin = &entry.twin;
@@ -762,17 +773,21 @@ pub fn rows(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
             let kept = !given.contains(&(identity.clone(), name.to_string()));
             // The direction asked: the opposite of `certificate --policy`.
             let asks = if name == "callers" { " asks=allowed-before=>allowed-now,promised-before=>promised-now" } else { "" };
-            report.push_str(&format!("claim {} {}={name} verdict={verdict} level=checked-ir{asks} {detail}\n",
-                semantic::quote(identity), if kept { "keeps" } else { "gives-up" }));
+            let stands = if !kept { "gives-up" } else if advised(name) { "advises" } else { "keeps" };
+            report.push_str(&format!("claim {} {stands}={name} verdict={verdict} level=checked-ir{asks} {detail}\n",
+                semantic::quote(identity)));
             if kept && verdict != "PROVEN" {
-                missing.push_str(&format!("\nchanges {name} of {}", spelled(identity)));
+                if advised(name) { noted += 1usize; }
+                else { missing.push_str(&format!("\nchanges {name} of {}", spelled(identity))); }
             }
         }
     }
+    if noted != 0usize { report.push_str(&format!("advice claim=writers not-proven={noted} refuses=nothing\n")); }
     Ok((report, missing))
 }
 
-/// The rows of a written change. A kept claim that is not PROVEN refuses it.
+/// The rows of a written change. A kept claim that is not PROVEN refuses it;
+/// an advised one does not.
 pub fn decide(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
     after: &semantic::Catalog, new: &crate::check::CheckedProgram, places: &super::places::Places,
     departures: &[Departure]) -> Result<String, String> {

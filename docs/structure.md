@@ -453,10 +453,11 @@ spelling of the file or ends it at a directory boundary, and must select one
 loaded module. One `add-item` may hold several items.
 
 **Every function whose text a written change alters, and which has a body
-before and after, is claimed to keep four things.** A JSON request and
-`--against` claim nothing. A function that a `macro_rules!` invocation
-generates counts when its generated body or signature differs; a derived
-function does not. A function is paired by its identity. A function declared
+before and after, is claimed to keep three things: its contracts, its
+authority and its callers. A fourth, its writers, is decided and printed as
+advice and refuses nothing.** A JSON request and `--against` claim nothing. A
+function that a `macro_rules!` invocation generates counts when its generated
+body or signature differs; a derived function does not. A function is paired by its identity. A function declared
 inside a block is not, because its identity counts the blocks above it: it is
 paired by the item it stands in, its name and its place among the functions
 of that name there, and only when the account below finds it in that place.
@@ -507,7 +508,7 @@ is compared by its ends alone, and fewer names are found again.
 | `contracts` | The ordered `requires` and `ensures` graphs are identical and observe the same slot types (`contracts-unchanged`). |
 | `authority` | The candidate reaches no host operation that the parent did not reach, cleanup included, and the declared ceiling is identical. What a function reaches includes every closure, every erased value and every value of a type with a destructor that it, or a function it calls, constructs: what it can hand to someone else to run or to end. A call through an erased value or a callable may be a call of any function that the program puts behind one of that type. A lost operation is shown and allowed. |
 | `callers` | The signature and return origins are the same, or the signature is the same as written, the contracts are identical, no clause observes a slot whose type changed and nothing is returned by reference (`signature=as-written`: a type it names changed under its name); the parent's `requires` imply the candidate's; the parent's `requires` and the candidate's `ensures` imply the parent's `ensures`. Every row says so: `asks=allowed-before=>allowed-now,promised-before=>promised-now`. `certificate --policy` asks the opposite about a precondition, whether every input allowed now was allowed before, so a stricter guard passes there and is refused here. |
-| `writers` | For every local name, at least as many of its writes may feed what the function hands on as in the parent, in its own body and in the body of each closure it makes. |
+| `writers` (advice) | For every local name, at least as many of its writes may feed what the function hands on as in the parent, in its own body and in the body of each closure it makes. |
 
 A *writer* of a named local is an instruction that assigns it whole, assigns a
 part of it, or may change its own storage through a mutable borrow (a call
@@ -552,11 +553,12 @@ A struct, tuple, array or vector is one local: `p.a` is computed from every
 write of `p`. The closures of the two bodies are paired in the order they are
 made; a different number of them is `UNDECIDED` (`reason=closures-changed`).
 
-Each claim prints one row, in the order above:
+Each prints one row, in the order above. A kept claim reads `keeps=`, the
+advice reads `advises=`:
 
 ```
 claim "value@planner::effort_days" keeps=callers verdict=REFUTED level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instance="ir:planner::effort_days" changed=requires lost-input="effort=1 capacity=1"
-claim "value@longest" keeps=writers verdict=REFUTED level=checked-ir instance="ir:longest" lost-update="best" parent-writers=9:1,11:32 candidate-writers=9:1 new-binding-never-read=11:9
+claim "value@longest" advises=writers verdict=REFUTED level=checked-ir instance="ir:longest" lost-update="best" parent-writers=9:1,11:32 candidate-writers=9:1 new-binding-never-read=11:9
 ```
 
 `PROVEN` needs every checked instance of the program SOURCE selects; a
@@ -573,8 +575,9 @@ instance (a generic function that nothing instantiates), a changed instance set,
 signature, an implication with neither proof nor refuting values, an inner
 function that cannot be paired, and a changed number of closures.
 
-Anything but `PROVEN` refuses with `E_EDIT_CLAIM` before publication, keeps
-source and writer state, and prints the line that gives the claim up:
+A kept claim that is anything but `PROVEN` refuses with `E_EDIT_CLAIM` before
+publication, keeps source and writer state, and prints the line that gives the
+claim up:
 
 ```
 changes callers of value@planner::effort_days
@@ -583,6 +586,23 @@ changes callers of value@planner::effort_days
 Written in the change, that line gives up one claim for one function. The
 claim is still decided and its row reads `gives-up=callers`. A line that names
 a function the change does not alter refuses with `E_EDIT_CHANGE`.
+
+The `writers` row refuses nothing and asks for no line. When it is `REFUTED`
+or `UNDECIDED` the change is published like any other, the row stands in the
+reply with its evidence, and one line after the rows counts such rows:
+
+```
+advice claim=writers not-proven=1 refuses=nothing
+```
+
+It is advice because the analysis behind it is not sound. Every attack made
+on it found changes that take a feeding write away and read `PROVEN`, and it
+calls a renamed local or two writes merged into one a lost update. A refusal
+would promise more than that holds. `writers` becomes a kept claim when a
+generated attack runs in the gate and finds no such change. Until then a
+`REFUTED` row names writes worth reading, and a `PROVEN` row proves nothing.
+`changes writers of ID` is still accepted, and the row then reads
+`gives-up=writers`; nothing needs that line.
 
 The claims compare two programs that the checker already admitted whole, and
 admit nothing themselves. Local names and the map from instance to item are the
@@ -597,12 +617,12 @@ A closure that captured a reference and not the local behind it writes no
 name in its own body; calling it is a write in the body that makes it. A
 parameter of a closure that refers to a local the closure also captured is a
 name of its own there: a write through it is no write of that local.
-A rewrite that merges two writes into one, or renames a local, makes the
-claim false as stated and needs its line. See [the change test](../tools/structure-change-test.sh).
+A rewrite that merges two writes into one, or renames a local, is `REFUTED`
+though nothing is lost. See [the change test](../tools/structure-change-test.sh).
 
 `valvalia compare CANDIDATE --against PARENT --claims` prints the same account and rows for
-two source trees, and the lines a written change between them would need. It
-refuses nothing.
+two source trees, and the lines a written change between them would need: none
+for `writers`. It refuses nothing.
 
 The basic operations are `replace-body`, `replace-item`, `replace-call`,
 `insert-statements`, `add-item`, `remove-item`, `rename` and `move`. Replacement source must parse as exactly
