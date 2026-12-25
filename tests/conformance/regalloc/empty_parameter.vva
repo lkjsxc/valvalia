@@ -1,0 +1,18 @@
+// expect: value 0
+// An empty aggregate parameter is not copied on entry, so the scalars beside it
+// keep the registers they arrive in.
+use std::marker::PhantomData;
+fn alone(x: usize, _: PhantomData<i64>) -> usize { x }
+fn first(_: PhantomData<i64>, x: usize) -> usize { x }
+fn between(a: usize, b: usize, e: [u8; 0], c: usize, d: usize) -> usize {
+    let _kept = e;
+    a * 1000 + b * 100 + c * 10 + d
+}
+fn beside_full(x: usize, _: [u8; 0], mut p: [u64; 4]) -> usize { p[1] = 5; x + p[1] as usize }
+pub fn probe() -> i32 {
+    if alone(3, PhantomData) != 3 { return 1; }
+    if first(PhantomData, 3) != 3 { return 2; }
+    if between(1, 2, [], 3, 4) != 1234 { return 3; }
+    if beside_full(3, [], [1, 2, 3, 4]) != 8 { return 4; }
+    0
+}

@@ -1883,7 +1883,8 @@ fn emit_function(
     }
     for index in 0..function.params {
         let storage = layout.storage(function.locals[index].ty);
-        if !storage.scalar && !indirect[index] {
+        // `arrival` leaves other parameters in DI and SI beside an empty aggregate.
+        if !storage.scalar && storage.bytes != 0 && !indirect[index] {
             a.lea(DI, BP, slots[index]);
             a.load(SI, BP, incoming[index]);
             let start = if a.copy_sites_enabled() { a.bytes.len() } else { 0usize };
