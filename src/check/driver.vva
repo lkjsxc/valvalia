@@ -306,6 +306,21 @@ fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
     if out.command == "--help" || out.command == "-h" || out.command == "delta" {
         return Ok(out);
     }
+    if out.command == "query" {
+        out.query.typed = out.query.identity.clone();
+        out.query.command = query_command(&values, false);
+        out.query.live_command = query_command(&values, true);
+        out.query.source_directory = out.source_directory.clone();
+        out.query.library_directory = out.library_directory.as_ref().map_or("library".to_string(), |value| value.clone());
+        if out.path.is_empty() {
+            // The question often names the file that is also the entry.
+            let entry = if out.query.identity.ends_with(".vva") && !out.query.identity.starts_with("$std/") { out.query.identity.clone() }
+                else { "ENTRY.vva".to_string() };
+            let mut command = format!("valvalia query {}", crate::semantic_query::shell(&entry));
+            for value in &values[1usize..] { command.push(' '); command.push_str(&crate::semantic_query::shell(value)); }
+            return Err(format!("E_USAGE a source or IR path is required: query takes the program's entry file (the file you check, run or build) before its options; next: {command}"));
+        }
+    }
     if out.source_directory.is_some() && out.command != "batch"
         && matches!(out.command.as_str(), "check" | "ir" | "build" | "build-entries" | "build-child" | "run" | "authority" | "residual" | "proof" | "proof-digest" | "query" | "test")
         && (out.path.ends_with(".vva") || out.path.ends_with(".vvair")) {
@@ -912,6 +927,41 @@ impl Stats {
     }
 }
 
+/// The query as typed without its question, so that a refusal can print the next
+/// command whole. `live` also leaves out the store, for a question of the source as it is now.
+fn query_command(values: &[String], live: bool) -> String {
+    let mut text = "valvalia".to_string();
+    let mut at = 0usize;
+    while at < values.len() {
+        let value = values[at].as_str();
+        if matches!(value, "--kind" | "--id" | "--depth" | "--limit" | "--bytes" | "--cursor")
+            || (live && matches!(value, "--store" | "--store-key" | "--store-bytes" | "--snapshot")) { at += 2usize; continue; }
+        if live && value == "--no-store" { at += 1usize; continue; }
+        text.push(' '); text.push_str(&crate::semantic_query::shell(value));
+        at += 1usize;
+    }
+    text
+}
+/// The query that reads this command's source now, without its question.
+fn source_query_command(options: &Options) -> String {
+    let mut text = format!("valvalia query {}", crate::semantic_query::shell(&options.path));
+    if let Some(directory) = &options.source_directory { text.push_str(&format!(" --source-dir {}", crate::semantic_query::shell(directory))); }
+    if let Some(directory) = &options.library_directory { text.push_str(&format!(" --library-dir {}", crate::semantic_query::shell(directory))); }
+    if options.no_library { text.push_str(" --no-library"); }
+    text
+}
+/// How to publish the index that a stored query reads, and how to ask without one.
+fn query_store_next(options: &Options) -> String {
+    let mut build = format!("valvalia build {}", crate::semantic_query::shell(&options.path));
+    if let Some(directory) = &options.source_directory { build.push_str(&format!(" --source-dir {}", crate::semantic_query::shell(directory))); }
+    if let Some(directory) = &options.library_directory { build.push_str(&format!(" --library-dir {}", crate::semantic_query::shell(directory))); }
+    if options.no_library { build.push_str(" --no-library"); }
+    build.push_str(&format!(" --index --store {} --store-key {} -o IMAGE",
+        crate::semantic_query::shell(options.store_directory.as_ref().map_or("STORE", |value| value.as_str())),
+        crate::semantic_query::shell(options.store_key.as_ref().map_or("KEY", |value| value.as_str()))));
+    format!("publish an index first with: {build}; next: {} --kind {} --id {} (no store: the source is read now)",
+        options.query.live_command, options.query.kind, crate::semantic_query::shell(&options.query.typed))
+}
 fn diagnostic_source_path(path: &str, options: &Options) -> String {
     if path.starts_with("$std/") {
         let directory = options.library_directory.as_ref().map_or("library", |value| value.as_str());
@@ -2276,9 +2326,14 @@ fn execute_source(world: &mut World, options: &Options, stats: &mut Stats, memo:
         return crate::test_generators::run(world, &options.tool_arguments);
     }
     if options.command == "query" {
+        if memo.store.is_none() {
+            if options.store_directory.is_none() && options.store_key.is_none() { return query_live(world, options, stats, memo); }
+            return Err(format!("E_QUERY_STORE query needs an authenticated --store and --store-key: an existing directory and a private 32-byte key file; {}", query_store_next(options)));
+        }
         let selector = crate::semantic_store::selector(&options.path, &options.source_directory, &options.library_directory, options.no_library, options.configuration);
         let store = memo.store.as_mut().ok_or("E_QUERY_STORE query needs an authenticated --store and --store-key")?;
-        let output = crate::semantic_query::run(store, &selector, &options.query)?;
+        let output = crate::semantic_query::run(store, &selector, &options.query)
+            .map_err(|problem: String| -> String { query_snapshot_hint(problem, options) })?;
         world.stdout().write(output.as_bytes());
         stats.mark("semantic_query")?;
         return Ok(0);
@@ -2373,7 +2428,13 @@ fn execute_source(world: &mut World, options: &Options, stats: &mut Stats, memo:
             }
         }
     }
-    let checked = compile(world, options, stats, memo)?;
+    let checked = compile(world, options, stats, memo).map_err(|problem: String| -> String {
+        // An index holds checked facts only. The source as it is can still be asked.
+        if options.index {
+            format!("{problem}\nE_QUERY_INDEX no index was published because the program is refused; next: {} --kind problems (no store: the source is read now)",
+                source_query_command(options))
+        } else { problem }
+    })?;
     if options.uefi {
         return uefi::run(world, options, stats, checked.original().checked());
     }
@@ -2564,18 +2625,141 @@ fn execute_source(world: &mut World, options: &Options, stats: &mut Stats, memo:
 }
 
 
+/// A stored question that found no index says how to publish one and how to ask without.
+fn query_snapshot_hint(problem: String, options: &Options) -> String {
+    if problem.starts_with("E_QUERY_SNAPSHOT") || problem.starts_with("E_QUERY_STORE") { format!("{problem}; {}", query_store_next(options)) }
+    else { problem }
+}
 fn query_snapshot(world: &mut World, options: &Options, stats: &mut Stats) -> Result<u8, String> {
     let identity = options.query.snapshot.as_ref().ok_or("E_QUERY_SNAPSHOT explicit snapshot is missing")?;
     let selector = crate::semantic_store::selector(&options.path, &options.source_directory,
         &options.library_directory, options.no_library, options.configuration);
     let mut reader = store::QueryReader::open(world, &options.store_directory, &options.store_key,
-        options.store_bytes, identity, &selector)?;
+        options.store_bytes, identity, &selector)
+        .map_err(|problem: String| -> String { query_snapshot_hint(problem, options) })?;
     stats.mark("snapshot_auth")?;
     stats.count("producer_bytes_hashed", 0usize);
-    let output = crate::semantic_query::run(&mut reader, &selector, &options.query)?;
+    let output = crate::semantic_query::run(&mut reader, &selector, &options.query)
+        .map_err(|problem: String| -> String { query_snapshot_hint(problem, options) })?;
     world.stdout().write(output.as_bytes());
     stats.mark("semantic_query")?;
     Ok(0u8)
+}
+/// The byte offset of a line and column counted in bytes from one.
+fn place_offset(text: &[u8], line: usize, column: usize) -> Option<usize> {
+    let mut at_line = 1usize; let mut at_column = 1usize; let mut offset = 0usize;
+    while offset < text.len() && (at_line < line || (at_line == line && at_column < column)) {
+        if text[offset] == b'\n' { at_line += 1usize; at_column = 1usize; } else { at_column += 1usize; }
+        offset += 1usize;
+    }
+    if at_line == line && at_column == column && offset < text.len() { Some(offset) } else { None }
+}
+/// Without a store the source is read and compiled in this run and the answer
+/// comes from that. A source the compiler refuses is answered from what resolved,
+/// with every refusal named and no checked fact. Nothing of this is stored.
+fn query_live(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Memo) -> Result<u8, String> {
+    if !options.path.ends_with(".vva") {
+        return Err(format!("E_QUERY_SOURCE query without a store reads source: give the .vva entry file, not {}", options.path));
+    }
+    memo.capture_catalog = true;
+    memo.live_query = true;
+    let mut compiled = compile(world, options, stats, memo);
+    // The program does not parse, or a module or an import of it does not resolve: there is
+    // no identity of it to index. Read once more with an empty entry, which leaves the
+    // library it would have used. (A name that does not resolve inside a body leaves the
+    // declarations, and is answered like any other refusal.)
+    let mut unresolved: Option<String> = None;
+    let failed: Option<String> = match &compiled { Err(problem) => Some(problem.clone()), Ok(_) => None };
+    if let Some(problem) = failed {
+        if memo.catalog.is_none() {
+            // No command answers before the source is corrected, so the refusal names the place and no command.
+            let place = match memo.live_problems.first() {
+                Some(found) => format!("{}:{}:{}", if found.path.is_empty() { options.path.as_str() } else { found.path.as_str() }, found.line, found.column),
+                None => "the first line above".to_string(),
+            };
+            if let Some(reason) = &memo.live_unindexed {
+                return Err(format!("{problem}\nE_QUERY_INDEX the names of this source resolve, but its declarations could not be indexed ({reason}); fix: correct {place}, then ask again"));
+            }
+            let nothing = format!("{problem}\nE_QUERY_SOURCE the source does not parse, or a module or an import of it does not resolve, so nothing of it is indexed; fix: correct {place}, then ask again");
+            if options.no_library { return Err(nothing); }
+            let own = std::mem::replace(&mut memo.live_problems, Vec::new());
+            memo.live_blank_entry = true;
+            compiled = compile(world, options, stats, memo);
+            memo.live_blank_entry = false;
+            if compiled.is_err() || memo.catalog.is_none() { return Err(nothing); }
+            memo.live_problems = own;
+            memo.live_unreferenced = None;
+            unresolved = Some(problem);
+        }
+    }
+    stats.mark("live_compile")?;
+    let mut rendered: Vec<String> = Vec::new();
+    let mut problems: Vec<crate::semantic_facts::Problem> = Vec::new();
+    if unresolved.is_some() || compiled.is_err() {
+        for found in &memo.live_problems {
+            // A diagnostic without a path is about the entry.
+            let file = if found.path.is_empty() { options.path.clone() } else { found.path.clone() };
+            let mut offset = None;
+            if unresolved.is_none() {
+                for (path, bytes) in &memo.source_inputs {
+                    if path == &file { offset = place_offset(bytes, found.line, found.column); }
+                }
+            }
+            rendered.push(format!("{file}:{}:{}: {} {}", found.line, found.column, found.code, found.message));
+            problems.push(crate::semantic_facts::Problem { file, line: found.line, column: found.column,
+                offset, code: found.code.clone(), message: found.message.clone() });
+        }
+        if rendered.is_empty() {
+            let text = if let Some(text) = &unresolved { text.clone() } else if let Err(text) = &compiled { text.clone() } else { String::new() };
+            rendered.push(text.lines().next().unwrap_or("").to_string());
+        }
+    }
+    let catalog = memo.catalog.take().ok_or("E_QUERY_INDEX source catalog was not captured")?;
+    let mut facts = match &compiled {
+        Ok(selection) => crate::semantic_facts::build(&catalog, selection.original().checked())?,
+        Err(_) => {
+            let nothing = checked_nothing().map_err(|problem| report(&options.path, problem))?;
+            crate::semantic_facts::build(&catalog, &nothing)?
+        }
+    };
+    crate::semantic_facts::mark_refused(&mut facts, &catalog, &problems);
+    stats.mark("semantic_catalog")?;
+    let output = crate::semantic_query::run_live(facts.records, &catalog.input_digest, &rendered, unresolved.is_some(), &memo.live_unreferenced, &options.query)
+        .map_err(|refusal: String| -> String {
+            if unresolved.is_some() {
+                // The command to type stays last.
+                let note = format!("; only the library is indexed, because the program does not parse or resolve: {}", rendered[0usize]);
+                match refusal.find("; next: ") {
+                    Some(at) => format!("{}{note}{}", &refusal[..at], &refusal[at..]),
+                    None => format!("{refusal}{note}"),
+                }
+            } else { refusal }
+        })?;
+    world.stdout().write(output.as_bytes());
+    stats.mark("semantic_query")?;
+    Ok(0u8)
+}
+/// The checked program of a refused source: the primitive types, which every
+/// IR program carries, and no function. No checked fact comes from it.
+fn checked_nothing() -> Result<crate::check::CheckedProgram, ast::Diagnostic> {
+    check::check(ir::Program { sources: Vec::new(), types: ir::primitives(), functions: Vec::new(),
+        destructors: Vec::new(), dyn_witnesses: Vec::new() })
+}
+/// A live query answers from what resolved although the compiler refused the source.
+fn live_refusal(memo: &mut Memo, resolved: &ast::Program, source: &source::SourceReport) {
+    if !memo.live_query { return; }
+    memo.live_problems = source.diagnostics.clone();
+    match checked_nothing() {
+        Err(problem) => { memo.live_unindexed = Some(problem.message); }
+        Ok(nothing) => match crate::semantic::catalog_typed(resolved, &memo.source_inputs, &nothing, &None) {
+            Ok(catalog) => { memo.catalog = Some(catalog); }
+            // The references of a refused body may not be nameable: the declarations still are.
+            Err(references) => match crate::semantic::catalog_items(resolved, &memo.source_inputs, &nothing) {
+                Ok(catalog) => { memo.catalog = Some(catalog); memo.live_unreferenced = Some(references); }
+                Err(problem) => { memo.live_unindexed = Some(format!("{references}; {problem}")); }
+            },
+        },
+    }
 }
 pub fn main(mut world: World) {
     let result = match options(world.args()) {
@@ -2584,7 +2768,9 @@ pub fn main(mut world: World) {
             Err(problem) => Err(problem),
             Ok(mut stats) => {
                 let result = if options.command == "query" && options.query.snapshot.is_some() {
-                    query_snapshot(&mut world, &options, &mut stats)
+                    if options.store_directory.is_none() && options.store_key.is_none() {
+                        Err(format!("E_QUERY_STORE --snapshot names a stored index and needs its --store and --store-key; {}", query_store_next(&options)))
+                    } else { query_snapshot(&mut world, &options, &mut stats) }
                 } else {
                     let mut memo = Memo::new(&mut world, &options);
                     let _ = stats.mark("producer_hash");
@@ -2632,6 +2818,14 @@ struct Memo {
     store: Option<store::Store>,
     private_source_digest: Option<[u8; 32]>,
     capture_catalog: bool,
+    /// A query without a store: keep the catalog of a source that resolved but was refused.
+    live_query: bool,
+    live_problems: Vec<ast::Diagnostic>,
+    /// Why a source that resolved gave no catalog, and why its catalog holds no references.
+    live_unindexed: Option<String>,
+    live_unreferenced: Option<String>,
+    /// The second reading of a live query whose program does not resolve.
+    live_blank_entry: bool,
     regular_inputs: bool,
     catalog_items_only: bool,
     catalog: Option<crate::semantic::Catalog>,
@@ -2684,7 +2878,8 @@ impl Memo {
             prefix: crate::syntax::parse_cache::worker::Table::default(),
             private_source_digest: None,
             input_limit: options.input_bytes,
-            capture_catalog: options.index, regular_inputs: options.regular_inputs, catalog_items_only: false, catalog: None, native_sizes: BTreeMap::new(),
+            capture_catalog: options.index, live_query: false, live_problems: Vec::new(), live_unindexed: None, live_unreferenced: None, live_blank_entry: false,
+            regular_inputs: options.regular_inputs, catalog_items_only: false, catalog: None, native_sizes: BTreeMap::new(),
             embedded_sources: Vec::new(),
             inputs: Vec::new(), source_inputs: Vec::new(), input_snapshot: BTreeMap::new(), front_reused: 0, front_definitions: 0, front_functions: 0, valid_inputs: true, runtime_input: None,
             check_attempts: 0, checked_reused: 0, checked_rechecked: 0, checked_local_reused: 0, emitted_reused: 0, test_reused: 0, test_rerun: 0, test_shared_front: 0, build_reused: 0,
@@ -3265,6 +3460,9 @@ fn compile_snapshot(
     let mut loaded = source::load_report_with_parser(&root, standard, &options.macro_providers, options.configuration, &mut |path: &str| {
         let result = if options.command == "check-library" && path == "$toolchain/library-check.vva" {
             Ok(Some(source::LIBRARY_CHECK_ROOT.as_bytes().to_vec()))
+        } else if memo.live_blank_entry && path == root.as_str() {
+            // A program whose names do not resolve: an empty entry leaves the library it would have used.
+            Ok(Some(Vec::new()))
         } else if path.starts_with("$std/") {
             match library.as_mut() {
                 Some(directory) => {
@@ -3396,7 +3594,9 @@ fn compile_snapshot(
         if options.command == "check" {
             return Err(partial_failure(&options.path, &mut loaded, Vec::new(), "", stats, options.blocker_sets)?);
         }
-        return Err(analysis_failure(&options.path, &mut loaded, Vec::new(), ""));
+        let failure = analysis_failure(&options.path, &mut loaded, Vec::new(), "");
+        if memo.live_query { memo.live_problems = loaded.diagnostics.clone(); }
+        return Err(failure);
     }
     let resolution_key = if memo.store.is_some() && !memo.capture_catalog {
         resolution_identity(&loaded, &resolution_files, &memo.source_inputs)
@@ -3425,12 +3625,14 @@ fn compile_snapshot(
             if options.command == "check" && crate::partial_check::retained_body_failure(&loaded, &problems) {
                 return Err(partial_failure(&options.path, &mut loaded, problems, blocked, stats, options.blocker_sets)?);
             }
-            return Err(analysis_failure(
+            let failure = analysis_failure(
                 &options.path,
                 &mut loaded,
                 problems,
                 blocked,
-            ));
+            );
+            if memo.live_query { memo.live_problems = loaded.diagnostics.clone(); }
+            return Err(failure);
         }
     };
     if !resolution_hit {
@@ -3513,12 +3715,14 @@ fn compile_snapshot(
             if options.command == "check" && crate::partial_check::retained_body_failure(&loaded, &problems) {
                 return Err(partial_failure(&options.path, &mut loaded, problems, blocked, stats, options.blocker_sets)?);
             }
-            return Err(analysis_failure(
+            let failure = analysis_failure(
                 &options.path,
                 &mut loaded,
                 problems,
                 blocked,
-            ));
+            );
+            live_refusal(memo, &resolved, &loaded);
+            return Err(failure);
         }
     };
     stats.mark("type")?;
@@ -3531,12 +3735,14 @@ fn compile_snapshot(
             if options.command == "check" && crate::partial_check::retained_body_failure(&loaded, &problems) {
                 return Err(partial_failure(&options.path, &mut loaded, problems, blocked, stats, options.blocker_sets)?);
             }
-            return Err(analysis_failure(
+            let failure = analysis_failure(
                 &options.path,
                 &mut loaded,
                 problems,
                 blocked,
-            ));
+            );
+            live_refusal(memo, &resolved, &loaded);
+            return Err(failure);
         }
     };
     stats.mark("build_ir")?;
@@ -3551,12 +3757,14 @@ fn compile_snapshot(
     let checked = match check_reusing(meaning, memo, options.roundtrip, stats) {
         Ok(checked) => checked,
         Err(problems) => {
-            return Err(analysis_failure(
+            let failure = analysis_failure(
                 &options.path,
                 &mut loaded,
                 problems,
                 "each invalid IR body stops at its diagnostic; no artifact is produced",
-            ));
+            );
+            live_refusal(memo, &resolved, &loaded);
+            return Err(failure);
         }
     };
     stats.mark("check")?;
