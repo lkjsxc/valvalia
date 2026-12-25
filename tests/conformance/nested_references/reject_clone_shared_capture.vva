@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT 9
+// witness: {"rustCode":"E0034"}
+trait Named { fn clone(&self) -> u64; }
+impl<T> Named for T { fn clone(&self) -> u64 { 7 } }
+pub fn probe() -> u64 {
+    let sum = 1u64;
+    let add = |x: u64| sum + x;
+    let view = &add;
+    let copy = view.clone();
+    1
+}
