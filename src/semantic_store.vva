@@ -1,6 +1,7 @@
 //! Authenticated bounded radix pages. Queries name immutable build snapshots.
 //! A stored pointer is a selection hint, never a proof that files stayed unchanged.
 use crate::{ir, ir_binary, semantic, semantic_facts, sha256, store};
+use crate::store::QueryAccess;
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
@@ -123,35 +124,8 @@ pub fn publish(store: &mut store::Store, selector: &str, catalog: &semantic::Cat
 }
 pub fn publish_emitted(store: &mut store::Store, selector: &str, catalog: &semantic::Catalog, checked: &crate::check::CheckedProgram, native_sizes: &BTreeMap<String, usize>) -> Result<Snapshot, String> {
     let facts = semantic_facts::build_emitted(catalog, checked, native_sizes)?;
-    let mut records: Vec<Vec<String>> = Vec::new();
-    let mut entries = Vec::new();
-    let mut count = 0usize;
-    for (name, lines) in facts.records {
-        let record = records.len();
-        let lines = stored(&name, lines);
-        count += lines.len();
-        let mut at = 0usize; let mut number = 0usize;
-        loop {
-            let mut end = at; let mut size = 24usize;
-            while end < lines.len() && end - at < 16usize {
-                let addition = lines[end].len().checked_add(8usize).ok_or("E_QUERY_INDEX fact length overflow")?;
-                if end != at && size + addition > 16384usize { break; }
-                if addition > 16000usize { return Err("E_QUERY_INDEX one fact is too large; source text uses chunks".to_string()); }
-                size += addition; end += 1usize;
-            }
-            let next = if end < lines.len() { Some(number + 1usize) } else { None };
-            let key = format!("{name}\t{number}");
-            entries.push(Entry { hash: sha256::hex_digest(key.as_bytes()), name: key, record, start: at, end, next, value_bytes: size });
-            at = end; number += 1usize;
-            if next.is_none() { break; }
-        }
-        records.push(lines);
-    }
-    let mut writer = store.begin_query_container()?;
-    let root = node(&mut writer, entries, &records, 0usize)?;
-    drop(records);
     let checked_ir = sha256::hex_digest(&ir_binary::write(checked.program()));
-    let manifest = writer.finish(&catalog.input_digest, &checked_ir, selector, count, &root)?;
+    let manifest = container(store, selector, &catalog.input_digest, &checked_ir, facts, false)?;
     let bytes = manifest.encode();
     let snapshot = decode_snapshot(&bytes).ok_or("E_QUERY_INDEX could not form snapshot")?;
     if !store.publish_query_locator(&snapshot.identity, selector, &snapshot.root) {
@@ -167,6 +141,42 @@ pub fn publish_emitted(store: &mut store::Store, selector: &str, catalog: &seman
         return Err("E_QUERY_INDEX store refused complete snapshot publication; increase --store-bytes or retry".to_string());
     }
     Ok(snapshot)
+}
+/// Store only the rooted pages. A live question never publishes a locator or latest pointer.
+pub(crate) fn container(store: &mut store::Store, selector: &str, source: &str, checked_ir: &str,
+    facts: semantic_facts::Facts, live: bool) -> Result<store::QueryManifest, String> {
+    let mut records: Vec<Vec<String>> = Vec::new();
+    let mut entries = Vec::new();
+    let mut count = 0usize;
+    for (name, lines) in facts.records {
+        let record = records.len();
+        let lines = stored(&name, lines);
+        count += lines.len();
+        let mut at = 0usize; let mut number = 0usize;
+        loop {
+            let mut end = at; let mut size = 24usize;
+            while end < lines.len() && end - at < 16usize {
+                let addition = lines[end].len().checked_add(8usize).ok_or("E_QUERY_INDEX fact length overflow")?;
+                // Live cursors address groups of sixteen lines, even for long lines.
+                if !live && end != at && size + addition > 16384usize { break; }
+                if !live && addition > 16000usize { return Err("E_QUERY_INDEX one fact is too large; source text uses chunks".to_string()); }
+                size += addition; end += 1usize;
+            }
+            let next = if end < lines.len() { Some(number + 1usize) } else { None };
+            let key = format!("{name}\t{number}");
+            if live && 48usize + key.len() + size > 32768usize {
+                return Err("E_QUERY_INDEX a fact exceeds its page representation".to_string());
+            }
+            entries.push(Entry { hash: sha256::hex_digest(key.as_bytes()), name: key, record, start: at, end, next, value_bytes: size });
+            at = end; number += 1usize;
+            if next.is_none() { break; }
+        }
+        records.push(lines);
+    }
+    let mut writer = store.begin_query_container()?;
+    let root = node(&mut writer, entries, &records, 0usize)?;
+    drop(records);
+    writer.finish(source, checked_ir, selector, count, &root)
 }
 pub fn open<Q: store::QueryAccess>(store: &mut Q, selector: &str, requested: &Option<String>) -> Result<Snapshot, String> {
     let bytes = match requested {
@@ -197,9 +207,8 @@ pub fn open<Q: store::QueryAccess>(store: &mut Q, selector: &str, requested: &Op
     Ok(snapshot)
 }
 
-/// The facts of the source as this process compiled it. Nothing was stored, so
-/// nothing is authenticated: a cursor only names a position in this source.
-pub struct Live;
+/// Live cursors name a position in the source regardless of where the pages came from.
+pub struct Live { pub cache: Option<store::Store> }
 fn live_cursor_digest(question: &str, payload: &[u8]) -> [u8; 32] {
     let mut bytes = b"valvalia-live-cursor-1"[..].to_vec();
     store::push_bytes(&mut bytes, question.as_bytes());
@@ -211,7 +220,9 @@ impl store::QueryAccess for Live {
     fn query_bound_root(&self) -> Option<String> { None }
     fn query_root(&mut self, _identity: &str) -> Option<Vec<u8>> { None }
     fn query_latest(&mut self, _selector: &str) -> Option<Vec<u8>> { None }
-    fn query_node(&mut self, _snapshot: &str, _extent: &store::QueryExtent) -> Option<Vec<u8>> { None }
+    fn query_node(&mut self, snapshot: &str, extent: &store::QueryExtent) -> Option<Vec<u8>> {
+        self.cache.as_mut()?.query_node(snapshot, extent)
+    }
     fn query_cursor(&self, question: &str, payload: &[u8]) -> Vec<u8> {
         let mut bytes = live_cursor_digest(question, payload)[..].to_vec();
         bytes.extend_from_slice(payload);
@@ -239,14 +250,22 @@ pub struct Reader {
     fact_pages: BTreeMap<String, Option<Page>>,
     /// Records held in memory instead of a stored container.
     live: Option<BTreeMap<String, Vec<String>>>,
-    /// The compiler refused the source that the live records come from.
-    refused: bool,
+    /// Some for live answers, true if the compiler refused the source.
+    refused: Option<bool>,
     pub reads: usize,
 }
 impl Reader {
-    pub fn new(snapshot: Snapshot) -> Self { Self { snapshot, pages: BTreeMap::new(), fact_pages: BTreeMap::new(), live: None, refused: false, reads: 0usize } }
+    pub fn new(snapshot: Snapshot) -> Self { Self { snapshot, pages: BTreeMap::new(), fact_pages: BTreeMap::new(), live: None, refused: None, reads: 0usize } }
     pub fn live(snapshot: Snapshot, records: BTreeMap<String, Vec<String>>, refused: bool) -> Self {
-        Self { snapshot, pages: BTreeMap::new(), fact_pages: BTreeMap::new(), live: Some(records), refused, reads: 0usize }
+        Self { snapshot, pages: BTreeMap::new(), fact_pages: BTreeMap::new(), live: Some(records), refused: Some(refused), reads: 0usize }
+    }
+    pub fn cached(snapshot: Snapshot, refused: bool) -> Self {
+        let mut reader = Self::new(snapshot);
+        reader.refused = Some(refused);
+        reader
+    }
+    pub fn take_facts(&mut self) -> semantic_facts::Facts {
+        semantic_facts::Facts { records: self.live.take().unwrap() }
     }
     /// Sixteen lines to a page, as a stored page holds at most.
     fn live_page(&mut self, kind: &str, identity: &str, number: usize) -> Option<Page> {
@@ -263,7 +282,7 @@ impl Reader {
                 if number != 0usize || !semantic_facts::implied_kind(kind) { return None; }
                 let meta = records.get(&semantic_facts::key("meta", identity))?;
                 for line in meta {
-                    if let Some(line) = semantic_facts::implied_as(kind, identity, line, Some(self.refused)) {
+                    if let Some(line) = semantic_facts::implied_as(kind, identity, line, self.refused) {
                         return Some(Page { lines: vec![line], next: None });
                     }
                 }
@@ -350,6 +369,13 @@ impl Reader {
     }
     pub fn page<Q: store::QueryAccess>(&mut self, store: &mut Q, kind: &str, identity: &str, number: usize) -> Result<Option<Page>, String> {
         if self.live.is_some() { return Ok(self.live_page(kind, identity, number)); }
+        // A live answer reports logical page requests, including misses and repeats.
+        let reads = self.reads;
+        let result = self.stored_page(store, kind, identity, number);
+        if self.refused.is_some() { self.reads = reads + 1usize; }
+        result
+    }
+    fn stored_page<Q: store::QueryAccess>(&mut self, store: &mut Q, kind: &str, identity: &str, number: usize) -> Result<Option<Page>, String> {
         let key = leaf_key(kind, identity, number);
         if let Some(page) = self.fact_pages.get(&key) { return Ok(page.clone()); }
         let result = self.page_checked(&mut *store, kind, identity, number);
@@ -386,7 +412,7 @@ impl Reader {
         while let Some(at) = number {
             let Some(meta) = self.page(&mut *store, "meta", identity, at)? else { return Ok(None); };
             for line in &meta.lines {
-                if let Some(line) = semantic_facts::implied(kind, identity, line) {
+                if let Some(line) = semantic_facts::implied_as(kind, identity, line, self.refused) {
                     return Ok(Some(Page { lines: vec![line], next: None }));
                 }
             }

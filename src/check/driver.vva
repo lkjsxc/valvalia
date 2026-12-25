@@ -4,6 +4,7 @@ mod units;
 mod uefi;
 mod trace;
 mod unnoticed;
+mod live_catalog;
 use crate::{
     ast, backend, check, driver_host, elaborate, embedded, interpreter, ir, ir_text, json, runtime,
     source, reuse, store, sha256, optimizer,
@@ -57,6 +58,7 @@ struct Options {
     macro_providers: Vec<MacroProviderInput>,
     library_directory: Option<String>,
     runtime_source: Option<String>,
+    no_store: bool,
     store_directory: Option<String>,
     store_key: Option<String>,
     image_key: Option<String>,
@@ -144,6 +146,7 @@ fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
         macro_providers: Vec::new(),
         library_directory: None,
         runtime_source: None,
+        no_store: false,
         store_directory: None,
         store_key: None,
         image_key: None, image_admission: None,
@@ -187,7 +190,7 @@ fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
             "--observe" => out.observe = true,
             "--blocker-sets" => out.blocker_sets = true,
             "--no-library" => out.no_library = true,
-            "--no-store" => { out.store_directory = None; out.store_key = None; },
+            "--no-store" => { out.no_store = true; out.store_directory = None; out.store_key = None; },
             "--entry" | "--proof" | "--record" | "--replay" | "--artifact" | "-o" | "--engine" | "--engines" | "--source-dir" | "--macro-provider" | "--macro-provider-dependency" | "--macro-provider-generated" | "--macro-provider-env" | "--library-dir"
             | "--runtime-source" | "--debug-assertions" | "--jobs" | "--witness" | "--grant" | "--store" | "--store-key" | "--store-bytes" | "--input-bytes" | "--manifest-bytes" | "--inline-limit" | "--stack-bytes" | "--image-key" | "--admission"
             | "--target" | "--user-image" | "--unit-provider" | "--kind" | "--id" | "--depth" | "--limit" | "--bytes" | "--snapshot" | "--cursor" | "--profile-ir"
@@ -2672,13 +2675,29 @@ fn place_offset(text: &[u8], line: usize, column: usize) -> Option<usize> {
 }
 /// Without a store the source is read and compiled in this run and the answer
 /// comes from that. A source the compiler refuses is answered from what resolved,
-/// with every refusal named and no checked fact. Nothing of this is stored.
+/// with every refusal named and no checked fact. No snapshot is published.
 fn query_live(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Memo) -> Result<u8, String> {
     if !options.path.ends_with(".vva") {
         return Err(format!("E_QUERY_SOURCE query without a store reads source: give the .vva entry file, not {}", options.path));
     }
     memo.capture_catalog = true;
     memo.live_query = true;
+    let mut access = crate::semantic_store::Live { cache: live_catalog::open(world, options) };
+    let request = request_key(options);
+    if access.cache.is_some() {
+        stats.mark("live_catalog_open")?;
+        if let Some(answer) = live_catalog::load(world, options, stats, memo, &mut access, &request) {
+            stats.count("live_catalog_reused", 1usize);
+            let output = answer?;
+            world.stdout().write(output.as_bytes());
+            stats.mark("semantic_query")?;
+            return Ok(0u8);
+        }
+        // A miss may follow a partial read or a failed transaction guard.
+        memo.input_snapshot.clear();
+    }
+    stats.count("live_catalog_reused", 0usize);
+    let mut first_inputs = None;
     let mut compiled = compile(world, options, stats, memo);
     // The program does not parse, or a module or an import of it does not resolve: there is
     // no identity of it to index. Read once more with an empty entry, which leaves the
@@ -2706,6 +2725,7 @@ fn query_live(world: &mut World, options: &Options, stats: &mut Stats, memo: &mu
             let nothing = format!("{problem}\nE_QUERY_SOURCE the source does not parse, or a module or an import of it does not resolve, so nothing of it is indexed; fix: correct {place}, then ask again");
             if options.no_library { return Err(nothing); }
             let own = std::mem::replace(&mut memo.live_problems, Vec::new());
+            if memo.valid_inputs { first_inputs = Some(store::encode_inputs(&memo.inputs)); }
             memo.live_blank_entry = true;
             compiled = compile(world, options, stats, memo);
             memo.live_blank_entry = false;
@@ -2747,9 +2767,25 @@ fn query_live(world: &mut World, options: &Options, stats: &mut Stats, memo: &mu
     };
     crate::semantic_facts::mark_refused(&mut facts, &catalog, &problems);
     stats.mark("semantic_catalog")?;
-    let output = crate::semantic_query::run_live(facts.records, &catalog.input_digest, &rendered, unresolved.is_some(), &memo.live_unreferenced, &options.query)
+    let snapshot = crate::semantic_store::live_snapshot(&catalog.input_digest, facts.records.len());
+    let mut reader = crate::semantic_store::Reader::live(snapshot, facts.records, !rendered.is_empty());
+    let answer = live_answer(&mut access, &mut reader, &catalog.input_digest, &rendered, unresolved.is_some(), &memo.live_unreferenced, options);
+    if memo.valid_inputs && (unresolved.is_none() || first_inputs.is_some()) {
+        if let Some(cache) = access.cache.as_mut() {
+            live_catalog::save(cache, &request, &catalog.input_digest, memo, &first_inputs, &compiled, &rendered, reader.take_facts());
+            stats.mark("live_catalog_write")?;
+        }
+    }
+    let output = answer?;
+    world.stdout().write(output.as_bytes());
+    stats.mark("semantic_query")?;
+    Ok(0u8)
+}
+fn live_answer(access: &mut crate::semantic_store::Live, reader: &mut crate::semantic_store::Reader,
+    source: &str, rendered: &[String], library_only: bool, unreferenced: &Option<String>, options: &Options) -> Result<String, String> {
+    crate::semantic_query::run_live(access, reader, source, rendered, library_only, unreferenced, &options.query)
         .map_err(|refusal: String| -> String {
-            if unresolved.is_some() {
+            if library_only {
                 // The command to type stays last.
                 let note = format!("; only the library is indexed, because the program does not parse or resolve: {}", rendered[0usize]);
                 match refusal.find("; next: ") {
@@ -2757,10 +2793,7 @@ fn query_live(world: &mut World, options: &Options, stats: &mut Stats, memo: &mu
                     None => format!("{refusal}{note}"),
                 }
             } else { refusal }
-        })?;
-    world.stdout().write(output.as_bytes());
-    stats.mark("semantic_query")?;
-    Ok(0u8)
+        })
 }
 /// The checked program of a refused source: the primitive types, which every
 /// IR program carries, and no function. No checked fact comes from it.

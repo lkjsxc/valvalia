@@ -413,11 +413,11 @@ pub fn run<Q: store::QueryAccess>(store: &mut Q, selector: &str, options: &Optio
 }
 /// Answer from the facts of the source as this process compiled it. `problems`
 /// are the compiler's refusals; with any, no checked fact of the program exists.
-pub fn run_live(records: std::collections::BTreeMap<String, Vec<String>>, source: &str, problems: &[String], library_only: bool,
+pub fn run_live(access: &mut semantic_store::Live, reader: &mut semantic_store::Reader,
+    source: &str, problems: &[String], library_only: bool,
     unreferenced: &Option<String>, options: &Options) -> Result<String, String> {
-    let snapshot = semantic_store::live_snapshot(source, records.len());
+    let snapshot = semantic_store::live_snapshot(source, 0usize);
     let refused = !problems.is_empty();
-    let mut reader = semantic_store::Reader::live(snapshot.clone(), records, refused);
     let origin = format!("version=3 producer=this-compiler validation=compiled-in-this-run current-check={} snapshot=live source={} checked-ir={}",
         if refused { "refused" } else { "passed" }, snapshot.source, if refused { "unavailable" } else { "checked-in-this-run" });
     let mut coverage = format!("freshness=read-in-this-run source-reference-coverage={} instance-coverage={} selection=live",
@@ -430,8 +430,7 @@ pub fn run_live(records: std::collections::BTreeMap<String, Vec<String>>, source
     }
     // The program gave no identities; what answers is the library it would have used.
     if library_only { coverage.push_str(" indexed=library-only reason=the-program-does-not-parse-or-resolve"); }
-    let mut access = semantic_store::Live;
-    answer(&mut access, &mut reader, &snapshot.identity, &origin, &coverage, refused, options)
+    answer(access, reader, &snapshot.identity, &origin, &coverage, refused, options)
 }
 fn answer<Q: store::QueryAccess>(store: &mut Q, reader: &mut semantic_store::Reader, snapshot: &str, origin: &str, coverage: &str,
     refused: bool, options: &Options) -> Result<String, String> {

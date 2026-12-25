@@ -115,6 +115,10 @@ impl Store {
         if length != 32 { return None; }
         secret.pop();
         let directory = world.directory(path).ok()?;
+        Self::from_directory(world, directory, secret, capacity)
+    }
+
+    pub(crate) fn from_directory(world: &mut World, directory: Directory, secret: Vec<u8>, capacity: usize) -> Option<Self> {
         let mut executable = world.executable().ok()?;
         let mut hash = sha256::Sha256::new();
         let mut buffer = [0u8; 65536];
@@ -908,7 +912,7 @@ impl Store {
         };
         let mut written = false;
         if let Ok(mut directory) = self.directory.open_directory(&temporary) {
-            if let Ok(mut file) = directory.create("entry") { written = file.write_all(bytes).is_ok(); }
+            if let Ok(mut file) = directory.create_private("entry") { written = file.write_all(bytes).is_ok(); }
         }
         let from = format!("{temporary}/entry");
         let published = written && self.directory.rename(&from, name).is_ok();

@@ -1,0 +1,119 @@
+//! Disposable live facts. This store never enters Memo.store, so even a valid
+//! catalog cannot supply a check result, executable, or published snapshot.
+use super::{check_reusing, live_answer, structure, Memo, Options, Stats};
+use crate::{check, driver_host, ir_binary, semantic_facts, semantic_store, sha256, store};
+
+fn child(parent: &mut Directory, name: &str) -> Option<Directory> {
+    match parent.open_directory(name) {
+        Ok(directory) => Some(directory),
+        Err(2i64) => {
+            let _ = parent.create_directory(name);
+            parent.open_directory(name).ok()
+        }
+        Err(_) => None,
+    }
+}
+
+fn cache_root(world: &mut World) -> Option<Directory> {
+    if let Some(value) = driver_host::environment_value(world, b"XDG_CACHE_HOME").ok()? {
+        let path = String::from_utf8(value).ok()?;
+        if !path.is_empty() {
+            if !path.starts_with('/') { return None; }
+            return world.directory(&path).ok();
+        }
+    }
+    let home = driver_host::environment_value(world, b"HOME").ok()?;
+    let path = String::from_utf8(home?).ok()?;
+    if !path.starts_with('/') { return None; }
+    let mut root = world.directory(&path).ok()?;
+    child(&mut root, ".cache")
+}
+
+pub(super) fn open(world: &mut World, options: &Options) -> Option<store::Store> {
+    if options.no_store || options.no_library || options.store_bytes == 0usize { return None; }
+    let mut root = cache_root(world)?;
+    let mut owner = child(&mut root, "valvalia")?;
+    let directory = child(&mut owner, "live-query")?;
+    // Only this private cache owner may supply the authentication key. It is
+    // outside the evictable directory and unrelated to any explicit store.
+    let name = "live-query.key";
+    let mut secret = vec![0u8; 32];
+    match owner.open_regular(name) {
+        Ok(mut file) => {
+            let mut at = 0usize;
+            while at < secret.len() {
+                let n = file.read(&mut secret[at..]).ok()?;
+                if n == 0usize { return None; }
+                at += n;
+            }
+            let mut extra = [0u8; 1];
+            if file.read(&mut extra).ok()? != 0usize { return None; }
+        }
+        Err(2i64) => {
+            world.entropy().fill(&mut secret).ok()?;
+            let mut file = owner.create_private(name).ok()?;
+            file.write_all(&secret).ok()?;
+        }
+        Err(_) => return None,
+    }
+    store::Store::from_directory(world, directory, secret, options.store_bytes)
+}
+
+pub(super) fn load(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Memo,
+    access: &mut semantic_store::Live, request: &str) -> Option<Result<String, String>> {
+    let cache = access.cache.as_mut()?;
+    let bytes = cache.get("live-catalog", request)?;
+    let mut input = store::Reader::new(&bytes);
+    let identity = input.text()?;
+    let first = input.bytes()?;
+    let inputs = input.bytes()?;
+    let ir = input.bytes()?;
+    let mut problems = Vec::new();
+    for _ in 0usize..input.word()? { problems.push(input.text()?); }
+    let unreferenced = match input.word()? {
+        0usize => None, 1usize => Some(input.text()?), _ => return None,
+    };
+    if !input.done() || (problems.is_empty() && (ir.is_empty() || !first.is_empty())) { return None; }
+    let snapshot = semantic_store::open(cache, request, &Some(identity)).ok()?;
+    if snapshot.checked_ir != sha256::hex_digest(&ir) { return None; }
+    let stamps = structure::consistency::capture(world, options).ok()?;
+    if !first.is_empty() && !memo.inputs_match(world, &first, stats) { return None; }
+    if !memo.inputs_match(world, &inputs, stats) { return None; }
+    structure::consistency::verify(world, &stamps).ok()?;
+    let _ = stats.mark("live_catalog_inputs");
+    if !ir.is_empty() {
+        let program = ir_binary::read(&ir)?;
+        let _ = stats.mark("live_catalog_ir");
+        check_reusing(program, memo, options.roundtrip, stats).ok()?;
+        let _ = stats.mark("check");
+    }
+    let source = snapshot.source.clone();
+    let mut reader = semantic_store::Reader::cached(snapshot, !problems.is_empty());
+    let answer = live_answer(access, &mut reader, &source, &problems, !first.is_empty(), &unreferenced, options);
+    if let Err(problem) = &answer {
+        if problem.starts_with("E_QUERY_INDEX") { return None; }
+    }
+    Some(answer)
+}
+
+pub(super) fn save(cache: &mut store::Store, request: &str, source: &str, memo: &Memo,
+    first: &Option<Vec<u8>>, compiled: &Result<check::Selection, String>, problems: &[String], facts: semantic_facts::Facts) {
+    let ir = match compiled {
+        Ok(selection) => ir_binary::write(selection.original().checked().program()),
+        Err(_) => Vec::new(),
+    };
+    let checked_ir = sha256::hex_digest(&ir);
+    let Ok(manifest) = semantic_store::container(cache, request, source, &checked_ir, facts, true) else { return; };
+    let mut bytes = Vec::new();
+    store::push_bytes(&mut bytes, manifest.identity.as_bytes());
+    match first {
+        Some(inputs) => store::push_bytes(&mut bytes, inputs),
+        None => store::push_bytes(&mut bytes, &[]),
+    }
+    store::push_bytes(&mut bytes, &store::encode_inputs(&memo.inputs));
+    store::push_bytes(&mut bytes, &ir);
+    store::push_word(&mut bytes, problems.len());
+    for problem in problems { store::push_bytes(&mut bytes, problem.as_bytes()); }
+    super::optional_key(&mut bytes, &memo.live_unreferenced);
+    cache.put("live-catalog", request, &bytes);
+}
