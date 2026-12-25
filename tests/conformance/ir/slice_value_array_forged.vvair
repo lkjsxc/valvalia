@@ -1,0 +1,23 @@
+valvalia-ir 1
+# expect: reject E_TYPE
+# A slice has no size of its own, so an array cannot store one.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "[u8]" slice shared 5
+type "a" array 7 0
+type "ra" ref shared 8
+fn "probe" 0 4
+local "a" 8 let
+local "r" 9 let
+local "n" 4 let
+@1:1 array 0
+@2:1 borrow 1 shared 0
+@3:1 intrinsic 2 "vec_len" 1
+@4:1 drop 0
+@5:1 return 2
+endfn

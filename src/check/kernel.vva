@@ -6038,14 +6038,14 @@ fn type_rules(types: &[Type], at: &mut Option<usize>) -> Result<(), Diagnostic> 
                 ));
             }
             TypeKind::Box { inner } | TypeKind::Vec { inner } | TypeKind::Slice { inner, .. }
-                if matches!(types[*inner].kind, TypeKind::Str | TypeKind::Function { .. })
+                if matches!(types[*inner].kind, TypeKind::Str | TypeKind::Slice { .. } | TypeKind::Function { .. })
                     || (matches!(types[*inner].kind, TypeKind::Dyn { .. }) && !matches!(ty.kind, TypeKind::Box { .. })) =>
             {
                 return Err(error(
                     1,
                     "E_TYPE",
                     &format!(
-                        "unsized text cannot be an owned or collection element (type {})",
+                        "unsized text or slice cannot be an owned or collection element (type {})",
                         ty.name
                     ),
                 ));
@@ -6053,17 +6053,9 @@ fn type_rules(types: &[Type], at: &mut Option<usize>) -> Result<(), Diagnostic> 
             _ => {}
         }
         for child in direct_children(&ty.kind) {
-            if matches!(types[child].kind, TypeKind::Str | TypeKind::Function { .. } | TypeKind::Dyn { .. }) {
-                return Err(error(1, "E_TYPE", "unsized text or callables cannot be stored by value"));
+            if matches!(types[child].kind, TypeKind::Str | TypeKind::Slice { .. } | TypeKind::Function { .. } | TypeKind::Dyn { .. }) {
+                return Err(error(1, "E_TYPE", "unsized text, slices or callables cannot be stored by value"));
             }
-        }
-        match &ty.kind {
-            TypeKind::Cell { inner } | TypeKind::RefCell { inner }
-                if matches!(types[*inner].kind, TypeKind::Slice { .. }) =>
-            {
-                return Err(error(1, "E_TYPE", "cell payload must be a sized value"));
-            }
-            _ => {}
         }
     }
     for index in 0..types.len() {
