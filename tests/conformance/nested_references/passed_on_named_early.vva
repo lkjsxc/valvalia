@@ -1,0 +1,19 @@
+// expect: value 12
+// The other path returns no view, so its write is accepted, with a closure in the
+// body as without one. Rust refuses both functions (E0502).
+fn early<'a>(m: &'a mut String, c: bool) -> Vec<&'a str> {
+    { let v = vec![&m[..]]; if c { return v.iter().map(|p| *p).collect(); } }
+    m.push('x');
+    Vec::new()
+}
+fn plain<'a>(m: &'a mut String, c: bool) -> Vec<&'a str> {
+    { let v = vec![&m[..]]; if c { return v; } }
+    m.push('x');
+    Vec::new()
+}
+pub fn probe() -> usize {
+    let mut s = String::from("ab");
+    let first = early(&mut s, true).len() + early(&mut s, false).len();
+    let second = plain(&mut s, true).len() + plain(&mut s, false).len();
+    (first + second) * 4 + s.len()
+}

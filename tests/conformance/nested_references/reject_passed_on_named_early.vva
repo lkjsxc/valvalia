@@ -1,11 +1,11 @@
 // expect: reject E_BORROW 8
-// The early return keeps the loan for 'a, also on the path that does not return it.
+// witness: {"rustCode":"E0502"}
+// The list still holds the text on the path that does not return early.
 fn early<'a>(m: &'a mut String, c: bool) -> Vec<&'a str> {
-    {
-        let v = vec![&m[..]];
-        if c { return v.iter().map(|p| *p).collect(); }
-    }
+    let v = vec![&m[..]];
+    let kept: Vec<&'a str> = v.iter().map(|p| *p).collect();
+    if c { return kept; }
     m.push('x');
-    Vec::new()
+    kept
 }
 pub fn probe() -> usize { let mut s = String::from("ab"); early(&mut s, false).len() }
