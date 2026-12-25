@@ -304,7 +304,7 @@ impl Infer<'_, '_> {
                     receiver, owner: index, arguments: arguments.clone(), span,
                 });
             }
-            if rigid { self.declared_bounds.push((receiver, declaration, arguments.clone())); }
+            if rigid { self.declared_bounds.push(self.trait_headers.len()); }
             self.trait_headers.push((receiver, declaration, arguments, declared.clone()));
             for parent in &definition.bounds { pending.push((*parent, declared.clone())); }
         }
@@ -343,7 +343,7 @@ impl Infer<'_, '_> {
             };
             declared.insert(format!("Self::{}", associated.name), value);
         }
-        self.declared_bounds.push((receiver, declaration, arguments.clone()));
+        self.declared_bounds.push(self.trait_headers.len());
         self.trait_headers.push((receiver, declaration, arguments, declared.clone()));
         for parent in &definition.bounds {
             let mut names = declared.clone();

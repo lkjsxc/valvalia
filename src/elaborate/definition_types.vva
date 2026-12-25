@@ -660,8 +660,8 @@ struct Infer<'a, 'b> {
     trait_headers: Vec<(Variable, a::DeclarationId, Vec<Variable>, BTreeMap<String, Variable>)>,
     /// Bounds of selected implementations that were read to type a literal.
     literal_bounds_read: Vec<(usize, Variable, Vec<Variable>)>,
-    /// Bounds the checked item states itself, not those a callee requires.
-    declared_bounds: Vec<(Variable, a::DeclarationId, Vec<Variable>)>,
+    /// Indices in trait_headers of bounds stated by the enclosing item.
+    declared_bounds: Vec<usize>,
     /// Type parameters that a bound of the enclosing declaration gives Clone.
     cloned_parameters: Vec<Variable>,
     projection_receivers: Vec<Variable>,
@@ -1649,7 +1649,8 @@ impl Infer<'_, '_> {
         if matches!(self.shape(receiver), Some(Shape::Rigid(_) | Shape::Opaque(..))) {
             // `zip<J: IntoIterator>` asks for a conversion; it does not give its argument one.
             if name == "IntoIterator" {
-                for (target, declaration, _) in &self.declared_bounds {
+                for index in &self.declared_bounds {
+                    let (target, declaration, _, _) = &self.trait_headers[*index];
                     if *declaration == owner && self.definition.root(*target) == self.definition.root(receiver) {
                         return Ok(true);
                     }

@@ -1,0 +1,22 @@
+// expect: value 5
+fn rest<'a, I: Iterator<Item = &'a usize>>(mut it: I) -> usize {
+    it.position(|x| *x == 1);
+    it.copied().sum::<usize>()
+}
+
+fn scan<'a, I: Iterator<Item = &'a usize>>(mut it: I, t: usize) -> bool {
+    let _ = it.nth(0);
+    it.any(|x| *x == t)
+}
+
+fn tail<'a, I: Iterator<Item = &'a usize>>(mut it: I) -> usize {
+    let _ = it.nth(0);
+    let _ = it.find(|x| **x == 2);
+    it.cloned().sum::<usize>()
+}
+
+pub fn probe() -> usize {
+    let values = [1usize, 2, 3];
+    if !scan(values.iter(), 2) || tail(values.iter()) != 3 { return 0; }
+    rest(values.iter())
+}
