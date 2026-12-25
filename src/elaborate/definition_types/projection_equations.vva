@@ -349,7 +349,7 @@ impl Infer<'_, '_> {
                     receiver, owner: index, arguments: arguments.clone(), span,
                 });
             }
-            if rigid { self.declared_bounds.push((receiver, declaration, arguments.clone())); }
+            if rigid { self.declared_bounds.push(self.trait_headers.len()); }
             self.trait_headers.push((receiver, declaration, arguments, declared.clone()));
             for parent in &definition.bounds { pending.push((*parent, declared.clone())); }
         }
@@ -388,7 +388,7 @@ impl Infer<'_, '_> {
             };
             declared.insert(format!("Self::{}", associated.name), value);
         }
-        self.declared_bounds.push((receiver, declaration, arguments.clone()));
+        self.declared_bounds.push(self.trait_headers.len());
         self.trait_headers.push((receiver, declaration, arguments, declared.clone()));
         for parent in &definition.bounds {
             let mut names = declared.clone();
@@ -670,7 +670,8 @@ impl Infer<'_, '_> {
     fn solve_declared_predicate(&mut self, id: usize, receiver: Variable,
         owner: usize, arguments: &[Variable], span: a::Span) -> Result<bool> {
         let mut bounds = self.associated_member_bounds(receiver, owner)?;
-        for (target, declared, stated) in self.declared_bounds.clone() {
+        for index in self.declared_bounds.clone() {
+            let (target, declared, stated, _) = self.trait_headers[index].clone();
             if matches!(self.source.declarations[declared].item, a::Item::Trait(index) if index == owner)
                 && self.same_projection_receiver(target, receiver) { bounds.push(stated); }
         }

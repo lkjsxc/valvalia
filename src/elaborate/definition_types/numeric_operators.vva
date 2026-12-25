@@ -139,8 +139,11 @@ impl Infer<'_, '_> {
     /// has none to ask, so every header recorded for it counts.
     fn states_operand(&self, receiver: Variable, header: a::DeclarationId, arguments: &[Variable]) -> bool {
         matches!(self.shape(receiver), Some(Shape::Projected(_, _) | Shape::Projection(_, _, _, _)))
-            || self.declared_bounds.iter().any(|(target, declared, stated)| *declared == header
-                && self.same_projection_receiver(*target, receiver) && self.same_trait_arguments(stated, arguments))
+            || self.declared_bounds.iter().any(|index| {
+                let (target, declared, stated, _) = &self.trait_headers[*index];
+                *declared == header && self.same_projection_receiver(*target, receiver)
+                    && self.same_trait_arguments(stated, arguments)
+            })
     }
 
     pub(super) fn solve_operator(&mut self, id: usize, operation: Operator,
