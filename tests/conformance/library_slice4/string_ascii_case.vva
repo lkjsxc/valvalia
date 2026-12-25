@@ -1,0 +1,22 @@
+// expect: value 0
+// String ASCII case methods change ASCII letters in place and leave other bytes.
+pub fn probe() -> i32 {
+    let mut text = String::from("AbÄ");
+    text.make_ascii_lowercase();
+    if text != "abÄ" { return 1; }
+    text.make_ascii_uppercase();
+    if text != "ABÄ" { return 2; }
+    let mut empty = String::new();
+    empty.make_ascii_lowercase();
+    empty.make_ascii_uppercase();
+    if !empty.is_empty() { return 3; }
+    let mut mixed = String::from("aZé");
+    mixed.make_ascii_lowercase();
+    if mixed != "azé" { return 4; }
+    mixed.make_ascii_uppercase();
+    if mixed != "AZé" { return 5; }
+    mixed.make_ascii_lowercase();
+    mixed.push('!');
+    if mixed != "azé!" { return 6; }
+    0
+}

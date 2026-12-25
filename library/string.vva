@@ -160,6 +160,12 @@ impl String {
     pub fn to_ascii_uppercase(&self) -> String {
         crate::str::__valvalia_to_ascii_uppercase(self.as_str())
     }
+    pub fn make_ascii_lowercase(&mut self) {
+        *self = self.to_ascii_lowercase();
+    }
+    pub fn make_ascii_uppercase(&mut self) {
+        *self = self.to_ascii_uppercase();
+    }
     pub fn eq_ignore_ascii_case(&self, other: &str) -> bool {
         crate::str::__valvalia_eq_ignore_ascii_case(self.as_str(), other)
     }
