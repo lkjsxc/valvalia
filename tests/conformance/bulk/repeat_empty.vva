@@ -1,0 +1,7 @@
+// expect: value 0
+// witness: {}
+// Nothing repeated any number of times is still nothing, at once.
+pub fn probe() -> usize {
+    let none: [u8; 0] = [];
+    "".repeat(usize::MAX).len() + none.repeat(usize::MAX).len() + "ab".repeat(0).len() + String::with_capacity(9).len()
+}

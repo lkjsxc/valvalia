@@ -1,0 +1,3 @@
+// expect: trap R0004
+// An impossible capacity panics, although capacity is otherwise a hint.
+pub fn probe() -> usize { String::with_capacity(usize::MAX).len() }

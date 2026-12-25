@@ -206,8 +206,9 @@ impl String {
         __valvalia_text_truncate(&mut self.text, 0);
     }
 
-    /// Capacity is only a hint here; the length argument is still evaluated.
-    pub fn with_capacity(_capacity: usize) -> String {
+    /// Capacity is only a hint here, but one above isize::MAX panics, as in Rust.
+    pub fn with_capacity(capacity: usize) -> String {
+        if capacity > isize::MAX as usize { panic!("capacity overflow"); }
         String::new()
     }
 

@@ -1,0 +1,3 @@
+// expect: trap R0004
+// More than isize::MAX bytes are never allocated.
+pub fn probe() -> usize { "a".repeat(usize::MAX / 2 + 1).len() }

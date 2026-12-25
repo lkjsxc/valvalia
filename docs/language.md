@@ -1254,6 +1254,7 @@ Import the module: `use std::mem::swap;` is refused, as it is for `replace` and 
 `Vec::swap(a, b)` exchanges two owners in constant time by passing one through
 the last slot; an index at or past the length panics. `Vec::with_capacity(n)`
 evaluates `n` and returns an empty vector, since capacity is only a hint here.
+`String::with_capacity(n)` does the same, but panics above `isize::MAX`, as in Rust.
 `Vec::swap_remove(index)` transfers the selected value to the caller and moves
 the former last value into its slot, in constant time. `Vec::insert(index, value)`
 preserves existing order and shifts the suffix using owned replacements, in
