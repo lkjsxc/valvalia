@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0308"}
+fn first<'a>(value: &'a usize) -> Option<&'a str> { Some(value) }
+pub fn probe() -> usize { first(&3).unwrap().len() }

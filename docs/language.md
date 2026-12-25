@@ -2649,6 +2649,8 @@ referent. Mutating through this shared view refuses; use `to_mut` first.
 A shared reference to an implementer also coerces where a reference to its
 target is declared: `&cow` serves as `&str`, through as many `deref` calls as
 the targets need. [Coercion cases](../tests/conformance/deref_coercion/).
+The operand of a constructor coerces to what the context asks for: `Some(&text)` is an
+`Option<&str>` [where one is declared](../tests/conformance/deref_coercion/constructor_context.vva).
 Vec, Box, String and Cow implement `Deref`. `DerefMut` adds `deref_mut`, implemented for
 Vec and Box; String has no exclusive form because `&mut str` has no representation.
 A dot call [follows the chain](../tests/conformance/deref_methods), so a `Cow<str>` has the

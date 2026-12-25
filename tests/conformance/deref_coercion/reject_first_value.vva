@@ -1,0 +1,3 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0308"}
+pub fn probe() -> usize { let count = 4usize; let name: Option<&String> = None; name.map(|name| name.as_str()).unwrap_or(&count).len() }

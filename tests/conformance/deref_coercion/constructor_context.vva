@@ -1,0 +1,17 @@
+// expect: value 239
+// witness: {}
+// The declared result reaches the operand of a constructor, which then coerces.
+struct Pair<T> { item: T }
+fn first<'a>(names: &'a [String]) -> Option<&'a str> { for name in names { return Some(name); } None }
+fn whole<'a>(name: &'a String) -> Result<&'a str, usize> { Ok(name) }
+fn inner<'a>(value: &'a Box<usize>) -> Option<&'a usize> { Some(value) }
+fn pair<'a>(name: &'a String) -> Pair<&'a str> { Pair { item: name } }
+pub fn probe() -> i64 {
+    let names = vec![String::from("ab"), String::from("c")];
+    let boxed = Box::new(30usize);
+    let mut total = first(&names).unwrap().len() * 100 + *inner(&boxed).unwrap();
+    total += whole(&names[1]).unwrap().len() + pair(&names[0]).item.len();
+    let missing: Option<&String> = None;
+    total += missing.map(|name| name.as_str()).unwrap_or(&names[0]).len() * 3;
+    total as i64
+}

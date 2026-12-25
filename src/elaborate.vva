@@ -3256,7 +3256,7 @@ impl Builder<'_, '_> {
     }
     /// Whether removing reference layers from `have` leads to `want`, directly
     /// or by the conversions that `coerce_value` applies to a plain reference.
-    fn referent_reaches(&self, mut have: usize, want: usize, span: a::Span) -> bool {
+    pub(super) fn referent_reaches(&self, mut have: usize, want: usize, span: a::Span) -> bool {
         while let ir::TypeKind::Ref { inner, .. } = self.compiler.types[have].kind {
             if have == want { return true; }
             have = inner;
@@ -6277,6 +6277,7 @@ impl Builder<'_, '_> {
                     definition.fields[*field].ty,
                     hint,
                     &mut target.substitutions,
+                    &coercion_substitutions,
                 )?;
             }
         }

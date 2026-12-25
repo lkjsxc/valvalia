@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0515"}
+fn first<'a>() -> Option<&'a str> { let name = String::from("ab"); Some(&name) }
+pub fn probe() -> usize { first().unwrap().len() }

@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0308"}
+// The variable has the type Option<&String> before the result asks for another.
+fn first<'a>(name: &'a String) -> Option<&'a str> { let found = Some(name); found }
+pub fn probe() -> usize { first(&String::from("ab")).unwrap().len() }

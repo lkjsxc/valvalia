@@ -3656,14 +3656,29 @@ impl Infer<'_, '_> {
         self.queue.clear();
         Ok(())
     }
+    /// The first value in source order fixes an unknown type and later ones
+    /// coerce to it: `names.map(|name| name.as_str()).unwrap_or(&text)`.
+    fn first_coercion(&self, from: usize) -> usize {
+        let chosen = self.fallback[from];
+        let Some(Obligation::Coercion { target, .. }) = &self.obligations[chosen] else { return chosen; };
+        let root = self.definition.root(*target);
+        if self.shape(root).is_some() { return chosen; }
+        let mut first = chosen;
+        for id in &self.fallback[from + 1..] {
+            if *id >= first { continue; }
+            let Some(Obligation::Coercion { source, target, .. }) = &self.obligations[*id] else { continue; };
+            if self.definition.root(*target) == root && !self.coercion_operation_pending(*source, *target) { first = *id; }
+        }
+        first
+    }
     fn settle_coercions(&mut self) -> Result<()> {
         // If no surrounding constraint selects a reference coercion, infer the
         // intact referent. Each choice can wake ordinary constraints and another
         // coercion; process those before choosing the next unresolved fallback.
         let mut next_fallback = 0;
         while next_fallback < self.fallback.len() {
-            let id = self.fallback[next_fallback];
-            next_fallback += 1;
+            let id = self.first_coercion(next_fallback);
+            if id == self.fallback[next_fallback] { next_fallback += 1; }
             if let Some(Obligation::Coercion {
                 source,
                 target,

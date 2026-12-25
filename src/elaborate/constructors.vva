@@ -65,6 +65,7 @@ impl Builder<'_, '_> {
 
     pub(super) fn infer_constructor_hint(
         &mut self, expression: a::ExprId, declared: a::TypeId, hint: usize, substitutions: &mut BTreeMap<String, usize>,
+        context: &BTreeMap<String, usize>,
     ) -> Result<()> {
         if self.compiler.erasable(hint).is_some() {
             if let Some(ty) = self.compiler.resolve_if_known(declared, substitutions)? {
@@ -85,6 +86,14 @@ impl Builder<'_, '_> {
         if let Some(ty) = self.compiler.resolve_if_known(declared, substitutions)? {
             // So is the turn of one function where a common turn is declared.
             if self.compiler.turn_joins(hint, ty) { return Ok(()); }
+            // `Some(text)` with a &String makes the Option<&str> its context asks for.
+            // A type that only inference found, as for a plain `let`, asks for nothing.
+            if let (ir::TypeKind::Ref { inner: want, mutable: exclusive }, ir::TypeKind::Ref { inner: have, mutable }) =
+                (self.compiler.types[ty].kind.clone(), self.compiler.types[hint].kind.clone()) {
+                let span = self.compiler.source.exprs[expression].span;
+                if (mutable || !exclusive) && self.referent_reaches(have, want, span)
+                    && self.compiler.resolve_if_known(declared, context)? == Some(ty) { return Ok(()); }
+            }
         }
         self.infer_argument(expression, declared, hint, substitutions)
     }
