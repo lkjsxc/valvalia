@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 6
+// witness: {"rustCode":"E0599"}
+// A trait of another module still has to be imported.
+mod parts { pub trait Join { fn joined(&self) -> usize; } impl Join for Vec<usize> { fn joined(&self) -> usize { self.len() } } }
+struct Join;
+pub fn probe() -> usize { let _own = Join; vec![1usize].joined() }

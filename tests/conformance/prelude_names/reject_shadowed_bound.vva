@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustCode":"E0404"}
+// The name itself means the program's item.
+struct Iterator { step: usize }
+fn first<I: Iterator>(mut items: I) -> usize { items.next(); 0 }
+pub fn probe() -> usize { first(vec![1usize].into_iter()) + Iterator { step: 2 }.step }

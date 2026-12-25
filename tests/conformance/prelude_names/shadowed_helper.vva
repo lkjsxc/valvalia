@@ -1,0 +1,16 @@
+// expect: value 22
+// Items named like a prelude trait hide its name, not its methods.
+struct Join { left: String, right: String }
+trait VecClear {}
+struct Iterator { step: usize }
+enum Concat { One }
+pub fn probe() -> usize {
+    let parts = Join { left: String::from("a"), right: String::from("bc") };
+    let mut values = vec![1usize, 2, 3];
+    let doubled: usize = values.iter().map(|value| value * 2).sum();
+    let nested = vec![vec![1u8], vec![2, 3]].concat().len();
+    let step = Iterator { step: 2 }.step;
+    values.clear();
+    let one = match Concat::One { Concat::One => 1 };
+    [parts.left, parts.right].join(":").len() + doubled + nested + step + values.len() + one
+}

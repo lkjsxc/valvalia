@@ -2099,18 +2099,9 @@ impl Resolver<'_> {
         let Some(prelude) = self.modules.get(&"$std::prelude".to_string()) else {
             return false;
         };
-        if let Some(names) = self.trait_names.get(&(*prelude, declaration)) {
-            for name in names {
-                if let Ok(Some(resolved)) = self.path(scope, name, Namespace::Type, span, true) {
-                    if let Some(binding) = resolved.binding {
-                        if binding.declaration == declaration {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        false
+        // An item of the program with the same name hides the name of a prelude
+        // trait, not its methods: beside `struct Join`, `parts.join(":")` works.
+        self.trait_names.contains_key(&(*prelude, declaration))
     }
     /// Declarations reachable by ordinary paths from this unit's siblings.
     /// Walk resolved bindings so aliases and public globs can expose an item

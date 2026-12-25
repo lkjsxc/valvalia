@@ -1,0 +1,8 @@
+// expect: value 9
+// The program's trait of that name still supplies its own methods.
+trait Join { fn joined(&self) -> usize; }
+impl Join for Vec<usize> { fn joined(&self) -> usize { self.len() + 4 } }
+struct Line { size: usize }
+trait Concat { fn concat(&self) -> usize; }
+impl Concat for Line { fn concat(&self) -> usize { self.size } }
+pub fn probe() -> usize { vec![1usize, 2].joined() + Line { size: 3 }.concat() }
