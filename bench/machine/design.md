@@ -416,3 +416,77 @@ AA correlation, and the eight lowest first-half offsets to beat the other
 absolute control spread by the same selection method. These are screening
 thresholds for a repeatable order. Even a pass requires a second workload
 before proposing a layout rule. Report the four other events descriptively.
+
+## Check one complete function
+
+Run `python3 -B bench/machine/function.py` after preparation.
+[function.py](function.py) checks function 3, `argmax`, from file offset
+0x408c through RET at 0x43b2, and both relocated copies. It decodes all
+185 instructions, checks direct branch boundaries and uses the same
+reviewed ELF, entry restrictions and IR digest as the experiments above.
+Addresses below name the original image.
+
+### Contract and argument
+
+Assume a call with an aligned return slot, a valid continuation, an R13
+stack floor and the descriptor address in RDI. The two descriptor words
+describe an immutable, initialized, aligned slice of n binary32 elements
+with canonical nonwrapping readable addresses. The descriptor and input
+stay live outside the callee frame. Assume normal x86-64 execution with
+SSE2, masked floating exceptions and denormals treated as numbers. The
+observer sees the result, memory outside the private frame, preserved
+registers and terminal trap transfers. Scratch registers, flags and sticky
+floating status are unobserved. No concurrent mutation or signals.
+
+* The decoded [stack guard](../../docs/native-stack.md) charges 240 + 16
+  bytes before the first write. Subtraction with borrow selects the stack
+  trap. Equality with the floor enters directly. One byte short selects
+  the sealed growth helper at 0x184b. Check its continuation at 0x40b2,
+  failure with R0008 at line 6 and successful re-entry. Trust the helper
+  to preserve the arguments and saved registers, to provide the new floor
+  and space on success and to follow that continuation. Forget scratch
+  values at the common prologue. All stores must fit the live frame.
+* An empty slice must reach R0009 at line 3 without an element read.
+  On positive length, ops 0–7 establish the loop state at 0x41c5. R15
+  holds i = 1, RBX holds b = 0 and R14 holds the bits of x[0]. Check the
+  descriptor, length, saved registers and return slot. Erase all other
+  frame facts and scratch values before the induction step.
+* For ops 8–51 assume 0 ≤ b < i ≤ n and that b is the winner after
+  scanning the first i elements, with the bits of x[b] in R14. If i < n,
+  op 20 reads exactly x[i]. The address and increment fit because all
+  4 × n bytes fit. Split UCOMISS at 0x427f into less, equal, greater
+  and unordered. Only greater assigns b = i and reads x[i] again at
+  op 30. All four backedges restore the invariant with i + 1 and reduce
+  n − i by one. This is a left-to-right comparison. A NaN in slot zero
+  leaves b = 0 even if later values are ordered.
+* With i = n check the exit from the test through ops 54–59. The result
+  satisfies b < n. Require RAX = b, restoration of BP, BX and R12–R15
+  (including the post-growth floor), the caller's SP and RET to the
+  original continuation. The shared input remains with the caller.
+  This function has no owned resource to destroy.
+
+The paths above visit 164 instructions. The local read and addition rules
+check 16 more in the three R0003 exits and the R0001 exit, unreachable
+under the invariant. Injecting b = n checks the four instructions for
+R0010 at line 4. Each trap transfers to 0x11da with file 1, the exact line
+and error number. The remaining jump at 0x432f targets the header but has
+no predecessor. The model checks that as well.
+
+### Results and limits
+
+All three copies passed. For the first real call in each, replay from
+`main` through return to 0x3ff8 established the frozen loan, all 2,049
+element reads and result 317. The extra read is the winner update. Six
+synthetic calls per image checked a singleton, first and later NaNs, a tie,
+signed zeros and the least positive subnormal. These run in the model.
+Two equivalent encodings per image passed and 51 of 51 defective copies
+were refused by the rules without using the digest. Edits included a
+257-byte charge excluding a permitted frame, updating on equality, a
+misdirected backedge, the wrong saved word and a lost RET.
+
+This is a hand-written induction argument with executable checks. It
+trusts the Python decoder, symbolic cases, reviewed IR-to-machine
+association, entry and runtime contracts. The proof for arbitrary slices
+assumes a valid loan. Only the concrete call constructs it. Startup, helper
+internals, trap reporting after transfer, later caller actions and other
+functions remain outside. This adds no trusted rule to valvalia.

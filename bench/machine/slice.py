@@ -38,15 +38,15 @@ def taken(cc, cf, zf):
     return {0x82: cf, 0x83: not cf, 0x86: cf or zf, 0x87: not cf and not zf}[cc]
 
 
-def read(code, a):
+def read(code, a, line=10):
     # Inputs RAX=i, R11=n, R10=base. CMP computes flags of i-n.
     if code[a:a + 3] == bytes.fromhex("44 39 d8"):
         # CMP eax,r11d. Even the old valid i=0, n=2^32 takes the trap.
         i, n = 0, 1 << 32
         cf = (i & 0xFFFFFFFF) < (n & 0xFFFFFFFF)
-        require(taken(exits(code, a + 3, 10, 3), cf, True) == (i < n), "narrow guard")
+        require(taken(exits(code, a + 3, line, 3), cf, True) == (i < n), "narrow guard")
     require(code[a:a + 3] in (b'\x4c\x39\xd8', b'\x49\x3b\xc3'), "cmp64")
-    cc = exits(code, a + 3, 10, 3)
+    cc = exits(code, a + 3, line, 3)
     # All unsigned word pairs belong to exactly one row.
     for less, equal in [(True, False), (False, True), (False, False)]:
         require(taken(cc, less, equal) == less, "bounds predicate")

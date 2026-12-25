@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 from functools import lru_cache
+import math
+import struct
 
 from slice import MOD, require
 
@@ -40,6 +42,15 @@ def decode(code, pc):
     op = take()
     if op == 0x55:
         return p, "push", 8, BP, None
+    if op == 0x5D:
+        return p, "pop", 8, BP, None
+    if op == 0xC3:
+        return p, "ret", 8, None, None
+    if op == 0x66:
+        require(take(3) == 0x6E0F48, "MOVQ prefix")
+        modrm = take()
+        require(modrm in (0xC0, 0xC9), "MOVQ operands")
+        return p, "mov", 8, 16 + (modrm & 7), modrm & 7
     if op in (0xE8, 0xE9):
         rel = take(4, True)
         return p, "call" if op == 0xE8 else "jmp", 8, p + rel, None
@@ -61,6 +72,12 @@ def decode(code, pc):
     mod, reg, rm = modrm >> 6, (modrm >> 3) & 7, modrm & 7
     reg += 8 * ((rex >> 2) & 1)
     operand = rm + 8 * (rex & 1)
+    if op == 0x8D and width == 8 and mod == 0 and rm == 5 and rex == 0x48:
+        rel = take(4, True)
+        return p, "code_address", 8, reg, p + rel
+    if op == 0x12E:
+        require(mod == 3 and not rex, "UCOMISS form")
+        return p, "ucomiss", 4, 16 + reg, 16 + rm
     if mod != 3:
         require(rm != 4 and (mod != 0 or rm != 5), "unsupported addressing")
         operand = Memory(operand, take((0, 1, 4)[mod], True))
@@ -80,7 +97,7 @@ def decode(code, pc):
     require(mod == 3 and width == 8, "ALU form")
     if op == 0x1AF:
         return p, "mul", width, reg, operand
-    names = {1: "add", 0x29: "sub", 0x39: "cmp", 0x31: "xor", 0x85: "test"}
+    names = {1: "add", 0x21: "and", 0x29: "sub", 0x39: "cmp", 0x31: "xor", 0x85: "test"}
     require(op in names, f"unknown opcode at {pc:x}")
     return p, names[op], width, operand, reg
 
@@ -157,7 +174,7 @@ class Machine:
         if op == "mul":
             return x * y % MOD
         z = {"add": x + y, "sub": x - y, "cmp": x - y,
-             "xor": x ^ y, "test": x & y}[op]
+             "xor": x ^ y, "test": x & y, "and": x & y}[op]
         self.set_flags(not 0 <= z < MOD, z % MOD == 0)
         return z % MOD
 
@@ -165,10 +182,21 @@ class Machine:
         self.reg[SP] = Pointer(self.reg[SP].offset - 8)
         self.store(self.reg[SP], 8, value)
 
+    def compare_float(self, left, right):
+        x, y = struct.unpack("<ff", struct.pack("<II", left, right))
+        unordered = math.isnan(x) or math.isnan(y)
+        self.set_flags(unordered or x < y, unordered or x == y)
+        self.flags[11] = not unordered
+
+    def pop(self):
+        value = self.load(self.reg[SP], 8)
+        self.reg[SP] = Pointer(self.reg[SP].offset + 8)
+        return value
+
     def step(self):
         pc, op, width, dst, src = decode(self.code, self.pc)
         r = self.reg
-        if op == "literal":
+        if op in ("literal", "code_address"):
             r[dst] = src
         elif op == "lea":
             r[dst] = self.address(src)
@@ -180,6 +208,12 @@ class Machine:
                 r[dst] = val
         elif op == "push":
             self.push(r[dst])
+        elif op == "pop":
+            r[dst] = self.pop()
+        elif op == "ret":
+            pc = self.pop()
+        elif op == "ucomiss":
+            self.compare_float(r[dst], r[src])
         elif op == "call":
             self.push(pc)
             self.ceiling = r[SP].offset
@@ -201,4 +235,4 @@ class Machine:
             if self.pc == stop:
                 return
             self.step()
-        raise ValueError(f"no progress toward {stop:x}")
+        raise ValueError("no progress within instruction budget")

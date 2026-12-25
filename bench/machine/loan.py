@@ -15,13 +15,15 @@ ARRAY_BYTES = 4 * N
 
 class Caller(Machine):
     base = None
+    return_limit = None
 
     def step(self):
         old = self.reg[SP]
         super().step()
         # No frame may be released and reallocated in this prefix. The same
         # physical address would then be insufficient to identify the owner.
-        require(self.reg[SP].offset <= old.offset, "released frame")
+        limit = old.offset if self.return_limit is None else self.return_limit
+        require(self.reg[SP].offset <= limit, "released frame")
 
     def store(self, addr, size, value):
         if self.base is not None:
@@ -131,6 +133,13 @@ def inputs():
         b'@11:31 view-range 22 shared exclusive 19 21 18 deref',
         b'@11:31 borrow 23 shared 22 deref', b'@11:18 call 24 3 23',
     ] and ops[3][20] == b'@10:12 read 15 copy 0 deref index 14', "IR sites")
+    require([ops[3][i] for i in (3, 8, 13, 22, 26, 30, 31, 44, 50, 54, 59)] == [
+        b'@7:26 read 4 copy 0 deref index 3', b'@9:5 loop', b'@9:11 binary 12 "<" 8 11',
+        b'@10:12 binary 17 ">" 15 16', b'@11:13 assign 18 2',
+        b'@12:26 read 21 copy 0 deref index 20', b'@12:13 assign 21 5',
+        b'@14:9 binary 28 "+" 27 26', b'@9:5 continue',
+        b'@16:5 read 32 copy 2', b'@5:5 return 32',
+    ], "loop sites")
     code = check.witness()
     return [(layout.START, code), *layout.layouts(code)]
 
