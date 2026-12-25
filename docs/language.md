@@ -1923,6 +1923,11 @@ Members that the compiler provides
 [only their own type](../tests/conformance/trait_paths/reject_provided_owner.vva), and a view
 [keeps the loan](../tests/conformance/trait_paths/reject_provided_loan.vva). They come
 [before a trait's member](../tests/conformance/trait_paths/provided_first.vva) of the same name.
+So do [the methods of `Vec`](../tests/conformance/trait_paths/vector_members.vva), in a call
+[within one receiver form](../tests/conformance/method_forms/vector_trait_forms.vva). A trait's method
+named as one that Rust gives `Vec` and the library lacks, such as `capacity`,
+[is refused](../tests/conformance/trait_paths/reject_missing_vector_member.vva), unless its receiver form
+[comes earlier](../tests/conformance/method_forms/vector_trait_forms.vva).
 `<[T]>::len` and `<Name>::new` name a member
 [of the type in the brackets](../tests/conformance/trait_paths/type_owner.vva). In
 `Option::as_mut(&mut value)` the

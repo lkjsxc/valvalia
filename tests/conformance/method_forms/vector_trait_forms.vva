@@ -1,0 +1,40 @@
+// expect: value 1111111
+// witness: {}
+// A trait's method in an earlier receiver form comes before the method of Vec, and
+// one that Rust finds only on the slice behind a vector does not hide a trait's.
+trait Early {
+    fn clear(&self) -> usize;
+    fn doubled(&self) -> usize;
+    fn sort_by_key(&mut self) -> usize;
+}
+impl Early for Vec<usize> {
+    fn clear(&self) -> usize { 7 }
+    fn doubled(&self) -> usize { self.len() * 2 }
+    fn sort_by_key(&mut self) -> usize { 5 }
+}
+trait Exclusive { fn truncate(self, length: usize) -> usize; }
+impl Exclusive for &mut Vec<usize> { fn truncate(self, _length: usize) -> usize { 6 } }
+fn shorten(row: &mut Vec<usize>) { row.truncate(1); }
+// The library lacks `capacity` and `reserve`, which take &self and &mut self in Rust.
+trait Room { fn capacity(self) -> usize; fn reserve(&self) -> usize; }
+impl Room for Vec<usize> {
+    fn capacity(self) -> usize { 40 }
+    fn reserve(&self) -> usize { 41 }
+}
+fn room<T: Room>(value: T) -> usize { value.reserve() + T::reserve(&value) + value.capacity() }
+struct Plain;
+trait Unequal { fn dedup(&mut self) -> usize; }
+impl Unequal for Vec<Plain> { fn dedup(&mut self) -> usize { self.len() } }
+fn digit(holds: bool, place: usize) -> usize { if holds { place } else { 0 } }
+pub fn probe() -> usize {
+    let mut row = vec![1usize, 2, 3];
+    let mut total = digit(row.clear() == 7 && row.len() == 3, 1);
+    total += digit(row.doubled() == 6 && Vec::<usize>::doubled(&row) == 6, 10);
+    total += digit(row.sort_by_key() == 5, 100);
+    shorten(&mut row);
+    total += digit(row.len() == 1, 1000);
+    // Vec has a `dedup` only for elements that compare.
+    total += digit(vec![Plain, Plain].dedup() == 2, 10000);
+    total += digit(row.reserve() == 41 && row.capacity() == 40, 100000);
+    total + digit(room(vec![1usize]) == 122, 1000000)
+}

@@ -332,9 +332,13 @@ impl Infer<'_, '_> {
             Some(head) => Some(head.as_str()),
             None => None,
         };
-        let candidates = self
+        let mut candidates = self
             .implementations
             .method_candidates_by_head(head_view, name);
+        // Traits in an earlier receiver form were weighed before this.
+        if candidates.iter().any(|index| super::super::methods::vector_member(self.source, *index, name)) {
+            candidates.retain(|index| super::super::methods::vector_member(self.source, *index, name));
+        }
         let mut selected: Option<(usize, usize, BTreeMap<String, Variable>)> = None;
         let mut fallback = None;
         for candidate in candidates {

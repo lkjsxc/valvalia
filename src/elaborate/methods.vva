@@ -2,6 +2,55 @@
 //! discovery can use this inventory without manufacturing a IR receiver layout.
 use super::{a, ir};
 
+/// Whether the library writes this method of `Vec` in one of its own traits. Rust
+/// declares these names on `Vec` itself, so they come before a trait of the
+/// program. The other methods of those traits, as `sort` and `first`, belong to
+/// the slice behind the vector and are not named here.
+pub(super) fn vector_member(source: &a::Program, implementation: usize, name: &str) -> bool {
+    let owner = &source.impls[implementation];
+    owner.module == "$std::sequence" && owner.trait_ty.is_some()
+        && matches!(name, "append" | "as_slice" | "clear" | "dedup" | "dedup_by" | "dedup_by_key" | "drain"
+            | "extend_from_slice" | "extend_from_within" | "extract_if" | "insert" | "is_empty" | "len" | "pop" | "pop_if"
+            | "push" | "remove" | "resize" | "resize_with" | "retain" | "retain_mut" | "splice" | "split_off"
+            | "swap_remove" | "truncate")
+        && matches!(&source.types[owner.target].kind, a::Type::Path(path) if path.declaration.is_none() && path.name == "Vec")
+}
+
+/// Whether this implementation gives the type the method itself, not through a trait.
+pub(super) fn own_member(source: &a::Program, implementation: usize, name: &str) -> bool {
+    source.impls[implementation].trait_ty.is_none() || vector_member(source, implementation, name)
+}
+
+/// Whether Rust declares this name on `Vec` and the library lacks it. A trait's
+/// method of that name must not stand in for it without a word.
+pub(super) fn missing_vector_member(types: &[ir::Type], owner: usize, name: &str) -> bool {
+    let ir::TypeKind::Vec { inner } = types[owner].kind else { return false; };
+    match name {
+        "allocator" | "as_mut_ptr" | "as_ptr" | "capacity" | "from_fn" | "from_parts" | "from_raw_parts" | "insert_mut"
+            | "into_boxed_slice" | "into_parts" | "into_raw_parts" | "leak" | "push_mut" | "reserve" | "reserve_exact"
+            | "set_len" | "shrink_to" | "shrink_to_fit" | "spare_capacity_mut" | "try_remove" | "try_reserve"
+            | "try_reserve_exact" => true,
+        "into_flattened" => matches!(types[inner].kind, ir::TypeKind::Array { .. }),
+        _ => false,
+    }
+}
+
+/// The form in which such a method takes its receiver. None for one without.
+pub(super) fn missing_vector_form(name: &str) -> Option<super::primitive_methods::Receiver> {
+    match name {
+        "from_fn" | "from_parts" | "from_raw_parts" => None,
+        "allocator" | "as_ptr" | "capacity" => Some(super::primitive_methods::Receiver::Shared),
+        "into_boxed_slice" | "into_flattened" | "into_parts" | "into_raw_parts" | "leak" =>
+            Some(super::primitive_methods::Receiver::Value),
+        _ => Some(super::primitive_methods::Receiver::Mutable),
+    }
+}
+
+pub(super) fn missing_vector_problem(name: &str, span: a::Span) -> a::Diagnostic {
+    super::err(span, "E_UNSUPPORTED", &format!(
+        "Vec::{name} is not provided, and a trait's method of that name does not take its place"))
+}
+
 /// Existing source providers retain their selection when a library extension
 /// adds the same method spelling. Match the loaded declaration and its owner.
 pub(super) fn library_fallback(source: &a::Program, implementation: usize, name: &str) -> bool {
@@ -23,8 +72,6 @@ pub(super) fn library_fallback(source: &a::Program, implementation: usize, name:
         "$std::integer::ScalarOrder"
     } else if name == "join" && owner.module == "$std::slice" {
         "$std::slice::Join"
-    } else if matches!(name, "remove" | "swap_remove" | "insert") && owner.module == "$std::sequence" {
-        "$std::sequence::VecRemove"
     } else if name == "sort_by_key" && owner.module == "$std::sequence" {
         "$std::sequence::VecSortByKey"
     } else if name == "split_ascii_whitespace" && owner.module == "$std::str" {
