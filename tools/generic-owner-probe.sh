@@ -166,8 +166,8 @@ mkdir -p "$work/drop-store"
 "$compiler" build-units "${common[@]}" --store "$work/drop-store" --grant out -o "$work/drop-image" > "$work/logs/drop-build.log" 2>&1
 if "$work/drop-image" > "$work/logs/drop-native.log" 2>&1; then exit 1; fi
 if "$compiler" run whole.vva --source-dir "$work/src" --library-dir library --engine interpreter > "$work/logs/drop-interpreter.log" 2>&1; then exit 1; fi
-grep -q 'R0018.*payload drop reached' "$work/logs/drop-native.log"
-grep -q 'R0018.*payload drop reached' "$work/logs/drop-interpreter.log"
+grep -q 'R0017.*payload drop reached' "$work/logs/drop-native.log"
+grep -q 'R0017.*payload drop reached' "$work/logs/drop-interpreter.log"
 echo 'local-destructor both engines executed payload drop'
 
 # Concrete owner-side demand staging needs the actual Item/drop interface.

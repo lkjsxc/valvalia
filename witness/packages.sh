@@ -122,7 +122,7 @@ refuse moved-client app 5 E_MOVE E0382
 stage source drop
 admit cleanup $'drop\n42'
 stage source drop-trap
-admit drop-trap 'src/app.vva:3: R0018 payload drop reached'
+admit drop-trap 'src/app.vva:3: R0017 payload drop reached'
 
 stage borrowing
 admit loans 42
