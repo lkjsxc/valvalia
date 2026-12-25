@@ -687,7 +687,7 @@ src/native/storage.vva read_files
 src/native/storage.vva beneath
   prologue(a,p,256,Span::default())
   .raw(&[0xfc,0xf3,0xa4])
-owner src/native/storage_plan.vva shared 81c9b920290797e9c0f3bee155322c635ae4dc6cafd4efe8f0eaef77123d963d
+owner src/native/storage_plan.vva shared ab4bc9abd93e52762e1828a4b2085dd1689711776b73db46c5c35a7fc5e726c8
 owner src/native/uefi.vva firmware 9cda380cf195c46e9688cd86c8d4258acb9aee7c34279ba54afe823bb2b3c65a
 src/native/uefi.vva encode
   .raw(&[0])
