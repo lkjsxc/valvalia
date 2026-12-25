@@ -2263,6 +2263,15 @@ one view of it does not hold the owner of another, also where Rust
 [refuses that](../tests/conformance/member_regions/field_order.vva). A record that the implementation
 [builds itself](../tests/conformance/member_regions/reject_whole_rebuilt.vva) has no such places, and an order that its fields
 declare [counts](../tests/conformance/member_regions/reject_built_order.vva).
+
+When a bound fixes a member to a shared reference, as in `I: Iterator<Item = &'a T>`, the
+[returned item](../tests/conformance/signature_sources/member_borrows.vva) can keep the storage supplied by `I`
+for `'a` after the call's borrow of `I` ends. This includes a borrowed iterator that
+forwards the item type. A predicate can borrow a local for the call. A
+[callback returning the item](../tests/conformance/signature_sources/reject_member_capture.vva)
+must supply the item's lifetime.
+A [different lifetime](../tests/conformance/signature_sources/reject_member_lifetime.vva)
+still needs its own source.
 This does not reach every signature yet. An exclusive result does not keep a shared argument of its region borrowed, and a
 member taken from behind `&mut I`, as in `fn one<I: Iterator>(a: &mut I, b: &mut I) -> Option<I::Item>`, still borrows from what
 the body returns. Rust refuses more callers there.

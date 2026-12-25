@@ -1,6 +1,6 @@
 //! Associated equalities consume ordinary declared trait witnesses. Definition
 //! assumptions and concrete checks use the same resolved member identity.
-use super::{Compiler, Result, a, err};
+use super::{Compiler, Result, a, err, ir};
 use crate::generics::TraitIdentity;
 use std::collections::BTreeMap;
 
@@ -236,5 +236,66 @@ impl Compiler<'_> {
             }
         }
         self.check_type_bound(ty, bound, substitutions, span)
+    }
+}
+
+impl Compiler<'_> {
+    /// Bounds on the parameter itself, including the equivalent where clause.
+    /// A bound on a projection or container does not bind each parameter in it.
+    pub(super) fn parameter_bounds(&self, index: usize, name: &str) -> Vec<a::TypeId> {
+        let mut bounds = Vec::new();
+        for parameter in self.scoped_parameters(index) {
+            if parameter.name == name { bounds.extend_from_slice(&parameter.bounds); }
+        }
+        let mut predicates = self.source.functions[index].predicates.clone();
+        match self.source.function_owner(a::FunctionId { index }) {
+            a::FunctionOwner::Implementation(owner) => predicates.extend_from_slice(&self.source.impls[owner.index].predicates),
+            a::FunctionOwner::Trait(owner) => predicates.extend_from_slice(&self.source.traits[owner.index].predicates),
+            a::FunctionOwner::Free => {}
+        }
+        for predicate in &predicates {
+            if matches!(&self.source.types[predicate.target].kind, a::Type::Path(path)
+                if path.name == name && path.declaration.is_none() && path.qualification.is_none() && path.args.is_empty()) {
+                bounds.extend_from_slice(&predicate.bounds);
+            }
+        }
+        bounds
+    }
+
+    pub(super) fn member_views(&self, index: usize, name: &str) -> Vec<(String, a::TypeId)> {
+        let mut views = Vec::new();
+        for bound in self.parameter_bounds(index, name) {
+            let a::Type::Path(path) = &self.source.types[bound].kind else { continue; };
+            for binding in &path.bindings {
+                let a::Type::Ref { lifetime, mutable: false, .. } = &self.source.types[binding.value].kind else { continue; };
+                if lifetime.is_empty() || lifetime == "'_" || lifetime == "'static" { continue; }
+                views.push((lifetime.clone(), binding.value));
+            }
+        }
+        views
+    }
+
+    /// The caller lends the member for its declared lifetime independently
+    /// of the short borrow of the receiver used to obtain it. Give each such
+    /// view a separate place in the discarded definition-checking program.
+    pub(super) fn assume_member_views(&mut self, index: usize, substitutions: &BTreeMap<String, usize>) -> Result<()> {
+        for parameter in self.scoped_parameters(index) {
+            if parameter.lifetime || parameter.constant { continue; }
+            let Some(receiver) = substitutions.get(&parameter.name).copied() else { continue; };
+            if !self.contracts.as_ref().unwrap().rigid.contains_key(&receiver) { continue; }
+            let mut views = Vec::new();
+            for (_, syntax) in self.member_views(index, &parameter.name) {
+                let ty = self.resolve(syntax, substitutions)?;
+                views.push(ir::Field { name: format!("$member:{}", views.len()), ty });
+            }
+            if views.is_empty() { continue; }
+            if let ir::TypeKind::Struct { fields, .. } = &mut self.types[receiver].kind {
+                if fields.is_empty() {
+                    *fields = views;
+                    self.contracts.as_mut().unwrap().member_view_owners.insert(receiver);
+                }
+            }
+        }
+        Ok(())
     }
 }
