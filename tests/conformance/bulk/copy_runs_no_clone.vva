@@ -1,0 +1,29 @@
+// expect: value 42
+// witness: {}
+// A bulk copy of a Copy type never runs a written Clone; the clone methods do.
+#[derive(Copy, Debug, PartialEq)]
+struct Q(usize);
+impl Clone for Q { fn clone(&self) -> Self { Q(self.0 + 100) } }
+
+fn numbered() -> Vec<Q> {
+    let mut all: Vec<Q> = Vec::new();
+    for i in 0..60usize { all.push(Q(i)); }
+    all
+}
+pub fn probe() -> i32 {
+    let mut pair = [Q(1), Q(2)];
+    pair.copy_from_slice(&[Q(3), Q(4)]);
+    assert!(pair[0].0 == 3 && pair[1].0 == 4);
+    // Distances on both sides of the bulk threshold, in both directions.
+    for distance in [23usize, 24] {
+        let mut up = numbered();
+        up.copy_within(0..30, distance);
+        assert!(up[distance].0 == 0 && up[distance + 29].0 == 29 && up[distance - 1].0 == distance - 1);
+        let mut down = numbered();
+        down.copy_within(distance.., 0);
+        assert!(down[0].0 == distance && down[59 - distance].0 == 59 && down[59].0 == 59);
+    }
+    pair.clone_from_slice(&[Q(3), Q(4)]);
+    assert!(pair[0].0 == 103 && pair[1].0 == 104);
+    42
+}

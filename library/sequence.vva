@@ -28,6 +28,19 @@ fn __valvalia_slice_copy<T: Clone>(target: &mut [T], source: &[T]) {
     }
 }
 
+/// Overwrite the common prefix by plain copies: a written Clone does not run.
+fn copy_elements<T: Copy>(target: &mut [T], source: &[T]) {
+    if __valvalia_scalar::<T>() {
+        __valvalia_slice_copy(target, source);
+        return;
+    }
+    let mut index: usize = 0;
+    while index < target.len() && index < source.len() {
+        target[index] = source[index];
+        index = index + 1;
+    }
+}
+
 pub fn __valvalia_vec_clone<T: Clone>(source: &Vec<T>) -> Vec<T> {
     let mut result: Vec<T> = Vec::new();
     result.extend_from_slice(source);
@@ -610,16 +623,29 @@ impl<T: Copy> SliceCopy<T> for [T] {
     fn repeat(&self, count: usize) -> Vec<T> {
         let mut result: Vec<T> = Vec::new();
         if self.len() == 0 { return result; }
+        match self.len().checked_mul(count) {
+            Option::Some(total) => { if total > isize::MAX as usize { panic!("capacity overflow"); } }
+            Option::None => panic!("capacity overflow"),
+        }
+        // As in Rust, a written Clone runs for one copy only; every copy is made of that one.
+        let bulk = __valvalia_scalar::<T>();
+        let mut first: Vec<T> = Vec::new();
+        if !bulk && count > 0 { first.extend_from_slice(self); }
         let mut done = 0usize;
         while done < count {
-            result.extend_from_slice(self);
+            if bulk { result.extend_from_slice(self); }
+            let mut index = 0usize;
+            while index < first.len() {
+                result.push(first[index]);
+                index += 1;
+            }
             done += 1;
         }
         result
     }
     fn copy_from_slice(&mut self, source: &[T]) {
         assert!(self.len() == source.len());
-        __valvalia_slice_copy(self, source);
+        copy_elements(self, source);
     }
     // A piece no longer than the distance moved does not overlap its target. The
     // end nearer the target goes first, so no piece is overwritten before it is read.
@@ -641,7 +667,7 @@ impl<T: Copy> SliceCopy<T> for [T] {
             while done < count {
                 let size = if count - done < distance { count - done } else { distance };
                 let (left, right) = self.split_at_mut(start + done);
-                __valvalia_slice_copy(&mut left[dest + done..], &right[..size]);
+                copy_elements(&mut left[dest + done..], &right[..size]);
                 done += size;
             }
         } else {
@@ -650,7 +676,7 @@ impl<T: Copy> SliceCopy<T> for [T] {
                 let size = if rest < distance { rest } else { distance };
                 rest -= size;
                 let (left, right) = self.split_at_mut(dest + rest);
-                __valvalia_slice_copy(right, &left[start + rest..start + rest + size]);
+                copy_elements(right, &left[start + rest..start + rest + size]);
             }
         }
     }
@@ -1567,8 +1593,14 @@ impl<T> SlicePermute<T> for [T] {
     }
     fn fill(&mut self, value: T) where T: Clone {
         // As in extend_from_slice, a short fill never repays the bulk copy.
-        let bulk = self.len() >= 64 && __valvalia_scalar::<T>();
-        let mut filled = if bulk { 32usize } else { self.len() };
+        if self.len() < 64 || !__valvalia_scalar::<T>() {
+            let mut last = 0usize;
+            while last < self.len() && self.len() - last > 1 { self[last] = value.clone(); last += 1; }
+            // The last slot receives the value itself.
+            if last < self.len() { self[last] = value; }
+            return;
+        }
+        let mut filled = 32usize;
         let mut index = 0usize;
         while index < filled { self[index] = value.clone(); index += 1; }
         // Copy the filled prefix after itself, doubling it up to a size that

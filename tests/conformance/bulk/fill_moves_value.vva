@@ -1,0 +1,23 @@
+// expect: value 42
+// witness: {}
+// fill clones for every slot but the last, which receives the value itself; repeat clones for its first copy only.
+use std::cell::Cell;
+#[derive(Copy)]
+struct Q<'a>(usize, &'a Cell<usize>);
+impl Clone for Q<'_> {
+    fn clone(&self) -> Self { self.1.set(self.1.get() + 1); Q(self.0 + 100, self.1) }
+}
+pub fn probe() -> i32 {
+    let calls = Cell::new(0usize);
+    let mut row = [Q(1, &calls), Q(2, &calls), Q(3, &calls)];
+    row.fill(Q(7, &calls));
+    assert!(row[0].0 == 107 && row[1].0 == 107 && row[2].0 == 7 && calls.get() == 2);
+    row[..1].fill(Q(8, &calls));
+    row[..0].fill(Q(9, &calls));
+    assert!(row[0].0 == 8 && row[1].0 == 107 && calls.get() == 2);
+    let twice = row.repeat(3);
+    assert!(twice.len() == 9 && calls.get() == 5);
+    assert!(twice[0].0 == 108 && twice[3].0 == 108 && twice[8].0 == 107);
+    assert!(row.repeat(0).len() == 0 && calls.get() == 5);
+    42
+}

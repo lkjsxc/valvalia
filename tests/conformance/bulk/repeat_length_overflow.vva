@@ -1,0 +1,3 @@
+// expect: trap R0004
+// The length does not fit, so nothing is copied.
+pub fn probe() -> usize { [1u8, 2].repeat(usize::MAX).len() }
