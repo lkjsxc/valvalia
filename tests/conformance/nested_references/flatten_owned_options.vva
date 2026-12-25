@@ -1,0 +1,10 @@
+// expect: value 37
+// witness: {}
+pub fn probe() -> usize {
+    let a = [1usize, 2, 5];
+    let v: Vec<Option<&usize>> = vec![Some(&a[0]), None, Some(&a[1])];
+    let b: [Option<&usize>; 3] = [Some(&a[1]), None, Some(&a[2])];
+    let left: usize = v.into_iter().flatten().sum();
+    let right: usize = b.into_iter().flatten().sum();
+    left * 10 + right
+}
