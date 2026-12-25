@@ -1,7 +1,8 @@
 fn work(mut value: u64) -> u64 {
     let mut index = 0u64;
     while index < 160000000u64 {
-        value = value.wrapping_mul(6364136223846793005u64) ^ index;
+        // Each step waits for the one before, so samples fall on arithmetic whatever the layout of the loop.
+        value = (value.wrapping_mul(6364136223846793005u64) ^ index).wrapping_add(value >> 7u64) ^ (value << 9u64);
         index += 1;
     }
     value

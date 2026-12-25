@@ -5,8 +5,9 @@ compiler=${1:-target/valvalia}
 profile_test=$(mktemp -d target/profile-test.XXXXXX)
 profile_key_directory=
 trap 'chmod u+w "$profile_test/publish-stage/blocked" 2>/dev/null || :; rm -rf "$profile_test"; if [ -n "$profile_key_directory" ]; then rm -rf "$profile_key_directory"; fi' EXIT HUP INT TERM
-"$compiler" build tests/fixtures/profile.vva -o "$profile_test/plain"
-"$compiler" build tests/fixtures/profile.vva --profile -o "$profile_test/sampled"
+# The report has to name `work` apart from its caller, so it must not be inlined.
+"$compiler" build tests/fixtures/profile.vva --inline-limit 16 -o "$profile_test/plain"
+"$compiler" build tests/fixtures/profile.vva --profile --inline-limit 16 -o "$profile_test/sampled"
 "$profile_test/plain" > "$profile_test/plain.out"
 "$profile_test/sampled" > "$profile_test/sampled.out"
 cmp "$profile_test/plain.out" "$profile_test/sampled.out"
@@ -44,7 +45,7 @@ awk '
 ' "$profile_test/report"
 "$compiler" ir tests/fixtures/profile.vva -o "$profile_test/plain.vvair"
 sed 's/^fn "work" /fn "work\\ncontrol" /' "$profile_test/plain.vvair" > "$profile_test/named.vvair"
-"$compiler" build "$profile_test/named.vvair" --profile -o "$profile_test/named"
+"$compiler" build "$profile_test/named.vvair" --profile --inline-limit 16 -o "$profile_test/named"
 "$profile_test/named" > "$profile_test/named.out"
 cmp "$profile_test/plain.out" "$profile_test/named.out"
 "$compiler" profile "$profile_test"/named.samples.* > "$profile_test/named.report"
