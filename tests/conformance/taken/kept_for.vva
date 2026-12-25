@@ -1,0 +1,40 @@
+// expect: value 0
+// As kept_item.vva, with a `for` over the sequence itself.
+struct S { key: i64, n: i64 }
+fn largest(v: &mut [i64]) -> Option<&mut i64> {
+    let mut big = 0;
+    let mut hi: Option<&mut i64> = None;
+    for x in v { if *x > big { big = *x; hi = Some(x); } }
+    hi
+}
+fn by_iterator() -> i64 {
+    let mut v = vec![3i64, 7, 5];
+    let mut it = v.iter_mut();
+    let mut best = it.next().unwrap();
+    for x in it { if *x > *best { best = x; } else { *x += 1; } }
+    *best = 0;
+    v[0] * 100 + v[1] * 10 + v[2]
+}
+fn continued() -> i64 {
+    let mut v = [3i64, 7, 1];
+    let mut hi: Option<&mut i64> = None;
+    for x in &mut v { if *x < 4 { continue; } hi = Some(x); }
+    *hi.unwrap() = 0;
+    v[0] * 100 + v[1] * 10 + v[2]
+}
+fn field() -> i64 {
+    let mut v = vec![S { key: 1, n: 1 }, S { key: 2, n: 2 }];
+    let mut found: Option<&mut i64> = None;
+    for s in v.iter_mut() { if s.key == 1 { found = Some(&mut s.n); } }
+    *found.unwrap() = 9;
+    v[0].n * 10 + v[1].n
+}
+pub fn probe() -> i32 {
+    let mut v = [3i64, 7, 5];
+    *largest(&mut v).unwrap() = 0;
+    assert_eq!(v[0] * 100 + v[1] * 10 + v[2], 305);
+    assert_eq!(by_iterator(), 306);
+    assert_eq!(continued(), 301);
+    assert_eq!(field(), 92);
+    0
+}
