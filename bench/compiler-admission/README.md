@@ -9,6 +9,9 @@ A [private pilot](#first-refusal-pilot) measured the effect of stopping
 at that error during ordinary optimizer selection. The
 [production comparison](#alternating-production-builds) found faster
 compiler fallback and a small slowdown on the accepted document tree.
+Since 2026-12-25 a refused candidate is no longer the end: the optimizer keeps
+the refused functions as they were and [tries again](../../docs/optimization-ledger.md#a-refused-function-costs-only-itself-2026-12-25).
+That needs every refusal, so the stopping rule measured here was removed.
 
 ## Small reproductions
 
@@ -296,12 +299,10 @@ and edits. The verifier compares it with a fresh admission before the
 driver can discard a candidate. A mismatch remains fatal.
 
 The [expectation runner](../../src/test_runner.vva#L650) requests
-roundtrip verification. To test the ordinary path directly, run
-`python3 bench/compiler-admission/visits.py "$d/seed" "$d/visits"`
-with an unpacked seed and an unused output directory. The
-[probe](visits.py) builds a temporary compiler with a counter at the
-fresh body check. Each process makes one no-store selection. It asserts
-the following candidate visits in addition to the verdict.
+roundtrip verification. A probe, removed with the stopping rule, built a
+temporary compiler with a counter at the fresh body check. Each process
+made one no-store selection. It asserted the following candidate visits in
+addition to the verdict.
 
 | Case | Ordinary | Roundtrip | Selection |
 | --- | ---: | ---: | --- |

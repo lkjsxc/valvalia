@@ -2343,9 +2343,11 @@ existing snapshot. Text remains the stored repository projection.
 ## Rechecked optimization and prior proofs
 
 The inliner consumes admitted original IR and produces an untrusted candidate.
-The checker validates that candidate before native emission; rejection discards
-the whole candidate. Interpretation, authority reports and IR output retain the
-original. Differential cases compare optimized native behavior with that original.
+The checker validates that candidate before native emission. A refused function
+keeps its original body and stays a call, and a new candidate is checked from the
+start. The [fourth refusal](../src/check/driver.vva) selects the whole original.
+Interpretation, authority reports and IR output retain the original. Differential
+cases compare optimized native behavior with that original.
 Copied instructions retain their original file, line and column, including traps.
 A sealed type's member is expanded only into members of the same sealed types;
 elsewhere its call stays, because the copied body would need representation access.

@@ -1,5 +1,6 @@
 //! Untrusted IR-to-IR inlining and removal of decided enum tests. This module grants no checked-program authority.
 use std::collections::BTreeSet;
+use crate::ast::Diagnostic;
 use crate::ir::{Function, Instruction, Op, Place, Program, Projection, Type, TypeKind};
 
 /// The measured default is selected separately from the transformation itself.
@@ -924,7 +925,7 @@ fn delete_unread_enums(types: &[Type], function: &mut Function) {
 
 fn rewrite_at(
     index: usize, types: &[Type], functions: &mut [Function], eligible: &[Option<Shape>],
-    memberships: &[Vec<usize>], analyses: &mut [CalleeSlot], settled: bool, report: &mut Rewrite,
+    memberships: &[Vec<usize>], analyses: &mut [CalleeSlot], report: &mut Rewrite,
 ) {
     let mut calls = 0usize;
     if let Some((function, expanded)) = rewrite(index, functions, eligible, memberships, analyses) {
@@ -932,7 +933,7 @@ fn rewrite_at(
         calls = expanded;
     }
     // Inlining puts most constructions next to their tests.
-    let tests = if settled { settle_function(types, &mut functions[index]) } else { 0 };
+    let tests = settle_function(types, &mut functions[index]);
     if tests > 0 { analyses[index].changed(); }
     report.calls += calls;
     report.tests += tests;
@@ -964,10 +965,30 @@ fn keep_messages(original: &Program, candidate: &mut Program) {
 
 /// Threshold zero performs no transformation at all. Other thresholds bound each
 /// expanded call's IR instruction count, including parameter/result transfers.
-pub fn inline(program: &Program, threshold: usize) -> Rewrite { rewritten(program, threshold, true) }
-/// Only the calls, for a program whose first candidate the recheck refused.
-pub fn inline_calls(program: &Program, threshold: usize) -> Rewrite { rewritten(program, threshold, false) }
-fn rewritten(program: &Program, threshold: usize, settled: bool) -> Rewrite {
+pub fn inline(program: &Program, threshold: usize) -> Rewrite {
+    inline_except(program, threshold, &vec![false; program.functions.len()])
+}
+/// Keep the original body of every function whose code the recheck refused, and
+/// call it where it would have been copied. Copied instructions keep the file
+/// and line of their own function, so a refusal names the code that caused it.
+/// False when the refusals name no further function.
+pub fn keep_refused(program: &Program, problems: &[Diagnostic], kept: &mut [bool]) -> bool {
+    let mut refused: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for problem in problems { refused.insert((problem.file, problem.line)); }
+    let mut found = false;
+    for (index, function) in program.functions.iter().enumerate() {
+        if kept[index] { continue; }
+        for instruction in &function.body {
+            if refused.contains(&(instruction.file.unwrap_or(function.file), instruction.line)) {
+                kept[index] = true;
+                found = true;
+                break;
+            }
+        }
+    }
+    found
+}
+pub fn inline_except(program: &Program, threshold: usize, kept: &[bool]) -> Rewrite {
     let mut report = Rewrite { program: None, calls: 0, tests: 0, functions: 0 };
     if threshold == 0 { return report; }
     let count = program.functions.len();
@@ -998,8 +1019,10 @@ fn rewritten(program: &Program, threshold: usize, settled: bool) -> Rewrite {
     while cursor < ready.len() {
         let index = ready[cursor];
         cursor += 1;
-        rewrite_at(index, &program.types, &mut candidate.functions, &eligible, &memberships, &mut analyses, settled, &mut report);
-        eligible[index] = shape(&candidate.functions[index], threshold);
+        if !kept[index] {
+            rewrite_at(index, &program.types, &mut candidate.functions, &eligible, &memberships, &mut analyses, &mut report);
+            eligible[index] = shape(&candidate.functions[index], threshold);
+        }
         processed[index] = true;
         for caller in &callers[index] {
             remaining[*caller] -= 1;
@@ -1009,8 +1032,8 @@ fn rewritten(program: &Program, threshold: usize, settled: bool) -> Rewrite {
     // Cycles and callers blocked on them never become eligible. They may still
     // use already processed acyclic bodies once; retained calls stay ordinary.
     for index in 0..count {
-        if !processed[index] {
-            rewrite_at(index, &program.types, &mut candidate.functions, &eligible, &memberships, &mut analyses, settled, &mut report);
+        if !processed[index] && !kept[index] {
+            rewrite_at(index, &program.types, &mut candidate.functions, &eligible, &memberships, &mut analyses, &mut report);
         }
     }
     if report.tests != 0 { keep_messages(program, &mut candidate); }

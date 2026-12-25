@@ -570,8 +570,8 @@ for limit in 0 64; do
 done
 cmp "$test_directory/messages-0-cold.out" "$test_directory/messages-64-cold.out"
 
-# One body that fails its recheck drops the inlining of the whole program without
-# an error. An or-pattern joins a view from its arms, and the inlined body copies it.
+# One body that fails its recheck loses its own inlining without an error.
+# An or-pattern joins a view from its arms, and the inlined body copies it.
 cat > "$test_directory/joined.vva" <<'EOF_JOINED'
 use std::collections::BTreeMap;
 enum Node { Left { inner: usize, count: usize }, Right { inner: usize }, Empty }
@@ -597,6 +597,25 @@ done
     -o "$test_directory/joined" 2> "$test_directory/joined.log"
 (( $(field "$test_directory/joined.log" inline_accepted) == 1 &&
    $(field "$test_directory/joined.log" inline_rejected) == 0 )) || fail "a joined view stopped inlining"
+
+# A refused body keeps its calls, and every other function keeps its inlining.
+# The recheck refuses the view that `get` returns once `as_ref` is copied into it.
+cat > "$test_directory/refused.vva" <<'EOF_REFUSED'
+use std::borrow::Cow;
+struct Name<'a>(Cow<'a, str>);
+impl<'a> Name<'a> { fn get(&self) -> &str { self.0.as_ref() } }
+fn twice(value: usize) -> usize { value * 2usize }
+fn main() -> usize { let name = Name(Cow::Owned(String::from("ab"))); twice(name.get().len()) + 38usize }
+EOF_REFUSED
+for engine in native interpreter; do
+    "$compiler" run "$test_directory/refused.vva" --library-dir library --engine "$engine" --no-store --inline-limit 64 \
+        > "$test_directory/refused-$engine.out" 2> "$test_directory/refused-$engine.log"
+    test "$(cat "$test_directory/refused-$engine.out")" = 42 || fail "$engine refused body changed"
+done
+"$compiler" build "$test_directory/refused.vva" --library-dir library --no-store --inline-limit 64 --stats \
+    -o "$test_directory/refused" 2> "$test_directory/refused.log"
+(( $(field "$test_directory/refused.log" inline_accepted) == 1 &&
+   $(field "$test_directory/refused.log" inline_calls) > 0 )) || fail "one refused body stopped all inlining"
 
 # Interpreted World programs embed the selected, rechecked native self-image.
 for engine in native interpreter; do

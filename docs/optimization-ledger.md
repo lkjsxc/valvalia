@@ -354,8 +354,9 @@ arm runs, so random programs compare it with the original interpreter.
 A refused candidate used to lose every inlined call in the program without a
 word. The first version of this pass was refused for guarded matches, which
 includes the compiler itself. The pass now also decides a test that was stored
-before its branch. If the recheck still refuses, it checks a second candidate
-that has the calls but keeps the tests. `--stats` counts both. The pass visits
+before its branch. If the recheck still refused, it checked a second candidate
+that had the calls but kept the tests. [Later](#a-refused-function-costs-only-itself-2026-12-25)
+only the refused functions paid. `--stats` counts every candidate. The pass visits
 at most 256 instructions for each one in a function, then leaves the remaining
 tests alone. Without that limit, one function with 640 tests of the same value
 spent 8.7 s in this pass. It now spends 0.09 s and keeps most of those tests.
@@ -1048,6 +1049,26 @@ of a three-byte character 189 to 221, `push_str` of 7 bytes 330 to 189, `clone`
 of up to 16 bytes 1,147 to 650. A push is now a runtime call, where a `Vec` push
 is inline code. An inline short path would save most of the 27 instructions but
 adds trusted emitter code, so it was not taken.
+
+## A refused function costs only itself (2026-12-25)
+
+A build used to lose every inlined call and every removed enum test when the
+recheck refused one function twice. With the String above, that happened to the
+order report: the view that `Cow<str>::as_ref` returns is refused once its body
+is copied into a caller, and the program ran 1.387 times its instructions. A
+`Cow<[u8]>` did the same before that change.
+
+A refusal names the file and line of the instruction, and copied instructions
+keep those of their own function. The optimizer now leaves the functions that
+own these lines as they were, calls them where it would have copied them, and
+offers a new candidate. After four refusals the whole original runs. The recheck
+judges each candidate from the start, so none of this is trusted. It has to
+report every refusal at once, so the checker lost the
+[entry points](../bench/compiler-admission/README.md) that stopped at the first.
+
+The order report is accepted at the second candidate with 519 calls expanded and
+119 tests removed. It runs 10.43 G instructions, against 10.41 G before the new
+String and 1.387 times that without this change. Keep.
 
 ## Sets of uneven size and known positions (2026-12-25)
 

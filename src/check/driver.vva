@@ -2893,6 +2893,8 @@ fn request_key(options: &Options) -> String {
     }
     sha256::hex_digest(&out)
 }
+/// Candidates to check before the whole program keeps its original bodies.
+const INLINE_ATTEMPTS: usize = 4;
 fn select_checked(
     original: crate::check::Checked, options: &Options, stats: &mut Stats, memo: &mut Memo,
 ) -> Result<crate::check::Selection, String> {
@@ -2907,13 +2909,17 @@ fn select_checked(
         None => optimizer::default_limit(),
     };
     if limit == 0 { return Ok(crate::check::Selection::unchanged(original)); }
+    let mut kept = vec![false; original.program().functions.len()];
     let mut rewrite = optimizer::inline(original.program(), limit);
     stats.mark("inline")?;
     let mut result = check_rewrite(&mut rewrite, &original, options, stats, memo)?;
-    if matches!(result, Some(Err(_))) && rewrite.tests > 0 {
-        // Removed enum tests are the likely cause. Calls alone gain far more.
+    for _ in 1..INLINE_ATTEMPTS {
+        // One refused function must not cost the others their inlining.
+        let Some(Err(problems)) = &result else { break; };
+        if problems.iter().any(|problem| problem.code == "E_TEST") { break; }
+        if !optimizer::keep_refused(original.program(), problems, &mut kept) { break; }
         memo.inline_rejected += 1;
-        rewrite = optimizer::inline_calls(original.program(), limit);
+        rewrite = optimizer::inline_except(original.program(), limit, &kept);
         stats.mark("inline")?;
         result = check_rewrite(&mut rewrite, &original, options, stats, memo)?;
     }
@@ -2971,9 +2977,7 @@ fn check_reusing_with_prior(
         let mut records = reuse::Records::disabled();
         let checked = match prior {
             Some(original) => {
-                let result = if verify { check::recheck_all_cached(original, prepared, &mut records) }
-                    else { super::kernel::recheck_for_selection_cached(original, prepared) };
-                match result {
+                match check::recheck_all_cached(original, prepared, &mut records) {
                     Ok((checked, count)) => { memo.checked_local_reused += count; Ok(checked) }
                     Err(problems) => Err(problems),
                 }
@@ -2986,9 +2990,7 @@ fn check_reusing_with_prior(
     } else {
         match prior {
             Some(original) => {
-                let result = if verify { check::recheck_all(original, program) }
-                    else { super::kernel::recheck_for_selection(original, program) };
-                match result {
+                match check::recheck_all(original, program) {
                     Ok((checked, count)) => {
                         memo.checked_local_reused += count;
                         Ok(crate::check::Checked::uncached(checked))
