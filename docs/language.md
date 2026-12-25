@@ -2419,12 +2419,18 @@ exercise these contracts on both engines. A later opaque-callable use can also
 supply the producer's input type argument while the written slice parameter
 retains its ordinary coercion and borrow contract.
 
+A bound that the types of the signature imply asks nothing new of a caller and
+[can be written anywhere](../tests/conformance/implied_outlives/bound.vva), as in
+`fn one<'a, T: 'a>(x: &'a T) -> &'a T`; the result
+[borrows as it does without it](../tests/conformance/implied_outlives/reject_bound.vva).
+
 This subset does not admit type-outlives bounds on nominal, alias, trait or
 implementation headers, trait methods, associated family parameters or
 nonparameter where targets. Static and anonymous type-outlives bounds remain
-located refusals. Written regions in nominal arguments, function-pointer inputs,
-invariant nested input storage and ordinary result lifetimes also remain
-located boundaries for functions with type-outlives predicates: those forms
+located refusals. For a bound that the signature does not imply, written regions in
+nominal arguments, function-pointer inputs, invariant nested input storage and
+[ordinary result lifetimes](../tests/conformance/fail/type_outlives_result_boundary.vva)
+also remain located boundaries: those forms
 need caller-region instantiation. Direct outer reference inputs and direct
 opaque result lifetime bounds use the proven contracts above. Opaque callable
 outputs supplied by stored views still require a source contract for those

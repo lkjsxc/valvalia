@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {}
+// The bound does not free the argument: the result still borrows from it.
+fn one<'a, T: 'a>(x: &'a T) -> &'a T { x }
+pub fn probe() -> i64 { let mut list = vec![2i64]; let kept = one(&list); list.push(3); kept[0] }

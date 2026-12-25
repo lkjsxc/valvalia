@@ -160,8 +160,15 @@ pub(crate) fn declared(source: &Program, id: DeclarationId) -> Edges {
 
 /// What the types of a signature, and of the implementation around it, imply.
 pub(crate) fn signature(source: &Program, index: usize) -> Edges {
+    given(source, index, vec![source.functions[index].result])
+}
+
+/// What the parameters and the implementation imply without the result.
+pub(super) fn parameters(source: &Program, index: usize) -> Edges { given(source, index, Vec::new()) }
+
+fn given(source: &Program, index: usize, first: Vec<TypeId>) -> Edges {
     let function = &source.functions[index];
-    let mut types = vec![function.result];
+    let mut types = first;
     for parameter in &function.params { types.push(parameter.ty); }
     if let FunctionOwner::Implementation(owner) = source.function_owner(FunctionId { index }) {
         types.push(source.impls[owner.index].target);

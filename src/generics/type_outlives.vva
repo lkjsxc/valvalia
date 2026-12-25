@@ -24,6 +24,28 @@ pub(crate) fn declared(source: &Program, function: usize) -> Vec<(String, String
     }
     result
 }
+/// Whether every bound of the function follows from what its types imply,
+/// as `T: 'a` does from `&'a T`. Such a bound asks nothing new of a caller.
+fn implied(source: &Program, function: usize, first: BTreeSet<(String, String)>) -> bool {
+    let mut edges = first;
+    for parameter in &source.functions[function].generics {
+        if !parameter.lifetime { continue; }
+        for bound in &parameter.bounds {
+            if let Some(shorter) = lifetime(source, *bound) { edges.insert((parameter.name.clone(), shorter)); }
+        }
+    }
+    for (subject, wanted, _) in declared(source, function) {
+        let mut reached: BTreeSet<String> = BTreeSet::new();
+        let mut pending = vec![subject];
+        while let Some(name) = pending.pop() {
+            for (longer, shorter) in &edges {
+                if *longer == name && reached.insert(shorter.clone()) { pending.push(shorter.clone()); }
+            }
+        }
+        if !reached.contains(&wanted) { return false; }
+    }
+    true
+}
 fn unsupported(span: Span, context: &str) -> Diagnostic {
     Diagnostic::new(span, "E_UNSUPPORTED", &format!(
         "type-outlives predicates in {context} require a separate owner/region substitution proof"))
@@ -154,12 +176,14 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
         if !declared(source, index).is_empty() {
             for parameter in &function.params {
                 if let Some(span) = fixed_region(source, parameter.ty, false) {
+                    if implied(source, index, implied_outlives::parameters(source, index)) { continue; }
                     return Err(Diagnostic::new(span, "E_UNSUPPORTED",
                         "type-outlives obligations fixed by invariant, nominal or function-pointer input regions require caller-region instantiation"));
                 }
             }
             if !source.impl_traits.get(&function.result).is_some_and(|form| form.result == Some(index)) {
                 if let Some(span) = fixed_region(source, function.result, true) {
+                    if implied(source, index, implied_outlives::signature(source, index)) { continue; }
                     return Err(Diagnostic::new(span, "E_UNSUPPORTED",
                         "type-outlives obligations fixed by ordinary result lifetimes require caller-region instantiation; direct opaque results use the whole-value proof"));
                 }

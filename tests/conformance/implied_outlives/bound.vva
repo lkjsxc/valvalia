@@ -1,0 +1,29 @@
+// expect: value 42
+// witness: {}
+// A bound that the types of the signature imply can be written out.
+struct Pair<'a, T> { left: &'a T, right: &'a T }
+struct Store<T> { items: Vec<T> }
+impl<T> Store<T> {
+    fn pick<'a, U: 'a>(&'a self, other: &'a U) -> (&'a T, &'a U) { (&self.items[0], other) }
+}
+fn one<'a, T: 'a>(x: &'a T) -> &'a T { x }
+fn largest<'a, T: PartialOrd + 'a>(items: &'a [T]) -> Option<&'a T> {
+    let mut best: Option<&'a T> = None;
+    for item in items {
+        best = match best { Some(old) => if item > old { Some(item) } else { Some(old) }, None => Some(item) };
+    }
+    best
+}
+fn slot<'a, T>(list: &'a mut Vec<T>, at: usize) -> &'a mut T where T: 'a { &mut list[at] }
+fn left<'a, T: 'a>(pair: Pair<'a, T>) -> &'a T { let _ = pair.right; pair.left }
+fn first<'a, T: 'a, I: Iterator<Item = &'a T>>(items: I) -> Option<&'a T> { let mut items = items; items.next() }
+fn shorter<'a, 'b: 'a, T: 'a>(x: &'b T, y: &'a i64) -> (&'a T, &'a i64) { (x, y) }
+pub fn probe() -> i64 {
+    let mut list = vec![3i64, 9, 4];
+    *slot(&mut list, 0) = 5;
+    let store = Store { items: vec![6i64] };
+    let (item, other) = store.pick(&7i64);
+    let (long, short) = shorter(&list[0], &list[2]);
+    *one(&list[0]) + *largest(&list).unwrap() + *left(Pair { left: &list[2], right: &list[0] })
+        + *first(list.iter()).unwrap() + *item + *other + *long + *short - 3
+}
