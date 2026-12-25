@@ -1,5 +1,6 @@
 valvalia-ir 1
 # expect: reject E_BORROW
+# diagnostic: 63:1: E_BORROW c.*.at conflicts with exclusive borrow held by filled::Some.0 (created at 61:1)
 # A20 behind an erased owner. The slot moves on into a part of its own type that a dyn hides.
 # The caller would write that part under the name of the whole, and read the wrong variant.
 type "()" unit
