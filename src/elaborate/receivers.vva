@@ -22,6 +22,29 @@ impl Builder<'_, '_> {
     pub(super) fn reserve_receiver(&mut self, target: ir::Place, mutable: bool, args: &[a::ExprId], line: usize) -> Result<Receiver> {
         let read = mutable && args.iter().any(|argument| self.reads_receiver(*argument, &target));
         if !read { return Ok(Receiver::value(self.borrow(target, mutable, line)?.0)); }
+        self.share_until_claimed(target, line)
+    }
+
+    /// Reserve the destination of a compound assignment. The operand may read it, also
+    /// through an earlier view or a closure that does not name it here, or point a
+    /// reference on its path elsewhere.
+    pub(super) fn reserve_destination(&mut self, target: ir::Place, operand: a::ExprId, line: usize) -> Result<Receiver> {
+        if self.lent_by_call(&target) { return Ok(Receiver::value(self.borrow(target, true, line)?.0)); }
+        if self.assigns_from(operand, target.local) { return self.reserve_receiver(target, true, &[operand], line); }
+        self.share_until_claimed(target, line)
+    }
+
+    /// Whether an operand assigns to a path that starts at this local.
+    fn assigns_from(&self, operand: a::ExprId, local: usize) -> bool {
+        let source = self.compiler.source;
+        a::walk::expressions(source, operand).iter().any(|id| match &source.exprs[*id].kind {
+            a::Expr::Assign { place, .. } => self.named_steps(*place, local).is_some(),
+            _ => false,
+        })
+    }
+
+    /// Hold a receiver by shared borrows, which the claim turns into the exclusive one.
+    fn share_until_claimed(&mut self, target: ir::Place, line: usize) -> Result<Receiver> {
         let mut held: Vec<usize> = Vec::new();
         for at in 0..target.projections.len() {
             if !matches!(target.projections[at], ir::Projection::Deref) { continue; }
@@ -186,7 +209,7 @@ impl Builder<'_, '_> {
 
     /// Whether Rust makes an exclusive reference to reach this place, through
     /// `index_mut` of a Vec or `deref_mut` of a guard.
-    pub(super) fn lent_by_call(&self, target: &ir::Place) -> bool {
+    fn lent_by_call(&self, target: &ir::Place) -> bool {
         (0..target.projections.len()).any(|at| {
             let owner = ir::Place { local: target.local, projections: target.projections[..at].to_vec() };
             match place_type(&self.compiler.types, self.function, &owner) {

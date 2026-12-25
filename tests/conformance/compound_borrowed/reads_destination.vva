@@ -15,6 +15,13 @@ pub fn probe() -> i32 {
     let seen = &x;
     x += &(*seen + 1);
     assert_eq!(x, 177);
+    // Neither a view nor a closure names it in the operand.
+    let mut y = 5usize;
+    let seen = &y;
+    y <<= &(*seen - 3);
+    let less = || y - 18;
+    y <<= &less();
+    assert_eq!(y, 80);
     let mut a = [1usize, 2];
     a[0] += &(a[0] + a[1]);
     a[0] <<= &a.len();

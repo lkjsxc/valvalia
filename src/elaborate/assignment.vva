@@ -1,6 +1,6 @@
 //! Assignment has a different operand order from ordinary binary expressions:
 //! first compute the incoming value, then the destination, then replace it.
-use super::{Bindings, Builder, Facts, LoopScope, Result, a, err, ir, place_type, receivers::Receiver};
+use super::{Bindings, Builder, Facts, LoopScope, Result, a, err, ir, place_type};
 use std::collections::{BTreeMap, BTreeSet};
 
 enum HintStep {
@@ -233,9 +233,7 @@ impl Builder<'_, '_> {
         let incoming = if compound && self.borrowed_operand(value) {
             let target = self.destination(place, span)?;
             let steady = self.leaves_place(value, &target);
-            let reserved = if self.lent_by_call(&target) {
-                Receiver::value(self.borrow(target.clone(), true, span.line)?.0)
-            } else { self.reserve_receiver(target.clone(), true, &[value], span.line)? };
+            let reserved = self.reserve_destination(target.clone(), value, span.line)?;
             let operand = self.expr(value, None)?;
             // The call holds the reference to the operand beside the exclusive loan, so
             // `x += &x` is refused.
