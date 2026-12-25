@@ -1,4 +1,5 @@
-// expect: reject E_BORROW 7
+// expect: reject E_BORROW 8
+// witness: {"rustAccept":false,"rustCode":"E0502"}
 // The coerced reference keeps the guard lent.
 fn both(left: &mut i64, right: &i64) -> i64 { *left += 1; *left + *right }
 pub fn probe() -> i64 {
