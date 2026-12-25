@@ -478,7 +478,8 @@ impl super::Builder<'_, '_> {
             let declaration = implementation.trait_ty.and_then(|ty| match &self.compiler.source.types[ty].kind {
                 a::Type::Path(path) => path.declaration, _ => None,
             });
-            let canonical = provider.is_some() && declaration == provider;
+            let canonical = provider.is_some() && declaration == provider
+                || super::methods::vector_member(self.compiler.source, index, name);
             let mut methods = Vec::new();
             if let Some(candidate) = crate::generics::implementation_method(self.compiler.source, index, name) {
                 // `Owner::method(value)` passes the receiver as an ordinary first
@@ -530,6 +531,10 @@ impl super::Builder<'_, '_> {
                 else if canonical { provided.push((index, candidate, substitutions.clone())); }
                 else { candidates.push((index, candidate, substitutions.clone())); }
             }
+        }
+        // What a generic body chose from its bounds stays.
+        if fixed.is_none() && !candidates.is_empty() && super::methods::missing_vector_member(&self.compiler.types, receiver, name) {
+            return Err(super::methods::missing_vector_problem(name, span));
         }
         if !inherent.is_empty() { candidates = inherent; }
         else if !provided.is_empty() { candidates = provided; }

@@ -6215,7 +6215,7 @@ impl Builder<'_, '_> {
                                     }
                                     if fallback {
                                         library_fallback.push((*method, inputs, application));
-                                    } else if im.trait_ty.is_none() {
+                                    } else if methods::own_member(self.compiler.source, index, name) {
                                         inherent_candidates.push((*method, inputs, application));
                                     } else {
                                         candidates.push((*method, inputs, application));

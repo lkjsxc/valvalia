@@ -1,0 +1,43 @@
+// expect: value 11111111
+// witness: {}
+// The methods of Vec come before a trait's of the same name, in a call and in a path.
+trait Other {
+    fn insert(&mut self, at: usize, value: usize);
+    fn remove(&mut self, at: usize) -> usize;
+    fn swap_remove(&mut self, at: usize) -> usize;
+    fn is_empty(&self) -> bool;
+    fn clear(&mut self);
+    fn truncate(&mut self, length: usize);
+    fn pop(&mut self) -> Option<usize>;
+    fn retain(&mut self);
+}
+impl Other for Vec<usize> {
+    fn insert(&mut self, _at: usize, _value: usize) {}
+    fn remove(&mut self, _at: usize) -> usize { 70 }
+    fn swap_remove(&mut self, _at: usize) -> usize { 70 }
+    fn is_empty(&self) -> bool { true }
+    fn clear(&mut self) {}
+    fn truncate(&mut self, _length: usize) {}
+    fn pop(&mut self) -> Option<usize> { None }
+    fn retain(&mut self) {}
+}
+fn digit(holds: bool, place: usize) -> usize { if holds { place } else { 0 } }
+pub fn probe() -> usize {
+    let mut row = vec![1usize, 2, 3];
+    row.insert(0, 9);
+    Vec::<usize>::insert(&mut row, 0, 8);
+    let mut total = digit(row == vec![8, 9, 1, 2, 3], 1);
+    total += digit(row.remove(0) == 8 && Vec::remove(&mut row, 0) == 9, 10);
+    total += digit(row.swap_remove(0) == 1 && row == vec![3, 2], 100);
+    total += digit(!row.is_empty() && !Vec::<usize>::is_empty(&row), 1000);
+    // The literal takes its type from the element that Vec gives back.
+    total += digit(row.pop() == Some(2), 10000);
+    row.retain(|value| *value == 4);
+    total += digit(row.len() == 0, 100000);
+    row.push(5);
+    Vec::<usize>::clear(&mut row);
+    total += digit(Vec::is_empty(&row), 1000000);
+    // The trait's name still reaches the trait's method.
+    <Vec<usize> as Other>::insert(&mut row, 0, 9);
+    total + digit(row.is_empty() && Other::remove(&mut row, 0) == 70, 10000000)
+}
