@@ -1,0 +1,9 @@
+// expect: reject E_TYPE 7
+// witness: {"rustCode":"E0308"}
+trait Base { fn scaled(count: usize) -> usize; }
+struct Unit;
+impl Base for Unit { fn scaled(count: usize) -> usize { count * 5 } }
+fn compute<T: Base>() -> usize {
+    let count = 3i32; T::scaled(count)
+}
+pub fn probe() -> usize { compute::<Unit>() }

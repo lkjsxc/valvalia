@@ -1,0 +1,8 @@
+// expect: reject E_TYPE 7
+// witness: {"rustCode":"E0308"}
+trait Rate { fn scaled(&self, count: usize) -> usize { count * 4 } }
+struct Plain;
+impl Rate for Plain {}
+pub fn probe() -> usize {
+    let count = 3i32; Plain.scaled(count)
+}

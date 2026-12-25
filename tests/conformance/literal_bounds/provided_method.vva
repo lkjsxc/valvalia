@@ -1,0 +1,23 @@
+// expect: value 77
+// A method that only the trait's body provides types unsuffixed numbers, for
+// its parameters and its result, as a written one does.
+trait Rate {
+    fn scaled(&self, count: usize) -> usize { count * 4 }
+    fn base(&self) -> usize { 4 }
+}
+struct Plain;
+impl Rate for Plain {}
+trait Scale<T> { fn times(&self, value: T) -> T; fn twice(&self, value: T) -> T { self.times(self.times(value)) } }
+struct Wide(u64);
+impl Scale<u64> for Wide { fn times(&self, value: u64) -> u64 { value * self.0 } }
+pub fn probe() -> u64 {
+    let plain = Plain;
+    let count = 3;
+    let mut total = 0;
+    total += plain.base();
+    for index in 1..4 { total += plain.scaled(index); }
+    let shared = &plain;
+    let wide = Wide(3);
+    let large = 1 << 40;
+    (plain.scaled(count) + total + shared.scaled(1)) as u64 + (wide.twice(large) >> 40) + 24
+}
