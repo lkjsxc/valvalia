@@ -407,25 +407,32 @@ fn writers(old: &Side<'_>, new: &Side<'_>) -> (&'static str, String) {
     let new_bodies = closure_bodies(new.program);
     for (id, index) in &old.instances {
         // The body of the instance, then the body of each closure it makes.
+        // Each body comes with what it captured, as named by the body that made it.
         let mut pending: Vec<(usize, usize)> = vec![(*index, *new.instances.get(id).unwrap())];
+        let mut held: Vec<(Vec<super::writers::Capture>, Vec<super::writers::Capture>)> = vec![(Vec::new(), Vec::new())];
         let mut at = 0usize;
         while at < pending.len() {
             let (first, second) = pending[at];
+            let was = held[at].0.clone();
+            let now = held[at].1.clone();
             at += 1usize;
             let before = &old.program.functions[first];
             let after = &new.program.functions[second];
-            let made = closures(&old_bodies, before);
-            let makes = closures(&new_bodies, after);
+            let made = super::writers::captured(old.program, before, &was, &old_bodies);
+            let makes = super::writers::captured(new.program, after, &now, &new_bodies);
             if made.len() != makes.len() {
                 return ("UNDECIDED", format!("instance={} reason=closures-changed before={} after={}", semantic::quote(old.names.get(id).unwrap_or(id)),
                     made.len(), makes.len()));
             }
-            for (position, closure) in made.iter().enumerate() { pending.push((*closure, makes[position])); }
-            let parent = match super::writers::summary(old.program, before) {
+            for (position, closure) in made.iter().enumerate() {
+                pending.push((closure.0, makes[position].0));
+                held.push((closure.1.clone(), makes[position].1.clone()));
+            }
+            let parent = match super::writers::summary(old.program, before, &was) {
                 Ok(summary) => summary,
                 Err(problem) => return ("UNDECIDED", format!("instance={} reason=parent-body {}", semantic::quote(old.names.get(id).unwrap_or(id)), semantic::quote(&problem))),
             };
-            let candidate = match super::writers::summary(new.program, after) {
+            let candidate = match super::writers::summary(new.program, after, &now) {
                 Ok(summary) => summary,
                 Err(problem) => return ("UNDECIDED", format!("instance={} reason=candidate-body {}", semantic::quote(old.names.get(id).unwrap_or(id)), semantic::quote(&problem))),
             };
