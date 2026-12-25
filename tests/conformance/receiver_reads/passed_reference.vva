@@ -1,0 +1,46 @@
+// expect: value 0
+// A reborrowed `&mut` argument is exclusive from the call on, so later arguments may read it.
+struct S { a: i64 }
+impl S {
+    fn add(&mut self, x: i64) { self.a += x; }
+    fn twice(&mut self) { S::add(self, self.a); }
+    fn put(&self, v: &mut Vec<i64>, x: i64) { v.push(x + self.a); }
+}
+struct W<'a> { v: &'a mut Vec<i64> }
+fn push(v: &mut Vec<i64>, x: i64) -> i64 { v.push(x); x }
+fn generic<T: Copy>(v: &mut Vec<T>, x: T) { v.push(x); }
+fn last(v: &mut [i64], n: usize) -> i64 { v[n - 1] }
+fn whole(v: &mut [i64]) -> i64 { last(v, v.len()) }
+fn scalar(n: &mut i64, x: i64) { *n += x; }
+fn double(n: &mut i64) { scalar(n, *n); }
+fn find(p: &mut Vec<usize>, x: usize) -> usize { if p[x] == x { x } else { find(p, p[x]) } }
+fn field(w: &mut W) { push(w.v, w.v[0] + 1); }
+fn values(v: &mut Vec<i64>) {
+    let c = |v: &mut Vec<i64>, x: i64| v.push(x);
+    let f: fn(&mut Vec<i64>, i64) -> i64 = push;
+    c(v, v[0] + 2);
+    f(v, v[0] + 3);
+}
+fn all(v: &mut Vec<i64>) {
+    push(v, v[0]);
+    generic(v, v[1] + 1);
+    S { a: 1 }.put(v, v[2]);
+    push(v, push(&mut vec![0], v[3]));
+}
+pub fn probe() -> i32 {
+    let mut v = vec![4i64];
+    all(&mut v);
+    assert_eq!(v, vec![4, 4, 5, 6, 6]);
+    field(&mut W { v: &mut v });
+    values(&mut v);
+    assert_eq!(v, vec![4, 4, 5, 6, 6, 5, 6, 7]);
+    assert_eq!(whole(&mut v), 7);
+    let mut n = 3i64;
+    double(&mut n);
+    assert_eq!(n, 6);
+    let mut s = S { a: 2 };
+    s.twice();
+    assert_eq!(s.a, 4);
+    assert_eq!(find(&mut vec![1, 2, 2], 0), 2);
+    0
+}
