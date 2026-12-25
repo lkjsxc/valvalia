@@ -472,23 +472,30 @@ A *writer* of a named local is an instruction that assigns it whole, assigns a
 part of it, or may change its own storage through a mutable borrow (a call
 that is passed `&mut total`, `values.push(x)`). A reference, a host handle and
 a callable hold nothing themselves, so writing through one is a write of the
-local it was borrowed from, if that local is in this body. A plain parameter
+local it was borrowed from, if that local is in this body. The body of a
+closure has the locals it captured, under their names: `n = n + d` in a
+closure that captured `n` is a write of `n` in that body. A plain parameter
 of a function arrives written and has no writer; a parameter that a pattern
 takes apart, and every parameter of a closure, is bound by an instruction and
 has one. A writer *feeds*
 when something the function hands on may be computed from it over some path,
 the path that skips a loop included. The function hands on the value it
 returns, what its parameters reach when a holder can change that (a mutable
-reference, a `Cell`, a `RefCell`, a host handle, a callable), and every
-argument of a call that is passed a host handle. Only data counts: a value
-that only decides a branch does not feed.
+reference, a `Cell`, a `RefCell`, a host handle, a callable), what the locals
+it captured hold when it is the body of a closure, and every argument of a
+call that is passed a host handle. What was written through a parameter stays
+handed on when the parameter itself is assigned anew. Only data counts: a
+value that only decides a branch does not feed.
 
 An assignment to a whole local replaces what it was computed from. A write to
 a part, or through a reference, adds and replaces nothing, and reaches every
 local that may share the storage: locals are grouped when one is borrowed from
-the other or a value that a holder can write through moves between them,
-without regard to the order of instructions. A call is taken to write
-everything it is passed through each argument that can be written through.
+the other, a value that a holder can write through moves between them, or one
+call is passed both in arguments that can be written through, without regard
+to the order of instructions. A call is taken to write everything it is passed
+through each argument that can be written through, and to keep any such
+argument in any other. Dropping a value is such a call, passed that value,
+when its type or a part it owns has a destructor or is an erased value.
 A struct, tuple, array or vector is one local: `p.a` is computed from every
 write of `p`. The closures of the two bodies are paired in the order they are
 made; a different number of them is `UNDECIDED` (`reason=closures-changed`).
