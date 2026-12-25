@@ -1117,6 +1117,19 @@ impl Compiler<'_> {
         Ok(Some(leaves))
     }
 
+    /// Whether the result has views and each of them is written as static.
+    pub(super) fn static_leaves(&self, source_index: usize, source: &a::Function, result: usize) -> bool {
+        let outputs = self.signature_leaves(source, source_index, source.result, result, false);
+        !outputs.is_empty() && outputs.iter().all(|leaf| matches!(leaf.label, Label::Static))
+    }
+
+    /// Whether the result writes a static view behind another view. A return
+    /// contract has no leaf there, and a call on the way can leave it open.
+    pub(super) fn static_behind(&self, source_index: usize, source: &a::Function, result: usize) -> bool {
+        let leaves = self.signature_leaf_walk(source, source_index, source.result, result, LeafPurpose::Regions).0;
+        leaves.iter().any(|leaf| leaf.borrowed && matches!(leaf.label, Label::Static))
+    }
+
     pub(super) fn return_leaf_contract(
         &self,
         source_index: usize,
@@ -1129,7 +1142,8 @@ impl Compiler<'_> {
         // belongs to the input that elision selects. The named one keeps its own.
         if outputs.iter().any(|leaf| matches!(leaf.label, Label::Elided { .. })) {
             // The named one can lie behind a shared view, which has no leaf of its own.
-            if self.lifetimes(source.result).iter().all(|name| name == "'static") { return Ok(None); }
+            if self.lifetimes(source.result).iter().all(|name| name == "'static")
+                && !outputs.iter().any(|leaf| matches!(leaf.label, Label::Static)) { return Ok(None); }
             let Some(label) = self.return_elision(source_index, locals, result)? else { return Ok(None); };
             // Without a receiver one input alone supplies it, even where two name the same lifetime.
             let receiver = source.params[0usize].name == "self" && matches!(self.types[locals[0usize].ty].kind, ir::TypeKind::Ref { .. });

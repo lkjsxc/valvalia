@@ -1308,6 +1308,11 @@ checked on each live leaf. A named shared output lifetime without a source input
 is universal and also requires static origin. Inactive leaves satisfy that contract;
 absence of active input leaves does not prove output absence. Ordinary dynamic
 outputs may shorten static literals.
+A static view may [stand beside a borrowed one](../tests/conformance/static_fields/result_parts.vva), as in
+`Result<&str, &'static str>` or `Result<Self, &'static str>`: each leaf keeps its own origin. In a trait and its
+implementations such a [mixed result](../tests/conformance/static_fields/reject_result_parts_trait.vva) is refused,
+and so is one with a static view [behind a borrowed one](../tests/conformance/static_fields/reject_result_parts_behind.vva),
+`Vec<&'a &'static str>`.
 
 A field or a parameter may be declared `&'static T`:
 

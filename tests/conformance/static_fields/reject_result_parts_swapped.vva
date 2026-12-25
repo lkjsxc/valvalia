@@ -1,0 +1,6 @@
+// expect: reject E_BORROW 3
+// The borrowed text cannot stand where the result promises a static one.
+fn parse(row: &str) -> Result<&str, &'static str> {
+    if row.is_empty() { Err(row) } else { Ok(row) }
+}
+pub fn probe() -> i64 { parse("abc").unwrap().len() as i64 }

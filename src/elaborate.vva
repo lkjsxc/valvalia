@@ -1413,6 +1413,11 @@ impl Compiler<'_> {
         if !self.has_view(result) {
             return Ok((None, None));
         }
+        if static_lifetimes::has_static(self.source, source.result)
+            && !static_lifetimes::wholly_static(self.source, source_index)
+            && self.static_behind(source_index, source, result) {
+            return Err(static_lifetimes::mixed(self.source.types[source.result].span));
+        }
         if let Some((leaves, infer)) = self.suspended_contract(source, locals, result, substitutions) {
             let inferred: Option<Inferred> = if infer { Some(Inferred::default()) } else { None };
             return Ok((Some(ir::ReturnSource::Leaves(leaves)), inferred));
@@ -1430,6 +1435,11 @@ impl Compiler<'_> {
             return Ok((Some(ir::ReturnSource::Leaves(leaves)), None));
         }
         if static_lifetimes::has_static(self.source, source.result) {
+            // No leaf contract: the whole result is static, or it cannot be said.
+            if !static_lifetimes::wholly_static(self.source, source_index)
+                && !self.static_leaves(source_index, source, result) {
+                return Err(static_lifetimes::mixed(self.source.types[source.result].span));
+            }
             return Ok((Some(ir::ReturnSource::Static), None));
         }
         let lifetimes = self.lifetimes(source.result);

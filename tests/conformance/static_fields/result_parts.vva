@@ -1,0 +1,36 @@
+// expect: value 7134533726
+// A result may hold a static view beside a borrowed one. The static part leaves
+// the call even where the borrowed input ends; `Self` is the implementation's type.
+struct Row<'a> { label: &'a str }
+impl<'a> Row<'a> {
+    fn new(text: &'a str) -> Result<Self, &'static str> {
+        if text.is_empty() { Err("missing") } else { Ok(Self { label: text }) }
+    }
+    fn head(&self) -> Result<&str, &'static str> {
+        if self.label.len() > 3 { Err("too long") } else { Ok(self.label) }
+    }
+}
+struct Span { size: usize }
+impl Span {
+    fn new(size: usize) -> Result<Self, &'static str> { if size == 0 { Err("empty") } else { Ok(Self { size }) } }
+}
+fn parse(row: &str) -> Result<&str, &'static str> { if row.is_empty() { Err("missing") } else { Ok(row) } }
+fn first(row: &str) -> Result<&str, &'static str> { let word = parse(row)?; Ok(&word[..1]) }
+fn slot(values: &mut Vec<i64>) -> Result<&mut i64, &'static str> {
+    if values.is_empty() { Err("none") } else { Ok(&mut values[0]) }
+}
+fn pick<T>(values: Vec<T>) -> Result<T, &'static str> { for value in values { return Ok(value); } Err("nothing") }
+fn named(text: &str) -> (&'static str, &str) { ("ab", text) }
+pub fn probe() -> i64 {
+    let mut values = vec![1i64, 2];
+    *slot(&mut values).unwrap() = 3;
+    let error = { let row = String::new(); parse(&row).unwrap_err() };
+    let text = { let row = String::from("abcd"); Row::new(&row).unwrap().head().unwrap_err() };
+    let name = { let row = String::from("abcdef"); named(&row).0 };
+    let parts = [error.len(), first("xyz").unwrap().len(), Span::new(3).unwrap().size, text.len() / 2,
+        Span::new(0).err().unwrap().len(), Row::new("abc").unwrap().head().unwrap().len(), values[0] as usize,
+        pick(Vec::<&str>::new()).unwrap_err().len(), name.len(), named("abcdef").1.len()];
+    let mut all = 0;
+    for part in parts { all = all * 10 + part as i64; }
+    all
+}

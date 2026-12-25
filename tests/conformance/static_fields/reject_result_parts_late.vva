@@ -1,0 +1,8 @@
+// expect: reject E_BORROW 6
+// witness: {"rustCode":"E0597"}
+// Only the error is static: the good value still borrows the row.
+fn parse(row: &str) -> Result<&str, &'static str> { if row.is_empty() { Err("missing") } else { Ok(row) } }
+pub fn probe() -> i64 {
+    let word = { let row = String::from("abc"); parse(&row).unwrap() };
+    word.len() as i64
+}

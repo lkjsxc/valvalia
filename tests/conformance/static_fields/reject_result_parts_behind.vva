@@ -1,0 +1,9 @@
+// expect: reject E_UNSUPPORTED 4
+// Rust refuses the body: the texts live as long as the row, not for ever. The
+// contract of the result has no leaf for a view behind another one.
+fn all<'a>(texts: &'a Vec<&'a str>) -> Vec<&'a &'static str> { texts.iter().collect() }
+pub fn probe() -> i64 {
+    let row = String::from("abc");
+    let texts = vec![row.as_str()];
+    all(&texts)[0].len() as i64
+}

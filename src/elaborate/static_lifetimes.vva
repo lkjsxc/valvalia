@@ -1,6 +1,6 @@
-//! The current IR return contract can require every live view to be static.
-//! Stronger requirements on individual parameters, fields, or result leaves need
-//! leaf contracts; reject those source annotations instead of erasing them.
+//! A result may hold static views beside borrowed ones, `Result<&str, &'static str>`:
+//! each leaf of the return contract has its own origin. A trait's method and its
+//! implementations are compared as a whole, so there every view must be static.
 use super::{Result, a, err};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -133,13 +133,26 @@ fn substitution(
     (ty, environment)
 }
 
+/// Whether every view in the result of a function is static. `Self` stands for
+/// the type of the implementation; in a trait it could carry any view.
+pub(super) fn wholly_static(source: &a::Program, function: usize) -> bool {
+    let mut names = Environment::default();
+    if let a::FunctionOwner::Implementation(owner) = source.function_owner(a::FunctionId { index: function }) {
+        names.types.insert("Self".to_string(), (source.impls[owner.index].target, 1usize));
+    }
+    only_static(source, source.functions[function].result, vec![names, Environment::default()])
+}
+
+pub(super) fn mixed(span: a::Span) -> a::Diagnostic {
+    err(span, "E_UNSUPPORTED", "mixed static and dynamic result constraints need reference-leaf contracts")
+}
+
 /// Follow nominal declarations and aliases with explicit substituted environments.
 /// Repeated states are shared, so recursive nominal data does not recurse on the
 /// native stack. Generic expansion has already passed the finite-data analysis.
-fn wholly_static(source: &a::Program, result: usize) -> bool {
-    let mut environments = vec![Environment::default()];
+fn only_static(source: &a::Program, result: usize, mut environments: Vec<Environment>) -> bool {
     let mut interned: BTreeMap<EnvironmentKey, usize> = BTreeMap::new();
-    interned.insert(Environment::default().key(), 0);
+    interned.insert(Environment::default().key(), 1);
     let mut pending = vec![(result, 0)];
     let mut seen = BTreeSet::new();
     while let Some((id, environment)) = pending.pop() {
@@ -291,13 +304,14 @@ fn wholly_static(source: &a::Program, result: usize) -> bool {
 }
 
 pub(super) fn outputs(source: &a::Program) -> Result<()> {
-    for function in &source.functions {
-        if has_static(source, function.result) && !wholly_static(source, function.result) {
-            return Err(err(
-                source.types[function.result].span,
-                "E_UNSUPPORTED",
-                "mixed static and dynamic result constraints need reference-leaf contracts",
-            ));
+    for (index, function) in source.functions.iter().enumerate() {
+        let compared = match source.function_owner(a::FunctionId { index }) {
+            a::FunctionOwner::Free => false,
+            a::FunctionOwner::Implementation(owner) => source.impls[owner.index].trait_ty.is_some(),
+            a::FunctionOwner::Trait(_) => true,
+        };
+        if compared && has_static(source, function.result) && !wholly_static(source, index) {
+            return Err(mixed(source.types[function.result].span));
         }
     }
     for implementation in &source.impls {
