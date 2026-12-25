@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// An erased handle counts like any other.
+use std::rc::Rc;
+trait Get { fn get(&self) -> usize; }
+impl Get for usize { fn get(&self) -> usize { *self } }
+fn eat(a: Rc<dyn Get>) -> usize { a.get() }
+pub fn probe() -> usize { let a: Rc<dyn Get> = Rc::new(21usize); let b = a.clone(); let (x, y) = par { eat(a), eat(b) }; x + y }

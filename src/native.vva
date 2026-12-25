@@ -783,6 +783,7 @@ impl<'a> Body<'a> {
                         continue;
                     }
                     if let TypeKind::Rc { inner } = self.program.types[ty].kind {
+                        if matches!(self.program.types[inner].kind, TypeKind::Dyn { .. }) { self.a.load(R11, base, offset + 8); }
                         self.a.load(R10, base, offset);
                         base = R10;
                         offset = self.layout.rc_payload(inner) as i64;
@@ -1536,7 +1537,11 @@ impl<'a> Body<'a> {
                 self.a.jump(after);
                 while self.a.bytes.len() % 4usize != 0usize { self.a.bytes.push(0u8); }
                 self.a.bind(table);
-                if matches!(self.program.types[self.ty(*dst)].kind, TypeKind::Box { .. }) {
+                if let TypeKind::Box { .. } | TypeKind::Rc { .. } | TypeKind::Weak { .. } = self.program.types[self.ty(*dst)].kind {
+                    // An erased handle finds its payload without knowing its type.
+                    if self.layout.rc_payload(declaration.payload) != self.layout.rc_payload(declaration.interface) {
+                        return Err(self.problem("erased payload has another place in its block"));
+                    }
                     self.a.relative_entry(self.drops[declaration.payload]);
                     self.demand.require_drop(declaration.payload);
                 } else if let Some(drop) = declaration.drop {
@@ -2004,6 +2009,13 @@ fn drop_child(
         a.call(drops[ty]);
     }
 }
+/// Destroy the payload at DI through entry 0 of the witness table at R11.
+fn drop_erased(a: &mut Assembler) {
+    a.load_width(A, R11, 0, 4, true);
+    a.lea(R11, R11, 4);
+    a.rr(0x01, R11, A, true);
+    a.call_register(R11);
+}
 fn emit_drop(
     a: &mut Assembler,
     p: platform::Platform,
@@ -2064,10 +2076,7 @@ fn emit_drop(
             a.load(DI, DI, 0);
             a.store(BP, -16, DI);
             if matches!(program.types[*inner].kind, TypeKind::Dyn { .. }) {
-                a.load_width(A, R11, 0, 4, true);
-                a.lea(R11, R11, 4);
-                a.rr(0x01, R11, A, true);
-                a.call_register(R11);
+                drop_erased(a);
             } else {
                 drop_child(a, layout, drops, demand, *inner);
             }
@@ -2086,9 +2095,14 @@ fn emit_drop(
             a.store(DI, 0, A);
             a.test(A, true);
             a.condition(5, shared);
-            if layout.storage(*inner).cleanup {
+            let erased = matches!(program.types[*inner].kind, TypeKind::Dyn { .. });
+            if erased || layout.storage(*inner).cleanup {
+                if erased {
+                    a.load(R11, BP, -8);
+                    a.load(R11, R11, 8);
+                }
                 a.lea(DI, DI, layout.rc_payload(*inner) as i64);
-                drop_child(a, layout, drops, demand, *inner);
+                if erased { drop_erased(a); } else { drop_child(a, layout, drops, demand, *inner); }
                 a.load(DI, BP, -16);
             }
             a.load(A, DI, 8);

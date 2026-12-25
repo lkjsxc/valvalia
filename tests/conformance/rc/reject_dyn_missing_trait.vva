@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+// The payload has to implement the interface.
+use std::rc::Rc;
+trait Get { fn get(&self) -> usize; }
+pub fn probe() -> usize { let a: Rc<dyn Get> = Rc::new(1usize); a.get() }

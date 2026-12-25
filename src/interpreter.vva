@@ -548,6 +548,8 @@ struct RcValue {
     weak: Location,
     identity: u64,
     payload: Location,
+    /// Set for a handle whose type is erased. The payload keeps its own type.
+    witness: Slot,
 }
 #[derive(Clone)]
 enum Value {
@@ -1620,6 +1622,7 @@ impl<H: Host> Interpreter<'_, H> {
                         access.extent = Span::none();
                         access.cell = handle.payload;
                         access.ty = *inner;
+                        access.witness = handle.witness;
                         access.writable = false;
                     }
                     (TypeKind::Guard { .. }, Value::Guard(_)) => {
@@ -1887,6 +1890,7 @@ impl<H: Host> Interpreter<'_, H> {
             }
             (TypeKind::Weak { inner }, Value::Weak(handle)) => {
                 let (strong, _) = self.rc_words(handle)?;
+                self.rc_payload(handle, *inner)?;
                 strong == 0u64 || self.rc_count(handle, *inner)? == strong
             }
             (TypeKind::Guard { reference, mutable }, Value::Guard(guard)) => {
@@ -3448,8 +3452,8 @@ impl<H: Host> Interpreter<'_, H> {
                 self.put_local(&frame, dst, value)?;
             }
             Op::DynBind { dst, witness, source } => {
-                if matches!(self.kind(self.local(&frame, dst)?.ty)?, TypeKind::Box { .. }) {
-                    self.bind_dyn_box(&frame, dst, witness, source)?;
+                if matches!(self.kind(self.local(&frame, dst)?.ty)?, TypeKind::Box { .. } | TypeKind::Rc { .. } | TypeKind::Weak { .. }) {
+                    self.bind_dyn_owner(&frame, dst, witness, source)?;
                     self.push_work(Work::Frame(frame))?;
                     return Ok(());
                 }

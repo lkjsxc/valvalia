@@ -1,0 +1,64 @@
+valvalia-ir 1
+# expect: reject E_UNSUPPORTED
+# A block is made for a payload of known size.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Get" dyn
+slot "get" shared 3
+slot "set" mut 3 3
+endtype
+type "Load" struct move "value" 3 "more" 3
+type "Rc<Load>" rc 8
+type "Rc<dyn Get>" rc 7
+type "Weak<Load>" weak 8
+type "Weak<dyn Get>" weak 7
+type "&Load" ref shared 8
+type "&mut Load" ref mut 8
+type "&dyn Get" ref shared 7
+type "&mut dyn Get" ref mut 7
+type "&Rc<dyn Get>" ref shared 10
+type "&mut Rc<dyn Get>" ref mut 10
+type "&Weak<dyn Get>" ref shared 12
+type "&Rc<Load>" ref shared 9
+type "Box<Load>" box 8
+type "Box<dyn Get>" box 7
+destructor 8 1
+witness owned 7 8 1 2 3
+witness borrowed 7 8 1 2 3
+fn "probe" 0 3
+local "e" 7 let
+local "a" 10 let
+local "out" 3 let
+@1 intrinsic 1 "rc_new" 0
+@2 int 2 42
+@3 drop 1
+@4 return 2
+endfn
+fn "end" 1 0
+local "self" 14 let
+local "result" 0 let
+@50 drop 0
+@51 unit 1
+@52 return 1
+endfn
+fn "get" 1 3
+local "self" 13 let
+local "value" 3 let
+@60 read 1 copy 0 deref field 0
+@61 drop 0
+@62 return 1
+endfn
+fn "set" 2 3
+local "self" 14 let
+local "to" 3 let
+local "old" 3 let
+@70 read 2 copy 0 deref field 0
+@71 assign 1 0 deref field 0
+@72 drop 0
+@73 return 2
+endfn

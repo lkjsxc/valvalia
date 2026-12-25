@@ -1,0 +1,7 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+// An erased payload has no known size, so it cannot leave its block.
+use std::rc::Rc;
+trait Get { fn get(&self) -> usize; }
+impl Get for usize { fn get(&self) -> usize { *self } }
+pub fn probe() -> usize { let a: Rc<dyn Get> = Rc::new(1usize); match Rc::try_unwrap(a) { Ok(_) => 1, Err(_) => 2 } }

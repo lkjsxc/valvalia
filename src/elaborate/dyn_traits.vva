@@ -131,6 +131,11 @@ impl Compiler<'_> {
         self.record_witness(interface, payload, owned, methods)
     }
 
+    /// The witness that owners of this payload were erased with.
+    pub(super) fn erased_owner(&self, interface: usize, payload: usize) -> Option<usize> {
+        self.dyns.bindings.get(&(interface, payload, true)).copied()
+    }
+
     fn record_witness(&mut self, interface: usize, payload: usize, owned: bool, methods: Vec<usize>) -> Result<usize> {
         // Normal owner drop registration remains authoritative. Repeated calls
         // are avoided because the ordinary type queue registers each owner once.
@@ -166,6 +171,7 @@ impl Builder<'_, '_> {
                 }
             }
         }
+        if let Some(value) = self.shared_coercion(value, target, span)? { return Ok(Some(value)); }
         let ir::TypeKind::Ref { inner: interface, mutable } = self.compiler.types[target].kind else { return Ok(None); };
         if !matches!(self.compiler.types[interface].kind, ir::TypeKind::Dyn { .. }) { return Ok(None); }
         let ir::TypeKind::Ref { inner: payload, mutable: source_mutable } = self.compiler.types[value.1].kind else { return Ok(None); };
@@ -179,6 +185,29 @@ impl Builder<'_, '_> {
         } else { value.0 };
         let dst = self.temp(target);
         self.emit(ir::Op::DynBind { dst, witness, source }, span.line);
+        Ok(Some((dst, target)))
+    }
+
+    /// An Rc or Weak of a concrete payload becomes one of its interface. The
+    /// block and its counts stay as they are.
+    fn shared_coercion(&mut self, value: (usize, usize), target: usize, span: a::Span) -> Result<Option<(usize, usize)>> {
+        let (Some((wanted, interface)), Some((given, payload))) =
+            (self.compiler.erasable(target), self.compiler.erasable(value.1)) else { return Ok(None); };
+        if wanted != given || interface == payload
+            || !matches!(self.compiler.types[interface].kind, ir::TypeKind::Dyn { .. }) { return Ok(None); }
+        let witness = self.compiler.dyn_witness(interface, payload, true, span)?;
+        let dst = self.temp(target);
+        if matches!(self.compiler.types[target].kind, ir::TypeKind::Rc { .. }) {
+            self.emit(ir::Op::DynBind { dst, witness, source: value.0 }, span.line);
+        } else {
+            // A Weak may have no block, so the library looks inside it.
+            let erase = self.compiler.names.library_function("rc", "__valvalia_weak_unsize", span)?;
+            let mut substitutions = BTreeMap::new();
+            substitutions.insert("T".to_string(), payload);
+            substitutions.insert("U".to_string(), interface);
+            let function = self.compiler.instantiate(erase, substitutions)?;
+            self.emit(ir::Op::Call { dst, function, args: vec![value.0] }, span.line);
+        }
         Ok(Some((dst, target)))
     }
 

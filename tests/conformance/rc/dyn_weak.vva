@@ -1,0 +1,42 @@
+// expect: value 42
+// witness: {}
+// Weak handles of an interface: made from an erased Rc, erased themselves, and
+// without a block. A dead payload stays dead under either type.
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+trait Observer { fn seen(&self) -> usize; fn note(&self, value: usize); }
+struct Counter { values: RefCell<Vec<usize>> }
+impl Observer for Counter {
+    fn seen(&self) -> usize { self.values.borrow().iter().sum() }
+    fn note(&self, value: usize) { self.values.borrow_mut().push(value); }
+}
+struct Subject { observers: RefCell<Vec<Weak<dyn Observer>>> }
+impl Subject {
+    fn tell(&self, value: usize) -> usize {
+        self.observers.borrow_mut().retain(|observer| observer.upgrade().is_some());
+        for observer in self.observers.borrow().iter() { if let Some(live) = observer.upgrade() { live.note(value); } }
+        self.observers.borrow().len()
+    }
+}
+fn counter() -> Rc<Counter> { Rc::new(Counter { values: RefCell::new(Vec::new()) }) }
+pub fn probe() -> usize {
+    let subject = Subject { observers: RefCell::new(Vec::new()) };
+    let (a, b) = (counter(), counter());
+    let erased: Rc<dyn Observer> = a.clone();
+    subject.observers.borrow_mut().push(Rc::downgrade(&erased));
+    let weak: Weak<Counter> = Rc::downgrade(&b);
+    let other: Weak<dyn Observer> = weak.clone();
+    subject.observers.borrow_mut().push(other.clone());
+    let none: Weak<Counter> = Weak::new();
+    let nothing: Weak<dyn Observer> = none;
+    assert!(nothing.upgrade().is_none() && nothing.strong_count() == 0);
+    subject.observers.borrow_mut().push(nothing);
+    assert!(Rc::weak_count(&a) == 1 && Rc::weak_count(&b) == 3 && Rc::strong_count(&a) == 2);
+    assert!(subject.tell(20) == 2);
+    drop(b);
+    let late: Weak<dyn Observer> = weak;
+    assert!(other.upgrade().is_none() && late.upgrade().is_none() && late.ptr_eq(&other));
+    assert!(subject.tell(21) == 1);
+    drop(erased);
+    a.seen() + Rc::strong_count(&a)
+}

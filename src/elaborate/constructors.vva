@@ -55,6 +55,13 @@ impl Builder<'_, '_> {
     pub(super) fn infer_constructor_hint(
         &mut self, expression: a::ExprId, declared: a::TypeId, hint: usize, substitutions: &mut BTreeMap<String, usize>,
     ) -> Result<()> {
+        if self.compiler.erasable(hint).is_some() {
+            if let Some(ty) = self.compiler.resolve_if_known(declared, substitutions)? {
+                if self.compiler.erasable(ty).is_some_and(|owner| matches!(self.compiler.types[owner.1].kind, ir::TypeKind::Dyn { .. })) {
+                    return Ok(());
+                }
+            }
+        }
         if matches!(self.compiler.types[hint].kind, ir::TypeKind::Box { .. }) {
             if let Some(ty) = self.compiler.resolve_if_known(declared, substitutions)? {
                 if matches!(self.compiler.types[ty].kind, ir::TypeKind::Box { inner }

@@ -1230,8 +1230,9 @@ impl Infer<'_, '_> {
                 // map_err (for example) supplies String and its ordinary coercion.
                 self.shape(source).is_none() || self.shape(target).is_none()
             }
-            // The place may be declared to hold the turns of several functions.
-            (Some(Shape::Nominal(owner, _)), None) => super::suspend::joins(self.source, owner),
+            // The place may be declared to hold the turns of several functions,
+            // or the interface of what this Rc or Weak shares.
+            (Some(Shape::Nominal(owner, _)), None) => super::suspend::joins(self.source, owner) || self.shared_owner(owner),
             _ => false,
         }
     }
@@ -1246,8 +1247,21 @@ impl Infer<'_, '_> {
         }
         self.coerce_known(from, to, span)
     }
+    fn shared_owner(&self, declaration: a::DeclarationId) -> bool {
+        super::cells::erasable_name(&self.source.declarations[declaration].name)
+    }
+    /// The contents of two owners of one kind, whose coercion can erase the first.
+    fn owned_contents(&self, from: Variable, to: Variable) -> Option<(Variable, Variable)> {
+        match (self.shape(from), self.shape(to)) {
+            (Some(Shape::Box(payload)), Some(Shape::Box(interface))) => Some((payload, interface)),
+            (Some(Shape::Nominal(given, payload)), Some(Shape::Nominal(wanted, interface)))
+                if given == wanted && payload.len() == 1usize && interface.len() == 1usize && self.shared_owner(given) =>
+                Some((payload[0usize], interface[0usize])),
+            _ => None,
+        }
+    }
     fn coerce_known(&mut self, from: Variable, to: Variable, span: a::Span) -> Result<()> {
-        if let (Some(Shape::Box(payload)), Some(Shape::Box(interface))) = (self.shape(from), self.shape(to)) {
+        if let Some((payload, interface)) = self.owned_contents(from, to) {
             if matches!(self.shape(interface), Some(Shape::Dyn(_) | Shape::Function(_, _, a::CallableForm::Object(_)))) {
                 return self.coerce_referents(payload, interface, span);
             }
@@ -2259,6 +2273,7 @@ impl Infer<'_, '_> {
                     // keep their direct equation with the tuple's context.
                     let erasable = match self.shape(value) {
                         Some(Shape::Box(_)) => true,
+                        Some(Shape::Nominal(owner, _)) => self.shared_owner(owner),
                         Some(Shape::Ref(_, inner)) => matches!(self.shape(inner), Some(Shape::Closure(_, _))),
                         _ => false,
                     };

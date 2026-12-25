@@ -1,0 +1,29 @@
+// expect: value 42
+// witness: {}
+// Generic code over T: ?Sized takes erased handles, and a payload may itself
+// hold erased handles, also of a generic trait's implementor.
+use std::rc::Rc;
+trait Node { fn sum(&self) -> usize; }
+struct Leaf(usize);
+struct Branch { parts: Vec<Rc<dyn Node>> }
+struct Named<T> { inner: T, extra: usize }
+impl Node for Leaf { fn sum(&self) -> usize { self.0 } }
+impl Node for Branch { fn sum(&self) -> usize { self.parts.iter().map(|part| part.sum()).sum() } }
+impl<T: Node> Node for Named<T> { fn sum(&self) -> usize { self.inner.sum() + self.extra } }
+fn count<T: ?Sized>(handle: &Rc<T>) -> usize { Rc::strong_count(handle) }
+fn share<T: ?Sized>(handle: &Rc<T>) -> (Rc<T>, Rc<T>) { (handle.clone(), Rc::clone(handle)) }
+fn leaf(value: usize) -> Rc<dyn Node> { Rc::new(Leaf(value)) }
+pub fn probe() -> usize {
+    let first = leaf(4);
+    let branch: Rc<dyn Node> = Rc::new(Branch { parts: vec![first.clone(), first.clone(), leaf(5), first.clone()] });
+    let named: Rc<dyn Node> = Rc::new(Named { inner: Leaf(6), extra: 7 });
+    let (x, y) = share(&branch);
+    assert!(count(&branch) == 3 && count(&first) == 4);
+    drop(branch);
+    drop(x);
+    let root = Branch { parts: vec![y, named] };
+    let sum = root.sum();
+    drop(root);
+    assert!(count(&first) == 1);
+    sum + first.sum() * 3
+}

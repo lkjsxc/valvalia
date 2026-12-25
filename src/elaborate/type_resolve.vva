@@ -491,8 +491,10 @@ impl Compiler<'_> {
                     }
                     let values = work.take_values(definition.fields.len());
                     let mut fields = Vec::new();
+                    // The library's Rc and RawWeak hold their payload in a block.
+                    let shared = super::cells::shared_name(&super::qualified(&definition.module, &definition.name));
                     for (field, ty) in definition.fields.iter().zip(values) {
-                        self.require_source_sized(ty, field.span)?;
+                        if !shared { self.require_source_sized(ty, field.span)?; }
                         fields.push(ir::Field {
                             name: field.name.clone(),
                             ty,

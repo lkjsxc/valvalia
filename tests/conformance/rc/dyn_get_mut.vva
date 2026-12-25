@@ -1,0 +1,28 @@
+// expect: value 42
+// witness: {}
+// An exclusive path to an erased payload needs the only handle of either kind.
+use std::rc::Rc;
+trait Counter { fn bump(&mut self); fn get(&self) -> usize; }
+struct Small { n: usize }
+struct Wide { pad: [u64; 6], n: usize, names: Vec<String> }
+impl Counter for Small { fn bump(&mut self) { self.n += 1; } fn get(&self) -> usize { self.n } }
+impl Counter for Wide {
+    fn bump(&mut self) { self.n += 2; self.names.push("x".to_string()); }
+    fn get(&self) -> usize { self.n + self.names.len() + self.pad[5] as usize }
+}
+fn twice(counter: &mut dyn Counter) { counter.bump(); counter.bump(); }
+pub fn probe() -> usize {
+    let mut a: Rc<dyn Counter> = Rc::new(Small { n: 10 });
+    let mut b: Rc<dyn Counter> = Rc::new(Wide { pad: [3; 6], n: 14, names: Vec::new() });
+    if let Some(counter) = Rc::get_mut(&mut a) { twice(counter); }
+    twice(Rc::get_mut(&mut b).unwrap());
+    let other = a.clone();
+    assert!(Rc::get_mut(&mut a).is_none());
+    drop(other);
+    let weak = Rc::downgrade(&b);
+    assert!(Rc::get_mut(&mut b).is_none() && weak.upgrade().is_some());
+    drop(weak);
+    Rc::get_mut(&mut b).unwrap().bump();
+    assert!(Rc::get_mut(&mut a).is_some());
+    a.get() + b.get() + 4
+}

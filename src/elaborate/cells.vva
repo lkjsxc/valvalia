@@ -25,6 +25,12 @@ pub(super) fn guard_name(name: &str) -> bool {
 /// name continues at its payload.
 pub(super) fn counted_name(name: &str) -> bool { storage(name) == Some(Storage::Counted) }
 
+/// Storage whose payload lives in a block that several handles share.
+pub(super) fn shared_name(name: &str) -> bool { matches!(storage(name), Some(Storage::Counted | Storage::Weak)) }
+
+/// An owner that a coercion can erase, as it can a Box.
+pub(super) fn erasable_name(name: &str) -> bool { matches!(name, "$std::rc::Rc" | "$std::rc::Weak") }
+
 pub(super) fn storage(name: &str) -> Option<Storage> {
     match name {
         "$std::cell::Cell" => Some(Storage::Cell),
@@ -83,6 +89,10 @@ impl Compiler<'_> {
                 })
             }
             Storage::Counted | Storage::Weak => {
+                // A handle of a dyn payload also holds its witness. There is none that holds a length.
+                if matches!(self.types[field].kind, ir::TypeKind::Str | ir::TypeKind::Slice { .. } | ir::TypeKind::Function { .. }) {
+                    self.require_source_sized(field, span)?;
+                }
                 // Another handle can outlive what the view borrows, and no
                 // handle records the loans of its block.
                 if self.has_view(field) {
@@ -110,6 +120,31 @@ impl Compiler<'_> {
                 })
             }
         }
+    }
+
+    /// Whether this is an Rc (or else a Weak), and the type it shares.
+    pub(super) fn erasable(&self, ty: usize) -> Option<(bool, usize)> {
+        let (name, arguments) = self.applications.get(&ty)?;
+        if !erasable_name(name) { return None; }
+        Some((counted_name(name), *arguments.first()?))
+    }
+
+    /// Whether the erased Rc or Weak that a context expects has this associated
+    /// function only for a sized T, so that the call has to make a concrete one.
+    pub(super) fn sized_member(&self, ty: usize, name: &str) -> bool {
+        match self.erasable(ty) {
+            Some((_, payload)) if matches!(self.types[payload].kind, ir::TypeKind::Dyn { .. }) => {}
+            _ => return false,
+        }
+        let mut found = false;
+        for index in self.implementations.associated_method_candidates(self.source, &self.types, &self.applications, ty, name) {
+            let implementation = &self.source.impls[index];
+            if implementation.trait_ty.is_some() || crate::generics::implementation_method(self.source, index, name).is_none() { continue; }
+            for parameter in &implementation.generics {
+                if crate::generics::parameter_requires_sized(self.source, parameter) { found = true; }
+            }
+        }
+        found
     }
 
     /// Referent of a reference, Box, Rc or guard: what an explicit or member
@@ -152,6 +187,14 @@ impl Compiler<'_> {
             }
             // Every other element type compiles the declared source body.
             if !scalar { return None; }
+        }
+        if name.as_str() == "$std::rc::__valvalia_weak_erase" {
+            // The coercion that calls this recorded its witness first.
+            let interface = match self.types[self.functions[index].result].kind { ir::TypeKind::Weak { inner } => inner, _ => return None };
+            let payload = match self.types[self.functions[index].locals[0].ty].kind { ir::TypeKind::Weak { inner } => inner, _ => return None };
+            let witness = self.erased_owner(interface, payload)?;
+            return Some(self.primitive_body(index, source.span,
+                |dst: usize, args: Vec<usize>| ir::Op::DynBind { dst, witness, source: args[0] }));
         }
         let name = match name.as_str() {
             // The source body answers false.

@@ -1152,7 +1152,9 @@ impl Body<'_> {
             // A block starts with the strong count and a word that holds twice
             // the weak count, plus one while the payload is not yet destroyed.
             IntrinsicOp::RcClone | IntrinsicOp::RcDowngrade | IntrinsicOp::RcUpgrade => {
+                let erased = self.layout.storage(self.ty(dst)).bytes == 16;
                 self.read(args[0], R8);
+                if erased { self.a.load(R9, R8, 8); }
                 self.a.load(R8, R8, 0);
                 if matches!(self.program.types[self.ty(dst)].kind, TypeKind::Weak { .. }) {
                     self.a.load(A, R8, 8);
@@ -1169,7 +1171,13 @@ impl Body<'_> {
                     self.trap_if(4, 1); // the count was at its maximum
                     self.a.store(R8, 0, A);
                 }
-                self.write(dst, R8);
+                if erased {
+                    self.write_word(dst, 0, R8);
+                    self.write_word(dst, 1, R9);
+                    self.mark(dst);
+                } else {
+                    self.write(dst, R8);
+                }
             }
             IntrinsicOp::RcStrongCount => {
                 self.read(args[0], A);
@@ -1190,6 +1198,22 @@ impl Body<'_> {
                     _ => return Err(self.problem("rc_unique result is not a reference")),
                 };
                 let payload = self.layout.rc_payload(inner);
+                if matches!(self.program.types[inner].kind, TypeKind::Dyn { .. }) {
+                    // Its size is unknown, so it cannot leave its weak handles.
+                    self.read(args[0], R8);
+                    self.a.load(R9, R8, 8);
+                    self.a.load(R8, R8, 0);
+                    for count in 0i64..2i64 {
+                        self.a.load(A, R8, count * 8);
+                        self.a.constant_op(7, A, 1, true);
+                        self.trap_if(5, 9); // another handle shares the block
+                    }
+                    self.a.lea(A, R8, payload as i64);
+                    self.write_word(dst, 0, A);
+                    self.write_word(dst, 1, R9);
+                    self.mark(dst);
+                    return Ok(());
+                }
                 let bytes = self.layout.storage(inner).bytes;
                 let sole = self.a.label();
                 self.read(args[0], R8);

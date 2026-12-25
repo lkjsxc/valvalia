@@ -1,0 +1,7 @@
+// expect: reject E_MOVE
+// witness: {"rustAccept":false,"rustCode":"E0382"}
+// Erasing a handle moves it.
+use std::rc::Rc;
+trait Get { fn get(&self) -> usize; }
+impl Get for usize { fn get(&self) -> usize { *self } }
+pub fn probe() -> usize { let a = Rc::new(1usize); let b: Rc<dyn Get> = a; b.get() + *a }

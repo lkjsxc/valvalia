@@ -149,9 +149,10 @@ impl Compiler<'_> {
             let mut environment = BTreeMap::new();
             self.declare_parameters_with_predicates(&parameters, &predicates, &mut environment)?;
             self.validate_parameter_defaults(&parameters, &environment, alias)?;
+            let shared = super::cells::shared_name(&self.source.declarations[index].name);
             for field in &fields {
                 let ty = self.resolve(field.ty, &environment)?;
-                self.require_source_sized(ty, field.span)?;
+                if !shared { self.require_source_sized(ty, field.span)?; }
             }
         }
         for index in 0..self.source.traits.len() {

@@ -5224,13 +5224,15 @@ impl Builder<'_, '_> {
                     .is_some_and(|arguments| arguments.1);
             let receiver_arguments = if associated_arguments { Vec::new() } else { path.args.clone() };
             let omitted = receiver_arguments.is_empty();
-            let mut target_type = if omitted
-                && expected.is_some_and(|t| {
-                    self.compiler
-                        .applications
-                        .get(&t)
-                        .is_some_and(|(name, _)| name == owner)
-                }) {
+            let written = expected.is_some_and(|t| {
+                self.compiler
+                    .applications
+                    .get(&t)
+                    .is_some_and(|(name, _)| name == owner)
+            });
+            // `Rc::new(value)` for an Rc<dyn Trait> makes the concrete owner,
+            // which the context then erases.
+            let mut target_type = if omitted && written && !expected.is_some_and(|ty| self.compiler.sized_member(ty, method)) {
                 expected
             } else {
                 self.compiler
@@ -5327,7 +5329,18 @@ impl Builder<'_, '_> {
         // Only the call's actual source context feeds argument coercions.
         // Solved operand types do not establish a reborrow site.
         if let Some(expected) = expected {
-            self.infer_type_matches(target.result, expected, &mut sub)?;
+            let mut known = sub.clone();
+            self.infer_type_matches(target.result, expected, &mut known)?;
+            // `Rc::new(value)` for an Rc<dyn Trait> makes the concrete owner,
+            // which the context then erases: its T is sized.
+            let mut erased = false;
+            for parameter in &target.generics {
+                if let Some(ty) = known.get(&parameter.name) {
+                    if matches!(self.compiler.types[*ty].kind, ir::TypeKind::Dyn { .. })
+                        && crate::generics::parameter_requires_sized(self.compiler.source, parameter) { erased = true; }
+                }
+            }
+            if !erased { sub = known; }
         }
         let mut values = Vec::new();
         for i in 0..args.len() {

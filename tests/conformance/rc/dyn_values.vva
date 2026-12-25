@@ -1,0 +1,38 @@
+// expect: value 42
+// witness: {}
+// One block under its interface: made in place, pushed, returned, stored and
+// passed on. Default methods and state in cells work through every handle.
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
+trait Shape { fn area(&self) -> usize; fn name(&self) -> String { "shape".to_string() } fn grow(&self, _by: usize) {} }
+struct Square { side: Cell<usize> }
+struct Rect { w: usize, h: usize, tag: String }
+impl Shape for Square { fn area(&self) -> usize { self.side.get() * self.side.get() } fn grow(&self, by: usize) { self.side.set(self.side.get() + by); } }
+impl Shape for Rect { fn area(&self) -> usize { self.w * self.h } fn name(&self) -> String { self.tag.clone() } }
+struct Scene { main: Rc<dyn Shape>, all: Vec<Rc<dyn Shape>> }
+fn pick(square: bool) -> Rc<dyn Shape> {
+    match square { true => Rc::new(Square { side: Cell::new(2) }), false => Rc::new(Rect { w: 1, h: 2, tag: "r".to_string() }) }
+}
+fn total(all: &[Rc<dyn Shape>]) -> usize { let mut sum = 0; for shape in all { sum += shape.area(); } sum }
+fn direct(shape: &dyn Shape) -> usize { shape.area() }
+pub fn probe() -> usize {
+    let square = Rc::new(Square { side: Cell::new(3) });
+    let first: Rc<dyn Shape> = square.clone();
+    let mut all: Vec<Rc<dyn Shape>> = Vec::new();
+    all.push(first.clone());
+    all.push(Rc::new(Rect { w: 4, h: 5, tag: "rect".to_string() }));
+    let scene = Scene { main: square.clone(), all };
+    assert!(Rc::strong_count(&square) == 4 && total(&scene.all) == 29);
+    first.grow(1);
+    assert!(square.side.get() == 4 && direct(&*scene.main) == 16 && direct(scene.all[0].as_ref()) == 16);
+    assert!(scene.all[0].name() == "shape" && scene.all[1].name() == "rect");
+    let mut named: HashMap<String, Rc<dyn Shape>> = HashMap::new();
+    named.insert("a".to_string(), pick(true));
+    named.insert("b".to_string(), pick(false));
+    let found = named.get("a").map(|shape| shape.area()).unwrap_or(0) + named["b"].area();
+    drop(scene);
+    assert!(Rc::strong_count(&square) == 2 && Rc::ptr_eq(&first, &first.clone()));
+    let pair: (Rc<dyn Shape>, usize) = (Rc::new(Square { side: Cell::new(1) }), 19);
+    found + pair.0.area() + pair.1 + first.area()
+}

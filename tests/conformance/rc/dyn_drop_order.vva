@@ -1,0 +1,39 @@
+// expect: value 42
+// witness: {}
+// The last handle destroys the concrete payload, whatever its type says, and
+// the rest of the value after its own destructor.
+use std::cell::RefCell;
+use std::rc::Rc;
+trait Part { fn id(&self) -> usize; }
+type Log = Rc<RefCell<Vec<usize>>>;
+struct Inner { id: usize, log: Log }
+impl Drop for Inner { fn drop(&mut self) { self.log.borrow_mut().push(self.id); } }
+struct Loud { id: usize, log: Log, first: Inner, text: String, wide: [u64; 5] }
+impl Part for Loud { fn id(&self) -> usize { self.id + self.text.len() + self.wide[4] as usize } }
+impl Drop for Loud { fn drop(&mut self) { self.log.borrow_mut().push(self.id); } }
+struct Empty;
+impl Part for Empty { fn id(&self) -> usize { 7 } }
+fn loud(id: usize, log: &Log) -> Loud {
+    Loud { id, log: log.clone(), first: Inner { id: id + 10, log: log.clone() }, text: "ab".to_string(), wide: [1; 5] }
+}
+fn consume(part: Rc<dyn Part>) -> usize { part.id() }
+pub fn probe() -> usize {
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let a: Rc<dyn Part> = Rc::new(loud(1, &log));
+    let mut b: Rc<dyn Part> = Rc::new(loud(2, &log));
+    let empty: Rc<dyn Part> = Rc::new(Empty);
+    let more = a.clone();
+    assert!(consume(a) == 4 && log.borrow().is_empty());
+    b = more;
+    assert!(*log.borrow() == vec![2, 12]);
+    assert!(consume(b) == 4 && *log.borrow() == vec![2, 12, 1, 11]);
+    let parts: Vec<Rc<dyn Part>> = vec![Rc::new(loud(3, &log)), empty.clone(), Rc::new(loud(4, &log))];
+    drop(parts);
+    assert!(*log.borrow() == vec![2, 12, 1, 11, 3, 13, 4, 14]);
+    assert!(Rc::strong_count(&log) == 1 && Rc::strong_count(&empty) == 1);
+    let nested: Rc<dyn Part> = Rc::new(loud(5, &log));
+    let boxed = Box::new(Some(nested));
+    drop(boxed);
+    let sum = log.borrow().iter().sum::<usize>();
+    sum - 45 + empty.id()
+}

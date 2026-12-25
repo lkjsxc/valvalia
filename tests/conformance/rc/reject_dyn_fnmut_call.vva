@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0596"}
+// A closure that changes its captures needs an exclusive handle.
+use std::rc::Rc;
+pub fn probe() -> usize { let mut n = 0usize; let f: Rc<dyn FnMut() -> usize> = Rc::new(move || { n += 1; n }); f() }

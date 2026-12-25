@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+// The exclusive loan of the payload holds the handle.
+use std::rc::Rc;
+trait Bump { fn bump(&mut self); fn get(&self) -> usize; }
+impl Bump for usize { fn bump(&mut self) { *self += 1; } fn get(&self) -> usize { *self } }
+pub fn probe() -> usize { let mut a: Rc<dyn Bump> = Rc::new(1usize); let m = Rc::get_mut(&mut a).unwrap(); let b = a.clone(); m.bump(); b.get() }

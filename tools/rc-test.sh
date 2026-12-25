@@ -70,6 +70,7 @@ broken_bounds|E_CONTRACT sealed invariant requires a live guard on this edge|R00
 broken_clone|E_CONTRACT sealed invariant requires a live guard on this edge|admitted 250
 broken_clone_read|E_CONTRACT sealed invariant requires a live guard on this edge|admitted 250
 broken_downgrade|E_CONTRACT sealed invariant requires a live guard on this edge|admitted 250
+broken_erased|E_CONTRACT sealed invariant requires a live guard on this edge|admitted 100
 broken_invariant|E_CONTRACT sealed invariant requires a live guard on this edge|admitted 250
 broken_take|E_CONTRACT sealed invariant requires a live guard on this edge|admitted 250
 capability|E_TYPE Rc payload cannot contain a capability|admitted 42
@@ -80,6 +81,19 @@ deep_view|E_TYPE Rc payload cannot contain views|admitted 42
 drop_through|E_BORROW cannot drop a.* through a borrow or indexed collection|M_CONFLICTING_ACCESS write to the shared payload of an rc block
 drop_under_view|E_BORROW a conflicts with shared borrow held by view|M_CONFLICTING_ACCESS access to location
 erased_authority|E_TYPE Rc payload cannot contain a capability|admitted 42
+erased_back|E_DYN dynamic box binding differs from witness payload or interface|M_INVALID_IR dynamic binding mode or payload differs from its witness
+erased_borrowed_witness|E_DYN owning dynamic binding requires an owning witness|M_INVALID_IR dynamic binding mode or payload differs from its witness
+erased_drop_through|E_BORROW cannot drop a.* through a borrow or indexed collection|M_INVALID_IR dynamic payload can only be dropped through its owning box
+erased_drop_under_view|E_BORROW a conflicts with shared borrow held by view|M_CONFLICTING_ACCESS access to location
+erased_exclusive|E_BORROW mutable borrow through an immutable place|M_CONFLICTING_ACCESS mutable borrow through an immutable place
+erased_kind|E_DYN dynamic box binding differs from witness payload or interface|M_INVALID_IR dynamic binding mode or payload differs from its witness
+erased_new|E_UNSUPPORTED unsized values need a borrowed type|M_USE_AFTER_MOVE location is uninitialized, moved, or dropped
+erased_par|E_BORROW an Rc or Weak handle cannot cross par because its count is not atomic|M_INVALID_IR par value is not independently transferable
+erased_payload|E_DYN dynamic box binding differs from witness payload or interface|M_INVALID_IR dynamic binding mode or payload differs from its witness
+erased_take|E_UNSUPPORTED unsized values need a borrowed type|M_INVALID_IR rc_take requires a sized payload
+erased_twice|E_MOVE own is uninitialized or moved on a reachable path|M_USE_AFTER_MOVE location is uninitialized, moved, or dropped
+erased_under_view|E_BORROW own conflicts with shared borrow held by view|M_CONFLICTING_ACCESS access to location
+erased_weak_kind|E_DYN dynamic box binding differs from witness payload or interface|M_INVALID_IR dynamic binding mode or payload differs from its witness
 exclusive_through|E_BORROW mutable borrow through an immutable place|M_CONFLICTING_ACCESS mutable borrow through an immutable place
 handle_copy|E_MOVE non-Copy value must move|M_INVALID_IR non-Copy value copied
 hidden_view|E_TYPE Rc payload cannot contain views|M_CONFLICTING_ACCESS access to location
@@ -97,7 +111,6 @@ unique_drop_under|E_BORROW a conflicts with exclusive borrow held by m|M_CONFLIC
 unique_result|E_TYPE invalid intrinsic or signature|M_INVALID_IR rc_unique result type differs
 unique_shared|E_TYPE invalid intrinsic or signature|M_INVALID_IR rc_unique requires one exclusive reference
 unique_twice|E_BORROW a conflicts with exclusive borrow held by m|M_CONFLICTING_ACCESS access to location
-unsized_dyn|E_TYPE Rc payload must be a sized value|admitted 42
 unsized_function|E_TYPE Rc payload must be a sized value|admitted 42
 unsized_slice|E_TYPE Rc payload must be a sized value|admitted 42
 unsized_str|E_TYPE Rc payload must be a sized value|admitted 42
@@ -115,7 +128,7 @@ weak_upgrade_type|E_TYPE invalid intrinsic or signature|M_INVALID_IR rc_upgrade 
 write_through|E_BORROW assignment through an immutable place|M_CONFLICTING_ACCESS assignment through an immutable place
 CASES
 [[ $forged == $(find "$cases" -name 'forged_*.vvair' | wc -l) ]]
-for name in ir_handles ir_unique ir_weak; do
+for name in ir_handles ir_unique ir_weak ir_erased ir_erased_weak; do
     [[ $("$compiler" run "$cases/$name.vvair" --unchecked-ir --engine interpreter --no-store) == 42 ]]
 done
 printf 'ok rc forged IR: %s checker refusals with independent interpreter verdicts\n' "$forged"

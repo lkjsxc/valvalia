@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0505"}
+// A result of a dyn method can borrow the payload, and so the handle.
+use std::rc::Rc;
+trait Name { fn name(&self) -> &str; }
+struct N { s: String }
+impl Name for N { fn name(&self) -> &str { self.s.as_str() } }
+pub fn probe() -> usize { let n: Rc<dyn Name> = Rc::new(N { s: "abc".to_string() }); let view = n.name(); drop(n); view.len() }

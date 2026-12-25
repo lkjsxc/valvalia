@@ -1,0 +1,30 @@
+// expect: value 42
+// witness: {}
+// Shared closures are called through any handle and end with the last one.
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
+struct Tick { ends: Rc<Cell<usize>> }
+impl Drop for Tick { fn drop(&mut self) { self.ends.set(self.ends.get() + 1); } }
+fn twice(f: Rc<dyn Fn(usize) -> usize>) -> usize { f(f(3)) }
+fn compose(f: Rc<dyn Fn(usize) -> usize>, g: Rc<dyn Fn(usize) -> usize>) -> Rc<dyn Fn(usize) -> usize> {
+    Rc::new(move |x| g(f(x)))
+}
+pub fn probe() -> usize {
+    let ends = Rc::new(Cell::new(0));
+    let tick = Tick { ends: ends.clone() };
+    let k = 5;
+    let add: Rc<dyn Fn(usize) -> usize> = Rc::new(move |x| x + k + tick.ends.get());
+    let double: Rc<dyn Fn(usize) -> usize> = Rc::new(|x| x * 2);
+    let both = compose(add.clone(), double.clone());
+    let mut table: HashMap<String, Rc<dyn Fn(usize) -> usize>> = HashMap::new();
+    table.insert("add".to_string(), add.clone());
+    let known = Rc::new(|x: usize| x + 1);
+    let value = twice(add.clone()) + both(4) + table["add"](1) + known(4);
+    drop(add);
+    drop(table);
+    assert!(ends.get() == 0 && both(0) == 10);
+    drop(both);
+    assert!(ends.get() == 1 && Rc::strong_count(&double) == 1);
+    value
+}

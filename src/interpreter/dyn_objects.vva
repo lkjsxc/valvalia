@@ -315,26 +315,36 @@ impl<H: Host> Interpreter<'_, H> {
         Ok(())
     }
     pub(super) fn dyn_box(&self, interface: usize, child: Location, index: usize) -> Result<(), RunError> {
+        self.dyn_owner(interface, self.cell(child)?.ty, index)
+    }
+    /// An owner of an erased payload needs an owning witness of exactly these types.
+    pub(super) fn dyn_owner(&self, interface: usize, payload: usize, index: usize) -> Result<(), RunError> {
         let witness = self.program.dyn_witnesses.get(index)
             .ok_or_else(|| self.invalid("dynamic binding has an unknown witness"))?;
         if !witness.owned || witness.interface != interface || !matches!(self.kind(interface)?, TypeKind::Dyn { .. })
-            || self.cell(child)?.ty != witness.payload {
+            || payload != witness.payload {
             return Err(self.invalid("dynamic box differs from witness payload or interface"));
         }
         Ok(())
     }
-    pub(super) fn bind_dyn_box(&mut self, frame: &Frame, dst: usize, witness: usize, source: usize) -> Result<(), RunError> {
-        let interface = match self.kind(self.local(frame, dst)?.ty)? {
-            TypeKind::Box { inner } => *inner,
-            _ => return Err(self.invalid("dynamic box binding requires an owning destination")),
-        };
+    pub(super) fn bind_dyn_owner(&mut self, frame: &Frame, dst: usize, witness: usize, source: usize) -> Result<(), RunError> {
         let source = self.local(frame, source)?;
-        let child = match self.value(source.cell)? {
-            Value::Box(child) => *child,
-            _ => return Err(self.invalid("dynamic box binding requires a concrete owning box")),
+        let erased = Slot::some(witness);
+        // The same owner under its erased type. A handle keeps its block and counts.
+        let (interface, payload, result) = match (self.kind(self.local(frame, dst)?.ty)?, self.kind(source.ty)?, self.value(source.cell)?) {
+            (TypeKind::Box { inner }, TypeKind::Box { .. }, Value::Box(child)) =>
+                (*inner, self.cell(*child)?.ty, Value::DynBox { child: *child, witness }),
+            (TypeKind::Rc { inner }, TypeKind::Rc { inner: payload }, Value::Rc(handle)) if !handle.witness.is_some() => {
+                self.rc_count(handle, *payload)?;
+                (*inner, *payload, Value::Rc(RcValue { witness: erased, ..*handle }))
+            }
+            // The payload of a weak handle may have ended.
+            (TypeKind::Weak { inner }, TypeKind::Weak { inner: payload }, Value::Weak(handle)) if !handle.witness.is_some() =>
+                (*inner, *payload, Value::Weak(RcValue { witness: erased, ..*handle })),
+            _ => return Err(self.invalid("dynamic box binding requires a concrete owner of the same kind")),
         };
-        self.dyn_box(interface, child, witness)?;
-        let mut types = vec![self.cell(child)?.ty];
+        self.dyn_owner(interface, payload, witness)?;
+        let mut types = vec![payload];
         let mut seen = BTreeSet::new();
         while let Some(ty) = types.pop() {
             if !seen.insert(ty) { continue; }
@@ -351,10 +361,12 @@ impl<H: Host> Interpreter<'_, H> {
                 _ => {}
             }
         }
-        let mut pending = vec![child];
-        while let Some(cell) = pending.pop() { pending.extend_from_slice(&Self::children(self.value(cell)?)); }
+        if let Value::DynBox { child, .. } = &result {
+            let mut pending = vec![*child];
+            while let Some(cell) = pending.pop() { pending.extend_from_slice(&Self::children(self.value(cell)?)); }
+        }
         self.take(&source)?;
-        self.put_local(frame, dst, Value::DynBox { child, witness })
+        self.put_local(frame, dst, result)
     }
     pub(super) fn dyn_reference(&self, reference: &Reference) -> Result<usize, RunError> {
         let index = reference.witness.get().ok_or_else(|| self.invalid("dynamic reference has no witness"))?;

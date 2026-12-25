@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0505"}
+// The view was made through the concrete handle that the coercion takes.
+use std::rc::Rc;
+trait Get { fn get(&self) -> usize; }
+impl Get for String { fn get(&self) -> usize { self.len() } }
+pub fn probe() -> usize { let a = Rc::new(String::from("ab")); let view: &str = &a; let b: Rc<dyn Get> = a; b.get() + view.len() }

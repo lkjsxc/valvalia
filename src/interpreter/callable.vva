@@ -36,7 +36,8 @@ impl<H: Host> Interpreter<'_, H> {
                 }
                 TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
                 TypeKind::Enum { variants, .. } => { for variant in variants { for field in &variant.fields { pending.push(field.ty); } } }
-                TypeKind::Box { inner } if matches!(self.kind(*inner)?, TypeKind::Dyn { .. }) => {}
+                TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Weak { inner }
+                    if matches!(self.kind(*inner)?, TypeKind::Dyn { .. }) => {}
                 TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Weak { inner } | TypeKind::Array { inner, .. }
                 | TypeKind::Cell { inner } | TypeKind::RefCell { inner } => pending.push(*inner),
                 _ => {}
@@ -316,6 +317,8 @@ impl<H: Host> Interpreter<'_, H> {
                             .ok_or_else(|| self.invalid("unknown dynamic binding source"))?;
                         match (self.kind(local.ty)?, self.kind(source.ty)?) {
                             (TypeKind::Box { inner }, TypeKind::Box { inner: payload })
+                                | (TypeKind::Rc { inner }, TypeKind::Rc { inner: payload })
+                                | (TypeKind::Weak { inner }, TypeKind::Weak { inner: payload })
                                 if witness.owned && *inner == witness.interface && *payload == witness.payload => {}
                             (TypeKind::Ref { inner, mutable }, TypeKind::Ref { inner: payload, mutable: source_mutable })
                                 if !witness.owned && *inner == witness.interface && *payload == witness.payload && mutable == source_mutable => {}

@@ -220,17 +220,23 @@ pub(super) fn binding(program: &Program, function: &Function, dst: usize, witnes
     let witness = program.dyn_witnesses.get(witness).ok_or_else(|| error(line, "E_DYN", "dynamic binding witness is not declared"))?;
     let destination = function.locals.get(dst).ok_or_else(|| error(line, "E_IR", "unknown local"))?.ty;
     let source = function.locals.get(source).ok_or_else(|| error(line, "E_IR", "unknown local"))?.ty;
-    if let TypeKind::Box { inner } = program.types[destination].kind {
+    if let TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Weak { inner } = program.types[destination].kind {
         if is_view(&program.types, witness.payload) {
             return Err(error(line, "E_DYN", "owned dynamic binding cannot erase stored views"));
         }
         if !witness.owned { return Err(error(line, "E_DYN", "owning dynamic binding requires an owning witness")); }
-        if inner != witness.interface || !matches!(program.types[source].kind,
-            TypeKind::Box { inner: payload } if payload == witness.payload) {
+        let payload = match (&program.types[destination].kind, &program.types[source].kind) {
+            (TypeKind::Box { .. }, TypeKind::Box { inner }) | (TypeKind::Rc { .. }, TypeKind::Rc { inner })
+                | (TypeKind::Weak { .. }, TypeKind::Weak { inner }) => Some(*inner),
+            _ => None,
+        };
+        if inner != witness.interface || payload != Some(witness.payload) {
             return Err(error(line, "E_DYN", "dynamic box binding differs from witness payload or interface"));
         }
-        // Only the exact concrete Box can transfer ownership, so the payload
-        // address and its allocator-owned layout come from ordinary BoxNew.
+        // Only the exact concrete owner of the same kind can transfer ownership,
+        // so the address and the layout behind it come from ordinary BoxNew or
+        // RcNew. A handle stays one handle: no count changes. A weak one needs
+        // the owning witness too, because an upgrade can make the last owner.
         return Ok(());
     }
     if witness.owned { return Err(error(line, "E_DYN", "borrowed dynamic binding requires a borrowed witness")); }

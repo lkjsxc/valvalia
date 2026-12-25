@@ -2095,9 +2095,9 @@ owning cleanup, including custom Drop and every structural field cleanup.
 An absent attribute means empty owning cleanup; it does not constrain static
 destruction of the concrete type. Methods and destruction have independent
 promises. Every owning witness is checked even when unused, and borrowing an
-owner does not charge its cleanup promise. `Rc<Box<dyn Trait>>` shares an erased
-owner whose cleanup needs no authority. `Rc<dyn Trait>` and downcasting remain
-outside the supported forms.
+owner does not charge its cleanup promise. `Rc<dyn Trait>` and
+`Rc<Box<dyn Trait>>` share an erased value whose cleanup needs no authority.
+Downcasting remains outside the supported forms.
 
 ### Closures as values
 
@@ -2804,6 +2804,15 @@ and not methods, so the value's own methods keep their names.
 result would carry the owner out of the function that checks it. The same holds for
 any function that returns such a view. The other functions accept these values.
 
+An `Rc<T>` converts to `Rc<dyn Trait>` where that type is expected, and a `Weak<T>`
+to `Weak<dyn Trait>`. The block and its counts stay the same. Methods, calls of an
+`Rc<dyn Fn(A) -> R>`, `clone`, `downgrade`, `upgrade`, `ptr_eq`, the counts and
+`get_mut` work on both. `let weak: Weak<dyn Trait> = Rc::downgrade(&handle);` converts
+the result of the call; Rust needs a separate binding for that. A shared value
+holds no view, so an erased handle needs no `'static` bound: `fn f<T: Trait>(r: Rc<T>)
+-> Rc<dyn Trait>` and a function that returns `Rc::get_mut(handle)` as `&mut dyn Trait`
+are accepted, where Rust asks for `T: 'static` and `dyn Trait + 'static`.
+
 To change a value that stays shared, put a `Cell` or `RefCell` in it:
 
 ```rust
@@ -2821,7 +2830,7 @@ fn main() -> usize {
 | Form | Meaning | Rejection or rewrite |
 | --- | --- | --- |
 | Views of the value | A view borrows the handle it was read through, also when another handle would keep the value alive. | Ending, moving or replacing that handle refuses with `E_BORROW`, as in Rust. |
-| Payloads | Any sized owned value without views, capabilities or linear values. | `Rc<&T>`, which Rust accepts, refuses with `E_BORROW`. Store an owned value or an owner index. `Rc<str>`, `Rc<[T]>` and `Rc<dyn Trait>` refuse: use `Rc<String>`, `Rc<Vec<T>>` or `Rc<Box<dyn Trait>>`. |
+| Payloads | Any sized owned value without views, capabilities or linear values, and `dyn Trait` with empty owning cleanup. | `Rc<&T>`, which Rust accepts, refuses with `E_BORROW`. Store an owned value or an owner index. `Rc<str>` and `Rc<[T]>` refuse: use `Rc<String>` or `Rc<Vec<T>>`. |
 | Cycles | A cell can close a cycle. It is freed if one link is a `Weak` and never freed otherwise, as in Rust. | None. |
 | `par` | An arm may make and end its own handles. | A handle in an input or a result, at any depth, refuses. |
 | Other forms | None. | `Rc::new_cyclic` is not implemented: build the value with `Weak::new()` in a `RefCell` and store the downgraded handle afterwards. |

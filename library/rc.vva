@@ -7,28 +7,43 @@
 use crate::prelude::Default;
 
 /// A shared owner of one payload, which the last handle destroys.
-pub struct Rc<T> { value: T }
-struct RawWeak<T> { value: T }
+pub struct Rc<T: ?Sized> { value: T }
+struct RawWeak<T: ?Sized> { value: T }
 /// A handle that can become an Rc for as long as one is left. It keeps the
 /// block's storage, but not the payload. `new` makes one without a block.
-pub struct Weak<T> { block: Option<RawWeak<T>> }
+pub struct Weak<T: ?Sized> { block: Option<RawWeak<T>> }
 
 fn __valvalia_rc_new<T>(_value: T) -> Rc<T> { panic!("unsealed rc primitive") }
-fn __valvalia_rc_clone<T>(_handle: &Rc<T>) -> Rc<T> { panic!("unsealed rc primitive") }
-fn __valvalia_rc_strong_count<T>(_handle: &Rc<T>) -> usize { panic!("unsealed rc primitive") }
-fn __valvalia_rc_weak_count<T>(_handle: &Rc<T>) -> usize { panic!("unsealed rc primitive") }
-fn __valvalia_rc_downgrade<T>(_handle: &Rc<T>) -> RawWeak<T> { panic!("unsealed rc primitive") }
-fn __valvalia_weak_clone<T>(_handle: &RawWeak<T>) -> RawWeak<T> { panic!("unsealed rc primitive") }
-fn __valvalia_weak_strong_count<T>(_handle: &RawWeak<T>) -> usize { panic!("unsealed rc primitive") }
-fn __valvalia_weak_weak_count<T>(_handle: &RawWeak<T>) -> usize { panic!("unsealed rc primitive") }
+fn __valvalia_rc_clone<T: ?Sized>(_handle: &Rc<T>) -> Rc<T> { panic!("unsealed rc primitive") }
+fn __valvalia_rc_strong_count<T: ?Sized>(_handle: &Rc<T>) -> usize { panic!("unsealed rc primitive") }
+fn __valvalia_rc_weak_count<T: ?Sized>(_handle: &Rc<T>) -> usize { panic!("unsealed rc primitive") }
+fn __valvalia_rc_downgrade<T: ?Sized>(_handle: &Rc<T>) -> RawWeak<T> { panic!("unsealed rc primitive") }
+fn __valvalia_weak_clone<T: ?Sized>(_handle: &RawWeak<T>) -> RawWeak<T> { panic!("unsealed rc primitive") }
+fn __valvalia_weak_strong_count<T: ?Sized>(_handle: &RawWeak<T>) -> usize { panic!("unsealed rc primitive") }
+fn __valvalia_weak_weak_count<T: ?Sized>(_handle: &RawWeak<T>) -> usize { panic!("unsealed rc primitive") }
 /// Traps when no Rc is left.
-fn __valvalia_weak_upgrade<T>(_handle: &RawWeak<T>) -> Rc<T> { panic!("unsealed rc primitive") }
+fn __valvalia_weak_upgrade<T: ?Sized>(_handle: &RawWeak<T>) -> Rc<T> { panic!("unsealed rc primitive") }
 /// `rc_unique` also parts the payload from every Weak. These two trap unless the count is one, so every caller below reads it first.
-fn __valvalia_rc_unique<T>(_handle: &mut Rc<T>) -> &mut T { panic!("unsealed rc primitive") }
+fn __valvalia_rc_unique<T: ?Sized>(_handle: &mut Rc<T>) -> &mut T { panic!("unsealed rc primitive") }
 fn __valvalia_rc_take<T>(_handle: Rc<T>) -> T { panic!("unsealed rc primitive") }
+fn __valvalia_weak_erase<T, U: ?Sized>(_handle: RawWeak<T>) -> RawWeak<U> { panic!("unsealed rc primitive") }
+/// What the coercion of a Weak<T> to a Weak<dyn Trait> calls.
+pub fn __valvalia_weak_unsize<T, U: ?Sized>(handle: Weak<T>) -> Weak<U> {
+    Weak { block: match handle.block { Some(block) => Some(__valvalia_weak_erase(block)), None => None } }
+}
 
 impl<T> Rc<T> {
     pub fn new(value: T) -> Rc<T> { __valvalia_rc_new(value) }
+    /// The payload itself, or the handle again if others share it.
+    pub fn try_unwrap(this: Rc<T>) -> Result<T, Rc<T>> {
+        if __valvalia_rc_strong_count(&this) == 1 { Ok(__valvalia_rc_take(this)) } else { Err(this) }
+    }
+    /// The payload, if this was its last handle. The handle ends either way.
+    pub fn into_inner(this: Rc<T>) -> Option<T> {
+        if __valvalia_rc_strong_count(&this) == 1 { Some(__valvalia_rc_take(this)) } else { None }
+    }
+}
+impl<T: ?Sized> Rc<T> {
     /// The call form `Rc::clone(&handle)`. A path cannot name the method of a
     /// builtin trait yet; `handle.clone()` selects the Clone implementation.
     pub fn clone(this: &Rc<T>) -> Rc<T> { __valvalia_rc_clone(this) }
@@ -40,14 +55,6 @@ impl<T> Rc<T> {
     /// The payload, if this is its only handle of either kind.
     pub fn get_mut(this: &mut Rc<T>) -> Option<&mut T> {
         if __valvalia_rc_strong_count(&*this) == 1 && __valvalia_rc_weak_count(&*this) == 0 { Some(__valvalia_rc_unique(this)) } else { None }
-    }
-    /// The payload itself, or the handle again if others share it.
-    pub fn try_unwrap(this: Rc<T>) -> Result<T, Rc<T>> {
-        if __valvalia_rc_strong_count(&this) == 1 { Ok(__valvalia_rc_take(this)) } else { Err(this) }
-    }
-    /// The payload, if this was its last handle. The handle ends either way.
-    pub fn into_inner(this: Rc<T>) -> Option<T> {
-        if __valvalia_rc_strong_count(&this) == 1 { Some(__valvalia_rc_take(this)) } else { None }
     }
     /// Whether both handles share one block. A clone of one handle shows in the
     /// count of the other exactly then, so no address leaves the library.
@@ -77,6 +84,8 @@ impl<T: Clone> Rc<T> {
 impl<T> Weak<T> {
     /// A handle without a block. It never upgrades.
     pub fn new() -> Weak<T> { Weak { block: None } }
+}
+impl<T: ?Sized> Weak<T> {
     /// Another Rc, unless the last one has ended.
     pub fn upgrade(&self) -> Option<Rc<T>> {
         match &self.block {
@@ -109,38 +118,38 @@ impl<T> Weak<T> {
         }
     }
 }
-impl<T> Clone for Weak<T> {
+impl<T: ?Sized> Clone for Weak<T> {
     fn clone(&self) -> Weak<T> {
         Weak { block: match &self.block { Some(block) => Some(__valvalia_weak_clone(block)), None => None } }
     }
 }
 impl<T> Default for Weak<T> { fn default() -> Weak<T> { Weak::new() } }
-impl<T> crate::fmt::Debug for Weak<T> {
+impl<T: ?Sized> crate::fmt::Debug for Weak<T> {
     fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result { formatter.write_str("(Weak)") }
 }
-impl<T> Clone for Rc<T> {
+impl<T: ?Sized> Clone for Rc<T> {
     fn clone(&self) -> Rc<T> { __valvalia_rc_clone(self) }
 }
-impl<T> crate::ops::Deref for Rc<T> {
+impl<T: ?Sized> crate::ops::Deref for Rc<T> {
     type Target = T;
     fn deref(&self) -> &T { &**self }
 }
-impl<T> crate::convert::AsRef<T> for Rc<T> { fn as_ref(&self) -> &T { &**self } }
+impl<T: ?Sized> crate::convert::AsRef<T> for Rc<T> { fn as_ref(&self) -> &T { &**self } }
 impl<T> crate::convert::From<T> for Rc<T> { fn from(value: T) -> Rc<T> { Rc::new(value) } }
 impl<T: Default> Default for Rc<T> { fn default() -> Rc<T> { Rc::new(T::default()) } }
-impl<T: PartialEq> PartialEq for Rc<T> {
+impl<T: ?Sized + PartialEq> PartialEq for Rc<T> {
     fn eq(&self, other: &Rc<T>) -> bool { **self == **other }
 }
-impl<T: Eq> Eq for Rc<T> {}
-impl<T: crate::hash::Hash> crate::hash::Hash for Rc<T> {
+impl<T: ?Sized + Eq> Eq for Rc<T> {}
+impl<T: ?Sized + crate::hash::Hash> crate::hash::Hash for Rc<T> {
     fn hash<H: crate::hash::Hasher>(&self, state: &mut H) { (**self).hash(&mut *state); }
 }
-impl<T: crate::fmt::Debug> crate::fmt::Debug for Rc<T> {
+impl<T: ?Sized + crate::fmt::Debug> crate::fmt::Debug for Rc<T> {
     fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
         <T as crate::fmt::Debug>::fmt(&**self, formatter)
     }
 }
-impl<T: crate::fmt::Display> crate::fmt::Display for Rc<T> {
+impl<T: ?Sized + crate::fmt::Display> crate::fmt::Display for Rc<T> {
     fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
         <T as crate::fmt::Display>::fmt(&**self, formatter)
     }

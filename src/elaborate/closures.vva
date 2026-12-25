@@ -669,6 +669,7 @@ impl Compiler<'_> {
         match self.types[ty].kind {
             ir::TypeKind::Ref { inner, .. } => Some(inner),
             ir::TypeKind::Box { inner } if self.object_signature(ty).is_none() => Some(inner),
+            ir::TypeKind::Rc { inner } => Some(inner),
             _ => None,
         }
     }

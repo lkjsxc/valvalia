@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0596"}
+// A shared payload has no exclusive receiver.
+use std::rc::Rc;
+trait Bump { fn bump(&mut self); }
+impl Bump for usize { fn bump(&mut self) { *self += 1; } }
+pub fn probe() -> usize { let a: Rc<dyn Bump> = Rc::new(41usize); a.bump(); 42 }

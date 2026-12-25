@@ -260,8 +260,9 @@ impl Infer<'_, '_> {
         };
         // A direct call goes through a box to the closure that it owns.
         while produced {
-            let inner = match &shape { Shape::Box(inner) => *inner, _ => break };
-            if matches!(self.shape(inner), Some(Shape::Function(_, _, a::CallableForm::Object(_)))) { break; }
+            let counted = self.counted_payload(base);
+            let inner = match (&shape, counted) { (Shape::Box(inner), _) => *inner, (_, Some(inner)) => inner, _ => break };
+            if counted.is_none() && matches!(self.shape(inner), Some(Shape::Function(_, _, a::CallableForm::Object(_)))) { break; }
             let Some(next) = self.strip_references(inner, id) else { return Ok(false); };
             base = next.0;
             shape = next.1;

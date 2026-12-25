@@ -5825,9 +5825,10 @@ fn declared_children(kind: &TypeKind) -> Vec<usize> {
 
 // What an Rc payload may own, at any depth. Any handle can be the last one, and
 // a view or an obligation inside would be shared by all of them. A new kind is
-// refused until it is listed here.
+// refused until it is listed here. The payload itself may be erased: only
+// dyn-bind makes such a handle, from one whose payload passed this check.
 fn shared_payload_problem(types: &[Type], payload: usize) -> Option<&'static str> {
-    if matches!(types[payload].kind, TypeKind::Str | TypeKind::Slice { .. } | TypeKind::Function { .. } | TypeKind::Dyn { .. }) {
+    if matches!(types[payload].kind, TypeKind::Str | TypeKind::Slice { .. } | TypeKind::Function { .. }) {
         return Some("Rc payload must be a sized value");
     }
     let mut pending = vec![payload];

@@ -541,7 +541,7 @@ use `read ... copy` to retain a value. Destinations must be uninitialized.
 | `call DST FUNCTION ARG ...` | Direct call with exact parameter/result types. |
 | `bind DST FUNCTION ENV` | Consume a thin shared environment reference into a shared function reference. The checked target takes that exact environment type followed by the function signature parameters. |
 | `invoke DST CALLEE ARG ...` | Consume a shared function descriptor and exact explicit arguments; invoke its checked target with the borrowed environment as its first argument. |
-| `dyn-bind DST WITNESS SOURCE` | Consume a thin reference or concrete Box into the corresponding interface reference or Box. Preserve the loan and mode for references and transfer the allocation for Box. |
+| `dyn-bind DST WITNESS SOURCE` | Consume a thin reference, concrete Box, `rc` or `weak` into the same kind of value of the interface. Preserve the loan and mode for references and transfer the allocation for Box. An `rc` or `weak` stays one handle of its block, so no count changes. |
 | `dyn-call DST CALLEE SLOT ARG ...` | Consume the descriptor and explicit arguments; call the checked slot with its payload as implicit receiver and map every returned loan through the slot contract. |
 | `tag DST SRC` | Read an enum discriminant without consuming the enum. |
 | `tag-test DST SRC TAG` | Produce a boolean tag witness for a local enum. |
@@ -1489,7 +1489,14 @@ fixed. A payload can be open in the sense of its
 [sealed invariant](#mutable-sealed-invariants) after a write through `rc_unique`,
 so `rc_clone`, `rc_downgrade` and `rc_take` are boundaries for it.
 
-The payload is a sized value. At any depth it holds no reference, guard,
+`dyn-bind` turns an `rc P` into an `rc I` and a `weak P` into a `weak I`, for an
+interface I with an empty cleanup ceiling and an owning witness of P. A weak handle
+needs that witness too, because an upgrade can make the last owner. Nothing turns
+them back. `rc_new` and `rc_take` need a sized payload. `rc_unique` lends an erased
+payload, but cannot move one of unknown size, so it traps R0009 while weak handles
+are left.
+
+Every other payload is a sized value. At any depth it holds no reference, guard,
 must-consume owner or visible capability, and an owning `dyn` in it must have an
 empty cleanup ceiling. Such a `dyn` may hide a capability whose end does nothing;
 its slots still declare their authority. The same holds for the T of `weak T`.
@@ -1505,7 +1512,8 @@ its block. The blocks of a cycle are never freed.
 Native storage holds the strong count at offset 0 and the payload at 16, or at
 its own alignment if that is larger. The word at 8 is twice the weak count, plus
 1 until the payload has been destroyed or taken, and the block is released when
-it becomes 0. A load inside a cell of a block must be repeated
+it becomes 0. A handle of an erased payload has a second word, the table address
+that an owning Box has. No alignment exceeds 16, so its payload is always at 16. A load inside a cell of a block must be repeated
 after any call, drop or cell operation: another handle may have changed it. The
 interpreter keeps the counts and the payload as separate storage roots. It refuses a
 handle that outlived its block, and any write, move, drop or exclusive borrow of
@@ -1634,7 +1642,7 @@ an erased box, preserving its immutable witness and full loan ancestry. Its
 receiver mode must exactly match the selected slot at `dyn-call`.
 
 Native dyn references and boxes contain a payload address and an immutable
-table address. Tables reside in the read-only code segment and contain checked
+table address. An erased `rc` or `weak` holds its block address instead. Tables reside in the read-only code segment and contain checked
 relative code entries. The owning table's drop entry runs the usual concrete
 cleanup before the allocator releases that same address. Indirect method
 dispatch uses the ordinary thin receiver, argument and scalar/aggregate result
