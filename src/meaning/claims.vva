@@ -99,6 +99,30 @@ fn coverage(old: &Side<'_>, new: &Side<'_>) -> String {
     else { format!("reason=instance-coverage-changed before={} after={}", old.instances.len(), new.instances.len()) }
 }
 
+/// Whether a comparison of this item finds a checked instance to read. Only a
+/// function with a body needs one.
+pub fn instanced(catalog: &semantic::Catalog, identity: &str) -> bool {
+    let Some(index) = catalog.by_identity.get(&identity.to_string()) else { return true; };
+    let item = &catalog.items[*index];
+    if item.kind != "function" || item.body.is_none() { return true; }
+    for source in &catalog.instance_sources {
+        if source == identity { return true; }
+    }
+    false
+}
+
+/// Whether some altered function lacks the same, non-empty set of checked
+/// instances on both sides, so that no claim about it can be decided here.
+pub fn uncovered(before: &semantic::Catalog, old: &crate::check::CheckedProgram,
+    after: &semantic::Catalog, new: &crate::check::CheckedProgram) -> bool {
+    for identity in &altered(before, after) {
+        let parent = side(before, old.program(), identity);
+        let candidate = side(after, new.program(), identity);
+        if !coverage(&parent, &candidate).is_empty() { return true; }
+    }
+    false
+}
+
 fn verdict_word(word: &str) -> &'static str {
     if word == "PROVEN" { "PROVEN" } else if word == "VIOLATED" { "REFUTED" } else { "UNDECIDED" }
 }

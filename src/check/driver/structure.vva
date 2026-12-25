@@ -432,6 +432,18 @@ fn changes_library(options: &Options, before: &Memo, draft: &structure_edit::Dra
     false
 }
 
+/// Whether the library pass read a file this draft changes under a name the parent
+/// never read. Only names the parent pinned carry the candidate's bytes.
+fn unpinned(before: &Memo, library: &Memo, draft: &structure_edit::Draft) -> bool {
+    for ((root, path), _) in &library.input_snapshot {
+        if before.input_snapshot.contains_key(&(root.clone(), path.clone())) { continue; }
+        for change in &draft.changes {
+            if physical(root, path) == normal(&change.file) { return true; }
+        }
+    }
+    false
+}
+
 fn replay_target(world: &mut World, request: &Request, options: &Options,
     stats: &mut Stats, before: &Memo, old_catalog: &semantic::Catalog,
     desired_read: &mut Option<Memo>) -> Result<(structure_edit::Request, String), String> {
@@ -488,16 +500,30 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
     if request.request.is_empty() && request.against.is_empty() && request.change.is_empty() {
         return Err("E_USAGE edit requires --change CHANGE_FILE, --request JSON_FILE or --against DESIRED_SOURCE".to_string());
     }
-    // A written change carries claims; a JSON request and a desired tree claim nothing.
-    let mut written: Option<(String, Vec<structure_edit::change::Departure>)> = None;
     let raw = if !request.change.is_empty() { super::read_path(world, &request.change)? }
         else if request.against.is_empty() { super::read_path(world, &request.request)? } else { Vec::new() };
+    // A transaction on a library file compares the two programs as SOURCE demands them
+    // and admits every library body of the candidate in a pass of its own. Where that
+    // comparison cannot reach what it must compare, the transaction starts again and
+    // elaborates every library body on both sides.
+    if let Some(status) = transact(world, request, stats, &mut writer, scope, &raw, false)? { return Ok(status); }
+    match transact(world, request, stats, &mut writer, scope, &raw, true)? {
+        Some(status) => Ok(status),
+        None => Err("transaction E_EDIT_LIBRARY the whole-library comparison did not settle; no source was published".to_string()),
+    }
+}
+/// One attempt at the transaction. `whole` compares both sides with every library
+/// body whenever a library file changes. None asks for that attempt.
+fn transact(world: &mut World, request: &Request, stats: &mut Stats, writer: &mut Option<structure_write::Writer>,
+    scope: &str, raw: &[u8], whole: bool) -> Result<Option<u8>, String> {
+    // A written change carries claims; a JSON request and a desired tree claim nothing.
+    let mut written: Option<(String, Vec<structure_edit::change::Departure>)> = None;
     let mut operations = if !request.change.is_empty() {
-        let structure_edit::change::Change { title, request: parsed, departures } = structure_edit::change::parse(&raw)?;
+        let structure_edit::change::Change { title, request: parsed, departures } = structure_edit::change::parse(raw)?;
         written = Some((title, departures));
         parsed
     } else if request.against.is_empty() {
-        structure_edit::parse(&raw)?
+        structure_edit::parse(raw)?
     } else { structure_edit::Request { snapshot: String::new(), operations: Vec::new(), require: Vec::new() } };
     let requirements = operations.require.clone();
     let mut desired_identity = String::new();
@@ -522,7 +548,21 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
     }
     let mut draft = structure_edit::plan(&old_catalog, &before.source_inputs, &operations)?;
     prepare_projections(world, &active_options, &mut before, &old_catalog, &mut draft)?;
+    // Whether the candidate's library bodies are admitted apart from the comparison.
+    let mut separate = false;
+    let mut promote = false;
     if changes_library(&active_options, &before, &draft) {
+        // A rename or move must leave every library body's checked IR as it was, a
+        // replay target and join evidence state whole-library identities, and a
+        // required predicate compares the instances it always has. A changed
+        // function that SOURCE never calls has no instance to compare without them.
+        promote = whole || !items_only || request.evidence || !request.against.is_empty() || !requirements.is_empty();
+        for identity in &draft.identities {
+            if !meaning::claims::instanced(&old_catalog, identity) { promote = true; }
+        }
+        separate = !promote;
+    }
+    if promote {
         // Reuse the same pinned positive/negative read sets and writer lock.
         // All sides of the transaction now admit every library definition.
         active_options.command = "check-library".to_string();
@@ -594,6 +634,30 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
             semantic::quote(&joined(&draft.identities))) })?;
     let new_catalog = after.catalog.take().ok_or("E_EDIT_SOURCE candidate source catalog is missing")?;
     verify_projections(scope, &old_catalog, &new_catalog, &draft)?;
+    let mut admitted: Option<Memo> = None;
+    if separate {
+        // A claim is decided on the checked instances of the function it is about.
+        if written.is_some() && meaning::claims::uncovered(&old_catalog, old.original().checked(),
+            &new_catalog, new.original().checked()) { return Ok(None); }
+        // Every library body of the candidate, including those SOURCE never calls.
+        let mut library_options = active_options.clone();
+        library_options.command = "check-library".to_string();
+        let mut library = Memo::new(world, &uncached);
+        // A captured catalog pins every read to the overlaid snapshot.
+        library.capture_catalog = true; library.catalog_items_only = true;
+        library.private_source_digest = before.private_source_digest;
+        library.store = after.store.take();
+        replace_snapshot(&before, &mut library, &draft)?;
+        let outcome = super::compile(world, &library_options, stats, &mut library);
+        after.store = library.store.take();
+        if let Err(problem) = outcome {
+            return Err(format!("transaction E_EDIT_CHECK identities={} {problem}", semantic::quote(&joined(&draft.identities))));
+        }
+        // A changed file first read under a name the parent never used did not come
+        // through the overlay, so this pass says nothing about the candidate.
+        if unpinned(&before, &library, &draft) { return Ok(None); }
+        admitted = Some(library);
+    }
     let candidate_identity = meaning::identity(new.original().checked());
     if !capture_targets.is_empty() && preserving.len() == operations.operations.len() {
         if let Some(reason) = structure_edit::capture_rename_refusal(&old_catalog, &new_catalog, &capture_targets) {
@@ -619,13 +683,14 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
     }
     prepared.verify(&draft)?;
     unchanged_inputs(world, &before, &after, Some(&prepared))?;
+    if let Some(library) = &admitted { unchanged_inputs(world, &before, library, Some(&prepared))?; }
     if let Some(desired_memo) = &desired_read { unchanged_inputs(world, desired_memo, desired_memo, None)?; }
     if request.evidence {
-        let bytes = join_evidence::encode(&active_options, scope, &raw, &operations, &draft,
+        let bytes = join_evidence::encode(&active_options, scope, raw, &operations, &draft,
             &before, &old_catalog, &original_identity, &after, &new_catalog, &candidate_identity)?;
         finish(&mut after);
         world.stdout().write(&bytes);
-        return Ok(0u8);
+        return Ok(Some(0u8));
     }
     let mut report = String::new();
     if request.dry {
@@ -643,7 +708,7 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
     report.push_str(&format!("program level=checked-ir before={} after={} checked-instances={} fresh-checked={} proof-reused={} frontend-resumed={} library-validation={}\n",
         original_identity, candidate_identity,
         total, total - reused, reused, after.front_reused,
-        if active_options.command == "check-library" { "all" } else { "demanded" }));
+        if separate { "all library-comparison=demanded" } else if active_options.command == "check-library" { "all" } else { "demanded" }));
     report.push_str(&format!("transaction source-before={} source-after={} mode={}\n",
         old_catalog.input_digest, new_catalog.input_digest, if request.dry { "dry-run" } else { "apply" }));
     if !desired_identity.is_empty() {
@@ -657,7 +722,7 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
     }
     finish(&mut after);
     world.stdout().write(report.as_bytes());
-    Ok(0u8)
+    Ok(Some(0u8))
 }
 pub(super) fn run(world: &mut World, values: &[String]) -> Result<u8, String> {
     let mut request = parse(values)?;
