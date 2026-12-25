@@ -1,6 +1,6 @@
 #[requires(count <= input.len())]
 #[ensures(result.len() == count)]
-fn prefix<T>(input: &[T], count: usize) -> &[T] { &input[..count] }
+fn prefix<'a, T>(input: &'a [T], count: usize) -> &'a [T] { &input[..count] }
 fn nonempty_prefix(input: &[()], count: usize) -> &[()] {
     if count == 0usize { return &input[..0usize]; }
     prefix::<()>(input, count)

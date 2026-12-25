@@ -1,0 +1,7 @@
+// expect: reject E_BORROW 3
+#[ensures(result.len() == other.len())]
+fn wrong<'a, 'b>(_input: &'a [usize], other: &'b [usize]) -> &'a [usize] { other }
+pub fn probe() -> usize {
+    let v = [1usize, 2];
+    wrong(&v, &v).len()
+}
