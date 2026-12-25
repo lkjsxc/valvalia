@@ -23,6 +23,21 @@ impl<T: Ord> BinaryHeap<T> {
     pub fn pop(&mut self) -> Option<T> {
         pop_by(&mut self.values, |left: &T, right: &T| *left < *right)
     }
+    /// Keep the values the predicate accepts, visiting each once in unspecified order.
+    pub fn retain<F: FnMut(&T) -> bool>(&mut self, mut predicate: F) {
+        // The values before the first refused one are still a heap.
+        let mut ordered = 0usize;
+        let mut refused = false;
+        self.values.retain(|value: &T| {
+            let keep = predicate(value);
+            if !keep { refused = true; }
+            if !refused { ordered += 1; }
+            keep
+        });
+        if !refused { return; }
+        let rest = self.values.split_off(ordered);
+        for value in rest { self.push(value); }
+    }
 }
 
 impl<T: Ord, const N: usize> crate::convert::From<[T; N]> for BinaryHeap<T> {

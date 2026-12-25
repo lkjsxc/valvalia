@@ -1,0 +1,40 @@
+// expect: value 0
+// The predicate sees each element once; what it refuses is gone, the rest keeps its order.
+use std::collections::{BTreeSet, BinaryHeap, HashSet, VecDeque};
+fn wrapped() -> VecDeque<i64> {
+    let mut queue = VecDeque::with_capacity(5);
+    for value in 0..5 { queue.push_back(value); }
+    for value in 5..8 { queue.pop_front(); queue.push_back(value); }
+    queue
+}
+fn list(queue: &VecDeque<i64>) -> i64 { queue.iter().fold(0, |all, value| all * 10 + *value) }
+pub fn probe() -> i32 {
+    let mut queue = wrapped();
+    let mut seen = 0;
+    queue.retain(|value| { seen = seen * 10 + *value; *value % 2 == 1 });
+    assert_eq!((seen, list(&queue), queue.len()), (34567, 357, 3));
+    queue.push_front(1);
+    queue.push_back(9);
+    assert_eq!(list(&queue), 13579);
+    queue.retain_mut(|value| { *value -= 1; *value != 4 });
+    assert_eq!(list(&queue), 268);
+    let mut all = wrapped();
+    all.retain(|_| true);
+    assert_eq!(list(&all), 34567);
+    all.retain(|_| false);
+    assert_eq!((all.len(), all.pop_front()), (0, None));
+    let mut set: BTreeSet<i64> = (0..9).collect();
+    set.retain(|value| value % 3 != 0);
+    assert_eq!(set.iter().fold(0, |all, value| all * 10 + *value), 124578);
+    let mut names: HashSet<String> = HashSet::new();
+    names.insert("a".to_string());
+    names.insert("bc".to_string());
+    names.retain(|name| name.len() == 2);
+    assert_eq!((names.len(), names.contains("bc")), (1, true));
+    let mut heap = BinaryHeap::from([5i64, 1, 8, 3, 9, 2, 7]);
+    heap.retain(|value| *value != 9 && *value != 1);
+    let mut order = 0;
+    while let Some(value) = heap.pop() { order = order * 10 + value; }
+    assert_eq!(order, 87532);
+    0
+}

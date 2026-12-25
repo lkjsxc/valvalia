@@ -36,6 +36,10 @@ impl<T: Ord> BTreeSet<T> {
     pub fn clear(&mut self) {
         self.entries.clear();
     }
+    /// Keep the values the predicate accepts, visiting each once in ascending order.
+    pub fn retain<F: FnMut(&T) -> bool>(&mut self, mut predicate: F) {
+        self.entries.retain(|value, _| predicate(value));
+    }
     /// Values of this set that `other` lacks, in ascending order.
     pub fn difference<'a>(&'a self, other: &'a BTreeSet<T>) -> Difference<'a, T> {
         Difference { values: self.iter(), other }

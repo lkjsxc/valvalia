@@ -1,0 +1,16 @@
+// expect: value 0
+// VecDeque drops the refused elements after the last call of the predicate.
+use std::cell::RefCell;
+use std::collections::VecDeque;
+struct Named<'a> { name: i64, log: &'a RefCell<Vec<i64>> }
+impl<'a> Drop for Named<'a> { fn drop(&mut self) { self.log.borrow_mut().push(self.name); } }
+pub fn probe() -> i32 {
+    let log = RefCell::new(Vec::new());
+    let mut queue = VecDeque::new();
+    for name in 1..7 { queue.push_back(Named { name, log: &log }); }
+    queue.retain(|item| { log.borrow_mut().push(item.name * 10); item.name % 3 != 1 });
+    assert_eq!(*log.borrow(), vec![10, 20, 30, 40, 50, 60, 1, 4]);
+    drop(queue);
+    assert_eq!(*log.borrow(), vec![10, 20, 30, 40, 50, 60, 1, 4, 2, 3, 5, 6]);
+    0
+}
