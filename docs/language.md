@@ -2076,6 +2076,11 @@ Another visible trait with a method `clone` is weighed by receiver form: the ear
 [wins](../tests/conformance/nested_references/clone_other_trait.vva), and two in one form are
 [E_TRAIT](../tests/conformance/nested_references/reject_clone_other_value.vva). So `clone(self)` on the referent
 [comes before](../tests/conformance/nested_references/clone_form_order.vva) Clone and the type's own `clone(&self)`.
+Lookup uses the types known at the call. A [later push](../tests/conformance/nested_references/reject_clone_open_vec.vva)
+or [numeric default](../tests/conformance/nested_references/reject_clone_open_integer.vva) cannot resolve a tie.
+For a closure, lookup considers Clone even before checking whether the
+[captures allow it](../tests/conformance/nested_references/reject_clone_mut_capture.vva).
+A [qualified call](../tests/conformance/nested_references/clone_mut_capture.vva) selects the other trait directly.
 A method of a blanket implementation such as `impl<T: Clone> Own for T` applies to `&T` before `T` in the same way
 ([case](../tests/conformance/nested_references/blanket_inner.vva)), so `to_owned` on `&&str`
 [gives the `&str`](../tests/conformance/nested_references/owned_inner.vva), not a String.

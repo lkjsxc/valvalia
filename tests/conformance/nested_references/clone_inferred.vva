@@ -1,0 +1,23 @@
+// expect: value 7354
+// witness: {}
+struct Plain(u64);
+trait Named { fn clone(&self) -> u64; }
+impl Named for u64 { fn clone(&self) -> u64 { 9 } }
+impl Named for Vec<Plain> { fn clone(&self) -> u64 { 3 } }
+impl Named for Option<Plain> { fn clone(&self) -> u64 { 4 } }
+pub fn probe() -> u64 {
+    let add = |x: u64| x + 1;
+    let callable = &add;
+    let copy = callable.clone();
+    let mut values = Vec::new();
+    values.push(Plain(1));
+    let a = (&values).clone();
+    let number = 5i32;
+    let view = &number;
+    let b = view.clone();
+    let mut value: Option<Plain> = None;
+    let other = &value;
+    let c = other.clone();
+    value = Some(Plain(1));
+    copy(6) * 1000 + a * 100 + (b as u64) * 10 + c
+}

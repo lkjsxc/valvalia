@@ -37,6 +37,49 @@ impl Infer<'_, '_> {
         Ok(adapted_rank(&references, depth, None, Receiver::Shared).map(|rank| (rank, owners[depth])))
     }
 
+    /// At a shared reference the first receiver form is already `&T`.
+    /// Two traits can meet there before T is fully known. A later assignment
+    /// or numeric fallback must not silently remove one of those candidates.
+    pub(super) fn check_open_clone(&mut self, receiver: Variable, scope: a::ModuleId, span: a::Span) -> Result<()> {
+        if !self.open_clone_tie(receiver, scope, span)? { return Ok(()); }
+        // An earlier call such as push can have fixed the element type. Apply
+        // its pending equations before deciding whether the tie is real.
+        if !self.queue.is_empty() {
+            self.solve()?;
+            if !self.open_clone_tie(receiver, scope, span)? { return Ok(()); }
+        }
+        Err(super::super::reference_methods::ambiguous_clone(span))
+    }
+
+    fn open_clone_tie(&mut self, receiver: Variable, scope: a::ModuleId, span: a::Span) -> Result<bool> {
+        let Some(Shape::Ref(false, inner)) = self.shape(receiver) else { return Ok(false); };
+        if self.shape(inner).is_none() {
+            let node = &self.definition.nodes[self.definition.root(inner)];
+            if !node.integer && !node.float { return Ok(false); }
+        }
+        if self.lacks_clone(inner)? { return Ok(false); }
+        let mut tied = false;
+        // Only these declared Self forms match the unadjusted receiver.
+        for (owner, form) in [(inner, Receiver::Shared), (receiver, Receiver::Value)] {
+            let head = self.shape_head(owner);
+            for index in candidates(self.source, self.implementations, head.as_ref().map(|head| head.as_str()), "clone") {
+                if builtin_trait(self.source, index) || !self.visible_trait(index, scope, span) { continue; }
+                let inherent = self.source.impls[index].trait_ty.is_none();
+                let mut environment = match self.implementation_environment(index, owner)? {
+                    projection_equations::Match::Deferred => BTreeMap::new(),
+                    projection_equations::Match::Yes(environment) if inherent => environment,
+                    _ => continue,
+                };
+                environment.insert("Self".to_string(), owner);
+                let Some(method) = crate::generics::implementation_method(self.source, index, "clone") else { continue; };
+                if self.receiver_form(method, owner, &environment) != Some(form) { continue; }
+                if inherent { return Ok(false); }
+                tied = true;
+            }
+        }
+        Ok(tied)
+    }
+
     /// `clone` where a reference is copied or a trait of the program has a method
     /// of that name in an earlier receiver form. The selector refuses two in one
     /// form. None leaves ordinary lookup.

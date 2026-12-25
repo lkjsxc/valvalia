@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT 8
+// witness: {"rustCode":"E0034"}
+struct Plain(u64);
+trait Named { fn clone(&self) -> u64; }
+impl Named for Vec<Plain> { fn clone(&self) -> u64 { 3 } }
+pub fn probe() -> u64 {
+    let mut values = Vec::new();
+    (&values).clone();
+    values.push(Plain(1));
+    1
+}

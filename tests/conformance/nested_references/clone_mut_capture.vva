@@ -1,0 +1,10 @@
+// expect: value 7
+// witness: {}
+trait Named { fn clone(&self) -> u64; }
+impl<T> Named for T { fn clone(&self) -> u64 { 7 } }
+pub fn probe() -> u64 {
+    let mut sum = 1u64;
+    let add = |x: u64| { sum += x; };
+    let view = &add;
+    Named::clone(view)
+}

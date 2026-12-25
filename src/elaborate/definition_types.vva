@@ -2644,6 +2644,9 @@ impl Infer<'_, '_> {
                 for arg in args {
                     arguments.push(self.argument(arg)?);
                 }
+                if name == "clone" && types.is_empty() && arguments.is_empty() && self.implementations.clone_trait() {
+                    self.check_open_clone(receiver, node.scope, span)?;
+                }
                 let result = self.operation_type();
                 self.obligation(Obligation::Method {
                     expression: id,

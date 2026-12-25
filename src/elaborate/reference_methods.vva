@@ -16,6 +16,10 @@ use super::generic_check::{BuiltinMethod, MethodSelection, MethodTarget};
 use super::primitive_methods::{Receiver, adapted_rank, candidates};
 use std::collections::BTreeMap;
 
+pub(super) fn ambiguous_clone(span: a::Span) -> a::Diagnostic {
+    err(span, "E_TRAIT", "method clone is ambiguous between Clone and another trait of the receiver or its reference")
+}
+
 pub(super) fn authored(source: &a::Program, implementation: usize) -> bool {
     crate::generics::authored_reference(source, &source.impls[implementation])
 }
@@ -147,12 +151,20 @@ impl Builder<'_, '_> {
         let copied = self.copied_reference(&owners, &references, name, expression, span)?;
         if self.compiler.implementations.clone_trait() {
             let sizeless = matches!(self.compiler.types[base].kind, ir::TypeKind::Slice { .. } | ir::TypeKind::Str);
-            let own = match copied {
+            let mut own = match copied {
                 Some(depth) => adapted_rank(&references, depth, None, Receiver::Shared),
                 None if !sizeless && self.compiler.satisfies_bound(base, "Clone") =>
                     adapted_rank(&references, references.len(), None, Receiver::Shared),
                 None => None,
             };
+            // At method lookup Rust still considers Clone for a closure,
+            // before it checks even an exclusive capture. Use this rank only
+            // for competition, never as evidence that the closure is Clone.
+            if self.compiler.captures_nothing(base) || self.compiler.closures.body(base).is_some() {
+                if let Some(rank) = adapted_rank(&references, references.len(), None, Receiver::Shared) {
+                    if own.is_none_or(|earlier| rank < earlier) { own = Some(rank); }
+                }
+            }
             if let Some((rank, ambiguous, selection)) =
                 self.earliest_method(&owners, &references, true, false, false, name, expression, span)? {
                 if own.is_none_or(|own| rank <= own) {
@@ -160,7 +172,7 @@ impl Builder<'_, '_> {
                     if self.referent_rank(base, &references, name, expression, span)?
                         .is_some_and(|(earlier, inherent)| inherent && earlier <= rank) { return Ok(None); }
                     if ambiguous || own == Some(rank) {
-                        return Err(err(span, "E_TRAIT", "method clone is ambiguous between Clone and another trait of the receiver or its reference"));
+                        return Err(ambiguous_clone(span));
                     }
                     // A bound of a type parameter or a trait object names the method itself.
                     if selection.autoref.is_none() && selection.dereferences == references.len()
