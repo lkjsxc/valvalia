@@ -51,6 +51,7 @@ pub(super) fn text_primitive(name: &str) -> Option<ir::IntrinsicOp> {
         "$std::string::__valvalia_text_from_utf8" => ir::IntrinsicOp::TextFromUtf8,
         "$std::string::__valvalia_text_into_bytes" => ir::IntrinsicOp::TextIntoBytes,
         "$std::string::__valvalia_text_view" => ir::IntrinsicOp::TextView,
+        "$std::string::__valvalia_text_len" => ir::IntrinsicOp::VecLen,
         "$std::string::__valvalia_text_append" => ir::IntrinsicOp::TextAppend,
         "$std::string::__valvalia_text_push" => ir::IntrinsicOp::TextPush,
         "$std::string::__valvalia_text_truncate" => ir::IntrinsicOp::TextTruncate,

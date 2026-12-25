@@ -511,7 +511,7 @@ fn text_operation(source: &a::Program, program: &ir::Program, evidence: &Evidenc
     let declared = *evidence.primitives.get(&function)?;
     let named = &source.functions[declared];
     let operation = super::cells::text_primitive(&super::qualified(&named.module, &named.name))?;
-    if !matches!(operation, ir::IntrinsicOp::VecNew | ir::IntrinsicOp::TextIntoBytes | ir::IntrinsicOp::TextView
+    if !matches!(operation, ir::IntrinsicOp::VecNew | ir::IntrinsicOp::VecLen | ir::IntrinsicOp::TextIntoBytes | ir::IntrinsicOp::TextView
         | ir::IntrinsicOp::TextAppend | ir::IntrinsicOp::TextPush) { return None; }
     let body = &program.functions[function].body;
     let alone = body.len() == 2usize && matches!(body[1usize].op, ir::Op::Return { .. })

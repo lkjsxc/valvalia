@@ -3215,13 +3215,14 @@ fn check_intrinsic(
         // No bytes are valid UTF-8, so an empty text needs no validation.
         IntrinsicOp::VecNew => ts.is_empty() && matches!(types[dt].kind, TypeKind::Vec { .. } | TypeKind::Text),
         IntrinsicOp::VecLen => {
+            // Of a text only the count of its bytes, through a shared loan.
             ts.len() == 1
                 && dt == U64
-                && matches!(types[ts[0]].kind, TypeKind::Ref { .. })
+                && (owned_text(ts[0], false) || matches!(types[ts[0]].kind, TypeKind::Ref { .. })
                 && matches!(
                     types[inner(ts[0])].kind,
                     TypeKind::Array { .. } | TypeKind::Vec { .. } | TypeKind::Slice { .. }
-                )
+                ))
         }
         IntrinsicOp::VecPush => {
             ts.len() == 2

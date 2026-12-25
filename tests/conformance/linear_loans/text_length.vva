@@ -1,0 +1,21 @@
+// expect: value 3063
+// The length of a text field lends nothing, so it can be read behind the owner's loan.
+linear struct Sheet { title: String }
+fn long(text: &String) -> usize { text.len() }
+impl Sheet {
+    fn new(title: &str) -> Self { Self { title: title.to_string() } }
+    fn size(&self) -> usize { self.title.len() }
+    fn empty(&self) -> bool { self.title.is_empty() }
+    fn by_helper(&self) -> usize { long(&self.title) }
+    fn grow(&mut self) -> usize { let before = self.title.len(); self.title.push_str("é"); before * 10usize + self.title.len() }
+    fn close(self) -> usize { let title = self.title; title.len() }
+}
+pub fn probe() -> i64 {
+    let mut sheet = Sheet::new("abc");
+    let blank = Sheet::new("");
+    assert!(blank.empty() && !sheet.empty());
+    let read = sheet.size() * 10usize + sheet.by_helper() - 5usize;
+    let grown = sheet.grow();
+    assert_eq!(grown, 35usize);
+    (blank.close() + sheet.close() * 600usize + read + grown) as i64
+}

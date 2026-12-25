@@ -598,7 +598,7 @@ The intrinsic signatures are checked in `src/check/kernel.vva` and `src/check/ke
 | Intrinsics | Contract |
 | --- | --- |
 | `array_repeat` | Copy one element into a declared array of length at least two. |
-| `vec_new vec_len vec_push vec_pop` | Typed array/slice/vector length and vector ownership operations; mutation requires an exclusive vector reference. |
+| `vec_new vec_len vec_push vec_pop` | Typed array/slice/vector length, the byte count of a text behind a shared loan, and vector ownership operations; mutation requires an exclusive vector reference. |
 | `vec_fill` | `(&mut Vec<T>, T, usize) -> ()` for a primitive scalar T: append that many copies. Exceeding the representable extent traps R0006 before any write. |
 | `slice_copy` | `(&mut [T], &[T]) -> ()` for a primitive scalar T: overwrite the common prefix and preserve the suffix. The exclusive loan excludes overlap. |
 | `split_at_mut` | Consume `(&mut [T], usize)` for sized T and return a non-Copy two-field struct. Each field has the input slice reference type. Check the cut against the length before lending either half. |

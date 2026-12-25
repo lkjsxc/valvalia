@@ -16,6 +16,8 @@ fn __valvalia_text_new() -> Text { panic!("unsealed text primitive") }
 fn __valvalia_text_from_utf8(_bytes: Vec<u8>) -> Result<Text, Vec<u8>> { panic!("unsealed text primitive") }
 fn __valvalia_text_into_bytes(_text: Text) -> Vec<u8> { panic!("unsealed text primitive") }
 fn __valvalia_text_view(_text: &Text) -> &str { panic!("unsealed text primitive") }
+/// The count alone: unlike a view it lends nothing, so it can be read behind a linear owner's loan.
+fn __valvalia_text_len(_text: &Text) -> usize { panic!("unsealed text primitive") }
 fn __valvalia_text_append(_text: &mut Text, _value: &str) { panic!("unsealed text primitive") }
 fn __valvalia_text_push(_text: &mut Text, _value: char) { panic!("unsealed text primitive") }
 /// Traps unless a character starts or the text ends at `length`.
@@ -185,7 +187,7 @@ impl String {
     }
 
     pub fn len(&self) -> usize {
-        self.as_str().len()
+        __valvalia_text_len(&self.text)
     }
 
     pub fn is_empty(&self) -> bool {

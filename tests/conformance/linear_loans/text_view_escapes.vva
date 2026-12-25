@@ -1,0 +1,5 @@
+// expect: reject E_OBLIGATION 4
+// The length is a number. A view of the same field would still carry the payload out.
+linear struct Sheet { title: String }
+impl Sheet { fn name(&self) -> &str { self.title.as_str() } fn close(self) -> usize { let title = self.title; title.len() } }
+pub fn probe() -> i64 { let sheet = Sheet { title: String::from("abc") }; let n = sheet.name().len(); (sheet.close() + n) as i64 }

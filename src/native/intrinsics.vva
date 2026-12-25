@@ -1364,7 +1364,7 @@ impl Body<'_> {
                         self.a.immediate(register, len as u64);
                     }
                     TypeKind::Slice { .. } => self.read_word(args[0], 1, register),
-                    TypeKind::Vec { .. } => {
+                    TypeKind::Vec { .. } | TypeKind::Text => {
                         let base = self.operand(args[0], A);
                         self.a.load(register, base, 8);
                     }
