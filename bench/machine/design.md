@@ -338,3 +338,51 @@ loop and a held-out workload before considering a heuristic.
 
 No production file depends on these fixtures. Delete `target/machine` from
 this experiment to discard its local artifacts.
+
+## Derive the loan at a real read
+
+From the same prepared tree run `python3 -B bench/machine/loan.py`. This
+extends the local read check on all three pinned images. It discharges the
+loan premise for function 3, op 20 **on the first loop iteration of the
+first call**. The earlier universal guard check still applies at other
+visits under its own premises.
+
+[loan.py](loan.py) starts the [instruction model](x64.py) at `main` in the
+actual test child, file offset 0x3c97. Assume normal user-mode execution,
+a writable aligned stack with 16 KiB available below entry RSP, no address
+wrap, and the standard entry convention. Model R13 at this lower bound.
+The three successful stack checks stay above it. A lower floor gives the
+same decisions. Skip startup, asynchronous intervention, stack growth,
+traps outside the two checked cuts and observations after the selected read.
+
+Registers carry integers, opaque saved words or pointers expressed as
+offsets from the unknown entry stack pointer. The decoder handles only
+the forms needed by the fixture. An unknown opcode, missing value, access
+at the wrong width, overlapping invalidation or unsupported addressing
+cannot supply a missing word. A low-byte SETcc can be read back only at
+byte width. Calls push actual return offsets and restrict subsequent writes
+to the new frame. We start with no initialized stack cells.
+
+| Checked IR, zero-based | What the replay establishes |
+| --- | --- |
+| `main` op 1, `scan` ops 0–14 | The call passes 8192. All 2,048 f32 cells of local 3 in [BP−8192, BP) are initialized in this invocation, with 9.0 at 317 and 1900 and zero elsewhere. |
+| `scan` ops 27–32 | Freeze that byte range. Check the addresses of both borrows and the exact base and length of the range and outgoing descriptor. The owner stays in its frame. |
+| `scan` op 33 | Check the direct target, return offset, pointer argument and copy at the new BP−16. The caller keeps the owner. No store, through any alias, may overlap the frozen range. |
+| `argmax` ops 3 and 20 | Read exactly four bytes at offset 0 and four at offset 4 of that same array. At the second guard R10 is the derived base, R11 is 2048 and RAX is 1. The loaded bits match the initialized slot. |
+
+Induct over the decoded prefix. Each store requires writable live frame
+space and invalidates overlapping cells. A pointer copy preserves the exact
+relative address. RSP never rises on this prefix, so no frame can be reused.
+At the loan start the entire range is initialized, and subsequent writes
+are disjoint. These facts identify the live source of the two reads even
+if another slot contains the same bits. This argument depends on the
+reviewed IR-to-PC and slot association, normal stack mapping and sealed
+entry assumptions. It does not generalize to recycled allocations, mutable
+loans or arbitrary callers. Python and the small decoder remain trusted.
+
+All three images passed, including a second encoding of the pointer copy.
+Each rejected nine edits, including a short initialization missing just the
+last cell, an alias store, early frame release, a shortened view and a
+parameter copy overwriting the base. The normal input still has the two
+winners under the shortened initialization. A successful result alone
+would miss the uninitialized final element.
