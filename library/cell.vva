@@ -177,7 +177,7 @@ impl crate::fmt::Debug for BorrowError {
 }
 impl crate::fmt::Display for BorrowError {
     fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
-        formatter.write_str("RefCell already mutably borrowed")
+        formatter.pad("RefCell already mutably borrowed")
     }
 }
 impl crate::fmt::Debug for BorrowMutError {
@@ -187,6 +187,6 @@ impl crate::fmt::Debug for BorrowMutError {
 }
 impl crate::fmt::Display for BorrowMutError {
     fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
-        formatter.write_str("RefCell already borrowed")
+        formatter.pad("RefCell already borrowed")
     }
 }

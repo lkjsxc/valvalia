@@ -1,6 +1,6 @@
 // expect: value 0
 // TryFrom and TryInto between integers: a value outside the target fails with
-// the direction rustc 1.97 reports, and lossless pairs cannot fail.
+// the direction rustc 1.101 reports, and lossless pairs cannot fail.
 use std::num::TryFromIntError;
 fn index(at: i64) -> Result<usize, TryFromIntError> {
     let start = usize::try_from(at)?;
@@ -28,7 +28,7 @@ pub fn probe() -> i32 {
     if fits::<u8>(300) || !fits::<u64>(300) { return 7; }
     match index(-1) {
         Ok(_) => { return 8; }
-        Err(error) => { if error.to_string() != "out of range integral type conversion attempted" { return 9; } }
+        Err(error) => { if error.to_string() != "number too small to fit in target type" { return 9; } }
     }
     let even: Result<Even, String> = 4i32.try_into();
     let odd: Result<Even, String> = 3i32.try_into();

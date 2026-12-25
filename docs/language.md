@@ -284,7 +284,7 @@ argument, remain a separate located inference boundary.
 `TryFrom<T>` and `TryInto<T>` are in the prelude, and every `TryFrom` gives the
 matching `try_into`. All pairs of integer types convert: pairs with a lossless
 `From` have the error `Infallible`, the others `std::num::TryFromIntError`, whose
-Debug text names the direction as in rustc 1.97
+text names the direction as in rustc 1.101
 ([cases](../tests/conformance/library_slice5/integer_try_from.vva)). Rust also
 derives an infallible `TryFrom` from every `Into`. That blanket would overlap the
 integer implementations here, so a type with only `From` has no `try_into`.

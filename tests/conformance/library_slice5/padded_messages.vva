@@ -1,0 +1,21 @@
+// expect: value 0
+// witness: {}
+// Unit and the messages of the standard errors take width, fill and precision; unit also where it is nested.
+use std::cell::RefCell;
+pub fn probe() -> i32 {
+    if format!("[{:4?}][{:>4?}][{:.1?}][{:*^4?}]", (), (), (), ()) != "[()  ][  ()][(][*()*]" { return 1; }
+    if format!("[{:4?}][{:3?}]", Some(()), [(), ()]) != "[Some(()  )][[() , () ]]" { return 2; }
+    let large = u8::try_from(300u32).unwrap_err();
+    if format!("[{large:42}][{large:.6}]") != "[number too large to fit in target type    ][number]" { return 3; }
+    let cell = RefCell::new(1u8);
+    let held = cell.borrow_mut();
+    let text = match cell.try_borrow() { Ok(_) => String::new(), Err(error) => format!("[{error:34}][{error:14?}]") };
+    drop(held);
+    if text != "[RefCell already mutably borrowed  ][BorrowError]" { return 4; }
+    let held = cell.borrow();
+    let text = match cell.try_borrow_mut() { Ok(_) => String::new(), Err(error) => format!("[{error:>26}]") };
+    drop(held);
+    if text != "[  RefCell already borrowed]" { return 5; }
+    if format!("[{:.8}][{:7?}]", std::fmt::Error, std::fmt::Error) != "[an error][Error]" { return 6; }
+    0
+}

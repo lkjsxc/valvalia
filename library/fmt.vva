@@ -793,7 +793,7 @@ impl Debug for bool {
     }
 }
 impl Display for Error {
-    fn fmt(&self, formatter: &mut Formatter) -> Result { formatter.write_str("an error occurred when formatting an argument") }
+    fn fmt(&self, formatter: &mut Formatter) -> Result { formatter.pad("an error occurred when formatting an argument") }
 }
 impl Debug for Error {
     fn fmt(&self, formatter: &mut Formatter) -> Result { formatter.write_str("Error") }
@@ -1001,7 +1001,7 @@ impl<T: Debug, E: Debug> Debug for crate::Result<T, E> {
     }
 }
 impl Debug for () {
-    fn fmt(&self, formatter: &mut Formatter) -> Result { formatter.write_str("()") }
+    fn fmt(&self, formatter: &mut Formatter) -> Result { formatter.pad("()") }
 }
 
 impl Debug for u8 {
