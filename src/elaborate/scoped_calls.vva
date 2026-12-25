@@ -789,8 +789,9 @@ impl Compiler<'_> {
                     scope.calls.get_mut(instruction).unwrap().extend_from_slice(requirements);
                 }
             }
+            scope.covered = !self.result_scope_required(function, &scope);
             if !scope.calls.is_empty()
-                || self.result_scope_required(function, &scope)
+                || !scope.covered
                 || !scope.annotations.bindings.is_empty()
                 || !scope.annotations.checkpoints.is_empty()
                 || !scope.constructions.is_empty()

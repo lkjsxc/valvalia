@@ -69,6 +69,8 @@ pub(crate) struct Scope {
     // A type of the signature returns to itself with other lifetimes, so its
     // declared regions do not cover every depth.
     pub exchanged: bool,
+    // The ordinary contract of the result already proves its declared regions.
+    pub covered: bool,
     // What the signature of each called function says about its views.
     pub contracts: BTreeMap<usize, Vec<NamedLeaf>>,
 }
@@ -696,7 +698,7 @@ pub(crate) fn check_definitions(
         }
         let mut settled = scope.annotations.bindings.is_empty()
             && scope.annotations.checkpoints.is_empty()
-            && scope.results.is_empty()
+            && (scope.results.is_empty() || scope.covered && scope.environment.is_none())
             && scope.calls.is_empty();
         match proves_signature(program, function, &facts, &scope) {
             Ok(proved) => settled |= proved || scope.result_only,

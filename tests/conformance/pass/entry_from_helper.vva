@@ -1,0 +1,21 @@
+// expect: value 4214231
+// witness: {}
+// A closure in the body does not change the contract of its result.
+use std::collections::{BTreeMap, HashMap};
+fn touch(map: &mut BTreeMap<String, Vec<i64>>, key: String) -> &mut Vec<i64> { map.entry(key).or_insert_with(|| Vec::new()) }
+fn hashed(map: &mut HashMap<String, Vec<i64>>, key: String) -> &mut Vec<i64> { map.entry(key).or_insert_with(|| Vec::new()) }
+fn length(map: &mut BTreeMap<String, usize>, key: String) -> &mut usize { map.entry(key).or_insert_with_key(|key| key.len()) }
+fn captured(map: &mut BTreeMap<String, usize>, key: String, first: usize) -> &usize { let entry = map.entry(key); entry.or_insert_with(move || first) }
+pub fn probe() -> i64 {
+    let mut map = BTreeMap::new();
+    touch(&mut map, "é".to_string()).push(20);
+    touch(&mut map, "é".to_string()).push(22);
+    let mut other = HashMap::new();
+    hashed(&mut other, "x".to_string()).push(14);
+    let mut sizes = BTreeMap::new();
+    *length(&mut sizes, "ab".to_string()) += 0;
+    let start = 3;
+    let kept = *captured(&mut sizes, "k".to_string(), start);
+    let sum = map["é"][0] + map["é"][1];
+    ((sum * 100 + other["x"][0]) * 10 + sizes["ab"] as i64) * 100 + kept as i64 * 10 + 1
+}

@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0499"}
+// The result holds the map, whatever the closure in the body holds.
+use std::collections::BTreeMap;
+fn touch(map: &mut BTreeMap<String, Vec<i64>>, key: String) -> &mut Vec<i64> { map.entry(key).or_insert_with(|| Vec::new()) }
+pub fn probe() -> i64 { let mut map = BTreeMap::new(); let a = touch(&mut map, "a".to_string()); let b = touch(&mut map, "b".to_string()); a.push(1); b.push(2); 1 }
