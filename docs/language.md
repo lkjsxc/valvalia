@@ -1095,7 +1095,10 @@ Popping, clearing or overwriting a slot keeps them. Drop or replace the whole
 container to release its loans. A copied element keeps its own loan, even after
 the container ends. Scope cleanup can release a container ahead of an earlier
 cleanup when it has no observable destructor or authority effect and no live
-dependent needs its storage.
+dependent needs its storage. A generic adapter that returns both a sequence
+and values derived from it keeps those bounds. For example,
+[`flatten`](../tests/conformance/nested_references/flatten_owned_options.vva)
+consumes the sequence of optional references and keeps their sources borrowed.
 
 A named lifetime can link a setter's input to a stored view. For instance,
 `fn add<'a>(v: &mut Vec<&'a str>, s: &'a str) { v.push(s); }` keeps the source
