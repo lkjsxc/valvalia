@@ -725,6 +725,33 @@ compiler. Sorting a Vec by key through positions, as a slice does, took from 13%
 fewer to 9% more instructions and was not adopted. With cached keys it took 7%
 to 37% fewer, but drops the keys in another order than Rust.
 
+## Inserting into and removing from the middle of a VecDeque (2026-12-25)
+
+`insert` and `remove` exchanged neighbouring slots, so each moved element was
+taken out and put back several times and both positions were computed again.
+They now carry one element along the shorter side, as `Vec::insert` does, and
+step the position. An index at either end goes to the push or pop of that end.
+Library source only.
+
+Remove one element and insert one, at a quarter from either end, one compiler
+with the old and the new library. User cycles against Rust 1.97 `-O`, median of
+3, devmain at load 50 to 60. Every output agreed. Repeated runs differ by up to
+half in the ratio to Rust, less between the two libraries.
+
+| Elements | `usize` before | After | `String` before | After |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 3.9x | 1.9x | 5.2x | 2.9x |
+| 64 | 8.3x | 2.6x | 9.4x | 3.8x |
+| 256 | 23.4x | 7.0x | 22.5x | 8.8x |
+| 1,024 | 46.0x | 10.6x | 24.9x | 7.1x |
+| 4,096 | 103.3x | 21.7x | 38.2x | 8.9x |
+
+A moved `usize` takes 32.2 instructions instead of 125.6. Rust takes 0.3,
+because it moves a block. At the two ends the instruction count is equal or up
+to 10% lower.
+
+Keep. The rest needs a bulk move of any element type, as for `Vec` above.
+
 ## Dense slice operations (2026-12-22)
 
 Move the three CPUID reads and XGETBV from each full-block call to Linux

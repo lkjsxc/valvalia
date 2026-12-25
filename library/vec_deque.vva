@@ -89,38 +89,62 @@ impl<T> VecDeque<T> {
         let index = self.length - 1;
         self.get_mut(index)
     }
-    fn swap_slots(&mut self, left: usize, right: usize) {
-        let left = self.physical(left);
-        let right = self.physical(right);
-        let value = self.slots[left].take();
-        self.slots[left] = self.slots[right].take();
-        self.slots[right] = value;
+    /// Pass one cell through the elements first..=last, from the front: each cell
+    /// receives the one before it. Returns what the last cell held.
+    fn carry_back(&mut self, first: usize, last: usize, mut cell: Option<T>) -> Option<T> {
+        let mut position = self.physical(first);
+        let mut left = last - first;
+        loop {
+            cell = std::mem::replace(&mut self.slots[position], cell);
+            if left == 0 { return cell; }
+            left -= 1;
+            position += 1;
+            if position == self.slots.len() { position = 0; }
+        }
+    }
+    /// The same from the back: each cell receives the one after it. Returns
+    /// what the first cell held.
+    fn carry_front(&mut self, first: usize, last: usize, mut cell: Option<T>) -> Option<T> {
+        let mut position = self.physical(last);
+        let mut left = last - first;
+        loop {
+            cell = std::mem::replace(&mut self.slots[position], cell);
+            if left == 0 { return cell; }
+            left -= 1;
+            if position == 0 { position = self.slots.len(); }
+            position -= 1;
+        }
     }
     /// Place value before the element at index, moving the shorter side.
     pub fn insert(&mut self, index: usize, value: T) {
         if index > self.length { panic!("index out of bounds"); }
-        if index < self.length - index {
-            self.push_front(value);
-            let mut at = 0usize;
-            while at < index { self.swap_slots(at, at + 1); at += 1; }
+        if index == self.length { self.push_back(value); return; }
+        if index == 0 { self.push_front(value); return; }
+        self.reserve(1);
+        self.length += 1;
+        if index < self.length - 1 - index {
+            if self.head == 0 { self.head = self.slots.len(); }
+            self.head -= 1;
+            self.carry_front(0, index, Some(value));
         } else {
-            self.push_back(value);
-            let mut at = self.length - 1;
-            while at > index { self.swap_slots(at, at - 1); at -= 1; }
+            self.carry_back(index, self.length - 1, Some(value));
         }
     }
     /// Take the element at index and close the gap from the shorter side.
     pub fn remove(&mut self, index: usize) -> Option<T> {
         if index >= self.length { return None; }
+        if index == 0 { return self.pop_front(); }
+        if index + 1 == self.length { return self.pop_back(); }
+        let taken;
         if index < self.length - index {
-            let mut at = index;
-            while at > 0 { self.swap_slots(at, at - 1); at -= 1; }
-            self.pop_front()
+            taken = self.carry_back(0, index, None);
+            self.head += 1;
+            if self.head == self.slots.len() { self.head = 0; }
         } else {
-            let mut at = index;
-            while at + 1 < self.length { self.swap_slots(at, at + 1); at += 1; }
-            self.pop_back()
+            taken = self.carry_front(index, self.length - 1, None);
         }
+        self.length -= 1;
+        taken
     }
     /// Move the first n elements to the back; n must not exceed the length.
     pub fn rotate_left(&mut self, n: usize) {
