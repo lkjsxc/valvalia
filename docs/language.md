@@ -49,7 +49,10 @@ operand is a method call, as in `0..k.min(n)`. A field of `Self { .. }` or
 `Self(..)` gives its type as the written name does. [Cases](../tests/conformance/open_literals/).
 A method that only the body in a trait of the program provides types its arguments and result
 as a written one does ([case](../tests/conformance/literal_bounds/provided_method.vva)), and so
-does `T::scaled(3)` through the bound of `T` ([case](../tests/conformance/literal_bounds/parameter_call.vva)).
+does `T::scaled(3)` through the bound of `T` ([case](../tests/conformance/literal_bounds/parameter_call.vva)). In
+`calc(3)` with `fn calc<A: Number>(value: A)` the number takes the one number type that
+implements the program's trait `Number`; if several fit, it stays an i32
+([cases](../tests/conformance/literal_bounds/)).
 Traps terminate without cleanup or recovery; there is no unwinding.
 Cases: [scalar bits](../tests/reference/scalar_bits.vva), [evaluation order](../tests/reference/evaluation_order.vva).
 

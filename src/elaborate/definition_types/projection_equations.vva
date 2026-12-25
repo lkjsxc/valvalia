@@ -298,7 +298,8 @@ impl Infer<'_, '_> {
                 } else { environment.insert(name, value); }
             }
             if !rigid && (!arguments.is_empty() || !definition.associated.is_empty()
-                || self.implementations.accepts_callables(index)) {
+                || self.implementations.accepts_callables(index)
+                || !super::super::library_file(self.source, definition.span.file)) {
                 let span = self.source.types[bound].span;
                 self.obligation(Obligation::Predicate {
                     receiver, owner: index, arguments: arguments.clone(), span,
@@ -527,6 +528,10 @@ impl Infer<'_, '_> {
                 | Shape::Projection(_, _, _, _) | Shape::Source(_)) => return Ok(true),
             _ => {}
         }
+        // A trait of the program without parameters only tells the type of a
+        // number: `calc(3)` when usize alone implements the bound.
+        if arguments.is_empty() && self.source.traits[owner].associated.is_empty()
+            && !self.implementations.accepts_callables(owner) && !self.open_number(receiver) { return Ok(true); }
         let head = self.shape_head(receiver);
         let head_view = match &head { Some(name) => Some(name.as_str()), None => None };
         // An implementation for every callable applies to callable values and
@@ -678,6 +683,14 @@ impl Infer<'_, '_> {
             }
         }
         false
+    }
+
+    /// A number, or a reference to one, whose type nothing has fixed yet.
+    fn open_number(&self, value: Variable) -> bool {
+        let mut value = value;
+        while let Some(Shape::Ref(_, inner)) = self.shape(value) { value = inner; }
+        let node = &self.definition.nodes[self.definition.root(value)];
+        node.shape.is_none() && (node.integer || node.float)
     }
 
     fn callable_value(&self, receiver: Variable) -> bool {

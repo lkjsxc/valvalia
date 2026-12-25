@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT 7
+// witness: {"rustCode":"E0277"}
+// Two integer types fit, so the number stays an i32, which has no implementation.
+trait Number { fn value(self) -> usize; }
+impl Number for usize { fn value(self) -> usize { self } }
+impl Number for u8 { fn value(self) -> usize { 1 } } fn calc<A: Number>(value: A) -> usize { value.value() }
+pub fn probe() -> usize { calc(3) }

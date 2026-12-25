@@ -1,0 +1,18 @@
+// expect: value 21
+// One integer type implements the bound, so the number has that type.
+trait Number { fn value(self) -> usize; }
+impl Number for usize { fn value(self) -> usize { self } }
+impl Number for bool { fn value(self) -> usize { 1 } }
+impl Number for f32 { fn value(self) -> usize { 5 } }
+trait Large { fn high(&self) -> u64; }
+impl Large for u64 { fn high(&self) -> u64 { *self >> 40 } }
+fn calc<A: Number>(value: A) -> usize { value.value() }
+fn high<A>(value: &A) -> u64 where A: Large { value.high() }
+trait Either { fn bytes(self) -> usize; }
+impl Either for i32 { fn bytes(self) -> usize { 4 } }
+impl Either for u8 { fn bytes(self) -> usize { 1 } }
+fn bytes<A: Either>(value: A) -> usize { value.bytes() }
+pub fn probe() -> usize {
+    let later = 7;
+    calc(3) + calc(0.5) + calc(true) + calc(later) + high(&(1 << 40)) as usize + bytes(1)
+}

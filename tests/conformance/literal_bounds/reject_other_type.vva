@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 6
+// witness: {"rustCode":"E0277"}
+trait Number { fn value(self) -> usize; }
+impl Number for usize { fn value(self) -> usize { self } }
+fn calc<A: Number>(value: A) -> usize { value.value() }
+pub fn probe() -> usize { calc(3i64) }
