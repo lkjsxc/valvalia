@@ -3731,9 +3731,6 @@ impl Infer<'_, '_> {
                 }
             }
         }
-        if let Some(span) = self.ambiguous_operators.values().next() {
-            return Err(err(*span, "E_TRAIT", "ambiguous operator operand type; annotate the untyped operand"));
-        }
         // All known source constraints get a chance to propagate before numeric
         // defaults. A blocked operation supplies no guessed method signature.
         let span = a::Span::default();
@@ -3750,6 +3747,12 @@ impl Infer<'_, '_> {
             self.unify(id, ty, span)?;
         }
         self.solve()?;
+        // Several implementations fit an operator's literal operand: its default
+        // type chooses among them, as in Rust. An operand of another kind is
+        // still open here and needs an annotation.
+        if let Some(span) = self.ambiguous_operators.values().next() {
+            return Err(err(*span, "E_TRAIT", "ambiguous operator operand type; annotate the untyped operand"));
+        }
         Ok(self.definition)
     }
 }

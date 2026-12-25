@@ -1,4 +1,4 @@
-// expect: reject E_TRAIT
+// expect: value 42
 use std::ops::Mul;
 struct Value(i64);
 impl Mul<i32> for Value { type Output = i64; fn mul(self, rhs: i32) -> i64 { self.0 * rhs as i64 } }

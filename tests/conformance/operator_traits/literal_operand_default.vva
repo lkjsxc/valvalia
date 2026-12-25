@@ -1,0 +1,25 @@
+// expect: value 0
+// Several implementations fit an untyped literal: i32 and f64, its default
+// types, choose among them. A bound of an earlier call does not.
+use std::ops::{Add, Mul};
+#[derive(Clone, Copy)]
+struct A;
+impl Add<u32> for A { type Output = i32; fn add(self, _: u32) -> i32 { 1 } }
+impl Add<i32> for A { type Output = i32; fn add(self, _: i32) -> i32 { 2 } }
+impl Mul<f32> for A { type Output = i32; fn mul(self, _: f32) -> i32 { 3 } }
+impl Mul<f64> for A { type Output = i32; fn mul(self, _: f64) -> i32 { 4 } }
+fn plus<T: Add<U, Output = i32>, U>(x: T, y: U) -> i32 { x + y }
+fn generic<T: Add<u32, Output = i32> + Add<i32, Output = i32>>(x: T) -> i32 { x + 7u32 }
+pub fn probe() -> i32 {
+    let x = A;
+    let first = plus(x, 1u32);
+    let second = x + 2;
+    if first != 1 || second != 2 || plus(x, 2) != 2 { return 1; }
+    if x * 2.0 != 4 || x * 2.0f32 != 3 || generic(x) != 1 { return 2; }
+    let later = 5;
+    if x + later != 2 || later != 5i32 { return 3; }
+    let small = 5;
+    if x + small != 1 { return 4; }
+    let _: u32 = small;
+    0
+}

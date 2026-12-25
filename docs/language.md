@@ -298,7 +298,9 @@ declare its own `Output`. The operands select the application. In
 [`-(a + b)`](../tests/conformance/operator_traits/nested_output.vva), the
 selected `Add::Output` is the receiver for `Neg`, even when the `Add`
 implementation omits its default RHS and returns a different type. When more
-than one RHS fits an untyped operand, annotate the operand to select it.
+than one RHS fits an untyped literal, its default type, i32 or f64, selects it
+([case](../tests/conformance/operator_traits/literal_operand_default.vva)).
+Annotate any other untyped operand that several implementations fit.
 Generic bodies must establish the canonical library
 trait and its exact RHS and output types even when unused. A same-spelled local
 trait or inherent method cannot grant the operator. Primitive operations use

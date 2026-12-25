@@ -1,4 +1,4 @@
-// expect: reject E_TRAIT
+// expect: value 42
 use std::ops::Add;
 struct Value(i64);
 impl Add<i32> for Value {

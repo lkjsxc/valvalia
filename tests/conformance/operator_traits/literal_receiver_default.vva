@@ -1,0 +1,7 @@
+// expect: value 42
+// Both implementations fit the untyped 2: its default type i32 chooses.
+use std::ops::Mul;
+#[derive(Clone, Copy)] struct V { x: i64 }
+impl Mul<V> for i64 { type Output = V; fn mul(self, _: V) -> V { V { x: 0 } } }
+impl Mul<V> for i32 { type Output = V; fn mul(self, v: V) -> V { V { x: self as i64 * v.x } } }
+pub fn probe() -> i64 { let scaled: V = 2 * V { x: 21 }; scaled.x }

@@ -1,6 +1,0 @@
-// expect: reject E_TRAIT
-use std::ops::Mul;
-#[derive(Clone, Copy)] struct V { x: i64 }
-impl Mul<V> for i64 { type Output = V; fn mul(self, v: V) -> V { V { x: self * v.x } } }
-impl Mul<V> for i32 { type Output = V; fn mul(self, v: V) -> V { V { x: self as i64 * v.x } } }
-pub fn probe() -> i64 { (2 * V { x: 21 }).x }

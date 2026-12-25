@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT 8
+// The operand is no literal, so no default type chooses between the implementations.
+use std::ops::Add;
+struct A;
+impl Add<u32> for A { type Output = i32; fn add(self, _: u32) -> i32 { 1 } }
+impl Add<i32> for A { type Output = i32; fn add(self, _: i32) -> i32 { 2 } }
+pub fn probe() -> i32 {
+    A + Default::default()
+}

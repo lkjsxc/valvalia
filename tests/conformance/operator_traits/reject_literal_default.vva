@@ -1,0 +1,9 @@
+// expect: reject E_TYPE 8
+// i32, the literal's default type, is none of the operand types.
+use std::ops::Add;
+struct A;
+impl Add<u32> for A { type Output = i32; fn add(self, _: u32) -> i32 { 1 } }
+impl Add<u8> for A { type Output = i32; fn add(self, _: u8) -> i32 { 2 } }
+pub fn probe() -> i32 {
+    A + 2
+}
