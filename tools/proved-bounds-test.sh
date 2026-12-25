@@ -92,8 +92,20 @@ mkdir "$work/refused"
 cp tests/fixtures/proved_bounds_capture_refused.vva "$work/refused/main.vva"
 status=0
 "$compiler" check main.vva --source-dir "$work/refused" --library-dir "$library" --no-store > "$work/refused.out" 2> "$work/build.err" || status=$?
-[[ $status == 1 ]] && grep -Fq "E_BORROW write changes external view provenance without a declared mutation contract" "$work/build.err" || fail "captured descriptor mutation not refused"
-echo "ok proved bounds capture: 1 checker refusal; admitted captured-length overwrite has zero proof"
+[[ $status == 1 ]] && grep -Fq "E_BORROW returned view differs from its declared source" "$work/build.err" || fail "captured descriptor mutation not refused"
+mkdir "$work/exchange" "$work/exchange-store"
+cp tests/fixtures/proved_bounds_capture_exchange.vva "$work/exchange/main.vva"
+exchange=(--source-dir "$work/exchange" --library-dir "$library" --store "$work/exchange-store" --store-key "$work/key")
+"$compiler" build main.vva "${exchange[@]}" --index -o "$work/exchange-image" > "$work/build.out" 2> "$work/build.err" || fail 'captured exchange build'
+"$compiler" query main.vva "${exchange[@]}" --kind contracts --id exchanged > "$work/query" 2> "$work/build.err" || fail 'captured exchange query'
+grep -Fq 'fact=contracts' "$work/query" || fail 'captured exchange instance'
+! grep -q 'scope=checked-index-site' "$work/query" || fail 'captured exchange kept a bounds proof'
+for engine in native interpreter; do
+    status=0
+    "$compiler" run main.vva "${exchange[@]}" --entry main --engine "$engine" > "$work/$engine.out" 2> "$work/$engine.err" || status=$?
+    [[ $status == 1 && ! -s "$work/$engine.out" ]] && grep -Fq 'R0003 ' "$work/$engine.err" || fail "captured exchange/$engine trap"
+done
+echo "ok proved bounds capture: 1 checker refusal; admitted captured-length overwrite and captured exchange have zero proof"
 echo "ok proved bounds source: $positive positive functions, $rows index proof rows, $absent proof-absence functions, $routes differential execution routes"
 fi
 [[ ${2:-} != --source-only ]] || exit 0
