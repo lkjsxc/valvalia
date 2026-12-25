@@ -85,10 +85,7 @@ def count_child(image_fd):
                 child.kill()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--control", action="store_true", help="compare the baseline to itself")
-    args = parser.parse_args()
+def pin():
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise RuntimeError("requires Linux x86-64")
     cpu = min(os.sched_getaffinity(0))
@@ -97,7 +94,15 @@ def main():
     info = {k.strip(): v.strip() for k, v in (line.split(":", 1) for line in fields)}
     if (info["vendor_id"], info["cpu family"], info["model"]) != ("AuthenticAMD", "26", "68"):
         raise RuntimeError("review the PMU event map for this processor")
-    print(platform.release(), info["model name"], "cpu", cpu)
+    return platform.release(), info["model name"], cpu
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--control", action="store_true", help="compare the baseline to itself")
+    args = parser.parse_args()
+    kernel, model, cpu = pin()
+    print(kernel, model, "cpu", cpu)
     ratios = []
     count = 8
     try:

@@ -386,3 +386,33 @@ last cell, an alias store, early frame release, a shortened view and a
 parameter copy overwriting the base. The normal input still has the two
 winners under the shortened initialization. A successful result alone
 would miss the uninitialized final element.
+
+## Sweep every offset
+
+Use one reserved physical core of the same Zen 5 host. Run the following
+from a prepared tree. Choose a fresh path for each capture and keep the
+raw file outside the tree.
+
+```sh
+python3 -B bench/machine/sweep.py capture /path/to/pairs.jsonl
+python3 -B bench/machine/sweep.py report /path/to/pairs.jsonl
+```
+
+[sweep.py](sweep.py) places the function at 0x40c through 0x44b inclusive.
+Each copy passes the relocation and two local site checks. Warm up all 64.
+In each of eight shuffled rounds compare each loop residue to residue 5
+(AB) and place an identical baseline pair (AA) beside each comparison.
+Balance which pair goes first and which member runs first within each
+four-round half. The seed is 394918. Each row records the zero-based round,
+residue, control and reverse flags, then the two counter vectors in logical
+A, B order. Reject incomplete runs and runs with over 5% unaccounted CPU
+time on the chosen thread or over 3% busy time on its sibling, estimated
+from Linux tick accounting over the entire timed section.
+
+Decide on cycles. Rank offsets by the median paired percentage change in
+each half. Require Spearman correlation at least 0.5, exceeding the absolute
+AA correlation, and the eight lowest first-half offsets to beat the other
+56 by at least one percentage point in second-half medians, exceeding the
+absolute control spread by the same selection method. These are screening
+thresholds for a repeatable order. Even a pass requires a second workload
+before proposing a layout rule. Report the four other events descriptively.

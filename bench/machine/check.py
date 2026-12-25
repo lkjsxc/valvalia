@@ -58,7 +58,7 @@ def witness():
         return image
 
 
-def checked_layouts():
+def checked_original():
     ir = (ROOT / "driver.vvair").read_bytes()
     if sha256(ir).hexdigest() != IR_HASH:
         raise ValueError("checked program changed")
@@ -67,6 +67,11 @@ def checked_layouts():
         raise ValueError("numeric IR sites changed")
     oracles()
     original = witness()
+    return original
+
+
+def checked_layouts():
+    original = checked_original()
     pairs = list(layout.layouts(original))
     for start, data in [(layout.START, original), *pairs]:
         slice.run(data, start - layout.START)
