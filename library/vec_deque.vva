@@ -147,8 +147,12 @@ impl<T> VecDeque<T> {
         taken
     }
     /// Move the first n elements to the back; n must not exceed the length.
+    /// The shorter way round moves min(n, len - n) elements.
     pub fn rotate_left(&mut self, n: usize) {
         if n > self.length { panic!("rotation amount should be <= len"); }
+        if n > self.length - n { self.turn_right(self.length - n); } else { self.turn_left(n); }
+    }
+    fn turn_left(&mut self, n: usize) {
         let mut remaining = n;
         while remaining > 0 {
             let value = self.pop_front().unwrap();
@@ -159,6 +163,9 @@ impl<T> VecDeque<T> {
     /// Move the last n elements to the front; n must not exceed the length.
     pub fn rotate_right(&mut self, n: usize) {
         if n > self.length { panic!("rotation amount should be <= len"); }
+        if n > self.length - n { self.turn_left(self.length - n); } else { self.turn_right(n); }
+    }
+    fn turn_right(&mut self, n: usize) {
         let mut remaining = n;
         while remaining > 0 {
             let value = self.pop_back().unwrap();
@@ -263,6 +270,13 @@ impl<T> crate::convert::From<Vec<T>> for VecDeque<T> {
 }
 impl<T, const N: usize> crate::convert::From<[T; N]> for VecDeque<T> {
     fn from(values: [T; N]) -> Self { Self::from(Vec::from_array(values)) }
+}
+impl<T: crate::fmt::Debug> crate::fmt::Debug for VecDeque<T> {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
+        let mut list = formatter.debug_list();
+        for value in self.iter() { list.entry(value); }
+        list.finish()
+    }
 }
 pub struct Iter<'a, T> {
     deque: &'a VecDeque<T>,

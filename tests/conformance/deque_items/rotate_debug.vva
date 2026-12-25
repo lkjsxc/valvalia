@@ -1,0 +1,27 @@
+// expect: value 0
+// witness: {}
+// Rotation gives the same order whichever way round is shorter, also across the wrap; Debug prints that order.
+use std::collections::VecDeque;
+fn ring() -> VecDeque<usize> {
+    let mut ring: VecDeque<usize> = (0..5usize).collect();
+    ring.pop_front();
+    ring.push_back(5);
+    ring
+}
+pub fn probe() -> i32 {
+    for n in 0..6usize {
+        let mut left = ring();
+        left.rotate_left(n);
+        let mut right = ring();
+        right.rotate_right(n);
+        for at in 0..5usize {
+            if left[at] != (at + n) % 5 + 1 || right[at] != (at + 5 - n) % 5 + 1 { return 1; }
+        }
+    }
+    let mut last = ring();
+    last.rotate_left(4);
+    if format!("{last:?}") != "[5, 1, 2, 3, 4]" { return 2; }
+    let none: VecDeque<u8> = VecDeque::new();
+    if format!("{none:?} {:#?}", VecDeque::from(vec!["a"])) != "[] [\n    \"a\",\n]" { return 3; }
+    0
+}
