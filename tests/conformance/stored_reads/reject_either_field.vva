@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 9
+// The call can return either field, so the copy borrows both texts.
+struct Held<V> { value: V, other: V }
+impl<V> Held<V> { fn pick(&self, first: bool) -> &V { if first { &self.value } else { &self.other } } }
+pub fn probe() -> usize {
+    let left = String::from("x");
+    let mut right = String::from("y");
+    let view = { let held = Held { value: left.as_str(), other: right.as_str() }; *held.pick(true) };
+    right.push('z');
+    view.len()
+}

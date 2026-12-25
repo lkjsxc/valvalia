@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// An exclusive view stays with the struct that holds it.
+struct Held<V> { value: V }
+impl<V> Held<V> { fn value(&self) -> &V { &self.value } }
+fn number<'a>(held: &Held<&'a mut i64>) -> &'a i64 { let view: &&mut i64 = held.value(); &**view }
+pub fn probe() -> i64 { let mut number_ = 1i64; let held = Held { value: &mut number_ }; *number(&held) }

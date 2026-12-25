@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// The view comes from the field with the other lifetime.
+struct Held<'x, 'y> { left: &'x str, right: &'y str }
+impl<'x, 'y> Held<'x, 'y> { fn right(&self) -> &&'y str { &self.right } }
+fn left<'a, 'b>(held: &Held<'a, 'b>) -> &'a str { *held.right() }
+pub fn probe() -> usize { let text = String::from("x"); let held = Held { left: text.as_str(), right: text.as_str() }; left(&held).len() }

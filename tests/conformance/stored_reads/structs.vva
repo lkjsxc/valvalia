@@ -1,0 +1,40 @@
+// expect: value 0
+// The same for a view stored in a struct, a tuple or an enum.
+struct Held<V> { value: V, other: V, size: i64 }
+impl<V> Held<V> {
+    fn value(&self) -> &V { &self.value }
+    fn some(&self) -> Option<&V> { if self.size > 0 { Some(&self.other) } else { None } }
+    fn set(&mut self, value: V) { self.value = value; }
+}
+fn value<'a>(held: &Held<&'a str>) -> &'a str { *held.value() }
+fn some<'a>(held: &Held<&'a str>) -> &'a str { match held.some() { Some(value) => *value, None => "none" } }
+fn left<V>(pair: &(V, i64)) -> &V { &pair.0 }
+fn first<'a>(pair: &(&'a str, i64)) -> &'a str { *left(pair) }
+enum Choice<V> { One(V), Two(i64, V) }
+impl<V> Choice<V> { fn get(&self) -> &V { match self { Choice::One(value) => value, Choice::Two(_, value) => value } } }
+fn chosen<'a>(choice: &Choice<&'a str>) -> &'a str { *choice.get() }
+struct Text<'x> { text: &'x str }
+impl<'x> Text<'x> { fn lend(&self) -> &&'x str { &self.text } }
+fn text<'a>(held: &Text<'a>) -> &'a str { *held.lend() }
+pub fn probe() -> i32 {
+    let (one, two) = (String::from("one"), String::from("three"));
+    let kept: &str;
+    let shared: &str;
+    {
+        let mut held = Held { value: one.as_str(), other: two.as_str(), size: 1 };
+        kept = value(&held);
+        shared = *held.value();
+        let last = some(&held);
+        held.set("new");
+        if value(&held) != "new" || last != "three" { return 1; }
+    }
+    if kept != "one" || shared != "one" { return 2; }
+    let found = { let pair = (one.as_str(), 4); first(&pair) };
+    if found != "one" { return 3; }
+    let found = { let choice = Choice::Two(1, two.as_str()); chosen(&choice) };
+    let other = { let choice = Choice::One(one.as_str()); *choice.get() };
+    if found != "three" || other != "one" { return 4; }
+    let found = { let held = Text { text: one.as_str() }; text(&held) };
+    if found != "one" { return 5; }
+    0
+}

@@ -1,0 +1,12 @@
+// expect: reject E_BORROW 10
+// A view put in through a method is what a later call returns.
+struct Held<V> { value: V }
+impl<V> Held<V> { fn value(&self) -> &V { &self.value } fn set(&mut self, value: V) { self.value = value; } }
+pub fn probe() -> usize {
+    let first = String::from("x");
+    let mut second = String::from("y");
+    let mut held = Held { value: first.as_str() };
+    held.set(second.as_str());
+    let view = *held.value(); second.push('z');
+    view.len()
+}

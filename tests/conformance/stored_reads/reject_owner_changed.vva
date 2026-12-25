@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 8
+// The copied view still borrows the text.
+struct Held<V> { value: V }
+impl<V> Held<V> { fn value(&self) -> &V { &self.value } }
+pub fn probe() -> usize {
+    let mut text = String::from("x");
+    let view = { let held = Held { value: text.as_str() }; *held.value() };
+    text.push('y');
+    view.len()
+}

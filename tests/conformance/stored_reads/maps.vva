@@ -1,0 +1,40 @@
+// expect: value 0
+// A view stored in a map outlives the borrow of the map that found it.
+use std::collections::{BTreeMap, BTreeSet};
+fn values<'a>(map: &BTreeMap<i64, &'a str>) -> Vec<&'a str> { map.values().map(|value| *value).collect() }
+fn copied<'a>(map: &BTreeMap<i64, &'a str>) -> Vec<&'a str> { map.values().copied().collect() }
+fn entries<'a>(map: &BTreeMap<i64, &'a str>) -> Vec<&'a str> { map.iter().map(|(_, value)| *value).collect() }
+fn keys<'a>(map: &BTreeMap<&'a str, i64>) -> Vec<&'a str> { map.keys().map(|key| *key).collect() }
+fn both<'a>(map: &BTreeMap<&'a str, &'a str>) -> Vec<&'a str> {
+    let mut found = Vec::new();
+    for (key, value) in map { found.push(*key); found.push(*value); }
+    found
+}
+fn one<'a>(map: &BTreeMap<i64, &'a str>) -> &'a str { *map.get(&1).unwrap() }
+fn members<'a>(set: &BTreeSet<&'a str>) -> Vec<&'a str> { set.iter().copied().collect() }
+pub fn probe() -> i32 {
+    let text = String::from("ab cd");
+    let (left, right) = (&text[..2], &text[3..]);
+    let mut map: BTreeMap<i64, &str> = BTreeMap::new();
+    map.insert(1, left);
+    map.insert(2, right);
+    let (first, second, third, single) = (values(&map), copied(&map), entries(&map), one(&map));
+    map.clear();
+    if first.join("|") != "ab|cd" || second != first || third != first || single != "ab" { return 1; }
+    let mut names: BTreeMap<&str, i64> = BTreeMap::new();
+    names.insert(right, 1);
+    let found = keys(&names);
+    names.clear();
+    if found.join("|") != "cd" { return 2; }
+    let mut pairs: BTreeMap<&str, &str> = BTreeMap::new();
+    pairs.insert(right, left);
+    let found = both(&pairs);
+    pairs.clear();
+    if found.join("|") != "cd|ab" { return 3; }
+    let mut set: BTreeSet<&str> = BTreeSet::new();
+    set.insert(left);
+    let found = members(&set);
+    set.clear();
+    if found.join("|") != "ab" { return 4; }
+    0
+}

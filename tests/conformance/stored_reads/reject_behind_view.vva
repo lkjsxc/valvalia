@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// The returned view can also lie behind a reference that the struct stores.
+struct Held<'x, 'y> { text: &'x str, behind: &'y &'y str }
+impl<'x, 'y> Held<'x, 'y> { fn behind(&self) -> &&'y str { self.behind } }
+fn text<'a, 'b>(held: &Held<'a, 'b>) -> &'a str { *held.behind() }
+pub fn probe() -> usize { let owner = String::from("x"); let inner = owner.as_str(); let held = Held { text: "y", behind: &inner }; text(&held).len() }
