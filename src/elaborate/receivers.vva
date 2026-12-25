@@ -213,8 +213,12 @@ impl Builder<'_, '_> {
             };
             while let ir::TypeKind::Box { inner } = types[ty].kind { ty = inner; }
             let ir::TypeKind::Struct { fields, .. } = &types[ty].kind else { return false; };
-            let Some(field) = fields.iter().find(|field| field.name == name) else { return false; };
-            ty = field.ty;
+            let mut found = None;
+            for field in fields {
+                if field.name == name { found = Some(field.ty); break; }
+            }
+            let Some(inner) = found else { return false; };
+            ty = inner;
         }
         self.can_write(ty)
     }
