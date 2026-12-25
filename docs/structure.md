@@ -472,7 +472,8 @@ A *writer* of a named local is an instruction that assigns it whole, assigns a
 part of it, or may change its own storage through a mutable borrow (a call
 that is passed `&mut total`, `values.push(x)`). A reference, a host handle and
 a callable hold nothing themselves, so writing through one is a write of the
-local it was borrowed from, if that local is in this body. The body of a
+local it was borrowed from, if that local is in this body. A struct that
+keeps one of them beside fields of its own is a local like any other. The body of a
 closure has the locals it captured, under their names: `n = n + d` in a
 closure that captured `n` is a write of `n` in that body. A plain parameter
 of a function arrives written and has no writer; a parameter that a pattern
@@ -483,13 +484,15 @@ the path that skips a loop included. The function hands on the value it
 returns, what its parameters reach when a holder can change that (a mutable
 reference, a `Cell`, a `RefCell`, a host handle, a callable), what the locals
 it captured hold when it is the body of a closure, and every argument of a
-call that is passed a host handle. What was written through a parameter stays
+call that is passed a host handle, or an erased value or callable, which may
+hold one. What was written through a parameter stays
 handed on when the parameter itself is assigned anew. Only data counts: a
 value that only decides a branch does not feed.
 
 An assignment to a whole local replaces what it was computed from. A write to
 a part, or through a reference, adds and replaces nothing, and reaches every
-local that may share the storage: locals are grouped when one is borrowed from
+local that may share the storage, so a read through any of them may be
+computed from it: locals are grouped when one is borrowed from
 the other, a value that a holder can write through moves between them, or one
 call is passed both in arguments that can be written through, without regard
 to the order of instructions. A call is taken to write everything it is passed
