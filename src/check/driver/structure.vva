@@ -8,6 +8,7 @@ mod join_evidence;
 struct Request {
     options: Options,
     request: String,
+    change: String,
     replay: Option<String>,
     dry: bool,
     plan_only: bool,
@@ -31,6 +32,7 @@ fn parse(values: &[String]) -> Result<Request, String> {
     let mut arguments: Vec<Vec<u8>> = Vec::new();
     arguments.push(b"check"[..].to_vec());
     let mut request = String::new();
+    let mut change = String::new();
     let mut replay = None;
     let mut dry = false;
     let mut plan_only = false;
@@ -60,7 +62,7 @@ fn parse(values: &[String]) -> Result<Request, String> {
         else if name == "--refactor" { policy = true; refactor = true; }
         else if name == "--check-imports" { check_imports = true; }
         else if name == "--unit-builds" { unit_builds = true; }
-        else if matches!(name, "--proof" | "--replay" | "--request" | "--against" | "--against-source-dir" | "--against-library-dir" | "--limit" | "--id" | "--format" | "--units" | "--against-units") {
+        else if matches!(name, "--proof" | "--replay" | "--request" | "--change" | "--against" | "--against-source-dir" | "--against-library-dir" | "--limit" | "--id" | "--format" | "--units" | "--against-units") {
             at += 1usize;
             if at == values.len() { return Err(format!("E_USAGE {name} needs a value")); }
             match name {
@@ -77,6 +79,12 @@ fn parse(values: &[String]) -> Result<Request, String> {
                         return Err("E_USAGE supply one --request FILE".to_string());
                     }
                     request = values[at].clone();
+                }
+                "--change" => {
+                    if values[0usize] != "edit" || !change.is_empty() || values[at].is_empty() {
+                        return Err("E_USAGE edit takes one --change FILE".to_string());
+                    }
+                    change = values[at].clone();
                 }
                 "--against" => against = values[at].clone(),
                 "--against-source-dir" => against_source = Some(values[at].clone()),
@@ -139,7 +147,7 @@ fn parse(values: &[String]) -> Result<Request, String> {
     options.command = "check".to_string();
     options.index = false;
     options.inline_limit = Some(0usize);
-    Ok(Request { options, request, replay, dry, plan_only, evidence, recover, against, against_source, against_library, limit, detail, format, units, against_units, policy, proof, refactor, unit_builds, check_imports })
+    Ok(Request { options, request, change, replay, dry, plan_only, evidence, recover, against, against_source, against_library, limit, detail, format, units, against_units, policy, proof, refactor, unit_builds, check_imports })
 }
 fn normal(path: &str) -> String {
     if path.starts_with("./") { path[2usize..].to_string() } else { path.to_string() }
@@ -442,7 +450,10 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
     if !request.request.is_empty() && !request.against.is_empty() {
         return Err("E_USAGE edit accepts either --request or --against, not both".to_string());
     }
-    if request.recover && (!request.request.is_empty() || !request.against.is_empty()) {
+    if !request.change.is_empty() && (!request.request.is_empty() || !request.against.is_empty()) {
+        return Err("E_USAGE edit accepts one of --change, --request or --against".to_string());
+    }
+    if request.recover && (!request.request.is_empty() || !request.against.is_empty() || !request.change.is_empty()) {
         return Err("E_USAGE --recover does not accept a new transaction".to_string());
     }
     if request.options.path.starts_with('/') {
@@ -463,11 +474,18 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
             return Ok(0u8);
         }
     }
-    if request.request.is_empty() && request.against.is_empty() {
-        return Err("E_USAGE edit requires --request JSON_FILE or --against DESIRED_SOURCE".to_string());
+    if request.request.is_empty() && request.against.is_empty() && request.change.is_empty() {
+        return Err("E_USAGE edit requires --change CHANGE_FILE, --request JSON_FILE or --against DESIRED_SOURCE".to_string());
     }
-    let raw = if request.against.is_empty() { super::read_path(world, &request.request)? } else { Vec::new() };
-    let mut operations = if request.against.is_empty() {
+    // A written change carries claims; a JSON request and a desired tree claim nothing.
+    let mut written: Option<(String, Vec<structure_edit::change::Departure>)> = None;
+    let raw = if !request.change.is_empty() { super::read_path(world, &request.change)? }
+        else if request.against.is_empty() { super::read_path(world, &request.request)? } else { Vec::new() };
+    let mut operations = if !request.change.is_empty() {
+        let structure_edit::change::Change { title, request: parsed, departures } = structure_edit::change::parse(&raw)?;
+        written = Some((title, departures));
+        parsed
+    } else if request.against.is_empty() {
         structure_edit::parse(&raw)?
     } else { structure_edit::Request { snapshot: String::new(), operations: Vec::new(), require: Vec::new() } };
     let requirements = operations.require.clone();
@@ -509,6 +527,13 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
         prepare_projections(world, &active_options, &mut before, &old_catalog, &mut draft)?;
     }
     let required = structure_edit::select_requirements(&old_catalog, &requirements)?;
+    let mut departures: Vec<meaning::claims::Departure> = Vec::new();
+    if let Some((_, given)) = &written {
+        for departure in given {
+            departures.push(meaning::claims::Departure { claim: departure.claim.clone(),
+                identity: old_catalog.select(&departure.identity, "EDIT")? });
+        }
+    }
     let mut capture_targets: Vec<String> = Vec::new();
     preserving.clear();
     for operation in &operations.operations {
@@ -573,8 +598,14 @@ fn edit(world: &mut World, request: &Request, stats: &mut Stats) -> Result<u8, S
             desired_identity, candidate_identity));
     }
     // Contracts are recomputed from both independently checked programs only.
-    let verdicts = structure_edit::require(&required, &old_catalog, old.original().checked(),
+    let mut verdicts = structure_edit::require(&required, &old_catalog, old.original().checked(),
         &new_catalog, new.original().checked())?;
+    if let Some((title, _)) = &written {
+        verdicts.push_str(&format!("change title={} operations={} departures={}\n", semantic::quote(title),
+            operations.operations.len(), departures.len()));
+        verdicts.push_str(&meaning::claims::decide(&old_catalog, old.original().checked(),
+            &new_catalog, new.original().checked(), &departures)?);
+    }
     prepared.verify(&draft)?;
     unchanged_inputs(world, &before, &after, Some(&prepared))?;
     if let Some(desired_memo) = &desired_read { unchanged_inputs(world, desired_memo, desired_memo, None)?; }

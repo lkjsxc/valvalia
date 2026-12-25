@@ -78,6 +78,41 @@ fn describe(program: &Program, function: &Function, values: &[Option<u64>]) -> S
 
 pub(crate) fn witness(program: &Program, function: &Function, new: &[SpecClause], old: &[SpecClause])
     -> Option<String> {
+    let values = search(program, function, new, old, false)?;
+    Some(describe(program, function, &values))
+}
+
+/// One observed slot as `name=value`, in the spelling of `describe`.
+pub(crate) fn slots(program: &Program, function: &Function, values: &[Option<u64>]) -> String {
+    let mut text = String::new();
+    for (slot, word) in values.iter().enumerate() {
+        let Some(value) = *word else { continue; };
+        if !text.is_empty() { text.push(' '); }
+        let ty = if slot == function.params {
+            text.push_str("result");
+            function.result
+        } else {
+            let local = &function.locals[slot];
+            if !local.name.is_empty() && local.name.len() <= 64usize
+                && local.name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                text.push_str(&local.name);
+            } else { text.push_str(&format!("p{slot}")); }
+            local.ty
+        };
+        match &program.types[ty].kind {
+            TypeKind::Bool => text.push_str(if value == 0u64 { "=false" } else { "=true" }),
+            TypeKind::Int { signed: true, .. } => text.push_str(&format!("={}", value as i64)),
+            TypeKind::Int { .. } => text.push_str(&format!("={value}")),
+            _ => text.push_str(&format!(".len()={value}")),
+        }
+    }
+    text
+}
+
+/// Slot values on which every clause of `new` holds and some clause of `old`
+/// fails. With `product`, also try combinations of the samples in several slots.
+pub(crate) fn search(program: &Program, function: &Function, new: &[SpecClause], old: &[SpecClause],
+    product: bool) -> Option<Vec<Option<u64>>> {
     let mut values: Vec<Option<u64>> = vec![None; function.params + 1usize];
     // Prefer a literal or its neighbour to an extreme word. Reserve
     // three of the 64 distinct samples for the remaining type boundaries.
@@ -110,22 +145,65 @@ pub(crate) fn witness(program: &Program, function: &Function, new: &[SpecClause]
     // Try zero, then vary one observed word at a time. Raw bit patterns
     // are valid i64/usize inputs. Booleans must be zero or one.
     if holds(program, function, new, &values)? && !holds(program, function, old, &values)? {
-        return Some(describe(program, function, &values));
+        return Some(values);
     }
     let mut remaining = 128usize;
+    let mut exhausted = false;
     for slot in 0usize..values.len() {
+        if exhausted { break; }
         if values[slot].is_none() { continue; }
         let ty = if slot == function.params { function.result } else { function.locals[slot].ty };
         for point in &samples {
             if *point > 1u64 && matches!(program.types[ty].kind, TypeKind::Bool) { continue; }
-            if remaining == 0usize { return None; }
+            if remaining == 0usize { exhausted = true; break; }
             remaining -= 1usize;
             values[slot] = Some(*point);
             if holds(program, function, new, &values)? && !holds(program, function, old, &values)? {
-                return Some(describe(program, function, &values));
+                return Some(values);
             }
         }
         values[slot] = Some(0u64);
     }
-    None
+    if !product { return None; }
+    // Every observed slot takes zero or one of the first samples: the literals
+    // of the clauses and their neighbours come first. The count per slot is the
+    // largest whose combinations fit the budget.
+    let mut observed: Vec<usize> = Vec::new();
+    for slot in 0usize..values.len() {
+        if values[slot].is_some() { observed.push(slot); }
+    }
+    if observed.len() < 2usize { return None; }
+    let budget = 4096usize;
+    let mut choices = samples.len() + 1usize;
+    loop {
+        let mut total = 1usize;
+        for _slot in &observed {
+            total = total * choices;
+            if total > budget { break; }
+        }
+        if total <= budget { break; }
+        if choices == 2usize { return None; }
+        choices -= 1usize;
+    }
+    let mut digits = vec![0usize; observed.len()];
+    loop {
+        let mut valid = true;
+        for (index, slot) in observed.iter().enumerate() {
+            let point = if digits[index] == 0usize { 0u64 } else { samples[digits[index] - 1usize] };
+            let ty = if *slot == function.params { function.result } else { function.locals[*slot].ty };
+            if point > 1u64 && matches!(program.types[ty].kind, TypeKind::Bool) { valid = false; }
+            values[*slot] = Some(point);
+        }
+        if valid && holds(program, function, new, &values)? && !holds(program, function, old, &values)? {
+            return Some(values);
+        }
+        let mut at = 0usize;
+        loop {
+            if at == digits.len() { return None; }
+            digits[at] += 1usize;
+            if digits[at] < choices { break; }
+            digits[at] = 0usize;
+            at += 1usize;
+        }
+    }
 }
