@@ -1,0 +1,23 @@
+// expect: value 6
+// `String::from` waits for the type of its argument: a char out of a loop, a
+// pattern or a closure takes the char conversion.
+fn copied(text: &str) -> String {
+    let mut out = String::new();
+    for letter in text.chars() { let part = String::from(letter); out.push_str(&part); }
+    out
+}
+pub fn probe() -> usize {
+    let mut count = 0usize;
+    if copied("xé") == "xé" { count += 1; }
+    if let Some(first) = "ab".chars().next() { if String::from(first) == "a" { count += 1; } }
+    let all: Vec<String> = "yz".chars().map(|letter| String::from(letter)).collect();
+    if all[1] == "z" { count += 1; }
+    let words = vec!["p", "q"];
+    let owned: Vec<String> = words.iter().map(|word| String::from(*word)).collect();
+    if owned[0] == "p" { count += 1; }
+    let shared: std::borrow::Cow<str> = std::borrow::Cow::Borrowed("c");
+    if String::from(&*shared) == "c" { count += 1; }
+    let mut letters = "k".chars();
+    while let Some(letter) = letters.next() { if String::from(letter) == "k" { count += 1; } }
+    count
+}

@@ -677,6 +677,9 @@ struct Infer<'a, 'b> {
     obligations: Vec<Option<Obligation>>,
     queue: Vec<usize>,
     fallback: Vec<usize>,
+    /// Coercions of an argument to the type's own function, where a trait of the
+    /// type has a function of that name for other arguments.
+    alternatives: BTreeSet<usize>,
     // Question marks whose error types stayed unknown through the first
     // solve; they fall back to equal errors (no From conversion).
     settled_tries: BTreeSet<usize>,
@@ -3043,6 +3046,9 @@ impl Infer<'_, '_> {
                     }
                     return Ok(false);
                 }
+                // `String::from(c)` with a char: the trait's function takes it.
+                if self.alternatives.contains(&id)
+                    && self.shape(source).is_some_and(|shape| !matches!(shape, Shape::Ref(..))) { return Ok(true); }
                 self.coerce_known(source, target, span)?;
             }
             Obligation::Try {
@@ -3838,6 +3844,7 @@ pub(super) fn infer(
         obligations: Vec::new(),
         queue: Vec::new(),
         fallback: Vec::new(),
+        alternatives: BTreeSet::new(),
         settled_tries: BTreeSet::new(),
         ambiguous_operators: BTreeMap::new(),
         queued: Vec::new(),
@@ -4010,6 +4017,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             obligations: Vec::new(),
             queue: Vec::new(),
             fallback: Vec::new(),
+            alternatives: BTreeSet::new(),
             settled_tries: BTreeSet::new(),
             ambiguous_operators: BTreeMap::new(),
             queued: Vec::new(),

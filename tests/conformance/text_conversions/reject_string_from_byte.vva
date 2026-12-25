@@ -1,0 +1,7 @@
+// expect: reject E_TYPE 5
+// witness: {"rustCode":"E0277"}
+pub fn probe() -> usize {
+    let mut count = 0usize;
+    for byte in vec![1u8, 2] { count += String::from(byte).len(); }
+    count
+}

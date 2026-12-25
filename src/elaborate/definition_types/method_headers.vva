@@ -550,9 +550,12 @@ impl Infer<'_, '_> {
         // trait constructor could supply that distinct input form. Otherwise
         // the inherent header must retain the ordinary mismatch diagnostic.
         let function = self.source.functions[method].clone();
+        let mut open: Vec<Variable> = Vec::new();
         for index in 0usize..arguments.len() {
-            if matches!(self.source.types[function.params[index].ty].kind, a::Type::Ref { .. })
-                && matches!(self.shape(arguments[index]), Some(Shape::Atom(_) | Shape::Vec(_)
+            if !matches!(self.source.types[function.params[index].ty].kind, a::Type::Ref { .. }) { continue; }
+            let node = &self.definition.nodes[self.definition.root(arguments[index])];
+            let unknown = node.shape.is_none() && !node.integer && !node.float;
+            if unknown || matches!(self.shape(arguments[index]), Some(Shape::Atom(_) | Shape::Vec(_)
                     | Shape::Box(_) | Shape::Array(_, _) | Shape::Tuple(_) | Shape::Nominal(_, _))) {
                 for candidate in self.implementations.associated_method_candidates_by_head(self.source, Some(owner), name) {
                     // This is a potential candidate, not a selection. Bounds
@@ -561,9 +564,12 @@ impl Infer<'_, '_> {
                     if self.source.impls[candidate].trait_ty.is_none() { continue; }
                     let Some(method) = crate::generics::implementation_method(self.source, candidate, name) else { continue; };
                     let alternative = &self.source.functions[method];
-                    if alternative.params.len() == arguments.len() { return Ok(None); }
+                    if alternative.params.len() != arguments.len() { continue; }
+                    if !unknown { return Ok(None); }
+                    // The type may still turn out to be either form.
+                    open.push(arguments[index]);
+                    break;
                 }
-                break;
             }
         }
         let implementation = self.source.impls[implementation].clone();
@@ -594,14 +600,14 @@ impl Infer<'_, '_> {
         environment.insert("Self".to_string(), target);
         self.parameter_equations(&implementation.generics, &mut environment, false)?;
         self.predicate_equations(&implementation.predicates, &mut environment, false)?;
-        Ok(Some(self.header_signature(
-            method,
-            method_arguments,
-            arguments,
-            environment,
-            0,
-            span,
-        )?))
+        let first = self.obligations.len();
+        let output = self.header_signature(method, method_arguments, arguments, environment, 0, span)?;
+        for id in first..self.obligations.len() {
+            if matches!(self.obligations[id], Some(Obligation::Coercion { source, .. }) if open.contains(&source)) {
+                self.alternatives.insert(id);
+            }
+        }
+        Ok(Some(output))
     }
 
     /// `u64::from(x)`, `Vec::from(x)` or `Name::from(x)` without an inherent
