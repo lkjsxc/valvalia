@@ -9,3 +9,4 @@ pub fn probe() -> i64 {
     let copied = (&borrowed).clone();
     copied[0]
 }
+// exact: $SOURCE:9:19: E_TRAIT method clone is ambiguous between Clone and another trait of the receiver or its reference
