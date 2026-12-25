@@ -130,8 +130,12 @@ fn reach(program: &Program, ty: usize, seen: &mut BTreeSet<usize>, out: &mut Rea
         }
         TypeKind::Array { inner, .. } => reach(program, *inner, seen, out),
         TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner } | TypeKind::Weak { inner } => reach(program, *inner, seen, out),
-        // What a callable captured or an erased value holds is not in its type.
-        TypeKind::Function { .. } | TypeKind::Dyn { .. } => out.written = true,
+        // What a callable captured or an erased value holds is not in its type:
+        // it may be a host handle.
+        TypeKind::Function { .. } | TypeKind::Dyn { .. } => {
+            out.written = true;
+            out.host = true;
+        }
         TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64
             | TypeKind::Str => {}
         TypeKind::World
@@ -347,13 +351,19 @@ struct Flow<'a> {
 }
 
 impl Flow<'_> {
-    /// Add `value` to every local that may share storage with `local`.
+    /// Add `value`, and this instruction's write of every local in the group,
+    /// to every local that may share storage with `local`: a read through any
+    /// of them may see the write.
     fn spread(&self, at: usize, local: usize, value: &[u64], state: &mut Vec<u64>) {
+        let mut all = vec![0u64; self.words];
+        for word in 0usize..self.words { all[word] = value[word]; }
         for member in &self.members[self.class[local]] {
-            for word in 0usize..self.words { state[*member * self.words + word] |= value[word]; }
             if let Some(number) = self.site.get(&(at, *member)) {
-                state[*member * self.words + *number / 64usize] |= 1u64 << ((*number % 64usize) as u64);
+                all[*number / 64usize] |= 1u64 << ((*number % 64usize) as u64);
             }
+        }
+        for member in &self.members[self.class[local]] {
+            for word in 0usize..self.words { state[*member * self.words + word] |= all[word]; }
         }
     }
 
@@ -391,6 +401,9 @@ impl Flow<'_> {
             Op::Call { args, .. } | Op::Intrinsic { args, .. } => self.pass(at, args, &value, state),
             Op::Invoke { callee, args, .. } | Op::DynCall { callee, args, .. } => {
                 self.spread(at, *callee, &value, state);
+                if self.host[*callee] {
+                    for word in 0usize..self.words { self.returned[word] |= value[word]; }
+                }
                 self.pass(at, args, &value, state);
             }
             Op::Text { .. } | Op::ImageRef { .. } | Op::Int { .. } | Op::Float { .. } | Op::Unit { .. }
@@ -516,12 +529,24 @@ fn layout(program: &Program, function: &Function, captures: &[Capture]) -> Shape
     found
 }
 
-/// Whether a local of this type holds its value itself: not a reference, not a host handle.
+/// Whether a local of this type holds its value itself: it is not a reference
+/// and not a host handle. A struct that keeps a handle beside other fields does.
 fn holds(program: &Program, ty: usize) -> bool {
-    let mut seen: BTreeSet<usize> = BTreeSet::new();
-    let mut found = Reach { written: false, host: false };
-    reach(program, ty, &mut seen, &mut found);
-    !found.host && !matches!(program.types[ty].kind, TypeKind::Ref { .. } | TypeKind::Slice { .. } | TypeKind::Guard { .. })
+    match &program.types[ty].kind {
+        TypeKind::Ref { .. } | TypeKind::Slice { .. } | TypeKind::Guard { .. } => false,
+        TypeKind::World
+            | TypeKind::Arguments | TypeKind::Environment | TypeKind::ExitStatus | TypeKind::Stdout
+            | TypeKind::Stdin | TypeKind::Stderr | TypeKind::Directory | TypeKind::ReadDirectory
+            | TypeKind::ReadFile | TypeKind::ForeignCommand | TypeKind::ForeignSession | TypeKind::Image
+            | TypeKind::Channel | TypeKind::Worker | TypeKind::ReadRegion | TypeKind::NullDevice
+            | TypeKind::File | TypeKind::Process | TypeKind::Clock | TypeKind::Child | TypeKind::Listener
+            | TypeKind::Connector | TypeKind::TcpPort | TypeKind::TemporaryFiles | TypeKind::Readiness
+            | TypeKind::Entropy | TypeKind::Stop | TypeKind::Threads => false,
+        TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64
+            | TypeKind::Str | TypeKind::Struct { .. } | TypeKind::Enum { .. } | TypeKind::Array { .. }
+            | TypeKind::Vec { .. } | TypeKind::Box { .. } | TypeKind::Rc { .. } | TypeKind::Weak { .. }
+            | TypeKind::Cell { .. } | TypeKind::RefCell { .. } | TypeKind::Function { .. } | TypeKind::Dyn { .. } => true,
+    }
 }
 
 /// What the closure made at instruction `at` captured in `field`: the local
@@ -634,8 +659,7 @@ pub(crate) fn summary(program: &Program, function: &Function, captures: &[Captur
         // A named local that holds its value itself: not a reference, not a host handle.
         // A capture has a name only when the captured local is such a local.
         owner[local] = if local >= real { !labels[local].is_empty() } else {
-            !labels[local].is_empty() && !found.host && !matches!(program.types[ty].kind,
-                TypeKind::Ref { .. } | TypeKind::Slice { .. } | TypeKind::Guard { .. })
+            !labels[local].is_empty() && holds(program, ty)
         };
     }
     // The drops that may run a destructor: each is a call that is passed the value.

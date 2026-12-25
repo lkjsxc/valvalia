@@ -696,6 +696,95 @@ accept "${bump[@]}" 'claim "value@bump" keeps=writers verdict=PROVEN level=check
     "${linked[@]}" 'claim "value@linked" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
     "${repoint[@]}" 'claim "value@repoint" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3'
 
+# What a local shares with others: a struct that keeps a host handle beside a
+# field of its own is still written when the field is (count), a write through
+# a reference is seen by a read through the same reference (back), and an
+# erased value may be the host handle, so what it is passed is handed on at
+# the call even when the function never returns (fail).
+project aliases library <<'SOURCE'
+struct Log<'a> { out: &'a mut Stdout, n: u8 }
+trait Sink { #[authority(stdout_write)] fn put(&mut self, b: u8); }
+struct Line { out: Stdout }
+impl Sink for Line { #[authority(stdout_write)] fn put(&mut self, b: u8) { self.out.write(&[b, 10u8]); } }
+fn count(out: &mut Stdout, a: u8) -> u8 {
+    let mut log = Log { out, n: 0u8 };
+    log.n = a;
+    log.n = log.n + 1u8;
+    log.n
+}
+fn back(a: usize) -> usize {
+    let mut total = a;
+    let r = &mut total;
+    *r = *r + 1usize;
+    *r = *r * 2usize;
+    *r
+}
+fn fail(sink: &mut dyn Sink, a: u8) -> u8 {
+    let mut code = a;
+    code = code + 1u8;
+    sink.put(code);
+    panic!("stop")
+}
+pub fn main(mut out: Stdout) -> usize {
+    let n = count(&mut out, 1u8);
+    let mut line = Line { out };
+    if n > 9u8 { fail(&mut line, n); }
+    back(1usize)
+}
+SOURCE
+change aliases-cut <<'CHANGE'
+change "one write less through each"
+replace body count {
+    let mut log = Log { out, n: 0u8 };
+    log.n = a;
+    log.n
+}
+replace body back {
+    let mut total = a;
+    let r = &mut total;
+    *r = *r + 1usize;
+    *r
+}
+replace body fail {
+    let mut code = a;
+    sink.put(code);
+    panic!("stop")
+}
+CHANGE
+mapfile -t back < <(proven value@back)
+mapfile -t count < <(proven value@count)
+mapfile -t fail < <(proven value@fail)
+refuse E_EDIT_CLAIM 'no source was published' \
+    "${back[@]}" 'claim "value@back" keeps=writers verdict=REFUTED level=checked-ir instance="ir:back" lost-update="total" parent-writers=12:1,14:5,15:5 candidate-writers=11:1,13:5' \
+    "${count[@]}" 'claim "value@count" keeps=writers verdict=REFUTED level=checked-ir instance="ir:count" lost-update="log" parent-writers=6:1,7:5,8:5 candidate-writers=6:1,7:5' \
+    "${fail[@]}" 'claim "value@fail" keeps=writers verdict=REFUTED level=checked-ir instance="ir:fail" lost-update="code" parent-writers=19:1,20:5 candidate-writers=17:1' \
+    -- 'changes writers of value@back' 'changes writers of value@count' 'changes writers of value@fail'
+change aliases-kept <<'CHANGE'
+change "the same writes, each sum turned round"
+replace body count {
+    let mut log = Log { out, n: 0u8 };
+    log.n = a;
+    log.n = 1u8 + log.n;
+    log.n
+}
+replace body back {
+    let mut total = a;
+    let r = &mut total;
+    *r = 1usize + *r;
+    *r = 2usize * *r;
+    *r
+}
+replace body fail {
+    let mut code = a;
+    code = 1u8 + code;
+    sink.put(code);
+    panic!("stop")
+}
+CHANGE
+accept "${back[@]}" 'claim "value@back" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2' \
+    "${count[@]}" 'claim "value@count" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
+    "${fail[@]}" 'claim "value@fail" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1'
+
 # A function declared in a block is named by the count of blocks above it, and a
 # function a macro generates has no text of its own. Both are still compared.
 project inner plain <<'SOURCE'
@@ -1100,5 +1189,5 @@ request library-require <<'JSON'
 JSON
 accept
 validation all
-printf 'ok change cases=%s; expected=64 %s\n' "$cases" "$([[ $cases == 64 ]] && echo complete || echo partial)"
-[[ $cases == 64 ]]
+printf 'ok change cases=%s; expected=66 %s\n' "$cases" "$([[ $cases == 66 ]] && echo complete || echo partial)"
+[[ $cases == 66 ]]
