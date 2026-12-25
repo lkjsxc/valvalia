@@ -14,13 +14,15 @@ pub(super) enum Sequence {
     Nested,
 }
 impl Sequence {
-    /// The pairs of different types that implement PartialEq in Rust. An array
-    /// on the left does not compare with a Vec.
+    /// The pairs that implement PartialEq in Rust when their elements compare,
+    /// below the references that both sides share. Two arrays also need one
+    /// length. An array on the left does not compare with a Vec.
     pub(super) fn compares_with(self, other: Self) -> bool {
         match self {
-            Self::Vec => !matches!(other, Self::Vec | Self::Nested),
-            Self::Slice | Self::SliceReference => matches!(other, Self::Vec | Self::Array),
-            Self::Array => matches!(other, Self::Slice | Self::SliceReference),
+            Self::Vec => !matches!(other, Self::Nested),
+            Self::Slice => matches!(other, Self::Vec | Self::Slice | Self::Array),
+            Self::SliceReference => matches!(other, Self::Vec | Self::Array),
+            Self::Array => matches!(other, Self::Slice | Self::SliceReference | Self::Array),
             Self::ArrayReference | Self::Nested => false,
         }
     }

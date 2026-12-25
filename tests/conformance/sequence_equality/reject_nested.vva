@@ -1,0 +1,7 @@
+// expect: reject E_TYPE 6
+// witness: {"rustCode":"E0277"}
+// Option has no comparison of two payload types.
+pub fn probe() -> i32 {
+    let values = vec![Some(String::from("x"))];
+    if values == [Some("x")] { 1 } else { 0 }
+}

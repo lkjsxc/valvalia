@@ -1,0 +1,6 @@
+// expect: reject E_TYPE 5
+// witness: {"rustCode":"E0277"}
+pub fn probe() -> i32 {
+    let rows = vec![[String::from("x")]];
+    if rows == [["x", "y"]] { 1 } else { 0 }
+}

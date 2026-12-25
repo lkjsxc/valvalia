@@ -1104,10 +1104,8 @@ impl Infer<'_, '_> {
         }
         Ok(())
     }
-    /// The elements of two operands that compare although one is a Vec, slice or
-    /// array and the other is another of these.
-    fn mixed_sequences(&self, left: Variable, right: Variable) -> Option<(Variable, Variable)> {
-        let (left, right, _) = self.compared_referents(left, right);
+    /// The elements of two operands that compare element by element.
+    fn compared_elements(&self, left: Variable, right: Variable) -> Option<(Variable, Variable)> {
         let (left, first) = self.sequence(left)?;
         let (right, second) = self.sequence(right)?;
         if left.compares_with(right) { Some((first, second)) } else { None }
@@ -1126,9 +1124,16 @@ impl Infer<'_, '_> {
         }
     }
     fn equality(&mut self, left: Variable, right: Variable, span: a::Span) -> Result<()> {
-        if let Some((left, right)) = self.mixed_sequences(left, right) {
-            return self.unify(left, right, span)
-                .map_err(|problem| context(problem, "equality element types differ"));
+        let (left, right, _) = self.compared_referents(left, right);
+        if let Some((first, second)) = self.compared_elements(left, right) {
+            if let (Some(Shape::Array(_, count)), Some(Shape::Array(_, other))) = (self.shape(left), self.shape(right)) {
+                self.unify(count, other, span)
+                    .map_err(|problem| context(problem, "equality operand types differ"))?;
+            }
+            // Vec<String> compares with [&str; N], so the elements follow the
+            // rule of two operands. An open one still takes the other's type.
+            self.equal_operands(first, second, span);
+            return Ok(());
         }
         // Equality's trait/autoderef selection is not an inference rule.
         if matches!(self.shape(left), Some(Shape::Ref(..)))

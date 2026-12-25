@@ -155,8 +155,17 @@ impl Builder<'_, '_> {
         ) {
             None
         } else {
-            self.hint(expression)
+            self.hint(expression).or_else(|| self.array_literal_type(expression))
         }
+    }
+
+    /// The type of an array literal, also behind `&`. Its elements can be views,
+    /// as in `names == ["x"]`, and need not have the type of the other operand's.
+    fn array_literal_type(&self, expression: usize) -> Option<usize> {
+        let mut literal = expression;
+        while let a::Expr::Borrow { value, .. } = &self.compiler.source.exprs[literal].kind { literal = *value; }
+        if !matches!(self.compiler.source.exprs[literal].kind, a::Expr::Array(_) | a::Expr::Repeat { .. }) { return None; }
+        self.inferred.expressions.get(&expression).copied()
     }
 
     fn equality_operand(
@@ -253,8 +262,8 @@ impl Builder<'_, '_> {
             _ => None,
         }
     }
-    /// The one element type of two different sequence types that compare with each other.
-    fn mixed_sequences(&self, mut left: usize, mut right: usize) -> Option<usize> {
+    /// The element types of two sequence types that compare with each other.
+    fn compared_elements(&self, mut left: usize, mut right: usize, span: a::Span) -> Option<(usize, usize)> {
         while let (ir::TypeKind::Ref { inner: a, .. }, ir::TypeKind::Ref { inner: b, .. }) =
             (&self.compiler.types[left].kind, &self.compiler.types[right].kind)
         {
@@ -262,9 +271,131 @@ impl Builder<'_, '_> {
             left = next.0;
             right = next.1;
         }
+        if let (ir::TypeKind::Array { len: a, .. }, ir::TypeKind::Array { len: b, .. }) =
+            (&self.compiler.types[left].kind, &self.compiler.types[right].kind)
+        {
+            if a != b { return None; }
+        }
         let (left, first) = self.sequence(left)?;
         let (right, second) = self.sequence(right)?;
-        if first == second && left.compares_with(right) { Some(first) } else { None }
+        if left.compares_with(right) && self.types_compare(first, second, span) { Some((first, second)) } else { None }
+    }
+    /// Whether `T: PartialEq<U>` holds between two types, given `T: PartialEq`
+    /// where they meet in one type. That bound is checked where it is used.
+    fn types_compare(&self, left: usize, right: usize, span: a::Span) -> bool {
+        if left == right { return true; }
+        if let (ir::TypeKind::Ref { inner: a, .. }, ir::TypeKind::Ref { inner: b, .. }) =
+            (&self.compiler.types[left].kind, &self.compiler.types[right].kind)
+        {
+            return self.types_compare(*a, *b, span);
+        }
+        if self.library_string(left, span) { return self.text(right); }
+        if self.library_string(right, span) { return self.text(left); }
+        self.compared_elements(left, right, span).is_some()
+    }
+    /// Whether the type is str or &str.
+    fn text(&self, ty: usize) -> bool {
+        match self.compiler.types[ty].kind {
+            ir::TypeKind::Str => true,
+            ir::TypeKind::Ref { inner, mutable: false } => matches!(self.compiler.types[inner].kind, ir::TypeKind::Str),
+            _ => false,
+        }
+    }
+    /// A shared reference to the text of a String or str place.
+    fn text_view(&mut self, place: ir::Place, ty: usize, span: a::Span) -> Result<usize> {
+        let (place, target) = self.equality_referent(place, ty);
+        let view = self.borrow(place, false, span.line)?.0;
+        if !self.library_string(target, span) { return Ok(view); }
+        Ok(self.source_library_call("string", "__valvalia_as_str", std::collections::BTreeMap::new(), vec![view], span)?.0)
+    }
+    /// `==` between two places whose types compare.
+    fn places_equal(&mut self, mut left: ir::Place, mut first: usize, mut right: ir::Place, mut second: usize,
+        span: a::Span) -> Result<usize> {
+        while let (ir::TypeKind::Ref { inner: a, .. }, ir::TypeKind::Ref { inner: b, .. }) =
+            (&self.compiler.types[first].kind, &self.compiler.types[second].kind)
+        {
+            let next = (*a, *b);
+            first = next.0;
+            second = next.1;
+            left.projections.push(ir::Projection::Deref);
+            right.projections.push(ir::Projection::Deref);
+        }
+        if first == second {
+            let function = if self.compiler.depends_on_rigid(first) { self.compiler.comparison_contract(first, "==", span)? }
+                else { self.equality_implementation(first, "==", span)?.0 };
+            let left = self.borrow(left, false, span.line)?.0;
+            let right = self.borrow(right, false, span.line)?.0;
+            return Ok(self.equality_call(function, false, left, right, span).0);
+        }
+        if let Some((element, other)) = self.compared_elements(first, second, span) {
+            let (left, first) = self.equality_referent(left, first);
+            let (right, second) = self.equality_referent(right, second);
+            let left = self.sequence_view(left, first, element, span)?;
+            let right = self.sequence_view(right, second, other, span)?;
+            return self.elements_equal(left, element, right, other, span);
+        }
+        let left = self.text_view(left, first, span)?;
+        let right = self.text_view(right, second, span)?;
+        Ok(self.text_equality_values("==", left, right, span)?.0)
+    }
+    /// Compare two slices with elements of two types: first the lengths, then
+    /// the elements in order up to the first difference.
+    fn elements_equal(&mut self, left: usize, element: usize, right: usize, other: usize, span: a::Span) -> Result<usize> {
+        let line = span.line;
+        if element == other { return Ok(self.slice_equality("==", left, right, element, span)?.0); }
+        let counter = self.local(ir::U64, "$counter", true);
+        let finish = self.local(ir::U64, "$end", false);
+        let same = self.local(ir::BOOL, "$same", true);
+        let zero = self.temp(ir::U64);
+        self.emit(ir::Op::Int { dst: zero, value: 0 }, line);
+        self.emit(ir::Op::Assign { place: ir::Place::local(counter), src: zero }, line);
+        let count = self.slice_length(left, line)?;
+        self.emit(ir::Op::Assign { place: ir::Place::local(finish), src: count }, line);
+        let count = self.read(ir::Place::local(finish), line)?.0;
+        let expected = self.slice_length(right, line)?;
+        let equal = self.temp(ir::BOOL);
+        self.emit(ir::Op::Binary { dst: equal, op: ir::BinaryOp::Eq, left: count, right: expected }, line);
+        self.emit(ir::Op::Assign { place: ir::Place::local(same), src: equal }, line);
+        let first = self.live.len();
+        let state = self.snapshot();
+        self.emit(ir::Op::Loop, line);
+        let current = self.read(ir::Place::local(counter), line)?.0;
+        let end = self.read(ir::Place::local(finish), line)?.0;
+        let more = self.temp(ir::BOOL);
+        self.emit(ir::Op::Binary { dst: more, op: ir::BinaryOp::Lt, left: current, right: end }, line);
+        let equal = self.read(ir::Place::local(same), line)?.0;
+        let going = self.temp(ir::BOOL);
+        self.emit(ir::Op::Binary { dst: going, op: ir::BinaryOp::BitAnd, left: more, right: equal }, line);
+        let done = self.temp(ir::BOOL);
+        self.emit(ir::Op::Unary { dst: done, op: ir::UnaryOp::Not, src: going }, line);
+        self.emit(ir::Op::If { condition: done }, line);
+        self.cleanup(first, None, line);
+        self.emit(ir::Op::Break, line);
+        self.emit(ir::Op::End, line);
+        self.restore(&state);
+        let at = self.read(ir::Place::local(counter), line)?.0;
+        let item = |view: usize| ir::Place { local: view, projections: vec![ir::Projection::Deref, ir::Projection::Index(at)] };
+        let compared = self.places_equal(item(left), element, item(right), other, span)?;
+        self.emit(ir::Op::Assign { place: ir::Place::local(same), src: compared }, line);
+        let current = self.read(ir::Place::local(counter), line)?.0;
+        let one = self.temp(ir::U64);
+        self.emit(ir::Op::Int { dst: one, value: 1 }, line);
+        let next = self.temp(ir::U64);
+        self.emit(ir::Op::Binary { dst: next, op: ir::BinaryOp::Add, left: current, right: one }, line);
+        self.emit(ir::Op::Assign { place: ir::Place::local(counter), src: next }, line);
+        self.cleanup(first, None, line);
+        self.emit(ir::Op::Continue, line);
+        self.emit(ir::Op::End, line);
+        self.restore(&state);
+        self.emit(ir::Op::Drop { place: ir::Place::local(counter) }, line);
+        self.emit(ir::Op::Drop { place: ir::Place::local(finish) }, line);
+        Ok(same)
+    }
+    fn slice_length(&mut self, view: usize, line: usize) -> Result<usize> {
+        let input = self.borrow(ir::Place { local: view, projections: vec![ir::Projection::Deref] }, false, line)?.0;
+        let dst = self.temp(ir::U64);
+        self.emit(ir::Op::Intrinsic { dst, name: ir::IntrinsicOp::VecLen, args: vec![input] }, line);
+        Ok(dst)
     }
     /// A shared slice reference to the elements of a sequence place.
     fn sequence_view(&mut self, place: ir::Place, ty: usize, element: usize, span: a::Span) -> Result<usize> {
@@ -278,14 +409,14 @@ impl Builder<'_, '_> {
         Ok(dst)
     }
     /// Compare two sequences of one type, or two that Rust compares element by
-    /// element: a Vec with a slice or array, and a slice with an array.
+    /// element, as Vec<String> with [&str; N].
     fn sequence_equality(&mut self, operation: &str, left_place: ir::Place, left_type: usize, right: usize,
         span: a::Span) -> Result<(usize, usize)> {
         let (left_place, target) = self.equality_referent(left_place, left_type);
         let left = self.borrow(left_place, false, span.line)?.0;
         // The other operand's own type types its literals when the two differ.
         let expected = match self.equality_hint(right) {
-            Some(hint) if self.mixed_sequences(left_type, hint).is_some() => hint,
+            Some(hint) if self.compared_elements(left_type, hint, span).is_some() => hint,
             _ => left_type,
         };
         let (right_place, right_type) = self.equality_operand(right, Some(expected), span)?;
@@ -305,14 +436,19 @@ impl Builder<'_, '_> {
                 }
             };
         }
-        let Some(element) = self.mixed_sequences(left_type, right_type) else {
+        let Some((element, other)) = self.compared_elements(left_type, right_type, span) else {
             return Err(err(span, "E_TYPE", &format!("equality operand types differ: {} and {}",
                 self.compiler.display_type(left_type), self.compiler.display_type(right_type))));
         };
         let left = self.sequence_view(ir::Place { local: left, projections: vec![ir::Projection::Deref] },
             target, element, span)?;
-        let right = self.sequence_view(right_place, right_target, element, span)?;
-        self.slice_equality(operation, left, right, element, span)
+        let right = self.sequence_view(right_place, right_target, other, span)?;
+        if element == other { return self.slice_equality(operation, left, right, element, span); }
+        let equal = self.elements_equal(left, element, right, other, span)?;
+        if operation == "==" { return Ok((equal, ir::BOOL)); }
+        let dst = self.temp(ir::BOOL);
+        self.emit(ir::Op::Unary { dst, op: ir::UnaryOp::Not, src: equal }, span.line);
+        Ok((dst, ir::BOOL))
     }
     fn slice_equality(&mut self, operation: &str, left: usize, right: usize, element: usize,
         span: a::Span) -> Result<(usize, usize)> {

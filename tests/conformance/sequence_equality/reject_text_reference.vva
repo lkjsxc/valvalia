@@ -1,0 +1,8 @@
+// expect: reject E_TYPE 7
+// witness: {"rustCode":"E0277"}
+// String compares with str and &str, not with &&str.
+pub fn probe() -> i32 {
+    let values = vec![String::from("x")];
+    let word = "x";
+    if values == [&word] { 1 } else { 0 }
+}

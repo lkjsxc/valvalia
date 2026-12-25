@@ -1,0 +1,61 @@
+// expect: value 0
+// Sequences compare when their elements do, as Vec<String> with [&str; N].
+fn names() -> Vec<String> { vec![String::from("x"), String::from("y")] }
+fn text() -> i32 {
+    let names = names();
+    if names != vec!["x", "y"] || names != ["x", "y"] || names != &["x", "y"] { return 1; }
+    if names == vec!["x"] || names == ["x", "z"] || names == ["z", "y"] { return 2; }
+    let words = vec!["x", "y"];
+    let part: &[&str] = &words;
+    if names != part || names[..] != *part || &names[..] != part || part != names { return 3; }
+    if words != names || &words != &names || words[..] != names { return 4; }
+    let fixed = [String::from("x")];
+    if fixed != ["x"] || ["x"] != fixed || fixed != words[..1] || &fixed == &["y"] { return 5; }
+    if [fixed.clone()] != [["x"]] || [names.clone()] != [vec!["x", "y"]] || fixed != ["x"; 1] { return 7; }
+    assert_eq!(fixed, ["x"]);
+    let none: Vec<&str> = Vec::new();
+    if Vec::<String>::new() != none || names == none { return 6; }
+    assert_eq!(names, "x y".split(' ').collect::<Vec<_>>());
+    assert_ne!(names, ["y", "x"]);
+    0
+}
+fn nested() -> i32 {
+    let rows = vec![names(), Vec::new()];
+    if rows != [vec!["x", "y"], vec![]] || rows != vec![vec!["x", "y"], vec![]] { return 1; }
+    if rows == [vec!["x", "y"], vec![""]] || vec![names()] != [["x", "y"]] { return 2; }
+    let bytes: Vec<Vec<u8>> = vec![vec![1, 2], vec![3, 4]];
+    if bytes != [[1, 2], [3, 4]] || bytes == [[1, 2], [3, 5]] { return 3; }
+    let names = names();
+    let borrowed: Vec<&String> = names.iter().collect();
+    if borrowed != ["x", "y"] || vec!["x", "z"] == borrowed { return 4; }
+    let nan = 0.0f64 / 0.0;
+    if vec![vec![nan]] == [[nan]] || vec![vec![0.0f64]] != [[-0.0]] { return 5; }
+    0
+}
+fn literals() -> i32 {
+    let values: Vec<u8> = vec![1, 2];
+    let views: Vec<&u8> = values.iter().collect();
+    if views != [&1, &2] || views != vec![&1, &2] || values != vec![1, 2] { return 1; }
+    let option: Option<u8> = Some(1);
+    if vec![&option] != [&Some(1)] { return 2; }
+    0
+}
+fn generic<T: PartialEq>(rows: Vec<Vec<T>>, fixed: &[[T; 1]]) -> bool { rows == fixed && !(rows != fixed) }
+fn count() -> i32 {
+    let names = names();
+    let mut equal = 0;
+    for index in 0..3 {
+        let other = vec!["x", if index == 1 { "z" } else { "y" }];
+        if names == other { equal += 1; }
+        if names != other { equal += 10; }
+    }
+    equal
+}
+pub fn probe() -> i32 {
+    if text() != 0 { return text(); }
+    if nested() != 0 { return 10 + nested(); }
+    if literals() != 0 { return 20 + literals(); }
+    if !generic(vec![vec!["q"]], &[["q"]]) || generic(vec![vec![1]], &[[2]]) || generic(vec![vec![1, 1]], &[[1]]) { return 30; }
+    if count() != 12 { return 31; }
+    0
+}

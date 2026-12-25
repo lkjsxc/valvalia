@@ -1,0 +1,4 @@
+// expect: reject E_TYPE 3
+// witness: {"rustCode":"E0277"}
+fn same<T: PartialEq, U: PartialEq>(left: Vec<T>, right: Vec<U>) -> bool { left == right }
+pub fn probe() -> i32 { if same(vec![1], vec![1]) { 1 } else { 0 } }
