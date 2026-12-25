@@ -1,0 +1,5 @@
+// expect: reject E_UNSUPPORTED
+// In Rust this is the each_ref of the array, which the library lacks, and not the trait's method.
+trait Each { fn each_ref(&self) -> usize; }
+impl Each for [usize; 2] { fn each_ref(&self) -> usize { 0 } }
+pub fn probe() -> usize { let row = [1usize, 2]; row.each_ref() }

@@ -1949,8 +1949,10 @@ such a bound [is an error](../tests/conformance/method_forms/reject_slice_unmet_
 named as one that Rust gives `Vec` and the library lacks, such as `capacity`,
 [is refused](../tests/conformance/trait_paths/reject_missing_vector_member.vva), unless its receiver form
 [comes earlier](../tests/conformance/method_forms/vector_trait_forms.vva). The same holds
-[for String](../tests/conformance/trait_paths/reject_missing_string_member.vva). The methods that Rust
-gives `str` and `[T]`, such as `trim`, `repeat`, `first` and `sort`, come after
+[for String](../tests/conformance/trait_paths/reject_missing_string_member.vva),
+[`str`](../tests/conformance/method_forms/reject_missing_str_member.vva), `[T]` and arrays. One
+[table](../src/resolve/library_owners.vva), taken from Rust 1.101's documentation, says which type owns
+each method, not the place where the library writes it. The methods that Rust gives `str` and `[T]`, such as `trim`, `repeat`, `first` and `sort`, come after
 [every trait's method](../tests/conformance/method_forms/view_methods.vva) on String, Vec or an array
 itself, also in [a path such as `String::repeat`](../tests/conformance/trait_paths/view_paths.vva). A trait written for `str` or `[T]` competes with them
 [by receiver form](../tests/conformance/method_forms/view_trait_forms.vva).

@@ -133,6 +133,7 @@ gate_parallel_suites() {
     parallel_step 1 core-facade timeout --kill-after=10s "${check_timeout[600]}" bash tools/core-facade-test.sh "$check_binary"
     parallel_step 1 query-signature timeout --kill-after=10s "${check_timeout[600]}" bash tools/query-signature-test.sh "$check_binary"
     parallel_step 1 generated-source timeout --kill-after=10s "${check_timeout[600]}" bash tools/generated-source-test.sh "$check_binary"
+    parallel_step 1 library-owners timeout --kill-after=10s "${check_timeout[600]}" bash tools/library-owners-test.sh "$check_binary"
     parallel_step 1 macro-argument-places timeout --kill-after=10s "${check_timeout[300]}" bash tools/macro-argument-place-test.sh "$check_binary"
     parallel_step 1 partial-check timeout --kill-after=10s "${check_timeout[1500]}" bash tools/partial-check-test.sh "$check_binary"
     parallel_step 1 fragment-integrity timeout --kill-after=10s "${check_timeout[600]}" bash tools/fragment-integrity-test.sh "$check_binary"

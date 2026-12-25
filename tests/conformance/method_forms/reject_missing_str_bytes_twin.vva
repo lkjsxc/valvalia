@@ -1,0 +1,5 @@
+// expect: reject E_UNSUPPORTED
+// The library has trim_ascii for a slice of bytes. That is no body for the one of str.
+trait Count { fn trim_ascii(&self) -> usize; }
+impl Count for str { fn trim_ascii(&self) -> usize { 0 } }
+pub fn probe() -> usize { " a ".trim_ascii() }

@@ -1,0 +1,5 @@
+// expect: reject E_UNSUPPORTED
+// Rust gives is_ascii to a slice of bytes, and not to one of other elements.
+trait Plain { fn is_ascii(&self) -> usize; }
+impl Plain for [u8] { fn is_ascii(&self) -> usize { 0 } }
+pub fn probe() -> usize { let row = [1u8, 2]; let view: &[u8] = &row; view.is_ascii() }

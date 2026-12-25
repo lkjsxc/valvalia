@@ -365,19 +365,17 @@ impl Builder<'_, '_> {
             else { methods::receiver(&self.compiler.types[base].kind) };
         let builtin = supplied(kind, name);
         if builtin == Supplied::Always { return self.builtin_selection(base, &references, name, expression, span); }
-        let string = self.library_string(base, span);
-        if methods::missing_member(&self.compiler.types, base, string, name) {
-            if let Some(form) = methods::missing_form(name) {
+        if let Some(missing) = self.missing_member(base, name, span) {
+            if let Some(own) = missing.rank(&references) {
                 // Only a trait's method in an earlier form comes before the one that is missing.
-                let own = adapted_rank(&references, references.len(), None, form);
                 if let Some((rank, ambiguous, selection)) =
                     self.earliest_method(&owners, &references, true, blanket, false, name, expression, span)? {
-                    if own.is_none_or(|own| rank < own) {
+                    if rank < own {
                         if ambiguous { return Err(err(span, "E_TRAIT", &format!("method {name} is ambiguous between traits of the receiver and its reference"))); }
                         return Ok(Some(selection));
                     }
                 }
-                return Err(methods::missing_problem(string, name, span));
+                return Err(missing.problem(name, span));
             }
         }
         let own = self.contested(base, &references, builtin, name, expression, span)?;

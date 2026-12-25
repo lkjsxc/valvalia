@@ -533,10 +533,9 @@ impl super::Builder<'_, '_> {
                 else { candidates.push((index, candidate, substitutions.clone())); }
             }
         }
-        let string = self.library_string(receiver, span);
         // What a generic body chose from its bounds stays.
-        if fixed.is_none() && !candidates.is_empty() && super::methods::missing_member(&self.compiler.types, receiver, string, name) {
-            return Err(super::methods::missing_problem(string, name, span));
+        if fixed.is_none() && !candidates.is_empty() {
+            if let Some(missing) = self.missing_member(receiver, name, span) { return Err(missing.problem(name, span)); }
         }
         if !inherent.is_empty() { candidates = inherent; }
         else if !provided.is_empty() { candidates = provided; }
