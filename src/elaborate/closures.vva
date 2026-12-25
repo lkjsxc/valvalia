@@ -1621,7 +1621,7 @@ impl Builder<'_, '_> {
                 return_annotated: declared_result.is_some(),
                 scoped_body: super::scoped_locals::Body::default(),
                 typed_bindings: Vec::new(),
-                promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
+                promoted: BTreeSet::new(), lasting: BTreeSet::new(), reserving: None, reserved: None, extended: BTreeSet::new(), initializer_start: 0usize,
                 sub: entry.substitutions.clone(),
                 bindings,
                 guard_aliases: BTreeMap::new(),
@@ -1858,10 +1858,7 @@ impl Builder<'_, '_> {
                 return Err(err(span, "E_TYPE", "callable result type differs"));
             }
             let receiver = self.borrow(erased_place, false, span.line)?;
-            let mut values = Vec::new();
-            for (argument, parameter) in args.iter().zip(&params) {
-                values.push(self.expr(*argument, Some(*parameter))?.0);
-            }
+            let values = self.typed_arguments(args, &params, span.line)?;
             let dst = self.temp(result);
             self.emit(ir::Op::Invoke { dst, callee: receiver.0, args: values }, span.line);
             return Ok((dst, result));
@@ -1924,9 +1921,7 @@ impl Builder<'_, '_> {
             }
         };
         let mut values = vec![receiver.0];
-        for (argument, ty) in args.iter().zip(&signature.arguments) {
-            values.push(self.expr(*argument, Some(*ty))?.0);
-        }
+        for value in self.typed_arguments(args, &signature.arguments, span.line)? { values.push(value); }
         let function = self.compiler.closure_entry(ty, requested, span)?;
         let item = match self.compiler.closures.entries.get(&erased_type) {
             Some(entry) if entry.expression.is_none()

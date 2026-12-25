@@ -1922,7 +1922,7 @@ impl Compiler<'_> {
             return_annotated: true,
             scoped_body: scoped_locals::Body::default(),
             typed_bindings: Vec::new(),
-            promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
+            promoted: BTreeSet::new(), lasting: BTreeSet::new(), reserving: None, reserved: None, extended: BTreeSet::new(), initializer_start: 0usize,
             sub: instance.substitutions.clone(),
             bindings,
             guard_aliases: BTreeMap::new(),
@@ -2132,6 +2132,9 @@ struct Builder<'a, 'b> {
     /// Of the let statement being lowered: the expressions whose temporaries
     /// outlive it, the locals that hold them, and its first local.
     lasting: BTreeSet<a::ExprId>,
+    /// The argument being evaluated and those after it, and the reborrow it reserved.
+    reserving: Option<(a::ExprId, Vec<a::ExprId>)>,
+    reserved: Option<receivers::Receiver>,
     extended: BTreeSet<usize>,
     initializer_start: usize,
     sub: BTreeMap<String, usize>,
@@ -3254,7 +3257,21 @@ impl Builder<'_, '_> {
                         ir::TypeKind::Ref { mutable: true, .. }
                     )
                 });
-                self.borrow(place, mutable, line)?
+                let later = match &self.reserving {
+                    Some((argument, later)) if *argument == id && mutable && expected == Some(source) => Some(later.clone()),
+                    _ => None,
+                };
+                if let Some(later) = later {
+                    let receiver = self.reserve_receiver(place, true, &later, line)?;
+                    let borrowed = receiver.local();
+                    if receiver.waits() {
+                        self.reserved = Some(receiver);
+                        return Ok((borrowed, source));
+                    }
+                    (borrowed, source)
+                } else {
+                    self.borrow(place, mutable, line)?
+                }
             } else {
                 self.read(place, line)?
             }
@@ -5432,6 +5449,7 @@ impl Builder<'_, '_> {
             if !erased { sub = known; }
         }
         let mut values = Vec::new();
+        let mut waiting: Vec<(usize, receivers::Receiver)> = Vec::new();
         for i in 0..args.len() {
             let declared = target.params[i].ty;
             let mut parameter = self.compiler.resolve(declared, &sub).ok();
@@ -5463,7 +5481,9 @@ impl Builder<'_, '_> {
                 parameter = self.compiler.resolve(declared, &sub).ok();
             }
             if static_values::declared(self.compiler.source, declared) { self.note_constants(args[i]); }
-            let value = self.expr(args[i], parameter)?;
+            // The arms of `par` run later, so they reserve nothing.
+            let later = if deferred.is_some() { Vec::new() } else { args[i + 1usize..].to_vec() };
+            let (value, reserved) = self.argument(args[i], parameter, later)?;
             if !self
                 .compiler
                 .infer_argument_bindings(declared, value.1, &mut sub)?
@@ -5472,8 +5492,17 @@ impl Builder<'_, '_> {
             }
             let parameter = self.compiler.resolve(declared, &sub).ok();
             let argument_span = self.compiler.source.exprs[args[i]].span;
+            if let Some(receiver) = reserved {
+                waiting.push((i, receiver));
+                values.push(value.0);
+                continue;
+            }
             let value = self.coerce_value(value, parameter, argument_span)?;
             values.push(value.0);
+        }
+        for (i, receiver) in waiting {
+            let argument_span = self.compiler.source.exprs[args[i]].span;
+            values[i] = self.claim_receiver(receiver, argument_span.line)?;
         }
         if let Some(inferred) = context.inferred {
             self.infer_type_matches(target.result, inferred, &mut sub)?;
