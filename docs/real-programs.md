@@ -493,7 +493,7 @@ therefore the first conservative stage of item diagnostics after source refusal,
 with exact recovery ownership and dependency accounting.
 
 The initial implementation made `check` emit a non-authorizing `VALVALIA_ITEMS`
-report. Refused regions retain tombstones, and uncertain names, imports, macros
+report; since 2026-12-26 `check --items` asks for it. Refused regions retain tombstones, and uncertain names, imports, macros
 and coherence inputs poison affected lookups. Eligible nongeneric free functions
 and their complete direct-call closures are reparsed from the exact loaded source
 bytes. Their recorded bindings must agree with the original declaration context

@@ -217,7 +217,7 @@ function main() {
   const witness = value => {const key=JSON.stringify(value); if(!witnessIds.has(key)){witnessIds.set(key,witnesses.length);witnesses.push(value);}return witnessIds.get(key);};
   const capture = (command, enabled) => {
     const stem=command.root+'-'+command.mode, dir=path.join(output,enabled?'on':'off');
-    const args=command.args.map(a=>a==='$LIBRARY'?library:a); if(enabled)args.push('--blocker-sets');
+    const args=command.args.map(a=>a==='$LIBRARY'?library:a); args.push(enabled?'--blocker-sets':'--items');
     const stdout=fs.openSync(path.join(dir,stem+'.out'),'wx'), stderr=fs.openSync(path.join(dir,stem+'.err'),'wx');
     const env={...process.env}; delete env.OUT_DIR;
     const begin=process.hrtime.bigint(); let run;

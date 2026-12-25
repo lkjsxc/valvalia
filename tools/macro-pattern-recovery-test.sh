@@ -33,7 +33,7 @@ for mode in off on; do
         source="$work/$specimen.vva"
         cp "tests/fixtures/macro_patterns_recovery/$specimen.vva" "$source"
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
             > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$specimen/$mode lost whole-source refusal"
         "$work/verify" "$source" "$specimen" < "$work/error" > "$work/verified" 2> "$work/verifier-error" \

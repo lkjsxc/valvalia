@@ -89,7 +89,7 @@ for mode in off on; do
     for name in "${cases[@]}"; do
         source="$work/cases/$name.vva"
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
             > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode source refusal"
         sed "s/@I64_DEFAULT_LINE@/$i64_default/" "tests/fixtures/partial_nominal_derive/$name.expect" | cat - "$work/error" |

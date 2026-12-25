@@ -79,7 +79,7 @@ refuse_edit() {
 }
 applied_item_blocked() {
     local source=$1 library_dir=$2 mode=$3 reason=$4 name=${5:-probe} status=0 catalog cause
-    "$compiler" check "$source" --library-dir "$library_dir" --debug-assertions "$mode" --no-store \
+    "$compiler" check --items "$source" --library-dir "$library_dir" --debug-assertions "$mode" --no-store \
         > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail "$source/$mode source refusal"
     catalog=$(sed -n 's/^VALVALIA_ITEMS //p' "$work/error")
@@ -124,7 +124,7 @@ for mode in off on; do
     for name in "${cases[@]}"; do
         source="$work/cases/$name.vva"
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
             > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode source refusal"
         cat "tests/fixtures/trait_contract/$name.expect" "$work/error" |
@@ -153,7 +153,7 @@ for mode in off on; do
     source="$work/cases/wrong_body.vva"
     cause='5:5: E_TYPE function result type differs: type mismatch: expected bool, found i64; help: make the expression and its declared context use the same type'
     status=0
-    "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+    "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
         > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail 'ordinary wrong default accepted'
     grep -Fqx -- "$source:$cause" "$work/error" || fail 'ordinary wrong default lost exact type error'

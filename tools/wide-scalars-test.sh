@@ -23,7 +23,7 @@ cleanup() {
     local status=$?
     trap - EXIT HUP INT TERM
     if ((status)) && [[ -s $work/error ]]; then
-        sed '/^VALVALIA_ITEMS /d' "$work/error" | head -n 25 >&2 || true
+        head -n 25 "$work/error" >&2 || true
     fi
     if [[ ${VALVALIA_WIDE_SCALARS_KEEP:-0} == 1 ]]; then
         printf 'retained_fixture=%s\n' "$work" >&2

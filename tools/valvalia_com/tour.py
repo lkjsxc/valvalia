@@ -164,9 +164,9 @@ def run(command, cwd):
 
 
 def diagnostics(stdout, stderr):
-    """Human diagnostic lines; the machine-readable item report is omitted."""
+    """The diagnostic lines of one compiler run."""
     text = (stdout + stderr).decode("utf-8")
-    return "\n".join(line for line in text.split("\n") if line and not line.startswith("VALVALIA_ITEMS "))
+    return "\n".join(line for line in text.split("\n") if line)
 
 
 def verify(compiler, tour_dir):

@@ -376,7 +376,7 @@ for mode in off on; do
     for name in poison replay; do
         args=(--source-dir "$work/partial" --library-dir "$root/library" --macro-provider leaf:atoms=leaf.vva --no-store --debug-assertions "$mode")
         status=0
-        "$compiler" check "$name.vva" "${args[@]}" --stats > "$work/compiler.output" 2> "$work/$name-$mode.catalog" || status=$?
+        "$compiler" check --items "$name.vva" "${args[@]}" --stats > "$work/compiler.output" 2> "$work/$name-$mode.catalog" || status=$?
         [[ $status == 1 && ! -s $work/compiler.output ]] || fail 'partial check status'
         "$work/verify" "$work/partial" "$name" < "$work/$name-$mode.catalog" > "$work/verifier.output" 2> "$work/verifier.error" || fail "$name $mode partial catalog"
         for command in ir build; do

@@ -86,7 +86,7 @@ for mode in off on; do
     for name in "${cases[@]}"; do
         source="$work/cases/$name.vva"
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
             > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode source refusal"
         cat "tests/fixtures/container_closure/$name.expect" "$work/error" |
@@ -149,7 +149,7 @@ for mutation in field body; do
     ! cmp -s "$library/string.vva" "$work/library-$mutation/string.vva" || fail "$mutation library mutant did not change source"
     for mode in off on; do
         status=0
-        "$compiler" check "$work/cases/string.vva" --library-dir "$work/library-$mutation" --debug-assertions "$mode" --no-store \
+        "$compiler" check --items "$work/cases/string.vva" --library-dir "$work/library-$mutation" --debug-assertions "$mode" --no-store \
             > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$mutation library supplied checked source"
         cat tests/fixtures/container_closure/library_refused.expect "$work/error" | \
@@ -198,7 +198,7 @@ awk '{ if ($0 == "        String::from_str(value)") print "        let n = 8i64;
 audit_controls=0
 for mode in off on; do
     status=0
-    "$compiler" check "$work/cases/opaque_constructor.vva" --library-dir "$work/library-scalar" \
+    "$compiler" check --items "$work/cases/opaque_constructor.vva" --library-dir "$work/library-scalar" \
         --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail 'open scalar member supplied checked source'
     cat tests/fixtures/container_closure/library_open_scalar.expect "$work/error" | \
@@ -242,7 +242,7 @@ cp tests/fixtures/container_closure_controls/hidden_helper.vva "$work/cases/hidd
 hidden_helper_inventories=0 hidden_helper_values=0
 for mode in off on; do
     status=0
-    "$compiler" check "$work/cases/hidden_helper.vva" --library-dir "$work/library-hidden-helper" \
+    "$compiler" check --items "$work/cases/hidden_helper.vva" --library-dir "$work/library-hidden-helper" \
         --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail 'known hidden helper supplied checked source'
     cat tests/fixtures/container_closure_controls/hidden_helper.expect "$work/error" | \
@@ -271,7 +271,7 @@ done
 for mode in off on; do
     for name in source_drop_before source_drop_after; do
         source="$work/cases/$name.vva"
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
             > "$work/output" 2> "$work/error" || fail "$name/$mode ordinary whole-source checking"
         [[ ! -s $work/output && ! -s $work/error ]] || fail "$name/$mode whole-source checking was not silent"
         source_drop_checks=$((source_drop_checks + 1))
@@ -292,7 +292,7 @@ for mode in off on; do
     done
     source="$work/cases/source_drop_hidden.vva"
     status=0
-    "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+    "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
         > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail "$mode hidden source destructor did not refuse"
     cat tests/fixtures/container_closure_controls/source_drop_hidden.expect "$work/error" |
@@ -330,7 +330,7 @@ done
 for mode in off on; do
     source="$work/cases/unrelated_option_partial.vva"
     status=0
-    "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+    "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
         > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail "$mode unrelated generic nominal source refusal"
     cat tests/fixtures/container_closure_controls/unrelated_option_partial.expect "$work/error" |
@@ -358,7 +358,7 @@ unrelated_option_audits=0
 for mode in off on; do
     source="$work/cases/unrelated_option_audit.vva"
     status=0
-    "$compiler" check "$source" --library-dir "$work/library-scalar" --debug-assertions "$mode" --no-store \
+    "$compiler" check --items "$source" --library-dir "$work/library-scalar" --debug-assertions "$mode" --no-store \
         > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail "$mode generic-provider audit source refusal"
     cat tests/fixtures/container_closure_controls/unrelated_option_audit.expect "$work/error" |
@@ -393,7 +393,7 @@ for mode in off on; do
         source="$work/cases/byvalue_$name.vva"
         cp "tests/fixtures/container_closure_controls/byvalue_$name.vva" "$source"
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
             > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode hidden provider supplied whole source"
         cat "tests/fixtures/container_closure_controls/byvalue_$name.expect" "$work/error" | \
@@ -450,7 +450,7 @@ for mode in off on; do
     done
     source="$work/cases/alias_provider_hidden.vva"
     status=0
-    "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+    "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
         > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail 'hidden alias provider supplied checked whole source'
     cat tests/fixtures/container_closure_controls/alias_provider_hidden.expect "$work/error" | \
@@ -490,7 +490,7 @@ for mode in off on; do
     done
     source="$work/cases/generic_provider_hidden.vva"
     status=0
-    "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+    "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
         > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail 'hidden generic provider supplied checked whole source'
     cat tests/fixtures/container_closure_controls/generic_provider_hidden.expect "$work/error" | \
@@ -509,7 +509,7 @@ named_generic_inventories=0
 for mode in off on; do
     source="$work/cases/named_generic_poisoned.vva"
     status=0
-    "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+    "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
         > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail "$mode named generic source refusal"
     cat tests/fixtures/container_closure_controls/named_generic_poisoned.expect "$work/error" | \
@@ -530,7 +530,7 @@ for mode in off on; do
         source="$work/cases/$name.vva"
         cp "tests/fixtures/container_closure_controls/$name.vva" "$source"
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
             > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode text receiver supplied whole source"
         cat "tests/fixtures/container_closure_controls/$name.expect" "$work/error" | \

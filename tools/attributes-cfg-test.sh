@@ -341,7 +341,7 @@ VVA
     > "$work/output" 2> "$work/error"
 partial_check() {
     local kind=$1 code=$2
-    refuse "$code" "$compiler" check partial.vva --source-dir "$work/source" \
+    refuse "$code" "$compiler" check --items partial.vva --source-dir "$work/source" \
         --library-dir "$library" --debug-assertions "$setting" --no-store
     cp "$work/error" "$work/partial-error"
     if grep -q ': E_PARSE ' "$work/partial-error"; then fail "$specimen became a parser refusal"; fi

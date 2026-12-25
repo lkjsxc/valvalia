@@ -84,7 +84,7 @@ for mode in "${modes[@]}"; do
     for name in "${refused[@]}"; do
         source=$fixtures/$name.vva
         status=0
-        "$compiler" check "$source" "${flags[@]}" > "$work/output" 2> "$work/error" || status=$?
+        "$compiler" check --items "$source" "${flags[@]}" > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$mode/$name refusal"
         primary=$(head -n 1 "$work/error")
         for engine in native interpreter; do
@@ -124,7 +124,7 @@ for mode in "${modes[@]}"; do
         for name in "${admitted[@]}" "${valvalia_only[@]}" "${refused[@]}"; do
             source=$fixtures/$name.vva
             status=0
-            "$baseline" check "$source" "${flags[@]}" > "$work/output" 2> "$work/error" || status=$?
+            "$baseline" check --items "$source" "${flags[@]}" > "$work/output" 2> "$work/error" || status=$?
             [[ $status == 1 && ! -s $work/output ]] || fail "$mode/$name historical refusal"
             "$work/verify" "$source" "$name" before "$(<"$source")" < "$work/error" > "$work/catalog" \
                 || fail "$mode/$name historical inventory"

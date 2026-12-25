@@ -3115,9 +3115,18 @@ fn blocked_declarations(program: &a::Program, problem: a::Diagnostic, failures: 
     if measurement { report.text.push('\n'); report.text.push_str(&observed); }
     report
 }
-pub fn analyze(source: &SourceReport) -> Report { analyze_mode(source, false) }
-pub fn measure(source: &SourceReport) -> Report { analyze_mode(source, true) }
-fn analyze_mode(source: &SourceReport, measurement: bool) -> Report {
+pub fn analyze(source: &SourceReport) -> Report { analyze_mode(source, true, false) }
+pub fn measure(source: &SourceReport) -> Report { analyze_mode(source, true, true) }
+/// The errors that a pass which stopped early did not reach: broken imports, names
+/// refused inside a body, and type errors of closed scalar items. Why an item stays blocked is left to the
+/// item report, so no E_BLOCKED line is added here.
+pub fn further_problems(source: &SourceReport) -> Vec<a::Diagnostic> { analyze_mode(source, false, false).problems }
+fn scalar_inputs(selected: &[usize], plans: &[Option<Plan>]) -> bool {
+    selected.iter().all(|selected| {
+        match &plans[*selected] { Some(plan) => !plan.structural, None => false }
+    })
+}
+fn analyze_mode(source: &SourceReport, report_items: bool, measurement: bool) -> Report {
     if source.diagnostics.is_empty() { return finish(&source.program, Vec::new(), &source.recovery, Vec::new()); }
     let mut program = source.program.clone();
     crate::resolve::bind_lexical_scopes(&mut program);
@@ -3182,19 +3191,18 @@ fn analyze_mode(source: &SourceReport, measurement: bool) -> Report {
         let mut record = Record { function: index, status: "blocked".to_string(), failure: None, dependencies };
         match closure(index, &plans, &refused, &first) {
             Err(failure) => record.failure = Some(failure),
+            // Without a report only a refusal of closed scalar inputs matters.
+            Ok(selected) if !report_items && !scalar_inputs(&selected, &plans) => (),
             Ok(selected) => match replay(source, &program, &selected, &plans, None, false) {
                 Err(reason) => record.failure = Some(complete_context(&first, &reason)),
                 Ok(projected) => match crate::frontend::check_item_replay(&projected, true) {
                     Ok(_) => record.status = "checked".to_string(),
                     Err(problem) => {
                         let problem = located(&program, problem);
-                        let scalar_inputs = selected.iter().all(|selected| {
-                            match &plans[*selected] { Some(plan) => !plan.structural, None => false }
-                        });
                         // Structural operations can need omitted library or trait
                         // declarations even when the isolated diagnostic is E_TYPE.
                         // Only closed primitive inputs justify a new local refusal.
-                        if scalar_inputs && matches!(problem.code.as_str(), "E_TYPE" | "E_BORROW") {
+                        if scalar_inputs(&selected, &plans) && matches!(problem.code.as_str(), "E_TYPE" | "E_BORROW") {
                             let own = owns_problem(source, program.functions[index].span, &problem);
                             record.status = if own { "rejected".to_string() } else { "blocked".to_string() };
                             record.failure = Some(Failure { nominal: false, cause: problem.clone(),
@@ -3219,6 +3227,20 @@ fn analyze_mode(source: &SourceReport, measurement: bool) -> Report {
             record.dependencies.clear();
         }
         records.push(record);
+    }
+    if !report_items {
+        // An item keeps its own cause, such as an ambiguous name in its body, only
+        // if the nominal pass below cannot check it. Every other item is settled.
+        let mut open = Vec::new();
+        for record in records {
+            let own = match &record.failure {
+                Some(failure) => record.status == "blocked" && failure.cause.code != "E_BLOCKED"
+                    && !source.diagnostics.contains(&failure.cause) && !problems.contains(&failure.cause),
+                None => false,
+            };
+            if own { open.push(record); }
+        }
+        records = open;
     }
     let mut nominal_plans: Vec<Option<Plan>> = vec![None; program.functions.len()];
     let mut nominal_refused: Vec<Option<Failure>> = vec![None; program.functions.len()];
@@ -3328,6 +3350,9 @@ fn analyze_mode(source: &SourceReport, measurement: bool) -> Report {
         if let Some(failure) = &row.failure {
             if !source.diagnostics.contains(&failure.cause) { append_problem(&mut problems, failure.cause.clone()); }
         }
+    }
+    if !report_items {
+        return Report { text: String::new(), checked: 0usize, blocked: 0usize, rejected: 0usize, problems };
     }
     let observed = if measurement { blockers::measure(&inspector, &records) } else { String::new() };
     let mut report = finish(&program, records, &failures, problems);

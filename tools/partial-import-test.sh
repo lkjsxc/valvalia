@@ -113,7 +113,7 @@ for mode in off on; do
     for name in "${cases[@]}"; do
         source="$work/cases/$name.vva"
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store --stats > "$work/output" 2> "$work/error" || status=$?
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store --stats > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$name $mode retained source refusal"
         "$work/verify" "$source" "$name" < "$work/error" > "$work/verified" 2> "$work/verifier-error" || fail "$name $mode exact item report"
         cat "$work/verified"

@@ -46,7 +46,7 @@ inventories=0
 capture() {
     local producer=$1 root=$2 label=$3 mode=$4 kind=$5 path=$6 status=0
     shift 6
-    (cd "$work/$root"; "$producer" check "$@" --debug-assertions "$mode" --no-store) \
+    (cd "$work/$root"; "$producer" check --items "$@" --debug-assertions "$mode" --no-store) \
         > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail "$label/$mode did not retain refusal"
     grep -Fq 'E_UNSUPPORTED unsupported construct: unsafe' "$work/error" || fail 'lost unsafe cause'
@@ -99,14 +99,14 @@ for expression in 's/#item=0/#item=999/g' 's/#item=1/#item=0/g'; do
 done
 if [[ -n $baseline ]]; then
     status=0
-    (cd "$work/root-a"; "$baseline" check main.vva --source-dir . --library-dir "$library" --no-store) \
+    (cd "$work/root-a"; "$baseline" check --items main.vva --source-dir . --library-dir "$library" --no-store) \
         > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail 'baseline source refusal'
     if "$work/verify" source-grown ./shared.vva < "$work/error" > "$work/output" 2> "$work/verifier-error"; then
         fail 'old global identity unexpectedly passed'
     fi
     status=0
-    (cd "$work/namespace"; "$baseline" check lib.vva --source-dir "$work/namespace" --library-dir "$work/namespace" --no-store) \
+    (cd "$work/namespace"; "$baseline" check --items lib.vva --source-dir "$work/namespace" --library-dir "$work/namespace" --no-store) \
         > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail 'baseline namespace refusal'
     if "$work/verify" namespace "$work/namespace/lib.vva" < "$work/error" > "$work/output" 2> "$work/verifier-error"; then

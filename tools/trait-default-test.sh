@@ -85,7 +85,7 @@ for mode in off on; do
     for name in "${cases[@]}"; do
         source="$work/cases/$name.vva"
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
             > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode source refusal"
         "$work/verify" "$source" "$name" after "$(<"$source")" < "$work/error" \
@@ -96,7 +96,7 @@ for mode in off on; do
         inventories=$((inventories + 1))
         if [[ -n $baseline ]]; then
             status=0
-            "$baseline" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+            "$baseline" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
                 > "$work/output" 2> "$work/error" || status=$?
             [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode baseline refusal"
             "$work/verify" "$source" "$name" before "$(<"$source")" < "$work/error" \
@@ -115,7 +115,7 @@ for mode in off on; do
     source="$work/cases/wrong_body.vva"
     cause='5:5: E_TYPE function result type differs: type mismatch: expected bool, found i64; help: make the expression and its declared context use the same type'
     status=0
-    "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+    "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
         > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail 'ordinary wrong default accepted'
     grep -Fqx -- "$source:$cause" "$work/error" || fail 'ordinary wrong default lost exact type error'
@@ -123,7 +123,7 @@ for mode in off on; do
     if [[ -n $baseline ]]; then
         cp "$work/error" "$work/type-error"
         status=0
-        "$baseline" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+        "$baseline" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
             > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail 'baseline wrong default accepted'
         cmp "$work/type-error" "$work/error" || fail 'ordinary wrong-body diagnostic changed'

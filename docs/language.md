@@ -4272,9 +4272,11 @@ output written independently of that boundary, or crash recovery.
 ### Item diagnostics after a source refusal
 
 A source refusal remains authoritative: the command fails and publishes no
-checked IR, executable or execution authority. The `check` command additionally emits
-`VALVALIA_ITEMS` followed by a schema-1 JSON report of independent function
-checks. This report cannot replace the ordinary successful source check. Fully
+checked IR, executable or execution authority. `check` prints the refusal alone.
+`check --items` adds `VALVALIA_ITEMS` followed by a schema-1 JSON report of
+independent function checks, and an `E_BLOCKED` line for each implementation
+header that keeps an item from being checked. The report types each function
+again without the refused source, so it takes longer than the refusal. This report cannot replace the ordinary successful source check. Fully
 valid inputs retain their existing checking and output behavior.
 
 The report inventories retained non-library function definitions with bodies.

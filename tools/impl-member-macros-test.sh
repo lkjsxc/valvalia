@@ -15,7 +15,7 @@ for mode in off on; do
     done
     while IFS='|' read -r name expected; do
         input="$cases/$name.vva"
-        if "$compiler" check "$input" --library-dir library --no-store --debug-assertions "$mode" \
+        if "$compiler" check --items "$input" --library-dir library --no-store --debug-assertions "$mode" \
             > "$work/output" 2> "$work/error"; then
             printf 'unexpected admission for %s/%s\n' "$name" "$mode" >&2
             exit 1

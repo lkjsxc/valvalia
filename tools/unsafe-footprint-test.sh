@@ -81,7 +81,7 @@ for mode in off on; do
     for name in "${cases[@]}"; do
         source="$work/cases/$name.vva"
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode source refusal"
         "$work/verify" "$source" "$name" after "$(<"$source")" < "$work/error" > "$work/catalog" 2> "$work/verifier-error" || fail "$name/$mode exact catalog/owner/cause/namespace/coherence"
         cp "$work/error" "$work/$name-$mode.check"
@@ -90,7 +90,7 @@ for mode in off on; do
         inventories=$((inventories + 1))
         if [[ -n $baseline ]]; then
             status=0
-            "$baseline" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
+            "$baseline" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
             [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode baseline refusal"
             "$work/verify" "$source" "$name" before "$(<"$source")" < "$work/error" > "$work/catalog-before" 2> "$work/verifier-error" || fail "$name/$mode baseline exact inventory"
             cmp "$work/catalog-before" "$work/catalog" || fail 'ordinary diagnostics or authored identities/owners changed'

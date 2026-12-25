@@ -40,7 +40,7 @@ for mode in off on; do
         name=$(basename "$source" .vva)
         [[ $name != valid ]] || continue
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
             > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode whole-source refusal"
         "$work/verify" "$source" "$name" after "$(<"$source")" < "$work/error" > "$work/catalog" 2> "$work/verifier-error" \
@@ -51,7 +51,7 @@ for mode in off on; do
         inventories=$((inventories + 1))
         if [[ -n $baseline ]]; then
             status=0
-            "$baseline" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+            "$baseline" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
                 > "$work/output" 2> "$work/error" || status=$?
             [[ $status == 1 && ! -s $work/output ]] || fail 'baseline source refusal'
             "$work/verify" "$source" "$name" before "$(<"$source")" < "$work/error" > "$work/catalog-before" 2> "$work/verifier-error" \

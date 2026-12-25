@@ -135,10 +135,59 @@ printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"probe","sou
     > "$work/receiver-edit-request"
 checks=0
 refusals=0
+# The report is an addition on request: without --items the same refusal, without the
+# report and without the overlap lines that explain its blocked items.
+plain_refusal() {
+    local source=$1 mode=$2 status=0
+    "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/plain-error" || status=$?
+    [[ $status == 1 && ! -s $work/output ]] || fail "$source/$mode plain check kept no source refusal"
+    grep -v -e '^VALVALIA_' -e ': E_BLOCKED implementation header may overlap the independent item closure$' "$work/error" |
+        cmp - "$work/plain-error" || fail "$source/$mode --items changed the refusal"
+}
+# An item may not borrow an implementation from another item's closure: `implicit`
+# needs `impl Tr for u32`, which only the closure of `explicit` records.
+cat > "$work/closure-peer.vva" <<'VVA'
+trait Tr { fn go(self) -> u32; }
+impl Tr for u32 { fn go(self) -> u32 { self } }
+fn apply<T: Tr>(value: T) -> u32 { value.go() }
+fn explicit() -> u32 { apply::<u32>(1u32) }
+fn implicit() -> u32 { apply(2u32) }
+fn broken() { println!("requires stdout"); }
+fn main() {}
+VVA
+# Resolution stops at the unknown type; the refusal still names the later type error.
+cat > "$work/early-stop.vva" <<'VVA'
+struct S { v: u32 }
+impl S {
+    fn a(&self) -> u32 { let x: Missing = 1u32; x }
+    fn b(&self) -> u32 { 2u32 }
+}
+fn wrong() -> u32 { true }
+fn main() {}
+VVA
+# A name refused only inside a body is an error of its own, not a detail of the report.
+cp tests/fixtures/partial_check/import_ambiguity.vva "$work/body-name.vva"
+cp tests/fixtures/partial_check/import_inner_ambiguity.vva "$work/body-item.vva"
+for name in closure-peer early-stop body-name body-item; do
+    if "$compiler" check --items "$work/$name.vva" --library-dir "$library" --no-store > "$work/output" 2> "$work/error"; then
+        fail "$name was accepted"
+    fi
+    plain_refusal "$work/$name.vva" on
+    ! grep -q '^VALVALIA_ITEMS' "$work/plain-error" || fail "$name printed a report nobody asked for"
+    if [[ $name == early-stop ]]; then
+        grep -q ':3:33: E_NAME unresolved name Missing$' "$work/plain-error" &&
+            grep -q ':6:1: E_TYPE function result type differs' "$work/plain-error" || fail "$name lost an error"
+    elif [[ $name == body-* ]]; then
+        grep -q ': E_NAME ambiguous glob import ' "$work/plain-error" || fail "$name lost an error"
+    else
+        grep -Eq '"name":"explicit","status":"checked"' "$work/error" &&
+            grep -Eq '"name":"implicit","status":"blocked"' "$work/error" || fail "$name item status"
+    fi
+done
 for mode in on off; do
     expected=42
     if [[ $mode == off ]]; then expected=17; fi
-    "$compiler" check "$work/cases/valid.vva" --library-dir "$library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error"
+    "$compiler" check --items "$work/cases/valid.vva" --library-dir "$library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error"
     [[ ! -s $work/output && ! -s $work/error ]] || fail "valid $mode check changed its silent contract"
     "$compiler" ir "$work/cases/valid.vva" --library-dir "$library" --debug-assertions "$mode" --no-store -o "$work/valid-$mode.vvair" > "$work/output" 2> "$work/error"
     for engine in native interpreter; do
@@ -166,14 +215,14 @@ for mode in on off; do
         if [[ $variant == library ]]; then selected_library="$work/library-mutant"
         else source="$work/$variant-mutant.vva"; fi
         status=0
-        "$compiler" check "$source" --library-dir "$selected_library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
+        "$compiler" check --items "$source" --library-dir "$selected_library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$variant mutant $mode kept no source refusal"
         "$work/verify" "$source" "grow_${variant}_mutant" < "$work/error" || fail "$variant mutant $mode item check"
     done
     for variant in duplicate blanket qualifier alias destructor; do
         source="$work/receiver-$variant.vva"
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "receiver $variant $mode kept no source refusal"
         "$work/verify" "$source" "receiver_$variant" < "$work/error" 2> "$work/verifier-error" ||
             fail "receiver $variant $mode item check"
@@ -181,15 +230,16 @@ for mode in on off; do
     for variant in duplicate header semantic; do
         source="$work/retained-impl-$variant.vva"
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "retained implementation $variant $mode kept no source refusal"
         "$work/verify" "$source" "retained_impl_$variant" < "$work/error" 2> "$work/verifier-error" ||
             fail "retained implementation $variant $mode item check"
+        plain_refusal "$source" "$mode"
     done
     for variant in same opaque drop; do
         source="$work/scoped-coherence-$variant.vva"
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "scoped coherence $variant $mode kept no source refusal"
         "$work/verify" "$source" "scoped_coherence_$variant" < "$work/error" 2> "$work/verifier-error" ||
             fail "scoped coherence $variant $mode item check"
@@ -197,7 +247,7 @@ for mode in on off; do
     for variant in distinct sibling competing alias opaque invalid pointer ambient ambient-sibling; do
         source="$work/declaration-$variant.vva"
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
             > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "declaration $variant/$mode lost the source refusal"
         item_status=blocked
@@ -209,7 +259,7 @@ for mode in on off; do
     done
     for variant in trait-distinct trait-competing; do
         status=0
-        "$compiler" check "$work/declaration-$variant.vva" --library-dir "$library" --debug-assertions "$mode" --no-store \
+        "$compiler" check --items "$work/declaration-$variant.vva" --library-dir "$library" --debug-assertions "$mode" --no-store \
             > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "declaration $variant/$mode lost the source refusal"
         item_status=blocked
@@ -233,7 +283,7 @@ for mode in on off; do
         name="macro_footprint_$variant"
         source="$work/$name.vva"
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$name $mode kept no source refusal"
         "$work/verify" "$source" "$name" < "$work/error" 2> "$work/verifier-error" ||
             fail "$name $mode item check"
@@ -249,10 +299,11 @@ for mode in on off; do
     for name in "${cases[@]}"; do
         source="$work/cases/$name.vva"
         status=0
-        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store --stats > "$work/output" 2> "$work/error" || status=$?
+        "$compiler" check --items "$source" --library-dir "$library" --debug-assertions "$mode" --no-store --stats > "$work/output" 2> "$work/error" || status=$?
         [[ $status == 1 && ! -s $work/output ]] || fail "$name/$mode must keep the source refusal"
         "$work/verify" "$source" "$name" < "$work/error" > "$work/verified" 2> "$work/verifier-error" || fail "$name/$mode item inventory or upstream-cause mismatch"
         cat "$work/verified"
+        plain_refusal "$source" "$mode"
         if [[ -n $baseline ]]; then
             status=0
             baseline_command=check
