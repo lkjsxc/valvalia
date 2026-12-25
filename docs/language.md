@@ -286,7 +286,9 @@ an implicit `From` implementation. An explicit numeric cast has its separate
 truncating/saturating contract.
 A unique trait implementation whose receiver is exactly its own type parameter
 can supply a conditional method header for a rigid generic receiver, after
-written bound methods have been considered. Argument and result context can
+written bound methods have been considered. A bound required by one call
+does not join the caller’s declared bounds. [The next call](../tests/conformance/closure_values/blanket_calls.vva)
+gets fresh equations from its own header. Argument and result context can
 then infer the complete applied implementation, as in `value.into()` under
 `U: From<T>`, while ordinary selection must still prove every prerequisite.
 Concrete receiver implementations cannot supply an undeclared generic
