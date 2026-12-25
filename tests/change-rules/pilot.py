@@ -71,7 +71,9 @@ def guarded_join(root, folder, trees):
     tip = call("submit", f"A {initial} {a} review", "written 1 [a-f0-9]{64}")
     b = put("B", "training", base)
     joined = put("J", "training", a)
-    call("join_guarded_v1", f"J {tip} {joined} {b} training", "written 2 [a-f0-9]{64}")
+    callers = ["ir:adjusted", "ir:main", "ir:observe", "ir:planner::schedule", "ir:schedules_from_friday"]
+    reach = json.dumps(callers, separators=(",", ":"))
+    call("join_guarded_v1", f"J {tip} {joined} {b} reach={reach} training", "written 2 [a-f0-9]{64}")
     call("verify", "", "verified 2")
 
 

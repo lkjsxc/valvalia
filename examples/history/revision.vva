@@ -10,7 +10,7 @@
 //!                                        | not-a-replay | gate-unavailable | gate-failed
 //!                                        | written N NEW_TIP
 //!   join     ACTION TIP REF STALE EVENT -> as submit, also not-siblings | join-held
-//!   join_guarded_v1   same input as join, with a direct binding check before tests
+//!   join_guarded_v1   as join, with [reach=JSON ]EVENT and a binding check before tests
 //!   inspect_birth_v1  one JSON mapping, read-only snapshot and evidence (birth.md)
 //!   publish_birth_v1  ACTION TIP REF ARCHIVE_SHA256 (storage only, birth.md)
 //!   verify_birth_v1   read-only log and archive verification -> verified N TIP (birth.md)
@@ -522,35 +522,51 @@ fn matches_plan(parent: &Revision, candidate: &Revision, stdout: &[u8]) -> bool 
     expected.is_empty() && transaction
 }
 
-fn write_checkout(tree: &mut Directory, loaded: &Loaded, request: Option<&[u8]>) -> Result<(), String> {
+fn stage(tree: &mut Directory, name: &str, loaded: &Loaded) -> Result<(), String> {
+    if let Err(errno) = tree.create_directory(name) { return Err(format!("create {name}: errno {errno}")); }
+    let mut dir = match tree.open_directory(name) {
+        Ok(dir) => dir,
+        Err(errno) => return Err(format!("open {name}: errno {errno}")),
+    };
+    write_tree(&mut dir, loaded)
+}
+fn unstage(tree: &mut Directory, name: &str, loaded: &Loaded) -> Result<(), i64> {
+    let mut dir = match tree.open_directory(name) {
+        Ok(dir) => dir,
+        Err(2i64) => return Ok(()),
+        Err(errno) => return Err(errno),
+    };
+    remove_tree(&mut dir, loaded)?;
+    tree.remove_directory(name)
+}
+
+fn write_checkout(tree: &mut Directory, loaded: &Loaded, request: Option<&[u8]>, against: Option<&Loaded>)
+    -> Result<(), String> {
+    if let Some(parent) = against {
+        stage(tree, "parent", parent)?;
+        return stage(tree, "child", loaded);
+    }
     if let Some(bytes) = request {
         let mut file = match tree.create_new("request.json") {
             Ok(file) => file,
             Err(errno) => return Err(format!("create request: errno {errno}")),
         };
         if let Err(errno) = file.write_all(bytes) { return Err(format!("write request: errno {errno}")); }
-        if let Err(errno) = tree.create_directory("parent") { return Err(format!("create parent: errno {errno}")); }
-        let mut parent = match tree.open_directory("parent") {
-            Ok(parent) => parent,
-            Err(errno) => return Err(format!("open parent: errno {errno}")),
-        };
-        return write_tree(&mut parent, loaded);
+        return stage(tree, "parent", loaded);
     }
     write_tree(tree, loaded)
 }
-fn remove_checkout(tree: &mut Directory, loaded: &Loaded, replay: bool) -> Result<(), i64> {
+fn remove_checkout(tree: &mut Directory, loaded: &Loaded, replay: bool, against: Option<&Loaded>) -> Result<(), i64> {
+    if let Some(parent) = against {
+        unstage(tree, "child", loaded)?;
+        return unstage(tree, "parent", parent);
+    }
     if !replay { return remove_tree(tree, loaded); }
     match tree.remove("request.json") {
         Ok(()) | Err(2i64) => {}
         Err(errno) => return Err(errno),
     }
-    let mut parent = match tree.open_directory("parent") {
-        Ok(parent) => parent,
-        Err(2i64) => return Ok(()),
-        Err(errno) => return Err(errno),
-    };
-    remove_tree(&mut parent, loaded)?;
-    tree.remove_directory("parent")
+    unstage(tree, "parent", loaded)
 }
 
 enum Verdict { Pass(Vec<u8>), Refused(String) }
@@ -604,7 +620,8 @@ impl Gate {
     }
     /// Each invocation sees only its own fresh checkout. Remove it even when
     /// writing the tree, opening the read view or launching the compiler fails.
-    fn run(&mut self, loaded: &Loaded, request: Option<&[u8]>, errors: &mut Stderr) -> Result<Verdict, String> {
+    fn run(&mut self, loaded: &Loaded, request: Option<&[u8]>, against: Option<&Loaded>,
+        errors: &mut Stderr) -> Result<Verdict, String> {
         let checkout = self.fresh()?;
         let mut tree = match self.scratch.open_directory(&checkout) {
             Ok(tree) => tree,
@@ -614,13 +631,19 @@ impl Gate {
             }
         };
         let replay = request.is_some();
-        let verdict = match write_checkout(&mut tree, loaded, request) {
+        let verdict = match write_checkout(&mut tree, loaded, request, against) {
             Err(problem) => Err(problem),
             Ok(()) => match self.view.open_directory(&checkout) {
                 Err(errno) => Err(format!("open checkout view: errno {errno}")),
                 Ok(mut root) => {
-                    let evidence = replay && self.guarded;
-                    let arguments = if replay {
+                    let evidence = against.is_some() || (replay && self.guarded);
+                    let arguments = if against.is_some() {
+                        vec![b"certificate"[..].to_vec(), b"main.vva"[..].to_vec(), b"--source-dir"[..].to_vec(),
+                            b"child"[..].to_vec(), b"--against"[..].to_vec(), b"main.vva"[..].to_vec(),
+                            b"--against-source-dir"[..].to_vec(), b"parent"[..].to_vec(),
+                            b"--format"[..].to_vec(), b"note-json"[..].to_vec(),
+                            b"--limit"[..].to_vec(), b"100000"[..].to_vec(), b"--no-store"[..].to_vec()]
+                    } else if replay {
                         let mode = if evidence { "--join-evidence-v1" } else { "--plan-only" };
                         vec![b"edit"[..].to_vec(), b"main.vva"[..].to_vec(), b"--source-dir"[..].to_vec(),
                             b"parent"[..].to_vec(), b"--request"[..].to_vec(), b"request.json"[..].to_vec(),
@@ -634,7 +657,7 @@ impl Gate {
                 }
             },
         };
-        let removed = match remove_checkout(&mut tree, loaded, replay) {
+        let removed = match remove_checkout(&mut tree, loaded, replay, against) {
             Ok(()) => self.scratch.remove_directory(&checkout),
             Err(errno) => Err(errno),
         };
@@ -657,7 +680,7 @@ fn load_revision(objects: &mut Objects, id: &[u8; 32], errors: &mut Stderr) -> R
 
 impl Gate {
     fn require(&mut self, tree: &Loaded, request: Option<&[u8]>, errors: &mut Stderr) -> Result<Vec<u8>, Failure> {
-        match self.run(tree, request, errors) {
+        match self.run(tree, request, None, errors) {
             Ok(Verdict::Pass(plan)) => Ok(plan),
             Ok(Verdict::Refused(answer)) => Err(Failure::Refused(answer)),
             Err(problem) => Err(Failure::Uncertain(problem)),
@@ -676,10 +699,18 @@ impl Gate {
         let bytes = self.require(from, Some(request), errors)?;
         Ok(join_guard::parse(&bytes, request, from, to))
     }
+    fn note(&mut self, child: &Loaded, parent: &Loaded, errors: &mut Stderr) -> Result<Option<Vec<u8>>, Failure> {
+        match self.run(child, None, Some(parent), errors) {
+            Ok(Verdict::Pass(bytes)) => Ok(Some(bytes)),
+            Ok(Verdict::Refused(_)) => Ok(None),
+            Err(problem) => Err(Failure::Uncertain(problem)),
+        }
+    }
     /// A single proposed child is a witness for both orders. Each original
     /// request must first account for its own sibling from the logged base.
     fn check_requests(&mut self, objects: &mut Objects, current: &[u8; 32], previous: Option<[u8; 32]>,
-        stale: Option<[u8; 32]>, child_id: &[u8; 32], child: &Loaded, errors: &mut Stderr) -> Result<(), Failure> {
+        stale: Option<[u8; 32]>, child_id: &[u8; 32], child: &Loaded, event: &[u8],
+        errors: &mut Stderr) -> Result<(), Failure> {
         if child.requests.is_empty() && stale.is_none() { return Ok(()); }
         if child.requests.len() != 1usize { return Err(Failure::Refused("unsupported-requests".to_string())); }
         let parent = load_revision(objects, current, errors)?;
@@ -710,7 +741,14 @@ impl Gate {
                     result => result?,
                 };
                 let problem = match (a, b, ab, ba) {
-                    (Some(a), Some(b), Some(ab), Some(ba)) => join_guard::compare(&a, &b, &ab, &ba),
+                    (Some(a), Some(b), Some(ab), Some(ba)) => {
+                        let left = self.note(child, &parent, errors)?;
+                        let right = self.note(child, &other, errors)?;
+                        match join_guard::reach(&ab, &ba, left, right, event) {
+                            Some(problem) => Some(problem),
+                            None => join_guard::compare(&a, &b, &ab, &ba),
+                        }
+                    }
                     _ => Some(join_guard::unavailable()),
                 };
                 if let Some(problem) = problem {
@@ -747,7 +785,7 @@ pub fn join(input: Stdin, output: Stdout, errors: Stderr, status: ExitStatus,
     sink: NullDevice, entropy: Entropy) {
     admit(input, output, errors, status, root, Gate { scratch, view, compiler, sink, entropy, guarded: false }, true);
 }
-/// join-guarded-v1 uses one immutable ForeignCommand grant for all five runs.
+/// join-guarded-v1 uses one immutable ForeignCommand grant for all seven runs.
 pub fn join_guarded_v1(input: Stdin, output: Stdout, errors: Stderr, status: ExitStatus,
     root: Directory, scratch: Directory, view: ReadDirectory, compiler: ForeignCommand,
     sink: NullDevice, entropy: Entropy) {
@@ -766,6 +804,7 @@ fn admit(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: E
     };
     // Bind the stale ID into action retries. A line request to submit or
     // advance cannot contain LF, so neither can claim a join's record.
+    let mut caller_event = event.len();
     let stale = if joining {
         if event.len() < 65usize || event[64] != b' ' { return reply(&mut output, "invalid"); }
         let id = match parse_id(&event[..64]) {
@@ -776,6 +815,7 @@ fn admit(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: E
         if gate.guarded {
             let mut tagged = b"join-guarded-v1\n"[..].to_vec();
             if event.len() > EVENT_LIMIT - tagged.len() { return reply(&mut output, "invalid"); }
+            caller_event = tagged.len() + 65usize;
             tagged.extend_from_slice(&event);
             event = tagged;
         }
@@ -823,7 +863,7 @@ fn admit(mut input: Stdin, mut output: Stdout, mut errors: Stderr, mut status: E
     }
     // Step 5 runs without the store lock.
     drop(store);
-    match gate.check_requests(&mut present, &current, previous, stale, &reference, &loaded, &mut errors) {
+    match gate.check_requests(&mut present, &current, previous, stale, &reference, &loaded, &event[caller_event..], &mut errors) {
         Ok(()) => {}
         Err(Failure::Refused(answer)) => return reply(&mut output, &answer),
         Err(Failure::Uncertain(problem)) => return uncertain(&mut errors, &mut status, &problem),

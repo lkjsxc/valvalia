@@ -1,0 +1,21 @@
+fn duty() -> i64 { 0 }
+
+fn tax() -> i64 { 0 }
+
+fn levy() -> i64 { 0 }
+
+fn bill(input: i64) -> i64 {
+    let total = input + duty() + tax() + levy();
+    if duty() == 0 && total > 8 { 8 } else { total }
+}
+
+pub fn zero() -> i64 { bill(0) }
+pub fn one() -> i64 { bill(1) }
+pub fn two() -> i64 { bill(2) }
+pub fn main() -> i64 { bill(3) }
+
+fn rate() -> i64 { 7 }
+pub fn other() -> i64 { rate() }
+
+#[test]
+fn fixed_rate() { assert!(other() == 7); }

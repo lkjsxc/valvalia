@@ -78,11 +78,53 @@ and explicit resolutions.
 ## Binding guard
 
 Select `--entry join_guarded_v1` for the `join-guarded-v1` policy. Use the same
-grants and one-line request as `join`. The policy never retries a refusal with
-the byte-only `join`. Resolve a conflict explicitly and use `submit`.
+grants as `join`. The policy never retries a refusal with the byte-only `join`.
+Resolve a conflict explicitly and use `submit`.
 
-Each of the four replays requests [binary evidence](../../docs/structure.md#join-evidence)
-from the **same immutable ForeignCommand image**, with its embedded library,
+```text
+ACTION TIP CHILD STALE [reach=JSON ]EVENT
+```
+
+The optional field at the start of the event names **every checked instance
+affected relative to both siblings**. Use the compact JSON array from the
+`reach` witness, in increasing key order, followed by a space. Omission means
+an empty list. The prefix `reach=` is reserved. Names include `ir:` and any
+instance arguments. Tests and library instances count too.
+
+After reproducing both orders, history runs this command twice in separate
+private checkouts, once with each sibling as `parent` and the same proposed
+tree as `child`.
+
+```sh
+valvalia certificate main.vva --source-dir child --against main.vva \
+  --against-source-dir parent --format note-json --limit 100000 --no-store
+```
+
+The [change notes](../../docs/structure.md#change-notes) must bind to the
+checked meanings of their respective replay edges, agree on the exact
+candidate and partition the same candidate keys. A missing or malformed
+note, omitted rows or **any** unknown instance holds with
+`EVIDENCE_UNAVAILABLE`. A different list holds with `REACH_REQUIRED` and
+the exact intersection of the affected sets. Reachability can overcount.
+Even an unaffected instance has no guarantee of equal results. Listing the
+intersection acknowledges review. The binding and test gates still apply.
+
+In the explicit example the first witness names only `["ir:extra"]`.
+Acknowledging that list exposes the changed target below. With `extra`
+computing `5 + 1` the intersection is empty. The original request also
+edits a stream entry and a test outside binding coverage. The
+[scalar version](../../tools/fixtures/history-request/scalar/main.vva)
+keeps the test unchanged, returns the value directly and writes without a
+list. In the [bill example](../../tools/fixtures/history-request/bill/main.vva)
+changes to duty and tax require this event, even though neither edits the
+callers. The unrelated `other` and `rate` stay outside.
+
+```text
+reach=["ir:bill","ir:main","ir:one","ir:two","ir:zero"] tax
+```
+
+Each of the four initial replays requests [binary evidence](../../docs/structure.md#join-evidence)
+from the **same immutable ForeignCommand image** as both notes and the tests, with its embedded library,
 default configuration, no store, and `main.vva` below `parent`. The operator
 must grant the intended compiler and private scratch inaccessible to other
 writers. No revision chooses the compiler or supplies a receipt. Every input
@@ -129,6 +171,6 @@ launch retains the replay refusals above.
 
 Only a passing guard runs the child tests and reaches the second tip check.
 The event is `join-guarded-v1`, LF, the 64-digit stale ID, LF and up to
-4,015 bytes of caller event. A byte-only join with the same action cannot
+4,015 bytes of caller event including any list. A byte-only join with the same action cannot
 claim this record. An exact retry acknowledges that historical action.
 `verify` remains structural.

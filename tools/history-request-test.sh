@@ -174,6 +174,19 @@ cp -R "$work/plus" "$work/plus-partial"
 for tree in partial plus-partial; do
     printf '\npub fn extra<T>(value: T) -> T { value }\n' >>"$work/$tree/main.vva"
 done
+cp -R "$fixture/scalar" "$work/scalar-left"
+cp "$work/left/a.vva" "$work/scalar-left/a.vva"
+sed -i 's/a::norm(/a::normalize(/' "$work/scalar-left/main.vva"
+cp -R "$fixture/scalar" "$work/scalar-constant"
+cp -R "$work/scalar-left" "$work/scalar-both"
+for tree in scalar-constant scalar-both; do
+    printf '\npub fn extra() -> i64 { 5i64 + 1i64 }\n' >>"$work/$tree/main.vva"
+done
+for tree in duty tax both; do
+    cp -R "$fixture/bill" "$work/$tree"
+    if [ "$tree" != tax ]; then sed -i 's/duty() -> i64 { 0 }/duty() -> i64 { 1 }/' "$work/$tree/main.vva"; fi
+    if [ "$tree" != duty ]; then sed -i 's/tax() -> i64 { 0 }/tax() -> i64 { 2 }/' "$work/$tree/main.vva"; fi
+done
 cp -R "$work/left-caller" "$work/caller-left"
 sed -i '/^pub fn extra()/s/a::norm(/a::normalize(/' "$work/caller-left/main.vva"
 cp -R "$work/caller-left" "$work/caller-renamed"
@@ -209,7 +222,7 @@ start_history() {
     base=$work/$engine-$1
     mkdir "$base" "$base/state" "$base/scratch"
     export VALVALIA_HISTORY_STATE=$base/state VALVALIA_HISTORY_SCRATCH=$base/scratch
-    put "$fixture/base" "$work/none" none
+    put "${2:-$fixture/base}" "$work/none" none
     root=$id
     call main "init demo $root"
     written 0
@@ -282,6 +295,11 @@ joins() {
     unchanged verify '' 'verified 2'
     printf 'ok history-join %s: 15 vs 6 held, failed test refused, 6 vs 6 written 2, recorded 2, verified 2\n' "$engine"
 }
+witness() {
+    grep -Fq '"reason":"REACH_REQUIRED"' "$work/err" || fail 'missing reach witness'
+    grep -Fq "\"reach\":$1}" "$work/err" || fail "wrong shared functions, expected $1"
+    if grep -q '^ok .* test' "$work/err"; then fail 'tested a held join'; fi
+}
 # Same original and resulting files as the held 15 vs 6 case. Explicit
 # replacements leave the new call untouched in both orders. This is a known
 # wrong admission: the caller's author saw 6 and the admitted child gives 15.
@@ -291,10 +309,21 @@ explicit() {
     current=$id
     call submit "A $initial $current explicit"
     written 1
+    # The stream entry and the test still lack binding coverage even when
+    # the shared set is empty. Supplying an extra key exposes that empty set.
+    put "$work/constant" "$requests/constant" "$root"
+    sibling=$id
+    put "$work/left-constant" "$requests/constant" "$current"
+    unchanged join_guarded_v1 "B $tip $id $sibling reach=[\"ir:extra\"] extra" join-held
+    witness '[]'
+    unchanged join_guarded_v1 "B $tip $id $sibling extra" join-held
+    grep -Fq '"reason":"EVIDENCE_UNAVAILABLE"' "$work/err" || fail 'lost stream binding refusal'
     put "$work/caller" "$requests/caller" "$root"
     caller=$id
     put "$work/left-caller" "$requests/caller" "$current"
     unchanged join_guarded_v1 "B $tip $id $caller extra" join-held
+    witness '["ir:extra"]'
+    unchanged join_guarded_v1 "B $tip $id $caller reach=[\"ir:extra\"] extra" join-held
     grep -Fq '"reason":"TARGET_CHANGED"' "$work/err" || fail 'missing rebound target'
     grep -Fq '"owner":"value@extra"' "$work/err" || fail 'wrong owner'
     if grep -q '^ok .* test' "$work/err"; then fail 'tested a held join'; fi
@@ -303,6 +332,49 @@ explicit() {
     orders caller left-caller
     grep -q '^ok 1 test' "$work/err" || fail 'explicit child tests did not run'
     printf 'ok history-join %s: explicit replacements admit 15 in both orders despite original 6\n' "$engine"
+}
+# Keep the test and output outside the changed owners for the positive
+# control. Only simple i64 functions have affirmative binding coverage.
+constant() {
+    start_history constant "$fixture/scalar"
+    put "$work/scalar-left" "$requests/scalar" "$root"
+    current=$id
+    call submit "A $initial $current replace"
+    written 1
+    put "$work/scalar-constant" "$requests/constant" "$root"
+    sibling=$id
+    put "$work/scalar-both" "$requests/constant" "$current"
+    call join_guarded_v1 "B $tip $id $sibling extra"
+    written 2
+    grep -q '^ok 1 test' "$work/err" || fail 'constant child tests did not run'
+    unchanged verify '' 'verified 2'
+    printf 'ok history-guarded %s: rename and reuse with constant extra written without a list\n' "$engine"
+}
+# These edits protect just duty and tax. Their common callers are untouched.
+billing() {
+    start_history billing "$fixture/bill"
+    put "$work/duty" "$requests/duty" "$root"
+    current=$id
+    call submit "A $initial $current duty"
+    written 1
+    put "$work/tax" "$requests/tax" "$root"
+    sibling=$id
+    put "$work/both" "$requests/tax" "$current"
+    request="B $tip $id $sibling"
+    all='["ir:bill","ir:main","ir:one","ir:two","ir:zero"]'
+    for prefix in '' 'reach=["ir:bill","ir:main","ir:one","ir:two"] ' \
+        'reach=["ir:bill","ir:main","ir:one","ir:other","ir:two","ir:zero"] '; do
+        unchanged join_guarded_v1 "$request ${prefix}tax" join-held
+        witness "$all"
+    done
+    call join_guarded_v1 "$request reach=$all tax"
+    written 2
+    grep -q '^ok 1 test' "$work/err" || fail 'listed child tests did not run'
+    unchanged join_guarded_v1 "$request reach=$all tax" "recorded 2 $tip"
+    [ ! -s "$work/err" ] || fail 'listed retry replayed'
+    unchanged join_guarded_v1 "$request tax" action-conflict
+    unchanged verify '' 'verified 2'
+    printf 'ok history-guarded %s: missing, short and long lists held, %s written and recorded\n' "$engine" "$all"
 }
 guarded() {
     start_history guarded
@@ -347,10 +419,12 @@ one_order() {
     printf 'ok history-join %s: %s after %s gets %s\n' "$engine" "$2" "$1" "$3"
 }
 suites='join'
-if [ "$launch_errno" = 0 ]; then suites='join explicit guarded rename-first caller-first'; fi
+if [ "$launch_errno" = 0 ]; then suites='join explicit constant billing guarded rename-first caller-first'; fi
 for engine in native interpreter; do
     if [ "$launch_errno" = 0 ]; then
         explicit
+        constant
+        billing
         guarded
     fi
     joins

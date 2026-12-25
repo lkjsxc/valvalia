@@ -2,6 +2,7 @@
 use super::objects::{Loaded, hex, parse_id, path_ok};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sha256::digest;
+use std::json::{Value, stringify};
 
 struct Site { start: usize, end: usize, kind: u8, target: String }
 struct Decl {
@@ -9,7 +10,7 @@ struct Decl {
     descriptor: [u8; 32], complete: bool, sites: Vec<Site>,
 }
 struct Snapshot {
-    fingerprint: [u8; 32],
+    meaning: [u8; 32], fingerprint: [u8; 32],
     rows: BTreeMap<String, Decl>,
     files: BTreeMap<String, usize>,
 }
@@ -67,7 +68,7 @@ fn snapshot(bytes: &[u8], at: &mut usize, tree: &Loaded) -> Option<Snapshot> {
     id(bytes, at)?; // embedded inputs, covered by both identity and fingerprint
     if !files.contains_key(&"main.vva".to_string()) || digest(&bytes[first..*at]) != inputs { return None; }
     if bytes.len() - *at < 64usize { return None; }
-    parse_id(&bytes[*at..*at + 64usize])?; // checked meaning
+    let meaning = parse_id(&bytes[*at..*at + 64usize])?;
     *at += 64usize;
     let mut rows: BTreeMap<String, Decl> = BTreeMap::new();
     let mut previous = String::new();
@@ -117,7 +118,7 @@ fn snapshot(bytes: &[u8], at: &mut usize, tree: &Loaded) -> Option<Snapshot> {
             if target.kind != site.kind || (site.kind == 3u8 && target.parent != *key) { return None; }
         }
     }
-    Some(Snapshot { fingerprint: digest(&bytes[start..*at]), rows, files })
+    Some(Snapshot { meaning, fingerprint: digest(&bytes[start..*at]), rows, files })
 }
 
 // A patch belongs to exactly one free function. A newly inserted declaration
@@ -220,18 +221,75 @@ pub fn parse(raw: &[u8], request: &[u8], from: &Loaded, to: &Loaded) -> Option<R
 
 pub struct Conflict {
     reason: String, side: String, owner: String, offset: usize, kind: u8,
-    expected: String, observed: String,
+    expected: String, observed: String, reach: String,
 }
 fn conflict(reason: &str, side: &str, owner: &str) -> Conflict {
     Conflict { reason: reason.to_string(), side: side.to_string(), owner: owner.to_string(),
-        offset: 0usize, kind: 0u8, expected: String::new(), observed: String::new() }
+        offset: 0usize, kind: 0u8, expected: String::new(), observed: String::new(), reach: String::new() }
 }
 pub fn unavailable() -> Conflict { conflict("EVIDENCE_UNAVAILABLE", "", "") }
+// Consume the full impact partition of the live note for this replay edge.
+// BTreeMap both rejects duplicate memberships and orders the wire names.
+struct Impact { exact: [u8; 32], instances: BTreeMap<String, bool> }
+fn impact(edge: &Replay, raw: &[u8]) -> Option<Impact> {
+    let note = std::json::parse(raw).ok()?;
+    if note.get("version")?.as_usize()? != 1usize || note.get("level")?.as_str()? != "checked-ir"
+        || note.get("scope")?.as_str()? != "local-instance-body; called bodies compared separately"
+        || !matches!(note.get("correspondence")?.as_str()?, "checked-canonical-instance" | "equal-whole-projection")
+        || parse_id(note.get("parent")?.as_str()?.as_bytes())? != edge.before.meaning
+        || parse_id(note.get("candidate")?.as_str()?.as_bytes())? != edge.after.meaning { return None; }
+    let exact = parse_id(note.get("exact_candidate")?.as_str()?.as_bytes())?;
+    let counts = note.get("counts")?;
+    if counts.get("omitted")?.as_usize()? != 0usize { return None; }
+    let partition = note.get("impact")?;
+    if partition.get("scope")?.as_str()? != "checked-ir reachability in either revision" { return None; }
+    let mut instances: BTreeMap<String, bool> = BTreeMap::new();
+    for class in ["affected", "unknown", "unaffected"] {
+        let part = partition.get(class)?;
+        let names = part.get("instances")?.as_array()?;
+        if part.get("omitted")?.as_usize()? != 0usize || names.len() != part.get("count")?.as_usize()?
+            || (class == "unknown" && !names.is_empty()) { return None; }
+        for item in names {
+            let key = item.as_str()?.to_string();
+            if !key.starts_with("ir:") || key.len() == 3usize || instances.contains_key(&key) { return None; }
+            instances.insert(key, class == "affected");
+        }
+    }
+    if instances.len() != counts.get("candidate_instances")?.as_usize()? { return None; }
+    Some(Impact { exact, instances })
+}
+
+fn intersection(ab: &Replay, ba: &Replay, left: Option<Vec<u8>>, right: Option<Vec<u8>>) -> Option<String> {
+    let a = impact(ab, &left?)?;
+    let b = impact(ba, &right?)?;
+    if a.exact != b.exact || a.instances.len() != b.instances.len() { return None; }
+    let mut shared = Vec::new();
+    for (name, affected) in &a.instances {
+        let other = b.instances.get(name)?;
+        if *affected && *other { shared.push(Value::String(name.clone())); }
+    }
+    stringify(&Value::Array(shared)).ok()
+}
+
+// Only an exact, canonical prefix counts as acknowledgement. The remainder
+// is the ordinary free-form event. Both are already bound to action retries.
+pub fn reach(ab: &Replay, ba: &Replay, left: Option<Vec<u8>>, right: Option<Vec<u8>>, event: &[u8])
+    -> Option<Conflict> {
+    let Some(names) = intersection(ab, ba, left, right) else { return Some(unavailable()); };
+    if (names == "[]" && !event.starts_with(b"reach=")) || event.starts_with(format!("reach={names} ").as_bytes()) {
+        return None;
+    }
+    let mut problem = conflict("REACH_REQUIRED", "", "");
+    problem.reach = names;
+    Some(problem)
+}
+
 impl Conflict {
     pub fn report(&self, base: &[u8; 32], current: &[u8; 32], stale: &[u8; 32], child: &[u8; 32],
         first: &[u8], second: &[u8]) -> String {
-        let owner = std::json::stringify(&std::json::Value::String(self.owner.clone())).unwrap();
-        format!("{{\"policy\":\"join-guarded-v1\",\"base\":\"{}\",\"current\":\"{}\",\"stale\":\"{}\",\"child\":\"{}\",\"first\":\"{}\",\"second\":\"{}\",\"reason\":\"{}\",\"side\":\"{}\",\"owner\":{},\"offset\":{},\"kind\":{},\"expected\":\"{}\",\"observed\":\"{}\"}}\n",
+        let owner = stringify(&Value::String(self.owner.clone())).unwrap();
+        let reach = if self.reach.is_empty() { String::new() } else { format!(",\"reach\":{}", self.reach) };
+        format!("{{\"policy\":\"join-guarded-v1\",\"base\":\"{}\",\"current\":\"{}\",\"stale\":\"{}\",\"child\":\"{}\",\"first\":\"{}\",\"second\":\"{}\",\"reason\":\"{}\",\"side\":\"{}\",\"owner\":{},\"offset\":{},\"kind\":{},\"expected\":\"{}\",\"observed\":\"{}\"{reach}}}\n",
             hex(base), hex(current), hex(stale), hex(child), hex(&digest(first)), hex(&digest(second)),
             self.reason, self.side, owner, self.offset, self.kind, self.expected, self.observed)
     }
@@ -316,7 +374,7 @@ fn example_snapshot(target: u8, complete: bool) -> Snapshot {
             path: "main.vva".to_string(), start: 21usize, end: 50usize, descriptor: [target; 32],
             complete: true, sites: Vec::new() });
     }
-    Snapshot { fingerprint: [target; 32], rows, files: BTreeMap::new() }
+    Snapshot { meaning: [target; 32], fingerprint: [target; 32], rows, files: BTreeMap::new() }
 }
 fn example_replay(before: u8, after: u8, complete: bool, write: &str) -> Replay {
     let mut writes = BTreeSet::new();
@@ -413,4 +471,33 @@ fn envelope_requires_full_plan_request_and_eof() {
     assert!(parse(&sealed(&other), b"edit", &from, &to).is_none());
     out[operations..operations + 8usize].copy_from_slice(&[255u8; 8]);
     assert!(parse(&sealed(&out), b"edit", &from, &to).is_none());
+}
+
+fn sample_note(parent: u8, candidate: u8, other: &str, unknown: bool, omitted: usize) -> Option<Vec<u8>> {
+    let mut text = format!("{{\"version\":1,\"level\":\"checked-ir\",\"scope\":\"local-instance-body; called bodies compared separately\",\"correspondence\":\"checked-canonical-instance\",\"parent\":\"{}\",\"candidate\":\"{}\",\"exact_candidate\":\"{}\",",
+        hex(&[parent; 32]), hex(&[candidate; 32]), hex(&[4u8; 32]));
+    text.push_str("\"counts\":{\"omitted\":0,\"candidate_instances\":2},\"impact\":{\"scope\":\"checked-ir reachability in either revision\",");
+    text.push_str(&format!("\"affected\":{{\"count\":1,\"omitted\":{omitted},\"instances\":[\"ir:bill\"]}},"));
+    let class = if unknown { "unknown" } else { "unaffected" };
+    let empty = if unknown { "unaffected" } else { "unknown" };
+    text.push_str(&format!("\"{class}\":{{\"count\":1,\"omitted\":0,\"instances\":[\"{other}\"]}},"));
+    text.push_str(&format!("\"{empty}\":{{\"count\":0,\"omitted\":0,\"instances\":[]}}}}}}"));
+    Some(text.as_bytes().to_vec())
+}
+#[test]
+fn require_both_complete_notes_for_the_proposed_child() {
+    let ab = example_replay(1u8, 3u8, true, "");
+    let ba = example_replay(2u8, 3u8, true, "");
+    let left = sample_note(1u8, 3u8, "ir:other", false, 0usize);
+    let right = sample_note(2u8, 3u8, "ir:other", false, 0usize);
+    let event = b"reach=[\"ir:bill\"] edit";
+    assert!(reach(&ab, &ba, left.clone(), right.clone(), event).is_none());
+    assert!(reach(&ab, &ba, left.clone(), right.clone(), b"edit").unwrap().reach == "[\"ir:bill\"]");
+    assert!(reach(&ab, &ba, left.clone(), right.clone(), b"reach=[\"ir:bill\",\"ir:bill\"] edit").is_some());
+    assert!(reach(&ab, &ba, None, right.clone(), event).unwrap().reason == "EVIDENCE_UNAVAILABLE");
+    for bad in [None, Some(b"{"[..].to_vec()), left.clone(), sample_note(2u8, 4u8, "ir:other", false, 0usize),
+        sample_note(2u8, 3u8, "ir:other", true, 0usize), sample_note(2u8, 3u8, "ir:other", false, 1usize),
+        sample_note(2u8, 3u8, "ir:bill", false, 0usize), sample_note(2u8, 3u8, "ir:else", false, 0usize)] {
+        assert!(reach(&ab, &ba, left.clone(), bad, event).unwrap().reason == "EVIDENCE_UNAVAILABLE");
+    }
 }

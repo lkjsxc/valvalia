@@ -1,0 +1,6 @@
+mod a;
+
+pub fn main() -> i64 { a::norm(5i64) }
+
+#[test]
+fn adds_one() { assert!(main() == 6i64); }

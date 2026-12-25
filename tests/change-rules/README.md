@@ -28,6 +28,8 @@ the binding guard. The client checks the conversions to and from usize.
 ### Four comparisons
 
 1. Native history runs `put`, `submit`, `join_guarded_v1` and `verify`.
+   The request lists `adjusted`, `main`, `observe`, `planner::schedule` and
+   `schedules_from_friday`, the callers reached by both edits.
    Its interpreter gate runs the candidate tests. Both engines also run the
    two source tests on each tree. The fixed examples give independent
    expected O, A, B and J totals for (effort, capacity) pairs (1, 1) and (5, 4).
