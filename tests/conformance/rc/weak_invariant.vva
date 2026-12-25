@@ -1,5 +1,4 @@
 // expect: value 9060170
-// witness: {}
 // Exclusive access may break an invariant as long as it holds again before a handle is made.
 use std::marker::Invariant;
 use std::rc::{Rc, Weak};
