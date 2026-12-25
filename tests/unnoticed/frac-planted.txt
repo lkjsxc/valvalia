@@ -5,7 +5,7 @@ equal / scale: NOTICED in draw 74 (seed 1224)
   the smallest found in 1290 shrinking runs, perhaps not the smallest there is
   575 trials: the moves changed the value in 567, equal was true before them in 5
   829 draws: 123 thrown away by valid, 0 by asked_when, 131 without an allowed move
-tests/unnoticed/frac-planted.vva:5: R0017 equal notices scale
+tests/unnoticed/frac-planted.vva:5: R0016 equal notices scale
 FAIL tests/unnoticed/frac-planted.vva is_reduced$unnoticed native
 is_reduced / scale: NOTICED in draw 1 (seed 1224)
   first:    a = Frac { num: -1, den: 1 }; scale(a, -3); now a = Frac { num: 3, den: -3 }; is_reduced(a): true before, false after
@@ -13,5 +13,5 @@ is_reduced / scale: NOTICED in draw 1 (seed 1224)
   the smallest found in 903 shrinking runs, perhaps not the smallest there is
   5 trials: the moves changed the value in 5, is_reduced was true before them in 5
   6 draws: 0 thrown away by valid, 0 by asked_when, 1 without an allowed move
-tests/unnoticed/frac-planted.vva:5: R0020 is_reduced notices scale
+tests/unnoticed/frac-planted.vva:5: R0019 is_reduced notices scale
 exit 1

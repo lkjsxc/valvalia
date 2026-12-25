@@ -8,5 +8,5 @@ first / swap: NOTICED in draw 2 (seed 1224)
   the smallest found in 1921 shrinking runs, perhaps not the smallest there is
   11 trials: the moves changed the value in 9
   21 draws: 0 thrown away by valid, 0 by asked_when, 10 without an allowed move
-tests/unnoticed/bag.vva:3: R0018 first notices swap
+tests/unnoticed/bag.vva:3: R0017 first notices swap
 exit 1

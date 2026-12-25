@@ -3,5 +3,5 @@ count / clear: not noticed in 0 trials (seed 1224)
   TOO FEW TRIALS: the conditions refuse almost every draw
   0 trials: the moves changed the value in 0
   100000 draws: 100000 thrown away by valid, 0 by asked_when, 0 without an allowed move
-tests/unnoticed/rare.vva:5: R0020 too few trials to say whether count notices clear
+tests/unnoticed/rare.vva:5: R0019 too few trials to say whether count notices clear
 exit 1

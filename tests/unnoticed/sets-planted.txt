@@ -5,7 +5,7 @@ same / compress: NOTICED in draw 229 (seed 1224)
   the smallest found in 2799 shrinking runs, perhaps not the smallest there is
   16 trials: the moves changed the value in 12, same was true before them in 12
   537 draws: 406 thrown away by valid, 113 by asked_when, 2 without an allowed move
-tests/unnoticed/sets-planted.vva:33: R0022 same notices compress
+tests/unnoticed/sets-planted.vva:33: R0021 same notices compress
 FAIL tests/unnoticed/sets-planted.vva find$unnoticed native
 find / compress: NOTICED in draw 129 (seed 1224)
   first:    s = Sets { parent: [4, 4, 1, 3, 5, 3, 5] }; compress(s, 1); compress(s, 4); compress(s, 3); compress(s, 1); compress(s, 1); compress(s, 3); now s = Sets { parent: [4, 1, 1, 3, 4, 3, 5] }; find(s, 2): 3 before, 1 after
@@ -13,7 +13,7 @@ find / compress: NOTICED in draw 129 (seed 1224)
   the smallest found in 1810 shrinking runs, perhaps not the smallest there is
   9 trials: the moves changed the value in 8
   331 draws: 254 thrown away by valid, 65 by asked_when, 3 without an allowed move
-tests/unnoticed/sets-planted.vva:33: R0017 find notices compress
+tests/unnoticed/sets-planted.vva:33: R0016 find notices compress
 FAIL tests/unnoticed/sets-planted.vva peek$unnoticed native
 peek / compress: NOTICED in draw 136 (seed 1224)
   first:    s = Sets { parent: [0, 6, 6, 3, 5, 0, 5] }; compress(s, 4); compress(s, 6); compress(s, 5); compress(s, 3); compress(s, 6); compress(s, 1); now s = Sets { parent: [0, 1, 6, 3, 4, 5, 6] }; peek(s, 6): 5 before, 6 after
@@ -21,5 +21,5 @@ peek / compress: NOTICED in draw 136 (seed 1224)
   the smallest found in 2313 shrinking runs, perhaps not the smallest there is
   18 trials: the moves changed the value in 17
   604 draws: 456 thrown away by valid, 125 by asked_when, 5 without an allowed move
-tests/unnoticed/sets-planted.vva:33: R0021 peek notices compress
+tests/unnoticed/sets-planted.vva:33: R0020 peek notices compress
 exit 1
