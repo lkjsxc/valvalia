@@ -1,0 +1,9 @@
+// expect: value 27
+// By value the prelude's IntoIterator comes before the program's `&self`
+// method of that name, which still serves the program's own type.
+use std::ops::Range;
+trait IntoIterator { fn into_iter(&self) -> Range<usize>; }
+impl IntoIterator for Vec<usize> { fn into_iter(&self) -> Range<usize> { 0..9 } }
+struct Seven;
+impl IntoIterator for Seven { fn into_iter(&self) -> Range<usize> { 0..7 } }
+pub fn probe() -> usize { let values = vec![1usize, 2]; Seven.into_iter().count() + values.into_iter().count() * 10 }
