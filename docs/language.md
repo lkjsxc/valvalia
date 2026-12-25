@@ -2043,6 +2043,9 @@ Default nominal/tuple/scalar clone_from uses clone, replacement and old-owner cl
 `clone` on a reference follows Rust. On `&&T` it copies the inner reference
 ([case](../tests/conformance/nested_references/clone_inner.vva)); `(**value).clone()` clones the T. On `&T` it
 clones the T, or copies the reference when T [has no Clone](../tests/conformance/nested_references/clone_without_clone.vva).
+Another visible trait with a method `clone` is weighed by receiver form: the earlier form
+[wins](../tests/conformance/nested_references/clone_other_trait.vva), and two in one form are
+[E_TRAIT](../tests/conformance/nested_references/reject_clone_other_value.vva).
 A method of a blanket implementation such as `impl<T: Clone> Own for T` applies to `&T` before `T` in the same way
 ([case](../tests/conformance/nested_references/blanket_inner.vva)), so `to_owned` on `&&str`
 [gives the `&str`](../tests/conformance/nested_references/owned_inner.vva), not a String.

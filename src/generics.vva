@@ -2243,6 +2243,7 @@ pub(crate) struct ImplementationIndex {
     blanket_methods: BTreeSet<String>,
     /// Methods of blanket implementations that also cover references.
     covering_methods: BTreeSet<String>,
+    clone_trait: bool,
     conversion: Option<usize>,
 }
 
@@ -2290,6 +2291,7 @@ impl ImplementationIndex {
             callable_blankets: BTreeSet::new(),
             blanket_methods: BTreeSet::new(),
             covering_methods: BTreeSet::new(),
+            clone_trait: false,
             conversion: None,
         };
         for item in &source.structs {
@@ -2376,6 +2378,8 @@ impl ImplementationIndex {
     pub(crate) fn covering_method(&self, name: &str) -> bool {
         self.covering_methods.contains(&name.to_string())
     }
+    /// Whether an implemented trait other than Clone has a method `clone`.
+    pub(crate) fn clone_trait(&self) -> bool { self.clone_trait }
     fn insert(&mut self, source: &Program, id: usize) -> Result<(), Diagnostic> {
         let implementation = &source.impls[id];
         if blanket_parameter(source, implementation).is_some() {
@@ -2422,6 +2426,11 @@ impl ImplementationIndex {
         if let Some(trait_type) = implementation.trait_ty {
             if let Type::Path(path) = &source.types[trait_type].kind {
                 let identity = bound_identity(source, path);
+                if let TraitIdentity::Declared(owner) = &identity {
+                    for method in &source.traits[*owner].methods {
+                        if source.functions[*method].name == "clone" { self.clone_trait = true; }
+                    }
+                }
                 if callable_blanket(source, implementation) {
                     if let TraitIdentity::Declared(owner) = &identity {
                         self.callable_traits.insert(*owner);

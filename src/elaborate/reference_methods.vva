@@ -19,6 +19,14 @@ pub(super) fn authored(source: &a::Program, implementation: usize) -> bool {
     crate::generics::authored_reference(source, &source.impls[implementation])
 }
 
+/// Whether the implementation is of a trait that the compiler supplies, as Clone.
+pub(super) fn builtin_trait(source: &a::Program, implementation: usize) -> bool {
+    match source.impls[implementation].trait_ty {
+        Some(ty) => matches!(&source.types[ty].kind, a::Type::Path(path) if path.declaration.is_none()),
+        None => false,
+    }
+}
+
 /// How the compiler ranks a method that it supplies for a type.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Supplied {
@@ -98,34 +106,67 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// `clone` on a reference. Every `&T` has Clone, so Rust copies the inner
-    /// reference of a `&&T` and reaches T only through a single `&`. Where that T
-    /// has no `clone`, the reference itself is copied. None leaves ordinary lookup.
+    /// The dereferences to the reference that `clone` copies. Every `&T` has
+    /// Clone, so Rust copies the inner reference of a `&&T` and reaches T only
+    /// through a single `&`. Where that T has no `clone`, the reference itself is
+    /// copied. None leaves T's own `clone`.
+    fn copied_reference(&mut self, owners: &[usize], references: &[bool], name: &str, expression: a::ExprId,
+        span: a::Span) -> Result<Option<usize>> {
+        let mut depth = 0usize;
+        while depth < references.len() && references[depth] { depth += 1usize; }
+        if depth == references.len() { return Ok(None); }
+        if depth + 1usize < references.len() {
+            return Ok(Some(if references[depth + 1usize] { depth } else { depth + 1usize }));
+        }
+        let inner = owners[depth + 1usize];
+        let kind = self.compiler.types[inner].kind.clone();
+        if let ir::TypeKind::Dyn { slots, .. } = &kind {
+            for slot in slots { if slot.name == name { return Ok(None); } }
+        }
+        let sizeless = matches!(kind, ir::TypeKind::Slice { .. } | ir::TypeKind::Str);
+        if !sizeless && self.compiler.satisfies_bound(inner, "Clone") { return Ok(None); }
+        for method in self.referent_methods(inner, name, expression, span)? {
+            if method.form == Receiver::Shared { return Ok(None); }
+        }
+        Ok(Some(depth))
+    }
+
+    /// `clone` where a reference is copied or where a trait of the program also
+    /// has a method of that name: the earliest receiver form wins, and two traits
+    /// in one form are ambiguous. None leaves ordinary lookup.
     pub(super) fn reference_clone(&mut self, original: usize, name: &str, expression: a::ExprId,
         span: a::Span) -> Result<Option<MethodSelection>> {
         if name != "clone" { return Ok(None); }
-        let mut current = original;
-        let mut depth = 0usize;
-        while let ir::TypeKind::Ref { inner, mutable: true } = self.compiler.types[current].kind {
-            current = inner;
-            depth += 1usize;
+        let mut owners = vec![original];
+        let mut references = Vec::new();
+        let mut base = original;
+        while let ir::TypeKind::Ref { inner, mutable } = self.compiler.types[base].kind {
+            references.push(mutable); owners.push(inner); base = inner;
         }
-        let ir::TypeKind::Ref { inner, mutable: false } = self.compiler.types[current].kind else { return Ok(None); };
-        match self.compiler.types[inner].kind.clone() {
-            ir::TypeKind::Ref { mutable: false, .. } => depth += 1usize,
-            ir::TypeKind::Ref { mutable: true, .. } => {}
-            kind => {
-                if let ir::TypeKind::Dyn { slots, .. } = &kind {
-                    for slot in slots { if slot.name == name { return Ok(None); } }
-                }
-                let sizeless = matches!(kind, ir::TypeKind::Slice { .. } | ir::TypeKind::Str);
-                if !sizeless && self.compiler.satisfies_bound(inner, "Clone") { return Ok(None); }
-                for method in self.referent_methods(inner, name, expression, span)? {
-                    if method.form == Receiver::Shared { return Ok(None); }
+        let copied = self.copied_reference(&owners, &references, name, expression, span)?;
+        if self.compiler.implementations.clone_trait() {
+            let sizeless = matches!(self.compiler.types[base].kind, ir::TypeKind::Slice { .. } | ir::TypeKind::Str);
+            let own = match copied {
+                Some(depth) => adapted_rank(&references, depth, None, Receiver::Shared),
+                None if !sizeless && self.compiler.satisfies_bound(base, "Clone") =>
+                    adapted_rank(&references, references.len(), None, Receiver::Shared),
+                None => None,
+            };
+            if let Some((rank, ambiguous, selection)) =
+                self.earliest_method(&owners, &references, true, false, false, name, expression, span)? {
+                if own.is_none_or(|own| rank <= own) {
+                    // The type's own method wins within one form.
+                    if self.referent_rank(base, &references, name, expression, span)?
+                        .is_some_and(|(earlier, inherent)| inherent && earlier <= rank) { return Ok(None); }
+                    if ambiguous || own == Some(rank) {
+                        return Err(err(span, "E_TRAIT", "method clone is ambiguous between Clone and another trait of the receiver or its reference"));
+                    }
+                    if selection.autoref.is_none() && selection.dereferences == references.len() { return Ok(None); }
+                    return Ok(Some(selection));
                 }
             }
         }
-        Ok(Some(MethodSelection { autoref: None, dereferences: depth, target: MethodTarget::Builtin }))
+        Ok(copied.map(|depth| MethodSelection { autoref: None, dereferences: depth, target: MethodTarget::Builtin }))
     }
 
     /// The earliest form at which the referent's own methods apply, and
@@ -291,6 +332,7 @@ impl Builder<'_, '_> {
             for index in implementations {
                 let universal = by_value && universal_by_value(self.compiler.source, index, name);
                 if self.compiler.source.impls[index].trait_ty.is_none()
+                    || name == "clone" && builtin_trait(self.compiler.source, index)
                     || !contested && !universal && !authored(self.compiler.source, index)
                         && !(!references.is_empty()
                             && crate::generics::covers_references(self.compiler.source, &self.compiler.source.impls[index]))

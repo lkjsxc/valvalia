@@ -1,0 +1,24 @@
+// expect: value 77734331
+// A trait's own `clone` is weighed against the copy of a reference by receiver
+// form: the earlier one wins, and a path always reaches the trait's.
+struct Q(i64);
+trait Named { fn clone(self) -> i64; }
+impl Named for &&Q { fn clone(self) -> i64 { 7 } }
+impl Named for &&mut i64 { fn clone(self) -> i64 { 7 } }
+impl Named for &Q { fn clone(self) -> i64 { 4 } }
+trait Changed { fn clone(&mut self) -> i64; }
+impl Changed for &&i64 { fn clone(&mut self) -> i64 { 7 } }
+fn path(q: &&Q) -> i64 { Named::clone(q) }
+fn exclusive(mut value: i64) -> i64 { let view = &mut value; (&view).clone() }
+fn through(value: &i64) -> i64 { let mut view = &value; let outer = &mut view; outer.clone() }
+fn later(value: &&&Q) -> i64 { let copy: &&Q = value.clone(); copy.0 }
+fn single(q: &Q) -> i64 { q.clone() }
+fn shared(value: &&i64) -> i64 { *value.clone() }
+pub fn probe() -> i64 {
+    let q = Q(3);
+    let mut all = 0;
+    for value in [path(&&q), exclusive(1), through(&1), later(&&&q), single(&q), shared(&&3), q.0, shared(&&1)] {
+        all = all * 10 + value;
+    }
+    all
+}

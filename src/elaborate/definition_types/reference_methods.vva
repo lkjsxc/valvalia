@@ -3,7 +3,7 @@
 use super::*;
 use super::super::primitive_methods::{Receiver, adapted_rank, candidates};
 use super::super::generic_check::BuiltinMethod;
-use super::super::reference_methods::{Supplied, authored, blanket_by_value, builtin_form, competing, supplied, universal_by_value};
+use super::super::reference_methods::{Supplied, authored, blanket_by_value, builtin_form, builtin_trait, competing, supplied, universal_by_value};
 
 impl Infer<'_, '_> {
     fn receiver_form(&mut self, method: usize, owner: Variable, environment: &BTreeMap<String, Variable>) -> Option<Receiver> {
@@ -18,22 +18,60 @@ impl Infer<'_, '_> {
         }
     }
 
-    /// The result of `clone` on a reference where it is a reference: the inner one
-    /// of a `&&T`, or the receiver itself where T surely has no `clone`.
-    pub(super) fn reference_clone(&mut self, receiver: Variable, result: Variable, span: a::Span) -> Result<bool> {
-        let mut current = receiver;
-        while let Some(Shape::Ref(true, inner)) = self.shape(current) { current = inner; }
-        let Some(Shape::Ref(false, inner)) = self.shape(current) else { return Ok(false); };
-        let copied = match self.shape(inner) {
-            Some(Shape::Ref(false, _)) => inner,
-            Some(Shape::Ref(true, _)) => current,
-            _ => {
-                if !self.never_cloned(inner)? { return Ok(false); }
-                current
+    /// The result of `clone` on a reference where it is a reference, and the rank
+    /// of that form: the inner one of a `&&T`, or the receiver itself where T
+    /// surely has no `clone`.
+    fn copied_reference(&mut self, receiver: Variable) -> Result<Option<(usize, Variable)>> {
+        let mut owners = vec![receiver];
+        let mut references = Vec::new();
+        let mut base = receiver;
+        while let Some(Shape::Ref(mutable, inner)) = self.shape(base) {
+            references.push(mutable); owners.push(inner); base = inner;
+        }
+        let mut depth = 0usize;
+        while depth < references.len() && references[depth] { depth += 1usize; }
+        if depth == references.len() { return Ok(None); }
+        if depth + 1usize < references.len() {
+            if !references[depth + 1usize] { depth += 1usize; }
+        } else if !self.never_cloned(base)? { return Ok(None); }
+        Ok(adapted_rank(&references, depth, None, Receiver::Shared).map(|rank| (rank, owners[depth])))
+    }
+
+    /// `clone` where a reference is copied or a trait of the program has a method
+    /// of that name in an earlier receiver form. The selector refuses two in one
+    /// form. None leaves ordinary lookup.
+    pub(super) fn reference_clone(&mut self, receiver: Variable, result: Variable,
+        location: (usize, a::ExprId, a::ModuleId, a::Span)) -> Result<Option<bool>> {
+        let copied = self.copied_reference(receiver)?;
+        if self.implementations.clone_trait() {
+            let mut references = Vec::new();
+            let mut base = receiver;
+            while let Some(Shape::Ref(mutable, inner)) = self.shape(base) { references.push(mutable); base = inner; }
+            let mut before = match copied {
+                Some((rank, _)) => rank,
+                None if self.never_cloned(base)? => !0usize,
+                None => adapted_rank(&references, references.len(), None, Receiver::Shared).unwrap(),
+            };
+            // The type's own method wins within one form.
+            let head = self.shape_head(base);
+            let implementations = candidates(self.source, self.implementations, head.as_ref().map(|head| head.as_str()), "clone");
+            if implementations.iter().any(|index| self.source.impls[*index].trait_ty.is_none()) {
+                let Some(found) = self.referent_methods(base, &implementations, "clone", location.2, location.3)? else {
+                    self.watch_shape(base, location.0);
+                    return Ok(Some(false));
+                };
+                for (form, inherent) in found {
+                    if !inherent { continue; }
+                    if let Some(rank) = adapted_rank(&references, references.len(), None, form) { before = before.min(rank); }
+                }
             }
-        };
-        self.unify(result, copied, span)?;
-        Ok(true)
+            if let Some(complete) = self.reference_method_header(receiver, "clone", Some(before), &[0usize; 0], &[0usize; 0], result, location)? {
+                return Ok(Some(complete));
+            }
+        }
+        let Some((_, copied)) = copied else { return Ok(None); };
+        self.unify(result, copied, location.3)?;
+        Ok(Some(true))
     }
 
     /// Whether no `clone` can apply to this type. A type that is still open, or
@@ -186,7 +224,9 @@ impl Infer<'_, '_> {
         Ok(Some(true))
     }
 
-    pub(super) fn reference_method_header(&mut self, receiver: Variable, name: &str, types: &[a::TypeId],
+    /// `before` is the rank of the `clone` that the compiler supplies; only a
+    /// trait's method in an earlier form is then of interest.
+    pub(super) fn reference_method_header(&mut self, receiver: Variable, name: &str, before: Option<usize>, types: &[a::TypeId],
         arguments: &[Variable], result: Variable, location: (usize, a::ExprId, a::ModuleId, a::Span)) -> Result<Option<bool>> {
         let referenced = matches!(self.shape(receiver), Some(Shape::Ref(..)));
         let blanket = referenced && self.implementations.blanket_method(name);
@@ -198,20 +238,20 @@ impl Infer<'_, '_> {
         while let Some(Shape::Ref(mutable, inner)) = self.shape(base) {
             references.push(mutable); owners.push(inner); base = inner;
         }
-        let written = blanket || covering || self.implementations.reference_method(name);
+        let written = before.is_some() || blanket || covering || self.implementations.reference_method(name);
         let Some(shape) = self.shape(base) else {
             if !written { return Ok(None); }
             self.watch(base, id);
             return Ok(Some(false));
         };
         let builtin = supplied(shape.primitive(), name);
-        if builtin == Supplied::Always { return self.builtin_header(base, &references, name, arguments, result, (id, scope, span)); }
+        if before.is_none() && builtin == Supplied::Always { return self.builtin_header(base, &references, name, arguments, result, (id, scope, span)); }
         let head = self.shape_head(base);
         let implementations = candidates(self.source, self.implementations, head.as_ref().map(|head| head.as_str()), name);
         // The rank of the type's own method when a trait's method of the same
         // name may also apply, as the ordinary selector decides it.
         let mut own: Option<usize> = None;
-        if !matches!(shape, Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _) | Shape::Dyn(_))
+        if before.is_none() && !matches!(shape, Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _) | Shape::Dyn(_))
             && competing(self.source, &implementations, builtin) {
             let Some(found) = self.referent_methods(base, &implementations, name, scope, span)? else {
                 self.watch_shape(receiver, id);
@@ -231,7 +271,7 @@ impl Infer<'_, '_> {
             // Between traits alone the bounds decide, which only the selector proves.
             if traits { own = inherent; }
         }
-        let contested = own.is_some();
+        let contested = own.is_some() || before.is_some();
         if !contested && !written { return Ok(None); }
         let mut variants: Vec<(Variable, usize, Option<bool>)> = Vec::new();
         for depth in 0..owners.len() {
@@ -250,7 +290,8 @@ impl Infer<'_, '_> {
             let direct = depth == references.len() && autoref.is_none();
             let considered = if direct { implementations.clone() } else { candidates(self.source, self.implementations, None, name) };
             for candidate in considered {
-                if self.source.impls[candidate].trait_ty.is_none() || !self.visible_trait(candidate, scope, span) { continue; }
+                if self.source.impls[candidate].trait_ty.is_none() || !self.visible_trait(candidate, scope, span)
+                    || before.is_some() && builtin_trait(self.source, candidate) { continue; }
                 let covers = covering && crate::generics::covers_references(self.source, &self.source.impls[candidate]);
                 if covers && !self.reference_covered(candidate, owner)? { continue; }
                 if !contested && !covers && !authored(self.source, candidate) && !(blanket && autoref.is_none()
@@ -270,6 +311,7 @@ impl Infer<'_, '_> {
                 let Some(method) = crate::generics::implementation_method(self.source, candidate, name) else { continue; };
                 let Some(form) = self.receiver_form(method, owner, &environment) else { continue; };
                 let Some(rank) = adapted_rank(&references, depth, autoref, form) else { continue; };
+                if before.is_some_and(|before| before <= rank) { continue; }
                 let previous = match &selected { Some((previous, _, _, _)) => Some(*previous), None => None };
                 match previous {
                     Some(_) if selected_fallback && !fallback => {

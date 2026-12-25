@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustCode":"E0034"}
+trait Named { fn clone(self) -> i64; }
+impl Named for &i64 { fn clone(self) -> i64 { 7 } }
+pub fn probe() -> i64 { let x = 1i64; (&x).clone() }

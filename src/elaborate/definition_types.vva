@@ -3300,13 +3300,14 @@ impl Infer<'_, '_> {
                 result,
                 span,
             } => {
-                if name == "clone" && types.is_empty() && arguments.is_empty()
-                    && self.reference_clone(receiver, result, span)? { return Ok(true); }
+                if name == "clone" && types.is_empty() && arguments.is_empty() {
+                    if let Some(complete) = self.reference_clone(receiver, result, (id, expression, scope, span))? { return Ok(complete); }
+                }
                 let Some(receiver) = self.box_contents(receiver, &name, (id, scope, span))? else { return Ok(false); };
                 if self.box_view(receiver, &name, &types, &arguments, result, scope, span)? { return Ok(true); }
                 if let Some(complete) = self.primitive_method_header(receiver, &name, &types,
                     &arguments, result, (id, expression, scope, span))? { return Ok(complete); }
-                if let Some(complete) = self.reference_method_header(receiver, &name, &types,
+                if let Some(complete) = self.reference_method_header(receiver, &name, None, &types,
                     &arguments, result, (id, expression, scope, span))? { return Ok(complete); }
                 let Some((base, shape)) = self.strip_references(receiver, id) else {
                     return Ok(false);

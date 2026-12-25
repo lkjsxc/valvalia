@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT 9
+// witness: {"rustCode":"E0034"}
+// Two traits give a clone to a reference to a reference to a Vec.
+trait OtherClone { fn clone(&self) -> [i64; 2]; }
+impl<'a> OtherClone for &'a Vec<i64> { fn clone(&self) -> [i64; 2] { [100, 200] } }
+pub fn probe() -> i64 {
+    let values = vec![10i64, 11];
+    let borrowed = &values;
+    let copied = (&borrowed).clone();
+    copied[0]
+}

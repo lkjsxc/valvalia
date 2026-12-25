@@ -5631,6 +5631,15 @@ impl Builder<'_, '_> {
         }
     }
 
+    fn record_selection(&mut self, expression: a::ExprId, selected: &generic_check::MethodSelection) {
+        if let generic_check::MethodTarget::Source(index) = selected.target {
+            if let Some(evidence) = self.compiler.semantic_evidence.as_mut() { evidence.method(expression, index); }
+        }
+        if self.compiler.contracts.is_some() {
+            self.compiler.method_selections.insert(expression, selected.clone());
+        }
+    }
+
     fn method(
         &mut self,
         expression: a::ExprId,
@@ -5658,9 +5667,7 @@ impl Builder<'_, '_> {
         let mut dereferences = 0;
         if selection.is_none() {
             selection = self.reference_clone(base, name, expression, span)?;
-            if let (true, Some(selected)) = (self.compiler.contracts.is_some(), &selection) {
-                self.compiler.method_selections.insert(expression, selected.clone());
-            }
+            if let Some(selected) = &selection { self.record_selection(expression, selected); }
         }
         if selection.is_none() {
             while let Some((steps, inner)) = self.box_contents(base, name, expression, span)? {
@@ -5676,14 +5683,7 @@ impl Builder<'_, '_> {
                 selection = self.reference_method_selection(base, name, expression, span)?;
             }
             if let Some(selected) = &mut selection { selected.dereferences += dereferences; }
-            if let Some(selected) = &selection {
-                if let generic_check::MethodTarget::Source(index) = selected.target {
-                    if let Some(evidence) = self.compiler.semantic_evidence.as_mut() { evidence.method(expression, index); }
-                }
-                if self.compiler.contracts.is_some() {
-                    self.compiler.method_selections.insert(expression, selected.clone());
-                }
-            }
+            if let Some(selected) = &selection { self.record_selection(expression, selected); }
         }
         if selection.is_none() {
             if let Some(result) = self.dyn_method(expression, &target, name, _types, args, span)? { return Ok(result); }

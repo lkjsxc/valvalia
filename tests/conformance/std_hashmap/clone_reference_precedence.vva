@@ -1,6 +1,6 @@
-// expect: value 42
-// The existing concrete Clone lookup strips reference receiver layers before
-// source lookup; a reference-only clone method does not replace Vec::clone.
+// expect: value 342
+// A clone method that a trait gives to a reference does not replace the clone
+// of the Vec it refers to. Each is reached by path where both would apply.
 trait OtherClone { fn clone(&self) -> [i64; 2]; }
 impl<'a> OtherClone for &'a Vec<i64> {
     fn clone(&self) -> [i64; 2] { [100, 200] }
@@ -11,6 +11,7 @@ pub fn probe() -> i64 {
     let borrowed = &values;
     let cloned = borrowed.clone();
     let chain = &borrowed;
-    let copied = chain.clone();
-    cloned[0] + cloned[1] + copied[0] + copied[1]
+    let copied = Clone::clone(chain);
+    let other = OtherClone::clone(chain);
+    cloned[0] + cloned[1] + copied[0] + copied[1] + other[0] + other[1]
 }
