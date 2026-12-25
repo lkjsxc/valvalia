@@ -1246,7 +1246,8 @@ unavailable. Fixed arrays offer
 
 `std::mem::swap(a, b)` exchanges two separate places in constant time, without a
 clone or a drop, for every Copy type, shared views included, and every sized owner
-that holds no references ([cases](../tests/conformance/mem_swap/)). An owner that
+that holds no references ([cases](../tests/conformance/mem_swap/)). A linear value is
+refused with `E_OBLIGATION`; exchange two locals with `let t = a; a = b; b = t;`. An owner that
 does hold references, such as `Vec<&T>`, is refused with `E_UNSUPPORTED`
 ([case](../tests/conformance/mem_swap/reject_views.vva)), as is `&mut T` itself.
 Import the module: `use std::mem::swap;` is refused, as it is for `replace` and `drop`.
