@@ -1,0 +1,8 @@
+// expect: reject E_BORROW 6
+// witness: {"rustAccept":false}
+pub fn probe() -> usize {
+    let mut v = vec![1usize];
+    let first = &v[0];
+    v.reserve(0);
+    *first
+}
