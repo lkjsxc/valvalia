@@ -8,6 +8,8 @@ pub(crate) mod impact;
 mod implication;
 mod counterexample;
 pub(crate) mod guard_proof;
+mod writers;
+pub mod claims;
 
 fn erase_spec_locations(function: &mut ir::Function) {
     for index in 0usize..function.requires.len() { function.requires[index].erase_location(); }

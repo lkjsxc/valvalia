@@ -3,6 +3,7 @@
 use crate::{ir, semantic, semantic_facts, sha256, syntax};
 use std::collections::{BTreeMap, BTreeSet};
 use std::json::{self, Value};
+pub mod change;
 
 #[derive(Clone)]
 pub struct Operation {
@@ -78,6 +79,25 @@ fn string(value: &Value, key: &str, required: bool) -> Result<String, String> {
         None if !required => Ok(String::new()),
         None => Err(error("transaction", "REQUEST", &format!("missing {key}"))),
     }
+}
+/// A string as the compiler quotes it, or nothing.
+pub(crate) fn unquote(text: &str) -> Option<String> {
+    match json::parse(text.as_bytes()) {
+        Ok(Value::String(value)) => Some(value),
+        _ => None,
+    }
+}
+/// One request operation from its parts; an empty part is an absent field.
+pub(crate) fn operation(kind: &str, identity: &str, source: &str, after: &str, before: &str) -> Result<Operation, String> {
+    let mut fields: Vec<(String, Value)> = Vec::new();
+    fields.push(("op".to_string(), Value::String(kind.to_string())));
+    fields.push(("id".to_string(), Value::String(identity.to_string())));
+    if kind != "remove-item" { fields.push(("source".to_string(), Value::String(source.to_string()))); }
+    if kind == "insert-statements" { fields.push(("after".to_string(), Value::String(after.to_string()))); }
+    if !before.is_empty() { fields.push(("before".to_string(), Value::String(before.to_string()))); }
+    let data = json::stringify(&Value::Object(fields)).map_err(|problem| error(identity, "REQUEST", &problem.message))?;
+    Ok(Operation { data, kind: kind.to_string(), identity: identity.to_string(), source: source.to_string(),
+        after: after.to_string(), name: String::new(), parent: String::new(), expected: String::new() })
 }
 pub fn parse(bytes: &[u8]) -> Result<Request, String> {
     let value = json::parse(bytes).map_err(|problem| error("transaction", "REQUEST", &problem.message))?;
@@ -187,6 +207,39 @@ fn select_value(catalog: &semantic::Catalog, value: &mut Value, optional: bool) 
     }
     Ok(())
 }
+fn plain_path(path: &str) -> &str {
+    if path.starts_with("./") { &path[2usize..] } else { path }
+}
+/// The module whose loader-selected source is this file. The path is the
+/// catalog's own spelling or ends it at a directory boundary, and must select
+/// one module. No identity ends in `.vva`, so a path is never read as one.
+pub(crate) fn module_of_file(catalog: &semantic::Catalog, selector: &str) -> Result<Option<String>, String> {
+    if !selector.ends_with(".vva") || selector.contains('@') { return Ok(None); }
+    let wanted = plain_path(selector);
+    let suffix = format!("/{wanted}");
+    // (identity, file) of every module this path can name; an exact spelling wins.
+    let mut exact: Vec<(String, String)> = Vec::new();
+    let mut ending: Vec<(String, String)> = Vec::new();
+    for source in &catalog.module_sources {
+        let file = plain_path(&source.file);
+        let entry = (source.identity.clone(), source.file.clone());
+        if file == wanted { if !exact.contains(&entry) { exact.push(entry); } }
+        else if file.ends_with(suffix.as_str()) { if !ending.contains(&entry) { ending.push(entry); } }
+    }
+    let mut found = if exact.is_empty() { ending } else { exact };
+    if found.len() > 1usize {
+        let mut files = String::new();
+        for (identity, file) in &found {
+            if !files.is_empty() { files.push_str(", "); }
+            files.push_str(&format!("{} ({})", semantic::quote(file), semantic::quote(identity)));
+        }
+        return Err(format!("{} E_EDIT_AMBIGUOUS this path names several loaded module files: {}", semantic::quote(selector), files));
+    }
+    match found.pop() {
+        Some((identity, _)) => Ok(Some(identity)),
+        None => Err(error(selector, "IDENTITY", "no loaded module has this source file; name the module or the file the loader selected for it")),
+    }
+}
 /// Resolve every supplied identity before comparing owners or planning writes.
 /// Source fragments and ordinary names are never interpreted as selectors.
 pub(crate) fn selected_operation(catalog: &semantic::Catalog, operation: &Operation) -> Result<Operation, String> {
@@ -196,6 +249,12 @@ pub(crate) fn selected_operation(catalog: &semantic::Catalog, operation: &Operat
             let key = fields[index].0.clone();
             let value = &mut fields[index].1;
             if key == "id" || key == "parent" || key == "before" {
+                // Where add-item wants a module, the module's file names it too.
+                if key == "id" && operation.kind == "add-item" {
+                    if let Value::String(selector) = value {
+                        if let Some(identity) = module_of_file(catalog, selector)? { *selector = identity; }
+                    }
+                }
                 select_value(catalog, value, key != "id")?;
             } else if key == "sites" || key == "parameters" {
                 if let Value::Array(values) = value {
@@ -377,6 +436,13 @@ fn finish(inputs: &[(String, Vec<u8>)], patches: Vec<Patch>) -> Result<Draft, St
     Ok(Draft { changes, projections: Vec::new(), identities: names, patches: all })
 }
 pub(crate) fn one_item(identity: &str, source: &str, body: bool, configuration: crate::ast::BuildConfiguration) -> Result<(), String> {
+    if items(identity, source, body, configuration)? != 1usize {
+        return Err(error(identity, "ITEM", "replacement must contain exactly one item or one body"));
+    }
+    Ok(())
+}
+/// How many items the source holds in a module scope, or one for a body.
+fn items(identity: &str, source: &str, body: bool, configuration: crate::ast::BuildConfiguration) -> Result<usize, String> {
     let wrapped = if body { format!("fn __valvalia_transaction_body() {source}") }
         else { format!("mod __valvalia_transaction_scope {{ {source} }}") };
     // Shape validation retains invocations; the complete candidate expands them
@@ -388,10 +454,7 @@ pub(crate) fn one_item(identity: &str, source: &str, body: bool, configuration: 
             _ => 0usize,
         }
     } else { 0usize };
-    if count != 1usize {
-        return Err(error(identity, "ITEM", "replacement must contain exactly one item or one body"));
-    }
-    Ok(())
+    Ok(count)
 }
 
 pub(crate) fn external_module_name(identity: &str, source: &str, configuration: crate::ast::BuildConfiguration) -> Result<String, String> {
@@ -624,7 +687,9 @@ pub fn plan(catalog: &semantic::Catalog,
                     return Err(error(&projected.identity, "PROJECTION", "duplicate projected identity or path"));
                 }
                 projections.push(projected);
-            } else { one_item(&operation.identity, &operation.source, false, catalog.configuration)?; }
+            } else if items(&operation.identity, &operation.source, false, catalog.configuration)? == 0usize {
+                return Err(error(&operation.identity, "ITEM", "add-item source must contain at least one item"));
+            }
             let (file, at) = add_location(catalog, inputs, operation)?;
             patch(&mut patches, &operation.identity, &file, at, at, &format!("\n{}\n", operation.source));
             continue;
