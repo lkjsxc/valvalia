@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+// A bound that orders nothing does not suspend the comparison of the result.
+struct Text<'a: 'a> { text: &'a str }
+fn wrong<'a, 'b>(x: &'a Text<'a>) -> &'a Text<'b> { x }
+pub fn probe() -> i64 { wrong(&Text { text: "abc" }).text.len() as i64 }

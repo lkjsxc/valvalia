@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {}
+// Neither does an order between the lifetimes of another parameter's type.
+struct Token<'t: 's, 's> { long: &'t str, short: &'s str }
+struct Text<'a> { text: &'a str }
+fn wrong<'a, 'b>(x: &'a Text<'a>, _: Token<'b, 'b>) -> &'a Text<'b> { x }
+pub fn probe() -> i64 { wrong(&Text { text: "abc" }, Token { long: "", short: "" }).text.len() as i64 }

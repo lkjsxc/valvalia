@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {}
+// Nor does a marker.
+use std::marker::PhantomData;
+struct Text<'a> { text: &'a str }
+fn wrong<'a, 'b>(x: &'a Text<'a>, _: PhantomData<i64>) -> &'a Text<'b> { x }
+pub fn probe() -> i64 { wrong(&Text { text: "abc" }, PhantomData).text.len() as i64 }
