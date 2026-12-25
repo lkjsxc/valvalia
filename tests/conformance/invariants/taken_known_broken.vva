@@ -1,0 +1,18 @@
+// expect: value 18
+// A false predicate goes along with the loan until a write, and only where every path has it.
+use std::marker::Invariant;
+sealed struct Pair { low: usize, high: usize }
+impl Invariant for Pair { fn holds(&self) -> bool { self.low <= self.high } }
+impl Pair {
+    fn new() -> Self { Self { low: 1usize, high: 9usize } }
+    fn read(&self) -> usize { if self.low > self.high { 777usize } else { self.high } }
+    fn repaired(&mut self) -> usize { self.high = 9usize; self.low = 200usize; let whole = &mut *self; whole.low = 2usize; whole.read() }
+    fn arm(&mut self, n: usize) -> usize {
+        let mut spare = Pair::new();
+        let mut whole = &mut spare;
+        if n > 500usize { self.high = 9usize; self.low = 200usize; whole = &mut *self; }
+        whole.read()
+    }
+}
+fn far() -> usize { 200usize }
+pub fn probe() -> usize { let mut p = Pair::new(); let k = p.arm(far()); k + p.repaired() }

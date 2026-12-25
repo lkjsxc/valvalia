@@ -1,0 +1,20 @@
+// expect: value 25
+use std::marker::Invariant;
+sealed struct Pair { low: usize, high: usize }
+impl Invariant for Pair { fn holds(&self) -> bool { self.low <= self.high } }
+fn far() -> usize { 200usize }
+impl Pair {
+    fn new() -> Self { Self { low: 1usize, high: 9usize } }
+    fn read(&self) -> usize { if self.low > self.high { 0usize } else { self.high } }
+    fn put(at: &mut usize, n: usize) { *at = n; }
+    fn arm(v: &mut Vec<Self>, i: usize, n: usize) { if i < v.len() { v[i].low = n; } }
+    fn lent(v: &mut Vec<Self>, i: usize, n: usize) { if i < v.len() { Pair::put(&mut v[i].low, n); } }
+    fn each(v: &mut Vec<Self>, n: usize) { let mut i = 0usize; while i < v.len() { v[0].high = n; i += 1usize; } }
+    fn first(v: &mut Vec<Self>, n: usize) { loop { if v.len() == 0usize { break; } v[0].high = n; if n > 3usize { break; } } }
+}
+pub fn probe() -> usize {
+    let mut none: Vec<Pair> = Vec::new(); let mut v = vec![Pair::new()];
+    Pair::arm(&mut none, 0usize, 2usize); Pair::lent(&mut none, 0usize, 2usize); Pair::each(&mut none, 8usize); Pair::first(&mut none, 8usize);
+    Pair::arm(&mut v, 3usize, 2usize); Pair::arm(&mut v, 0usize, 2usize); Pair::lent(&mut v, 0usize, 5usize); Pair::each(&mut v, 7usize); Pair::first(&mut v, 25usize);
+    v[0].read()
+}

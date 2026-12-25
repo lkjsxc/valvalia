@@ -72,15 +72,31 @@ fn guard_rows(program: &mut ir::Program, guard: &check::GuardSite) -> Vec<ir::In
     let site = function.body[guard.at].clone();
     let file = site.file.unwrap_or(function.file);
     let helper_name = format!("{}::$invariant_guard${called}", function.name);
+    let mut operations: Vec<ir::Op> = Vec::new();
+    let mut owner = ir::Place::local(guard.owner.local);
+    let mut indexes: Vec<usize> = Vec::new();
+    // A literal index needs a local of its own here.
+    for step in &guard.owner.projections {
+        let mut named = step.clone();
+        if let ir::Projection::Index(index) = step {
+            if *index >= guard.locals {
+                let value = guard.literals[*index - guard.locals];
+                let local = temporary(function, ir::U64);
+                operations.push(ir::Op::Int { dst: local, value });
+                indexes.push(local);
+                named = ir::Projection::Index(local);
+            }
+        }
+        owner.projections.push(named);
+    }
     let receiver = temporary(function, receiver_ty);
     let predicate = temporary(function, ir::BOOL);
     let result = temporary(function, ir::UNIT);
-    let operations = vec![
-        ir::Op::Borrow { dst: receiver, place: guard.owner.clone(), mutable: false },
-        ir::Op::Call { dst: predicate, function: guard.method, args: vec![receiver] },
-        ir::Op::Call { dst: result, function: called, args: vec![predicate] },
-        ir::Op::Drop { place: ir::Place::local(result) },
-    ];
+    operations.push(ir::Op::Borrow { dst: receiver, place: owner, mutable: false });
+    operations.push(ir::Op::Call { dst: predicate, function: guard.method, args: vec![receiver] });
+    operations.push(ir::Op::Call { dst: result, function: called, args: vec![predicate] });
+    operations.push(ir::Op::Drop { place: ir::Place::local(result) });
+    for local in indexes { operations.push(ir::Op::Drop { place: ir::Place::local(local) }); }
     let mut rows = Vec::new();
     for op in operations { rows.push(anchored(&site, file, op)); }
     program.functions.push(ir::Function {

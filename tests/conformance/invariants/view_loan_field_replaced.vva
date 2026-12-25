@@ -1,4 +1,4 @@
-// expect: reject E_CONTRACT
+// expect: trap R0009 18
 // A later loan of the value replaces the one in the field.
 use std::marker::Invariant;
 

@@ -1,0 +1,11 @@
+// expect: value 36
+use std::marker::Invariant;
+sealed struct Pair { low: usize, high: usize }
+impl Invariant for Pair { fn holds(&self) -> bool { self.low <= self.high } }
+fn far() -> usize { 200usize }
+impl Pair {
+    fn new() -> Self { Self { low: 1usize, high: 9usize } }
+    fn read(&self) -> usize { if self.low > self.high { 0usize } else { self.high } }
+    fn go(v: &mut Vec<Self>, n: usize) { let mut i = 0usize; while i < v.len() { v[i].low += n; v[i].high += n; v[0].low = 1usize; i += 1usize; } }
+}
+pub fn probe() -> usize { let mut v = vec![Pair::new(), Pair::new()]; Pair::go(&mut v, 9usize); v[0].read() + v[1].read() }

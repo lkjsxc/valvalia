@@ -1,4 +1,4 @@
-// expect: reject E_CONTRACT
+// expect: trap R0009 18
 // A store through a loan of the holder puts the loan of an owner there.
 use std::marker::Invariant;
 

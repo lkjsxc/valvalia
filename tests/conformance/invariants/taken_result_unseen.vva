@@ -1,0 +1,17 @@
+// expect: value 18
+use std::marker::Invariant;
+sealed struct Pair { low: usize, high: usize }
+impl Invariant for Pair { fn holds(&self) -> bool { self.low <= self.high } }
+fn far() -> usize { 200usize }
+impl Pair {
+    fn new() -> Self { Self { low: 1usize, high: 9usize } }
+    fn of(low: usize, high: usize) -> Self { Self { low, high } }
+    fn read(&self) -> usize { if self.low > self.high { 777usize } else { self.high } }
+    fn branch(&mut self, n: usize) { self.low = n; std::mem::replace(self, if n > 5usize { Pair::new() } else { Pair::of(2usize, 3usize) }); }
+    fn dropped(&mut self, n: usize) { self.low = n; let old = std::mem::replace(self, Pair::new()); drop(old); }
+}
+pub fn probe() -> usize {
+    let mut p = Pair::new(); p.branch(far());
+    let mut q = Pair::new(); q.dropped(far());
+    p.read() + q.read()
+}

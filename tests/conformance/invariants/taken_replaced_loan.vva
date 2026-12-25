@@ -1,4 +1,4 @@
-// expect: trap R0009 17
+// expect: value 9
 use std::marker::Invariant;
 #[derive(Clone, Copy)]
 sealed struct Percent { value: usize }

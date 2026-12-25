@@ -99,8 +99,11 @@ pub(crate) struct GuardSite {
     pub(crate) function: usize,
     pub(crate) before: usize,
     pub(crate) at: usize,
+    // An index step from `locals` on stands for one of the literals.
     pub(crate) owner: Place,
     pub(crate) method: usize,
+    pub(crate) locals: usize,
+    pub(crate) literals: Vec<i64>,
 }
 
 /// Control-flow reachability before and after refining exact Boolean literal branches.

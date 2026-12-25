@@ -1,0 +1,12 @@
+// expect: trap R0009
+use std::marker::Invariant;
+sealed struct Pair { low: usize, high: usize }
+impl Invariant for Pair { fn holds(&self) -> bool { self.low <= self.high } }
+fn far() -> usize { 200usize }
+impl Drop for Pair { fn drop(&mut self) { self.read(); } }
+impl Pair {
+    fn new() -> Self { Self { low: 1usize, high: 9usize } }
+    fn read(&self) -> usize { if self.low > self.high { 0usize } else { self.high } }
+    fn go(&mut self, n: usize) { self.low = n; *self = Pair::new(); }
+}
+pub fn probe() -> usize { let mut p = Pair::new(); p.go(far()); p.read() }

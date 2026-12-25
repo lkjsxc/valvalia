@@ -1,0 +1,24 @@
+// expect: value 27
+use std::marker::Invariant;
+sealed struct Pair { low: usize, high: usize }
+impl Invariant for Pair { fn holds(&self) -> bool { self.low <= self.high } }
+fn far() -> usize { 200usize }
+impl Pair {
+    fn new() -> Self { Self { low: 1usize, high: 9usize } }
+    fn read(&self) -> usize { if self.low > self.high { 0usize } else { self.high } }
+    fn field(o: &mut Self, n: usize) { o.low = n; let whole = &mut *o; *whole = Pair::new(); }
+}
+sealed(Pair2) struct Inner { low: usize, high: usize }
+impl Invariant for Inner { fn holds(&self) -> bool { self.low <= self.high } }
+sealed struct Pair2 { one: Inner, boxed: Box<Inner> }
+impl Pair2 {
+    fn new() -> Self { Self { one: Pair2::inner(), boxed: Box::new(Pair2::inner()) } }
+    fn inner() -> Inner { Inner { low: 1usize, high: 9usize } }
+    fn go(&mut self, n: usize) { self.one.low = n; self.one = Pair2::inner(); self.boxed.low = n; self.boxed = Box::new(Pair2::inner()); }
+    fn sum(&self) -> usize { self.one.high + self.boxed.high }
+}
+pub fn probe() -> usize {
+    let mut p = Pair::new(); Pair::field(&mut p, far());
+    let mut q = Pair2::new(); q.go(far());
+    p.read() + q.sum()
+}

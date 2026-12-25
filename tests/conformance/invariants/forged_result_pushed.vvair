@@ -1,0 +1,140 @@
+valvalia-ir 1
+# expect: reject E_CONTRACT
+# the taken broken value is pushed back into the Vec and read as element 2
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Pair" struct sealed move "low" 4 "high" 4
+seal-members 7 1 3 4 5
+type "dyn $std::marker::Invariant" dyn
+slot "holds" shared 1
+endtype
+type "&Pair" ref shared 7
+type "&dyn" ref shared 8
+type "Vec<Pair>" vec 7
+type "&mut Vec<Pair>" ref mut 11
+type "&mut Pair" ref mut 7
+witness borrowed 8 7 none 1
+fn "probe" 0 4
+local "a" 7 let
+local "b" 7 let
+local "v" 11 mut
+local "m" 12 let
+local "u" 0 let
+local "m2" 12 let
+local "u2" 0 let
+local "n" 4 let
+local "m3" 12 let
+local "u3" 0 let
+local "i" 4 let
+local "p" 9 let
+local "out" 4 let
+@1 call 0 4
+@1 call 1 4
+@1 intrinsic 2 "vec_new"
+@1 borrow 3 mut 2
+@1 intrinsic 4 "vec_push" 3 0
+@1 drop 4
+@1 borrow 5 mut 2
+@1 intrinsic 6 "vec_push" 5 1
+@1 drop 6
+@2 int 7 200
+@2 borrow 8 mut 2
+@2 call 9 5 8 7
+@2 drop 9
+@3 int 10 2
+@3 borrow 11 shared 2 index 10
+@3 call 12 3 11
+@3 drop 10
+@3 drop 2
+@3 return 12
+endfn
+fn "holds" 1 1
+local "self" 9 let
+local "low" 4 let
+local "high" 4 let
+local "ok" 1 let
+@10 read 1 copy 0 deref field 0
+@10 read 2 copy 0 deref field 1
+@10 binary 3 "<=" 1 2
+@10 drop 0
+@10 return 3
+endfn
+fn "require" 1 0
+requires @11 param:0
+local "ok" 1 let
+local "u" 0 let
+@11 drop 0
+@11 unit 1
+@11 return 1
+endfn
+fn "read" 1 4
+local "self" 9 let
+local "low" 4 let
+local "high" 4 let
+local "bad" 1 let
+local "sign" 4 let
+local "out" 4 let
+@12 read 1 copy 0 deref field 0
+@12 read 2 copy 0 deref field 1
+@12 read 5 copy 0 deref field 1
+@12 drop 0
+@12 binary 3 ">" 1 2
+@12 if 3
+@12 drop 5
+@12 int 4 777
+@12 return 4
+@12 else
+@12 end
+@12 return 5
+endfn
+fn "new" 0 7
+local "low" 4 let
+local "high" 4 let
+local "p" 7 let
+@13 int 0 1
+@13 int 1 9
+@13 struct 2 0 1
+@13 return 2
+endfn
+fn "go" 2 0
+local "v" 12 let
+local "n" 4 let
+local "i" 4 mut
+local "t" 4 mut
+local "w" 4 let
+local "r" 9 let
+local "ok" 1 let
+local "g" 0 let
+local "out" 0 let
+local "k" 4 mut
+local "c" 1 let
+local "r2" 9 let
+local "ok2" 1 let
+local "g2" 0 let
+local "one" 4 let
+local "loan" 13 let
+local "next" 7 let
+local "old" 7 let
+local "m" 12 let
+local "u" 0 let
+local "w2" 4 let
+@20 int 2 0
+@21 read 4 copy 1
+@22 assign 4 0 deref index 2 field 0
+@23 borrow 15 mut 0 deref index 2
+@24 call 16 4
+@25 intrinsic 17 "replace" 15 16
+@26 drop 2
+@27 borrow 18 mut 0 deref
+@28 intrinsic 19 "vec_push" 18 17
+@29 drop 19
+@30 drop 1
+@31 drop 0
+@32 unit 8
+@33 return 8
+endfn

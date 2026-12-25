@@ -1,4 +1,4 @@
-// expect: reject E_CONTRACT
+// expect: trap R0009 18
 // The reference itself is the holder.
 use std::marker::Invariant;
 

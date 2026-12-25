@@ -1,4 +1,4 @@
-// expect: reject E_CONTRACT
+// expect: trap R0009 18
 // The holder is replaced whole through a loan of it.
 use std::marker::Invariant;
 

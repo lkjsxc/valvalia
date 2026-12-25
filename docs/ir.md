@@ -1195,11 +1195,29 @@ Every other operation is a boundary, which requires the owner closed first:
 A `drop`, `drop-if` or `assign` that ends exactly the storage of the owner is no
 boundary, unless a destructor of the owner or of a value around it would run.
 
-The name of an owner is the place as the instruction writes it. The checker
-does not follow the loans that lead out of an owner, so a write through one needs no
-attribution. This is enough because opening an owner takes exclusive access to a
-part of it. Every other loan around the owner has ended then, and a later one has
-to name the owner itself.
+An operation that passes on the storage of an open owner, or of a value around it,
+takes the owner along: an exclusive `borrow`, a `read` that moves, an `assign` of a
+local to a local, and `replace`. The owner is then named through the new loan, or in
+the destination of the move or replacement. It stays open under each name, so an old
+value that is only dropped needs no check, and any other use of it does. A predicate
+that was known to be false on the way stays so until a write. The end of the loan is
+a boundary. An owner behind an index step inside the passed storage is
+closed first.
+
+An index step is named by what its local copies: another local, or the literal
+that an `int` instruction put there. Statements that use `v[i]` or `v[0]` in turn
+therefore name one element, and the end of a temporary index is no boundary. A
+change of the copied local is one. At a loop edge the checker forgets the copies.
+Different names may still select the same element, so a shared `borrow` of one counts
+as a name of every open one it may be. Where
+only some edges to an instruction leave an element open, the producer closes it
+on those edges, because its index may be out of range on the others.
+
+Apart from these copies, the name of an owner is the place as the instruction
+writes it. The checker does not follow the loans that lead out of an owner, so a
+write through one needs no attribution. This is enough because opening an owner
+takes exclusive access to a part of it. Every other loan around the owner has
+ended then, and a later one has to name the owner itself.
 
 Facts follow the same names. A fact about a place comes from a guard, a
 construction, or a read or write of that place as written, and any use of a closed

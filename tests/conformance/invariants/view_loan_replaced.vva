@@ -1,5 +1,5 @@
-// expect: reject E_CONTRACT
-// A write through a loan of the loan leaves its path unknown.
+// expect: trap R0009 15
+// A write through a loan of the loan puts the loan of an owner there.
 use std::marker::Invariant;
 
 sealed struct Percent { value: usize }

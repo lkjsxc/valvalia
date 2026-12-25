@@ -56,8 +56,14 @@ impl Observation {
         let live = if let Some(known) = self.live.get(&site) { known.intersection(&state.live) } else { state.live.clone() };
         self.live.insert(site, live);
         for owner in &self.owners {
-            if access(state, &program.types, function, owner, false, 0u8, 1usize).is_err()
-                || resolve_shared_borrow(state, &program.types, function, owner, 1usize).is_err() {
+            // An element at a literal index can be lent where its container can.
+            let mut place = Place::local(owner.local);
+            for step in &owner.projections {
+                if matches!(step, Projection::Index(index) if *index >= function.locals.len()) { break; }
+                place.projections.push(step.clone());
+            }
+            if access(state, &program.types, function, &place, false, 0u8, 1usize).is_err()
+                || resolve_shared_borrow(state, &program.types, function, &place, 1usize).is_err() {
                 self.blocked.insert((site, owner.clone()));
             }
         }
@@ -319,7 +325,7 @@ fn check_functions(program: &Program, facts: &TypeFacts, declarations: &BTreeMap
     for (_, declaration) in declarations {
         if let Some(method) = declaration.method { methods.insert(method, declaration.predicate.clone()); }
     }
-    let mut guards = BTreeSet::new();
+    let mut guards: BTreeSet<GuardSite> = BTreeSet::new();
     let mut images = BTreeSet::new();
     for (index, function) in program.functions.iter().enumerate() {
         if imported.get(index).copied().unwrap_or(false) { continue; }
@@ -328,10 +334,9 @@ fn check_functions(program: &Program, facts: &TypeFacts, declarations: &BTreeMap
         let mut trace = Observation::new(owners);
         let mut location = None;
         check_function_body(program, function, facts, &mut location, None, None, None, None, Some(&mut trace))?;
-        let guards = if plan { Some(&mut guards) } else { None };
-        for (site, bound) in opening::check(program, index, declarations, trace, &methods, guards)? {
-            findings.bounds.insert((index, site, bound));
-        }
+        let (bounds, planned) = opening::check(program, index, declarations, trace, &methods, plan)?;
+        for (site, bound) in bounds { findings.bounds.insert((index, site, bound)); }
+        for guard in planned { guards.insert(guard); }
     }
     // The guard of an owner may only follow those of the open owners inside it.
     let mut ordered: Vec<(usize, GuardSite)> = Vec::new();

@@ -1,4 +1,4 @@
-// expect: reject E_CONTRACT
+// expect: trap R0009 15
 // The second definition of the loan reaches the value of the owner.
 use std::marker::Invariant;
 
