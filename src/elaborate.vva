@@ -1358,6 +1358,51 @@ impl Compiler<'_> {
         }
         false
     }
+    /// `ty` and every type stored or lent inside it.
+    fn reachable_types(&self, ty: usize) -> BTreeSet<usize> {
+        let mut todo = vec![ty];
+        let mut seen = BTreeSet::new();
+        while let Some(t) = todo.pop() {
+            if !seen.insert(t) { continue; }
+            match &self.types[t].kind {
+                ir::TypeKind::Struct { fields, .. } => { for f in fields { todo.push(f.ty); } }
+                ir::TypeKind::Enum { variants, .. } => {
+                    for v in variants { for f in &v.fields { todo.push(f.ty); } }
+                }
+                ir::TypeKind::Array { inner, .. } | ir::TypeKind::Slice { inner, .. } | ir::TypeKind::Vec { inner }
+                | ir::TypeKind::Box { inner } | ir::TypeKind::Ref { inner, .. } => todo.push(*inner),
+                _ => {}
+            }
+        }
+        seen
+    }
+    /// Whether a place of type `ty` has a writable slot for an exclusive loan
+    /// of one of `parts`, or of a slice of them.
+    fn accepts_loan(&self, ty: usize, writable: bool, parts: &BTreeSet<usize>) -> bool {
+        let mut todo = vec![(ty, writable)];
+        let mut seen = BTreeSet::new();
+        while let Some((t, writable)) = todo.pop() {
+            if !seen.insert((t, writable)) { continue; }
+            match &self.types[t].kind {
+                ir::TypeKind::Ref { inner, mutable: true } => {
+                    let lent = match self.types[*inner].kind {
+                        ir::TypeKind::Slice { inner, .. } => inner,
+                        _ => *inner,
+                    };
+                    if writable && parts.contains(&lent) { return true; }
+                    todo.push((*inner, true));
+                }
+                ir::TypeKind::Struct { fields, .. } => { for f in fields { todo.push((f.ty, writable)); } }
+                ir::TypeKind::Enum { variants, .. } => {
+                    for v in variants { for f in &v.fields { todo.push((f.ty, writable)); } }
+                }
+                ir::TypeKind::Array { inner, .. } | ir::TypeKind::Slice { inner, .. } | ir::TypeKind::Vec { inner }
+                | ir::TypeKind::Box { inner } => todo.push((*inner, writable)),
+                _ => {}
+            }
+        }
+        false
+    }
     fn lifetimes(&self, id: usize) -> Vec<String> {
         let mut found = Vec::new();
         let mut todo = vec![id];
@@ -4087,7 +4132,8 @@ impl Builder<'_, '_> {
             }
             a::Expr::Match { value, arms } => {
                 if let Some(authored) = crate::resolve::iteration::collection_loop(self.compiler.source, id) {
-                    if self.lent_sequence(authored.iterable) {
+                    let lent = self.lent_sequence(authored.iterable);
+                    if lent.is_some_and(|(element, mutable)| !mutable || !self.may_keep(element)) {
                         return self.lent_loop(&authored, node.span);
                     }
                 }
@@ -4593,28 +4639,39 @@ impl Builder<'_, '_> {
     /// their own. An `Iterator` value cannot carry an exclusive element loan,
     /// nor how long a borrow inside a shared element lasts. Inference normally
     /// knows the type; otherwise only the written place decides.
-    fn lent_sequence(&mut self, iterable: usize) -> bool {
+    /// Returns the element type, and whether its loans are exclusive.
+    fn lent_sequence(&mut self, iterable: usize) -> Option<(usize, bool)> {
         if let Some(receiver) = self.iterated_receiver(iterable) {
             let inferred = self.inferred.expressions.get(&receiver).copied();
             let known = match inferred {
                 Some(ty) => Some(ty),
                 None => self.hint(receiver),
             };
-            let Some(mut ty) = known else { return false; };
+            let mut ty = known?;
             while let Some(inner) = self.compiler.pointee(ty) { ty = inner; }
-            return self.lent_from(ty, false).is_some();
+            return self.lent_from(ty, false).map(|element| (element, false));
         }
         let inferred = self.inferred.expressions.get(&iterable).copied();
         let known = match inferred {
             Some(ty) => Some(ty),
             None => self.hint(iterable),
         };
-        if let Some(ty) = known { return self.lent_element(ty).is_some(); }
-        let a::Expr::Borrow { mutable, value } = self.compiler.source.exprs[iterable].kind else { return false; };
-        match self.hint(value) {
-            Some(ty) => self.lent_from(ty, mutable).is_some(),
-            None => false,
+        if let Some(ty) = known { return self.lent_element(ty); }
+        let a::Expr::Borrow { mutable, value } = self.compiler.source.exprs[iterable].kind else { return None; };
+        let ty = self.hint(value)?;
+        self.lent_from(ty, mutable).map(|element| (element, mutable))
+    }
+    /// Whether a variable declared before a loop could keep an exclusive item,
+    /// or a part of one, for a later pass. A counted loop lends each item from
+    /// the whole sequence, so it cannot separate a kept item from the next one.
+    /// Such a loop calls the iterator's `next`, which splits the item off.
+    fn may_keep(&self, element: usize) -> bool {
+        let parts = self.compiler.reachable_types(element);
+        for (_, local) in &self.bindings.entries {
+            let local = &self.function.locals[*local];
+            if self.compiler.accepts_loan(local.ty, local.mutable, &parts) { return true; }
         }
+        false
     }
     fn lent_from(&self, sequence: usize, mutable: bool) -> Option<usize> {
         let element = match self.compiler.types[sequence].kind {

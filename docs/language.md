@@ -3263,6 +3263,8 @@ Its items can live side by side, and adapters such as `enumerate` pass them on.
 It also has `next_back` and `len`. A `for` directly over it lowers to the same
 counted loop as `for x in &mut xs`, so such loops
 [nest](../tests/conformance/library_slice4/iter_mut.vva).
+If a variable declared before the loop could keep an item, the loop calls `next`
+instead, so [an item may outlive its pass](../tests/conformance/taken/kept_for.vva).
 You can write such an iterator yourself. Keep the rest in a field of type
 `Option<&'a mut [T]>`, take it, split it, and put one part back:
 
@@ -3279,8 +3281,7 @@ fn next(&mut self) -> Option<&'a mut T> {
 The compiler checks that the item and the field share nothing. The field must hold
 part of the view that it held before, and no local view may still reach that part.
 Loops through adapters or `next` [nest](../tests/conformance/taken/nested_next.vva) too.
-Some programs that Rust accepts are refused: an item kept across a pass of the
-loop, two items returned as a pair from an iterator that came in by value, a field of type `&'a mut [T]` refilled with `&mut []`, a key and a value of
+Some programs that Rust accepts are refused: two items returned as a pair from an iterator that came in by value, a field of type `&'a mut [T]` refilled with `&mut []`, a key and a value of
 one entry as two views, a cursor over an owned list or tree, and elements that hold a
 reference to their own type. Elements may [own trait objects](../tests/conformance/taken/dynamic_items.vva).
 [Accepted and refused cases](../tests/conformance/taken/).
