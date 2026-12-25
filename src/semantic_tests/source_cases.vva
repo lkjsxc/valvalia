@@ -1855,7 +1855,7 @@ source_file("$std/io.vva", None),
 source_file("$std/ordered_map.vva", None),
 source_file("$std/ordered_set.vva", None),
 source_file("vector_traits_probe.vva", Some("fn bad<T>(value:&Vec<T>)->Vec<T>{value.clone()}")),
-], "E_TYPE"), errors);
+], "E_TRAIT"), errors);
         count += 1;
     }
     if 167usize % workers == shard {
