@@ -19,7 +19,7 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
         let Term::Named(name, arguments) = terms[target].clone() else {
             return Err(Diagnostic::new(implementation.span, "E_TRAIT", "Drop requires a nominal type"));
         };
-        let Some(item) = nominal(source, &name) else {
+        let Some(item) = declared_name(source, &name).and_then(|name| nominal(source, name)) else {
             return Err(Diagnostic::new(implementation.span, "E_TRAIT", "Drop requires a nominal type"));
         };
         // Each '_, written or omitted, is one fresh region. Any further unnamed
@@ -61,8 +61,8 @@ struct Nominal<'a> {
     fields: Vec<TypeId>,
 }
 
-fn nominal<'a>(source: &'a Program, term: &str) -> Option<Nominal<'a>> {
-    let name: &str = declared_name(source, term)?;
+/// `name` is a declared name as paths carry it, not the name of a term.
+fn nominal<'a>(source: &'a Program, name: &str) -> Option<Nominal<'a>> {
     for item in &source.structs {
         if qualified(&item.module, &item.name) != name { continue; }
         let mut fields = Vec::new();
