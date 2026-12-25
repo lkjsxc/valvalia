@@ -2915,9 +2915,12 @@ fn select_checked(
     let mut result = check_rewrite(&mut rewrite, &original, options, stats, memo)?;
     for _ in 1..INLINE_ATTEMPTS {
         // One refused function must not cost the others their inlining.
-        let Some(Err(problems)) = &result else { break; };
-        if problems.iter().any(|problem| problem.code == "E_TEST") { break; }
-        if !optimizer::keep_refused(original.program(), problems, &mut kept) { break; }
+        let again = match &result {
+            Some(Err(problems)) => !problems.iter().any(|problem| problem.code == "E_TEST")
+                && optimizer::keep_refused(original.program(), problems, &mut kept),
+            _ => false,
+        };
+        if !again { break; }
         memo.inline_rejected += 1;
         rewrite = optimizer::inline_except(original.program(), limit, &kept);
         stats.mark("inline")?;
