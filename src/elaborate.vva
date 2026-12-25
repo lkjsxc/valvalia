@@ -1433,7 +1433,8 @@ impl Compiler<'_> {
             return Ok((Some(ir::ReturnSource::Leaves(leaves)), Some(inferred)));
         }
         if let Some(leaves) = self.return_leaf_contract(source_index, source, locals, result)? {
-            return Ok((Some(ir::ReturnSource::Leaves(leaves)), None));
+            let infer = if self.refinable(source, locals, result, &leaves) { Some(Inferred::default()) } else { None };
+            return Ok((Some(ir::ReturnSource::Leaves(leaves)), infer));
         }
         if static_lifetimes::has_static(self.source, source.result) {
             // No leaf contract: the whole result is static, or it cannot be said.
@@ -1526,6 +1527,14 @@ impl Compiler<'_> {
                 "E_UNSUPPORTED",
                 "projected return sources require shared reference leaves; exclusive reborrows retain their outer lifetime",
             ));
+        }
+        if dereferences == 0 && selected == result && matches!(self.types[result].kind, ir::TypeKind::Ref { .. }) {
+            let whole = ir::ReturnLeaf { store: None, separated: false, projections: Vec::new(),
+                origin: ir::LeafOrigin::Inputs { inputs: vec![ir::InputLeaf { index, projections: Vec::new() }], exact: false } };
+            let leaves = vec![whole];
+            if self.refinable(source, locals, result, &leaves) {
+                return Ok((Some(ir::ReturnSource::Leaves(leaves)), Some(Inferred::default())));
+            }
         }
         Ok((
             Some(ir::ReturnSource::Parameter {
@@ -1873,7 +1882,6 @@ impl Compiler<'_> {
             live,
             loops: Vec::new(),
             label: None,
-            lent_call: None,
             reachable: true,
         };
         let result_ty = builder.function.result;
@@ -2079,8 +2087,6 @@ struct Builder<'a, 'b> {
     loops: Vec<LoopScope>,
     /// The label written on the expression about to be elaborated.
     label: Option<String>,
-    /// The iterable of a loop over a map, while it is elaborated.
-    lent_call: Option<a::ExprId>,
     reachable: bool,
 }
 impl Builder<'_, '_> {
@@ -6229,7 +6235,6 @@ impl Builder<'_, '_> {
                         .unwrap()
                         .target = generic_check::MethodTarget::Source(index);
                 }
-                if let Some(cursor) = self.lent_cursor(expression, index, &target, base, span)? { return Ok(cursor); }
                 self.source_method_with_application(
                     &target,
                     base,

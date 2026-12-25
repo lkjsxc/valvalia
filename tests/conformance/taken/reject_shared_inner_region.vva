@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// The second input has the region of what the first one holds, so it stays lent too.
+fn keep<'a, 'b>(x: &'a mut Option<&'b mut i32>, _y: &'b mut i32) -> &'a mut Option<&'b mut i32> { x }
+pub fn probe() -> i32 {
+    let (mut p, mut q) = (1, 2); let mut held = Some(&mut p);
+    let item = keep(&mut held, &mut q).take().unwrap();
+    q = 5; *item += 1; q
+}

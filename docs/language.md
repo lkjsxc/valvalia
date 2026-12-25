@@ -2661,7 +2661,7 @@ caller executes both arms in order.
 | --- | --- | --- |
 | Text/String | Literals are immutable module-long UTF-8 views; str is unsized and shared. len counts bytes; is_empty/as_bytes/to_string preserve origins. String owns one checked [text](ir.md#owned-text); Clone/clone_from copy it, and clone_from reuses the target's capacity; equality compares length/bytes. | Bare/mutable text rejects. String offers its str methods (parse, split, trim, chars, ...) directly, borrowing as text.as_str() does. as_str, Deref and as_bytes take constant time; only from_utf8 validates. |
 | str::from_utf8 | Checked runtime validation returns source Result<&str, Utf8Error>, borrowing original bytes. Utf8Error has valid_up_to and error_len, and String::from_utf8 keeps it in FromUtf8Error with the bytes. Debug and Display print as in Rust. | No unchecked conversion. |
-| Text methods | Prefix/suffix, contains/find/rfind, ASCII case/comparison, repeat/replace, bytes/chars, LF/CRLF lines, strip_prefix/strip_suffix, split_once/rsplit_once, split, rsplit, splitn and rsplitn (including empty patterns), matches/rmatches, match_indices/rmatch_indices, replacen, escape_default, is_char_boundary, floor_char_boundary/ceil_char_boundary, trim_start_matches/trim_end_matches. `trim`, `trim_start`, `trim_end` and `split_whitespace` use Unicode White_Space, as `char::is_whitespace` and Rust do. `str::split_ascii_whitespace` borrows nonempty UTF-8 words from either end and splits only on bytes 9, 10, 12, 13 and 32. A needle is text, a char, an array or slice of chars (any one of them), or a function or closure from `char` to `bool` that sees each char once per search ([cases](../tests/conformance/text_patterns/)). `String::extend` takes the characters, text or strings that it collects. `lines`, `split_whitespace` and a `split` whose needle matches single chars also run from the end ([cases](../tests/conformance/library_slice4/text_both_ends.vva)). `String::drain` is eager, as `Vec::drain` is. `parse` also reads bool and char, with Rust's error text ([from the end](../tests/conformance/library_slice4/text_from_end.vva), [decoding](../tests/conformance/library_slice4/text_decoding.vva)). Integer decimal parse covers twelve types with validity/range checks; `ParseIntError` (also `std::num`) has Rust's `kind()`, `IntErrorKind`, Display text and derived Debug. An owned String offers every one of these views directly; each result borrows the String exactly as the `value.as_str()` form would. | `to_uppercase` and `to_lowercase` apply the full Unicode 17.0.0 mappings, with expansions and the final sigma rule. `get` takes any usize byte range and returns None off a boundary; `String::from_utf16` and `from_utf16_lossy`, `encode_utf16`, `split_inclusive`, `split_terminator` and `String::replace_range` follow Rust. Locale-specific casing is unsupported. std::str::trim_ascii(value) strips bytes 9..13 and 32 (unlike Rust's method, it includes vertical tab 11), preserving Unicode spaces. Borrowed iterators retain owners. |
+| Text methods | Prefix/suffix, contains/find/rfind, ASCII case/comparison, repeat/replace, bytes/chars, LF/CRLF lines, strip_prefix/strip_suffix, split_once/rsplit_once, split, rsplit, splitn and rsplitn (including empty patterns), split_terminator/rsplit_terminator, matches/rmatches, match_indices/rmatch_indices, replacen, escape_default, is_char_boundary, floor_char_boundary/ceil_char_boundary, trim_matches/trim_start_matches/trim_end_matches. `trim`, `trim_start`, `trim_end` and `split_whitespace` use Unicode White_Space, as `char::is_whitespace` and Rust do. `str::split_ascii_whitespace` borrows nonempty UTF-8 words from either end and splits only on bytes 9, 10, 12, 13 and 32. A needle is text, a char, an array or slice of chars (any one of them), or a function or closure from `char` to `bool` that sees each char once per search ([cases](../tests/conformance/text_patterns/)). `String::extend` takes the characters, text or strings that it collects. `lines`, `split_whitespace` and a `split` whose needle matches single chars also run from the end ([cases](../tests/conformance/library_slice4/text_both_ends.vva)). `String::drain` is eager, as `Vec::drain` is. `parse` also reads bool and char, with Rust's error text ([from the end](../tests/conformance/library_slice4/text_from_end.vva), [decoding](../tests/conformance/library_slice4/text_decoding.vva)). Integer decimal parse covers twelve types with validity/range checks; `ParseIntError` (also `std::num`) has Rust's `kind()`, `IntErrorKind`, Display text and derived Debug. An owned String offers every one of these views directly; each result borrows the String exactly as the `value.as_str()` form would. | `to_uppercase` and `to_lowercase` apply the full Unicode 17.0.0 mappings, with expansions and the final sigma rule. `get` takes any usize byte range and returns None off a boundary; `String::from_utf16` and `from_utf16_lossy`, `encode_utf16`, `split_inclusive`, `split_terminator` and `String::replace_range` follow Rust. Locale-specific casing is unsupported. std::str::trim_ascii(value) strips bytes 9..13 and 32 (unlike Rust's method, it includes vertical tab 11), preserving Unicode spaces. Borrowed iterators retain owners. |
 | Named comparison | `partial_cmp` on every type with `<` and `==` returns None when neither value is less, greater or equal, as with NaN ([cases](../tests/conformance/library_slice4/partial_comparison.vva)). `cmp` also compares unsized text. | A `&&T` argument does not coerce to `&T`, so `iter().max_by(\|a, b\| a.partial_cmp(b).unwrap())` refuses; use `.iter().copied()` or `sort_by`. |
 | Character helpers | UTF-8/UTF-16 lengths, ASCII predicates/case, Unicode whitespace/control, is_alphabetic/is_numeric/is_alphanumeric/is_lowercase/is_uppercase and to_uppercase/to_lowercase (iterators of one to three scalars) from Unicode 17.0.0 tables, to_digit, is_digit, `char::from_digit` and to_string. `char::MAX`, `MIN` and `REPLACEMENT_CHARACTER` are constants. `eq_ignore_ascii_case` and `make_ascii_uppercase`/`make_ascii_lowercase` change or compare ASCII letters only. `escape_default`, `escape_debug` and `escape_unicode` return an iterator that also prints itself and knows its length ([cases](../tests/conformance/library_slice4/char_methods.vva)). | Operate on Unicode scalars, never arbitrary code points. |
 | Formatting | Arguments evaluate once in order; macros call source String/Formatter traits. Display, Debug ?/#?, x/X/b/o, positional/named/captured arguments, escaped braces, width and precision written or taken from an argument (`{:w$}`, `{:.*}`), Unicode fill, alignment, sign/prefix/zero padding. Explicit zero width remains distinguishable. A literal precision `{:.N}` formats floats exactly and truncates text. Every Display value has `to_string()`. | write!/writeln! target String (Write in scope) or Formatter; arbitrary Write sinks, and x?/X? debug modes remain unsupported. Errors stop later formatting; format! traps on failure. |
@@ -3081,15 +3081,21 @@ call. `for (key, value) in map.iter_mut()`, `for (key, value) in &mut map` and
 `for value in map.values_mut()` work on HashMap and BTreeMap, also with `?`,
 `break` and `return` in the body. The key is shared and the value exclusive. An
 entry cannot outlive its round, and the map stays borrowed until the loop ends.
+On a BTreeMap `rev` turns `iter_mut`, `values_mut` and `range_mut` round, `range_mut`
+works in `for`, and `values_mut` has `next_back`
+([cases](../tests/conformance/map_loops/reversed.vva)). `rev` keeps the type instead
+of giving `std::iter::Rev`.
 The map may be in a variable, a field, an element, a box, or behind a RefCell guard
 ([cases](../tests/conformance/map_loops/holders.vva)). As over `&mut` Vec,
 `for .. in map` moves a variable `map: &mut HashMap`; `&mut *map` keeps it. Two forms
 that Rust takes are refused with E_BORROW:
 
-- An entry loop over an `iter_mut` stored in a variable first, or over a map whose
-  `&mut` came from a call, `get_mut` and an outer `iter_mut` included: use
-  `&mut maps` for the outer loop, or `values_mut` or `while let` for the inner one
-  ([case](../tests/conformance/map_loops/reject_bound_iterator.vva)).
+- An entry loop over a map whose `&mut` is only a part of what a call was given, as
+  from `get_mut` or an outer `iter_mut`: use `&mut maps` for the outer loop, or
+  `values_mut` or `while let` for the inner one
+  ([case](../tests/conformance/map_loops/reject_map_from_call.vva)). An `iter_mut` in
+  a variable or from a function that borrows the whole map is
+  [accepted](../tests/conformance/map_loops/bound_iterator.vva).
 - Reading through a key that is itself a reference, such as `&str`, while the value
   is still used: copy the key first, as in `for (&key, value) in &mut map`
   ([case](../tests/conformance/map_loops/reject_reference_key.vva)).
@@ -3284,8 +3290,9 @@ usable afterward, and affine arrays transfer their elements to the iterator.
 enumerate/skip/take/zip/chain/cycle are source adapters. chain takes any
 IntoIterator with the same Item, including an array or an Option. cycle needs a
 cloneable iterator. try_fold and try_for_each stop at the first None or Err. `rev`
-works through map, filter, filter_map, chain, take, skip, zip, chars, char_indices
-and bytes. map/filter/filter_map/inspect store the
+works through map, filter, filter_map, chain, take, skip, zip, chars, char_indices,
+bytes, and with a char pattern [the split family](../tests/conformance/library_slice6/split_ends.vva),
+[`matches` and `match_indices`](../tests/conformance/library_slice6/match_ends.vva). map/filter/filter_map/inspect store the
 iterator/callable. filter/inspect borrow fresh items; map/filter_map transfer them.
 [`take_while`](../tests/conformance/pass/iterator_take_while.vva) borrows each
 item for the predicate and yields the original item while it passes. The first
@@ -3315,10 +3322,11 @@ from a trait implemented for every type with some bound, consumes such a
 reference and not the iterator behind it.
 `it.by_ref().last()` [exhausts the owner's iterator](../tests/conformance/library_slice5/borrowed_last_references.vva).
 An item that is a reference still counts as a loan of `it`, so it must be used before the next call on `it`.
-A borrowed `iter_mut` can be [consumed](../tests/conformance/library_slice4/by_ref_iter_mut.vva)
-by `count` or a `map` to values, but it cannot hand its exclusive items on:
-`for x in it.by_ref()`, `take` and `next_back` through `by_ref` are
-[refused](../tests/conformance/library_slice4/reject_by_ref_iter_mut.vva), though Rust accepts them.
+A borrowed `iter_mut` [hands its exclusive items on](../tests/conformance/library_slice4/by_ref_items.vva):
+to `for x in it.by_ref()`, to `take` or `next_back` through `by_ref`, and to a function.
+An adapter that stores an item, such as `peekable` or `flatten`, still refuses
+exclusive ones, and so do `max`, `reduce` and `last` through an adapter, which keep one
+across a pass.
 A type that is not an iterator can still define `IntoIterator` for `&mut` of
 itself; [one that is](../tests/conformance/library_slice4/reference_conversion_overlap.vva) cannot, as in Rust.
 [Cases](../tests/conformance/library_slice4/iterator_ends.vva) ·
@@ -3329,9 +3337,9 @@ traps. [Cases](../tests/conformance/library_slice3/adapters.vva)
 
 `Iterator::size_hint` is a provided method that returns `(0, None)`. Library
 iterators and adapters give Rust's bounds, and a program's own `size_hint` passes
-through adapters. Some bounds are looser than Rust's but still correct: `flatten`
-and `flat_map` do not know the fixed size of arrays or options, and the set
-operations do not narrow by how the two sets overlap. `fuse` ends for good at the
+through adapters. `flatten` and `flat_map` [know](../tests/conformance/library_slice6/flatten_hints.vva)
+the fixed size of arrays and that an Option, a Result or `once` gives at most one item.
+The set operations do not narrow by how the two sets overlap. `fuse` ends for good at the
 first `None` and drops its source there. `nth_back`, and `next_back` and `len` on
 `peekable`, `step_by` and `fuse`, need the same source traits as in Rust.
 `is_sorted`, `is_sorted_by` and `is_sorted_by_key` work on iterators, slices, Vec
@@ -3355,6 +3363,9 @@ and the caller keeps those loans.
 [`std::iter::successors`](../tests/conformance/pass/iterator_successors.vva)
 starts with an optional item. Each successful poll computes the next option from
 a shared borrow of the current item before yielding it. Once empty it stays empty.
+[`from_fn` and `repeat_with`](../tests/conformance/library_slice6/from_fn.vva) call their
+closure once per item. [`once_with`, `empty`, `repeat_n`](../tests/conformance/library_slice6/single_items.vva)
+and the functions `zip` and `chain` follow Rust.
 [`find_map`](../tests/conformance/pass/iterator_find_map.vva) consumes items
 until a callback returns `Some` or the source returns `None`. The caller can
 resume the iterator after the search.

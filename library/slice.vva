@@ -215,6 +215,7 @@ impl<'a, T> Iterator for IterMut<'a, T> {
         Option::Some(&mut first[0])
     }
     fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.len()) }
+    fn __valvalia_last(&mut self) -> Option<&'a mut T> { self.next_back() }
 }
 impl<'a, T> DoubleEndedIterator for IterMut<'a, T> {
     fn next_back(&mut self) -> Option<&'a mut T> {

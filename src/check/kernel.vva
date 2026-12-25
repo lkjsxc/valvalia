@@ -4449,6 +4449,10 @@ struct ReturnObservation {
     outputs: BTreeMap<Vec<Projection>, Vec<SourceBound>>,
     // Whether the body returns at all.
     returned: bool,
+    // Exclusive leaves are not held to their declared origin. `slots` then names
+    // the one slot that every return takes each leaf from, if there is one.
+    open: bool,
+    slots: BTreeMap<Vec<Projection>, Option<InputLeaf>>,
 }
 
 fn check_function(
@@ -5615,7 +5619,8 @@ fn check_function_body(
                 let provenance =
                     carried_provenance(&state, types, function, &returned, &returned, line)?;
                 separation::returned(function, &provenance, line)?;
-                slots::returned(&state, types, function, &provenance, line)?;
+                let open = observation.as_ref().is_some_and(|observation| observation.open);
+                if !open { slots::returned(&state, types, function, &provenance, line)?; }
                 for loan in &provenance.loans {
                     state
                         .effects
@@ -5627,6 +5632,17 @@ fn check_function_body(
                             .find(|leaf| leaf.store.is_none() && leaf.projections == loan.holder.projections),
                         _ => None,
                     };
+                    if open && loan.mutable {
+                        let observation = observation.as_mut().unwrap();
+                        let path = loan.holder.projections.clone();
+                        let slot = slots::taken_from(types, function, loan);
+                        let agreed = match observation.slots.get(&path) {
+                            Some(earlier) => if *earlier == slot { slot } else { None },
+                            None => slot,
+                        };
+                        observation.slots.insert(path, agreed);
+                        continue;
+                    }
                     let allowed = if let Some(leaf) = mapped {
                         match &leaf.origin {
                             // Proved by `slots::returned` for all leaves together.
@@ -6551,6 +6567,36 @@ fn with_stored_views(types: &[Type], function: &Function, leaves: &[ReturnLeaf],
     if changed { Some(offered) } else { None }
 }
 
+/// A signature such as `Option<I::Item>` does not say which exclusive view behind
+/// its input a result is part of. `Taken` fallbacks name the places that the family
+/// can hold. Offer the slot, at or below one of them, that every return of the body
+/// takes the leaf from. This is a claim like any other: the body still has to satisfy it.
+fn with_taken_slots(program: &Program, index: usize, facts: &TypeFacts, leaves: &[ReturnLeaf], fallback: &[ReturnLeaf])
+    -> Option<Vec<ReturnLeaf>> {
+    if !fallback.iter().any(|leaf| matches!(leaf.origin, LeafOrigin::Taken(_))) { return None; }
+    let function = &program.functions[index];
+    let mut observation = ReturnObservation::default();
+    observation.open = true;
+    let mut site = None;
+    check_function_body(program, function, facts, &mut site, Some(&mut observation), None, None, None, None).ok()?;
+    let mut taken = leaves.to_vec();
+    let mut changed = false;
+    for position in 0..taken.len() {
+        let leaf = &mut taken[position];
+        if leaf.store.is_some() || leaf.separated { continue; }
+        let Some(Some(slot)) = observation.slots.get(&leaf.projections) else { continue; };
+        let mut permitted = false;
+        for open in fallback {
+            let LeafOrigin::Taken(outer) = &open.origin else { continue; };
+            if open.projections == leaf.projections && slot.index == outer.index
+                && is_prefix(&outer.projections, &slot.projections) { permitted = true; }
+        }
+        let origin = LeafOrigin::Taken(slot.clone());
+        if permitted && leaf.origin != origin { leaf.origin = origin; changed = true; }
+    }
+    if changed && slots::valid(&program.types, function, &taken) { Some(taken) } else { None }
+}
+
 /// Observe a body against its contract with the stored views offered. The
 /// program keeps the declared contract; only the returned one can name them.
 /// A store that receives such a view has to name it too: the first claim that
@@ -6560,6 +6606,8 @@ fn refined_return_contract(
     index: usize,
     facts: &TypeFacts,
     erased: &BTreeSet<usize>,
+    bound: &BTreeSet<usize>,
+    fallback: Option<&Vec<ReturnLeaf>>,
 ) -> Result<Option<ReturnSource>, Diagnostic> {
     let declared = program.functions[index].return_source.clone();
     let leaves = match &declared {
@@ -6568,6 +6616,16 @@ fn refined_return_contract(
     };
     // An erased slot admits only the selectors that it declares.
     if erased.contains(&index) { return observed_return_contract(program, index, facts, &leaves); }
+    let taken = match fallback {
+        Some(fallback) if !bound.contains(&index) => with_taken_slots(program, index, facts, &leaves, fallback),
+        _ => None,
+    };
+    if let Some(taken) = taken {
+        program.functions[index].return_source = Some(ReturnSource::Leaves(taken.clone()));
+        let observed = observed_return_contract(program, index, facts, &taken);
+        program.functions[index].return_source = declared.clone();
+        if observed.is_ok() { return observed; }
+    }
     let mut claims: Vec<Vec<ReturnLeaf>> = Vec::new();
     for narrow in [true, false] {
         if let Some(claim) = with_stored_views(&program.types, &program.functions[index], &leaves, true, narrow) { claims.push(claim); }
@@ -6752,7 +6810,8 @@ fn observed_return_contract(
 /// exists. Each body is fully validated before observation; this function never
 /// creates CheckedProgram. Shared graph validation and reference containment are
 /// computed once, and the ordinary final gate checks every refined contract.
-/// A fallback holds wider result origins for a body that its contract refuses.
+/// A fallback holds wider result origins for a body that its contract refuses, or
+/// names a place whose exclusive view a leaf may take.
 /// The signature ties the `named` inputs to the result, so the refined contract
 /// keeps them even where the body does not return them.
 pub(crate) fn refine_return_contracts(
@@ -6775,8 +6834,15 @@ pub(crate) fn refine_return_contracts(
     }
     let facts = TypeFacts::new(program);
     let mut erased: BTreeSet<usize> = BTreeSet::new();
+    let mut bound: BTreeSet<usize> = BTreeSet::new();
     for witness in &program.dyn_witnesses {
         for method in &witness.methods { erased.insert(*method); }
+    }
+    // A bound callable keeps its declared leaves too: taken ones need direct calls.
+    for function in &program.functions {
+        for instruction in &function.body {
+            if let Op::Bind { function: target, .. } = instruction.op { bound.insert(target); }
+        }
     }
     // A body may rely on a callee's validated mapping. Complete acyclic
     // dependencies first; recursive groups keep their conservative contracts.
@@ -6816,9 +6882,9 @@ pub(crate) fn refine_return_contracts(
     loop {
         while let Some(index) = ready.pop_first() {
             if selected.contains(&index) {
-                let mut observed = refined_return_contract(program, index, &facts, &erased);
+                let mut observed = refined_return_contract(program, index, &facts, &erased, &bound, fallbacks.get(&index));
                 if observed.is_err() && widen_return(program, index, fallbacks) {
-                    observed = refined_return_contract(program, index, &facts, &erased);
+                    observed = refined_return_contract(program, index, &facts, &erased, &bound, fallbacks.get(&index));
                 }
                 match observed {
                     Ok(source) => {
@@ -6848,7 +6914,7 @@ pub(crate) fn refine_return_contracts(
     }
     let mut pending = open.clone();
     while let Some(index) = pending.pop_first() {
-        if refined_return_contract(program, index, &facts, &erased).is_ok() { continue; }
+        if refined_return_contract(program, index, &facts, &erased, &bound, fallbacks.get(&index)).is_ok() { continue; }
         widen_return(program, index, fallbacks);
         open.remove(&index);
         if let Some(dependents) = callers.get(&index) {
@@ -6912,6 +6978,7 @@ fn widen_return(program: &mut Program, index: usize, fallbacks: &BTreeMap<usize,
     for at in 0..leaves.len() {
         if leaves[at].store.is_some() || matches!(leaves[at].origin, LeafOrigin::Taken(_)) { continue; }
         for wide in fallback {
+            if matches!(wide.origin, LeafOrigin::Taken(_)) { continue; }
             if wide.projections == leaves[at].projections { leaves[at].origin = wide.origin.clone(); }
         }
     }

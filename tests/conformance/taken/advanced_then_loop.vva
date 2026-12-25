@@ -1,0 +1,22 @@
+// expect: value 0
+// An iterator that has already advanced, always or on one branch, goes on in a loop.
+pub fn probe() -> i32 {
+    let mut items = vec![1, 2, 3, 4, 5, 6];
+    {
+        let mut each = items.iter_mut();
+        *each.next().unwrap() = 10;
+        while let Some(item) = each.next() { if *item == 3 { *item = 30; break; } }
+        if items_left(each.len()) { each.next_back(); }
+        while let Some(item) = each.next() { *item = -*item; }
+        assert!(each.next().is_none());
+    }
+    assert_eq!(items, vec![10, 2, 30, -4, -5, 6]);
+    let mut each = items.iter_mut();
+    let first = each.next().unwrap();
+    std::mem::swap(first, each.next().unwrap());
+    for item in each.by_ref().take(2) { *item += 1; }
+    for item in each { *item = 0; }
+    assert_eq!(items, vec![2, 10, 31, -3, 0, 0]);
+    0
+}
+fn items_left(n: usize) -> bool { n == 3 }

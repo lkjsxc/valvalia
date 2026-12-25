@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// The cursor has the region of both inputs, so the second one stays lent in the loop.
+use std::collections::{BTreeMap, btree_map};
+fn entries<'a>(map: &'a mut BTreeMap<i32, i32>, _by: &'a i32) -> btree_map::IterMut<'a, i32, i32> { map.iter_mut() }
+pub fn probe() -> i32 {
+    let mut map = BTreeMap::from([(1, 2)]); let mut by = 1;
+    for (key, value) in entries(&mut map, &by) { *value += *key; by += 1; }
+    by
+}

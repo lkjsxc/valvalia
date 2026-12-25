@@ -1,0 +1,40 @@
+// expect: value 0
+// `rev`, `next_back` and `range_mut` give the exclusive entries of a BTreeMap from the end.
+use std::collections::BTreeMap;
+fn map() -> BTreeMap<i32, i32> { (1..=20).map(|n| (n * 7 % 23, 0)).collect() }
+fn numbered(map: &BTreeMap<i32, i32>) -> Vec<(i32, i32)> { map.iter().filter(|(_, v)| **v != 0).map(|(k, v)| (*k, *v)).collect() }
+pub fn probe() -> i32 {
+    let mut n = 0;
+    let mut m = map();
+    for (key, value) in m.iter_mut().rev() { n += 1; *value = n * 100 + *key; }
+    let order: Vec<i32> = m.keys().rev().copied().collect();
+    let got: Vec<i32> = { let mut v: Vec<i32> = m.values().copied().collect(); v.sort(); v.iter().map(|x| x % 100).collect() };
+    assert_eq!(got, order); assert_eq!(n, 20);
+    let mut m = map(); n = 0;
+    for value in m.values_mut().rev().rev() { n += 1; *value = n; if n == 2 { break; } }
+    assert_eq!(numbered(&m), vec![(1, 1), (2, 2)]);
+    let mut m = map(); n = 0;
+    { let mut values = m.values_mut(); *values.next().unwrap() = 1; *values.next_back().unwrap() = 2; *values.rev().next().unwrap() = 3; }
+    assert_eq!(numbered(&m), vec![(1, 1), (21, 3), (22, 2)]);
+    let mut m = map();
+    for (_, value) in m.range_mut(5..8) { n += 1; *value = n; }
+    for (_, value) in m.range_mut(12..=14).rev() { n += 1; *value = n; }
+    for (key, _) in m.range_mut(30..) { n += *key; }
+    for (key, _) in m.range_mut(..1).rev() { n += *key; }
+    assert_eq!(n, map().range(5..8).count() as i32 + map().range(12..=14).count() as i32);
+    assert_eq!(numbered(&m), vec![(5, 1), (6, 2), (7, 3), (12, 6), (13, 5), (14, 4)]);
+    let mut seen = Vec::new();
+    m.range_mut(20..).rev().for_each(|(key, value)| { *value = 1; seen.push(*key); });
+    m.values_mut().rev().for_each(|value| seen.push(*value));
+    m.iter_mut().rev().for_each(|(key, _)| seen.push(*key));
+    assert_eq!(seen[..4].to_vec(), vec![22, 21, 20, 1]); assert_eq!(seen[23..25].to_vec(), vec![22, 21]);
+    let mut one = BTreeMap::from([(1, 1)]);
+    { let mut values = one.values_mut(); assert!(values.next_back().is_some()); assert!(values.next().is_none()); assert!(values.next_back().is_none()); }
+    let mut named = BTreeMap::from([("a", 1), ("b", 2), ("c", 3)]);
+    for (_, value) in named.range_mut("b"..).rev() { *value *= 10; }
+    assert_eq!(named.values().copied().collect::<Vec<i32>>(), vec![1, 20, 30]);
+    let mut none: BTreeMap<i32, i32> = BTreeMap::new();
+    for _ in none.iter_mut().rev() { return 1; }
+    assert!(none.values_mut().next_back().is_none());
+    0
+}
