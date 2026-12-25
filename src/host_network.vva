@@ -564,6 +564,34 @@ fn sleep_image() -> Result<Vec<u8>, i64> {
 }
 
 
+/// The bootstrap library exposes only ordinary directory creation. On Linux
+/// x86-64, pass a descriptor for the held parent as stdin and one basename
+/// as argv[1]. A separate process leaves the compiler's umask unchanged.
+/// There is no interval with broader permissions and no chmod of an existing path.
+pub(crate) fn make_private_directory(world: &mut World, parent: &File, name: &str) -> Result<(), i64> {
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') { return Err(22); }
+    let mut a = Assembler::new();
+    a.immediate(DI, 0);
+    a.load(SI, SP, 16); // argc, argv[0], argv[1]. spawn_file rejects interior NUL.
+    a.immediate(D, 0o700);
+    syscall(&mut a, 258); // mkdirat
+    a.negate(A);
+    a.mov(DI, A);
+    a.immediate(A, 60);
+    a.syscall();
+    let code = a.finish().map_err(|_| 8i64)?;
+    let mut executable = world.temporary_file()?;
+    executable.write_all(&elf(code))?;
+    executable.set_executable()?;
+    let empty = world.temporary_file()?;
+    let arguments = vec![name.as_bytes().to_vec()];
+    let mut process = world.process();
+    let mut child = process.spawn_file(&executable, &arguments, parent, &empty, &empty, &empty)?;
+    // EEXIST can mean another question created the directory concurrently.
+    // The caller still opens it beneath the same parent in either case.
+    match child.wait()? { 0 | 17 => Ok(()), _ => Err(5) }
+}
+
 pub fn set_nodelay(world: &mut World, file: &File, enabled: bool) -> Result<(), i64> {
     // Configure the private control channel without consuming its bytes.
     let mut executable = world.temporary_file()?;

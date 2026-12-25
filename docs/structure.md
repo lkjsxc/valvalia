@@ -16,7 +16,10 @@ program's entry file, with the same `--source-dir`, `--library-dir` and
 
 For programs with a library, the compiler keeps a [disposable catalog](../bench/live-query-catalog.md)
 under `$XDG_CACHE_HOME/valvalia/live-query`, defaulting to
-`$HOME/.cache/valvalia/live-query`. Keep this per-user cache root private.
+`$HOME/.cache/valvalia/live-query`. The compiler ignores a relative
+`XDG_CACHE_HOME` and skips reuse without an absolute cache or home path.
+It requests mode 0700 for new directories and 0600 for the catalog files
+and key, subject to the process umask. Existing directory modes stay unchanged.
 The catalog can contain source text and diagnostics. A private file beside it,
 `live-query.key`, authenticates this data alone. Removing both resets reuse.
 Pass `--no-store` to avoid reading or writing the cache. `--store-bytes` bounds

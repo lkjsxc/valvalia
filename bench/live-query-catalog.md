@@ -24,6 +24,14 @@ selects facts, counts logical pages, binds cursors and formats the response.
 A miss, failed check, damaged page, unavailable cache or refused write must
 leave the ordinary source path available.
 
+The stored seed exposes ordinary directory creation only. For a missing
+component the Linux x86-64 host adapter starts a short-lived helper using the
+same ELF and process support as its socket setup. Descriptor zero holds an
+open copy of the parent. The only argument is a validated basename.
+`mkdirat` requests 0700 from the start. Open the result under the held
+directory even when a concurrent creator won. Failure to create a component
+disables reuse for this question. Existing paths require no helper.
+
 Use the existing configurable `--store-bytes` budget and eviction policy.
 Read requested pages on demand. An unrepresentable page prevents reuse,
 never a live answer. Add no size, time or file-count threshold to the

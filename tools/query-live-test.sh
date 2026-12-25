@@ -534,10 +534,10 @@ if [[ $mode != all ]]; then
     exit 0
 fi
 echo "ok query-live cases=$cases; expected=$expected complete (--cold)"
-expected=42
+expected=45
 
 # Comparing two questions with identical argv also checks command text, logical
-# page counts and the live cursor. A relative XDG path disables this cache.
+# page counts and the live cursor. No home or cache root forces a fresh read.
 catalog() {
     local reused=$1
     shift
@@ -545,7 +545,7 @@ catalog() {
     has "\"live_catalog_reused\":$reused" error
 }
 fresh_match() {
-    XDG_CACHE_HOME=relative "$compiler" query "$@" --stats > "$fixture/next.out" 2> "$fixture/next.error" || fail "fresh query $*"
+    env -u HOME -u XDG_CACHE_HOME "$compiler" query "$@" --stats > "$fixture/next.out" 2> "$fixture/next.error" || fail "fresh query $*"
     has '"live_catalog_reused":0' next.error
     cmp "$fixture/out" "$fixture/next.out" || fail "answers differ: query $*"
 }
@@ -558,8 +558,6 @@ fresh_match "${library[@]}" --kind problems
 
 # A small explicit library exercises both roots without another full std build.
 begin catalog-checked
-# Private cache files must remain owner-only even with a permissive umask.
-umask 022
 export XDG_CACHE_HOME="$fixture/explicit-cache"
 tree="$fixture/tree"
 lib="$fixture/lib"
@@ -580,6 +578,47 @@ fresh_match "${outline[@]}" --cursor "$cursor"
 catalog 1 "${project[@]}" --kind callers --id side::get
 has $'level=checked-ir\tfact=callers'
 fresh_match "${project[@]}" --kind callers --id side::get
+
+begin catalog-private
+(
+    umask 000
+    mkdir -m 751 "$fixture/existing"
+    export XDG_CACHE_HOME="$fixture/existing/fresh/nested"
+    catalog 0 "${outline[@]}"
+    catalog 1 "${outline[@]}"
+    fresh_match "${outline[@]}"
+    [[ $(stat -c %a "$fixture/existing") == 751 ]] || fail 'an existing directory changed mode'
+    for directory in "$fixture/existing/fresh" "$XDG_CACHE_HOME" "$XDG_CACHE_HOME/valvalia" "$XDG_CACHE_HOME/valvalia/live-query"; do
+        [[ $(stat -c %a "$directory") == 700 ]] || fail "nonprivate directory $directory"
+    done
+    for file in "$XDG_CACHE_HOME"/valvalia/live-query.key "$XDG_CACHE_HOME"/valvalia/live-query/{live-catalog,semantic-container-v3}-*; do
+        [[ $(stat -c %a "$file") == 600 ]] || fail "nonprivate file $file"
+    done
+)
+
+begin catalog-no-home
+catalog 1 "${outline[@]}"
+cp "$fixture/out" "$fixture/with-home"
+(
+    unset HOME XDG_CACHE_HOME
+    catalog 0 "${outline[@]}"
+    catalog 0 "${outline[@]}"
+)
+cmp "$fixture/out" "$fixture/with-home" || fail 'missing home changed the answer'
+
+begin catalog-relative
+(
+    umask 000
+    cd "$fixture"
+    export HOME="$fixture/other-home" XDG_CACHE_HOME=relative
+    mkdir -m 700 "$HOME"
+    catalog 0 "${outline[@]}"
+    [[ ! -e relative ]] || fail 'relative cache root was used'
+    [[ $(stat -c %a "$HOME/.cache") == 700 ]] || fail 'nonprivate default directory'
+    unset XDG_CACHE_HOME
+    catalog 1 "${outline[@]}"
+    fresh_match "${outline[@]}"
+)
 
 begin catalog-damage
 pages=("$XDG_CACHE_HOME"/valvalia/live-query/semantic-container-v3-*)
@@ -603,8 +642,6 @@ cp "$fixture/other"/valvalia/live-query/live-catalog-* "${plans[0]}"
 catalog 0 "${outline[@]}"
 fresh_match "${outline[@]}"
 catalog 1 "${outline[@]}"
-[[ $(stat -c %a "${plans[0]}") == 600 && $(stat -c %a "${pages[0]}") == 600 ]] || fail 'nonprivate query data'
-[[ $(stat -c %a "$XDG_CACHE_HOME/valvalia/live-query.key") == 600 ]] || fail 'nonprivate cache key'
 
 begin catalog-producer
 # Change the exact bytes of the executing ELF without changing its code.
@@ -629,9 +666,9 @@ status=0
 wait "$one" || status=$?
 wait "$two" || status=$?
 [[ $status == 0 && ! -s "$fixture/first.err" && ! -s "$fixture/second.err" ]] || fail 'concurrent queries failed'
-XDG_CACHE_HOME=relative ask "${outline[@]}"
+HOME= XDG_CACHE_HOME= ask "${outline[@]}"
 cmp "$fixture/first" "$fixture/out" || fail 'concurrent outline differs'
-XDG_CACHE_HOME=relative ask "${project[@]}" --kind callers --id side::get
+HOME= XDG_CACHE_HOME= ask "${project[@]}" --kind callers --id side::get
 cmp "$fixture/second" "$fixture/out" || fail 'concurrent callers differ'
 XDG_CACHE_HOME="$fixture/together" catalog 1 "${outline[@]}"
 

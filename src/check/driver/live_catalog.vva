@@ -3,45 +3,55 @@
 use super::{check_reusing, live_answer, Memo, Options, Stats};
 use crate::{check, driver_host, ir_binary, semantic_facts, semantic_store, sha256, store};
 
-fn child(parent: &mut Directory, name: &str) -> Option<Directory> {
+fn child(world: &mut World, parent: &mut Directory, name: &str) -> Option<Directory> {
     match parent.open_directory(name) {
         Ok(directory) => Some(directory),
         Err(2i64) => {
-            let _ = parent.create_directory(name);
+            let held = parent.open(".").ok()?;
+            crate::host_network::make_private_directory(world, &held, name).ok()?;
             parent.open_directory(name).ok()
         }
         Err(_) => None,
     }
 }
 
+// Stop at the nearest existing XDG ancestor. Open each newly created
+// component relative to its held parent, including after an EEXIST race.
+fn cache_path(world: &mut World, mut path: String) -> Option<Directory> {
+    let mut missing: Vec<String> = Vec::new();
+    let mut root: Directory = loop {
+        match world.directory(&path) {
+            Ok(directory) => break directory,
+            Err(2i64) => {
+                if path == "/" { return None; }
+                let (parent, name) = super::location(&path);
+                if !name.is_empty() && name != "." { missing.push(name); }
+                path = parent;
+            }
+            Err(_) => return None,
+        }
+    };
+    while let Some(name) = missing.pop() { root = child(world, &mut root, &name)?; }
+    Some(root)
+}
+
 fn cache_root(world: &mut World) -> Option<Directory> {
     if let Some(value) = driver_host::environment_value(world, b"XDG_CACHE_HOME").ok()? {
         let path = String::from_utf8(value).ok()?;
-        if !path.is_empty() {
-            if !path.starts_with('/') { return None; }
-            return match world.directory(&path) {
-                Ok(directory) => Some(directory),
-                Err(2i64) => {
-                    let (parent, name) = super::location(&path);
-                    let mut root = world.directory(&parent).ok()?;
-                    child(&mut root, &name)
-                }
-                Err(_) => None,
-            };
-        }
+        if path.starts_with('/') { return cache_path(world, path); }
     }
     let home = driver_host::environment_value(world, b"HOME").ok()?;
     let path = String::from_utf8(home?).ok()?;
     if !path.starts_with('/') { return None; }
     let mut root = world.directory(&path).ok()?;
-    child(&mut root, ".cache")
+    child(world, &mut root, ".cache")
 }
 
 pub(super) fn open(world: &mut World, options: &Options) -> Option<store::Store> {
     if options.no_store || options.no_library || options.store_bytes == 0usize { return None; }
     let mut root = cache_root(world)?;
-    let mut owner = child(&mut root, "valvalia")?;
-    let directory = child(&mut owner, "live-query")?;
+    let mut owner = child(world, &mut root, "valvalia")?;
+    let directory = child(world, &mut owner, "live-query")?;
     // Only this private cache owner may supply the authentication key. It is
     // outside the evictable directory and unrelated to any explicit store.
     let name = "live-query.key";
