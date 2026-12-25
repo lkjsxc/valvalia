@@ -1,0 +1,10 @@
+// expect: value 112
+// witness: {"rustAccept":true}
+// A call with another operand type does not make the 2 of `a + 2` ambiguous.
+use std::ops::Add;
+#[derive(Clone, Copy)] struct W(i64);
+impl Add<u32> for W { type Output = i64; fn add(self, o: u32) -> i64 { self.0 + o as i64 * 100 } }
+impl Add<i32> for W { type Output = i64; fn add(self, o: i32) -> i64 { self.0 + o as i64 } }
+fn plus<T: Add<R, Output = i64>, R>(a: T, b: R) -> i64 { a + b }
+fn both(a: W) -> i64 where W: Add<i32, Output = i64> { plus(a, 1u32) + (a + 2) }
+pub fn probe() -> i64 { both(W(5)) }
