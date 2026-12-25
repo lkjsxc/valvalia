@@ -9,6 +9,7 @@ mod implication;
 mod counterexample;
 pub(crate) mod guard_proof;
 mod writers;
+pub mod places;
 pub mod claims;
 
 fn erase_spec_locations(function: &mut ir::Function) {

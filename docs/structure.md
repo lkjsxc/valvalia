@@ -456,16 +456,57 @@ loaded module. One `add-item` may hold several items.
 before and after, is claimed to keep four things.** A JSON request and
 `--against` claim nothing. A function that a `macro_rules!` invocation
 generates counts when its generated body or signature differs; a derived
-function does not. A function declared inside a block is paired by the item it
-stands in and its name, because its identity counts the blocks above it; when
-that does not single one out, its claims are `UNDECIDED`
-(`reason=inner-function-not-paired`).
+function does not. A function is paired by its identity. A function declared
+inside a block is not, because its identity counts the blocks above it: it is
+paired by the item it stands in, its name and its place among the functions
+of that name there, and only when the account below finds it in that place.
+Otherwise its claims are `UNDECIDED` (`reason=inner-function-not-paired`).
+
+Before any claim, the reply accounts for what the change touched:
+
+```
+account level=source-claim paired=2 not-matched=1 excluded=2
+account "value@$block0::helper" not-matched reason=place-differs place="value@$block1::helper" rule="value@$block0::helper"
+account "value@longest" paired="value@longest" place=same
+account "value@planner::effort_days" paired="value@planner::effort_days" place=same
+account "value@planner::spare" excluded reason=removed place=none
+account "type@planner::Plan" excluded reason=no-claim kind=struct change=altered
+```
+
+Every function with a body that the change touched has one line, and so has
+every function that the pairing sees altered. `paired` functions have their
+four rows. `not-matched` functions have four `UNDECIDED` rows: which function
+of the candidate to compare is not known with confidence. `excluded` items
+carry no claim and the line says why: `removed`, `added`, `no-body` (a body on
+one side only), `same-text` (the function of that identity has the same text
+elsewhere) and `no-claim` (a struct, enum, alias, constant, trait heading or
+function declaration that the change altered, added or removed, told by its
+identity). A function that the change did not touch, and whose paired function
+has the same text, has no line: its text is as it was, though what it calls
+may have changed.
+
+What a change touched does not come from the pairing. The files of both trees
+are compared as text, by lines and then by words inside the lines that differ,
+and a function is touched when that comparison did not keep its text whole.
+`place` says where its name went: `same` when the name of the paired function
+stands where its name stood, another identity when that function's name does,
+`none` when the change replaced the name, `generated` for a function that a
+macro generates, which has no text of its own. For a function paired by
+identity, `place` is information. A function declared in a block is paired
+only with `place=same`, or, when the change replaced its name, when its item
+holds no other function of that name before or after. Otherwise it is not
+matched: `reason=place-differs` when its name stands elsewhere,
+`reason=no-place` when the name is gone and the item holds several, and
+`reason=count-changed` when the item holds another number of functions of
+that name. A text comparison is one reading of a change: it can refuse a
+pairing, and pairs nothing itself. Past 16,777,216 line or word pairs in one changed run, the run
+is compared by its ends alone, and fewer names are found again.
 
 | claim | meaning, for every checked instance of the function |
 | --- | --- |
 | `contracts` | The ordered `requires` and `ensures` graphs are identical and observe the same slot types (`contracts-unchanged`). |
-| `authority` | The candidate reaches no host operation that the parent did not reach, cleanup included, and the declared ceiling is identical. What a function reaches includes every closure and erased value that it, or a function it calls, constructs: what it can hand to someone else to run. A lost operation is shown and allowed. |
-| `callers` | The signature and return origins are the same, or the signature is the same as written, the contracts are identical, no clause observes a slot whose type changed and nothing is returned by reference (`signature=as-written`: a type it names changed under its name); the parent's `requires` imply the candidate's; the parent's `requires` and the candidate's `ensures` imply the parent's `ensures`. This is the opposite direction to `certificate --policy`. |
+| `authority` | The candidate reaches no host operation that the parent did not reach, cleanup included, and the declared ceiling is identical. What a function reaches includes every closure, every erased value and every value of a type with a destructor that it, or a function it calls, constructs: what it can hand to someone else to run or to end. A call through an erased value or a callable may be a call of any function that the program puts behind one of that type. A lost operation is shown and allowed. |
+| `callers` | The signature and return origins are the same, or the signature is the same as written, the contracts are identical, no clause observes a slot whose type changed and nothing is returned by reference (`signature=as-written`: a type it names changed under its name); the parent's `requires` imply the candidate's; the parent's `requires` and the candidate's `ensures` imply the parent's `ensures`. Every row says so: `asks=allowed-before=>allowed-now,promised-before=>promised-now`. `certificate --policy` asks the opposite about a precondition, whether every input allowed now was allowed before, so a stricter guard passes there and is refused here. |
 | `writers` | For every local name, at least as many of its writes may feed what the function hands on as in the parent, in its own body and in the body of each closure it makes. |
 
 A *writer* of a named local is an instruction that assigns it whole, assigns a
@@ -473,9 +514,17 @@ part of it, or may change its own storage through a mutable borrow (a call
 that is passed `&mut total`, `values.push(x)`). A reference, a host handle and
 a callable hold nothing themselves, so writing through one is a write of the
 local it was borrowed from, if that local is in this body. A struct that
-keeps one of them beside fields of its own is a local like any other. The body of a
+keeps one of them beside fields of its own is a local like any other. One
+instruction is one write of a name, however many locals of that name it may
+write. A write through a borrow taken straight from a local that holds no
+reference, handle, callable or shared pointer, and made for that one use
+(`bump(&mut n)`), is a write of that local alone, as is an assignment to a
+part of it and the end of its value. The body of a
 closure has the locals it captured, under their names: `n = n + d` in a
-closure that captured `n` is a write of `n` in that body. A plain parameter
+closure that captured `n` is a write of `n` in that body. Two captures share
+storage in that body when they do in the body that makes the closure: a
+captured reference to a captured local writes that local. Being captured by
+one closure does not make two locals share storage. A plain parameter
 of a function arrives written and has no writer; a parameter that a pattern
 takes apart, and every parameter of a closure, is bound by an instruction and
 has one. A writer *feeds*
@@ -506,7 +555,7 @@ made; a different number of them is `UNDECIDED` (`reason=closures-changed`).
 Each claim prints one row, in the order above:
 
 ```
-claim "value@planner::effort_days" keeps=callers verdict=REFUTED level=checked-ir instance="ir:planner::effort_days" changed=requires lost-input="effort=1 capacity=1"
+claim "value@planner::effort_days" keeps=callers verdict=REFUTED level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instance="ir:planner::effort_days" changed=requires lost-input="effort=1 capacity=1"
 claim "value@longest" keeps=writers verdict=REFUTED level=checked-ir instance="ir:longest" lost-update="best" parent-writers=9:1,11:32 candidate-writers=9:1 new-binding-never-read=11:9
 ```
 
@@ -542,10 +591,16 @@ it does not say that the lost input is reachable or that results are equal.
 `writers` counts writes and compares no values. It does not tell the fields of
 one local apart, takes every call to write through whatever it could, and
 follows nothing into a callee, so a write may count as feeding when it does
-not. A rewrite that merges two writes into one, or renames a local, makes the
+not. Only the number of writes of a name is compared: a change that takes one
+write away and adds another of the same name keeps the count, and the claim.
+A closure that captured a reference and not the local behind it writes no
+name in its own body; calling it is a write in the body that makes it. A
+parameter of a closure that refers to a local the closure also captured is a
+name of its own there: a write through it is no write of that local.
+A rewrite that merges two writes into one, or renames a local, makes the
 claim false as stated and needs its line. See [the change test](../tools/structure-change-test.sh).
 
-`valvalia compare CANDIDATE --against PARENT --claims` prints the same rows for
+`valvalia compare CANDIDATE --against PARENT --claims` prints the same account and rows for
 two source trees, and the lines a written change between them would need. It
 refuses nothing.
 

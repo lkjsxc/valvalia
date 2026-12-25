@@ -13,11 +13,13 @@
 //! a call. Locals share storage when one is borrowed from the other or a value
 //! that can carry a reference moves between them; that grouping does not
 //! follow the order of instructions. What is written through a parameter stays
-//! handed on when the parameter is assigned anew.
+//! handed on when the parameter is assigned anew. One instruction is one write
+//! of a name, however many locals of that name it may write.
 //!
 //! The body of a closure reaches each captured local through a field of its
 //! first parameter. Here every such field is one more local, under the name
-//! the capture has in the body that makes the closure.
+//! the capture has in the body that makes the closure. Two captures share
+//! storage in the closure body when they do in the body that makes it.
 use crate::ir::{Function, Op, Place, Program, Projection, TypeKind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,6 +51,9 @@ pub(crate) struct Capture {
     pub borrowed: bool,
     /// The capture is the local itself and not a part of it.
     pub whole: bool,
+    /// The group of the maker's locals that the captured value shares storage
+    /// with. Nothing when the maker is not known.
+    pub group: Option<usize>,
 }
 
 /// The locals of a body and, after them, one more for each capture of a closure body.
@@ -191,6 +196,71 @@ fn destroys(program: &Program, ty: usize, seen: &mut BTreeSet<usize>) -> bool {
             | TypeKind::Connector | TypeKind::TcpPort | TypeKind::TemporaryFiles | TypeKind::Readiness
             | TypeKind::Entropy | TypeKind::Stop | TypeKind::Threads => false,
     }
+}
+
+/// Whether a value of this type holds nothing but its own bytes: no reference,
+/// no host handle, no callable, no erased value and no shared pointer.
+fn sealed(program: &Program, ty: usize, seen: &mut BTreeSet<usize>) -> bool {
+    if !seen.insert(ty) { return true; }
+    match &program.types[ty].kind {
+        TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64
+            | TypeKind::Str => true,
+        TypeKind::Struct { fields, .. } => {
+            for field in fields {
+                if !sealed(program, field.ty, seen) { return false; }
+            }
+            true
+        }
+        TypeKind::Enum { variants, .. } => {
+            for variant in variants {
+                for field in &variant.fields {
+                    if !sealed(program, field.ty, seen) { return false; }
+                }
+            }
+            true
+        }
+        TypeKind::Array { inner, .. } | TypeKind::Vec { inner } | TypeKind::Box { inner }
+            | TypeKind::Cell { inner } | TypeKind::RefCell { inner } => sealed(program, *inner, seen),
+        TypeKind::Ref { .. } | TypeKind::Slice { .. } | TypeKind::Guard { .. } | TypeKind::Rc { .. }
+            | TypeKind::Weak { .. } | TypeKind::Function { .. } | TypeKind::Dyn { .. } => false,
+        TypeKind::World
+            | TypeKind::Arguments | TypeKind::Environment | TypeKind::ExitStatus | TypeKind::Stdout
+            | TypeKind::Stdin | TypeKind::Stderr | TypeKind::Directory | TypeKind::ReadDirectory
+            | TypeKind::ReadFile | TypeKind::ForeignCommand | TypeKind::ForeignSession | TypeKind::Image
+            | TypeKind::Channel | TypeKind::Worker | TypeKind::ReadRegion | TypeKind::NullDevice
+            | TypeKind::File | TypeKind::Process | TypeKind::Clock | TypeKind::Child | TypeKind::Listener
+            | TypeKind::Connector | TypeKind::TcpPort | TypeKind::TemporaryFiles | TypeKind::Readiness
+            | TypeKind::Entropy | TypeKind::Stop | TypeKind::Threads => false,
+    }
+}
+
+/// The local whose own storage a place names: no reference is followed on the
+/// way, beyond the one a borrowing capture stands for.
+fn own(shape: &Shape, place: &Place) -> Option<usize> {
+    let local = base(shape, place);
+    let mut from = 0usize;
+    if local >= shape.locals {
+        from = if shape.behind { 2usize } else { 1usize };
+        if shape.captures[local - shape.locals].borrowed {
+            if place.projections.len() <= from { return None; }
+            match &place.projections[from] {
+                Projection::Deref => {}
+                Projection::Field(_) | Projection::VariantField(_, _) | Projection::Index(_)
+                    | Projection::Each | Projection::Knot(_) => return None,
+            }
+            from += 1usize;
+        }
+    } else if !shape.captures.is_empty() && place.local == 0usize {
+        // A place inside the environment that names no capture.
+        return None;
+    }
+    for at in from..place.projections.len() {
+        match &place.projections[at] {
+            Projection::Deref | Projection::Knot(_) => return None,
+            Projection::Field(_) | Projection::VariantField(_, _) | Projection::Index(_) | Projection::Each => {}
+        }
+    }
+    Some(local)
 }
 
 /// The local that stands for the group `local` shares storage with.
@@ -523,7 +593,7 @@ fn layout(program: &Program, function: &Function, captures: &[Capture]) -> Shape
     if let TypeKind::Struct { fields, .. } = &program.types[ty].kind {
         for index in 0usize..fields.len() {
             if index < captures.len() { found.captures.push(captures[index].clone()); }
-            else { found.captures.push(Capture { name: String::new(), borrowed: false, whole: false }); }
+            else { found.captures.push(Capture { name: String::new(), borrowed: false, whole: false, group: None }); }
         }
     }
     found
@@ -551,8 +621,10 @@ fn holds(program: &Program, ty: usize) -> bool {
 
 /// What the closure made at instruction `at` captured in `field`: the local
 /// itself moved in, or a temporary that borrows or reads it.
-fn origin(program: &Program, maker: &Function, own: &Shape, at: usize, field: usize) -> Capture {
-    let unknown = Capture { name: String::new(), borrowed: false, whole: false };
+fn origin(program: &Program, maker: &Function, own: &Shape, class: &[usize], at: usize, field: usize) -> Capture {
+    // The field is a local of the maker: its group there holds whatever it was borrowed or moved from.
+    let group = Some(class[field]);
+    let unknown = Capture { name: String::new(), borrowed: false, whole: false, group };
     let mut local = field;
     let mut borrowed = false;
     let mut entire = true;
@@ -582,10 +654,10 @@ fn origin(program: &Program, maker: &Function, own: &Shape, at: usize, field: us
     }
     if local >= own.locals {
         let outer = &own.captures[local - own.locals];
-        return Capture { name: outer.name.clone(), borrowed, whole: entire };
+        return Capture { name: outer.name.clone(), borrowed, whole: entire, group };
     }
     if !named(maker, local) || !holds(program, maker.locals[local].ty) { return unknown; }
-    Capture { name: maker.locals[local].name.clone(), borrowed, whole: entire }
+    Capture { name: maker.locals[local].name.clone(), borrowed, whole: entire, group }
 }
 
 /// The closures a body makes, in body order: each body of each closure, with
@@ -601,8 +673,9 @@ pub(crate) fn captured(program: &Program, maker: &Function, captures: &[Capture]
             Op::Struct { dst, fields } => {
                 let ty = maker.locals[*dst].ty;
                 if let Some(made) = bodies.get(&ty) {
+                    let class = facts(program, maker, &own, Some(at)).class;
                     let mut fresh: Vec<Capture> = Vec::new();
-                    for field in fields { fresh.push(origin(program, maker, &own, at, *field)); }
+                    for field in fields { fresh.push(origin(program, maker, &own, &class, at, *field)); }
                     for index in made { found.push((*index, fresh.clone())); }
                     known.insert(ty, fresh);
                 }
@@ -622,8 +695,30 @@ pub(crate) fn captured(program: &Program, maker: &Function, captures: &[Capture]
     found
 }
 
-pub(crate) fn summary(program: &Program, function: &Function, captures: &[Capture]) -> Result<Summary, String> {
-    let shape = layout(program, function, captures);
+/// What the flow knows of every local of a body, the captures after the body's own.
+struct Facts {
+    /// The name of a named local and of a capture that has one; empty otherwise.
+    labels: Vec<String>,
+    written: Vec<bool>,
+    host: Vec<bool>,
+    /// A named local that holds its value itself, or a capture of one.
+    owner: Vec<bool>,
+    /// The drops that may run a destructor: each is a call that is passed the value.
+    ends: Vec<bool>,
+    /// Some instruction reads the local.
+    read: Vec<bool>,
+    /// The local that stands for the group each local shares storage with.
+    class: Vec<usize>,
+    /// An owner whose value holds no reference, handle or shared pointer:
+    /// whoever is lent it can write nothing but it.
+    alone: Vec<bool>,
+}
+
+/// `apart` is the instruction that builds a closure when the groups are wanted
+/// for what that closure captures: it then links nothing, because being
+/// captured by one closure does not make two locals share storage. Any other
+/// closure still shares storage with what it captured.
+fn facts(program: &Program, function: &Function, shape: &Shape, apart: Option<usize>) -> Facts {
     let real = function.locals.len();
     let locals = real + shape.captures.len();
     // The type and the name of every local, the captures after the body's own.
@@ -662,11 +757,24 @@ pub(crate) fn summary(program: &Program, function: &Function, captures: &[Captur
             !labels[local].is_empty() && holds(program, ty)
         };
     }
-    // The drops that may run a destructor: each is a call that is passed the value.
+    let mut alone = vec![false; locals];
+    for local in 0usize..locals {
+        if !owner[local] { continue; }
+        // A capture that borrows stands for the local behind the reference.
+        let mut ty = types[local];
+        if local >= real && shape.captures[local - real].borrowed {
+            match &program.types[ty].kind {
+                TypeKind::Ref { inner, .. } => ty = *inner,
+                _ => continue,
+            }
+        }
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        alone[local] = sealed(program, ty, &mut seen);
+    }
     let mut ends = vec![false; function.body.len()];
     let mut cleanup: BTreeMap<usize, bool> = BTreeMap::new();
     for (at, instruction) in function.body.iter().enumerate() {
-        let Some(local) = dropped(&shape, &instruction.op) else { continue; };
+        let Some(local) = dropped(shape, &instruction.op) else { continue; };
         let ty = types[local];
         if !cleanup.contains_key(&ty) {
             let mut seen: BTreeSet<usize> = BTreeSet::new();
@@ -680,19 +788,19 @@ pub(crate) fn summary(program: &Program, function: &Function, captures: &[Captur
     let mut read = vec![false; locals];
     for (at, instruction) in function.body.iter().enumerate() {
         let mut uses: Vec<usize> = Vec::new();
-        operands(&shape, &instruction.op, &mut uses);
+        operands(shape, &instruction.op, &mut uses);
         if ends[at] {
-            if let Some(local) = dropped(&shape, &instruction.op) { uses.push(local); }
+            if let Some(local) = dropped(shape, &instruction.op) { uses.push(local); }
         }
         for local in &uses { read[*local] = true; }
         match &instruction.op {
             Op::Borrow { place, .. } | Op::SliceBorrow { place, .. } | Op::ViewRange { place, .. } => {
                 if let Some(destination) = instruction.op.destination() {
-                    if written[destination] { merge(&mut chain, destination, base(&shape, place)); }
+                    if written[destination] { merge(&mut chain, destination, base(shape, place)); }
                 }
             }
             Op::Assign { place, src } => {
-                if written[*src] { merge(&mut chain, base(&shape, place), *src); }
+                if written[*src] { merge(&mut chain, base(shape, place), *src); }
             }
             // The callee may keep any argument in any other, or in what it returns.
             Op::Call { .. } | Op::Intrinsic { .. } | Op::Invoke { .. } | Op::DynCall { .. } => {
@@ -715,8 +823,9 @@ pub(crate) fn summary(program: &Program, function: &Function, captures: &[Captur
                 | Op::Discriminant { .. } | Op::TagTest { .. } | Op::If { .. }
                 | Op::Else | Op::End | Op::Loop | Op::Break | Op::Continue | Op::BreakTo { .. }
                 | Op::ContinueTo { .. } | Op::Return { .. } | Op::Trap { .. } => {
+                let links = apart != Some(at);
                 if let Some(destination) = instruction.op.destination() {
-                    if written[destination] {
+                    if links && written[destination] {
                         for local in &uses {
                             if written[*local] { merge(&mut chain, destination, *local); }
                         }
@@ -729,13 +838,26 @@ pub(crate) fn summary(program: &Program, function: &Function, captures: &[Captur
     if locals > real && read[0usize] {
         for local in real..locals { merge(&mut chain, 0usize, local); }
     }
-    let mut class = vec![0usize; locals];
-    let mut members: Vec<Vec<usize>> = vec![Vec::new(); locals];
-    for local in 0usize..locals {
-        let group = root(&mut chain, local);
-        class[local] = group;
-        members[group].push(local);
+    // Captures that share storage where the closure was made share it here:
+    // the borrow that links them is an instruction of the maker.
+    for first in 0usize..shape.captures.len() {
+        let Some(group) = shape.captures[first].group else { continue; };
+        for second in first + 1usize..shape.captures.len() {
+            if shape.captures[second].group == Some(group) { merge(&mut chain, real + first, real + second); }
+        }
     }
+    let mut class = vec![0usize; locals];
+    for local in 0usize..locals { class[local] = root(&mut chain, local); }
+    Facts { labels, written, host, owner, ends, read, class, alone }
+}
+
+pub(crate) fn summary(program: &Program, function: &Function, captures: &[Capture]) -> Result<Summary, String> {
+    let shape = layout(program, function, captures);
+    let real = function.locals.len();
+    let locals = real + shape.captures.len();
+    let Facts { labels, written, host, owner, ends, read, class, alone } = facts(program, function, &shape, None);
+    let mut members: Vec<Vec<usize>> = vec![Vec::new(); locals];
+    for local in 0usize..locals { members[class[local]].push(local); }
     let mut sinks: Vec<usize> = Vec::new();
     let mut kept = vec![false; locals];
     for parameter in 0usize..function.params {
@@ -749,27 +871,53 @@ pub(crate) fn summary(program: &Program, function: &Function, captures: &[Captur
     let mut writers: Vec<(usize, usize)> = Vec::new();
     let mut writer: Vec<Option<usize>> = vec![None; function.body.len()];
     let mut site: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    // A temporary that is made once, by borrowing the own storage of an owner
+    // that holds nothing else: a write through it is a write of that owner alone.
+    let mut made = vec![0usize; locals];
+    let mut lent: Vec<Option<usize>> = vec![None; locals];
+    for instruction in &function.body {
+        let Some(destination) = target(&shape, &instruction.op) else { continue; };
+        made[destination] += 1usize;
+        match &instruction.op {
+            Op::Borrow { place, .. } | Op::SliceBorrow { place, .. } | Op::ViewRange { place, .. } => {
+                if let Some(lender) = own(&shape, place) {
+                    if alone[lender] { lent[destination] = Some(lender); }
+                }
+            }
+            _ => {}
+        }
+    }
+    for local in 0usize..locals {
+        if made[local] != 1usize || !labels[local].is_empty() { lent[local] = None; }
+    }
     for (at, instruction) in function.body.iter().enumerate() {
-        let mut through: Vec<usize> = Vec::new();
+        // Each write as the local it goes through and, when it can reach one owner only, that owner.
+        let mut through: Vec<(usize, Option<usize>)> = Vec::new();
         match &instruction.op {
             Op::Assign { place, .. } => {
-                if whole(&shape, place).is_none() { through.push(base(&shape, place)); }
+                if whole(&shape, place).is_none() {
+                    let mut only: Option<usize> = None;
+                    if let Some(local) = own(&shape, place) {
+                        if owner[local] { only = Some(local); }
+                    }
+                    through.push((base(&shape, place), only));
+                }
             }
             Op::Call { args, .. } | Op::Intrinsic { args, .. } => {
                 for argument in args {
-                    if written[*argument] { through.push(*argument); }
+                    if written[*argument] { through.push((*argument, lent[*argument])); }
                 }
             }
             Op::Invoke { callee, args, .. } | Op::DynCall { callee, args, .. } => {
-                through.push(*callee);
+                through.push((*callee, None));
                 for argument in args {
-                    if written[*argument] { through.push(*argument); }
+                    if written[*argument] { through.push((*argument, lent[*argument])); }
                 }
             }
             Op::Drop { .. } | Op::DropIf { .. } => {
                 if ends[at] {
                     if let Some(local) = dropped(&shape, &instruction.op) {
-                        if written[local] { through.push(local); }
+                        if written[local] { through.push((local, if alone[local] { Some(local) } else { None })); }
                     }
                 }
             }
@@ -781,18 +929,26 @@ pub(crate) fn summary(program: &Program, function: &Function, captures: &[Captur
                 | Op::Break | Op::Continue | Op::BreakTo { .. } | Op::ContinueTo { .. } | Op::Return { .. }
                 | Op::Trap { .. } => {}
         }
-        for local in through {
+        // One instruction is one write of a name, however many locals of that name it may write.
+        let first = writers.len();
+        for (local, only) in through {
             for member in &members[class[local]] {
-                if owner[*member] && !site.contains_key(&(at, *member)) {
-                    site.insert((at, *member), writers.len());
-                    writers.push((at, *member));
+                if !owner[*member] || site.contains_key(&(at, *member)) { continue; }
+                if let Some(one) = only {
+                    if *member != one { continue; }
                 }
+                let mut number = first;
+                while number < writers.len() && labels[writers[number].1] != labels[*member] { number += 1usize; }
+                if number == writers.len() { writers.push((at, *member)); }
+                site.insert((at, *member), number);
             }
         }
         let Some(local) = target(&shape, &instruction.op) else { continue; };
         if !labels[local].is_empty() {
-            writer[at] = Some(writers.len());
-            writers.push((at, local));
+            let mut number = first;
+            while number < writers.len() && labels[writers[number].1] != labels[local] { number += 1usize; }
+            if number == writers.len() { writers.push((at, local)); }
+            writer[at] = Some(number);
         }
     }
     let words = writers.len() / 64usize + 1usize;
@@ -817,8 +973,10 @@ pub(crate) fn summary(program: &Program, function: &Function, captures: &[Captur
         if flow.returned[number / 64usize] & (1u64 << ((number % 64usize) as u64)) != 0u64 { entry.feeding.push(position); }
         else {
             entry.idle.push(position);
-            if let Some(direct) = flow.writer[at] {
-                if direct == number && !read[local] { entry.unread.push(position); }
+            if flow.writer[at] == Some(number) {
+                if let Some(assigned) = target(&shape, &instruction.op) {
+                    if !read[assigned] { entry.unread.push(position); }
+                }
             }
         }
     }
