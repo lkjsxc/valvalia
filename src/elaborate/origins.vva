@@ -52,6 +52,15 @@ struct Candidate {
     transport: bool,
     mutable: bool,
 }
+/// An element or recursive class bounds a set of possible referents. It
+/// cannot promise one exact referent, even when other leaves of the same
+/// result come from an associated type and need body-based inference.
+fn exact_transport(leaf: &Leaf, inputs: &BTreeMap<Label, Vec<Candidate>>) -> bool {
+    matches!(leaf.label, Label::Parameter(..) | Label::Associated(..))
+        && !leaf.path.iter().any(|step| matches!(step, ir::Projection::Each | ir::Projection::Knot(_) | ir::Projection::Deref))
+        && !inputs.get(&leaf.label).is_some_and(|items| items.iter().any(|item| item.input.projections.iter()
+            .any(|step| matches!(step, ir::Projection::Each | ir::Projection::Knot(_)))))
+}
 fn insert_candidate(
     inputs: &mut BTreeMap<Label, Vec<Candidate>>,
     label: Label,
@@ -1193,10 +1202,7 @@ impl Compiler<'_> {
                 Label::Static if !from_static => ir::LeafOrigin::Static,
                 Label::Unknown => return Ok(None),
                 label => {
-                    let exact = matches!(label, Label::Parameter(_, _) | Label::Associated(_, _))
-                        && !leaf.path.iter().any(|step| matches!(step, ir::Projection::Each | ir::Projection::Knot(_) | ir::Projection::Deref))
-                        && !inputs.get(label).is_some_and(|items| items.iter().any(|item| item.input.projections.iter()
-                            .any(|step| matches!(step, ir::Projection::Each | ir::Projection::Knot(_)))));
+                    let exact = exact_transport(&leaf, &inputs);
                     let mut selected: Vec<ir::InputLeaf> = Vec::new();
                     for (input, candidates) in &inputs {
                         if !self.return_label_matches(source_index, input, label) { continue; }
@@ -1422,7 +1428,7 @@ impl Compiler<'_> {
                 } else if !matching.is_empty() && !produced.contains(&leaf.label) && !derived && !elided {
                     ir::LeafOrigin::Inputs {
                         inputs: matching,
-                        exact: family,
+                        exact: exact_transport(&leaf, &inputs),
                     }
                 } else if family {
                     widened = true;
