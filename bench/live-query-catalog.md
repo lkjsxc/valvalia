@@ -47,4 +47,6 @@ including writing cached data on the first call.
 ```sh
 python3 bench/live-query-catalog.py target/base target/candidate
 bash tools/query-live-test.sh target/candidate
+bash tools/query-live-test.sh target/candidate --warm
+bash tools/query-live-test.sh target/candidate --no-store
 ```

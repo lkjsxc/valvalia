@@ -9,9 +9,13 @@ compiler=$(realpath "${1:-target/valvalia}")
 fixture=$(realpath "$(mktemp -d target/query-live.XXXXXX)")
 trap 'rm -rf "$fixture"' EXIT
 umask 077
-export XDG_CACHE_HOME="$fixture/cache"
-mkdir "$XDG_CACHE_HOME"
-expected=39
+export HOME="$fixture/home" XDG_CACHE_HOME="$fixture/cache"
+mkdir "$HOME" "$XDG_CACHE_HOME"
+# Explicit modes run the original 33 cases. The normal gate starts cold
+# and continues with the catalog regression cases below.
+mode=${2:-all}
+case $mode in all|--cold|--warm|--no-store) ;; *) exit 2 ;; esac
+expected=33
 cases=0
 name=setup
 fail() {
@@ -22,16 +26,36 @@ fail() {
     exit 1
 }
 begin() { name=$1; cases=$((cases + 1)); rm -f "$fixture/out" "$fixture/error" "$fixture/next.out" "$fixture/next.error"; }
+# Preserve the explicit snapshot and missing-store controls in every mode.
+run_compiler() {
+    if [[ $mode == --no-store && $1 == query ]]; then
+        local arg
+        for arg in "$@"; do
+            case $arg in --store|--store-key|--no-store) "$compiler" "$@"; return ;; esac
+        done
+        set -- "$@" --no-store
+    fi
+    "$compiler" "$@"
+}
+# Only these two original source trees have reusable library catalogs.
+prime() {
+    [[ $mode == --warm ]] || return 0
+    "$compiler" query "$@" --kind problems --stats > "$fixture/out" 2> "$fixture/error" || fail 'cache fill'
+    has '"live_catalog_reused":0' error
+    "$compiler" query "$@" --kind problems --stats > "$fixture/next.out" 2> "$fixture/next.error" || fail 'cache read'
+    has '"live_catalog_reused":1' next.error
+    cmp "$fixture/out" "$fixture/next.out" || fail 'warm problems differ'
+}
 # ask ARGS: the query has to answer.
 ask() {
-    "$compiler" query "$@" > "$fixture/out" 2> "$fixture/error" || fail "refused: query $*"
+    run_compiler query "$@" > "$fixture/out" 2> "$fixture/error" || fail "refused: query $*"
     [[ ! -s "$fixture/error" ]] || fail "an answer wrote to stderr: query $*"
 }
 # refused CODE ARGS: the query has to refuse with CODE, write nothing to stdout and name a next command.
 refused() {
     local code=$1 status=0
     shift
-    "$compiler" query "$@" > "$fixture/out" 2> "$fixture/error" || status=$?
+    run_compiler query "$@" > "$fixture/out" 2> "$fixture/error" || status=$?
     [[ $status == 1 ]] || fail "expected exit 1, got $status: query $*"
     [[ ! -s "$fixture/out" ]] || fail "a refusal wrote to stdout: query $*"
     grep -q "$code" "$fixture/error" || fail "expected $code: query $*"
@@ -43,7 +67,7 @@ follow() {
     local command
     command=$(sed -n 's/.*next: valvalia //p' "$fixture/error" | head -n 1)
     [[ -n $command ]] || fail 'no next command to run'
-    (cd "$fixture" && eval "\"$compiler\" $command") > "$fixture/next.out" 2> "$fixture/next.error" \
+    (cd "$fixture" && eval "run_compiler $command") > "$fixture/next.out" 2> "$fixture/next.error" \
         || fail "the next command was refused: valvalia $command"
     grep -q $'\tfact=continuation\t' "$fixture/next.out" || fail "the next command gave no answer: valvalia $command"
 }
@@ -106,7 +130,7 @@ grep -Fq $'"value@main"\tlevel=source-claim\tfact=signature' "$fixture/next.out"
 # Without an entry file, and with a question that names no file, no command can be printed whole.
 begin no-entry
 status=0
-"$compiler" query --kind files --no-library > "$fixture/out" 2> "$fixture/error" || status=$?
+run_compiler query --kind files --no-library > "$fixture/out" 2> "$fixture/error" || status=$?
 [[ $status == 1 && ! -s "$fixture/out" ]] || fail 'a query without an entry file was answered'
 has 'E_USAGE' error
 has 'fix: write the path of that file right after the word query, then ask again' error
@@ -117,7 +141,7 @@ lacks 'ENTRY' error
 begin missing-entry
 missing_entry() {
     status=0
-    "$compiler" query absent.vva --source-dir "$good" "$@" --kind files > "$fixture/out" 2> "$fixture/error" || status=$?
+    run_compiler query absent.vva --source-dir "$good" "$@" --kind files > "$fixture/out" 2> "$fixture/error" || status=$?
     [[ $status == 1 && ! -s "$fixture/out" ]] || fail "a missing entry file was answered: $*"
     has 'E_QUERY_SOURCE there is no file ' error
     has 'absent.vva: query takes' error
@@ -379,7 +403,7 @@ begin unresolved
 mkdir -p "$fixture/unresolved"
 printf '%s\n' 'use nowhere::Thing;' 'pub fn main() -> i64 { 1 }' > "$fixture/unresolved/main.vva"
 status=0
-"$compiler" query main.vva --source-dir "$fixture/unresolved" --no-library --kind file-outline --id main.vva \
+run_compiler query main.vva --source-dir "$fixture/unresolved" --no-library --kind file-outline --id main.vva \
     > "$fixture/out" 2> "$fixture/error" || status=$?
 [[ $status == 1 && ! -s "$fixture/out" ]] || fail 'an unresolved program was answered'
 has 'E_IMPORT' error
@@ -392,7 +416,7 @@ begin missing-module
 mkdir -p "$fixture/module"
 printf '%s\n' 'mod absent;' 'pub fn main() -> i64 { 1 }' > "$fixture/module/main.vva"
 status=0
-"$compiler" query main.vva --source-dir "$fixture/module" --no-library --kind files \
+run_compiler query main.vva --source-dir "$fixture/module" --no-library --kind files \
     > "$fixture/out" 2> "$fixture/error" || status=$?
 [[ $status == 1 && ! -s "$fixture/out" ]] || fail 'a program with a missing module was answered'
 has 'E_MODULE_MISSING' error
@@ -403,6 +427,7 @@ lacks 'next: ' error
 begin unresolved-library
 mkdir -p "$fixture/lost"
 printf '%s\n' 'use std::collections::VecDeque;' 'use nowhere::Thing;' 'pub fn main() -> i64 { 1 }' > "$fixture/lost/main.vva"
+prime main.vva --source-dir "$fixture/lost"
 ask main.vva --source-dir "$fixture/lost" --kind find --id VecDeque
 has 'current-check=refused'
 has 'indexed=library-only reason=the-program-does-not-parse-or-resolve'
@@ -419,7 +444,7 @@ begin unparsed
 mkdir -p "$fixture/unparsed"
 printf '%s\n' 'pub fn main() -> i64 { 1 + }' > "$fixture/unparsed/main.vva"
 status=0
-"$compiler" query main.vva --source-dir "$fixture/unparsed" --no-library --kind file-outline --id main.vva \
+run_compiler query main.vva --source-dir "$fixture/unparsed" --no-library --kind file-outline --id main.vva \
     > "$fixture/out" 2> "$fixture/error" || status=$?
 [[ $status == 1 && ! -s "$fixture/out" ]] || fail 'an unparsed program was answered'
 has 'E_PARSE' error
@@ -467,6 +492,7 @@ pub fn main() -> usize {
 }
 SOURCE
 library=(main.vva --source-dir "$fixture/waiting")
+prime "${library[@]}"
 ask "${library[@]}" --kind find --id VecDeque
 has 'current-check=refused'
 has 'keep_only_what_no_library_has'
@@ -500,6 +526,16 @@ ask "${library[@]}" --kind problems
 has $'"value@main"\tlevel=compiler\tfact=refused'
 has 'line=5 column='
 
+[[ $cases == "$expected" ]] || fail "ran $cases cases, expected $expected"
+if [[ $mode == --no-store && -e "$XDG_CACHE_HOME/valvalia" ]]; then fail 'disabled cache was written'; fi
+[[ ! -e "$HOME/.cache" ]] || fail 'a query ignored XDG_CACHE_HOME'
+if [[ $mode != all ]]; then
+    echo "ok query-live cases=$cases; expected=$expected complete ($mode)"
+    exit 0
+fi
+echo "ok query-live cases=$cases; expected=$expected complete (--cold)"
+expected=42
+
 # Comparing two questions with identical argv also checks command text, logical
 # page counts and the live cursor. A relative XDG path disables this cache.
 catalog() {
@@ -522,6 +558,8 @@ fresh_match "${library[@]}" --kind problems
 
 # A small explicit library exercises both roots without another full std build.
 begin catalog-checked
+# Private cache files must remain owner-only even with a permissive umask.
+umask 022
 export XDG_CACHE_HOME="$fixture/explicit-cache"
 tree="$fixture/tree"
 lib="$fixture/lib"
@@ -557,10 +595,53 @@ plans=("$XDG_CACHE_HOME"/valvalia/live-query/live-catalog-*)
 catalog 0 "${outline[@]}"
 fresh_match "${outline[@]}"
 
+begin catalog-foreign
+# Valid bytes from another cache with identical paths and producer still
+# belong to a different owner. Replace the plan without transferring its key.
+XDG_CACHE_HOME="$fixture/other" catalog 0 "${outline[@]}"
+cp "$fixture/other"/valvalia/live-query/live-catalog-* "${plans[0]}"
+catalog 0 "${outline[@]}"
+fresh_match "${outline[@]}"
+catalog 1 "${outline[@]}"
+[[ $(stat -c %a "${plans[0]}") == 600 && $(stat -c %a "${pages[0]}") == 600 ]] || fail 'nonprivate query data'
+[[ $(stat -c %a "$XDG_CACHE_HOME/valvalia/live-query.key") == 600 ]] || fail 'nonprivate cache key'
+
+begin catalog-producer
+# Change the exact bytes of the executing ELF without changing its code.
+cp "$compiler" "$fixture/another-producer"
+chmod u+wx "$fixture/another-producer"
+printf 'producer variant\n' >> "$fixture/another-producer"
+compiler="$fixture/another-producer" catalog 0 "${outline[@]}"
+fresh_match "${outline[@]}"
+compiler="$fixture/another-producer" catalog 1 "${outline[@]}"
+fresh_match "${outline[@]}"
+catalog 1 "${outline[@]}"
+
+begin catalog-concurrent
+# Race two cold questions on the same tree. A writer losing the lock
+# still has to return its whole answer, without interleaved diagnostics.
+mkdir "$fixture/together"
+XDG_CACHE_HOME="$fixture/together" "$compiler" query "${outline[@]}" > "$fixture/first" 2> "$fixture/first.err" &
+one=$!
+XDG_CACHE_HOME="$fixture/together" "$compiler" query "${project[@]}" --kind callers --id side::get > "$fixture/second" 2> "$fixture/second.err" &
+two=$!
+status=0
+wait "$one" || status=$?
+wait "$two" || status=$?
+[[ $status == 0 && ! -s "$fixture/first.err" && ! -s "$fixture/second.err" ]] || fail 'concurrent queries failed'
+XDG_CACHE_HOME=relative ask "${outline[@]}"
+cmp "$fixture/first" "$fixture/out" || fail 'concurrent outline differs'
+XDG_CACHE_HOME=relative ask "${project[@]}" --kind callers --id side::get
+cmp "$fixture/second" "$fixture/out" || fail 'concurrent callers differ'
+XDG_CACHE_HOME="$fixture/together" catalog 1 "${outline[@]}"
+
 begin catalog-options
 XDG_CACHE_HOME="$fixture/disabled" catalog 0 "${outline[@]}" --no-store
 XDG_CACHE_HOME="$fixture/disabled" catalog 0 "${outline[@]}" --store-bytes 0
 [[ ! -e "$fixture/disabled" ]] || fail 'disabled cache was created'
+: > "$fixture/unavailable"
+XDG_CACHE_HOME="$fixture/unavailable" catalog 0 "${outline[@]}"
+fresh_match "${outline[@]}"
 XDG_CACHE_HOME="$fixture/tiny" catalog 0 "${outline[@]}" --store-bytes 1
 fresh_match "${outline[@]}" --store-bytes 1
 catalog 0 "${outline[@]}" --debug-assertions off

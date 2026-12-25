@@ -18,7 +18,7 @@ QUESTIONS = (
 
 def measure(binary, directory):
     directory.mkdir()
-    env = dict(os.environ, XDG_CACHE_HOME=str(directory))
+    env = dict(os.environ, XDG_CACHE_HOME=str(directory), HOME=str(directory))
     print(f"{binary} sha256={hashlib.sha256(binary.read_bytes()).hexdigest()}", flush=True)
     results = []
     for question in QUESTIONS:
