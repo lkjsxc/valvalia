@@ -480,7 +480,9 @@ claim "value@planner::effort_days" keeps=callers verdict=REFUTED level=checked-i
 claim "value@longest" keeps=writers verdict=REFUTED level=checked-ir instance="ir:longest" lost-update="best" parent-writers=9:1,11:32 candidate-writers=9:1 new-binding-never-read=11:9
 ```
 
-`PROVEN` needs every checked instance. `REFUTED` carries evidence: the kind
+`PROVEN` needs every checked instance of the program SOURCE selects; a
+library function that SOURCE never calls is compared with every library body
+(see the promotion rule below). `REFUTED` carries evidence: the kind
 of contract that differs, the gained operations, slot values on which the
 parent's `requires` hold and the candidate's do not (`lost-input`), values with
 a result that the candidate's `ensures` allow and the parent's forbid
@@ -588,12 +590,24 @@ relocated item; declaration-only capture cannot establish that proof.
 
 A transaction that touches an explicit library file promotes validation to all
 library definitions, including bodies the selected program never calls. The
-original, rename/move subset, candidate and any replay target use that same
-mode. Promotion retains the writer lock, parsed request and pinned source read
-sets; it never rereads a different request or silently changes the original
-source snapshot. The report states `library-validation=all` or `demanded`.
-This conservative whole-library pass can refuse an already-invalid unused body
-and adds checking cost until definition-level validation is available.
+candidate is admitted with every library body, in a pass of its own, and the
+two programs are compared as SOURCE demands them: the report then ends
+`library-validation=all library-comparison=demanded`, and its identities,
+authority rows and claims speak of the instances SOURCE uses. The original is
+not elaborated a second time, so an unused library body that was already
+invalid is refused as part of the candidate (`E_EDIT_CHECK`).
+
+Where the comparison must reach what SOURCE never calls, the original, the
+rename/move subset, the candidate and any replay target all use every library
+body, and the report states `library-validation=all` alone. That is the case
+for a rename or move, `--against`, `--evidence`, a `require` entry, an
+operation on a function with a body and no checked instance in the original,
+and a written change whose altered function has not the same, non-empty set
+of checked instances on both sides. Either way the writer lock, the parsed
+request and the pinned source read sets are retained, and a changed file is
+read only through the names the original pinned. A program transaction states
+`library-validation=demanded`. The whole-library pass adds checking cost until
+definition-level validation is available.
 
 The plan names changed identities/files and sites, authority gained/lost per
 entry, original/candidate checked meaning, fresh/reused instance counts and

@@ -22,7 +22,9 @@ fail() {
 # open DIRECTORY SOURCE LIBRARY: select a project and initialize its writer lock.
 open() {
     directory=$1 source=$2
-    if [[ $3 == library ]]; then libraries=(--library-dir "$PWD/library"); else libraries=(--no-library); fi
+    if [[ $3 == library ]]; then libraries=(--library-dir "$PWD/library")
+    elif [[ $3 == own ]]; then libraries=(--library-dir "$1/library")
+    else libraries=(--no-library); fi
     "$compiler" edit "$source" --source-dir "$directory" "${libraries[@]}" --no-store \
         --recover --store-key "$fixture/key" > "$fixture/out" 2> "$fixture/error" || { name=$directory; fail 'writer initialization failed'; }
 }
@@ -526,5 +528,80 @@ FAULTS
 form=(--change "$fixture/form-fault.change" --request "$fixture/form-json-path.json")
 name=form-two-requests
 refuse E_USAGE 'edit accepts one of --change, --request or --against'
-printf 'ok change cases=%s; expected=40 %s\n' "$cases" "$([[ $cases == 40 ]] && echo complete || echo partial)"
-[[ $cases == 40 ]]
+
+# 7. A library file. The two programs are compared as SOURCE demands them, and
+# every library body of the candidate is admitted in a pass of its own. Where
+# the comparison needs a function SOURCE never calls, both sides are elaborated
+# with every library body, as before.
+mkdir -p "$fixture/lib/library"
+cat > "$fixture/lib/library/lib.vva" <<'SOURCE'
+pub fn double(value: i64) -> i64 { value + value }
+pub fn spare(value: i64) -> i64 { double(value) + 1i64 }
+SOURCE
+printf '%s\n' 'fn main() -> i64 { std::double(4i64) }' > "$fixture/lib/main.vva"
+open "$fixture/lib" main.vva own
+# validation TEXT: the report's last program field, to the end of its line.
+validation() { grep -Eq "^program level=checked-ir .* library-validation=$1\$" "$fixture/out" || fail "expected library-validation=$1"; }
+mapfile -t double < <(proven value@std::double)
+mapfile -t spare < <(proven value@std::spare)
+request library-called <<'JSON'
+{"version":1,"operations":[{"op":"replace-body","id":"std::double","source":"{ value * 2i64 }"}]}
+JSON
+accept
+validation 'all library-comparison=demanded'
+# `spare` is never called, and the candidate's library pass still refuses it.
+request library-uncalled-body-breaks <<'JSON'
+{"version":1,"operations":[{"op":"replace-item","id":"std::double","source":"pub fn double(value: i64, times: i64) -> i64 { value * times }"},
+ {"op":"replace-body","id":"main","source":"{ std::double(4i64, 2i64) }"}]}
+JSON
+refuse E_EDIT_CHECK 'lib.vva:2:'
+request library-uncalled-body-follows <<'JSON'
+{"version":1,"operations":[{"op":"replace-item","id":"std::double","source":"pub fn double(value: i64, times: i64) -> i64 { value * times }"},
+ {"op":"replace-body","id":"main","source":"{ std::double(4i64, 2i64) }"},
+ {"op":"replace-body","id":"std::spare","source":"{ double(value, 2i64) + 1i64 }"}]}
+JSON
+accept
+validation all
+change library-claims-called <<'CHANGE'
+change "double by multiplying"
+replace body std::double { value * 2i64 }
+CHANGE
+accept "${double[@]}" 'claim "value@std::double" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+validation 'all library-comparison=demanded'
+# A claim about a function SOURCE never calls is decided with every library body.
+change library-claims-uncalled <<'CHANGE'
+change "one more"
+replace body std::spare { double(value) + 2i64 }
+CHANGE
+accept "${spare[@]}" 'claim "value@std::spare" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+validation all
+change library-claims-uncalled-refused <<'CHANGE'
+change "spare wants a positive value"
+replace item std::spare {
+#[requires(value >= 1)]
+pub fn spare(value: i64) -> i64 { double(value) + 1i64 }
+}
+CHANGE
+narrowed='verdict=REFUTED level=checked-ir instance="ir:std::spare" changed=requires'
+refuse E_EDIT_CLAIM 'no source was published' "claim \"value@std::spare\" keeps=contracts $narrowed" "${spare[1]}" \
+    "claim \"value@std::spare\" keeps=callers $narrowed lost-input=\"value=0\"" \
+    'claim "value@std::spare" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    -- 'changes contracts of value@std::spare' 'changes callers of value@std::spare'
+# The change itself takes away the only call: the comparison starts again whole.
+change library-claims-call-removed <<'CHANGE'
+change "stop calling double"
+replace body main { 8i64 }
+replace body std::double { value * 2i64 }
+CHANGE
+mapfile -t main_lib < <(proven value@main)
+accept "${main_lib[@]}" 'claim "value@main" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    "${double[@]}" 'claim "value@std::double" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+validation all
+request library-require <<'JSON'
+{"version":1,"operations":[{"op":"replace-body","id":"std::double","source":"{ value * 2i64 }"}],
+ "require":[{"predicate":"contracts-unchanged","id":"std::double"}]}
+JSON
+accept
+validation all
+printf 'ok change cases=%s; expected=48 %s\n' "$cases" "$([[ $cases == 48 ]] && echo complete || echo partial)"
+[[ $cases == 48 ]]
