@@ -188,19 +188,29 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// Whether a primitive operand is known to be a shared reference to its value.
+    pub(super) fn borrowed_operand(&mut self, expression: usize) -> bool {
+        let inferred = self.inferred.expressions.get(&expression).copied();
+        let inferred = match inferred {
+            Some(ty) => Some(ty),
+            None => self.hint(expression),
+        };
+        inferred.is_some_and(|ty| self.primitive_value_type(ty) != ty)
+    }
+
     pub(super) fn primitive_operand(
         &mut self,
         expression: usize,
         expected: Option<usize>,
         span: a::Span,
     ) -> Result<(usize, usize)> {
-        let inferred = self.inferred.expressions.get(&expression).copied();
-        let inferred = match inferred {
-            Some(ty) => Some(ty),
-            None => self.hint(expression),
-        };
-        let borrowed = inferred.is_some_and(|ty| self.primitive_value_type(ty) != ty);
+        let borrowed = self.borrowed_operand(expression);
         let value = self.expr(expression, if borrowed { None } else { expected })?;
+        self.primitive_value(value, span)
+    }
+
+    /// Reads a number through the shared reference that may hold it.
+    pub(super) fn primitive_value(&mut self, value: (usize, usize), span: a::Span) -> Result<(usize, usize)> {
         if self.primitive_value_type(value.1) != value.1 {
             self.read(
                 ir::Place {

@@ -2420,11 +2420,8 @@ impl Infer<'_, '_> {
                 let value = self.expr(value)?;
                 if let Some(operation) = super::numeric_operators::Operator::parse(&op) {
                     let result = self.operation_type();
-                    let right_value = if operation.shift() {
-                        let input = self.operation_type();
-                        self.obligation(Obligation::Unary { source: value, result: input, span });
-                        input
-                    } else { value };
+                    let right_value = self.operation_type();
+                    self.obligation(Obligation::Unary { source: value, result: right_value, span });
                     self.obligation(Obligation::Operator { operation, left: place, right: value,
                         left_value: place, right_value, result, span });
                     result
@@ -3164,8 +3161,14 @@ impl Infer<'_, '_> {
                         }
                     }
                     None => {
-                        self.watch(inner, id);
-                        return Ok(false);
+                        // An untyped literal behind the reference can only be a number.
+                        let root = self.definition.root(inner);
+                        if self.definition.nodes[root].integer || self.definition.nodes[root].float {
+                            self.unify(result, inner, span)?;
+                        } else {
+                            self.watch(inner, id);
+                            return Ok(false);
+                        }
                     }
                     _ => self.unify(result, source, span)?,
                 },

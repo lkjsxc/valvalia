@@ -1,0 +1,8 @@
+// expect: reject E_TYPE 6
+// Rust has no such implementation for `&mut i64`; `*more` is meant.
+pub fn probe() -> i64 {
+    let mut n = 5i64;
+    let more = &mut 3i64;
+    n += more;
+    n
+}

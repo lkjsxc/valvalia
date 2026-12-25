@@ -69,9 +69,18 @@ impl Infer<'_, '_> {
     pub(super) fn settle_scalar_operands(&mut self) -> Result<bool> {
         let mut changed = false;
         for id in 0..self.obligations.len() {
-            let Some(Obligation::Operator { operation, left_value, right_value, span, .. }) = self.obligations[id].clone()
+            let Some(Obligation::Operator { operation, right, left_value, right_value, span, .. }) = self.obligations[id].clone()
                 else { continue; };
-            if !operation.regional_rhs() || operation.compound() || operation.shift() { continue; }
+            if !operation.regional_rhs() || operation.shift() { continue; }
+            if operation.compound() {
+                // The destination never takes its type from the operand.
+                if self.numeric_scalar(left_value) && self.shape(right).is_none() && !self.numeric_scalar(right) {
+                    self.unify(left_value, right, span)?;
+                    self.solve()?;
+                    changed = true;
+                }
+                continue;
+            }
             let left_open = self.shape(left_value).is_none();
             let right_open = self.shape(right_value).is_none();
             if (self.numeric_scalar(left_value) && right_open) || (self.numeric_scalar(right_value) && left_open) {
@@ -153,8 +162,7 @@ impl Infer<'_, '_> {
         // The other operand of a scalar may still resolve to a reference, to a
         // user-defined RHS or, for a shift, to any integer. Wait for it before
         // considering the library's own scalar implementations.
-        if self.shape(left).is_none() || (primitive_left && right_open
-            && (operation.shift() || !operation.compound())) {
+        if self.shape(left).is_none() || (primitive_left && right_open) {
             return Ok(false);
         }
         let (declaration, owner) = match contracts::declaration(self.source, self.names, operation, span) {

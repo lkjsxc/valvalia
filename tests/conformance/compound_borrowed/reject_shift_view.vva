@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// A shift is refused alike when its amount is a reference to the destination.
+pub fn probe() -> usize { let mut x = 5usize; x <<= &x; x }

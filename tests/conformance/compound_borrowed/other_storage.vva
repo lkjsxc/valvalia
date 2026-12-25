@@ -1,0 +1,19 @@
+// expect: value 8611112
+// witness: {}
+// The operand may read or change anything but the destination.
+struct Totals { sum: i64, count: i64, parts: Vec<i64> }
+impl Totals {
+    fn add(&mut self) { for part in &self.parts { self.sum += part; self.count += &1; } }
+}
+pub fn probe() -> i64 {
+    let mut v = vec![5i64, 6];
+    let mut i = 0usize;
+    let mut log = Vec::new();
+    v[i] += &{ i += 1; log.push(1i64); 3i64 };
+    let w = vec![1i64];
+    let mut t = Totals { sum: 0, count: 0, parts: vec![2, 4] };
+    t.add();
+    t.sum *= &t.count;
+    t.sum -= &w[0];
+    v[0] * 1000000 + v[1] * 100000 + i as i64 * 10000 + log.len() as i64 * 1000 + t.sum * 10 + t.count
+}

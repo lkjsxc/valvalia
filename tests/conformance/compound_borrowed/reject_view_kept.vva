@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// A reference to the destination made earlier conflicts too.
+pub fn probe() -> i64 { let mut x = 5i64; let r = &x; x += r; x }

@@ -163,7 +163,7 @@ impl Builder<'_, '_> {
         Ok(identity)
     }
 
-    fn numeric_scalar(&self, ty: usize) -> bool {
+    pub(super) fn numeric_scalar(&self, ty: usize) -> bool {
         matches!(self.compiler.types[ty].kind,
             ir::TypeKind::Bool | ir::TypeKind::Char | ir::TypeKind::Int { .. } | ir::TypeKind::F32 | ir::TypeKind::F64)
     }

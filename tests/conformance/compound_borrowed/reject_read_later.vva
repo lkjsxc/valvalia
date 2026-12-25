@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// A shared view that is used after the call conflicts with the exclusive borrow.
+pub fn probe() -> usize { let mut x = 5usize; let r = &x; x += &(*r + 1); x + *r }

@@ -1,0 +1,8 @@
+// expect: reject E_TYPE 6
+// One reference is looked through, not two.
+pub fn probe() -> i64 {
+    let mut n = 5i64;
+    let more = &&3i64;
+    n += more;
+    n
+}

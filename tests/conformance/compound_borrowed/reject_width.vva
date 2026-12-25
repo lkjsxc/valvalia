@@ -1,0 +1,8 @@
+// expect: reject E_TYPE 6
+// The referent must have the type of the destination.
+pub fn probe() -> i64 {
+    let mut n = 5i64;
+    let more = &3i32;
+    n += more;
+    n
+}

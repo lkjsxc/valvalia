@@ -1,0 +1,39 @@
+// expect: value 0
+// Every compound operator takes a shared reference to a number on the right.
+struct Totals { count: usize, mean: f64 }
+fn tally(values: &[i64], limit: &i64) -> i64 {
+    let mut sum = 0;
+    for value in values { if value > limit { continue; } sum += value; }
+    values.iter().for_each(|value| sum -= value);
+    sum
+}
+pub fn probe() -> i32 {
+    let mut n = 5usize;
+    let c = &3usize;
+    n -= c;
+    assert_eq!(n, 2);
+    assert_eq!(tally(&[1, 2, 30], &9), -30);
+    let (mut a, b) = (0b1100u8, 0b1010u8);
+    a &= &b; a |= &1; a ^= &b; a *= &7; a /= &2; a %= &8;
+    assert_eq!(a, 2);
+    a <<= &3i64; a >>= &1u128;
+    assert_eq!((a, a + &1, &1 + a, 300u16 - &1), (8, 9, 9, 299));
+    let mut on = true;
+    on &= &false; on |= &true; on ^= &true;
+    assert!(!on);
+    let mut ratio = 1.5f32;
+    ratio *= &2.0; ratio /= &4.0; ratio %= &0.5; ratio += &1.0;
+    assert_eq!(ratio, 1.25);
+    let mut totals = Totals { count: 1, mean: 0.5 };
+    let part = Totals { count: 4, mean: 0.25 };
+    let shared = &part;
+    totals.count += &shared.count;
+    totals.mean -= &shared.mean;
+    assert_eq!((totals.count, totals.mean), (5, 0.25));
+    let other = &mut 7i64;
+    let mut grid = vec![vec![1i64, 2], vec![3]];
+    grid[0][1] += &*other;
+    match Some(&n) { Some(more) => { let mut m = 1usize; m += more; assert_eq!(m, 3); } None => {} }
+    assert_eq!(grid[0][1], 9);
+    0
+}

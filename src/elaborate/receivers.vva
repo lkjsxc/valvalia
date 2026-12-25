@@ -184,6 +184,31 @@ impl Builder<'_, '_> {
         false
     }
 
+    /// Whether Rust makes an exclusive reference to reach this place, through
+    /// `index_mut` of a Vec or `deref_mut` of a guard.
+    pub(super) fn lent_by_call(&self, target: &ir::Place) -> bool {
+        (0..target.projections.len()).any(|at| {
+            let owner = ir::Place { local: target.local, projections: target.projections[..at].to_vec() };
+            match place_type(&self.compiler.types, self.function, &owner) {
+                Some(ty) => matches!(self.compiler.types[ty].kind, ir::TypeKind::Vec { .. } | ir::TypeKind::Guard { .. }),
+                None => true,
+            }
+        })
+    }
+
+    /// Whether an operand is a plain read, so that a place taken before it is still
+    /// the same place after it.
+    pub(super) fn leaves_place(&self, operand: a::ExprId, target: &ir::Place) -> bool {
+        let source = self.compiler.source;
+        let nodes = a::walk::expressions(source, operand);
+        !self.may_change(operand, target) && !nodes.iter().any(|id| match &source.exprs[*id].kind {
+            a::Expr::Path(_) | a::Expr::Field { .. } | a::Expr::Index { .. } | a::Expr::Int(_) | a::Expr::Float(_)
+            | a::Expr::Borrow { mutable: false, .. } => false,
+            a::Expr::Unary { op, .. } => op != "*",
+            _ => true,
+        })
+    }
+
     /// Whether this path names a value that could be moved and that can write
     /// elsewhere. What lies behind a reference or in an element can only be copied.
     fn moves_view(&self, expression: a::ExprId) -> bool {

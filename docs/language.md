@@ -20,6 +20,16 @@ Programs both compilers accept behave the same. [Status](status.md) records gaps
 Expressions execute left to right; logical operators short circuit. Assignment
 and primitive compound assignment evaluate RHS before destination/index expressions,
 then compound assignment reads the old value. Each operand executes once.
+With a borrowed number on the right, as in `total += &part`, the destination and its
+index are evaluated first, as Rust does for a trait call
+([case](../tests/conformance/compound_borrowed/order.vva)). The operand
+may still read it, as in `x += &(x + 1)`
+([case](../tests/conformance/compound_borrowed/reads_destination.vva)), but not keep a
+reference to it: `x += &x` is refused. An element of a Vec or the content of a guard is
+borrowed exclusively from the start, so `v[0] += &v.len()` is refused too
+([case](../tests/conformance/compound_borrowed/reject_owner_read.vva)).
+In turn, `*p += &{ p = &mut other; 3 }` writes where `p` pointed before
+([case](../tests/conformance/compound_borrowed/retarget.vva)).
 `(a, b) = (b, a)` evaluates the right side once, then assigns from left to right.
 Tuples, arrays, structs, `_` and `..` nest on the left. `S { x, .. } = value` leaves
 the other fields, which drop with the value. A macro may write any part of the left side.

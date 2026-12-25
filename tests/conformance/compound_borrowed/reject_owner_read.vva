@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+// So its Vec cannot be read.
+pub fn probe() -> i64 { let mut v = vec![5usize, 6]; v[0] += &v.len(); v[0] as i64 }

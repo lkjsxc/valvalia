@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0506"}
+// Nor the box that holds it.
+pub fn probe() -> i64 { let mut b = Box::new(5i64); *b += &{ b = Box::new(40i64); 3i64 }; *b }

@@ -1,0 +1,22 @@
+// expect: value 0
+// With a borrowed operand Rust calls a trait: the destination is evaluated first, and an
+// index keeps the value it had then. Between two numbers the operand is evaluated first.
+use std::cell::RefCell;
+pub fn probe() -> i32 {
+    let log = RefCell::new(String::new());
+    let five = 5i64;
+    let at = || { log.borrow_mut().push('i'); 0usize };
+    let value = || { log.borrow_mut().push('v'); 5i64 };
+    let view = || { log.borrow_mut().push('r'); &five };
+    let mut a = [1i64, 2];
+    a[at()] += value();
+    a[at()] += view();
+    a[at()] <<= value();
+    a[at()] >>= view();
+    a[at()] *= view();
+    assert_eq!((log.borrow().as_str(), a[0], a[1]), ("viirviirir", 55, 2));
+    let mut i = 0usize;
+    a[i] += &{ i += 1; 3i64 };
+    assert_eq!((a[0], a[1], i), (58, 2, 1));
+    0
+}
