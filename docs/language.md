@@ -2984,7 +2984,8 @@ Iteration follows insertion order, including after growth and compaction.
 This insertion order is an valvalia extension; Rust leaves hash iteration
 order unspecified.
 Replacing a value leaves its position unchanged; removing and reinserting a
-key places it last. Set difference and intersection follow the left set.
+key places it last. Set difference follows the left set, and intersection the smaller one (the left
+one when both have the same length).
 Union visits the left set, then right-only elements; symmetric difference
 visits left-only elements, then right-only elements. Debug uses this same order.
 

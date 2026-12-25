@@ -39,6 +39,8 @@ pub fn probe() -> i64 {
     assert_eq!(format!("{:?}", error), "TryReserveError { kind: CapacityOverflow }");
     assert_eq!(error.to_string(), "memory allocation failed because the computed capacity exceeded the collection's maximum");
     assert!(map.try_reserve(usize::MAX / 2).is_err());
+    // One entry more than 2^43 buckets carry; refused before any allocation.
+    assert!(map.try_reserve((3usize << 41) + 1).is_err());
     holds(&map, 1, 2);
     42
 }

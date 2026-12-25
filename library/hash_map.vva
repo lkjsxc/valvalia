@@ -54,11 +54,11 @@ impl<K, V, S> HashMap<K, V, S> {
         while size - size / 4 < required { size = size * 2; }
         size
     }
-    /// Refuses a size whose bucket array alone exceeds the 47-bit address space.
+    /// At most 2^43 buckets fit in a 47-bit address space; they carry 3 * 2^41 entries.
     /// An allocation the host refuses below that still traps, as in reserve.
     pub fn try_reserve(&mut self, additional: usize) -> crate::Result<(), TryReserveError> {
         match self.length.checked_add(additional) {
-            Some(required) if required <= 1usize << 44 => { self.reserve(additional); crate::Result::Ok(()) },
+            Some(required) if required <= 3usize << 41 => { self.reserve(additional); crate::Result::Ok(()) },
             _ => crate::Result::Err(TryReserveError { kind: TryReserveErrorKind::CapacityOverflow }),
         }
     }
