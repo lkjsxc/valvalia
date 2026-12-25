@@ -1,0 +1,264 @@
+//! Where the functions of two source trees stand in their text. The files
+//! are compared as bytes: line by line, then word by word inside each run of
+//! lines that differs. A function is *touched* when the comparison did not
+//! keep its text whole, and it *stands* where a function of the other tree
+//! stands when the comparison kept the bytes of its name and that function's
+//! name is those bytes.
+//!
+//! Files correspond when both trees name an item in them alike; beyond that
+//! no identity, parent or order of items is read. This is a second account of
+//! what a change touched, apart from the pairing of functions by identity. Any
+//! common subsequence is one reading of a change, so a place is evidence that
+//! a pairing can be held against, and pairs nothing itself.
+use crate::semantic;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The most cells one comparison fills. A longer run keeps only what both of
+/// its ends share: more functions are touched and fewer are found again.
+const CELLS: usize = 16777216usize;
+
+pub struct Places {
+    /// Functions of the parent whose authored text was not kept whole.
+    pub touched: BTreeSet<String>,
+    /// A function of the parent to the function of the candidate whose name
+    /// stands where its name stood.
+    pub stands: BTreeMap<String, String>,
+}
+
+/// A function someone wrote in place, with its body.
+fn authored(item: &semantic::Item) -> bool {
+    item.kind == "function" && item.generated_from.is_empty() && item.body.is_some()
+}
+
+/// The lines of `text[from..to]`, each with its line break.
+fn lines(text: &[u8], from: usize, to: usize) -> Vec<(usize, usize)> {
+    let mut found: Vec<(usize, usize)> = Vec::new();
+    let mut start = from;
+    let mut at = from;
+    while at < to {
+        at += 1usize;
+        if text[at - 1usize] == b'\n' {
+            found.push((start, at));
+            start = at;
+        }
+    }
+    if start < to { found.push((start, to)); }
+    found
+}
+
+fn letter(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 128u8
+}
+
+/// The words of `text[from..to]`: a run of name characters, a run of spaces,
+/// or one other byte.
+fn words(text: &[u8], from: usize, to: usize) -> Vec<(usize, usize)> {
+    let mut found: Vec<(usize, usize)> = Vec::new();
+    let mut at = from;
+    while at < to {
+        let start = at;
+        at += 1usize;
+        if letter(text[start]) {
+            while at < to && letter(text[at]) { at += 1usize; }
+        } else if text[start] == b' ' {
+            while at < to && text[at] == b' ' { at += 1usize; }
+        }
+        found.push((start, at));
+    }
+    found
+}
+
+/// One number for each distinct piece of text.
+fn numbered(known: &mut BTreeMap<Vec<u8>, usize>, text: &[u8], pieces: &[(usize, usize)]) -> Vec<usize> {
+    let mut found: Vec<usize> = Vec::new();
+    for piece in pieces {
+        let key = text[piece.0..piece.1].to_vec();
+        let next = known.len();
+        let number = match known.get(&key) {
+            Some(number) => *number,
+            None => next,
+        };
+        if number == next { known.insert(key, next); }
+        found.push(number);
+    }
+    found
+}
+
+/// The pieces that one longest common subsequence keeps, as their positions
+/// in both lists, in order.
+fn common(old: &[usize], new: &[usize]) -> Vec<(usize, usize)> {
+    let mut kept: Vec<(usize, usize)> = Vec::new();
+    let mut head = 0usize;
+    while head < old.len() && head < new.len() && old[head] == new[head] {
+        kept.push((head, head));
+        head += 1usize;
+    }
+    let mut tail = 0usize;
+    while tail < old.len() - head && tail < new.len() - head
+        && old[old.len() - 1usize - tail] == new[new.len() - 1usize - tail] { tail += 1usize; }
+    let rows = old.len() - head - tail;
+    let columns = new.len() - head - tail;
+    if rows != 0usize && columns != 0usize && rows <= CELLS / columns {
+        // length[row * width + column]: the longest common subsequence of
+        // what follows `row` in old and `column` in new, before the tail.
+        let width = columns + 1usize;
+        let mut length = vec![0u32; (rows + 1usize) * width];
+        let mut row = rows;
+        while row > 0usize {
+            row -= 1usize;
+            let mut column = columns;
+            while column > 0usize {
+                column -= 1usize;
+                let below = length[(row + 1usize) * width + column];
+                let beside = length[row * width + column + 1usize];
+                length[row * width + column] = if old[head + row] == new[head + column] {
+                    length[(row + 1usize) * width + column + 1usize] + 1u32
+                } else if below >= beside { below } else { beside };
+            }
+        }
+        let mut row = 0usize;
+        let mut column = 0usize;
+        while row < rows && column < columns {
+            if old[head + row] == new[head + column] {
+                kept.push((head + row, head + column));
+                row += 1usize;
+                column += 1usize;
+            } else if length[(row + 1usize) * width + column] >= length[row * width + column + 1usize] {
+                row += 1usize;
+            } else {
+                column += 1usize;
+            }
+        }
+    }
+    for at in 0usize..tail { kept.push((old.len() - tail + at, new.len() - tail + at)); }
+    kept
+}
+
+/// Add a run of bytes both texts share, joined to the last one when it
+/// continues it on both sides.
+fn share(runs: &mut Vec<(usize, usize, usize)>, old: usize, new: usize, length: usize) {
+    if length == 0usize { return; }
+    let last = runs.len();
+    if last != 0usize && runs[last - 1usize].0 + runs[last - 1usize].2 == old
+        && runs[last - 1usize].1 + runs[last - 1usize].2 == new {
+        runs[last - 1usize].2 += length;
+        return;
+    }
+    runs.push((old, new, length));
+}
+
+/// The runs of bytes both texts share, as (start in old, start in new,
+/// length), in the order of both.
+fn shared(old: &[u8], new: &[u8]) -> Vec<(usize, usize, usize)> {
+    let mut runs: Vec<(usize, usize, usize)> = Vec::new();
+    if old == new {
+        share(&mut runs, 0usize, 0usize, old.len());
+        return runs;
+    }
+    let before = lines(old, 0usize, old.len());
+    let after = lines(new, 0usize, new.len());
+    let mut known: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
+    let first = numbered(&mut known, old, &before);
+    let second = numbered(&mut known, new, &after);
+    let kept = common(&first, &second);
+    let mut row = 0usize;
+    let mut column = 0usize;
+    let mut at = 0usize;
+    loop {
+        let stop = if at < kept.len() { kept[at].0 } else { before.len() };
+        let limit = if at < kept.len() { kept[at].1 } else { after.len() };
+        if row < stop && column < limit {
+            // Lines that differ: the words they still share.
+            let left = words(old, before[row].0, before[stop - 1usize].1);
+            let right = words(new, after[column].0, after[limit - 1usize].1);
+            let mut names: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
+            let one = numbered(&mut names, old, &left);
+            let other = numbered(&mut names, new, &right);
+            for pair in &common(&one, &other) {
+                share(&mut runs, left[pair.0].0, right[pair.1].0, left[pair.0].1 - left[pair.0].0);
+            }
+        }
+        if at == kept.len() { break; }
+        share(&mut runs, before[stop].0, after[limit].0, before[stop].1 - before[stop].0);
+        row = stop + 1usize;
+        column = limit + 1usize;
+        at += 1usize;
+    }
+    runs
+}
+
+/// The run that holds byte `at` of the old text, if the comparison kept it.
+fn holding(runs: &[(usize, usize, usize)], at: usize) -> Option<usize> {
+    let mut low = 0usize;
+    let mut high = runs.len();
+    while low < high {
+        let middle = (low + high) / 2usize;
+        if runs[middle].0 <= at { low = middle + 1usize; } else { high = middle; }
+    }
+    if low == 0usize { return None; }
+    if at < runs[low - 1usize].0 + runs[low - 1usize].2 { Some(low - 1usize) } else { None }
+}
+
+fn bytes<'a>(inputs: &'a [(String, Vec<u8>)], path: &str) -> Option<&'a [u8]> {
+    for input in inputs {
+        if input.0 == path { return Some(input.1.as_slice()); }
+    }
+    None
+}
+
+pub fn places(before: &semantic::Catalog, old_inputs: &[(String, Vec<u8>)],
+    after: &semantic::Catalog, new_inputs: &[(String, Vec<u8>)]) -> Places {
+    // A file of the parent and the file of the candidate that holds an item
+    // of the same identity, or is the root as it is.
+    let mut files: BTreeMap<String, String> = BTreeMap::new();
+    files.insert(before.root.clone(), after.root.clone());
+    for item in &before.items {
+        if !item.generated_from.is_empty() || files.contains_key(&item.file) { continue; }
+        if let Some(index) = after.by_identity.get(&item.identity) {
+            if after.items[*index].generated_from.is_empty() {
+                files.insert(item.file.clone(), after.items[*index].file.clone());
+            }
+        }
+    }
+    let mut runs: BTreeMap<String, Vec<(usize, usize, usize)>> = BTreeMap::new();
+    let mut used: BTreeSet<String> = BTreeSet::new();
+    for (old, new) in &files {
+        if used.contains(new) { continue; }
+        let Some(first) = bytes(old_inputs, old) else { continue; };
+        let Some(second) = bytes(new_inputs, new) else { continue; };
+        runs.insert(old.clone(), shared(first, second));
+        used.insert(new.clone());
+    }
+    // The functions of the candidate by the place of their name.
+    let mut named: BTreeMap<(String, usize), usize> = BTreeMap::new();
+    for (index, item) in after.items.iter().enumerate() {
+        if authored(item) && item.name_end > item.name_start { named.insert((item.file.clone(), item.name_start), index); }
+    }
+    let mut touched: BTreeSet<String> = BTreeSet::new();
+    let mut stands: BTreeMap<String, String> = BTreeMap::new();
+    for item in &before.items {
+        if !authored(item) { continue; }
+        let mut whole = false;
+        if let Some(kept) = runs.get(&item.file) {
+            if let Some(run) = holding(kept, item.start) {
+                whole = item.end <= kept[run].0 + kept[run].2;
+            }
+            if item.name_end > item.name_start {
+                if let Some(run) = holding(kept, item.name_start) {
+                    if item.name_end <= kept[run].0 + kept[run].2 {
+                        let place = kept[run].1 + (item.name_start - kept[run].0);
+                        let file = files.get(&item.file).unwrap();
+                        if let Some(index) = named.get(&(file.clone(), place)) {
+                            let other = &after.items[*index];
+                            if other.name_end - other.name_start == item.name_end - item.name_start {
+                                stands.insert(item.identity.clone(), other.identity.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !whole { touched.insert(item.identity.clone()); }
+    }
+    Places { touched, stands }
+}

@@ -139,6 +139,9 @@
   callers and writers of every function it alters unless it gives one up in writing.
   [The change test](../tools/structure-change-test.sh) refuses a tightened precondition with the
   lost input and a shadowed update with its writes, and passes the nearby valid change of each.
+  Before any claim the reply accounts for every function the change touched: paired, not matched
+  (its claims are `UNDECIDED`) or excluded with the reason. `writers` counts writes and compares
+  no values; it is evidence of a lost update, not proof that none is lost.
 - [Certificate policy](structure.md#certificate-output-and-policy) checks
   candidate ⇒ baseline separately for `requires` and `ensures` in whole programs
   and units. The [paired controls](../tools/certificate-implication-test.sh)

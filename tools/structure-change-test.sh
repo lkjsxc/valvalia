@@ -52,6 +52,12 @@ claims() {
     if (($#)); then printf '%s\n' "$@" > "$fixture/expected"; else : > "$fixture/expected"; fi
     cmp -s "$fixture/expected" "$fixture/actual"
 }
+# account ROW...: the account of the last reply, line for line.
+account() {
+    grep -h '^account ' "$fixture/out" "$fixture/error" > "$fixture/actual" || true
+    printf '%s\n' "$@" > "$fixture/expected"
+    cmp -s "$fixture/expected" "$fixture/actual" || fail 'unexpected account'
+}
 # refuse CODE REASON [CLAIM_ROW ...] [-- GIVE_UP_LINE ...]: an applied change must
 # refuse with exactly these rows and lines and leave every byte in place.
 refuse() {
@@ -92,10 +98,11 @@ apply() {
     cases=$((cases + 1))
     printf 'ok change %s applied\n' "$name"
 }
+asks='asks=allowed-before=>allowed-now,promised-before=>promised-now'
 proven() {
     printf 'claim "%s" keeps=contracts verdict=PROVEN level=checked-ir instances=1\n' "$1"
     printf 'claim "%s" keeps=authority verdict=PROVEN level=checked-ir instances=1\n' "$1"
-    printf 'claim "%s" keeps=callers verdict=PROVEN level=checked-ir instances=1\n' "$1"
+    printf 'claim "%s" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1\n' "$1"
 }
 
 # 1. The lost update. `let best` in the loop writes a new local
@@ -144,6 +151,9 @@ lost='verdict=REFUTED level=checked-ir instance="ir:longest" lost-update="best" 
 change p1-shadow < <(shadow '')
 refuse E_EDIT_CLAIM 'no source was published' "${kept[@]}" \
     "claim \"value@longest\" keeps=writers $lost" -- 'changes writers of value@longest'
+# The account comes before the claims: the one function the change touched, found where it stood.
+account 'account level=source-claim paired=1 not-matched=0 excluded=0' \
+    'account "value@longest" paired="value@longest" place=same'
 change p1-shadow-given-up < <(shadow $'changes writers of longest\n')
 accept "${kept[@]}" "claim \"value@longest\" gives-up=writers $lost"
 change p1-ties <<'CHANGE'
@@ -197,7 +207,7 @@ days=value@planner::effort_days
 changed='verdict=REFUTED level=checked-ir instance="ir:planner::effort_days" changed=requires'
 rest=(
     "claim \"$days\" keeps=authority verdict=PROVEN level=checked-ir instances=1"
-    "claim \"$days\" keeps=callers $changed lost-input=\"effort=1 capacity=1\""
+    "claim \"$days\" keeps=callers ${changed/checked-ir/checked-ir $asks} lost-input=\"effort=1 capacity=1\""
     "claim \"$days\" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0"
 )
 change p2-contracts-given-up < <(capacity 'capacity of two' 'capacity >= 2usize' $'changes contracts of planner::effort_days\n')
@@ -208,10 +218,10 @@ refuse E_EDIT_CLAIM 'no source was published' "claim \"$days\" keeps=contracts $
     -- "changes contracts of $days" "changes callers of $days"
 change p2-both-given-up < <(capacity 'capacity of two' 'capacity >= 2usize' "changes contracts of $days"$'\n'"changes callers of \"$days\""$'\n')
 accept "claim \"$days\" gives-up=contracts $changed" "${rest[0]}" \
-    "claim \"$days\" gives-up=callers $changed lost-input=\"effort=1 capacity=1\"" "${rest[2]}"
+    "claim \"$days\" gives-up=callers ${changed/checked-ir/checked-ir $asks} lost-input=\"effort=1 capacity=1\"" "${rest[2]}"
 change p2-same-inputs < <(capacity 'capacity is positive' 'capacity > 0usize' $'changes contracts of planner::effort_days\n')
 accept "claim \"$days\" gives-up=contracts $changed" "${rest[0]}" \
-    "claim \"$days\" keeps=callers verdict=PROVEN level=checked-ir instances=1" "${rest[2]}"
+    "claim \"$days\" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1" "${rest[2]}"
 request p2-json <<'JSON'
 {"version":1,"operations":[{"op":"replace-item","id":"planner::effort_days","source":"#[authority()]\n#[requires(capacity >= 2usize)]\n#[requires(effort >= 1usize)]\n#[ensures(result >= 1usize)]\npub fn effort_days(effort: usize, capacity: usize) -> usize {\n    (effort - 1usize) / capacity + 1usize\n}"}]}
 JSON
@@ -785,6 +795,140 @@ accept "${back[@]}" 'claim "value@back" keeps=writers verdict=PROVEN level=check
     "${count[@]}" 'claim "value@count" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
     "${fail[@]}" 'claim "value@fail" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1'
 
+# What a closure shares with the body that makes it, and what one instruction
+# counts for. A closure that captured a local and a reference to it writes the
+# local through the reference (alias). Two captures of one local, and two
+# locals of one name that a borrow links, are still written once by one
+# instruction (fields, shadowed): the cut takes a write away and adds a `let`
+# that only borrows, and the count does not rise to cover it. The twin keeps
+# every write beside the same `let`. Every call that is passed the Cell is a
+# write of it, `get` included, each at its own place and the inner call first.
+# In `shadowed` the two reads of the last line feed nothing in the parent; in
+# the cut the borrow links both cells, so `keep.get()` there reaches `n.get()`.
+project captured library <<'SOURCE'
+use std::cell::Cell;
+struct P { a: i32, b: i32 }
+fn alias(x: i32) -> i32 {
+    let c = Cell::new(x);
+    let r = &c;
+    let bump = |d: i32| { r.set(r.get() + d); r.set(r.get() * 2i32); c.get() };
+    bump(3i32)
+}
+fn fields(x: i32) -> i32 {
+    let mut p = P { a: x, b: 0i32 };
+    let mut step = |d: i32| { p.a = p.a + d; p.a = p.a * 2i32; p.b = p.b + 1i32; };
+    step(3i32);
+    p.a + p.b
+}
+fn shadowed(x: i32) -> i32 {
+    let n = Cell::new(x);
+    let keep = &n;
+    let n = Cell::new(0i32);
+    keep.set(keep.get() + 3i32);
+    keep.set(keep.get() * 2i32);
+    n.set(5i32);
+    keep.get() + n.get()
+}
+pub fn main() -> i32 { alias(1i32) + fields(1i32) + shadowed(1i32) }
+SOURCE
+change captured-cut <<'CHANGE'
+change "one write less, and a borrow that links"
+replace body alias {
+    let c = Cell::new(x);
+    let r = &c;
+    let bump = |d: i32| { r.set(r.get() + d); c.get() };
+    bump(3i32)
+}
+replace body fields {
+    let mut p = P { a: x, b: 0i32 };
+    let mut step = |d: i32| { p.a = p.a + d; p.b = p.b + 1i32; let both = (&mut p.a, &mut p.b); };
+    step(3i32);
+    p.a + p.b
+}
+replace body shadowed {
+    let n = Cell::new(x);
+    let keep = &n;
+    let n = Cell::new(0i32);
+    keep.set(keep.get() + 3i32);
+    n.set(5i32);
+    let pair = (keep, &n);
+    keep.get() + n.get()
+}
+CHANGE
+mapfile -t alias < <(proven value@alias)
+mapfile -t fields < <(proven value@fields)
+mapfile -t shadowed < <(proven value@shadowed)
+refuse E_EDIT_CLAIM 'no source was published' \
+    "${alias[@]}" 'claim "value@alias" keeps=writers verdict=REFUTED level=checked-ir instance="ir:alias" lost-update="c" parent-writers=6:33,6:27,6:53,6:47,6:70 candidate-writers=6:33,6:27,6:47' \
+    "${fields[@]}" 'claim "value@fields" keeps=writers verdict=REFUTED level=checked-ir instance="ir:fields" lost-update="p" parent-writers=11:31,11:46,11:64 candidate-writers=11:31,11:46' \
+    "${shadowed[@]}" 'claim "value@shadowed" keeps=writers verdict=REFUTED level=checked-ir instance="ir:shadowed" lost-update="n" parent-writers=16:1,18:1,19:14,19:5,20:14,20:5,21:5 candidate-writers=16:1,18:1,19:14,19:5,20:5,22:5' \
+    -- 'changes writers of value@alias' 'changes writers of value@fields' 'changes writers of value@shadowed'
+change captured-kept <<'CHANGE'
+change "every write kept beside the borrow that links"
+replace body alias {
+    let c = Cell::new(x);
+    let r = &c;
+    let bump = |d: i32| { r.set(d + r.get()); r.set(2i32 * r.get()); c.get() };
+    bump(3i32)
+}
+replace body fields {
+    let mut p = P { a: x, b: 0i32 };
+    let mut step = |d: i32| { p.a = d + p.a; p.a = 2i32 * p.a; p.b = 1i32 + p.b; let both = (&mut p.a, &mut p.b); };
+    step(3i32);
+    p.a + p.b
+}
+replace body shadowed {
+    let n = Cell::new(x);
+    let keep = &n;
+    let n = Cell::new(0i32);
+    keep.set(3i32 + keep.get());
+    keep.set(2i32 * keep.get());
+    n.set(5i32);
+    let pair = (keep, &n);
+    keep.get() + n.get()
+}
+CHANGE
+accept "${alias[@]}" 'claim "value@alias" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=5' \
+    "${fields[@]}" 'claim "value@fields" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=4' \
+    "${shadowed[@]}" 'claim "value@shadowed" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+
+# A loop that always overwrites still leaves the first write in the result
+# when the loop runs no time at all: the path that skips the loop.
+project overwritten library <<'SOURCE'
+fn last(values: &Vec<usize>) -> usize {
+    let mut seen = 0usize;
+    for v in values { seen = *v; }
+    seen
+}
+pub fn main() -> usize {
+    let mut values: Vec<usize> = Vec::new();
+    values.push(3usize);
+    values.push(4usize);
+    last(&values)
+}
+SOURCE
+mapfile -t last < <(proven value@last)
+change overwritten-shadowed <<'CHANGE'
+change "bind what was seen"
+replace body last {
+    let mut seen = 0usize;
+    for v in values { let seen = *v; }
+    seen
+}
+CHANGE
+refuse E_EDIT_CLAIM 'no source was published' \
+    "${last[@]}" 'claim "value@last" keeps=writers verdict=REFUTED level=checked-ir instance="ir:last" lost-update="seen" parent-writers=2:1,3:23 candidate-writers=2:1 new-binding-never-read=3:5 lost-update="v" parent-writers=3:5 candidate-writers=none' \
+    -- 'changes writers of value@last'
+change overwritten-kept <<'CHANGE'
+change "name what was seen first"
+replace body last {
+    let mut seen = 0usize;
+    for v in values { let w = *v; seen = w; }
+    seen
+}
+CHANGE
+accept "${last[@]}" 'claim "value@last" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+
 # A function declared in a block is named by the count of blocks above it, and a
 # function a macro generates has no text of its own. Both are still compared.
 project inner plain <<'SOURCE'
@@ -859,6 +1003,259 @@ CHANGE
 mapfile -t held < <(proven "Held<'a>::get")
 accept "${held[@]}" "claim \"Held<'a>::get\" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0"
 
+# Two blocks of one function each declare `helper`, so the item and the name
+# do not single one out, and the block ordinal is no guide: a block added above
+# with a `helper` of its own takes the first ordinal. The helpers are paired by
+# their order among the functions of that name in `f`, and only where the text
+# agrees: the name of the paired helper must stand where the name stood. Three
+# helpers for two pair none. A block above that declares another name leaves
+# both helpers untouched, and only `f` is compared.
+project helpers plain <<'SOURCE'
+fn f(x: i32) -> i32 {
+    let a = { fn helper(x: i32) -> i32 { let mut t = x; t = t + 1i32; t = t * 2i32; t } helper(x) };
+    let b = { fn helper(x: i32) -> i32 { let mut t = x; t = t + 5i32; t } helper(x) };
+    a * 100i32 + b
+}
+pub fn main() -> i32 { f(1i32) }
+SOURCE
+mapfile -t f < <(proven value@f)
+unpaired() {
+    printf 'claim "value@$block0::helper" keeps=%s verdict=UNDECIDED level=checked-ir%s reason=inner-function-not-paired\n' \
+        contracts '' authority '' callers " $asks" writers ''
+}
+mapfile -t helper < <(unpaired)
+# every CLAIM...: the line that gives up each claim of both helpers.
+every() { printf 'changes %s of value@$block0::helper\n' "$@"; printf 'changes %s of value@$block1::helper\n' "$@"; }
+mapfile -t lines < <(every contracts authority callers writers)
+change helpers-added-above <<'CHANGE'
+change "a third helper above, the first one a write shorter"
+replace body f {
+    let z = { fn helper(x: i32) -> i32 { let mut t = x; t = t + 0i32; t = t + 0i32; t } helper(0i32) };
+    let a = { fn helper(x: i32) -> i32 { let mut t = x; t = t + 1i32; t } helper(x) };
+    let b = { fn helper(x: i32) -> i32 { let mut t = x; t = t + 5i32; t } helper(x) };
+    a * 100i32 + b + z
+}
+CHANGE
+refuse E_EDIT_CLAIM 'no source was published' "${helper[@]}" "${helper[@]//block0/block1}" \
+    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2' \
+    -- "${lines[@]}"
+# The line of `b` is as it was, so its helper is found in the third block. The
+# line of `a` shares more words with the new first line than with its own.
+account 'account level=source-claim paired=1 not-matched=2 excluded=0' \
+    'account "value@$block0::helper" not-matched reason=count-changed place="value@$block0::helper"' \
+    'account "value@$block1::helper" not-matched reason=count-changed place="value@$block2::helper"' \
+    'account "value@f" paired="value@f" place=same'
+change helpers-other-above <<'CHANGE'
+change "another block above, the helpers as they were"
+replace body f {
+    let z = { fn other(x: i32) -> i32 { x } other(0i32) };
+    let a = { fn helper(x: i32) -> i32 { let mut t = x; t = t + 1i32; t = t * 2i32; t } helper(x) };
+    let b = { fn helper(x: i32) -> i32 { let mut t = x; t = t + 5i32; t } helper(x) };
+    a * 100i32 + b + z
+}
+CHANGE
+accept "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+account 'account level=source-claim paired=1 not-matched=0 excluded=1' \
+    'account "value@f" paired="value@f" place=same' \
+    'account "value@$block0::other" excluded reason=added'
+# The two helpers change places. Each name stands where it stood, so the
+# helpers are paired in their order: the first lost a write, the second gained one.
+change helpers-swapped <<'CHANGE'
+change "the helpers change places"
+replace body f {
+    let a = { fn helper(x: i32) -> i32 { let mut t = x; t = t + 5i32; t } helper(x) };
+    let b = { fn helper(x: i32) -> i32 { let mut t = x; t = t + 1i32; t = t * 2i32; t } helper(x) };
+    a * 100i32 + b
+}
+CHANGE
+mapfile -t first < <(proven 'value@$block0::helper')
+mapfile -t second < <(proven 'value@$block1::helper')
+refuse E_EDIT_CLAIM 'no source was published' \
+    "${first[@]}" 'claim "value@$block0::helper" keeps=writers verdict=REFUTED level=checked-ir instance="ir:$block0::helper" lost-update="t" parent-writers=2:15,2:57,2:71 candidate-writers=2:15,2:57' \
+    "${second[@]}" 'claim "value@$block1::helper" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
+    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2' \
+    -- 'changes writers of value@$block0::helper'
+account 'account level=source-claim paired=3 not-matched=0 excluded=0' \
+    'account "value@$block0::helper" paired="value@$block0::helper" place=same' \
+    'account "value@$block1::helper" paired="value@$block1::helper" place=same' \
+    'account "value@f" paired="value@f" place=same'
+
+# The second helper loses a write where it stands, the first block goes and a
+# new one comes last. In order, the second helper would be compared with the
+# new one, which has as many writes: every row was PROVEN. Its name did not
+# move, so the pairing is not held, and the first helper, whose name is gone,
+# is one of several. When the new helper is a copy of the old text, the order
+# finds nothing altered at all, and the text still shows the helper touched.
+# The cut alone is refused with its evidence, and an edit in place that keeps
+# the writes passes.
+project placed plain <<'SOURCE'
+fn f(x: i32) -> i32 {
+    let a = {
+        fn helper(x: i32) -> i32 { x + 1i32 }
+        helper(x)
+    };
+    let b = {
+        fn helper(x: i32) -> i32 {
+            let mut t = x;
+            t = t + 1i32;
+            t = t * 2i32;
+            t
+        }
+        let once = helper(x);
+        once
+    };
+    a + b
+}
+pub fn main() -> i32 { f(3i32) }
+SOURCE
+# swapped FIRST SECOND: the first block gone, the doubling cut, and a last block whose helper has these two statements.
+swapped() {
+    printf 'change "one block for another, and a write less between them"\nreplace body f {\n    let a = x + 1i32;\n'
+    printf '    let b = {\n        fn helper(x: i32) -> i32 {\n            let mut t = x;\n            t = t + 1i32;\n            t\n        }\n'
+    printf '        let once = helper(x);\n        once\n    };\n    let c = {\n        fn helper(x: i32) -> i32 {\n            let mut t = x;\n'
+    printf '            %s\n            %s\n            t\n        }\n        0i32\n    };\n    a + b + c\n}\n' "$1" "$2"
+}
+places=('account level=source-claim paired=1 not-matched=2 excluded=0'
+    'account "value@$block0::helper" not-matched reason=no-place place=none rule="value@$block0::helper"'
+    'account "value@$block1::helper" not-matched reason=place-differs place="value@$block0::helper" rule="value@$block1::helper"'
+    'account "value@f" paired="value@f" place=same')
+change placed-cut-beside-swap < <(swapped 't = t + 5i32;' 't = t * 7i32;')
+refuse E_EDIT_CLAIM 'no source was published' "${helper[@]}" "${helper[@]//block0/block1}" \
+    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
+    -- "${lines[@]}"
+account "${places[@]}"
+change placed-cut-beside-copy < <(swapped 't = t + 1i32;' 't = t * 2i32;')
+refuse E_EDIT_CLAIM 'no source was published' "${helper[@]}" "${helper[@]//block0/block1}" \
+    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
+    -- "${lines[@]}"
+account "${places[@]}"
+# placed STATEMENT: the body of `f` with one statement in place of the doubling.
+placed() {
+    printf 'change "%s"\nreplace body f {\n    let a = {\n        fn helper(x: i32) -> i32 { x + 1i32 }\n        helper(x)\n    };\n' "$1"
+    printf '    let b = {\n        fn helper(x: i32) -> i32 {\n            let mut t = x;\n            t = t + 1i32;\n%s            t\n        }\n' "$2"
+    printf '        let once = helper(x);\n        once\n    };\n    a + b\n}\n'
+}
+change placed-cut-only < <(placed 'a write less' '')
+refuse E_EDIT_CLAIM 'no source was published' \
+    "${second[@]}" 'claim "value@$block1::helper" keeps=writers verdict=REFUTED level=checked-ir instance="ir:$block1::helper" lost-update="t" parent-writers=8:1,9:13,10:13 candidate-writers=8:1,9:13' \
+    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3' \
+    -- 'changes writers of value@$block1::helper'
+change placed-kept < <(placed 'three times' $'            t = t * 3i32;\n')
+accept "${second[@]}" 'claim "value@$block1::helper" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
+    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=3'
+account 'account level=source-claim paired=2 not-matched=0 excluded=0' \
+    'account "value@$block1::helper" paired="value@$block1::helper" place=same' \
+    'account "value@f" paired="value@f" place=same'
+
+# A helper two functions deep loses a write, and a copy of its old text comes
+# to stand under another function. The copy is no counterpart: an inner
+# function is never paired by its text, nor with a function of another item.
+project copied plain <<'SOURCE'
+fn f(x: i32) -> i32 {
+    fn mid(x: i32) -> i32 {
+        fn helper(x: i32) -> i32 { let mut t = x; t = t + 1i32; t = t * 2i32; t }
+        helper(x)
+    }
+    mid(x)
+}
+fn g(x: i32) -> i32 {
+    let y = x;
+    y
+}
+pub fn main() -> i32 { f(3i32) + g(0i32) }
+SOURCE
+# copied STATEMENT: the change that gives `g` the old text, and `f` a helper with or without the doubling.
+copied() {
+    printf 'change "%s"\nreplace body f {\n    fn mid(x: i32) -> i32 {\n' "$1"
+    printf '        fn helper(x: i32) -> i32 { let mut t = x; t = t + 1i32; %st }\n        helper(x)\n    }\n    mid(x)\n}\n' "$2"
+    cat <<'CHANGE'
+replace body g {
+    fn mid(x: i32) -> i32 {
+        fn helper(x: i32) -> i32 { let mut t = x; t = t + 1i32; t = t * 2i32; t }
+        helper(x)
+    }
+    let y = x;
+    y
+}
+CHANGE
+}
+mapfile -t mid < <(proven 'value@$block0::mid')
+mapfile -t g < <(proven value@g)
+change copied-cut < <(copied 'a write less, the old text elsewhere' '')
+refuse E_EDIT_CLAIM 'no source was published' \
+    "${mid[@]}" 'claim "value@$block0::mid" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    "${second[@]}" 'claim "value@$block1::helper" keeps=writers verdict=REFUTED level=checked-ir instance="ir:$block1::helper" lost-update="t" parent-writers=3:9,3:51,3:65 candidate-writers=3:9,3:51' \
+    "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    "${g[@]}" 'claim "value@g" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' \
+    -- 'changes writers of value@$block1::helper'
+account 'account level=source-claim paired=4 not-matched=0 excluded=2' \
+    'account "value@$block0::mid" paired="value@$block0::mid" place=same' \
+    'account "value@$block1::helper" paired="value@$block1::helper" place=same' \
+    'account "value@f" paired="value@f" place=same' \
+    'account "value@g" paired="value@g" place=same' \
+    'account "value@$block2::mid" excluded reason=added' \
+    'account "value@$block3::helper" excluded reason=added'
+change copied-kept < <(copied 'the same text elsewhere' 't = t * 2i32; ')
+accept "${g[@]}" 'claim "value@g" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1'
+account 'account level=source-claim paired=1 not-matched=0 excluded=2' \
+    'account "value@g" paired="value@g" place=same' \
+    'account "value@$block2::mid" excluded reason=added' \
+    'account "value@$block3::helper" excluded reason=added'
+
+# A write is a write of the local it goes through, not of every name that a
+# borrow links with it. A `let` that only borrows `n` and `m` does not make the
+# writes of `m` count for `n`: the write of `n` that went is missed. The last
+# `n.get()` now feeds, because `m` is read after it and shares its storage.
+project linked library <<'SOURCE'
+use std::cell::Cell;
+fn f(x: i32) -> i32 {
+    let n = Cell::new(x);
+    let m = Cell::new(0i32);
+    n.set(n.get() + 3i32);
+    n.set(n.get() * 2i32);
+    m.set(m.get() + 1i32);
+    m.set(m.get() + 1i32);
+    n.get() + m.get()
+}
+pub fn main() -> i32 { f(1i32) }
+SOURCE
+# linked STATEMENT: the body of `f` with a `let` that borrows both cells.
+linked() {
+    printf 'change "%s"\nreplace body f {\n    let n = Cell::new(x);\n    let m = Cell::new(0i32);\n    let pair = (&n, &m);\n' "$1"
+    printf '    n.set(n.get() + 3i32);\n%s    m.set(m.get() + 1i32);\n    m.set(m.get() + 1i32);\n    n.get() + m.get()\n}\n' "$2"
+}
+change linked-cut < <(linked 'borrow both, double no more' '')
+refuse E_EDIT_CLAIM 'no source was published' "${f[@]}" \
+    'claim "value@f" keeps=writers verdict=REFUTED level=checked-ir instance="ir:f" lost-update="n" parent-writers=3:1,5:11,5:5,6:11,6:5 candidate-writers=3:1,6:11,6:5,9:5' \
+    -- 'changes writers of value@f'
+change linked-kept < <(linked 'borrow both' $'    n.set(n.get() * 2i32);\n')
+accept "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=2'
+
+# The same in the body of a closure: two captures are not one storage because
+# one closure holds both. The doubling moves from `n` to `m`.
+project moved library <<'SOURCE'
+use std::cell::Cell;
+fn f(x: i32) -> i32 {
+    let n = Cell::new(x);
+    let m = Cell::new(1i32);
+    let step = |d: i32| { n.set(n.get() + d); n.set(n.get() * 2i32); m.set(m.get() + 1i32); };
+    step(3i32);
+    n.get() * 10i32 + m.get()
+}
+pub fn main() -> i32 { f(1i32) }
+SOURCE
+# moved STATEMENT: the body of `f` with one statement in place of the doubling of `n`.
+moved() {
+    printf 'change "%s"\nreplace body f {\n    let n = Cell::new(x);\n    let m = Cell::new(1i32);\n' "$1"
+    printf '    let step = |d: i32| { n.set(n.get() + d); %s m.set(m.get() + 1i32); };\n    step(3i32);\n    n.get() * 10i32 + m.get()\n}\n' "$2"
+}
+change moved-cut < <(moved 'double the other cell' 'm.set(m.get() * 2i32);')
+refuse E_EDIT_CLAIM 'no source was published' "${f[@]}" \
+    'claim "value@f" keeps=writers verdict=REFUTED level=checked-ir instance="ir:f" lost-update="n" parent-writers=5:33,5:27,5:53,5:47 candidate-writers=5:33,5:27' \
+    -- 'changes writers of value@f'
+change moved-kept < <(moved 'three times' 'n.set(n.get() * 3i32);')
+accept "${f[@]}" 'claim "value@f" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=6'
+
 # 4. Contracts and callers, in both directions, and a generic function nothing instantiates.
 project promises plain <<'SOURCE'
 #[requires(n >= 2)]
@@ -873,7 +1270,7 @@ promise() {
 }
 step_rest=(
     'claim "value@step" keeps=authority verdict=PROVEN level=checked-ir instances=1'
-    'claim "value@step" keeps=callers verdict=PROVEN level=checked-ir instances=1'
+    'claim "value@step" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1'
     'claim "value@step" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 )
 # More inputs and a stronger promise serve every old caller: only the contract text changed.
@@ -889,7 +1286,7 @@ accept 'claim "value@step" gives-up=contracts verdict=REFUTED level=checked-ir i
 change promises-weaker-ensures < <(promise 'promise less' 'n >= 2' 'result >= 0' $'changes contracts of step\n')
 refuse E_EDIT_CLAIM 'no source was published' \
     'claim "value@step" gives-up=contracts verdict=REFUTED level=checked-ir instance="ir:step" changed=ensures' "${step_rest[0]}" \
-    'claim "value@step" keeps=callers verdict=REFUTED level=checked-ir instance="ir:step" changed=ensures lost-promise="n=2 result=0"' "${step_rest[2]}" \
+    'claim "value@step" keeps=callers verdict=REFUTED level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instance="ir:step" changed=ensures lost-promise="n=2 result=0"' "${step_rest[2]}" \
     -- 'changes callers of value@step'
 # A departure must name a function the change alters, once.
 change promises-unaltered < <({ promise 'serve one too' 'n >= 1' 'result >= 1' $'changes contracts of step\n'; echo 'changes callers of main'; })
@@ -903,7 +1300,7 @@ replace body spare { let kept = value; kept }
 CHANGE
 undecided=()
 for kind in contracts authority callers writers; do
-    undecided+=("claim \"value@spare\" keeps=$kind verdict=UNDECIDED level=checked-ir reason=no-checked-instance")
+    undecided+=("claim \"value@spare\" keeps=$kind verdict=UNDECIDED level=checked-ir$([[ $kind != callers ]] || echo " $asks") reason=no-checked-instance")
 done
 refuse E_EDIT_CLAIM 'no source was published' "${undecided[@]}" -- 'changes contracts of value@spare' \
     'changes authority of value@spare' 'changes callers of value@spare' 'changes writers of value@spare'
@@ -922,7 +1319,7 @@ mapfile -t main_kept < <(proven value@main)
 accept "${main_kept[@]}" 'claim "value@main" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
     'claim "value@step" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     'claim "value@step" keeps=authority verdict=PROVEN level=checked-ir instances=1' \
-    'claim "value@step" gives-up=callers verdict=UNDECIDED level=checked-ir reason=signature-changed same-signature=VIOLATED instance="ir:step"' \
+    'claim "value@step" gives-up=callers verdict=UNDECIDED level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now reason=signature-changed same-signature=VIOLATED instance="ir:step"' \
     'claim "value@step" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 
 # A type the signature names gains a field. The signature is the same as
@@ -948,12 +1345,17 @@ replace body main {
 CHANGE
 accept 'claim "Pile::count" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     'claim "Pile::count" keeps=authority verdict=PROVEN level=checked-ir instances=1' \
-    'claim "Pile::count" keeps=callers verdict=PROVEN level=checked-ir instances=1 signature=as-written' \
+    'claim "Pile::count" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1 signature=as-written' \
     'claim "Pile::count" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
     'claim "value@main" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     'claim "value@main" keeps=authority verdict=PROVEN level=checked-ir instances=1' \
-    'claim "value@main" keeps=callers verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@main" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1' \
     'claim "value@main" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1'
+# The struct carries no claim, and the account says so.
+account 'account level=source-claim paired=2 not-matched=0 excluded=1' \
+    'account "Pile::count" paired="Pile::count" place=same' \
+    'account "value@main" paired="value@main" place=same' \
+    'account "type@Pile" excluded reason=no-claim kind=struct change=altered'
 
 # 5. Authority: a new host operation is refused, and shown when given up.
 project effects library <<'SOURCE'
@@ -969,13 +1371,13 @@ change effects-gained < <(loud '')
 refuse E_EDIT_CLAIM 'no source was published' \
     'claim "value@report" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     "claim \"value@report\" keeps=authority $gained" \
-    'claim "value@report" keeps=callers verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@report" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1' \
     'claim "value@report" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
     -- 'changes authority of value@report'
 change effects-given-up < <(loud $'changes authority of report\n')
 accept 'claim "value@report" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     "claim \"value@report\" gives-up=authority $gained" \
-    'claim "value@report" keeps=callers verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@report" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1' \
     'claim "value@report" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 
 # A closure the function hands back is part of what the function may do.
@@ -991,7 +1393,7 @@ CHANGE
 refuse E_EDIT_CLAIM 'no source was published' \
     'claim "value@make" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     'claim "value@make" keeps=authority verdict=REFUTED level=checked-ir instance="ir:make" gained="stdout_write"' \
-    'claim "value@make" keeps=callers verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@make" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1' \
     'claim "value@make" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
     -- 'changes authority of value@make'
 change handed-kept <<'CHANGE'
@@ -999,6 +1401,65 @@ change "the returned closure adds two"
 replace body make { move |o: &mut Stdout| { value + 2i64 } }
 CHANGE
 accept "${make[@]}" 'claim "value@make" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+
+# A value whose destructor writes, built and handed back, is something the
+# function gives its caller to end. A destructor that reaches no host operation
+# gains nothing.
+project ended library <<'SOURCE'
+struct Line<'a> { out: &'a mut Stdout, b: u8 }
+impl Drop for Line<'_> { fn drop(&mut self) { self.out.write(&[self.b, 10u8]); } }
+struct Quiet { b: u8 }
+impl Drop for Quiet { fn drop(&mut self) { self.b = 0u8; } }
+enum Slot<'a> { Full(Line<'a>), Still(Quiet), Empty }
+fn arm<'a>(out: &'a mut Stdout, b: u8) -> Slot<'a> { let code = b; Slot::Empty }
+pub fn main(mut world: World) { let mut out = world.stdout(); let g = arm(&mut out, 65u8); }
+SOURCE
+mapfile -t arm < <(proven value@arm)
+change ended-gained <<'CHANGE'
+change "hand back a line that writes when it ends"
+replace body arm { let code = b; Slot::Full(Line { out, b: code }) }
+CHANGE
+refuse E_EDIT_CLAIM 'no source was published' \
+    "${arm[0]}" 'claim "value@arm" keeps=authority verdict=REFUTED level=checked-ir instance="ir:arm" gained="stdout_write"' "${arm[2]}" \
+    'claim "value@arm" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    -- 'changes authority of value@arm'
+change ended-kept <<'CHANGE'
+change "hand back a value that ends quietly"
+replace body arm { let code = b; Slot::Still(Quiet { b: code }) }
+CHANGE
+accept "${arm[@]}" 'claim "value@arm" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
+
+# The same value built behind a call through an erased value: the call may be
+# a call of any function the program puts behind that trait, so what `make`
+# builds is something `arm` hands back. A method that builds a quiet value
+# gains nothing.
+project built plain <<'SOURCE'
+struct Line { out: Stdout, b: u8 }
+impl Drop for Line { fn drop(&mut self) { self.out.write(&[self.b, 10u8]); } }
+struct Quiet { b: u8 }
+impl Drop for Quiet { fn drop(&mut self) { self.b = 0u8; } }
+enum Slot { Full(Line), Still(Quiet), Empty }
+trait Maker { fn make(&self, out: Stdout, b: u8) -> Slot; }
+trait Calm { fn rest(&self, b: u8) -> Slot; }
+struct Plain { k: u8 }
+impl Maker for Plain { fn make(&self, out: Stdout, b: u8) -> Slot { Slot::Full(Line { out, b }) } }
+impl Calm for Plain { fn rest(&self, b: u8) -> Slot { Slot::Still(Quiet { b }) } }
+fn arm(maker: &dyn Maker, calm: &dyn Calm, out: Stdout, b: u8) -> Slot { let code = b; Slot::Empty }
+pub fn main(mut world: World) { let plain = Plain { k: 0u8 }; let g = arm(&plain, &plain, world.stdout(), 65u8); }
+SOURCE
+change built-gained <<'CHANGE'
+change "let the maker build the line"
+replace body arm { let code = b; maker.make(out, code) }
+CHANGE
+refuse E_EDIT_CLAIM 'no source was published' \
+    "${arm[0]}" 'claim "value@arm" keeps=authority verdict=REFUTED level=checked-ir instance="ir:arm" gained="stdout_write"' "${arm[2]}" \
+    'claim "value@arm" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
+    -- 'changes authority of value@arm'
+change built-kept <<'CHANGE'
+change "let the calm one build a quiet value"
+replace body arm { let code = b; calm.rest(code) }
+CHANGE
+accept "${arm[@]}" 'claim "value@arm" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0'
 
 # 6. The written form: every operation, source that holds braces in strings,
 # characters and comments, and a module named by its file.
@@ -1037,13 +1498,21 @@ CHANGE
 apply
 claims "$fixture/out" 'claim "value@b::three" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     'claim "value@b::three" keeps=authority verdict=PROVEN level=checked-ir instances=1' \
-    'claim "value@b::three" keeps=callers verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@b::three" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1' \
     'claim "value@b::three" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
     'claim "value@main" keeps=contracts verdict=PROVEN level=checked-ir instances=1' \
     'claim "value@main" keeps=authority verdict=PROVEN level=checked-ir instances=1' \
-    'claim "value@main" keeps=callers verdict=PROVEN level=checked-ir instances=1' \
+    'claim "value@main" keeps=callers verdict=PROVEN level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now instances=1' \
     'claim "value@main" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=1' || fail 'unexpected claim rows'
 grep -Fxq 'change title="every operation" operations=5 departures=0' "$fixture/out" || fail 'missing change row'
+# Added and removed functions carry no claim; each has its line.
+account 'account level=source-claim paired=2 not-matched=0 excluded=4' \
+    'account "value@b::three" paired="value@b::three" place=same' \
+    'account "value@main" paired="value@main" place=same' \
+    'account "value@unused" excluded reason=removed place=none' \
+    'account "value@a::zero" excluded reason=added' \
+    'account "value@util::brace" excluded reason=added' \
+    'account "value@util::four" excluded reason=added'
 grep -Fq 'pub fn four() -> i64 { 4i64 }' "$directory/util.vva" || fail 'first added item is missing'
 grep -Fq 'pub fn brace() -> i64 {' "$directory/util.vva" || fail 'second added item is missing'
 zero=$(grep -n 'pub fn zero() -> i64 { 0i64 }' "$directory/a/mod.vva" | cut -d: -f1)
@@ -1170,7 +1639,7 @@ pub fn spare(value: i64) -> i64 { double(value) + 1i64 }
 CHANGE
 narrowed='verdict=REFUTED level=checked-ir instance="ir:std::spare" changed=requires'
 refuse E_EDIT_CLAIM 'no source was published' "claim \"value@std::spare\" keeps=contracts $narrowed" "${spare[1]}" \
-    "claim \"value@std::spare\" keeps=callers $narrowed lost-input=\"value=0\"" \
+    "claim \"value@std::spare\" keeps=callers ${narrowed/checked-ir/checked-ir $asks} lost-input=\"value=0\"" \
     'claim "value@std::spare" keeps=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
     -- 'changes contracts of value@std::spare' 'changes callers of value@std::spare'
 # The change itself takes away the only call: the comparison starts again whole.
@@ -1189,5 +1658,5 @@ request library-require <<'JSON'
 JSON
 accept
 validation all
-printf 'ok change cases=%s; expected=66 %s\n' "$cases" "$([[ $cases == 66 ]] && echo complete || echo partial)"
-[[ $cases == 66 ]]
+printf 'ok change cases=%s; expected=87 %s\n' "$cases" "$([[ $cases == 87 ]] && echo complete || echo partial)"
+[[ $cases == 87 ]]
