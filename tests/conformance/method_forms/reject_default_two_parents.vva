@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+trait Left { fn take(&mut self) -> i64; }
+trait Right { fn take(&mut self) -> i64; }
+trait Both: Left + Right { fn pass(&mut self) -> i64 { self.take() } }
+fn main() -> i64 { 42 }

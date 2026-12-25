@@ -121,10 +121,10 @@ impl Infer<'_, '_> {
     /// `Add<u32>` and `Add<i32>`, `plus(a, 1u32)` does not type the 2 of `a + 2`.
     /// The implementations answer for a concrete receiver. An associated type
     /// has none to ask, so every header recorded for it counts.
-    fn states_operand(&self, receiver: Variable, bound: a::TypeId) -> bool {
+    fn states_operand(&self, receiver: Variable, header: a::DeclarationId, arguments: &[Variable]) -> bool {
         matches!(self.shape(receiver), Some(Shape::Projected(_, _) | Shape::Projection(_, _, _, _)))
-            || self.declared_bounds.iter().any(|(target, declared)| *declared == bound
-                && self.same_projection_receiver(*target, receiver))
+            || self.declared_bounds.iter().any(|(target, declared, stated)| *declared == header
+                && self.same_projection_receiver(*target, receiver) && self.same_trait_arguments(stated, arguments))
     }
 
     pub(super) fn solve_operator(&mut self, id: usize, operation: Operator,
@@ -161,10 +161,10 @@ impl Infer<'_, '_> {
             Ok(value) => value, Err(_) => return Ok(false),
         };
         let mut selected: Option<Vec<Variable>> = None;
-        for (receiver, bound, arguments, _) in self.trait_headers.clone() {
-            if !self.same_projection_receiver(receiver, left) || !self.states_operand(receiver, bound) { continue; }
-            let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
-            if path.declaration != Some(declaration) || !self.operator_arguments_match(operation, right, &arguments) { continue; }
+        for (receiver, header, arguments, _) in self.trait_headers.clone() {
+            if header != declaration || !self.same_projection_receiver(receiver, left)
+                || !self.states_operand(receiver, header, &arguments) { continue; }
+            if !self.operator_arguments_match(operation, right, &arguments) { continue; }
             if let Some(previous) = &selected {
                 if self.same_trait_arguments(previous, &arguments) { continue; }
                 if operation.regional_rhs() { self.ambiguous_operators.insert(id, span); }

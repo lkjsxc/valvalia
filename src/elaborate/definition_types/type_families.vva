@@ -103,10 +103,8 @@ impl Infer<'_, '_> {
         }
         if selected.is_none() {
             let headers = self.trait_headers.clone();
-            for (target, bound, arguments, declared) in headers {
+            for (target, declaration, arguments, declared) in headers {
                 if !self.same_projection_receiver(target, receiver) { continue; }
-                let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
-                let Some(declaration) = path.declaration else { continue; };
                 let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
                 let mut declares_member = false;
                 for item in &self.source.traits[owner].associated { declares_member = declares_member || item.name == member; }

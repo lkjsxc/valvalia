@@ -209,13 +209,8 @@ impl Infer<'_, '_> {
             let headers = self.trait_headers.clone();
             let mut seen: Vec<(a::DeclarationId, Vec<Variable>)> = Vec::new();
             let mut selected: Option<(usize, BTreeMap<String, Variable>)> = None;
-            for (target, bound, trait_arguments, environment) in headers {
+            for (target, declaration, trait_arguments, environment) in headers {
                 if self.root(target) != root { continue; }
-                let declaration = match &self.source.types[bound].kind {
-                    a::Type::Path(path) => path.declaration,
-                    _ => None,
-                };
-                let Some(declaration) = declaration else { continue; };
                 if !self.names.trait_in_scope(scope, declaration, span) { continue; }
                 if seen.iter().any(|(owner, previous)| *owner == declaration && self.same_trait_arguments(previous, &trait_arguments)) { continue; }
                 seen.push((declaration, trait_arguments));

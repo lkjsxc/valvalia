@@ -1,0 +1,17 @@
+// expect: value 42
+// A default method calls its own trait's method, not the iterator's of that name.
+trait Source {
+    type Item;
+    fn take(&mut self) -> Option<Self::Item>;
+    fn map(&mut self) -> Option<Self::Item> { self.take() }
+    fn count(&self) -> Option<i64>;
+    fn visit<F: FnMut(Self::Item)>(&mut self, mut f: F) { while let Some(item) = self.map() { f(item); } }
+    fn left(&mut self) -> i64 { self.count().unwrap_or(0) }
+}
+struct Q(Option<i64>);
+impl Source for Q {
+    type Item = i64;
+    fn take(&mut self) -> Option<i64> { self.0.take() }
+    fn count(&self) -> Option<i64> { self.0 }
+}
+fn main() -> i64 { let mut q = Q(Some(21)); let mut n = 0i64; n += q.left(); q.visit(|x| n += x); n + q.left() }

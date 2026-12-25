@@ -1,0 +1,12 @@
+// expect: value 42
+// The method of a supertrait, and the iterator's where Self is an iterator.
+trait Base<T> { fn take(&mut self) -> Option<T>; }
+trait Child<T> where Self: Base<T> { fn pass(&mut self) -> Option<T> { let value = self.take(); value } }
+struct Q(i64);
+impl Base<i64> for Q { fn take(&mut self) -> Option<i64> { Some(self.0) } }
+impl Child<i64> for Q {}
+trait Pairs: Iterator<Item = i64> + Sized { fn first(&mut self, n: usize) -> i64 { let mut sum = 0; for x in self.take(n) { sum += x; } sum } }
+struct Up { at: i64 }
+impl Iterator for Up { type Item = i64; fn next(&mut self) -> Option<i64> { self.at += 1; Some(self.at) } }
+impl Pairs for Up {}
+fn main() -> i64 { Q(27).pass().unwrap() + Up { at: 3 }.first(3) }

@@ -301,9 +301,51 @@ impl Infer<'_, '_> {
                     receiver, owner: index, arguments: arguments.clone(), span,
                 });
             }
-            if rigid { self.declared_bounds.push((receiver, bound)); }
-            self.trait_headers.push((receiver, bound, arguments, declared.clone()));
+            if rigid { self.declared_bounds.push((receiver, declaration, arguments.clone())); }
+            self.trait_headers.push((receiver, declaration, arguments, declared.clone()));
             for parent in &definition.bounds { pending.push((*parent, declared.clone())); }
+        }
+        Ok(())
+    }
+
+    /// Inside a trait, Self has that trait's methods and those of its
+    /// supertraits, although no written bound says so. Its own names for
+    /// associated types keep their separate lookup.
+    pub(super) fn own_trait_equations(&mut self, owner: usize, environment: &BTreeMap<String, Variable>) -> Result<()> {
+        let definition = self.source.traits[owner].clone();
+        let Some(declaration) = self.source.declarations.iter()
+            .position(|item| matches!(item.item, a::Item::Trait(index) if index == owner)) else { return Ok(()); };
+        let receiver = *environment.get(&"Self".to_string()).unwrap();
+        let mut arguments = Vec::new();
+        // The stored seed does not finish checking this body without the annotation.
+        let mut declared: BTreeMap<String, Variable> = BTreeMap::new();
+        declared.insert("Self".to_string(), receiver);
+        declared.insert(format!("$family::trait:{owner}"), receiver);
+        for parameter in &definition.generics {
+            if parameter.constant { return Ok(()); }
+            if parameter.lifetime { continue; }
+            let argument = *environment.get(&parameter.name).unwrap();
+            arguments.push(argument);
+            declared.insert(parameter.name.clone(), argument);
+        }
+        let root = self.projection_receiver(receiver);
+        for associated in &definition.associated {
+            if !associated.generics.is_empty() { continue; }
+            let key = self.projection_key(root, declaration, &arguments, &associated.name);
+            let previous = self.projections[root].get(&key).copied();
+            let value = if let Some(previous) = previous { previous } else {
+                let result = self.shaped(Shape::Projection(declaration, associated.name.clone(), receiver, arguments.clone()));
+                self.projections[root].insert(key, result);
+                result
+            };
+            declared.insert(format!("Self::{}", associated.name), value);
+        }
+        self.declared_bounds.push((receiver, declaration, arguments.clone()));
+        self.trait_headers.push((receiver, declaration, arguments, declared.clone()));
+        for parent in &definition.bounds {
+            let mut names = declared.clone();
+            self.trait_equations(receiver, "Self", *parent, &mut names, true)?;
+            self.binding_equations(receiver, *parent, environment, true)?;
         }
         Ok(())
     }
