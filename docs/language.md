@@ -1294,6 +1294,15 @@ linear time. Both support affine elements without Copy, Clone or Default.
 Removal requires index < len; insertion permits index == len. Invalid indices
 panic before changing the vector. These are ordinary checked library methods
 over pop/replace/push; they add no ownership escape or runtime primitive.
+
+[`Vec::reserve`, `reserve_exact`, `shrink_to_fit`, and
+`String::reserve`](../tests/conformance/std_collections/reservation_hints.vva)
+are capacity hints. Each requires exclusive access and preserves the contents.
+Reservations panic if the requested total exceeds `isize::MAX` elements for
+a vector or bytes for a string. The vector check uses the element count
+regardless of element size. Hints leave the allocation unchanged. Growth
+can still trap on allocation refusal.
+
 Fixed arrays also implement by-value `IntoIterator`. Affine elements move;
 Copy arrays retain ordinary copying. Fixed-array patterns such as
 `let [first, .., last] = items;` move distinct slots without consuming the

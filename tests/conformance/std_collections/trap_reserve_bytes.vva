@@ -1,0 +1,6 @@
+// expect: trap R0004
+pub fn probe() -> usize {
+    let mut s = String::from("日");
+    s.reserve(isize::MAX as usize - 2);
+    s.len()
+}

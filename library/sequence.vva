@@ -1258,12 +1258,22 @@ pub fn checked_range<R: crate::range::RangeBounds<usize>>(range: &R, len: usize)
     (start, end)
 }
 
+/// As with Vec::with_capacity, the allocator chooses when to grow. The
+/// requested length must be representable even when the hint needs no work.
+pub(crate) fn reserve_hint(length: usize, additional: usize) {
+    let limit = isize::MAX as usize;
+    if length > limit || additional > limit - length { panic!("capacity overflow"); }
+}
+
 /// Length changes and bulk moves transfer each affine owner exactly once.
 /// `drain` and `splice` are eager: the vector already has its final contents
 /// when they return, and the returned iterator owns the removed elements.
 /// Rust's lazy versions borrow the vector until dropped, so the only visible
 /// difference is that `splice` consumes its replacement before returning.
 pub trait VecReshape<T> {
+    fn reserve(&mut self, additional: usize);
+    fn reserve_exact(&mut self, additional: usize);
+    fn shrink_to_fit(&mut self);
     fn resize_with<F: FnMut() -> T>(&mut self, new_len: usize, f: F);
     fn reverse(&mut self);
     fn append(&mut self, other: &mut Vec<T>);
@@ -1323,6 +1333,10 @@ fn give_back<T>(target: &mut Vec<T>, tail: &mut Vec<T>) {
 }
 #[allow(clippy::mem_replace_with_default)]
 impl<T> VecReshape<T> for Vec<T> {
+    fn reserve(&mut self, additional: usize) { reserve_hint(self.len(), additional); }
+    fn reserve_exact(&mut self, additional: usize) { reserve_hint(self.len(), additional); }
+    // Retaining the current allocation satisfies the shrink hint.
+    fn shrink_to_fit(&mut self) {}
     fn resize_with<F: FnMut() -> T>(&mut self, new_len: usize, mut f: F) {
         if new_len <= self.len() {
             self.truncate(new_len);

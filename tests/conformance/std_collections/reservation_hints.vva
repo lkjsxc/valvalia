@@ -1,0 +1,17 @@
+// expect: value 1234
+// witness: {}
+fn once(n: &mut usize) -> usize { *n += 1; *n }
+struct Entry { value: usize }
+
+pub fn probe() -> usize {
+    let mut n = 0usize;
+    let mut v = vec![Entry { value: 1 }];
+    v.reserve(once(&mut n));
+    v.push(Entry { value: 2 });
+    v.reserve_exact(once(&mut n));
+    v.shrink_to_fit();
+    let mut word = String::from("日");
+    word.reserve(once(&mut n));
+    word.push('a');
+    v[0].value * 1000 + v[1].value * 100 + n * 10 + word.len()
+}
