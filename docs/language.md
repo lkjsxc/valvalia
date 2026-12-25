@@ -3166,6 +3166,8 @@ meet when the outer iterator ends; it is not asked again after its first `None`.
 adapter and the rest stays with its owner. A method that takes `self` by value,
 from a trait implemented for every type with some bound, consumes such a
 reference and not the iterator behind it.
+`it.by_ref().last()` [exhausts the owner's iterator](../tests/conformance/library_slice5/borrowed_last_references.vva).
+An item that is a reference still counts as a loan of `it`, so it must be used before the next call on `it`.
 A borrowed `iter_mut` can be [consumed](../tests/conformance/library_slice4/by_ref_iter_mut.vva)
 by `count` or a `map` to values, but it cannot hand its exclusive items on:
 `for x in it.by_ref()`, `take` and `next_back` through `by_ref` are

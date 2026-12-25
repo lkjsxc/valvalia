@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 8
+// witness: {"rustCode":"E0505"}
+// The item still borrows from what the owner's iterator walks.
+pub fn probe() -> i64 {
+    let numbers = vec![1i64, 2, 3];
+    let mut items = numbers.iter();
+    let end = items.by_ref().last();
+    drop(numbers);
+    *end.unwrap()
+}

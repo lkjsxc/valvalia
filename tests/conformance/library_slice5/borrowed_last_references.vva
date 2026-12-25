@@ -1,0 +1,15 @@
+// expect: value 0
+// `last` on a borrowed iterator of references exhausts the owner's iterator.
+pub fn probe() -> i32 {
+    let numbers = vec![1i64, 2, 3];
+    let mut items = numbers.iter();
+    if items.by_ref().last() != Some(&3) || items.next().is_some() { return 1; }
+    if items.by_ref().last().is_some() { return 2; }
+    let mut items = numbers.iter();
+    let end = items.by_ref().by_ref().last().copied();
+    if end != Some(3) || items.next().is_some() { return 3; }
+    let words = vec![String::from("a"), String::from("bc")];
+    let mut items = words.iter();
+    if items.by_ref().last().unwrap() != "bc" || items.next().is_some() { return 4; }
+    0
+}
