@@ -99,8 +99,10 @@ fn check_seal_placement(attrs: &[Attribute], structure: bool, enumeration: bool)
     Ok(())
 }
 
+// Lifetime parameters constrain origins. They introduce no value slots in
+// the scalar and length snapshots used by a specification.
 fn specification_generics(generics: &[GenericParam]) -> bool {
-    !generics.iter().any(|parameter| parameter.lifetime || parameter.constant || parameter.implicit)
+    !generics.iter().any(|parameter| parameter.constant || parameter.implicit)
 }
 fn forbidden_raw_identifier(name: &str) -> bool {
     matches!(name, "crate" | "self" | "Self" | "super" | "_")
@@ -3718,7 +3720,7 @@ impl Parser {
         if let Some(attribute) = attrs.iter().find(|attribute| specification_attribute(&attribute.name)) {
             if !comptime.is_empty() || !specification_generics(&generics) {
                 return Err(Diagnostic::new(attribute.span, "E_CONTRACT",
-                    "specification contracts require nongeneric or explicitly type-generic functions"));
+                    "specification contracts allow only explicit type and lifetime parameters"));
             }
             let mut names = BTreeSet::<String>::new();
             for parameter in &params {
@@ -3974,7 +3976,7 @@ impl Parser {
         if let Some(attribute) = attrs.iter().find(|attribute| specification_attribute(&attribute.name)) {
             if !owner_specification_generics {
                 return Err(Diagnostic::new(attribute.span, "E_CONTRACT",
-                    "specification contracts require nongeneric or explicitly type-generic traits"));
+                    "specification contracts allow only explicit type and lifetime parameters"));
             }
         }
         if self.is("fn") || (self.is("const") && self.tokens[self.at + 1].text == "fn")
@@ -4086,7 +4088,7 @@ impl Parser {
             if let Some(attribute) = attrs.iter().find(|attribute| specification_attribute(&attribute.name)) {
                 if !owner_specification_generics {
                     return Err(Diagnostic::new(attribute.span, "E_CONTRACT",
-                        "specification contracts require nongeneric or explicitly type-generic functions"));
+                        "specification contracts allow only explicit type and lifetime parameters"));
                 }
             }
             self.no_unnoticed(&attrs)?;

@@ -1,5 +1,5 @@
 #[ensures(result.len() == count)]
-fn prefix<T>(input: &[T], count: usize) -> &[T] { input }
+fn prefix<'a, T>(input: &'a [T], count: usize) -> &'a [T] { input }
 fn main() -> i64 {
     let words = [1i64, 2i64];
     let units = [(), (), ()];

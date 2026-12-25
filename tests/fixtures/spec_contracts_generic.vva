@@ -14,7 +14,18 @@ fn identity<T>(value: T) -> T { value }
 #[requires(value >= 0)]
 fn unused<T>(value: T) -> T { value }
 
+#[requires(true)]
+fn value<'a>(x: &'a i64) -> i64 { *x }
+
+struct Gate<'a>(&'a str);
+impl<'a> Gate<'a> {
+    #[requires(true)]
+    fn value(&self) -> i64 { 42 }
+}
+
 fn main() -> i64 {
+    assert_eq!(value(&42i64), 42i64);
+    assert_eq!(Gate("answer").value(), 42i64);
     let bytes = [1u8, 2u8, 3u8];
     let words = [10i64, 20i64, 30i64, 40i64];
     let units = [(), (), (), (), ()];

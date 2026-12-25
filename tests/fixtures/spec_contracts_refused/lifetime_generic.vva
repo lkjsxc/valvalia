@@ -1,3 +1,3 @@
-#[requires(true)]
+#[requires(x == x)]
 fn value<'a>(x: &'a i64) -> i64 { *x }
-fn main() -> i64 { 42 }
+fn main() -> i64 { value(&42i64) }
