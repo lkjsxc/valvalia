@@ -15,6 +15,15 @@ weak, counterproductive, superseded, reverted, census-cut and reopened approache
 Preserve the original decision and append later results with their workload and
 revision. Positive reductions mean lower wall time.
 
+## Llama loop placement
+
+In the [offline placement trial](../bench/machine/design.md#experiment-2-loop-placement)
+at `4fe2afef`, two copies of the stored seed's native `argmax` moved the loop
+from offset 5 to 0 modulo 64. On devmain Zen 5 the median paired changes
+were +4.55% cycles and −0.017% op-cache dispatch. Cycles fell in four of
+eight pairs and the identical-image control also varied. Inconclusive.
+Keep the current layout.
+
 ## Frozen compiler workload
 
 The fixed compiler workload builds `26bf2c3c021dd79810a81fa1d9054d59f3768b06`

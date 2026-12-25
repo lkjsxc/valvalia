@@ -1,0 +1,18 @@
+// Compile beside argmax extracted from examples/llama/math.vva.
+mod math;
+
+fn scan(repeats: usize) -> usize {
+    let mut logits = [0.0f32; 2048];
+    logits[317] = 9.0;
+    logits[1900] = 9.0;
+    let mut total = 0usize;
+    let mut i = 0usize;
+    while i < repeats {
+        total += math::argmax(&logits[..]);
+        i += 1;
+    }
+    total
+}
+
+pub fn small() -> usize { scan(2) }
+pub fn main() -> usize { scan(8192) }
