@@ -30,7 +30,7 @@ for mode in off on; do
             grep -Fqx "$refused/local.vva:2:9: E_BORROW returned view differs from its declared source" "$work/error"
         fi
     done <<'CASES'
-01-hrtb-associated|10:6: E_UNSUPPORTED regional trait arguments require independent trait parameters and no associated members or supertraits
+01-hrtb-associated|8:17: E_UNSUPPORTED higher-ranked declared trait bounds require a function or implementation predicate
 03-lending-family|3:15: E_UNSUPPORTED associated family lifetime and const parameters require a separate source contract
 05-opaque-method|3:25: E_UNSUPPORTED impl Trait in trait method results requires an associated opaque contract and is not implemented yet
 14-private-record|8:18: E_PRIVACY field ticket::Ticket::serial is private
