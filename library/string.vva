@@ -202,6 +202,11 @@ impl String {
         __valvalia_text_into_bytes(self.text)
     }
 
+    /// As with with_capacity, the hint counts UTF-8 bytes.
+    pub fn reserve(&mut self, additional: usize) {
+        crate::sequence::reserve_hint(self.len(), additional);
+    }
+
     pub fn clear(&mut self) {
         __valvalia_text_truncate(&mut self.text, 0);
     }

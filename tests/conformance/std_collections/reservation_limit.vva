@@ -1,0 +1,10 @@
+// expect: value 4
+// The largest valid hint is a count. It never requests memory here.
+pub fn probe() -> usize {
+    let limit = isize::MAX as usize;
+    let mut v = vec![1u8];
+    v.reserve_exact(limit - 1);
+    let mut s = String::from("日");
+    s.reserve(limit - 3);
+    v.len() + s.len()
+}

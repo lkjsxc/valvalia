@@ -1,0 +1,6 @@
+// expect: trap R0004
+pub fn probe() -> usize {
+    let mut v = vec![1u8];
+    v.reserve(isize::MAX as usize);
+    v.len()
+}
