@@ -197,14 +197,80 @@ pub fn open<Q: store::QueryAccess>(store: &mut Q, selector: &str, requested: &Op
     Ok(snapshot)
 }
 
+/// The facts of the source as this process compiled it. Nothing was stored, so
+/// nothing is authenticated: a cursor only names a position in this source.
+pub struct Live;
+fn live_cursor_digest(question: &str, payload: &[u8]) -> [u8; 32] {
+    let mut bytes = b"valvalia-live-cursor-1"[..].to_vec();
+    store::push_bytes(&mut bytes, question.as_bytes());
+    store::push_bytes(&mut bytes, payload);
+    sha256::digest(&bytes)
+}
+impl store::QueryAccess for Live {
+    fn query_producer(&self) -> String { String::new() }
+    fn query_bound_root(&self) -> Option<String> { None }
+    fn query_root(&mut self, _identity: &str) -> Option<Vec<u8>> { None }
+    fn query_latest(&mut self, _selector: &str) -> Option<Vec<u8>> { None }
+    fn query_node(&mut self, _snapshot: &str, _extent: &store::QueryExtent) -> Option<Vec<u8>> { None }
+    fn query_cursor(&self, question: &str, payload: &[u8]) -> Vec<u8> {
+        let mut bytes = live_cursor_digest(question, payload)[..].to_vec();
+        bytes.extend_from_slice(payload);
+        bytes
+    }
+    fn open_query_cursor(&self, question: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+        if bytes.len() < 32usize { return None; }
+        let payload = &bytes[32usize..];
+        let expected = live_cursor_digest(question, payload);
+        for index in 0usize..32usize { if expected[index] != bytes[index] { return None; } }
+        Some(payload.to_vec())
+    }
+    fn invalidate_query_snapshot(&mut self, _identity: &str, _selector: &str) {}
+}
+/// The snapshot record of a live answer: its identity is the digest of the source read.
+pub fn live_snapshot(source: &str, facts: usize) -> Snapshot {
+    Snapshot { identity: format!("live:{source}"), producer: "this-compiler".to_string(), source: source.to_string(),
+        checked_ir: String::new(), root: String::new(), selector: String::new(), facts,
+        root_offset: 0usize, root_length: 0usize, total_bytes: 0usize }
+}
+
 pub struct Reader {
     snapshot: Snapshot,
     pages: BTreeMap<String, Vec<u8>>,
     fact_pages: BTreeMap<String, Option<Page>>,
+    /// Records held in memory instead of a stored container.
+    live: Option<BTreeMap<String, Vec<String>>>,
+    /// The compiler refused the source that the live records come from.
+    refused: bool,
     pub reads: usize,
 }
 impl Reader {
-    pub fn new(snapshot: Snapshot) -> Self { Self { snapshot, pages: BTreeMap::new(), fact_pages: BTreeMap::new(), reads: 0usize } }
+    pub fn new(snapshot: Snapshot) -> Self { Self { snapshot, pages: BTreeMap::new(), fact_pages: BTreeMap::new(), live: None, refused: false, reads: 0usize } }
+    pub fn live(snapshot: Snapshot, records: BTreeMap<String, Vec<String>>, refused: bool) -> Self {
+        Self { snapshot, pages: BTreeMap::new(), fact_pages: BTreeMap::new(), live: Some(records), refused, reads: 0usize }
+    }
+    /// Sixteen lines to a page, as a stored page holds at most.
+    fn live_page(&mut self, kind: &str, identity: &str, number: usize) -> Option<Page> {
+        self.reads += 1usize;
+        let records = self.live.as_ref().unwrap();
+        match records.get(&semantic_facts::key(kind, identity)) {
+            Some(lines) => {
+                let start = number.checked_mul(16usize)?;
+                if start > lines.len() || (start == lines.len() && number != 0usize) { return None; }
+                let end = (start + 16usize).min(lines.len());
+                Some(Page { lines: lines[start..end].to_vec(), next: if end < lines.len() { Some(number + 1usize) } else { None } })
+            }
+            None => {
+                if number != 0usize || !semantic_facts::implied_kind(kind) { return None; }
+                let meta = records.get(&semantic_facts::key("meta", identity))?;
+                for line in meta {
+                    if let Some(line) = semantic_facts::implied_as(kind, identity, line, Some(self.refused)) {
+                        return Some(Page { lines: vec![line], next: None });
+                    }
+                }
+                None
+            }
+        }
+    }
     fn node<Q: store::QueryAccess>(&mut self, store: &mut Q, extent: &store::QueryExtent) -> Result<Vec<u8>, String> {
         if !extent.valid(self.snapshot.total_bytes, self.snapshot.total_bytes) {
             return Err("E_QUERY_INDEX node extent is outside its authenticated container".to_string());
@@ -283,6 +349,7 @@ impl Reader {
         }
     }
     pub fn page<Q: store::QueryAccess>(&mut self, store: &mut Q, kind: &str, identity: &str, number: usize) -> Result<Option<Page>, String> {
+        if self.live.is_some() { return Ok(self.live_page(kind, identity, number)); }
         let key = leaf_key(kind, identity, number);
         if let Some(page) = self.fact_pages.get(&key) { return Ok(page.clone()); }
         let result = self.page_checked(&mut *store, kind, identity, number);
