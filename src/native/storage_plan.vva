@@ -2,15 +2,18 @@
 //! Borrowed sources and every transfer crossing a control boundary stay apart.
 use super::*;
 
-/// The local whose own inline storage an operation may write.
-fn written(op: &Op) -> Option<usize> {
-    match op {
+/// The locals whose own inline storage an operation may write: the one it lends
+/// for writing or assigns into, and the one that receives its result. A mutable
+/// borrow has both.
+fn written(op: &Op) -> (Option<usize>, Option<usize>) {
+    let reached = match op {
         Op::Assign { place, .. } | Op::Borrow { place, mutable: true, .. }
             | Op::SliceBorrow { place, mutable: true, .. }
             | Op::ViewRange { place, mutable: true, .. } =>
             if place.projections.contains(&Projection::Deref) { None } else { Some(place.local) },
-        op => op.destination(),
-    }
+        _ => None,
+    };
+    (reached, op.destination())
 }
 
 /// Let an aggregate copied from a local that is never written again name the
@@ -26,7 +29,9 @@ pub(super) fn alias(
     let mut writes = vec![0usize; function.locals.len()];
     for local in 0..function.params { writes[local] = 1; }
     for (index, instruction) in function.body.iter().enumerate() {
-        if let Some(local) = written(&instruction.op) { writes[local] += 1; }
+        let (reached, defined) = written(&instruction.op);
+        if let Some(local) = reached { writes[local] += 1; }
+        if let Some(local) = defined { writes[local] += 1; }
         // Both arms of a fork keep their own operands and results.
         if matches!(instruction.op, Op::Par) {
             for arm in &function.body[index + 1..index + 3] {
@@ -193,9 +198,9 @@ pub(super) fn parameters(
             || begin == !0usize || (last[index] < begin && !borrowed[index])));
     }
     for instruction in &function.body {
-        if let Some(local) = written(&instruction.op) {
-            if local < function.params { chosen[local] = false; }
-        }
+        let (reached, defined) = written(&instruction.op);
+        if let Some(local) = reached { if local < function.params { chosen[local] = false; } }
+        if let Some(local) = defined { if local < function.params { chosen[local] = false; } }
     }
     chosen
 }
