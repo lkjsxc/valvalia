@@ -32,6 +32,8 @@ pub fn computation_v1() -> Policy {
         "f32_from_bits".to_string(), "f32_sqrt".to_string(), "f32_to_bits".to_string(),
         "f64_from_bits".to_string(), "f64_sqrt".to_string(), "f64_to_bits".to_string(), "replace".to_string(),
         "str_as_bytes".to_string(), "str_from_utf8".to_string(), "str_len".to_string(),
+        "text_append".to_string(), "text_from_utf8".to_string(), "text_into_bytes".to_string(),
+        "text_push".to_string(), "text_truncate".to_string(), "text_view".to_string(),
         "u64_leading_zeros".to_string(), "u64_swap_bytes".to_string(), "u64_trailing_zeros".to_string(),
         "vec_len".to_string(), "vec_new".to_string(), "vec_pop".to_string(), "vec_push".to_string()];
     policy(allowed)
