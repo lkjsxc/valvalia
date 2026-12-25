@@ -1240,6 +1240,9 @@ impl Builder<'_, '_> {
         if method == BuiltinMethod::Clone && clone_is_read(&self.compiler.types[receiver].kind) {
             return self.read(target.clone(), span.line);
         }
+        if matches!(method, BuiltinMethod::Eq | BuiltinMethod::Ne) && self.library_string(receiver, span) {
+            if let Some(result) = self.text_comparison(target, name, arguments[0usize], span)? { return Ok(result); }
+        }
         let function = self.compiler.builtin_operation(receiver, method, span)?;
         let borrowed = self
             .borrow(

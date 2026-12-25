@@ -2971,6 +2971,19 @@ impl Infer<'_, '_> {
         let Ok(string) = self.names.library_type("string", "String", span) else { return false; };
         string.declaration == Some(*declaration)
     }
+    /// `s.eq("x")` and `s.ne(&text)` on a String: Rust compares it with str and &str too.
+    fn text_comparison(&self, receiver: Variable, name: &str, argument: Variable, span: a::Span) -> bool {
+        if !matches!(name, "eq" | "ne") { return false; }
+        let mut receiver = receiver;
+        while let Some(Shape::Ref(_, inner)) = self.shape(receiver) { receiver = inner; }
+        if !self.shape(receiver).is_some_and(|shape| self.owned_string(&shape, span)) { return false; }
+        let Some(Shape::Ref(_, inner)) = self.shape(argument) else { return false; };
+        match self.shape(inner) {
+            Some(Shape::Ref(false, text)) => matches!(self.shape(text), Some(Shape::Atom(name)) if name == "str"),
+            Some(Shape::Atom(name)) => name == "str",
+            _ => false,
+        }
+    }
     fn solve_obligation(&mut self, id: usize, obligation: Obligation) -> Result<bool> {
         match obligation {
             Obligation::Predicate { receiver, owner, arguments, span } => {
@@ -3311,6 +3324,11 @@ impl Infer<'_, '_> {
             } => {
                 if name == "clone" && types.is_empty() && arguments.is_empty() {
                     if let Some(complete) = self.reference_clone(receiver, result, (id, expression, scope, span))? { return Ok(complete); }
+                }
+                if arguments.len() == 1usize && self.text_comparison(receiver, &name, arguments[0usize], span) {
+                    let boolean = self.atom("bool");
+                    self.unify(result, boolean, span)?;
+                    return Ok(true);
                 }
                 let Some(receiver) = self.box_contents(receiver, &name, (id, scope, span))? else { return Ok(false); };
                 if self.box_view(receiver, &name, &types, &arguments, result, scope, span)? { return Ok(true); }

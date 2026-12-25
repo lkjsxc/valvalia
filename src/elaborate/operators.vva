@@ -146,6 +146,32 @@ impl Builder<'_, '_> {
             && self.hint(other).is_none()
     }
 
+    /// `s.eq("x")` on a String, whose argument views str or &str. None leaves
+    /// the comparison of two Strings.
+    pub(super) fn text_comparison(&mut self, target: &ir::Place, name: &str, argument: usize,
+        span: a::Span) -> Result<Option<(usize, usize)>> {
+        let Some(given) = self.hint(argument).or_else(|| self.inferred.expressions.get(&argument).copied()) else { return Ok(None); };
+        let ir::TypeKind::Ref { inner, .. } = self.compiler.types[given].kind else { return Ok(None); };
+        let text = match self.compiler.types[inner].kind {
+            ir::TypeKind::Ref { inner, mutable: false } => inner,
+            _ => inner,
+        };
+        if !matches!(self.compiler.types[text].kind, ir::TypeKind::Str) { return Ok(None); }
+        let owner = self.borrow(target.clone(), false, span.line)?.0;
+        let left = self.source_library_call("string", "__valvalia_as_str",
+            std::collections::BTreeMap::new(), vec![owner], span)?.0;
+        let value = self.expr(argument, Some(given))?;
+        let mut place = ir::Place::local(value.0);
+        let mut ty = value.1;
+        while let ir::TypeKind::Ref { inner, .. } = self.compiler.types[ty].kind {
+            place.projections.push(ir::Projection::Deref);
+            ty = inner;
+        }
+        if ty != text { return Err(err(span, "E_TYPE", "text comparison argument changed its type")); }
+        let right = self.borrow(place, false, span.line)?.0;
+        Ok(Some(self.text_equality_values(if name == "eq" { "==" } else { "!=" }, left, right, span)?))
+    }
+
     fn equality_hint(&mut self, expression: usize) -> Option<usize> {
         // A method named `len` need not be the collection builtin. The actual
         // method result is authoritative once the expression has been checked.

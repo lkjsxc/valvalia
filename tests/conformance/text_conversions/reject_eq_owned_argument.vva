@@ -1,0 +1,6 @@
+// expect: reject E_TYPE 5
+// witness: {"rustCode":"E0277"}
+pub fn probe() -> bool {
+    let owned = String::from("x");
+    owned.eq(&&&"x")
+}

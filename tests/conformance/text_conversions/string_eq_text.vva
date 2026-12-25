@@ -1,0 +1,10 @@
+// expect: value 9
+pub fn probe() -> usize {
+    let owned = String::from("x");
+    let text = "x";
+    let shared = &owned;
+    let words = vec![String::from("a"), String::from("b")];
+    let checks = [owned.eq("x"), !owned.ne("x"), owned.eq(&text), owned.eq(&owned), shared.eq("x"), owned.ne("y"),
+        !owned.eq(""), words.iter().any(|word| word.eq("b")), text.eq(&owned)];
+    checks.iter().filter(|check| **check).count()
+}
