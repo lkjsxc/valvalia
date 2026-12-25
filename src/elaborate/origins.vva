@@ -857,7 +857,10 @@ impl Compiler<'_> {
     fn names_views(&self, root: usize, input: &ir::InputLeaf, inventory: &BTreeSet<ir::InputLeaf>) -> bool {
         let Some(reference) = self.leaf_type(root, &input.projections) else { return false; };
         let ir::TypeKind::Ref { inner, .. } = self.types[reference].kind else { return false; };
-        if self.conceals(inner) { return false; }
+        // A rigid parameter with named member views exposes these through
+        // its verification fields. Check that every one is inventoried.
+        let modeled = self.contracts.as_ref().is_some_and(|contracts| contracts.member_view_owners.contains(&inner));
+        if !modeled && self.conceals(inner) { return false; }
         let mut start = input.projections.clone();
         start.push(ir::Projection::Deref);
         let mut pending = vec![(inner, start)];
@@ -935,6 +938,32 @@ impl Compiler<'_> {
             &crate::generics::trait_lifetimes::applications(self.source, source_index), input, output)
     }
 
+    fn parameter_sources(&self, source_index: usize) -> bool {
+        // Trait agreement does not yet prove the bounds of a type parameter. Keep
+        // its exact-label contract there; an implementation-only inline edge must
+        // not widen the origins promised by the trait declaration.
+        match self.source.function_owner(a::FunctionId { index: source_index }) {
+            a::FunctionOwner::Free => true,
+            a::FunctionOwner::Implementation(owner) => self.source.impls[owner.index].trait_ty.is_none(),
+            a::FunctionOwner::Trait(_) => false,
+        }
+    }
+
+    /// An equality such as I: Source<Item = &'a T> supplies a shared
+    /// result for 'a. In a definition each binding has its own field. At
+    /// instantiation retain the owner's actual input leaves conservatively.
+    fn member_borrow(&self, source_index: usize, input: &Label, leaf: &Leaf) -> bool {
+        if leaf.mutable { return false; }
+        let (Label::Parameter(owner, path), Label::Lifetime(wanted)) = (input, &leaf.label) else { return false; };
+        if !self.parameter_sources(source_index) { return false; }
+        let views = self.member_views(source_index, owner);
+        for (index, (name, _)) in views.iter().enumerate() {
+            if name != wanted { continue; }
+            if self.contracts.is_none() || path.len() == 1usize && path[0] == ir::Projection::Field(index) { return true; }
+        }
+        false
+    }
+
     /// Whether a view of the second type can lie behind one of the first. An
     /// input that only outlives a result says nothing about what it holds: the
     /// text of a word is no word, and a T holds nothing that is made of a T.
@@ -952,15 +981,7 @@ impl Compiler<'_> {
     fn return_label_matches(&self, source_index: usize, input: &Label, output: &Label) -> bool {
         if self.names_region(source_index, input, output) { return true; }
         if self.label_outlives(source_index, input, output) { return true; }
-        // Trait agreement does not yet prove the bounds of a type parameter. Keep
-        // its exact-label contract there; an implementation-only inline edge must
-        // not widen the origins promised by the trait declaration.
-        let supported = match self.source.function_owner(a::FunctionId { index: source_index }) {
-            a::FunctionOwner::Free => true,
-            a::FunctionOwner::Implementation(owner) => self.source.impls[owner.index].trait_ty.is_none(),
-            a::FunctionOwner::Trait(_) => false,
-        };
-        if !supported { return false; }
+        if !self.parameter_sources(source_index) { return false; }
         match (input, output) {
             (Label::Parameter(name, _), Label::Lifetime(short)) =>
                 self.declared_type_outlives(source_index, name, short)
@@ -1191,8 +1212,9 @@ impl Compiler<'_> {
                     let exact = exact_transport(&leaf, &inputs);
                     let mut selected: Vec<ir::InputLeaf> = Vec::new();
                     for (input, candidates) in &inputs {
-                        if !self.return_label_matches(source_index, input, label) { continue; }
-                        let named = self.names_region(source_index, input, label);
+                        let member = self.member_borrow(source_index, input, &leaf);
+                        if !member && !self.return_label_matches(source_index, input, label) { continue; }
+                        let named = member || self.names_region(source_index, input, label);
                         for candidate in candidates {
                             if !named && !self.holds(self.leaf_type(locals[candidate.input.index].ty, &candidate.input.projections),
                                 self.leaf_type(result, &leaf.path)) { continue; }
@@ -1384,15 +1406,16 @@ impl Compiler<'_> {
                 let shares = |label: &Label| -> bool { !matches!(label, Label::Static | Label::Elided { .. })
                     && self.label_outlives(source_index, label, &leaf.label) };
                 for (input, candidates) in &inputs {
-                    if !self.return_label_matches(source_index, input, &leaf.label) { continue; }
-                    let named = self.names_region(source_index, input, &leaf.label);
+                    let member = self.member_borrow(source_index, input, &leaf);
+                    if !member && !self.return_label_matches(source_index, input, &leaf.label) { continue; }
+                    let named = member || self.names_region(source_index, input, &leaf.label);
                     for candidate in candidates {
                         if !named && !self.holds(self.leaf_type(locals[candidate.input.index].ty, &candidate.input.projections),
                             self.leaf_type(result, &leaf.path)) { continue; }
                         if (!family || candidate.transport) && (!leaf.mutable || candidate.mutable)
                         {
                             matching.push(candidate.input.clone());
-                            if shares(input) { tied.insert(candidate.input.clone()); }
+                            if member || shares(input) { tied.insert(candidate.input.clone()); }
                         }
                     }
                 }
