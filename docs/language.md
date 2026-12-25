@@ -3604,15 +3604,17 @@ whichever function first mentions the type. Cases: [brand fixtures](../tests/con
 Use [`proof`](proof.md) to check an explicit implication certificate over
 one function’s positional snapshots.
 
-Free functions, inherent methods and trait methods without generics or with
-explicit type parameters may declare preconditions and postconditions:
+Free functions, inherent methods and trait methods may declare preconditions
+and postconditions with or without explicit type and lifetime parameters.
+[Written lifetimes](../tests/conformance/library_contracts/named_lifetimes.vva) constrain the
+origins of views. They add no predicate inputs.
 
 ```rust
 #[requires(count <= input.len())]
 #[requires(input.len() <= 4096usize)]
 #[ensures(result.len() == count)]
 #[ensures(result.len() <= input.len())]
-fn prefix<T>(input: &[T], count: usize) -> &[T] { &input[..count] }
+fn prefix<'a, T>(input: &'a [T], count: usize) -> &'a [T] { &input[..count] }
 ```
 
 The total fragment contains bool literals, decimal i64 literals (including a
@@ -3682,7 +3684,7 @@ precondition or postcondition is refused, including stronger preconditions and
 weaker ensures. No implication is inferred. Static dispatch, borrowed dyn and
 owned dyn enforce the declaration's guards at its authored attribute sites.
 A dyn descriptor independently commits to the exact graphs at its slots.
-Associated constants, explicit lifetime or const parameters on authored
+Associated constants, const parameters on authored
 contract attachments, argument-position impl Trait and generated contracts
 remain deferred; authored `cfg_attr` can select a contract.
 A type-generic template retains its authored clauses. Both impl-level and

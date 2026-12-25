@@ -48,8 +48,8 @@ match_arm.vva|3:9|specification contracts require a free function or inherent me
 literal_field_attribute.vva|4:9|specification contracts require a free function or inherent method|E_CONTRACT
 inner.vva|1:1|require outer function attributes|E_CONTRACT
 macro_definition.vva|1:1|specification contracts require a free function or inherent method|E_CONTRACT
-implicit_generic.vva|1:1|specification contracts require nongeneric or explicitly type-generic functions|E_CONTRACT
-lifetime_generic.vva|1:1|specification contracts require nongeneric or explicitly type-generic functions|E_CONTRACT
+implicit_generic.vva|1:1|specification contracts allow only explicit type and lifetime parameters|E_CONTRACT
+lifetime_generic.vva|1:1|can read only bool, i64 or usize parameters|E_CONTRACT
 generated_attribute.vva|2:1|macro-generated specification contracts require hygienic signature binding|E_CONTRACT
 usize_root.vva|1:1|clause must have type bool|E_CONTRACT
 usize_not.vva|1:1|specification ! requires bool|E_CONTRACT
@@ -82,16 +82,16 @@ usize_other_suffix.vva|1:17|outside the specification fragment|E_CONTRACT
 length_call.vva|1:1|expected an admitted specification operator|E_CONTRACT
 length_unknown.vva|1:1|unknown specification parameter missing|E_CONTRACT
 generic_instance.vva|6:5|a specification can read only bool, i64 or usize parameters|E_CONTRACT
-generic_const.vva|1:1|specification contracts require nongeneric or explicitly type-generic functions|E_CONTRACT
+generic_const.vva|1:1|specification contracts allow only explicit type and lifetime parameters|E_CONTRACT
 generic_result.vva|5:5|a specification can read only a bool, i64 or usize result|E_CONTRACT
 method_abstract_body.vva|4:5|function result type differs|E_TYPE
 method_call.vva|3:20|outside the specification fragment|E_CONTRACT
 method_constant.vva|3:5|specification contracts require a free function or inherent method|E_CONTRACT
 method_field.vva|3:20|outside the specification fragment|E_CONTRACT
 method_generic_instance.vva|8:5|a specification can read only a bool, i64 or usize result|E_CONTRACT
-method_impl_const.vva|3:5|specification contracts require nongeneric or explicitly type-generic functions|E_CONTRACT
+method_impl_const.vva|3:5|specification contracts allow only explicit type and lifetime parameters|E_CONTRACT
 method_impl_instance.vva|8:5|a specification can read only bool, i64 or usize parameters|E_CONTRACT
-method_impl_lifetime.vva|3:5|specification contracts require nongeneric or explicitly type-generic functions|E_CONTRACT
+method_impl_lifetime.vva|3:5|can read only bool, i64 or usize parameters|E_CONTRACT
 method_receiver_length.vva|3:5|specification length requires an immutable view, owned Vec/String, or exclusive owned-container loan|E_CONTRACT
 method_receiver.vva|3:5|a specification can read only bool, i64 or usize parameters|E_CONTRACT
 trait_stronger_pre.vva|7:5|implementation preconditions must exactly match the trait declaration|E_CONTRACT

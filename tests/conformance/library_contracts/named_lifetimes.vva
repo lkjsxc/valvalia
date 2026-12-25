@@ -1,0 +1,19 @@
+// expect: value 12
+#[requires(n <= v.len())]
+#[ensures(result.len() == n)]
+fn first<'a>(v: &'a [usize], n: usize) -> &'a [usize] { &v[..n] }
+
+trait Prefix {
+    #[requires(count <= input.len())]
+    #[ensures(result.len() == count)]
+    fn prefix<'a>(&self, input: &'a [usize], count: usize) -> &'a [usize];
+}
+struct Gate;
+impl Prefix for Gate {
+    fn prefix<'b>(&self, data: &'b [usize], n: usize) -> &'b [usize] { &data[..n] }
+}
+
+pub fn probe() -> usize {
+    let v = [1usize, 2];
+    first(&v, 1).len() * 10 + Gate.prefix(&v, 2).len()
+}
