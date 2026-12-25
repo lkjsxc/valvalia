@@ -83,6 +83,7 @@ fn ty(out: &mut Vec<u8>, value: &ir::Type) {
             }
         }
         ir::TypeKind::Str => out.push(12),
+        ir::TypeKind::Text => out.push(54),
         ir::TypeKind::World => out.push(13),
         ir::TypeKind::Stdout => out.push(14),
         ir::TypeKind::Stdin => out.push(15),
@@ -400,6 +401,7 @@ impl<'a> Reader<'a> {
                 ir::TypeKind::Dyn { slots, drop_authority }
             }
             12 => ir::TypeKind::Str,
+            54 => ir::TypeKind::Text,
             13 => ir::TypeKind::World,
             14 => ir::TypeKind::Stdout,
             15 => ir::TypeKind::Stdin,

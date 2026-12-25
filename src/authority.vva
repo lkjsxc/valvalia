@@ -151,6 +151,7 @@ fn effect(op: IntrinsicOp) -> bool {
             | IntrinsicOp::StrLen
             | IntrinsicOp::StrAsBytes
             | IntrinsicOp::StrFromUtf8
+            | IntrinsicOp::TextFromUtf8 | IntrinsicOp::TextIntoBytes | IntrinsicOp::TextView | IntrinsicOp::TextAppend | IntrinsicOp::TextPush | IntrinsicOp::TextTruncate
             | IntrinsicOp::Assert
             | IntrinsicOp::VecNew
             | IntrinsicOp::VecLen

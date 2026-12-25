@@ -796,6 +796,10 @@ pub fn read(text: &str) -> Result<Program> {
                         exact(&words, 3, line)?;
                         TypeKind::Str
                     }
+                    "text" => {
+                        exact(&words, 3, line)?;
+                        TypeKind::Text
+                    }
                     "world" => {
                         exact(&words, 3, line)?;
                         TypeKind::World
@@ -1261,6 +1265,7 @@ pub fn write(program: &Program) -> String {
                 }
             }
             TypeKind::Str => text.push_str("str"),
+            TypeKind::Text => text.push_str("text"),
             TypeKind::Dyn { slots, drop_authority } => {
                 text.push_str("dyn");
                 if !drop_authority.is_empty() {

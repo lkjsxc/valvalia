@@ -37,14 +37,8 @@ fn owned_length(types: &[crate::ir::Type], ty: usize, parameter: bool) -> bool {
     let Some(value) = types.get(actual) else { return false; };
     match &value.kind {
         TypeKind::Vec { .. } => true,
-        TypeKind::Struct { fields, copy: false, .. }
-            if value.name == "$std::string::String" && fields.len() == 1usize
-                && fields[0].name == "bytes" => {
-            matches!(types.get(fields[0].ty).map(|value: &crate::ir::Type| &value.kind),
-                Some(TypeKind::Vec { inner }) if matches!(
-                    types.get(*inner).map(|value: &crate::ir::Type| &value.kind),
-                    Some(TypeKind::Int { bits: 8, signed: false })))
-        }
+        // A struct around one text, whatever its names are: String.
+        TypeKind::Struct { .. } => super::text_owner(types, actual),
         _ => false,
     }
 }

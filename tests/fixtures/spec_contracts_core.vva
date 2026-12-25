@@ -397,11 +397,13 @@ fn owned_length_original(text: bool) -> ir::Program {
     let vector = types.len();
     types.push(ir::Type { seal_members: None, name: "Vec<u8>".to_string(),
         kind: ir::TypeKind::Vec { inner: ir::U8 } });
+    let stored = types.len();
+    if text { types.push(ir::Type { seal_members: None, name: "text".to_string(), kind: ir::TypeKind::Text }); }
     let owned = if text {
         let name = types.len();
         types.push(ir::Type { seal_members: None, name: "$std::string::String".to_string(),
             kind: ir::TypeKind::Struct { sealed: false, must_consume: false, copy: false,
-                fields: vec![ir::Field { name: "bytes".to_string(), ty: vector }] } });
+                fields: vec![ir::Field { name: "text".to_string(), ty: stored }] } });
         name
     } else { vector };
     let mut provider = function("provider::identity", 1,
@@ -413,7 +415,7 @@ fn owned_length_original(text: bool) -> ir::Program {
         SpecOp::Binary { op: BinaryOp::Eq, left: 0, right: 1 }], 13)];
     provider.ensures = vec![clause(vec![SpecOp::ResultOwnedLen, SpecOp::ParamOwnedLen(0),
         SpecOp::Binary { op: BinaryOp::Eq, left: 0, right: 1 }], 19)];
-    let mut locals = vec![local("bytes", vector)];
+    let mut locals = vec![local("bytes", if text { stored } else { vector })];
     let mut ops = vec![Op::Intrinsic { dst: 0, name: ir::IntrinsicOp::VecNew, args: Vec::new() }];
     let input = if text {
         locals.push(local("text", owned));
@@ -429,6 +431,12 @@ fn owned_length_original(text: bool) -> ir::Program {
     let probe = function("probe", 0, locals, ops);
     ir::Program { sources: vec!["owned-length-core.vva".to_string()], types,
         functions: vec![provider, probe], destructors: Vec::new(), dyn_witnesses: Vec::new() }
+}
+fn stored_text(program: &ir::Program) -> usize {
+    match &program.types[program.functions[0].result].kind {
+        ir::TypeKind::Struct { fields, .. } => fields[0].ty,
+        _ => panic!("a text owner is a struct"),
+    }
 }
 fn owned_length_controls() {
     for text in vec![false, true] {
@@ -468,15 +476,19 @@ fn owned_length_controls() {
                 8 => bad.functions[0].ensures[0].nodes[0] = SpecOp::Result,
                 9 => bad.functions[0].ensures[0].nodes[1] = SpecOp::Param(0),
                 10 => {
-                    if text { bad.types[original.functions[0].result].name = "UnrelatedString".to_string(); }
+                    // The names of a text owner do not count, its one field does.
+                    if text { bad.types[stored_text(&original)].kind = ir::TypeKind::Vec { inner: ir::U8 }; }
                     else { bad.functions[0].requires[0].nodes[0] = SpecOp::ParamOwnedLen(usize::MAX); }
                 }
                 _ => {
                     if text {
                         let owned = original.functions[0].result;
                         if let ir::TypeKind::Struct { fields, .. } = &mut bad.types[owned].kind {
-                            fields[0].name = "lookalike".to_string();
+                            fields.push(ir::Field { name: "more".to_string(), ty: ir::U8 });
                         }
+                        bad.functions[1].locals.push(local("more", ir::U8));
+                        let more = bad.functions[1].locals.len() - 1usize;
+                        bad.functions[1].body[1].op = Op::Struct { dst: 1, fields: vec![0, more] };
                     } else { bad.functions[0].ensures[0].nodes[0] = SpecOp::ParamOwnedLen(1); }
                 }
             }

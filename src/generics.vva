@@ -2815,6 +2815,8 @@ fn trait_requirements(
                     return None;
                 }
             }
+            // The library's String derives its order and gives a text its other traits itself.
+            TypeKind::Text => if !automatic && bound != "Ord" && bound != "PartialOrd" { return None; },
             TypeKind::F32 | TypeKind::F64 => {
                 if bound == "Ord" || bound == "Eq" {
                     return None;

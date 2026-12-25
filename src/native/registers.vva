@@ -376,7 +376,7 @@ fn clobbers(program: &Program, function: &Function, layout: &Layouts, op: &Op) -
                 if layout.storage(function.locals[*dst].ty).scalar { 0 }
                 else if layout.storage(function.locals[*dst].ty).bytes <= DIRECT_COPY { CHANGES_R8 | CHANGES_R9 | CHANGES_DI }
                 else { CHANGES_ALL },
-            IntrinsicOp::CharFromU32 => CHANGES_R8,
+            IntrinsicOp::CharFromU32 | IntrinsicOp::TextView => CHANGES_R8,
             IntrinsicOp::Swap => CHANGES_R8 | CHANGES_R9,
             _ => CHANGES_ALL,
         },

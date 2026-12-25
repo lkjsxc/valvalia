@@ -1,0 +1,118 @@
+//! Owned text. Each operation checks its operands independently of the checker,
+//! and a view checks every byte again: native code reads them without a check.
+use super::*;
+
+impl<H: Host> Interpreter<'_, H> {
+    fn owned_text(&self, values: &[(usize, Value)], exclusive: bool) -> Result<Access, RunError> {
+        let access = self.intrinsic_reference(values, 0)?;
+        if !matches!(self.kind(access.ty)?, TypeKind::Text) || exclusive && !access.writable {
+            return Err(self.invalid("operand is not a loan of an owned text"));
+        }
+        self.access(&access, exclusive, true)?;
+        Ok(access)
+    }
+
+    fn extend_text(&mut self, owner: &Access, bytes: &[u8]) -> Result<Value, RunError> {
+        let start = self.sequence(owner)?.len();
+        for (offset, byte) in bytes.iter().enumerate() {
+            let child = self.allocate(ir::U8, Some(Value::Bits(*byte as u64)), false)?;
+            self.set_parent(child, Some(owner.cell));
+            self.cells[child.index].parent_index = start + offset;
+            self.sequence_push(owner.cell, child)?;
+        }
+        Ok(Value::Unit)
+    }
+
+    fn owned_bytes(&self, value: &Value) -> Result<Vec<u8>, RunError> {
+        let Value::Sequence(cells) = value else { return Err(self.invalid("owned bytes have no buffer")); };
+        let mut bytes = Vec::new();
+        for cell in cells {
+            match self.value(*cell)? {
+                Value::Bits(byte) if *byte <= 255 && self.cell(*cell)?.ty == ir::U8 => bytes.push(*byte as u8),
+                _ => return Err(self.invalid("owned bytes contain a non-byte element")),
+            }
+        }
+        Ok(bytes)
+    }
+
+    fn bytes_owner(&self, ty: usize) -> Result<bool, RunError> {
+        Ok(matches!(self.kind(ty)?, TypeKind::Vec { inner } if *inner == ir::U8))
+    }
+
+    pub(super) fn text_intrinsic(
+        &mut self, result: usize, name: ir::IntrinsicOp, values: &mut Vec<(usize, Value)>,
+    ) -> Result<Value, RunError> {
+        let operands = match name {
+            ir::IntrinsicOp::TextFromUtf8 | ir::IntrinsicOp::TextIntoBytes | ir::IntrinsicOp::TextView => 1usize,
+            _ => 2usize,
+        };
+        if values.len() != operands || operands == 2 && result != ir::UNIT {
+            return Err(self.invalid("invalid text operation signature"));
+        }
+        match name {
+            ir::IntrinsicOp::TextFromUtf8 => {
+                let (success, failure) = self.result_fields(result)?;
+                let (ty, value) = values.pop().unwrap();
+                if !self.bytes_owner(ty)? || failure != ty || !matches!(self.kind(success)?, TypeKind::Text) {
+                    return Err(self.invalid("text_from_utf8 requires owned bytes and returns them or a text"));
+                }
+                let valid = std::str::from_utf8(&self.owned_bytes(&value)?).is_ok();
+                let child = self.allocate(if valid { success } else { failure }, Some(value), false)?;
+                Ok(Value::Aggregate { variant: Some(if valid { 0 } else { 1 }), fields: vec![child] })
+            }
+            ir::IntrinsicOp::TextIntoBytes => {
+                let (ty, value) = values.pop().unwrap();
+                if !matches!(self.kind(ty)?, TypeKind::Text) || !self.bytes_owner(result)? {
+                    return Err(self.invalid("text_into_bytes requires an owned text and returns its bytes"));
+                }
+                Ok(value)
+            }
+            ir::IntrinsicOp::TextView => {
+                let owner = self.owned_text(values, false)?;
+                let (inner, mutable) = self.reference_type(result)?;
+                if mutable || !matches!(self.kind(inner)?, TypeKind::Str) {
+                    return Err(self.invalid("text_view result is not a shared str"));
+                }
+                if std::str::from_utf8(&self.bytes(&owner)?).is_err() {
+                    return Err(self.invalid("owned text is not valid UTF-8"));
+                }
+                self.borrow(&owner, inner, false)
+            }
+            ir::IntrinsicOp::TextAppend => {
+                let owner = self.owned_text(values, true)?;
+                let source = self.intrinsic_reference(values, 1)?;
+                if !matches!(self.kind(source.ty)?, TypeKind::Str) {
+                    return Err(self.invalid("text_append requires a str"));
+                }
+                let bytes = self.bytes(&source)?;
+                self.extend_text(&owner, &bytes)
+            }
+            ir::IntrinsicOp::TextPush => {
+                let owner = self.owned_text(values, true)?;
+                let Value::Bits(code) = values[1].1 else { return Err(self.invalid("pushed value is not a char")); };
+                let scalar = char::from_u32(code as u32);
+                if !matches!(self.kind(values[1].0)?, TypeKind::Char) || scalar.is_none() {
+                    return Err(self.invalid("pushed value is not a char"));
+                }
+                let mut encoded = String::new();
+                encoded.push(scalar.unwrap());
+                self.extend_text(&owner, encoded.as_bytes())
+            }
+            ir::IntrinsicOp::TextTruncate => {
+                let owner = self.owned_text(values, true)?;
+                let Value::Bits(length) = values[1].1 else { return Err(self.invalid("text length is not usize")); };
+                if values[1].0 != ir::U64 { return Err(self.invalid("text length is not usize")); }
+                let bytes = self.bytes(&owner)?;
+                let length = length as usize;
+                if length > bytes.len() || length < bytes.len() && bytes[length] & 0xc0u8 == 0x80u8 {
+                    return Err(self.trap(3, "index out of bounds"));
+                }
+                for _ in length..bytes.len() {
+                    if let Some(child) = self.sequence_pop(owner.cell)? { self.set_parent(child, None); }
+                }
+                Ok(Value::Unit)
+            }
+            _ => Err(self.invalid("not a text operation")),
+        }
+    }
+}

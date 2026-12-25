@@ -206,7 +206,8 @@ impl Admitted<'_> {
             // unexpected reference to this unbound label fails assembly.
             runtime: RuntimeLabels {
                 allocate: unavailable, release: unavailable, reallocate: unavailable,
-                utf8_validate: unavailable,
+                utf8_validate: unavailable, text_append: unavailable, text_push: unavailable,
+                text_truncate: unavailable,
             },
             messages: &trap_messages,
             source_base: 0,

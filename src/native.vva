@@ -83,6 +83,9 @@ struct RuntimeLabels {
     release: Label,
     reallocate: Label,
     utf8_validate: Label,
+    text_append: Label,
+    text_push: Label,
+    text_truncate: Label,
 }
 impl RuntimeLabels {
     fn new(runtime: &Runtime, labels: &[Label]) -> Self {
@@ -91,6 +94,9 @@ impl RuntimeLabels {
             release: labels[runtime.entry(runtime::Entry::Release)],
             reallocate: labels[runtime.entry(runtime::Entry::Reallocate)],
             utf8_validate: labels[runtime.entry(runtime::Entry::Utf8Validate)],
+            text_append: labels[runtime.entry(runtime::Entry::TextAppend)],
+            text_push: labels[runtime.entry(runtime::Entry::TextPush)],
+            text_truncate: labels[runtime.entry(runtime::Entry::TextTruncate)],
         }
     }
 }
@@ -376,6 +382,8 @@ pub(super) fn copy_contract(
                         };
                         (inner, COPY_ROLE_REFERENT, COPY_ROLE_LOCAL)
                     }
+                    IntrinsicOp::TextIntoBytes if args.len() == 1 => (
+                        body.locals.get(args[0])?.ty, COPY_ROLE_LOCAL, COPY_ROLE_LOCAL),
                     IntrinsicOp::StrAsBytes if args.len() == 1 => (
                         body.locals.get(args[0])?.ty, COPY_ROLE_VIEW_HEADER, COPY_ROLE_VIEW_HEADER),
                     _ => return None,
@@ -2102,6 +2110,11 @@ fn emit_drop(
             a.condition(5, held);
             a.call(runtime.release);
             a.bind(held);
+        }
+        TypeKind::Text => {
+            a.load(DI, BP, -8);
+            a.load(DI, DI, 0);
+            a.call(runtime.release);
         }
         TypeKind::Vec { inner } | TypeKind::Array { inner, .. } => {
             a.load(DI, BP, -8);

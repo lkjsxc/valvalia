@@ -1399,6 +1399,55 @@ impl Body<'_> {
             IntrinsicOp::StrAsBytes => {
                 self.copy_local(dst, args[0]);
             }
+            IntrinsicOp::TextFromUtf8 => {
+                // The validator answers 1 for the first variant. Both variants
+                // hold the three words of the operand at one offset.
+                let ty = self.ty(dst);
+                let field = self.layout.field_offset(ty, Some(0), 0) as i64;
+                if field != self.layout.field_offset(ty, Some(1), 0) as i64 {
+                    return Err(self.problem("text_from_utf8 results have different layouts"));
+                }
+                self.read_word(args[0], 0, DI);
+                self.read_word(args[0], 1, SI);
+                self.a.call(self.runtime.utf8_validate);
+                self.local_address(dst, R8);
+                self.a.constant_op(6, A, 1, true);
+                self.a.store(R8, 0, A);
+                for word in 0..3usize {
+                    self.read_word(args[0], word, A);
+                    self.a.store(R8, field + 8 * word as i64, A);
+                }
+                self.mark(dst);
+            }
+            IntrinsicOp::TextIntoBytes => self.copy_local(dst, args[0]),
+            IntrinsicOp::TextView => {
+                self.read(args[0], R8);
+                self.a.load(A, R8, 0);
+                self.write_word(dst, 0, A);
+                self.a.load(A, R8, 8);
+                self.write_word(dst, 1, A);
+                self.mark(dst);
+            }
+            IntrinsicOp::TextAppend => {
+                self.read(args[0], DI);
+                self.read_word(args[1], 0, SI);
+                self.read_word(args[1], 1, D);
+                self.a.call(self.runtime.text_append);
+                self.intrinsic_unit(dst);
+            }
+            IntrinsicOp::TextPush => {
+                self.read(args[0], DI);
+                self.read(args[1], SI);
+                self.a.call(self.runtime.text_push);
+                self.intrinsic_unit(dst);
+            }
+            IntrinsicOp::TextTruncate => {
+                self.read(args[0], DI);
+                self.read(args[1], SI);
+                self.a.call(self.runtime.text_truncate);
+                self.check_test(A, true, 4, 3);
+                self.intrinsic_unit(dst);
+            }
             IntrinsicOp::StrLen => {
                 self.read_word(args[0], 1, A);
                 self.write(dst, A);

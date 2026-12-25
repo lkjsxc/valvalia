@@ -523,7 +523,8 @@ pub(super) fn observe(body: &mut Body, program: &Program, facts: &TypeFacts, fun
             for value in args { opaque_use(body, facts, types, function, state, *value, line)?; }
         }
         // The remaining operands are scalars or a shared scalar view.
-        Op::Intrinsic { name: IntrinsicOp::VecPush | IntrinsicOp::VecFill | IntrinsicOp::SliceCopy, args, .. } =>
+        Op::Intrinsic { name: IntrinsicOp::VecPush | IntrinsicOp::VecFill | IntrinsicOp::SliceCopy
+            | IntrinsicOp::TextAppend | IntrinsicOp::TextPush | IntrinsicOp::TextTruncate, args, .. } =>
             place_effect(body, facts, types, function, state, &receiver(args[0]), Kind::Write, line)?,
         Op::Intrinsic { name: IntrinsicOp::Replace, dst, args } => {
             let place = receiver(args[0]);
@@ -557,7 +558,7 @@ pub(super) fn observe(body: &mut Body, program: &Program, facts: &TypeFacts, fun
         // for the operation. Neither IR place is changed or retained.
         Op::Intrinsic { name: IntrinsicOp::StdoutWrite | IntrinsicOp::StderrWrite, .. } => {}
         Op::Intrinsic { name: IntrinsicOp::Clone | IntrinsicOp::RcClone | IntrinsicOp::RcStrongCount | IntrinsicOp::VecLen | IntrinsicOp::CellGet
-            | IntrinsicOp::StrLen | IntrinsicOp::StrAsBytes | IntrinsicOp::StrFromUtf8
+            | IntrinsicOp::StrLen | IntrinsicOp::StrAsBytes | IntrinsicOp::StrFromUtf8 | IntrinsicOp::TextView
             | IntrinsicOp::DisjointMut | IntrinsicOp::SplitAtMut | IntrinsicOp::RcUnique
             | IntrinsicOp::RcDowngrade | IntrinsicOp::RcUpgrade | IntrinsicOp::RcWeakCount | IntrinsicOp::ReadRegionBytes | IntrinsicOp::ReadRegionLen, .. } => {}
         Op::Intrinsic { args, .. } => {

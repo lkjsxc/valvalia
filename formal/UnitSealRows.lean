@@ -55,7 +55,7 @@ private def typeDecl (chunk : List String) : Option Decl := do
     let shape ← match ts with
       | ["int",bits,sign] => do
         let _ ← n bits; guard (sign == "signed" || sign == "unsigned"); pure Shape.leaf
-      | [scalar] => do guard (["unit","bool","f64","f32","char","str"].contains scalar); pure .leaf
+      | [scalar] => do guard (["unit","bool","f64","f32","char","str","text"].contains scalar); pure .leaf
       | ["ref",mode,t] => do guard (mode == "shared" || mode == "mut"); pure (Shape.ref (← n t))
       | "function" :: ret :: args => do pure (Shape.edges ((← args.mapM n) ++ [← n ret]))
       | ["box",t] => do pure (Shape.box (← n t))

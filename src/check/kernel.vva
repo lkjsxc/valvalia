@@ -3057,6 +3057,9 @@ fn check_intrinsic(
         TypeKind::Ref { inner, mutable: false } if matches!(types[inner].kind,
             TypeKind::Slice { inner: byte, mutable: false } if byte == U8))
     };
+    let bytes_owner = |t: usize| matches!(types[t].kind, TypeKind::Vec { inner } if inner == U8);
+    let owned_text = |t: usize, exclusive: bool| matches!(types[t].kind, TypeKind::Ref { inner, mutable }
+        if mutable == exclusive && types[inner].kind == TypeKind::Text);
     let lane_slice = |ty: usize, exclusive: bool, expected: TypeKind| {
         matches!(types[ty].kind, TypeKind::Ref { inner, mutable } if mutable == exclusive
             && matches!(types[inner].kind, TypeKind::Slice { inner: elem, mutable: false }
@@ -3172,8 +3175,21 @@ fn check_intrinsic(
                     _ => false,
                 }
         }
+        // Only these make or change a text. Each result is valid UTF-8 whenever
+        // its operands are, so a view needs no check.
+        IntrinsicOp::TextFromUtf8 => ts.len() == 1 && bytes_owner(ts[0])
+            && matches!(&types[dt].kind, TypeKind::Enum { variants, .. }
+                if variants.len() == 2 && variants[0].fields.len() == 1 && variants[1].fields.len() == 1
+                    && types[variants[0].fields[0].ty].kind == TypeKind::Text && variants[1].fields[0].ty == ts[0]),
+        IntrinsicOp::TextIntoBytes => ts.len() == 1 && types[ts[0]].kind == TypeKind::Text && bytes_owner(dt),
+        IntrinsicOp::TextView => ts.len() == 1 && owned_text(ts[0], false) && text_ref(dt),
+        IntrinsicOp::TextAppend => ts.len() == 2 && dt == UNIT && owned_text(ts[0], true) && text_ref(ts[1]),
+        IntrinsicOp::TextPush => ts.len() == 2 && dt == UNIT && owned_text(ts[0], true)
+            && types[ts[1]].kind == TypeKind::Char,
+        IntrinsicOp::TextTruncate => ts.len() == 2 && dt == UNIT && owned_text(ts[0], true) && ts[1] == U64,
         IntrinsicOp::Assert => ts == vec![BOOL] && dt == UNIT,
-        IntrinsicOp::VecNew => ts.is_empty() && matches!(types[dt].kind, TypeKind::Vec { .. }),
+        // No bytes are valid UTF-8, so an empty text needs no validation.
+        IntrinsicOp::VecNew => ts.is_empty() && matches!(types[dt].kind, TypeKind::Vec { .. } | TypeKind::Text),
         IntrinsicOp::VecLen => {
             ts.len() == 1
                 && dt == U64
@@ -5253,7 +5269,8 @@ fn check_function_body(
                         sources: resolved.sources, mutable: true, parents: resolved.parents,
                         effects: resolved.effects,
                     });
-                } else if *name == IntrinsicOp::StrAsBytes || *name == IntrinsicOp::StrFromUtf8 || *name == IntrinsicOp::ReadRegionBytes || acquires {
+                } else if *name == IntrinsicOp::StrAsBytes || *name == IntrinsicOp::StrFromUtf8 || *name == IntrinsicOp::TextView
+                    || *name == IntrinsicOp::ReadRegionBytes || acquires {
                     let source = Place::local(args[0]);
                     let destination = Place {
                         local: *dst,
@@ -5540,6 +5557,12 @@ fn check_function_body(
     Ok(())
 }
 
+/// A struct whose one field is a text has a length in bytes, like a `vec`.
+pub(crate) fn text_owner(types: &[Type], ty: usize) -> bool {
+    matches!(&types[ty].kind, TypeKind::Struct { fields, copy: false, .. }
+        if fields.len() == 1 && types[fields[0].ty].kind == TypeKind::Text)
+}
+
 fn direct_children(kind: &TypeKind) -> Vec<usize> {
     let mut children = Vec::new();
     match kind {
@@ -5808,7 +5831,8 @@ fn shared_payload_problem(types: &[Type], payload: usize) -> Option<&'static str
     while let Some(ty) = pending.pop() {
         if !seen.insert(ty) { continue; }
         match &types[ty].kind {
-            TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64 => {}
+            TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64
+            | TypeKind::Text => {}
             TypeKind::Struct { must_consume: true, .. } => return Some("Rc payload cannot contain a must-consume value"),
             TypeKind::Struct { .. } | TypeKind::Enum { .. } | TypeKind::Array { .. } | TypeKind::Vec { .. }
             | TypeKind::Box { .. } | TypeKind::Rc { .. } | TypeKind::Weak { .. } | TypeKind::Cell { .. } | TypeKind::RefCell { .. } =>

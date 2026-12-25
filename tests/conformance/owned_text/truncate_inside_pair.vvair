@@ -1,0 +1,62 @@
+valvalia-ir 1
+# expect: trap R0003
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "char" char
+type "text" text
+type "&text" ref shared 8
+type "&mut text" ref mut 8
+type "str" str
+type "&str" ref shared 11
+type "Vec<u8>" vec 5
+type "Checked" enum move
+variant "Ok" "0" 8
+variant "Err" "0" 13
+endtype
+type "&mut Vec<u8>" ref mut 13
+type "[u8]" slice shared 5
+type "&[u8]" ref shared 16
+type "&mut [u8]" ref mut 16
+type "&mut u8" ref mut 5
+type "Owner" struct move "text" 8
+type "Bytes" struct move "bytes" 13
+type "Swapped" enum move
+variant "Ok" "0" 13
+variant "Err" "0" 8
+endtype
+type "u32" int 32 unsigned
+type "&u8" ref shared 5
+type "&Owner" ref shared 20
+type "Box<text>" box 8
+type "&Vec<u8>" ref shared 13
+type "Lossy" enum move
+variant "Ok" "0" 8
+variant "Err" "0" 0
+endtype
+fn "probe" 0 4
+local "$" 4 let
+local "$" 8 mut
+local "$" 10 let
+local "$" 7 let
+local "$" 0 let
+local "$" 10 let
+local "$" 4 let
+local "$" 0 let
+@1 intrinsic 1 "vec_new"
+@2 borrow 2 mut 1
+@3 int 3 233
+@4 intrinsic 4 "text_push" 2 3
+@5 borrow 5 mut 1
+@6 int 6 1
+@7 intrinsic 7 "text_truncate" 5 6
+@8 int 0 0
+@9 drop 1
+@10 drop 4
+@11 drop 7
+@12 return 0
+endfn

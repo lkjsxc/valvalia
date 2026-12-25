@@ -1,4 +1,4 @@
-owner src/native.vva shared d0fcf2aa53806575282c05b610e216e2504738cee1e7916fa5d3b0c1b2293b51
+owner src/native.vva shared 7ec1e1c96ab0769c15bd01b4112c6143f1e7add6e22f613266f819b33bc28361
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -190,6 +190,7 @@ src/native.vva emit_drop
   .call(runtime.release)
   .call(runtime.release)
   .call(runtime.release)
+  .call(runtime.release)
   .call(p.foreign_session_drop)
   helper_site(a,site)
   .call(p.read_region_drop)
@@ -325,7 +326,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared 608a714a1af988c1fb868374e8880036a6ada87a8b526c472df25729368feee6
+owner src/native/intrinsics.vva shared e6eb9de8f425f63f3fb6af44a85ca130a0a22f0ffffe7d18ff73a07226d9fde4
 src/native/intrinsics.vva intrinsic_io
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
   .call(self.platform.argument_count)
@@ -418,7 +419,11 @@ src/native/intrinsics.vva intrinsic
   .call(self.runtime.allocate)
   .call(self.runtime.release)
   .call(self.runtime.utf8_validate)
-owner src/native/layout.vva shared 7ff9599bc53c0c56350050d0b9f0ab52f9aa389d6c80c746f24405b3b1d836d7
+  .call(self.runtime.text_append)
+  .call(self.runtime.text_push)
+  .call(self.runtime.text_truncate)
+  .call(self.runtime.utf8_validate)
+owner src/native/layout.vva shared e33594a055b306623060359f66ad519b95a7e199f87445e4e45d6393d0c3b39e
 owner src/native/lifecycle.vva linux 2b91309f7e88164929650d226248cf313a7052338f0f5f30fe8630f99f83acfa
 src/native/lifecycle.vva entropy
   prologue(a,p,0,Span::default())
@@ -650,7 +655,7 @@ src/native/records.vva decode_node
 src/native/records.vva decode_value
   .word()
 owner src/native/records/tests.vva test c8135ce0556fca6bbe2a44ca6d9e3b6ce03faf02334f258a68bb85b9eacd9db9
-owner src/native/registers.vva shared fcbddda540672dbd9286a72aab3c9a9d1c998626c57c3e9b5e7c5c1eb0565714
+owner src/native/registers.vva shared d62d2f2fccf4863213ae92420f1d5ae270c3c58b32c4b954334b3af78a840c85
 owner src/native/scalar.vva shared 51a4c31b596d95a84635f37bbed37b3213aec615954e70d6086eb0fb3c2aaf75
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
 owner src/native/simd.vva shared b734ee9ea4fffa91d4b07acc83e663ddc37e34f177c6a8830f0847102973acb0
@@ -682,7 +687,7 @@ src/native/storage.vva beneath
   prologue(a,p,256,Span::default())
   .raw(&[0xfc,0xf3,0xa4])
 owner src/native/storage_plan.vva shared 81c9b920290797e9c0f3bee155322c635ae4dc6cafd4efe8f0eaef77123d963d
-owner src/native/uefi.vva firmware a2c8db928ca3f2dc53e80641eca125c3a1b7ff2608b0e28ca98bff30825fb13a
+owner src/native/uefi.vva firmware 9cda380cf195c46e9688cd86c8d4258acb9aee7c34279ba54afe823bb2b3c65a
 src/native/uefi.vva encode
   .raw(&[0])
   .raw(user_code)

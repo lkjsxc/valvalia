@@ -1,0 +1,2 @@
+// expect: reject E_BORROW
+fn probe() -> usize { let mut text = String::from("a"); let view = text.as_str(); drop(text); view.len() }

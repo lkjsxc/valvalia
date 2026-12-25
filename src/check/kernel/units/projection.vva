@@ -169,12 +169,13 @@ fn view_fields(fields: &mut Vec<ir::Field>, views: &crate::facts::Facts) {
     }
     while fields.len() > keep { fields.pop(); }
 }
-pub(super) fn opaque_shape(ty: &mut ir::Type, views: &crate::facts::Facts) {
+pub(super) fn opaque_shape(types: &mut [ir::Type], at: usize, views: &crate::facts::Facts) {
     // Linear owners need their eligible-loan classification in the
     // admission projection even when their representation is foreign.
-    if ty.name == "$std::string::String"
-        || matches!(ty.kind, ir::TypeKind::Struct { must_consume: true, .. }) { return; }
-    match &mut ty.kind {
+    // Specification lengths read the one text of a foreign text owner.
+    if super::super::text_owner(types, at)
+        || matches!(types[at].kind, ir::TypeKind::Struct { must_consume: true, .. }) { return; }
+    match &mut types[at].kind {
         ir::TypeKind::Struct { fields, .. } => view_fields(fields, views),
         ir::TypeKind::Enum { variants, .. } => {
             let mut keep = 0usize;
@@ -324,7 +325,7 @@ pub(super) fn bound_input(name: &str, program: &ir::Program, bindings: UnitBindi
         }
         for (at, seal) in bindings.seals.iter().enumerate() {
             if seal.as_ref().is_some_and(|owner| owner.unit.as_str() != name) {
-                opaque_shape(&mut candidate.types[at], &facts.views);
+                opaque_shape(&mut candidate.types, at, &facts.views);
             }
         }
         let (program_view, remapped, sources) = compact_body(candidate, facts)?;

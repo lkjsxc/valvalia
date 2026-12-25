@@ -179,7 +179,8 @@ impl Observation {
             Op::Bind { .. } | Op::Invoke { .. } | Op::DynBind { .. } | Op::DynCall { .. } => Ok(false),
             Op::Intrinsic { dst, name, args } => {
                 if *name == IntrinsicOp::Clone || *name == IntrinsicOp::Replace || *name == IntrinsicOp::VecNew
-                    || *name == IntrinsicOp::StrAsBytes || *name == IntrinsicOp::StrFromUtf8 { return Ok(true); }
+                    || *name == IntrinsicOp::StrAsBytes || *name == IntrinsicOp::StrFromUtf8
+                    || *name == IntrinsicOp::TextView { return Ok(true); }
                 if *name == IntrinsicOp::VecPush {
                     if !holds_view(types, function, args[1]) { return Ok(true); }
                     let to = Place { local: args[0], projections: vec![Projection::Deref, Projection::Each] };
@@ -657,7 +658,7 @@ impl Observation {
                     }
                 } else if *name == IntrinsicOp::RcUnique {
                     self.edge(state, types, function, &Place::local(args[0]), &Place::local(*dst), line)?;
-                } else if *name == IntrinsicOp::StrAsBytes || *name == IntrinsicOp::StrFromUtf8
+                } else if *name == IntrinsicOp::StrAsBytes || *name == IntrinsicOp::StrFromUtf8 || *name == IntrinsicOp::TextView
                     || *name == IntrinsicOp::RefCellTryBorrow || *name == IntrinsicOp::RefCellTryBorrowMut
                 {
                     let to = Place {

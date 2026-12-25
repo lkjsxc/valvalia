@@ -1020,8 +1020,34 @@ Mixed text takes 7 to 9 percent more instructions and about the same cycles.
 Trying a word after every ASCII character instead of at every eighth byte cost
 mixed text 15 to 25 percent more instructions than before, so it was not kept.
 
-Keep. `as_str` still grows with the text. Removing that needs an owned text type
-whose guarantee the checker holds.
+Keep. The next section removes the rest of the validation.
+
+## Owned text (2026-12-25)
+
+A String now owns one IR value of type [`text`](ir.md#owned-text), which only
+checked operations make or change. `as_str`, `Deref`, `as_bytes` and every
+coercion to `&str` read two words. Only `from_utf8` validates.
+
+Instructions per call, devmain at load 32, median of three runs. `Before` is the
+section above; Rust is 1.97 with `-O`. Mixed text as above, 1024 characters.
+Every result agreed.
+
+| Operation | Rust | Before | After |
+| --- | ---: | ---: | ---: |
+| `as_str` | 20 | 49,711 | 47 |
+| `split_at` | 28 | 49,857 | 168 |
+| `&text` as `&str` | 22 | 49,787 | 124 |
+| `chars().next()` | 40 | 49,875 | 219 |
+| `starts_with` | 28 | 49,968 | 310 |
+| `split_off`, `push_str` | 192 | 770 | 969 |
+| `remove`, `push` | 32 | 648 | 711 |
+| `insert`, `truncate`, `push` | 45 | 1,341 | 1,383 |
+
+Instructions per round of a short loop: `push` of an ASCII character 92 to 119,
+of a three-byte character 189 to 221, `push_str` of 7 bytes 330 to 189, `clone`
+of up to 16 bytes 1,147 to 650. A push is now a runtime call, where a `Vec` push
+is inline code. An inline short path would save most of the 27 instructions but
+adds trusted emitter code, so it was not taken.
 
 ## Sets of uneven size and known positions (2026-12-25)
 

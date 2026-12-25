@@ -32,14 +32,8 @@ fn owned_length(types: &[ir::Type], ty: usize, parameter: bool) -> bool {
     let Some(value) = types.get(actual) else { return false; };
     match &value.kind {
         ir::TypeKind::Vec { .. } => true,
-        ir::TypeKind::Struct { fields, copy: false, .. }
-            if value.name == "$std::string::String" && fields.len() == 1usize
-                && fields[0].name == "bytes" => {
-            matches!(types.get(fields[0].ty).map(|value: &ir::Type| &value.kind),
-                Some(ir::TypeKind::Vec { inner }) if matches!(
-                    types.get(*inner).map(|value: &ir::Type| &value.kind),
-                    Some(ir::TypeKind::Int { bits: 8, signed: false })))
-        }
+        ir::TypeKind::Struct { fields, copy: false, .. } if fields.len() == 1usize =>
+            matches!(types.get(fields[0].ty).map(|value: &ir::Type| &value.kind), Some(ir::TypeKind::Text)),
         _ => false,
     }
 }

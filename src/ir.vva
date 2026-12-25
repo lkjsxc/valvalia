@@ -41,6 +41,9 @@ pub enum TypeKind {
     Box {
         inner: usize,
     },
+    /// Owned UTF-8, stored like a `vec` of bytes. No place projection enters it;
+    /// only the text operations make or change one, and each keeps it valid.
+    Text,
     /// One handle to a counted block: two 64-bit words, then the payload. Handles
     /// share the payload, so every path through one is read-only.
     Rc {
@@ -340,6 +343,12 @@ pub enum IntrinsicOp {
     StrLen,
     StrAsBytes,
     StrFromUtf8,
+    TextFromUtf8,
+    TextIntoBytes,
+    TextView,
+    TextAppend,
+    TextPush,
+    TextTruncate,
     Assert,
     VecNew,
     VecLen,
@@ -493,6 +502,7 @@ impl IntrinsicOp {
             | Self::F32Sqrt | Self::F64Sqrt
             | Self::U64LeadingZeros | Self::U64TrailingZeros | Self::U64SwapBytes
             | Self::ArrayRepeat | Self::StrLen | Self::StrAsBytes | Self::StrFromUtf8
+            | Self::TextFromUtf8 | Self::TextIntoBytes | Self::TextView | Self::TextAppend | Self::TextPush | Self::TextTruncate
             | Self::Assert | Self::VecNew | Self::VecLen | Self::VecPush | Self::VecPop | Self::VecFill | Self::SliceCopy | Self::DisjointMut | Self::SplitAtMut
             | Self::Replace | Self::Swap | Self::BoxNew | Self::RcNew | Self::RcClone | Self::RcStrongCount | Self::RcUnique | Self::RcTake
             | Self::RcDowngrade | Self::RcUpgrade | Self::RcWeakCount | Self::Cast | Self::Clone
@@ -519,6 +529,12 @@ impl IntrinsicOp {
             "str_len" => Some(IntrinsicOp::StrLen),
             "str_as_bytes" => Some(IntrinsicOp::StrAsBytes),
             "str_from_utf8" => Some(IntrinsicOp::StrFromUtf8),
+            "text_from_utf8" => Some(IntrinsicOp::TextFromUtf8),
+            "text_into_bytes" => Some(IntrinsicOp::TextIntoBytes),
+            "text_view" => Some(IntrinsicOp::TextView),
+            "text_append" => Some(IntrinsicOp::TextAppend),
+            "text_push" => Some(IntrinsicOp::TextPush),
+            "text_truncate" => Some(IntrinsicOp::TextTruncate),
             "assert" => Some(IntrinsicOp::Assert),
             "vec_new" => Some(IntrinsicOp::VecNew),
             "vec_len" => Some(IntrinsicOp::VecLen),
@@ -683,6 +699,12 @@ impl IntrinsicOp {
             IntrinsicOp::StrLen => "str_len",
             IntrinsicOp::StrAsBytes => "str_as_bytes",
             IntrinsicOp::StrFromUtf8 => "str_from_utf8",
+            IntrinsicOp::TextFromUtf8 => "text_from_utf8",
+            IntrinsicOp::TextIntoBytes => "text_into_bytes",
+            IntrinsicOp::TextView => "text_view",
+            IntrinsicOp::TextAppend => "text_append",
+            IntrinsicOp::TextPush => "text_push",
+            IntrinsicOp::TextTruncate => "text_truncate",
             IntrinsicOp::Assert => "assert",
             IntrinsicOp::VecNew => "vec_new",
             IntrinsicOp::VecLen => "vec_len",

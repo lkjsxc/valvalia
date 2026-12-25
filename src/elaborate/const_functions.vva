@@ -95,7 +95,7 @@ impl Compiler<'_> {
             match &self.types[ty].kind {
                 ir::TypeKind::Ref { mutable: false, .. } => stored |= inside,
                 ir::TypeKind::Unit | ir::TypeKind::Bool | ir::TypeKind::Char
-                | ir::TypeKind::Int { .. } | ir::TypeKind::F32 | ir::TypeKind::F64 => {}
+                | ir::TypeKind::Int { .. } | ir::TypeKind::F32 | ir::TypeKind::F64 | ir::TypeKind::Text => {}
                 ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner }
                 | ir::TypeKind::Box { inner } => pending.push((*inner, true)),
                 ir::TypeKind::Struct { fields, .. } => {
@@ -142,7 +142,7 @@ impl Compiler<'_> {
                 }
                 ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner }
                 | ir::TypeKind::Slice { inner, .. } if storage => pending.push(*inner),
-                ir::TypeKind::Str if storage => {}
+                ir::TypeKind::Str | ir::TypeKind::Text if storage => {}
                 _ => return false,
             }
         }

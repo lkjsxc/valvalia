@@ -92,6 +92,7 @@ The first seven types must match this primitive prefix exactly, including names.
 | `slice shared\|mut TYPE` | Unsized sequence shape; values require a reference type. |
 | `array TYPE LENGTH` | Fixed-length owned elements. |
 | `vec TYPE`, `box TYPE` | Owned growable sequence or owned indirection. |
+| `text` | Owned UTF-8, stored like `vec` of bytes. No place projection enters it. [Owned text](#owned-text) |
 | `cell TYPE` | Sealed inline storage with its payload's layout. The payload is copied or exchanged whole through a shared reference; no place projection enters it. |
 | `refcell TYPE` | One signed 64-bit borrow word followed by the payload. Only a guard reaches the payload. |
 | `rc TYPE` | One owned address of a shared block: two counts, then the payload. |
@@ -166,6 +167,23 @@ input must select a shared reference in the value. The value itself, `from 0`, i
 refused: its fields are destroyed one by one after the body
 ([forged](../tests/conformance/container_views/drop_lends_itself_forged.vvair)).
 
+### Owned text
+
+A `text` always holds valid UTF-8. Only the six `text_` operations and an empty
+`vec_new` make or change one, and no place projection enters it, so no program
+can name one of its bytes for writing. `text_view` therefore needs no check,
+while `str_from_utf8` keeps its own. The library's String is a struct around one
+`text`. The checker does not know its name: a specification length, and the shape
+of a foreign sealed type that such a length reads, belong to every non-Copy struct
+whose one field is a `text`. The interpreter validates the bytes again in every
+`text_view`. The [forging cases](../tests/conformance/owned_text/) try to make a
+text from other bytes, to reach its bytes and to keep a view across an edit.
+
+A general opaque type with a named rule was compared and not chosen. A trusted
+kind pays only where another IR type carries an invariant that the checker and
+the emitter assume, and `str` is the only one. A C string or another validated
+buffer has no such type, so a sealed library struct already serves it.
+
 ## Functions and places
 
 ```text
@@ -197,7 +215,8 @@ operations even though they are not intrinsic instructions.
 The capability-free intrinsic set is `char_from_u32`, `f32_from_bits`,
 `f32_to_bits`, `f64_from_bits`, `f64_to_bits`, `f32_sqrt`, `f64_sqrt`, `u64_leading_zeros`,
 `u64_trailing_zeros`, `u64_swap_bytes`, `array_repeat`, `str_len`,
-`str_as_bytes`, `str_from_utf8`, `assert`, `vec_new`, `vec_len`, `vec_push`,
+`str_as_bytes`, `str_from_utf8`, `text_from_utf8`, `text_into_bytes`, `text_view`,
+`text_append`, `text_push`, `text_truncate`, `assert`, `vec_new`, `vec_len`, `vec_push`,
 `vec_pop`, `vec_fill`, `slice_copy`, `disjoint_mut`, `split_at_mut`, `replace`, `swap`, `box_new`, `rc_new`, `rc_clone`, `rc_strong_count`, `rc_unique`, `rc_take`, `rc_downgrade`, `rc_upgrade`, `rc_weak_count`, `cast`, `clone`, `cell_new`, `cell_into_inner`,
 `cell_get`, `cell_replace`, `refcell_try_borrow`, `refcell_try_borrow_mut`,
 `arena_incarnation` and the [dense slice operations](#dense-slice-intrinsics).
@@ -263,10 +282,10 @@ view, nested reference, other nominal with the same layout, or a projected
 field is not an owned-container observation. An exclusive parameter must carry
 an ordinary valid, live loan; existing loan checking independently refuses
 aliasing. The concrete vector type has the checked `Vec { inner }` IR kind.
-The canonical String has the exact nominal name `$std::string::String`, one
-non-Copy `bytes` field, and that field must be a `Vec<u8>` IR kind. The name
-alone or the apparent 24-byte layout never grants read authority. Both IR
-checker and raw interpreter validate that complete descriptor independently.
+An owned text is a non-Copy struct whose one field has the kind `text`, as the
+library's String is. Neither its name nor its field's name counts, and a bare
+`text` has no owned length. Both IR checker and raw interpreter validate that
+descriptor independently.
 This bound is an IR representation contract, not a call to a potentially
 user-defined `len` method. Counts are vector element counts (including ZST) or
 String byte counts; no element bytes are inspected.
@@ -600,6 +619,12 @@ The intrinsic signatures are checked in `src/check/kernel.vva` and `src/check/ke
 | `swap` | `(&mut T, &mut T) -> ()`: exchange two separate places. Nothing is dropped. T is sized and holds no references: the loan behind each reference would have to move with its value. |
 | `clone` | Copy a Copy referent; general source Clone dispatch is an ordinary call. |
 | `str_len str_as_bytes str_from_utf8` | Byte length, immutable byte view, or UTF-8 validation preserving the source lifetime. |
+| `text_from_utf8` | `(vec u8) -> enum`: the first alternative holds a `text` of the same bytes if they are valid UTF-8, the second returns the `vec` unchanged. |
+| `text_into_bytes` | `(text) -> vec u8`: give up the text and keep its bytes. |
+| `text_view` | `(&text) -> &str`: the whole text, without a check. The result carries the operand's loan. |
+| `text_append` | `(&mut text, &str) -> ()`. The exclusive loan excludes a view of the same text. |
+| `text_push` | `(&mut text, char) -> ()`: append the UTF-8 encoding. |
+| `text_truncate` | `(&mut text, u64) -> ()`: keep that many bytes. R0003 before any write unless a character starts or the text ends there. |
 | `char_from_u32` | Return None or Some(valid Unicode scalar). |
 | `cast` | Checked scalar type combinations, including both 128-bit integers; references and capabilities cannot be cast. |
 | `f32_from_bits f32_to_bits`, `f64_from_bits f64_to_bits` | Bit-preserving conversion between floats and unsigned integers of the same width, including NaN payloads. |

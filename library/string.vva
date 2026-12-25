@@ -1,13 +1,25 @@
-//! UTF-8 strings own bytes. Validation happens when unchecked bytes become a String.
+//! UTF-8 strings own one text. Validation happens when unchecked bytes become a String.
 use crate::Result;
-use crate::bytes::{append_bytes, starts_with, valid_utf8};
+use crate::bytes::starts_with;
 use crate::str::{TextView, Utf8Error, utf8_error, utf8_part};
 use crate::sequence::VecRemove;
 
 #[derive(PartialOrd, Ord)]
 pub struct String {
-    bytes: Vec<u8>,
+    text: Text,
 }
+
+/// Sealed storage: the compiler stores this as the checked IR type `text`, which
+/// only the operations below make or change. Each keeps it valid UTF-8.
+struct Text { bytes: Vec<u8> }
+fn __valvalia_text_new() -> Text { panic!("unsealed text primitive") }
+fn __valvalia_text_from_utf8(_bytes: Vec<u8>) -> Result<Text, Vec<u8>> { panic!("unsealed text primitive") }
+fn __valvalia_text_into_bytes(_text: Text) -> Vec<u8> { panic!("unsealed text primitive") }
+fn __valvalia_text_view(_text: &Text) -> &str { panic!("unsealed text primitive") }
+fn __valvalia_text_append(_text: &mut Text, _value: &str) { panic!("unsealed text primitive") }
+fn __valvalia_text_push(_text: &mut Text, _value: char) { panic!("unsealed text primitive") }
+/// Traps unless a character starts or the text ends at `length`.
+fn __valvalia_text_truncate(_text: &mut Text, _length: usize) { panic!("unsealed text primitive") }
 
 /// Text for every Display value, as Rust's blanket implementation provides.
 /// Text views, characters and String keep their direct inherent conversions.
@@ -54,15 +66,16 @@ fn utf16_scalar(units: &[u16], index: &mut usize) -> crate::Option<char> {
 
 impl String {
     pub fn new() -> String {
-        String { bytes: Vec::new() }
+        String { text: __valvalia_text_new() }
     }
 
     pub fn from_utf8(bytes: Vec<u8>) -> Result<String, FromUtf8Error> {
-        if valid_utf8(&bytes) {
-            Result::Ok(String { bytes })
-        } else {
-            let error = utf8_error(&bytes);
-            Result::Err(FromUtf8Error { bytes, error })
+        match __valvalia_text_from_utf8(bytes) {
+            Result::Ok(text) => Result::Ok(String { text }),
+            Result::Err(bytes) => {
+                let error = utf8_error(&bytes);
+                Result::Err(FromUtf8Error { bytes, error })
+            }
         }
     }
 
@@ -77,7 +90,8 @@ impl String {
             let start = index;
             let (end, valid) = utf8_part(bytes, start);
             index = end;
-            if valid { append_bytes(&mut result.bytes, &bytes[start..index]); } else { result.push('\u{fffd}'); }
+            if valid { result.push_str(std::str::__valvalia_from_utf8(&bytes[start..index]).unwrap()); }
+            else { result.push('\u{fffd}'); }
         }
         crate::borrow::Cow::Owned(result)
     }
@@ -115,26 +129,11 @@ impl String {
     }
 
     pub fn push_str(&mut self, value: &str) {
-        append_bytes(&mut self.bytes, value.as_bytes());
+        __valvalia_text_append(&mut self.text, value);
     }
 
     pub fn push(&mut self, value: char) {
-        let code = value as u32;
-        if code < 0x80u32 {
-            self.bytes.push(code as u8);
-        } else if code < 0x800u32 {
-            self.bytes.push(((code >> 6) | 0xc0u32) as u8);
-            self.bytes.push(((code & 0x3fu32) | 0x80u32) as u8);
-        } else if code < 0x10000u32 {
-            self.bytes.push(((code >> 12) | 0xe0u32) as u8);
-            self.bytes.push((((code >> 6) & 0x3fu32) | 0x80u32) as u8);
-            self.bytes.push(((code & 0x3fu32) | 0x80u32) as u8);
-        } else {
-            self.bytes.push(((code >> 18) | 0xf0u32) as u8);
-            self.bytes.push((((code >> 12) & 0x3fu32) | 0x80u32) as u8);
-            self.bytes.push((((code >> 6) & 0x3fu32) | 0x80u32) as u8);
-            self.bytes.push(((code & 0x3fu32) | 0x80u32) as u8);
-        }
+        __valvalia_text_push(&mut self.text, value);
     }
 
     pub fn starts_with<P: crate::str::Pattern>(&self, pattern: P) -> bool {
@@ -176,29 +175,27 @@ impl String {
     }
 
     pub fn as_str(&self) -> &str {
-        std::str::__valvalia_from_utf8(self.bytes.as_slice()).unwrap()
+        __valvalia_text_view(&self.text)
     }
 
     pub fn len(&self) -> usize {
-        self.bytes.len()
+        self.as_str().len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.bytes.len() == 0
+        self.len() == 0
     }
 
     pub fn as_bytes(&self) -> &[u8] {
-        self.bytes.as_slice()
+        self.as_str().as_bytes()
     }
 
     pub fn into_bytes(self) -> Vec<u8> {
-        self.bytes
+        __valvalia_text_into_bytes(self.text)
     }
 
     pub fn clear(&mut self) {
-        while self.bytes.len() > 0 {
-            self.bytes.pop();
-        }
+        __valvalia_text_truncate(&mut self.text, 0);
     }
 
     /// Capacity is only a hint here; the length argument is still evaluated.
@@ -208,68 +205,53 @@ impl String {
 
     /// Byte positions must be char boundaries, as in Rust; others panic.
     pub fn truncate(&mut self, new_len: usize) {
-        if new_len >= self.bytes.len() { return; }
+        if new_len >= self.len() { return; }
         if !self.boundary(new_len) {
             panic!("new_len does not lie on a char boundary");
         }
-        while self.bytes.len() > new_len {
-            self.bytes.pop();
-        }
+        __valvalia_text_truncate(&mut self.text, new_len);
     }
 
-    /// Whether a character starts or the text ends at `index`. The bytes are
-    /// valid UTF-8 already, so one of them answers without a view of the text.
+    /// Whether a character starts or the text ends at `index`.
     pub(crate) fn boundary(&self, index: usize) -> bool {
-        if index >= self.bytes.len() { return index == self.bytes.len(); }
-        self.bytes[index] & 0xc0u8 != 0x80u8
-    }
-
-    /// Refuse a byte range that cuts a character or leaves the text, with the
-    /// trap that slicing the text gives.
-    fn check_range(&self, start: usize, end: usize) {
-        if !self.boundary(start) || !self.boundary(end) { let _ = &self.as_str()[start..end]; }
-    }
-
-    /// A view of the characters in one byte range, validating only those bytes.
-    fn part(&self, start: usize, end: usize) -> &str {
-        self.check_range(start, end);
-        std::str::__valvalia_from_utf8(&self.bytes[start..end]).unwrap()
+        let bytes = self.as_bytes();
+        if index >= bytes.len() { return index == bytes.len(); }
+        bytes[index] & 0xc0u8 != 0x80u8
     }
 
     pub fn pop(&mut self) -> crate::Option<char> {
-        let mut start = self.bytes.len();
+        let mut start = self.len();
         if start == 0 { return crate::Option::None; }
         start -= 1;
-        while self.bytes[start] & 0xc0u8 == 0x80u8 {
-            start -= 1;
-        }
-        let scalar = self.part(start, self.bytes.len()).chars().next();
-        self.truncate(start);
+        while !self.boundary(start) { start -= 1; }
+        let scalar = self.as_str()[start..].chars().next();
+        __valvalia_text_truncate(&mut self.text, start);
         scalar
     }
 
     pub fn remove(&mut self, index: usize) -> char {
-        if index == self.bytes.len() { panic!("cannot remove a char from the end of a string"); }
-        self.check_range(index, self.bytes.len());
-        let mut end = index + 1;
-        while !self.boundary(end) { end += 1; }
-        let scalar = self.part(index, end).chars().next().unwrap();
-        self.exchange(index, end, "");
+        if index == self.len() { panic!("cannot remove a char from the end of a string"); }
+        let scalar = self.as_str()[index..].chars().next().unwrap();
+        self.exchange(index, index + scalar.len_utf8(), "");
         scalar
     }
 
     /// Put other text in place of a byte range whose ends are char boundaries.
     fn exchange(&mut self, start: usize, end: usize, with: &str) {
-        let tail = self.bytes[end..].to_vec();
-        while self.bytes.len() > start { self.bytes.pop(); }
+        let tail = String::from_str(&self.as_str()[end..]);
+        __valvalia_text_truncate(&mut self.text, start);
         self.push_str(with);
-        append_bytes(&mut self.bytes, &tail);
+        self.push_str(tail.as_str());
     }
 
     pub fn insert(&mut self, index: usize, scalar: char) {
-        let mut encoded = String::new();
-        encoded.push(scalar);
-        self.insert_str(index, encoded.as_str());
+        if !self.boundary(index) {
+            panic!("insertion index is not a char boundary");
+        }
+        let tail = String::from_str(&self.as_str()[index..]);
+        __valvalia_text_truncate(&mut self.text, index);
+        self.push(scalar);
+        self.push_str(tail.as_str());
     }
 
     pub fn insert_str(&mut self, index: usize, value: &str) {
@@ -283,7 +265,7 @@ impl String {
     /// the first one is read. Both ends must be char boundaries.
     pub fn drain<R: crate::range::RangeBounds<usize>>(&mut self, range: R) -> crate::iter::IntoIter<char> {
         let (start, end) = crate::sequence::checked_range(&range, self.len());
-        let removed: Vec<char> = self.part(start, end).chars().collect();
+        let removed: Vec<char> = self.as_str()[start..end].chars().collect();
         self.exchange(start, end, "");
         removed.into_iter()
     }
@@ -298,10 +280,10 @@ impl String {
         let end = match range.end_bound() {
             crate::range::Bound::Included(end) => *end + 1,
             crate::range::Bound::Excluded(end) => *end,
-            crate::range::Bound::Unbounded => self.bytes.len(),
+            crate::range::Bound::Unbounded => self.len(),
         };
         if start > end { panic!("slice index starts after its end"); }
-        self.check_range(start, end);
+        let _ = &self.as_str()[start..end];
         self.exchange(start, end, with);
     }
 
@@ -317,8 +299,8 @@ impl String {
         if !self.boundary(at) {
             panic!("split index is not a char boundary");
         }
-        let tail = String { bytes: self.bytes[at..].to_vec() };
-        self.truncate(at);
+        let tail = String::from_str(&self.as_str()[at..]);
+        __valvalia_text_truncate(&mut self.text, at);
         tail
     }
 }
@@ -349,24 +331,18 @@ impl crate::ops::AddAssign<&String> for String {
     }
 }
 
-// Only valid UTF-8 can enter the private byte storage, so exact copies preserve it.
 impl Clone for String {
-    fn clone(&self) -> Self {
-        let mut bytes: Vec<u8> = Vec::new();
-        append_bytes(&mut bytes, self.bytes.as_slice());
-        String { bytes }
-    }
+    fn clone(&self) -> Self { String::from_str(self.as_str()) }
 
     fn clone_from(&mut self, source: &Self) {
         self.clear();
-        append_bytes(&mut self.bytes, source.bytes.as_slice());
+        self.push_str(source.as_str());
     }
 }
 
 impl PartialEq for String {
     fn eq(&self, other: &Self) -> bool {
-        self.bytes.len() == other.bytes.len()
-            && starts_with(self.bytes.as_slice(), other.bytes.as_slice())
+        self.len() == other.len() && starts_with(self.as_bytes(), other.as_bytes())
     }
 
     // valvalia currently requires an executable method for each builtin operation.
@@ -400,27 +376,9 @@ pub fn __valvalia_as_str(value: &String) -> &str {
     value.as_str()
 }
 
-/// Canonical lexical String ordering uses its UTF-8 bytes, as Rust does.
-pub fn __valvalia_compare(left: &String, right: &String) -> i32 {
-    let left = left.as_bytes();
-    let right = right.as_bytes();
-    let mut index = 0usize;
-    while index < left.len() && index < right.len() {
-        if left[index] < right[index] {
-            return -1;
-        }
-        if left[index] > right[index] {
-            return 1;
-        }
-        index = index + 1;
-    }
-    if left.len() < right.len() {
-        -1
-    } else if left.len() > right.len() {
-        1
-    } else {
-        0
-    }
+/// The derived order of String asks for the order of its text: its UTF-8 bytes, as in Rust.
+fn __valvalia_compare(left: &Text, right: &Text) -> i32 {
+    crate::str::__valvalia_compare(__valvalia_text_view(left), __valvalia_text_view(right))
 }
 
 impl crate::ops::Deref for String {

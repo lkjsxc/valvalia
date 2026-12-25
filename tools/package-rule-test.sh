@@ -81,6 +81,9 @@ build client-copy 42 "$work/copy-store"
 sed -i '/#\[derive(Clone, Copy)\]/d' "$work/src/app.vva"
 refuse client-noncopy 'E_MOVE'
 
+cp "$fixtures/text.vva" "$work/src/app.vva"
+build client-text 42 "$work/text-store"
+
 # The actual client destructor runs once, in the client's unit, after take.
 cp "$fixtures/drop.vva" "$work/src/app.vva"
 cat > "$work/src/whole.vva" <<'VVA'

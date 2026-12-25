@@ -53,12 +53,16 @@ pub enum Entry {
     Release,
     Reallocate,
     Utf8Validate,
+    TextAppend,
+    TextPush,
+    TextTruncate,
 }
 impl Entry {
     pub fn parameters(self) -> usize {
         match self {
             Self::Allocate | Self::Release => 1,
-            Self::Reallocate | Self::Utf8Validate => 2,
+            Self::Reallocate | Self::Utf8Validate | Self::TextPush | Self::TextTruncate => 2,
+            Self::TextAppend => 3,
         }
     }
     pub fn slot(self) -> usize {
@@ -67,6 +71,9 @@ impl Entry {
             Self::Release => 1,
             Self::Reallocate => 2,
             Self::Utf8Validate => 3,
+            Self::TextAppend => 4,
+            Self::TextPush => 5,
+            Self::TextTruncate => 6,
         }
     }
     fn declarations() -> Vec<(String, Self)> {
@@ -75,6 +82,9 @@ impl Entry {
             ("release".to_string(), Self::Release),
             ("reallocate".to_string(), Self::Reallocate),
             ("utf8_validate".to_string(), Self::Utf8Validate),
+            ("text_append".to_string(), Self::TextAppend),
+            ("text_push".to_string(), Self::TextPush),
+            ("text_truncate".to_string(), Self::TextTruncate),
         ]
     }
 }
@@ -143,7 +153,7 @@ pub fn seal(checked: CheckedProgram) -> Result<Runtime, Diagnostic> {
         }
         primitives.insert(index, primitive);
     }
-    let mut entries = vec![0; 4];
+    let mut entries = vec![0; 7];
     for (name, entry) in Entry::declarations() {
         let index = *names
             .get(&name)

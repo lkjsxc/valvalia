@@ -97,7 +97,7 @@ pub(crate) fn derive(program: &Program) -> Result<Vec<Layout>, Diagnostic> {
                     value.cleanup = values[*inner].cleanup;
                     value.scalar = false;
                 }
-                TypeKind::Vec { .. } => {
+                TypeKind::Vec { .. } | TypeKind::Text => {
                     value.bytes = 24; value.scalar = false; value.cleanup = true;
                 }
                 // A cell is its payload inline; a refcell prefixes one borrow word.

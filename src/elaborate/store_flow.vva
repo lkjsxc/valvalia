@@ -477,7 +477,7 @@ impl<'a> Flow<'a> {
                     ir::IntrinsicOp::Replace | ir::IntrinsicOp::Clone => (vec![ir::Projection::Deref], path),
                     ir::IntrinsicOp::VecPop => (vec![ir::Projection::Deref, ir::Projection::Each], rest),
                     ir::IntrinsicOp::BoxNew | ir::IntrinsicOp::ArrayRepeat | ir::IntrinsicOp::StrAsBytes
-                        | ir::IntrinsicOp::StrFromUtf8 => (Vec::<ir::Projection>::new(), rest),
+                        | ir::IntrinsicOp::StrFromUtf8 | ir::IntrinsicOp::TextView => (Vec::<ir::Projection>::new(), rest),
                     _ => return,
                 };
                 next.extend_from_slice(tail);

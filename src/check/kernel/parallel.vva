@@ -17,7 +17,7 @@ pub(super) fn transferable(types: &[Type], ty: usize, argument: bool, line: usiz
         if !seen.insert(index) { continue; }
         match &types[index].kind {
             TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. }
-            | TypeKind::F32 | TypeKind::F64 | TypeKind::Str => {}
+            | TypeKind::F32 | TypeKind::F64 | TypeKind::Str | TypeKind::Text => {}
             TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. }
             | TypeKind::Vec { inner } | TypeKind::Box { inner } => pending.push(*inner),
             TypeKind::Struct { .. } | TypeKind::Enum { .. } =>

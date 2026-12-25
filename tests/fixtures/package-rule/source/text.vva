@@ -1,0 +1,6 @@
+// A String argument owns its text, so the sealed owner takes it as it takes bytes.
+pub fn answer() -> i64 { let text = String::from("ab"); crate::owner::take(crate::owner::make(text)).len() as i64 + 40 }
+pub fn main(mut out: Stdout) {
+    let value = answer();
+    out.write(format!("{value}\n").as_bytes());
+}

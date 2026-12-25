@@ -70,7 +70,7 @@ private def typeRow : Tokens → Result TypeRow
   | ["enum", _] => pure (.sum [])
   | ["dyn"] => pure (.dynSlots [])
   | ["int", _, _] => pure .leaf
-  | [tag] => if ["unit","bool","char","f32","f64","file","world","str","stdout"].contains tag
+  | [tag] => if ["unit","bool","char","f32","f64","file","world","str","text","stdout"].contains tag
       then pure .leaf else throw .format
   | _ => throw .format
 

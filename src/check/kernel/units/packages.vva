@@ -293,6 +293,7 @@ fn owned(p: &ir::Program, root: usize, facts: &super::super::TypeFacts, allow_li
             ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner }
             | ir::TypeKind::Box { inner } | ir::TypeKind::Cell { inner }
             | ir::TypeKind::RefCell { inner } => pending.push(*inner),
+            ir::TypeKind::Text => {}
             other if scalar(other) => {}
             // Authority values own their handles; abstract rows cannot inspect them.
             ir::TypeKind::World | ir::TypeKind::Arguments | ir::TypeKind::Environment
@@ -528,7 +529,7 @@ pub(super) fn contract(t: &ir::PackageTemplate) -> Result<Vec<u8>, Diagnostic> {
     if let Some(bound) = &mut f.authority { bound.erase_location(); }
     let facts = super::super::TypeFacts::new(&p);
     if !no_drop(t) {
-        super::projection::opaque_shape(&mut p.types[t.representation], &facts.views);
+        super::projection::opaque_shape(&mut p.types, t.representation, &facts.views);
     }
     let (p, _, _) = super::projection::compact_body(p, &facts)?;
     let mut bytes = ir_binary::write(&p);

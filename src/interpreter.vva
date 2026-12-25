@@ -8,6 +8,7 @@ mod cells;
 mod rc;
 mod scalar;
 mod bulk;
+mod text;
 mod simd;
 mod spec_contracts;
 pub(crate) mod spec_value;
@@ -1870,7 +1871,7 @@ impl<H: Host> Interpreter<'_, H> {
             (TypeKind::Array { inner, len }, Value::Sequence(values)) => {
                 *len == values.len() && self.element_types(values, *inner)
             }
-            (TypeKind::Str, Value::Sequence(values)) => self.element_types(values, ir::U8),
+            (TypeKind::Str | TypeKind::Text, Value::Sequence(values)) => self.element_types(values, ir::U8),
             (TypeKind::Box { inner }, Value::Box(value)) => self.cell(*value)?.ty == *inner,
             (TypeKind::Box { inner }, Value::DynBox { child, witness }) => {
                 self.dyn_box(*inner, *child, *witness)?;
@@ -2802,7 +2803,7 @@ impl<H: Host> Interpreter<'_, H> {
             }
             ir::IntrinsicOp::VecNew
                 if values.is_empty()
-                    && matches!(self.kind(destination.ty)?, TypeKind::Vec { .. }) =>
+                    && matches!(self.kind(destination.ty)?, TypeKind::Vec { .. } | TypeKind::Text) =>
             {
                 Value::Sequence(Vec::new())
             }
@@ -2818,6 +2819,10 @@ impl<H: Host> Interpreter<'_, H> {
             | ir::IntrinsicOp::RcUnique | ir::IntrinsicOp::RcTake | ir::IntrinsicOp::RcDowngrade
             | ir::IntrinsicOp::RcUpgrade | ir::IntrinsicOp::RcWeakCount => {
                 self.rc_intrinsic(destination.ty, name, &mut values)?
+            }
+            ir::IntrinsicOp::TextFromUtf8 | ir::IntrinsicOp::TextIntoBytes | ir::IntrinsicOp::TextView
+            | ir::IntrinsicOp::TextAppend | ir::IntrinsicOp::TextPush | ir::IntrinsicOp::TextTruncate => {
+                self.text_intrinsic(destination.ty, name, &mut values)?
             }
             ir::IntrinsicOp::BoxNew if values.len() == 1 => {
                 let inner = match self.kind(destination.ty)? {

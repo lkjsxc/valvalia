@@ -165,7 +165,7 @@ impl Layouts {
                 value.alignment = self.types[inner].alignment;
                 value.scalar = false;
             }
-            TypeKind::Vec { .. } => {
+            TypeKind::Vec { .. } | TypeKind::Text => {
                 value.bytes = 24;
                 value.scalar = false;
                 value.cleanup = true;

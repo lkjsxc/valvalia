@@ -59,7 +59,7 @@ impl<H: Host> Interpreter<'_, H> {
             if !seen.insert(ty) { continue; }
             match self.kind(ty)? {
                 TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. }
-                | TypeKind::F32 | TypeKind::F64 | TypeKind::Str => {}
+                | TypeKind::F32 | TypeKind::F64 | TypeKind::Str | TypeKind::Text => {}
                 TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
                 TypeKind::Enum { variants, .. } => { for variant in variants { for field in &variant.fields { pending.push(field.ty); } } }
                 TypeKind::Box { inner } | TypeKind::Vec { inner } | TypeKind::Array { inner, .. }

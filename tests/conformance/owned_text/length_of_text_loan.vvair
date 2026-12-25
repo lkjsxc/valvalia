@@ -1,0 +1,106 @@
+valvalia-ir 1
+# expect: reject E_CONTRACT
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "char" char
+type "T" text
+type "RT" ref shared 8
+type "MT" ref mut 8
+type "S" str
+type "RS" ref shared 11
+type "V" vec 5
+type "MV" ref mut 13
+type "RV" ref shared 13
+type "YS" slice shared 5
+type "RY" ref shared 16
+type "MY" ref mut 16
+type "OW" struct move "t" 8
+type "ROW" ref shared 19
+type "MOW" ref mut 19
+type "BT" box 8
+type "RBT" ref shared 22
+type "MBT" ref mut 22
+type "VT" vec 8
+type "RVT" ref shared 25
+type "MVT" ref mut 25
+type "CK" enum move
+variant "Ok" "0" 8
+variant "Err" "0" 13
+endtype
+type "OT" enum move
+variant "None"
+variant "Some" "0" 8
+endtype
+type "MOT" ref mut 29
+type "TS" slice shared 8
+type "MTS" ref mut 31
+type "RTS" ref shared 31
+type "SP" struct move "0" 10 "1" 10
+type "SPS" struct move "0" 32 "1" 32
+type "A2" array 8 2
+type "MA2" ref mut 36
+type "RC" rc 8
+type "RRC" ref shared 38
+type "MRC" ref mut 38
+type "CE" cell 8
+type "RCE" ref shared 41
+type "RF" refcell 8
+type "RRF" ref shared 43
+type "GS" guard shared 44
+type "GM" guard mut 44
+type "OGS" enum move
+variant "None"
+variant "Some" "0" 45
+endtype
+type "OGM" enum move
+variant "None"
+variant "Some" "0" 46
+endtype
+type "HV" struct copy "v" 12 "n" 4
+type "PR" struct move "a" 8 "b" 8
+type "MPR" ref mut 50
+type "VS" vec 12
+type "MVS" ref mut 52
+type "FN" function 4
+type "RFN" ref shared 54
+type "T2" text
+type "RT2" ref shared 56
+type "MT2" ref mut 56
+type "V2" vec 5
+type "MRS" ref mut 12
+type "RU" struct copy
+type "RES" enum copy
+variant "Ok" "0" 12
+variant "Err" "0" 61
+endtype
+type "RN" ref shared 4
+fn "probe" 0 4
+local "t" 8 mut
+local "m0" 10 let
+local "lit" 12 let
+local "u" 0 let
+local "r" 4 let
+local "m" 10 let
+@1 intrinsic 0 "vec_new"
+@2 borrow 1 mut 0
+@3 text 2 "616263"
+@4 intrinsic 3 "text_append" 1 2
+@4 drop 3
+@5 borrow 5 mut 0
+@6 call 4 1 5
+@7 drop 0
+@8 return 4
+endfn
+fn "callee" 1 4
+local "a" 10 let
+local "r" 4 let
+requires @0/1:1 param_owned_len:0 usize:3 binary:!=:0:1
+@1 int 1 7
+@2 drop 0
+@3 return 1
+endfn

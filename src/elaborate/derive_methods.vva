@@ -159,14 +159,15 @@ impl Compiler<'_> {
                 return self.sequence_instance(helper, inner, span);
             }
         }
-        if matches!(self.types[receiver].kind, ir::TypeKind::Str) {
+        let owned = matches!(self.types[receiver].kind, ir::TypeKind::Text);
+        if owned || matches!(self.types[receiver].kind, ir::TypeKind::Str) {
             let helper = match method {
-                BuiltinMethod::Eq => Some(("__valvalia_eq", ir::BOOL)),
+                BuiltinMethod::Eq if !owned => Some(("__valvalia_eq", ir::BOOL)),
                 BuiltinMethod::Order => Some(("__valvalia_compare", ir::I32)),
                 _ => None,
             };
             if let Some((name, result)) = helper {
-                let source = self.names.library_function("str", name, span)?;
+                let source = self.names.library_function(if owned { "string" } else { "str" }, name, span)?;
                 let function = self.instantiate(source, BTreeMap::new())?;
                 let reference = self.reference(receiver, false);
                 let signature = &self.functions[function];

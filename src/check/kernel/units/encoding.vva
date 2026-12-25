@@ -62,7 +62,6 @@ pub(super) fn store_key(name: &str, input: &str, values: &[Dependency]) -> Strin
 // The stored header always uses the complete IR. Only private member spellings
 // disappear from the link identity: ordered field types and all layouts remain.
 pub(super) fn remove_member_names(ty: &mut ir::Type) {
-    if ty.name == "$std::string::String" { return; }
     match &mut ty.kind {
         ir::TypeKind::Struct { fields, .. } => {
             for at in 0usize..fields.len() { fields[at].name = String::new(); }

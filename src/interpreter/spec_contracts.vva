@@ -29,14 +29,8 @@ impl<H: Host> Interpreter<'_, H> {
         };
         match self.kind(actual)? {
             TypeKind::Vec { .. } => Ok(true),
-            TypeKind::Struct { fields, copy: false, .. } => {
-                if self.program.types[actual].name != "$std::string::String"
-                    || fields.len() != 1usize || fields[0].name != "bytes" {
-                    return Ok(false);
-                }
-                let TypeKind::Vec { inner } = self.kind(fields[0].ty)? else { return Ok(false); };
-                Ok(matches!(self.kind(*inner)?, TypeKind::Int { bits: 8, signed: false }))
-            }
+            TypeKind::Struct { fields, copy: false, .. } if fields.len() == 1usize =>
+                Ok(matches!(self.kind(fields[0].ty)?, TypeKind::Text)),
             _ => Ok(false),
         }
     }

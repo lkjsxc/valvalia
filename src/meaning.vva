@@ -34,15 +34,14 @@ pub fn projection(program: &ir::Program) -> ir::Program {
     value.sources = sources;
     for index in 0usize..value.types.len() {
         let ty = &mut value.types[index];
-        let canonical_string = ty.name == "$std::string::String";
-        ty.name = if canonical_string { "$std::string::String".to_string() } else { String::new() };
+        ty.name = String::new();
         match &mut ty.kind {
             ir::TypeKind::Dyn { slots, .. } => {
                 for index in 0usize..slots.len() { slots[index].name = String::new(); }
             }
             ir::TypeKind::Struct { fields, .. } => {
                 for index in 0usize..fields.len() {
-                    if !canonical_string { fields[index].name = String::new(); }
+                    fields[index].name = String::new();
                 }
             }
             ir::TypeKind::Enum { variants, .. } => {

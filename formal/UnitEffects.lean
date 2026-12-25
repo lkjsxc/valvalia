@@ -44,6 +44,7 @@ def nonhostNames : List String :=
    "f32_from_bits", "f32_sqrt", "f32_to_bits", "f64_from_bits", "f64_sqrt", "f64_to_bits",
    "refcell_try_borrow",
    "refcell_try_borrow_mut", "replace", "str_as_bytes", "str_from_utf8", "str_len",
+   "text_append", "text_from_utf8", "text_into_bytes", "text_push", "text_truncate", "text_view",
    "u64_leading_zeros", "u64_swap_bytes", "u64_trailing_zeros", "vec_len",
    "vec_new", "vec_pop", "vec_push"]
 

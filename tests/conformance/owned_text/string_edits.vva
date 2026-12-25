@@ -1,0 +1,53 @@
+// expect: value 0
+// Every edit of a String keeps its text valid, and each view shows the edit before it.
+fn check(ok: bool, code: usize, failures: &mut usize) { if !ok && *failures == 0 { *failures = code; } }
+
+fn probe() -> usize {
+    let mut failures = 0usize;
+    let mut text = String::new();
+    check(text.as_str() == "" && text.is_empty(), 1, &mut failures);
+    let scalars = ['a', '\u{7f}', '\u{80}', '\u{7ff}', '\u{800}', '\u{ffff}', '\u{10000}', '\u{10ffff}'];
+    let mut lengths = 0usize;
+    for scalar in scalars { text.push(scalar); lengths += scalar.len_utf8(); }
+    check(text.len() == lengths && text.chars().count() == 8, 2, &mut failures);
+    let mut index = 0usize;
+    for scalar in text.chars() { check(scalar == scalars[index], 3, &mut failures); index += 1; }
+    // Growth moves the bytes; the text goes on.
+    let copy = text.clone();
+    for _ in 0usize..40 { let more = text.clone(); if text.len() < 5000 { text.push_str(&more); } }
+    check(text.starts_with(copy.as_str()) && text.ends_with(copy.as_str()), 4, &mut failures);
+    text.truncate(copy.len());
+    check(text == copy, 5, &mut failures);
+    for scalar in scalars.iter().rev() { check(text.pop() == Some(*scalar), 6, &mut failures); }
+    check(text.pop().is_none(), 7, &mut failures);
+    let bytes = copy.clone().into_bytes();
+    check(String::from_utf8(bytes.clone()).unwrap() == copy, 8, &mut failures);
+    let mut cut = bytes;
+    cut.pop();
+    match String::from_utf8(cut) {
+        Ok(_) => check(false, 9, &mut failures),
+        Err(error) => check(error.utf8_error().valid_up_to() == copy.len() - 4
+            && error.into_bytes().len() == copy.len() - 1, 10, &mut failures),
+    }
+    let mut left = String::from("ab猫cd");
+    check(left.remove(2) == '猫' && left == "abcd", 11, &mut failures);
+    left.insert(2, '犬');
+    let right = left.split_off(5);
+    check(left == "ab犬" && right == "cd", 12, &mut failures);
+    let mut words = vec![right, left, String::from("ab"), String::new()];
+    words.sort();
+    check(words.join(",") == ",ab,ab犬,cd", 13, &mut failures);
+    let taken = std::mem::replace(&mut words[1], String::from("z"));
+    check(taken.as_str() == "ab" && !(words[1] < words[3]), 14, &mut failures);
+    words[2].clone_from(&taken);
+    check(words[2] == taken && taken.as_bytes()[1] == b'b', 15, &mut failures);
+    // One-byte and longer characters meet every distance to the end of the buffer.
+    for start in 0usize..40 {
+        let mut grown = String::from_utf8(vec![b'q'; start]).unwrap();
+        for step in 0usize..70 { grown.push(if (step + start) % 5 == 4 { '猫' } else { 'x' }); }
+        let bytes = grown.clone().into_bytes();
+        check(grown.len() == start + 98 && grown.chars().count() == start + 70
+            && String::from_utf8(bytes).is_ok(), 16, &mut failures);
+    }
+    failures
+}
