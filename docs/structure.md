@@ -8,13 +8,26 @@ trusted program representation.
 ## Asking the source as it is
 
 `valvalia query SOURCE --kind KIND --id ID` with no `--store` reads the source
-now, compiles it in this run and answers from that. It needs no store, no key
-and no earlier build. `SOURCE` is the program's entry file, with the same
-`--source-dir`, `--library-dir` and `--no-library` as a check of it. The first
-line of the answer says `validation=compiled-in-this-run`,
-`freshness=read-in-this-run` and `selection=live`. Nothing is written anywhere.
-Every question costs one compilation of the program, so for many questions
-about one large unchanged program publish an index and ask that (next section).
+now. It needs no earlier build, store setup or supplied key. `SOURCE` is the
+program's entry file, with the same `--source-dir`, `--library-dir` and
+`--no-library` as a check of it. The first line of the answer says
+`validation=compiled-in-this-run`, `freshness=read-in-this-run` and
+`selection=live`.
+
+For programs with a library, the compiler keeps a [disposable catalog](../bench/live-query-catalog.md)
+under `$XDG_CACHE_HOME/valvalia/live-query`, defaulting to
+`$HOME/.cache/valvalia/live-query`. Keep this per-user cache root private.
+The catalog can contain source text and diagnostics. A private file beside it,
+`live-query.key`, authenticates this data alone. Removing both resets reuse.
+Pass `--no-store` to avoid reading or writing the cache. `--store-bytes` bounds
+its managed contents. An unavailable cache simply leaves the source route.
+
+The compiler checks the executable identity, source selection, configuration,
+and contents of every file that contributed, including includes and absent
+module candidates. On a match it rechecks the original valvalia IR before
+answering any question about a checked program. A refusal can supply source
+claims and diagnostics only. This cache never publishes a snapshot. Use a
+published index to ask questions about a particular earlier build.
 
 Three kinds find a place without a known identity. `find --id NAME` lists the
 declarations whose own name is `NAME`, the impl blocks of a type named `NAME`
@@ -50,7 +63,7 @@ checked-instance-coverage=none`. The compiler stops at its first refusing
 stage, so a declaration without a refusal line is not thereby checked:
 `problems` under such a declaration answers
 `claim=no-refusal-is-placed-in-this-declaration checked=no`. A
-refused program is never published to a store: `build --index` refuses it as
+refused program is never published as a snapshot: `build --index` refuses it as
 before and names the query that reads the source instead.
 
 A program that does not parse, or one of whose modules or imports does not

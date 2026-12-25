@@ -37,3 +37,14 @@ valvalia query examples/hello.vva --kind find --id Vec
 valvalia query examples/hello.vva --kind file-outline --id examples/hello.vva
 valvalia query examples/hello.vva --kind problems
 ```
+
+Run [the comparison](live-query-catalog.py) with the original and changed
+compiler built by the same seed, using the same library and inlining flags.
+The script starts with separate empty cache roots and compares both streams
+and the exit status byte for byte. It measures each process through exit,
+including writing cached data on the first call.
+
+```sh
+python3 bench/live-query-catalog.py target/base target/candidate
+bash tools/query-live-test.sh target/candidate
+```

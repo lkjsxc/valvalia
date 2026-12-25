@@ -2682,19 +2682,23 @@ fn query_live(world: &mut World, options: &Options, stats: &mut Stats, memo: &mu
     }
     memo.capture_catalog = true;
     memo.live_query = true;
-    let mut access = crate::semantic_store::Live { cache: live_catalog::open(world, options) };
+    let mut access = crate::semantic_store::Live { cache: live_catalog::open(world, options), damaged: false };
     let request = request_key(options);
+    let mut guard = None;
     if access.cache.is_some() {
+        // A miss can already have read a prefix of the source. Keep those
+        // bytes pinned through compilation under one transaction guard.
+        let stamps = structure::consistency::capture(world, options)?;
         stats.mark("live_catalog_open")?;
         if let Some(answer) = live_catalog::load(world, options, stats, memo, &mut access, &request) {
+            structure::consistency::verify(world, &stamps)?;
             stats.count("live_catalog_reused", 1usize);
             let output = answer?;
             world.stdout().write(output.as_bytes());
             stats.mark("semantic_query")?;
             return Ok(0u8);
         }
-        // A miss may follow a partial read or a failed transaction guard.
-        memo.input_snapshot.clear();
+        guard = Some(stamps);
     }
     stats.count("live_catalog_reused", 0usize);
     let mut first_inputs = None;
@@ -2725,7 +2729,7 @@ fn query_live(world: &mut World, options: &Options, stats: &mut Stats, memo: &mu
             let nothing = format!("{problem}\nE_QUERY_SOURCE the source does not parse, or a module or an import of it does not resolve, so nothing of it is indexed; fix: correct {place}, then ask again");
             if options.no_library { return Err(nothing); }
             let own = std::mem::replace(&mut memo.live_problems, Vec::new());
-            if memo.valid_inputs { first_inputs = Some(store::encode_inputs(&memo.inputs)); }
+            if memo.valid_inputs && !memo.inputs.is_empty() { first_inputs = Some(store::encode_inputs(&memo.inputs)); }
             memo.live_blank_entry = true;
             compiled = compile(world, options, stats, memo);
             memo.live_blank_entry = false;
@@ -2735,6 +2739,7 @@ fn query_live(world: &mut World, options: &Options, stats: &mut Stats, memo: &mu
             unresolved = Some(problem);
         }
     }
+    if let Some(stamps) = guard { structure::consistency::verify(world, &stamps)?; }
     stats.mark("live_compile")?;
     let mut rendered: Vec<String> = Vec::new();
     let mut problems: Vec<crate::semantic_facts::Problem> = Vec::new();

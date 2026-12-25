@@ -9,7 +9,9 @@ compiler=$(realpath "${1:-target/valvalia}")
 fixture=$(realpath "$(mktemp -d target/query-live.XXXXXX)")
 trap 'rm -rf "$fixture"' EXIT
 umask 077
-expected=33
+export XDG_CACHE_HOME="$fixture/cache"
+mkdir "$XDG_CACHE_HOME"
+expected=39
 cases=0
 name=setup
 fail() {
@@ -497,6 +499,100 @@ begin library-problem-owner
 ask "${library[@]}" --kind problems
 has $'"value@main"\tlevel=compiler\tfact=refused'
 has 'line=5 column='
+
+# Comparing two questions with identical argv also checks command text, logical
+# page counts and the live cursor. A relative XDG path disables this cache.
+catalog() {
+    local reused=$1
+    shift
+    "$compiler" query "$@" --stats > "$fixture/out" 2> "$fixture/error" || fail "query $*"
+    has "\"live_catalog_reused\":$reused" error
+}
+fresh_match() {
+    XDG_CACHE_HOME=relative "$compiler" query "$@" --stats > "$fixture/next.out" 2> "$fixture/next.error" || fail "fresh query $*"
+    has '"live_catalog_reused":0' next.error
+    cmp "$fixture/out" "$fixture/next.out" || fail "answers differ: query $*"
+}
+
+begin catalog-refused
+catalog 1 "${library[@]}" --kind problems
+has 'current-check=refused'
+has '"check_attempts":0' error
+fresh_match "${library[@]}" --kind problems
+
+# A small explicit library exercises both roots without another full std build.
+begin catalog-checked
+export XDG_CACHE_HOME="$fixture/explicit-cache"
+tree="$fixture/tree"
+lib="$fixture/lib"
+mkdir -p "$tree/side" "$lib"
+printf '%s\n' 'pub fn token() -> i64 { 7 }' > "$lib/lib.vva"
+printf '%s\n' 'mod side;' 'pub fn main() -> i64 { side::get() }' > "$tree/main.vva"
+printf '%s\n' 'pub fn get() -> i64 { 1 }' 'pub fn text() -> usize { include_str!("note").len() }' > "$tree/side.vva"
+printf 'alpha' > "$tree/note"
+project=(main.vva --source-dir "$tree" --library-dir "$lib")
+outline=("${project[@]}" --kind file-outline --id side.vva --limit 1)
+catalog 0 "${outline[@]}"
+has 'current-check=passed'
+cursor=$(sed -n 's/.*\tcursor=\([0-9a-f]*\) .*/\1/p' "$fixture/out")
+[[ -n $cursor ]] || fail 'first page lacks a cursor'
+catalog 1 "${outline[@]}" --cursor "$cursor"
+has '"check_attempts":1' error
+fresh_match "${outline[@]}" --cursor "$cursor"
+catalog 1 "${project[@]}" --kind callers --id side::get
+has $'level=checked-ir\tfact=callers'
+fresh_match "${project[@]}" --kind callers --id side::get
+
+begin catalog-damage
+pages=("$XDG_CACHE_HOME"/valvalia/live-query/semantic-container-v3-*)
+[[ ${#pages[@]} == 1 && -f ${pages[0]} ]] || fail 'expected one container'
+# Damage only the root page, leaving the authenticated manifest and length intact.
+printf '\377' | dd of="${pages[0]}" conv=notrunc bs=1 seek=$(($(stat -c %s "${pages[0]}") - 1)) status=none
+catalog 0 "${outline[@]}"
+fresh_match "${outline[@]}"
+catalog 1 "${outline[@]}"
+plans=("$XDG_CACHE_HOME"/valvalia/live-query/live-catalog-*)
+[[ ${#plans[@]} == 1 && -f ${plans[0]} ]] || fail 'expected one input plan'
+: > "${plans[0]}"
+catalog 0 "${outline[@]}"
+fresh_match "${outline[@]}"
+
+begin catalog-options
+XDG_CACHE_HOME="$fixture/disabled" catalog 0 "${outline[@]}" --no-store
+XDG_CACHE_HOME="$fixture/disabled" catalog 0 "${outline[@]}" --store-bytes 0
+[[ ! -e "$fixture/disabled" ]] || fail 'disabled cache was created'
+XDG_CACHE_HOME="$fixture/tiny" catalog 0 "${outline[@]}" --store-bytes 1
+fresh_match "${outline[@]}" --store-bytes 1
+catalog 0 "${outline[@]}" --debug-assertions off
+catalog 1 "${outline[@]}"
+
+begin catalog-content
+# Preserve size and mtime for an include, a module, a library and the entry.
+for file in "$tree/note" "$tree/side.vva" "$lib/lib.vva" "$tree/main.vva"; do
+    cp -p "$file" "$fixture/before"
+    case "$file" in
+        "$tree/note") printf 'bravo' > "$file" ;;
+        "$tree/side.vva") sed -i 's/{ 1 }/{ 2 }/' "$file" ;;
+        "$lib/lib.vva") sed -i 's/{ 7 }/{ 8 }/' "$file" ;;
+        "$tree/main.vva") sed -i 's/side::get()/side::get( )/;s/ { / {/' "$file" ;;
+    esac
+    touch -r "$fixture/before" "$file"
+    [[ $(stat -c %s "$fixture/before") == "$(stat -c %s "$file")" ]] || fail 'fixture size changed'
+    catalog 0 "${outline[@]}"
+    fresh_match "${outline[@]}"
+done
+
+begin catalog-absence
+cp "$tree/side.vva" "$tree/side/mod.vva"
+catalog 0 "${project[@]}" --kind problems
+has 'E_MODULE_AMBIGUOUS'
+has 'indexed=library-only'
+catalog 1 "${project[@]}" --kind problems
+fresh_match "${project[@]}" --kind problems
+rm "$tree/side/mod.vva"
+catalog 0 "${project[@]}" --kind problems
+has 'current-check=passed'
+fresh_match "${project[@]}" --kind problems
 
 [[ $cases == "$expected" ]] || { echo "query-live ran $cases cases, expected $expected" >&2; exit 1; }
 echo "ok query-live cases=$cases; expected=$expected complete"

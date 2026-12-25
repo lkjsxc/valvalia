@@ -149,6 +149,7 @@ fn rust_bindings(input: &Path, text: String) -> String {
         ("src/source.vva", "File"),
         ("src/native/records.vva", "File, World"),
         ("src/native/units/image_tables.vva", "File"),
+        ("src/check/driver/live_catalog.vva", "Directory, World"),
         ("src/check/driver/uefi.vva", "World"),
         ("src/check/driver/trace.vva", "World"),
         ("src/check/driver/units/inputs_disk.vva", "File"),
@@ -164,7 +165,7 @@ fn rust_bindings(input: &Path, text: String) -> String {
     }
     if input.ends_with("src/check/driver.vva") {
         out.push_str("\nuse crate::host::{Child, Clock, Directory, File, Listener, Process, World};\n");
-        for module in ["structure", "units", "help", "uefi", "trace", "unnoticed"] {
+        for module in ["structure", "units", "help", "uefi", "trace", "unnoticed", "live_catalog"] {
             out = out.replace(&format!("\nmod {module};\n"),
                 &format!("\n#[path = \"driver/{module}.rs\"]\nmod {module};\n"));
         }

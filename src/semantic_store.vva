@@ -150,7 +150,9 @@ pub(crate) fn container(store: &mut store::Store, selector: &str, source: &str, 
     let mut count = 0usize;
     for (name, lines) in facts.records {
         let record = records.len();
-        let lines = stored(&name, lines);
+        // Internal lookup values can be arbitrary file names, including a
+        // leading tab. Only fact lines have a quoted identity to abbreviate.
+        let lines = if live && name.starts_with('@') { lines } else { stored(&name, lines) };
         count += lines.len();
         let mut at = 0usize; let mut number = 0usize;
         loop {
@@ -208,7 +210,7 @@ pub fn open<Q: store::QueryAccess>(store: &mut Q, selector: &str, requested: &Op
 }
 
 /// Live cursors name a position in the source regardless of where the pages came from.
-pub struct Live { pub cache: Option<store::Store> }
+pub struct Live { pub cache: Option<store::Store>, pub damaged: bool }
 fn live_cursor_digest(question: &str, payload: &[u8]) -> [u8; 32] {
     let mut bytes = b"valvalia-live-cursor-1"[..].to_vec();
     store::push_bytes(&mut bytes, question.as_bytes());
@@ -235,7 +237,7 @@ impl store::QueryAccess for Live {
         for index in 0usize..32usize { if expected[index] != bytes[index] { return None; } }
         Some(payload.to_vec())
     }
-    fn invalidate_query_snapshot(&mut self, _identity: &str, _selector: &str) {}
+    fn invalidate_query_snapshot(&mut self, _identity: &str, _selector: &str) { self.damaged = true; }
 }
 /// The snapshot record of a live answer: its identity is the digest of the source read.
 pub fn live_snapshot(source: &str, facts: usize) -> Snapshot {
@@ -400,7 +402,9 @@ impl Reader {
         let mut lines = Vec::new();
         for _ in 0usize..count {
             let line = reader.text().ok_or("E_QUERY_INDEX malformed fact line")?;
-            if line.starts_with("\t") { lines.push(format!("{}{line}", semantic::quote(identity))); }
+            if line.starts_with("\t") && (self.refused.is_none() || !kind.starts_with('@')) {
+                lines.push(format!("{}{line}", semantic::quote(identity)));
+            }
             else { lines.push(line); }
         }
         if !reader.done() { return Err("E_QUERY_INDEX trailing fact bytes".to_string()); }

@@ -1,6 +1,6 @@
 //! Disposable live facts. This store never enters Memo.store, so even a valid
 //! catalog cannot supply a check result, executable, or published snapshot.
-use super::{check_reusing, live_answer, structure, Memo, Options, Stats};
+use super::{check_reusing, live_answer, Memo, Options, Stats};
 use crate::{check, driver_host, ir_binary, semantic_facts, semantic_store, sha256, store};
 
 fn child(parent: &mut Directory, name: &str) -> Option<Directory> {
@@ -19,7 +19,15 @@ fn cache_root(world: &mut World) -> Option<Directory> {
         let path = String::from_utf8(value).ok()?;
         if !path.is_empty() {
             if !path.starts_with('/') { return None; }
-            return world.directory(&path).ok();
+            return match world.directory(&path) {
+                Ok(directory) => Some(directory),
+                Err(2i64) => {
+                    let (parent, name) = super::location(&path);
+                    let mut root = world.directory(&parent).ok()?;
+                    child(&mut root, &name)
+                }
+                Err(_) => None,
+            };
         }
     }
     let home = driver_host::environment_value(world, b"HOME").ok()?;
@@ -76,10 +84,8 @@ pub(super) fn load(world: &mut World, options: &Options, stats: &mut Stats, memo
     if !input.done() || (problems.is_empty() && (ir.is_empty() || !first.is_empty())) { return None; }
     let snapshot = semantic_store::open(cache, request, &Some(identity)).ok()?;
     if snapshot.checked_ir != sha256::hex_digest(&ir) { return None; }
-    let stamps = structure::consistency::capture(world, options).ok()?;
     if !first.is_empty() && !memo.inputs_match(world, &first, stats) { return None; }
     if !memo.inputs_match(world, &inputs, stats) { return None; }
-    structure::consistency::verify(world, &stamps).ok()?;
     let _ = stats.mark("live_catalog_inputs");
     if !ir.is_empty() {
         let program = ir_binary::read(&ir)?;
@@ -90,10 +96,7 @@ pub(super) fn load(world: &mut World, options: &Options, stats: &mut Stats, memo
     let source = snapshot.source.clone();
     let mut reader = semantic_store::Reader::cached(snapshot, !problems.is_empty());
     let answer = live_answer(access, &mut reader, &source, &problems, !first.is_empty(), &unreferenced, options);
-    if let Err(problem) = &answer {
-        if problem.starts_with("E_QUERY_INDEX") { return None; }
-    }
-    Some(answer)
+    if access.damaged { None } else { Some(answer) }
 }
 
 pub(super) fn save(cache: &mut store::Store, request: &str, source: &str, memo: &Memo,
