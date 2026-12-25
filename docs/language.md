@@ -1879,6 +1879,11 @@ Members that the compiler provides
 [only their own type](../tests/conformance/trait_paths/reject_provided_owner.vva), and a view
 [keeps the loan](../tests/conformance/trait_paths/reject_provided_loan.vva). They come
 [before a trait's member](../tests/conformance/trait_paths/provided_first.vva) of the same name.
+`<[T]>::len` and `<Name>::new` name a member
+[of the type in the brackets](../tests/conformance/trait_paths/type_owner.vva). In
+`Option::as_mut(&mut value)` the
+[first argument gives the receiver](../tests/conformance/trait_paths/exclusive_members.vva),
+not the declared type of the result.
 
 Const `usize` parameters are supported on structs, enums, free functions,
 inherent functions and implementation blocks whose receiver or trait arguments

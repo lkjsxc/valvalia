@@ -1,0 +1,19 @@
+// expect: value 4837
+// witness: {}
+// The context names only the result: the receiver is what the first argument lends.
+pub fn probe() -> i64 {
+    let mut values = vec![7usize, 3];
+    let view: &mut [usize] = Vec::as_mut_slice(&mut values);
+    view.swap(0, 1);
+    let mut boxed = Box::new(7usize);
+    *Box::as_mut(&mut boxed) += 1;
+    let mut one: Option<usize> = Some(2);
+    let inner: Option<&mut usize> = Option::as_mut(&mut one);
+    *inner.unwrap() += 2;
+    let result: Result<usize, String> = Ok(7);
+    let lent: Result<&usize, &String> = Result::as_ref(&result);
+    let mapped: Option<String> = Option::map(one, |n| format!("{n}"));
+    let mut total = values[0] * 10 + *lent.unwrap() + *boxed * 100;
+    if mapped.unwrap() == "4" { total += one.unwrap() * 1000; }
+    total as i64
+}

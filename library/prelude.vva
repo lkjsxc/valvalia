@@ -1,5 +1,5 @@
 //! The source prelude. These enums own their payloads and work with affine values.
-pub use crate::convert::{AsRef, From, Into, TryFrom, TryInto};
+pub use crate::convert::{AsMut, AsRef, From, Into, TryFrom, TryInto};
 pub use crate::borrow::ToOwned;
 pub use crate::slice::SliceIterMut;
 pub use crate::string::ToString;
@@ -9,7 +9,7 @@ pub use crate::sequence::{
     SequencePrefix, SliceClone, SliceCopy, SliceSplitSource, SliceParts, SliceGroups, VecAccess, VecAccessMut, VecClear,
     VecContains, VecExtend, VecMutate, VecRemove, VecSort, VecSortByKey,
     VecReshape, VecResize, VecDedup, VecSortBy, VecSortUnstable, SlicePermute, SliceSort,
-    SliceViews, ArrayMap, SliceSearch, VecExtract, SliceAsciiTrim, VecPaths,
+    SliceViews, ArrayMap, SliceSearch, VecExtract, SliceAsciiTrim, SlicePaths, VecPaths,
 };
 pub use crate::str::{ParseInteger, SplitAsciiWhitespaceSource, TextPaths, TextView};
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

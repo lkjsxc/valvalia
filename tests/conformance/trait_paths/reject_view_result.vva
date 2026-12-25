@@ -1,0 +1,3 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0308"}
+pub fn probe() -> usize { let value: Option<usize> = Some(4); let lent: Option<&u8> = Option::as_ref(&value); lent.is_some() as usize }

@@ -231,6 +231,7 @@ impl Infer<'_, '_> {
         let provider_name = match &shape {
             Shape::Atom(primitive) => super::super::primitive_methods::path_provider(primitive, name),
             Shape::Vec(_) => super::super::primitive_methods::path_provider("Vec", name),
+            Shape::Slice(_) => super::super::primitive_methods::path_provider("[]", name),
             _ => None,
         };
         let provider = match provider_name {

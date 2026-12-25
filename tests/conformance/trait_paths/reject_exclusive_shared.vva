@@ -1,0 +1,3 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0308"}
+pub fn probe() -> usize { let mut values = vec![1usize, 2]; let view: &mut [usize] = Vec::as_mut_slice(&values); view[0] = 3; values[0] }

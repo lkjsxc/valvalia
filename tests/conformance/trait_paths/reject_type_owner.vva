@@ -1,0 +1,3 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0308"}
+pub fn probe() -> usize { let values = [1usize, 2]; <[u8]>::len(&values) }

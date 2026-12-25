@@ -176,7 +176,10 @@ pub(super) fn provider(primitive: &str, name: &str) -> Option<(&'static str, &'s
 /// for a path. They come before a trait's member, as a type's own members do.
 pub(super) fn path_provider(primitive: &str, name: &str) -> Option<(&'static str, &'static str)> {
     if primitive == "Vec" {
-        return if matches!(name, "len" | "push" | "pop" | "as_slice") { Some(("sequence", "VecPaths")) } else { None };
+        return if matches!(name, "len" | "push" | "pop" | "as_slice" | "as_mut_slice") { Some(("sequence", "VecPaths")) } else { None };
+    }
+    if primitive == "[]" {
+        return if name == "len" { Some(("sequence", "SlicePaths")) } else { None };
     }
     if primitive == "str" {
         return if matches!(name, "len" | "is_empty" | "as_bytes" | "is_ascii" | "eq_ignore_ascii_case"

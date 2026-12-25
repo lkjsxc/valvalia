@@ -1,0 +1,19 @@
+// expect: value 6421
+// witness: {}
+// `<[T]>::member` names a member of the type itself, as the path of a named type does.
+struct Shelf { books: usize }
+impl Shelf {
+    fn new(books: usize) -> Shelf { Shelf { books } }
+    fn twice() -> usize { <Self>::new(2).books * 2 }
+}
+trait Unit { fn unit() -> usize; }
+impl Unit for Shelf { fn unit() -> usize { 6 } }
+fn unit<T: Unit>() -> usize { <T>::unit() }
+pub fn probe() -> i64 {
+    let mut values = [2usize, 1];
+    let count = <[usize]>::len(&values);
+    <[usize]>::reverse(&mut values);
+    let mut total = values[0] + count * 10;
+    if <str>::len("ab") == 2 { total += Shelf::twice() * 100; }
+    (total + unit::<Shelf>() * 1000) as i64
+}

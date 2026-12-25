@@ -456,6 +456,7 @@ impl super::Builder<'_, '_> {
             (Some(primitive), _) => super::primitive_methods::path_provider(primitive, name),
             (None, super::ir::TypeKind::Str) => super::primitive_methods::path_provider("str", name),
             (None, super::ir::TypeKind::Vec { .. }) => super::primitive_methods::path_provider("Vec", name),
+            (None, super::ir::TypeKind::Slice { .. }) => super::primitive_methods::path_provider("[]", name),
             _ => None,
         };
         let provider = match provider_name {

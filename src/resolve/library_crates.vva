@@ -101,7 +101,7 @@ impl Resolver<'_> {
 // The ordinary declarations for these traits live in the shared source library.
 // Rust's allocation and other std prelude extensions are omitted.
 pub(super) fn core_prelude_name(name: &str) -> bool {
-    matches!(name, "Default" | "AsRef" | "From" | "Into" | "Option" | "Result" | "Iterator"
+    matches!(name, "Default" | "AsMut" | "AsRef" | "From" | "Into" | "Option" | "Result" | "Iterator"
         | "IntoIterator" | "FromIterator" | "DoubleEndedIterator" | "ExactSizeIterator" | "Extend")
 }
 

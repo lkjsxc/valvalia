@@ -2974,13 +2974,13 @@ impl Parser {
         let span = self.token().span;
         if self.lt() {
             let receiver = self.ty()?;
-            self.expect("as")?;
-            let trait_ty = self.ty()?;
+            // `<[usize]>::len` names a member of the type itself.
+            let trait_ty = if self.take("as") { Some(self.ty()?) } else { None };
             self.gt()?;
             self.expect("::")?;
             let member_span = self.token().span;
             let name = self.ident()?;
-            let mut path = Path { qualification: Some(QualifiedPath { receiver, trait_ty: Some(trait_ty), member_span }),
+            let mut path = Path { qualification: Some(QualifiedPath { receiver, trait_ty, member_span }),
                 bindings: Vec::new(), declaration: None, name, args: Vec::new() };
             while self.take("::") {
                 if self.at_lt() {

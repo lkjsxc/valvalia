@@ -6,6 +6,9 @@ use crate::num::{TryFromIntError, __valvalia_out_of_range};
 pub trait AsRef<T: ?Sized> {
     fn as_ref(&self) -> &T;
 }
+pub trait AsMut<T: ?Sized> {
+    fn as_mut(&mut self) -> &mut T;
+}
 pub trait From<T>: Sized {
     fn from(value: T) -> Self;
 }
@@ -248,6 +251,7 @@ impl From<char> for u64 {
 }
 
 impl<T> AsRef<T> for Box<T> { fn as_ref(&self) -> &T { &**self } }
+impl<T> AsMut<T> for Box<T> { fn as_mut(&mut self) -> &mut T { &mut **self } }
 
 // Integer conversions between every pair of widths. The pairs with a lossless
 // From (and each type with itself) cannot fail, as in Rust. The others succeed

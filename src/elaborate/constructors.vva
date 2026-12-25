@@ -19,6 +19,17 @@ fn parameters(source: &a::Program, declaration: a::DeclarationId) -> Vec<a::Gene
 }
 
 impl Builder<'_, '_> {
+    /// The receiver that inference found for `Owner::method(value, ..)`.
+    pub(super) fn path_receiver(&self, call: a::ExprId, owner: &str) -> Option<(usize, usize)> {
+        let application = self.inferred.method_applications.get(&call)?;
+        let parameter = self.compiler.source.functions[application.method].params.first()?;
+        if parameter.name != "self" { return None; }
+        let receiver = *application.arguments.get(&"Self".to_string())?;
+        if self.compiler.applications.get(&receiver).is_some_and(|(name, _)| name == owner) {
+            Some((receiver, application.method))
+        } else { None }
+    }
+
     fn constructor_type_arguments(&self, arguments: &[a::TypeId]) -> Vec<a::TypeId> {
         let mut types = Vec::new();
         for id in arguments {

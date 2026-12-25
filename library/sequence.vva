@@ -173,12 +173,23 @@ pub trait VecPaths<T> {
     fn push(&mut self, value: T);
     fn pop(&mut self) -> Option<T>;
     fn as_slice<'a>(&'a self) -> &'a [T];
+    fn as_mut_slice<'a>(&'a mut self) -> &'a mut [T];
 }
 impl<T> VecPaths<T> for Vec<T> {
     fn len(&self) -> usize { self.len() }
     fn push(&mut self, value: T) { self.push(value); }
     fn pop(&mut self) -> Option<T> { self.pop() }
     fn as_slice<'a>(&'a self) -> &'a [T] { self.as_slice() }
+    fn as_mut_slice<'a>(&'a mut self) -> &'a mut [T] { self.as_mut_slice() }
+}
+
+/// The same for a slice: `<[usize]>::len(&values)`.
+#[doc(hidden)]
+pub trait SlicePaths<T> {
+    fn len(&self) -> usize;
+}
+impl<T> SlicePaths<T> for [T] {
+    fn len(&self) -> usize { self.len() }
 }
 
 /// Equality search borrows its elements and stops at the first match.
