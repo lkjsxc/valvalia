@@ -78,7 +78,7 @@ fn usage() -> &'static str {
 }
 
 fn delta() -> &'static str {
-    "valvalia: .vva source, .vvair checked IR; Rust-shaped syntax with its own library and authority.\n\nFrequent accepted forms, ordered by the retained diagnostic cases:\n1. Inference: annotate Option<T>, BTreeSet<T>, closure inputs/results and Vec elements; for empty ForeignCommand arguments, first bind a typed Vec<Vec<u8>> local, then borrow it. Use a typed empty array and explicit slices for unequal byte-array branches.\n2. Iteration and collections: borrow arrays as &values[..]; use vec![...] for owned iteration and an index loop with a fresh borrow for &mut Vec<T>. Array methods use values[..] or &mut values[..].\n3. Borrows: end a view in a lexical block before replacing or returning its owner; read receiver fields before a mutable call; use &mut *value for a repeated generic reborrow.\n4. Text: String offers its str methods directly, including trim (Unicode White_Space), split and parse; compare Vec<u8> with byte strings through value.as_slice().\n5. Source forms: keep literal const declarations at module scope, escape byte strings instead of br literals, and keep shared test helpers unconditional (cfg(test) is excluded). Selected trait defaults use their declared bodies; unsupported default forms require an explicit impl method.\n6. Views: Box, Vec and arrays can hold shared views. Keep their owners live until the containers and copied views end.\n7. Effects: name affine entry capabilities and grant each one; a path cannot authorize a foreign child. A sole World entry declares full host authority.\n8. Failures: match Result errors explicitly when errno and the caller site matter; generic unwrap has no error-formatting authority. Use char::from_u32 and handle invalid scalars.\n\ncheck prints the accepted rewrite at its rejection. VALVALIA_EDITS uses byte ranges in that exact input; apply one nonoverlapping set, then check again.\n"
+    "valvalia: .vva source, .vvair checked IR; Rust-shaped syntax with its own library and authority.\n\nFrequent accepted forms, ordered by the retained diagnostic cases:\n1. Inference: annotate Option<T>, BTreeSet<T>, closure inputs/results and Vec elements; for empty ForeignCommand arguments, first bind a typed Vec<Vec<u8>> local, then borrow it. Use a typed empty array and explicit slices for unequal byte-array branches.\n2. Iteration and collections: borrow arrays as &values[..]; use vec![...] for owned iteration and an index loop with a fresh borrow for &mut Vec<T>. Array methods use values[..] or &mut values[..].\n3. Borrows: end a view in a lexical block before replacing or returning its owner; read receiver fields before a mutable call; use &mut *value for a repeated generic reborrow.\n4. Text: String offers its str methods directly, including trim (Unicode White_Space), split and parse; compare Vec<u8> with byte strings through value.as_slice().\n5. Source forms: keep literal const declarations at module scope, escape byte strings instead of br literals, and keep helpers of // expect: cases unconditional (cfg(test) holds only while valvalia test runs #[test] functions). Selected trait defaults use their declared bodies; unsupported default forms require an explicit impl method.\n6. Views: Box, Vec and arrays can hold shared views. Keep their owners live until the containers and copied views end.\n7. Effects: name affine entry capabilities and grant each one; a path cannot authorize a foreign child. A sole World entry declares full host authority.\n8. Failures: match Result errors explicitly when errno and the caller site matter; generic unwrap has no error-formatting authority. Use char::from_u32 and handle invalid scalars.\n\ncheck prints the accepted rewrite at its rejection. VALVALIA_EDITS uses byte ranges in that exact input; apply one nonoverlapping set, then check again.\n"
 }
 
 fn options(bytes: Vec<Vec<u8>>) -> Result<Options, String> {
@@ -1014,6 +1014,9 @@ fn load_runtime_configured(
     prepare_runtime(code, path, configuration)
 }
 fn prepare_runtime(code: String, actual_path: &str, configuration: ast::BuildConfiguration) -> Result<runtime::Runtime, String> {
+    // The runtime is its own root, but it is never the crate under test.
+    let mut configuration = configuration;
+    configuration.test = false;
     let providers: Vec<MacroProviderInput> = Vec::new();
     let mut parsed = source::load_report_with_providers("$runtime/runtime.vva", None, &providers, configuration, &mut |path: &str| {
         if path == "$runtime/runtime.vva" {
@@ -1417,6 +1420,46 @@ fn run_test(world: &mut World, checked: &crate::check::Selection, runtime: &mut 
     }
     ensure_runtime(world, options, runtime, memo)?;
     native_run(world, checked, runtime.as_ref().unwrap(), index, options, true, stats, memo)
+}
+
+/// Run every #[test] function of a checked program on each engine: how many ran, and whether one failed.
+fn run_tests(world: &mut World, options: &Options, checked: &crate::check::Selection, runtime: &mut Option<runtime::Runtime>,
+    stats: &mut Stats, memo: &mut Memo) -> Result<(usize, bool), String> {
+    let mut count = 0usize;
+    let mut failed = false;
+    for (index, function) in checked.original().program().functions.iter().enumerate() {
+        if !function.test {
+            continue;
+        }
+        validate_entry(checked.original().program(), index)?;
+        let written = unnoticed::written(checked.original().program(), index);
+        for engine in &options.engines {
+            let outcome = match written {
+                None => run_test(world, checked, runtime, index, options, engine, stats, memo)?,
+                Some((report, trace)) => {
+                    let granted = unnoticed::granted(options, engine);
+                    let mut outcome = run_test(world, checked, runtime, report, &granted, engine, stats, memo)?;
+                    if unnoticed::trapped(&outcome) {
+                        let repeated = run_test(world, checked, runtime, trace, &granted, engine, stats, memo)?;
+                        unnoticed::located(&mut outcome, &repeated);
+                    }
+                    outcome
+                }
+            };
+            count += 1;
+            if outcome.status != 0 || !outcome.diagnostic.is_empty() {
+                failed = true;
+                world.stderr().write(
+                    format!("FAIL {} {} {engine}\n", options.path, function.name).as_bytes(),
+                );
+                deliver(world, outcome, true);
+            } else if written.is_some() {
+                world.stdout().write(format!("{engine}: ").as_bytes());
+                world.stdout().write(&outcome.stdout);
+            }
+        }
+    }
+    Ok((count, failed))
 }
 
 fn native_run(
@@ -2294,14 +2337,28 @@ fn execute(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut M
             let checked = compile(world, &configured, stats, memo)?;
             let selected = checked_entry(checked.original().program(), &configured.entry)?;
             prepare_grants(checked.original().program(), selected, &configured)?;
+            let mut case = options.clone();
+            case.entry = None;
+            case.grants.clear();
+            case.program = None;
+            case.source_directory = Some(plan.directory.clone());
+            case.output = None;
+            // CASES selects what runs; an empty list means the #[test] functions of SOURCE.
+            if plan.cases.is_empty() {
+                case.path = plan.source.clone();
+                case.configuration.test = true;
+                let tested = compile(world, &case, stats, memo)?;
+                let mut runtime = None;
+                let (count, failed) = run_tests(world, &case, &tested, &mut runtime, stats, memo)?;
+                if failed { return Ok(1); }
+                if count == 0usize {
+                    return Err(format!("{}: E_TEST nothing to test: {} has no #[test] function and CASES is empty", plan.manifest, plan.source));
+                }
+                world.stdout().write(format!("ok program {}: {count} tests\n", plan.manifest).as_bytes());
+                return Ok(0);
+            }
             for path in &plan.cases {
-                let mut case = options.clone();
                 case.path = path.clone();
-                case.entry = None;
-                case.grants.clear();
-                case.program = None;
-                case.source_directory = Some(plan.directory.clone());
-                case.output = None;
                 let status = execute_source(world, &case, stats, memo)?;
                 if status != 0 { return Ok(status); }
             }
@@ -2371,10 +2428,16 @@ fn execute_source(world: &mut World, options: &Options, stats: &mut Stats, memo:
     if options.command == "test" && options.source_directory.is_some() {
         scoped_input(&options.path)?;
     }
-    if options.command == "test" && crate::test_runner::has_cases(world, &options.path, &options.source_directory, options.input_bytes)? {
+    if options.command == "test" && !options.configuration.test && crate::test_runner::has_cases(world, &options.path, &options.source_directory, options.input_bytes)? {
         return crate::test_runner::run_stored(world, &options.path, options.jobs, &options.engines,
             &options.source_directory, &options.library_directory, &options.store_directory, &options.store_key,
             options.stats, options.inline_limit, options.also_default, options.store_bytes, options.input_bytes, options.no_library, options.configuration, options.stack_bytes);
+    }
+    if options.command == "test" && !options.configuration.test {
+        // No expectation cases: run the file's #[test] functions, with cfg(test) on as under cargo test.
+        let mut tested = options.clone();
+        tested.configuration.test = true;
+        return execute_source(world, &tested, stats, memo);
     }
     if options.command == "batch" {
         return batch(world, options, stats, memo);
@@ -2572,46 +2635,10 @@ fn execute_source(world: &mut World, options: &Options, stats: &mut Stats, memo:
         return Ok(0);
     }
     if options.command == "test" {
-        let mut count = 0usize;
-        let mut failed = false;
-        for (index, function) in checked.original().program().functions.iter().enumerate() {
-            if !function.test {
-                continue;
-            }
-            validate_entry(checked.original().program(), index)?;
-            let written = unnoticed::written(checked.original().program(), index);
-            for engine in &options.engines {
-                let outcome = match written {
-                    None => run_test(world, &checked, &mut runtime, index, options, engine, stats, memo)?,
-                    Some((report, trace)) => {
-                        let granted = unnoticed::granted(options, engine);
-                        let mut outcome = run_test(world, &checked, &mut runtime, report, &granted, engine, stats, memo)?;
-                        if unnoticed::trapped(&outcome) {
-                            let repeated = run_test(world, &checked, &mut runtime, trace, &granted, engine, stats, memo)?;
-                            unnoticed::located(&mut outcome, &repeated);
-                        }
-                        outcome
-                    }
-                };
-                count += 1;
-                if outcome.status != 0 || !outcome.diagnostic.is_empty() {
-                    failed = true;
-                    world.stderr().write(
-                        format!("FAIL {} {} {engine}\n", options.path, function.name).as_bytes(),
-                    );
-                    deliver(world, outcome, true);
-                } else if written.is_some() {
-                    world.stdout().write(format!("{engine}: ").as_bytes());
-                    world.stdout().write(&outcome.stdout);
-                }
-            }
-        }
-        if failed {
-            return Ok(1);
-        }
-        world
-            .stdout()
-            .write(format!("ok {count} tests\n").as_bytes());
+        let (count, failed) = run_tests(world, options, &checked, &mut runtime, stats, memo)?;
+        if failed { return Ok(1); }
+        if count == 0usize { return Err(format!("{}: E_TEST nothing to test: no #[test] function and no // expect: line", options.path)); }
+        world.stdout().write(format!("ok {count} tests\n").as_bytes());
         return Ok(0);
     }
     let selected = checked_entry(checked.original().program(), &options.entry)?;
@@ -3117,7 +3144,7 @@ fn request_key(options: &Options) -> String {
     store::push_word(&mut out, options.no_library as usize);
     store::push_word(&mut out, options.configuration.debug_assertions as usize);
     store::push_word(&mut out, options.configuration.doctest as usize);
-    store::push_word(&mut out, options.configuration.doc as usize);
+    store::push_word(&mut out, options.configuration.purpose());
     store::push_word(&mut out, options.profile as usize);
     store::push_word(&mut out, options.roundtrip as usize);
     match options.inline_limit {
@@ -3511,7 +3538,7 @@ fn compile_snapshot(
     store::push_word(&mut pack_context, options.no_library as usize);
     store::push_word(&mut pack_context, options.configuration.debug_assertions as usize);
     store::push_word(&mut pack_context, options.configuration.doctest as usize);
-    store::push_word(&mut pack_context, options.configuration.doc as usize);
+    store::push_word(&mut pack_context, options.configuration.purpose());
     let pack_prefix = sha256::hex_digest(&pack_context);
     // Keep authored-file packs provisional until the source reads finish.
     let mut parse_groups: Vec<ParseGroup> = Vec::new();

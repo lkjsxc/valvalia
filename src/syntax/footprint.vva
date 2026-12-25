@@ -90,7 +90,7 @@ impl Parser {
         if !inner && ((lint_attribute(name) || matches!(name, "inline" | "cold"
                 | "must_use" | "deprecated" | "rustfmt::skip")) && input.value.is_none()
             || name == "cfg" && input.parentheses
-                && cfg_value(&input.attribute.args, span, self.program.configuration) == Ok(true)) {
+                && cfg_value(&input.attribute.args, span, self.configuration()) == Ok(true)) {
             return Ok(());
         }
         Err(Diagnostic::new(span, "E_UNSUPPORTED", "attribute has an open declaration footprint"))

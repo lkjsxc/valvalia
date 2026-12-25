@@ -324,6 +324,12 @@ fn fixed_topology_vectors() {
     let doc_1_1 = elaborate::incremental::fingerprint(&program, &inputs, &included).unwrap();
     assert_eq!(doc_1_1.shape, "435c4ba817c5301b062e425ce8f28015de1869b18a7934415c4cc8b1c39a8272", "explicit doc topology 1/1");
     assert_eq!(enabled.bodies, doc_1_1.bodies, "doc preserves body hashes");
+    // cfg(test) shares the doc word and still separates every combination.
+    program.configuration.test = true;
+    let test_doc = elaborate::incremental::fingerprint(&program, &inputs, &included).unwrap();
+    program.configuration.doc = false;
+    let test_only = elaborate::incremental::fingerprint(&program, &inputs, &included).unwrap();
+    assert!(test_doc.shape != doc_1_1.shape && test_only.shape != doctest_on.shape && test_only.shape != test_doc.shape, "cfg(test) topology");
 
 }
 fn input_selection_and_extra_order() {

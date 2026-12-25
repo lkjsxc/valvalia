@@ -99,6 +99,8 @@ pub(crate) fn key_input(program: &Program, source: &str, file: FileId, scope: Mo
     put_bool(&mut out, &program.configuration.debug_assertions);
     put_bool(&mut out, &program.configuration.doctest);
     put_bool(&mut out, &program.configuration.doc);
+    // Only the crate under test reads cfg(test), so library entries stay shared.
+    put_bool(&mut out, &(program.configuration.test && program.scopes[scope].crate_root == 0usize));
     put_usize(&mut out, &file);
     put_usize(&mut out, &scope);
     let descriptor = program.files.get(file)?;

@@ -916,8 +916,10 @@ before resolution.
 Bare `cfg!(...)` returns an ordinary boolean; both branches of an ordinary `if`
 still undergo name, type, ownership and capability checking. Predicates compose
 through `all`, `any` and unary `not`, with comma separators and optional trailing
-commas. Existing target predicates describe Linux x86-64; cfg(test), cfg(doctest),
-cfg(doc) and feature predicates remain false in ordinary commands. Explicit doc=false
+commas. Existing target predicates describe Linux x86-64; cfg(doctest), cfg(doc)
+and feature predicates remain false in ordinary commands. cfg(test) holds in the
+tested crate while `valvalia test` runs #[test] functions, and nowhere else: not in
+the library, macro providers or files with `// expect:` cases. Explicit doc=false
 and doctest=false inputs are bound alongside debug_assertions in replay, snapshots,
 reusable units and edits; no documentation-generation mode is provided. String-valued
 doc and doctest remain explicit unsupported boundaries; Rust accepts them as unset
@@ -4177,7 +4179,7 @@ reproduction without Rust or Node. The optional witness lives under witness/.
 | valvalia build-child SOURCE --entry NAME --image-key KEY -o IMAGE; valvalia image-authority IMAGE --image-key KEY | Checked transfer-only image and authenticated canonical authority; verification retains a sealed executable File. See [child image ABI](child-image.md). |
 | valvalia build PATH [-o FILE]; valvalia build-entries SOURCE -o DIR --artifact NAME=ENTRY ... | Static executable(s); build defaults to PATH.elf and preserves an existing destination on rejection. Multi-entry checks one source/runtime snapshot and every entry/grant before publishing each NAME and its matched NAME.authority report. |
 | valvalia run PATH [--entry NAME] | Execute main, else probe, with native default or --engine interpreter. |
-| valvalia test PATH | Discover expectation cases or execute #[test]/IR test functions across native/interpreter routes; details on failure. Tests written by [`#[unnoticed_by]`](#changes-nobody-may-notice) also report when they pass. |
+| valvalia test PATH | Discover expectation cases or execute #[test]/IR test functions across native/interpreter routes; details on failure. A program directory runs its CASES, or the #[test] functions of its SOURCE when CASES is empty. Finding nothing to run is an error (E_TEST). Tests written by [`#[unnoticed_by]`](#changes-nobody-may-notice) also report when they pass. |
 | valvalia authority PATH | Entry grants and conservatively reachable operations/calls/owned cleanup, from checked IR alone. |
 | valvalia delta | Frequent accepted rewrites for a writer who knows Rust; ordered from retained diagnostic cases. |
 | valvalia build PATH --profile [--profile-ir IR]; valvalia profile FILE [--copy-sites --profile-ir IR --limit N --bytes B] | Sample CPU instruction/frame addresses to OUTPUT.samples.PID; optionally retain exact selected native IR. The default function/kind summary remains at most 40 lines. Explicit copy-site detail requires the matching companion and positive row/byte bounds; see [profile contract](ir.md#native-cpu-profiles-and-selected-ir). |

@@ -157,7 +157,7 @@ pub(super) fn encode(options: &Options, root: &str, raw: &[u8], request: &struct
     field(&mut out, &options.path);
     out.push(options.configuration.debug_assertions as u8);
     out.push(options.configuration.doctest as u8);
-    out.push(options.configuration.doc as u8);
+    out.push(options.configuration.purpose() as u8);
     out.push(options.no_library as u8);
     snapshot(&mut out, root, before, old, original)?;
     snapshot(&mut out, root, after, new, candidate)?;

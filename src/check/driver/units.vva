@@ -135,7 +135,7 @@ fn request_key(unit: &Definition, root: &str, options: &Options, entry: &str) ->
     store::push_word(&mut result, options.input_bytes);
     store::push_word(&mut result, options.configuration.debug_assertions as usize);
     store::push_word(&mut result, options.configuration.doctest as usize);
-    store::push_word(&mut result, options.configuration.doc as usize);
+    store::push_word(&mut result, options.configuration.purpose());
     sha256::hex_digest(&result)
 }
 fn dependencies(unit: &Definition, records: &mut Records) -> Result<Vec<Dependency>, String> {

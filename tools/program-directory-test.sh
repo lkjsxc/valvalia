@@ -158,6 +158,28 @@ reject literal-only 'SOURCE must be a string literal' build "$program"
 sed 's/GRANTS: \&\[\&str\]/GRANTS: bool/' "$work/manifest" > "$program/program.vva"
 reject manifest-type 'GRANTS must have type &[&str]' build "$program"
 
+# A test command that finds nothing to run fails, and cfg(test) modules are found.
+tested="$work/tested"
+mkdir "$tested"
+sed 's/GRANTS: .*/GRANTS: \&[\&str] = \&[];/; s/CASES: .*/CASES: \&[\&str] = \&[];/' "$work/manifest" > "$tested/program.vva"
+printf 'pub fn main() {}\n' > "$tested/main.vva"
+reject directory-without-tests 'E_TEST nothing to test' test "$tested" --no-store
+reject file-without-tests 'E_TEST nothing to test' test "$tested/main.vva" --no-store
+printf '#[cfg(test)] mod tests;\n#[cfg(not(test))] fn two() -> usize { 3 }\n#[cfg(test)] fn two() -> usize { 2 }\npub fn main() { assert_eq!(two(), 3); }\n' > "$tested/main.vva"
+for expected in 3 2; do
+    printf 'use crate::two;\n#[test] fn doubled() { assert!(cfg!(test)); assert_eq!(two(), %s); }\n' "$expected" > "$tested/tests.vva"
+    for target in "$tested" "$tested/main.vva"; do
+        # One store for both modes: check and run must not reuse the test configuration, nor the reverse.
+        "$compiler" run "$target" "${reuse[@]}" > "$work/output"
+        if [[ $expected == 3 ]]; then
+            reject "cfg-test-failure" 'FAIL' test "$target" "${reuse[@]}"
+        else
+            "$compiler" test "$target" "${reuse[@]}" > "$work/tests"
+            grep -Fq '2 tests' "$work/tests" || fail 'cfg(test) module did not run on both engines'
+        fi
+    done
+done
+
 # The same case name beneath two reviewed roots must keep distinct cache identity.
 for answer in 41 42; do
     rooted="$work/root-$answer"

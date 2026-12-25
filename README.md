@@ -118,6 +118,16 @@ const GRANTS: &[&str] = &["out", "clock", "listen=127.0.0.1:8080"];
 const CASES: &[&str] = &["cases"];
 ```
 
+All four constants are required; write `&[]` where there is nothing to list. The
+entry's parameters name the grants. An entry can instead take full host authority
+through a sole `World` parameter; its `GRANTS` list is then empty:
+
+```rust
+pub fn main(mut world: World) {
+    world.stdout().write(b"hello\n");
+}
+```
+
 Pass the directory to `check`, `ir`, `build`, `run`, `test`, or `authority` to
 use the reviewed source, entry and grants. Ordinary module discovery follows
 `SOURCE`. Source and case paths remain beneath the directory. Directory grant
@@ -128,8 +138,13 @@ entry, grant and source-root overrides reject instead of bypassing the review.
 Checking validates the entry and grants and is silent on success. IR export
 validates the same invocation before writing the checked source IR. Testing
 validates the invocation, then runs the listed case files or collections under
-the same reviewed Directory. A case's `reference:` path is relative to that
-Directory as well. The optional Rust witness takes standalone case paths.
+the same reviewed Directory. Each file in `CASES` is compiled as its own root, not
+as a module of `SOURCE`: `crate::` there names the case file, and a case declares
+the modules it uses with `mod`. List `SOURCE` itself to run its `#[test]`
+functions, including those in `#[cfg(test)] mod tests;`; an empty `CASES` runs them
+too. A listed file, or an empty list, that leads to no test at all is an error. A
+case's `reference:` path is relative to that Directory as well. The optional Rust
+witness takes standalone case paths.
 No manifest expression is executed. The default build output is
 `path/to/program/program.elf`; `-o` can select another artifact path.
 

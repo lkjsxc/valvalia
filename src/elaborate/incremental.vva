@@ -151,7 +151,7 @@ fn fingerprint_impl(source: &a::Program, inputs: &[(String, Vec<u8>)], included_
     let mut data = if relative { b"valvalia-front-relative-width-1"[..].to_vec() } else { b"valvalia-front-topology-10"[..].to_vec() };
     shape_word(&mut data, source.configuration.debug_assertions as usize);
     shape_word(&mut data, source.configuration.doctest as usize);
-    shape_word(&mut data, source.configuration.doc as usize);
+    shape_word(&mut data, source.configuration.purpose());
     let mut bodies = vec![String::new(); source.functions.len()];
     // Locate each path once without changing the first-match input contract.
     let mut first_input: BTreeMap<String, usize> = BTreeMap::new();

@@ -924,7 +924,8 @@ fn cfg_predicate(args: &[String], at: &mut usize, span: Span, configuration: Bui
         "debug_assertions" => Ok(configuration.debug_assertions),
         "doctest" => Ok(configuration.doctest),
         "doc" => Ok(configuration.doc),
-        "test" | "windows" => Ok(false),
+        "test" => Ok(configuration.test),
+        "windows" => Ok(false),
         "unix" => Ok(true),
         "false" if !spelling.starts_with("r#") => Ok(false),
         "true" if !spelling.starts_with("r#") => Ok(true),
@@ -1767,7 +1768,7 @@ impl Parser {
             if !input.parentheses {
                 return Err(Diagnostic::new(span, "E_PARSE", "cfg attributes require parentheses"));
             }
-            *disabled = !cfg_value(&input.attribute.args, span, self.program.configuration)?;
+            *disabled = !cfg_value(&input.attribute.args, span, self.configuration())?;
         }
         if input.attribute.name != "cfg_attr" {
             output.push(input);
@@ -1782,7 +1783,7 @@ impl Parser {
         }
         let (start, end) = input.arguments.unwrap();
         let mut predicate_end = 0usize;
-        let selected = cfg_predicate(&input.attribute.args, &mut predicate_end, span, self.program.configuration)?;
+        let selected = cfg_predicate(&input.attribute.args, &mut predicate_end, span, self.configuration())?;
         if !self.tokens.get(start + predicate_end).is_some_and(|token| token.kind == TokenKind::Symbol && token.text == ",") {
             return Err(Diagnostic::new(span, "E_PARSE", "cfg_attr requires a comma after its predicate"));
         }
@@ -2085,10 +2086,15 @@ impl Parser {
         }
         Ok(attrs)
     }
+    fn configuration(&self) -> BuildConfiguration {
+        let mut configuration = self.program.configuration;
+        configuration.test = configuration.test && self.program.scopes[self.scope].crate_root == 0usize;
+        configuration
+    }
     fn enabled(&self, attrs: &[Attribute]) -> Result<bool, Diagnostic> {
         for attr in attrs {
             if attr.name == "cfg" {
-                let value = cfg_value(&attr.args, attr.span, self.program.configuration)?;
+                let value = cfg_value(&attr.args, attr.span, self.configuration())?;
                 if !value {
                     return Ok(false);
                 }
@@ -5503,7 +5509,7 @@ impl Parser {
                     self.at += 1usize;
                 }
                 self.expect(end)?;
-                let value = cfg_value(&predicates, span, self.program.configuration)?;
+                let value = cfg_value(&predicates, span, self.configuration())?;
                 return Ok(self.add_finished_expr(Expr::Bool(value), span));
             }
             if path.name == "matches" {

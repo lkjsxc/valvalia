@@ -24,7 +24,7 @@ fn exclusions(report: &mut SourceReport) {
             let name = qualified(&report.program.scopes[crate::resolve::module_scope(&report.program, node.scope)].path, &path.name);
             for region in &excluded {
                 if region.reason == name {
-                    problem.message = format!("{}; declaration {} at {}:{} is excluded by #[cfg(test)], including under valvalia test; help: make the helper unconditional and keep the test entry separate (docs/language.md, Source graph and names)",
+                    problem.message = format!("{}; declaration {} at {}:{} is excluded by #[cfg(test)], which holds only while valvalia test runs #[test] functions; help: make the helper unconditional or its user #[cfg(test)] too (docs/language.md, Source graph and names)",
                         problem.message, path.name, region.path, region.span.line);
                 }
             }

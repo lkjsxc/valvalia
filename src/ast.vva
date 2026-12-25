@@ -701,9 +701,15 @@ pub struct BuildConfiguration {
     pub debug_assertions: bool,
     pub doctest: bool,
     pub doc: bool,
+    /// cfg(test) of the crate under test; the library and macro providers keep it false.
+    pub test: bool,
+}
+impl BuildConfiguration {
+    /// cfg(doc) and cfg(test) as the one word that keys and fingerprints bind.
+    pub fn purpose(&self) -> usize { self.doc as usize + 2usize * self.test as usize }
 }
 impl Default for BuildConfiguration {
-    fn default() -> Self { Self { debug_assertions: true, doctest: false, doc: false } }
+    fn default() -> Self { Self { debug_assertions: true, doctest: false, doc: false, test: false } }
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
