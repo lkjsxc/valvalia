@@ -1,0 +1,41 @@
+// expect: value 333733713
+// A trait's `clone(self)` on the referent comes before Clone, which borrows, and
+// before the type's own `clone(&self)`: the by-value form is the earlier one.
+#[derive(Clone, Copy)]
+struct Pair(i64);
+struct Own(i64);
+struct Late(i64);
+struct Plain(i64);
+impl Own { fn clone(&self) -> i64 { 5 } }
+impl Late { fn clone(&mut self) -> i64 { 5 } }
+trait Taken { fn clone(self) -> i64; }
+impl Taken for i64 { fn clone(self) -> i64 { 3 } }
+impl Taken for Pair { fn clone(self) -> i64 { 3 } }
+impl Taken for Own { fn clone(self) -> i64 { 3 } }
+impl Taken for Plain { fn clone(self) -> i64 { 5 } }
+trait Given: Sized { fn clone(self) -> i64 { 7 } }
+impl Given for char {}
+trait Seen { fn clone(&self) -> i64; }
+impl Seen for Late { fn clone(&self) -> i64 { 3 } }
+trait Marked {}
+impl Marked for Own {}
+trait Noted { fn clone(&self) -> i64; }
+impl<T: Marked> Noted for T { fn clone(&self) -> i64 { 5 } }
+fn exclusive(mut value: i64) -> i64 { let view = &mut value; view.clone() }
+fn field(pair: &mut Pair) -> i64 { pair.clone() }
+fn owned(own: Own) -> i64 { own.clone() }
+fn provided(mut letter: char) -> i64 { let view = &mut letter; view.clone() }
+fn late(mut value: Late) -> i64 { value.clone() }
+fn each(mut values: Vec<i64>) -> i64 { let mut sum = 0; for value in values.iter_mut() { sum += value.clone(); } sum }
+fn given(letter: char) -> i64 { letter.clone() }
+fn shared(value: &i64) -> i64 { value.clone() }
+fn plain(value: &Plain) -> i64 { let copy: &Plain = value.clone(); copy.0 }
+pub fn probe() -> i64 {
+    let mut pair = Pair(1);
+    let mut all = 0;
+    for value in [exclusive(5), field(&mut pair), owned(Own(1)), provided('a'), late(Late(1)), each(vec![5]),
+        given('b'), shared(&1), plain(&Plain(3))] {
+        all = all * 10 + value;
+    }
+    all
+}

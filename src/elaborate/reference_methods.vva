@@ -161,12 +161,48 @@ impl Builder<'_, '_> {
                     if ambiguous || own == Some(rank) {
                         return Err(err(span, "E_TRAIT", "method clone is ambiguous between Clone and another trait of the receiver or its reference"));
                     }
-                    if selection.autoref.is_none() && selection.dereferences == references.len() { return Ok(None); }
+                    // A bound of a type parameter or a trait object names the method itself.
+                    if selection.autoref.is_none() && selection.dereferences == references.len()
+                        && self.names_method(base, name)? { return Ok(None); }
                     return Ok(Some(selection));
                 }
             }
         }
         Ok(copied.map(|depth| MethodSelection { autoref: None, dereferences: depth, target: MethodTarget::Builtin }))
+    }
+
+    fn names_method(&mut self, base: usize, name: &str) -> Result<bool> {
+        if let ir::TypeKind::Dyn { slots, .. } = &self.compiler.types[base].kind {
+            for slot in slots { if slot.name == name { return Ok(true); } }
+        }
+        Ok(!self.compiler.declared_methods(base, name)?.is_empty())
+    }
+
+    /// The type of a `clone` that inference settled as the receiver's own Clone.
+    /// It may do so while an element type is still open, as Rust does. When that
+    /// type then has no Clone, or another method is found, the call is refused:
+    /// the lines that follow were typed with the first choice.
+    pub(super) fn settled_clone(&mut self, expression: a::ExprId, receiver: usize, result: (usize, usize),
+        span: a::Span) -> Result<(usize, usize)> {
+        let (Some(settled), Some(mut base)) = (self.inferred.expressions.get(&expression).copied(),
+            self.inferred.expressions.get(&receiver).copied()) else { return Ok(result); };
+        while let ir::TypeKind::Ref { inner, .. } = self.compiler.types[base].kind { base = inner; }
+        if settled == base && result.1 != base {
+            return Err(err(span, "E_TRAIT", "clone requires the builtin Clone trait"));
+        }
+        Ok(result)
+    }
+
+    /// The arguments of an implementation at one receiver form. What inference
+    /// recorded for the same method at another form does not rule this one out:
+    /// both can apply, and then the earlier wins or the call is ambiguous.
+    fn form_application(&mut self, expression: a::ExprId, implementation: usize, method: usize,
+        substitutions: &mut BTreeMap<String, usize>) -> bool {
+        if self.complete_method_application(expression, implementation, method, substitutions) { return true; }
+        for parameter in &self.compiler.source.impls[implementation].generics {
+            if !parameter.lifetime && !substitutions.contains_key(&parameter.name) { return false; }
+        }
+        true
     }
 
     /// The earliest form at which the referent's own methods apply, and
@@ -205,7 +241,7 @@ impl Builder<'_, '_> {
                 || !self.trait_available(&implementation, base, span) { continue; }
             let Some(method) = crate::generics::implementation_method(self.compiler.source, index, name) else { continue; };
             let Some(form) = self.receiver_form(method, base, &substitutions) else { continue; };
-            if !self.complete_method_application(expression, index, method, &mut substitutions)
+            if !self.form_application(expression, index, method, &mut substitutions)
                 || self.compiler.implementation_bounds(index, &substitutions).is_err() { continue; }
             found.push(Applicable { form, inherent: implementation.trait_ty.is_none(),
                 fallback: methods::library_fallback(self.compiler.source, index, name) });
@@ -347,7 +383,7 @@ impl Builder<'_, '_> {
                 let Some(method) = crate::generics::implementation_method(self.compiler.source, index, name) else { continue; };
                 let Some(form) = self.receiver_form(method, owner, &substitutions) else { continue; };
                 let Some(rank) = adapted_rank(references, depth, autoref, form) else { continue; };
-                if !self.complete_method_application(expression, index, method, &mut substitutions)
+                if !self.form_application(expression, index, method, &mut substitutions)
                     || !universal && self.compiler.implementation_bounds(index, &substitutions).is_err() { continue; }
                 // No bound of a universal implementation is on the receiver. One that
                 // fails refuses the call, and does not lead on to the referent.

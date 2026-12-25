@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 8
+// witness: {"rustCode":"E0507"}
+#[derive(Clone)]
+struct Plain(i64);
+trait Taken { fn clone(self) -> i64; }
+impl Taken for Plain { fn clone(self) -> i64 { 3 } }
+// `clone(self)` comes before Clone, so the call moves out of the reference.
+fn taken(value: &mut Plain) -> i64 { value.clone(); 1 }
+pub fn probe() -> i64 { taken(&mut Plain(1)) }

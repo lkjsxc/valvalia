@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT 7
+// witness: {"rustCode":"E0034"}
+struct Plain(i64);
+trait Named { fn clone(&self) -> i64; }
+// Not for Plain, but for `&Plain`, which is Clone: both forms borrow the reference.
+impl<T: Clone> Named for T { fn clone(&self) -> i64 { 7 } }
+fn copied(value: &Plain) -> i64 { let copy = value.clone(); 1 }
+pub fn probe() -> i64 { copied(&Plain(1)) }

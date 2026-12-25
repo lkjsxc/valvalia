@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT 7
+// witness: {"rustCode":"E0277"}
+struct Plain(i64);
+pub fn probe() -> i64 {
+    let mut values = Vec::new();
+    // Taken as Clone of the Vec before the element type is known, not as a copy of the reference.
+    let count = { let copy = (&values).clone(); copy.len() as i64 };
+    values.push(Plain(1));
+    count
+}
