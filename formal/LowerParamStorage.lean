@@ -14,6 +14,8 @@ inductive Loc where
 inductive Atom where
   | input (loc : Loc)
   | literal (w : Word)
+  /-- An incoming cell plus a constant, as computed by LEA. -/
+  | offset (loc : Loc) (w : Word)
   deriving DecidableEq, Repr
 
 abbrev Cells := Loc → Word
@@ -22,6 +24,18 @@ abbrev Symbols := Loc → Atom
 def evalAtom (inputCells : Cells) : Atom → Word
   | .input loc => inputCells loc
   | .literal w => w
+  | .offset loc w => inputCells loc + w
+
+def Atom.add : Atom → Word → Atom
+  | .input loc,w => .offset loc w
+  | .literal v,w => .literal (v+w)
+  | .offset loc v,w => .offset loc (v+w)
+
+theorem add_sound (inputCells : Cells) (a : Atom) (w : Word) :
+    evalAtom inputCells (a.add w) = evalAtom inputCells a + w := by
+  cases a with
+  | input loc | literal v => rfl
+  | offset loc v => exact (BitVec.add_assoc _ _ _).symm
 
 def evalSymbols (inputCells : Cells) (symbols : Symbols) : Cells :=
   fun loc => evalAtom inputCells (symbols loc)
@@ -29,6 +43,7 @@ def evalSymbols (inputCells : Cells) (symbols : Symbols) : Cells :=
 inductive Action where
   | imm (dst : Loc) (w : Word)
   | mov (dst src : Loc)
+  | lea (dst src : Loc) (w : Word)
   deriving DecidableEq, Repr
 
 def write (cells : Loc → α) (dst : Loc) (value : α) : Loc → α :=
@@ -37,10 +52,12 @@ def write (cells : Loc → α) (dst : Loc) (value : α) : Loc → α :=
 def apply (cells : Cells) : Action → Cells
   | .imm dst w => write cells dst w
   | .mov dst src => write cells dst (cells src)
+  | .lea dst src w => write cells dst (cells src + w)
 
 def track (symbols : Symbols) : Action → Symbols
   | .imm dst w => write symbols dst (.literal w)
   | .mov dst src => write symbols dst (symbols src)
+  | .lea dst src w => write symbols dst ((symbols src).add w)
 
 def applyList (cells : Cells) (actions : List Action) : Cells :=
   actions.foldl apply cells
@@ -55,7 +72,7 @@ theorem track_sound (inputs : Cells) (symbols : Symbols) (action : Action) :
       apply (evalSymbols inputs symbols) action := by
   funext loc
   cases action <;> simp only [track,apply,evalSymbols,write] <;>
-    split <;> simp_all [evalAtom]
+    split <;> first | rfl | exact add_sound _ _ _
 
 theorem trackList_sound (inputs : Cells) (symbols : Symbols) (actions : List Action) :
     evalSymbols inputs (trackList symbols actions) =
@@ -103,7 +120,7 @@ theorem all_cell_correspondence {symbols expected : Symbols} {actions : List Act
   rw [← trackList_sound,checked]
 
 def destination : Action → Loc
-  | .imm dst _ | .mov dst _ => dst
+  | .imm dst _ | .mov dst _ | .lea dst _ _ => dst
 
 def written (actions : List Action) : List Loc := actions.map destination
 
@@ -174,6 +191,7 @@ theorem protected_restored {actions : List Action}
     ∀ loc ∈ protectedRegisters, applyList inputs actions loc = inputs loc :=
   restores_sound checked inputs
 
+#print axioms add_sound
 #print axioms track_sound
 #print axioms trackList_sound
 #print axioms identity_eval

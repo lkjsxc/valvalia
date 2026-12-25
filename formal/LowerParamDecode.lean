@@ -2,8 +2,9 @@ import LowerParamStorage
 import LowerDecode
 
 /-! Independent decoding and symbolic execution for scalar storage blocks.
-Only full-word RBP-relative frame accesses, scalar moves/immediates, jumps,
-NOP and the exact return epilogue are admitted. Physical frame validity and
+Only full-word RBP-relative frame accesses, RBP-relative address formation,
+scalar moves/immediates, jumps, NOP and the exact return epilogue are admitted.
+A formed address is a word; no access through it is admitted. Physical frame validity and
 ISA correspondence remain explicit external contracts. -/
 namespace Vva.LowerParamDecode
 open IRStep LowerParamStorage
@@ -208,14 +209,11 @@ def allowed : Instr → Bool
   | .action action => actionAllowed action
   | _ => true
 
-/-- Decode only aligned, full-word, negative RBP frame displacements.
-The abstract frame distance denotes [RBP-distance, RBP-distance+8). -/
-def frameOne (pc frameBytes : Nat) (bytes : List LowerDecode.Byte) :
-    Option (Node × List LowerDecode.Byte) := do
-  let p ← LowerDecode.parsePrefix bytes
-  guard ([0x89,0x8b].contains p.opcode)
-  guard (LowerDecode.wide p.rex && LowerDecode.noX p.rex && p.rex % 2 == 0)
-  let m :: tail := p.rest | none
+/-- ModRM [RBP+disp8] or [RBP+disp32]: register field, displacement, tail, size. -/
+def baseDisplacement (rex : Nat) (bytes : List LowerDecode.Byte) :
+    Option (Fin 16 × Int × List LowerDecode.Byte × Nat) := do
+  guard (LowerDecode.wide rex && LowerDecode.noX rex && rex % 2 == 0)
+  let m :: tail := bytes | none
   let mode := m.val / 64
   guard ((mode == 1 || mode == 2) && m.val % 8 == 5)
   let width := if mode == 1 then 1 else 4
@@ -224,14 +222,33 @@ def frameOne (pc frameBytes : Nat) (bytes : List LowerDecode.Byte) :
   let sign := if width == 1 then 128 else 2147483648
   let modulus := if width == 1 then 256 else 4294967296
   let displacement : Int := if raw < sign then raw else (raw : Int) - modulus
+  return (LowerDecode.fieldReg rex m.val,displacement,tail.drop width,1+width)
+
+/-- LEA r64, [RBP+disp]: 64-bit wrapping addition, no memory access, no flags. -/
+def leaOne (pc : Nat) (bytes : List LowerDecode.Byte) :
+    Option (Node × List LowerDecode.Byte) := do
+  let p ← LowerDecode.parsePrefix bytes
+  guard (p.opcode == 0x8d)
+  let (register,displacement,tail,size) ← baseDisplacement p.rex p.rest
+  let action := Action.lea (.reg register) (.reg 5) (BitVec.ofInt 64 displacement)
+  guard (actionAllowed action)
+  return (⟨pc,pc+p.count+size,.action action⟩,tail)
+
+/-- Decode only aligned, full-word, negative RBP frame displacements.
+The abstract frame distance denotes [RBP-distance, RBP-distance+8). -/
+def frameOne (pc frameBytes : Nat) (bytes : List LowerDecode.Byte) :
+    Option (Node × List LowerDecode.Byte) := do
+  let p ← LowerDecode.parsePrefix bytes
+  guard ([0x89,0x8b].contains p.opcode)
+  let (field,displacement,tail,size) ← baseDisplacement p.rex p.rest
   guard (displacement < 0)
   let distance := (-displacement).toNat
   guard (8 ≤ distance ∧ distance ≤ frameBytes ∧ distance % 8 = 0)
-  let register := Loc.reg (LowerDecode.fieldReg p.rex m.val)
+  let register := Loc.reg field
   let slot := Loc.frame distance
   let action := if p.opcode == 0x89 then Action.mov slot register else Action.mov register slot
   guard (actionAllowed action)
-  return (⟨pc,pc+p.count+1+width,.action action⟩,tail.drop width)
+  return (⟨pc,pc+p.count+size,.action action⟩,tail)
 
 def registerOne (pc : Nat) (bytes : List LowerDecode.Byte) :
     Option (Node × List LowerDecode.Byte) := do
@@ -248,7 +265,8 @@ def registerOne (pc : Nat) (bytes : List LowerDecode.Byte) :
 
 def one (pc frameBytes : Nat) (bytes : List LowerDecode.Byte) :
     Option (Node × List LowerDecode.Byte) :=
-  (frameOne pc frameBytes bytes).orElse fun _ => registerOne pc bytes
+  (frameOne pc frameBytes bytes).orElse fun _ =>
+    (leaOne pc bytes).orElse fun _ => registerOne pc bytes
 
 def decodeWith : Nat → Nat → Nat → List LowerDecode.Byte → Option Code
   | 0,_,_,_ => none
@@ -493,6 +511,28 @@ theorem wrong_frame_base_refused :
 theorem narrow_frame_refused :
     decode [0x40,0x89,0x5d,0xf8,0x48,0x89,0xec,0x5d,0xc3] 4096 8 = none := by decide
 
+/-- `lea rdi,[rbp+0]` forms RBP itself. A scaled or RIP base declines, and so
+does an address written over the frame register. -/
+theorem lea_control_decodes :
+    (decode [0x48,0x8d,0x7d,0x00,0x48,0x89,0xec,0x5d,0xc3] 4096 8).map
+      (·.map Node.op) = some [.action (.lea (.reg 7) (.reg 5) 0),.ret] := by decide
+
+theorem lea_negative_decodes :
+    (decode [0x4c,0x8d,0x85,0x00,0xff,0xff,0xff,0x48,0x89,0xec,0x5d,0xc3] 4096 8).map
+      (·.map Node.op) = some [.action (.lea (.reg 8) (.reg 5) (-256)),.ret] := by decide
+
+theorem lea_rip_refused :
+    decode [0x48,0x8d,0x3d,0,0,0,0,0x48,0x89,0xec,0x5d,0xc3] 4096 8 = none := by decide
+
+theorem lea_index_refused :
+    decode [0x48,0x8d,0x7c,0x05,0x00,0x48,0x89,0xec,0x5d,0xc3] 4096 8 = none := by decide
+
+theorem lea_clobber_refused :
+    decode [0x48,0x8d,0x6d,0x00,0x48,0x89,0xec,0x5d,0xc3] 4096 8 = none := by decide
+
+theorem narrow_lea_refused :
+    decode [0x40,0x8d,0x7d,0x00,0x48,0x89,0xec,0x5d,0xc3] 4096 8 = none := by decide
+
 theorem storage_control_forward :
     (decode storageControl 4096 8).map forward = some true := by decide
 
@@ -533,5 +573,11 @@ theorem self_loop_not_forward :
 #print axioms wrong_frame_base_refused
 #print axioms narrow_frame_refused
 #print axioms storage_control_forward
+#print axioms lea_control_decodes
+#print axioms lea_negative_decodes
+#print axioms lea_rip_refused
+#print axioms lea_index_refused
+#print axioms lea_clobber_refused
+#print axioms narrow_lea_refused
 #print axioms self_loop_not_forward
 end Vva.LowerParamDecode

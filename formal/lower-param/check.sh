@@ -16,7 +16,8 @@ rm -rf "$out/lean" "$out/replay"
 mkdir -p "$out/lean"
 export LEAN_PATH="$out/lean"
 printf 'phase\tseconds\tpeak_rss_kib\n' > "$out/timings.tsv"
-files=(formal/LowerParamStorage.lean formal/LowerParamDecode.lean formal/LowerParamIR.lean formal/LowerParamValidate.lean)
+files=(formal/LowerParamStorage.lean formal/LowerParamDecode.lean formal/LowerParamIR.lean formal/LowerParamValidate.lean \
+    formal/LowerParamEntryCopy.lean)
 if rg -n '\b(sorry|axiom|native_decide|implemented_by|extern|unsafe)\b' "${files[@]}"; then
     echo 'Forbidden proof form' >&2
     exit 1
@@ -29,19 +30,23 @@ compile() {
     for module in Scalar Native Input Bundle Calls CallInput CallRules PointFacts PointFrames \
         TransferTable BoundsFacts LendingFacts Lending PointRead IRStepDecode IRStep IRStepConcrete \
         IRStepConcreteRun LowerArith LowerMachine LowerDecode LowerParamStorage LowerParamDecode \
-        LowerParamIR LowerParamValidate; do
+        LowerParamIR LowerParamValidate LowerParamEntryCopy; do
         compile "$module"
     done
     for script in formal/lower-param/*.mjs; do node --check "$script"; done
     /usr/bin/time -a -o "$out/timings.tsv" -f 'actual-bytes\t%e\t%M' \
         node formal/lower-param/replay.mjs "$compiler" "$lean" "$out/replay"
+    # Every function in empty.vva but its caller lies inside the slice.
+    node formal/lower-param/validate.mjs "$compiler" "$lean" "$out/empty" formal/lower-param/empty.vva
 } 2>&1 | tee "$out/lean.log"
 awk -f formal/check-axiom-log.awk "$out/lean.log" "$out/replay/lean.log"
+rg -Fx 'functions 13, accepted 9, refused 0, unproved 0, declined 4' "$out/lean.log" >/dev/null
 for theorem in Vva.LowerParamDecode.decoded_trace_preserves_protected \
     Vva.LowerParamDecode.cutpoint_unique Vva.LowerParamIR.every_cut_reachable \
     Vva.LowerParamValidate.every_cutpoint Vva.LowerParamValidate.every_execution_at_cut \
     Vva.LowerParamValidate.normal_return Vva.LowerParamValidate.every_terminal_execution \
-    Vva.LowerParamValidate.ir_binding; do
+    Vva.LowerParamValidate.ir_binding Vva.LowerParamEntryCopy.before_refused \
+    Vva.LowerParamEntryCopy.after_accepted; do
     rg -F "'$theorem'" "$out/lean.log" >/dev/null
 done
 printf "'good' depends on axioms:\n[propext,\n Quot.sound]\n" > "$out/audit-good.log"

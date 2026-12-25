@@ -18,8 +18,9 @@ def oneLocal (xs : LowerParamIR.Slots) (locations : List Loc)
     (symbols : Symbols) (i : Nat) : Bool :=
   match LowerParamIR.get xs i with
   | none => true
-  | some v => (locations[i]?).any fun loc => symbols loc == v.2
+  | some v => v.1 == .unit || (locations[i]?).any fun loc => symbols loc == v.2
 
+/-- A value without storage has no word to find; every other live local does. -/
 def liveMatch (p : Program) (q : LowerParamIR.Point) (map : Mapping)
     (native : LowerParamDecode.Symbolic) : Bool :=
   (LowerParamIR.liveAt p q.pc).all (oneLocal q.locals map.locations native.cells)
@@ -69,14 +70,14 @@ theorem get_in_range {xs : LowerParamIR.Slots} {i v}
 theorem live_symbols {p q map native}
     (accepted : liveMatch p q map native = true) {i v}
     (needed : i ∈ LowerParamIR.liveAt p q.pc)
-    (read : LowerParamIR.get q.locals i = some v) :
+    (read : LowerParamIR.get q.locals i = some v) (stored : v.1 ≠ .unit) :
     ∃ loc, map.locations[i]? = some loc ∧ native.cells loc = v.2 := by
   have each := List.all_eq_true.mp accepted i needed
   cases hm : map.locations[i]? with
-  | none => simp [oneLocal,read,hm] at each
+  | none => simp [oneLocal,read,hm,stored] at each
   | some loc =>
     refine ⟨loc,rfl,?_⟩
-    simpa [oneLocal,read,hm] using each
+    simpa [oneLocal,read,hm,stored] using each
 
 /-- Quantifies over every concrete live local, not only the current result. -/
 theorem live_correspondence {p q map native}
@@ -93,9 +94,13 @@ theorem live_correspondence {p q map native}
   | some v =>
     have same : LowerParamIR.value inputs v = .word ty word .plain :=
       Option.some.inj (by simpa only [hr,Option.map_some] using read)
+    have stored : v.1 ≠ .unit := by
+      intro empty
+      simp [LowerParamIR.value,empty] at same
+    rw [LowerParamIR.value_word inputs stored] at same
     have bits : evalAtom inputs v.2 = word :=
       (IRStepConcrete.Val.word.inj same).2.1
-    obtain ⟨loc,place,atom⟩ := live_symbols accepted needed hr
+    obtain ⟨loc,place,atom⟩ := live_symbols accepted needed hr stored
     exact ⟨loc,place,by simp [LowerParamDecode.evalState,evalSymbols,atom,bits]⟩
 
 theorem saved_restored {native} (accepted : savedMatch native = true)

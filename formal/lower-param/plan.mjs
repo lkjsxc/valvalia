@@ -9,6 +9,15 @@ const reg = r => '.reg ' + r;
 const frame = distance => '.frame ' + distance;
 const input = location => 'input:' + location;
 const literal = bits => 'literal:' + BigInt.asUintN(64,BigInt(bits)).toString();
+const offset = (location,bits) => 'offset:' + location + ':' + BigInt.asUintN(64,bits).toString();
+// Mirror of Atom.add in LowerParamStorage.lean.
+function add(atom,displacement) {
+  const bits = BigInt(displacement);
+  if (atom.startsWith('literal:')) return literal(BigInt(atom.slice(8))+bits);
+  if (atom.startsWith('input:')) return offset(atom.slice(6),bits);
+  const cut = atom.lastIndexOf(':');
+  return offset(atom.slice(7,cut),BigInt(atom.slice(cut+1))+bits);
+}
 function check(ok, message) { if (!ok) throw new Error(message); }
 function nat(text, description) {
   check(typeof text === 'string' && /^[0-9]+$/.test(text), 'invalid ' + description);
@@ -22,11 +31,12 @@ function functions(text) {
   const lines = text.trimEnd().split(/\r?\n/);
   check(lines[0] === 'valvalia-ir 1', 'expected canonical valvalia IR');
   const blocks = [];
-  let active = null;
+  blocks.withoutStorage = new Set([0]);
+  let active = null, types = 0;
   for (const line of lines.slice(1)) {
     const tokens = words(line);
     if (tokens[0] === 'fn') {
-      check(active === null && tokens.length === 4, 'invalid function header');
+      check(active === null && tokens.length >= 4, 'invalid function header');
       active = {id:blocks.length,header:tokens,body:[]};
     } else if (line === 'endfn') {
       check(active !== null, 'endfn outside a function');
@@ -36,6 +46,11 @@ function functions(text) {
       active.body.push(line);
     } else {
       check(['source','type'].includes(tokens[0]), 'unsupported row outside a function');
+      if (tokens[0] === 'type') {
+        if (tokens[2] === 'array' && tokens[4] === '0' && tokens.length === 5)
+          blocks.withoutStorage.add(types);
+        types++;
+      }
     }
   }
   check(active === null, 'incomplete selected IR function table');
@@ -45,17 +60,20 @@ function selected(text, functionId) {
   check(Number.isSafeInteger(functionId) && functionId >= 0, 'invalid numeric function ID');
   const table = functions(text), block = table[functionId];
   check(block, 'selected numeric function is absent');
-  const params = nat(block.header[2],'parameter count');
+  const params = nat(block.header[2],'parameter count'), source = block.header.slice(4);
+  check(source.length === 0 || source.length === 2 && source[0] === 'file',
+    'unsupported function header suffix');
   check(params > 0 && params <= abi.length && block.header[3] === '3',
-    'require one to six scalar parameters and i64 result');
+    'require one to six parameters and i64 result');
   const locals = [];
   let at = 0;
   while (words(block.body[at] ?? '')[0] === 'local') {
     const tokens = words(block.body[at++]);
     check(tokens.length === 4 && /^".*"$/.test(tokens[1]) &&
-      ['3','4'].includes(tokens[2]) && ['let','mut'].includes(tokens[3]),
-      'selected local is not a word scalar');
-    locals.push({name:tokens[1],type:Number(tokens[2]),mutable:tokens[3] === 'mut'});
+      ['let','mut'].includes(tokens[3]), 'invalid selected local');
+    const type = Number(tokens[2]), empty = table.withoutStorage.has(type);
+    check(empty || type === 3 || type === 4, 'a local is neither a word nor without storage');
+    locals.push({name:tokens[1],type,empty,mutable:tokens[3] === 'mut'});
   }
   check(params <= locals.length, 'missing parameter locals');
   const slot = value => {
@@ -71,7 +89,12 @@ function selected(text, functionId) {
     if (w[0] === 'int' && w.length === 3) {
       check(/^[0-9]+$/.test(w[2]) && BigInt(w[2]) < (1n << 63n),
         'literal is outside the selected decoder fragment');
+      check(!locals[slot(w[1])].empty, 'literal needs a word local');
       return {...common,kind:'literal',dst:slot(w[1]),bits:w[2]};
+    }
+    if (w[0] === 'unit' && w.length === 2) {
+      check(locals[slot(w[1])].type === 0, 'unit row needs a local of type ()');
+      return {...common,kind:'unit',dst:slot(w[1])};
     }
     if (w[0] === 'read' && w.length === 4 && ['copy','move'].includes(w[2])) {
       const dst = slot(w[1]), src = slot(w[3]);
@@ -96,7 +119,7 @@ function uses(row) {
   return ['copy','move','return'].includes(row.kind) ? [row.src] : [];
 }
 function kills(row) {
-  if (row.kind === 'literal' || row.kind === 'copy') return [row.dst];
+  if (['literal','unit','copy'].includes(row.kind)) return [row.dst];
   if (row.kind === 'move') return [row.dst,row.src];
   if (row.kind === 'drop' || row.kind === 'return') return [row.src];
   throw new Error('unsupported liveness row');
@@ -110,7 +133,7 @@ function sourceCuts(source) {
       .sort((a,b) => a-b);
   }
   let slots = source.locals.map((decl,i) => i < source.params ?
-    {type:decl.type,atom:input(reg(abi[i]))} : null);
+    {type:decl.type,atom:decl.empty ? null : input(reg(abi[i]))} : null);
   const cuts = [{pc:0,locals:slots.slice(),live:live[0],returned:null}];
   for (const row of source.code) {
     const before = slots;
@@ -119,6 +142,9 @@ function sourceCuts(source) {
     if (row.kind === 'literal') {
       check(slots[row.dst] === null, 'literal destination is already initialized');
       slots[row.dst] = {type:source.locals[row.dst].type,atom:literal(row.bits)};
+    } else if (row.kind === 'unit') {
+      check(slots[row.dst] === null, 'unit destination is already initialized');
+      slots[row.dst] = {type:0,atom:null};
     } else {
       const value = before[row.src];
       check(value !== null, 'selected row consumes or reads an empty local at ' + row.pc);
@@ -166,20 +192,28 @@ function nativeCuts(region) {
     check(Number.isInteger(r) && r >= 0 && r < 16, 'invalid native register');
     return reg(r);
   };
+  const writable = r => {
+    register(r);
+    check(![4,5,12,13].includes(r), 'native write to a protected register');
+  };
   for (const ins of rows) {
     check(Number.isSafeInteger(ins.at) && Number.isSafeInteger(ins.size) && ins.size > 0 &&
       ins.at >= region.start && !addresses.has(ins.at), 'invalid native instruction location');
     addresses.set(ins.at,ins);
-    check(['imm','mov','store','load','nop','jmp','return'].includes(ins.kind),
+    check(['imm','mov','lea','store','load','nop','jmp','return'].includes(ins.kind),
       'unsupported native transfer instruction: ' + ins.kind);
     if (ins.kind === 'imm') {
-      register(ins.dst);
+      writable(ins.dst);
       check(/^[0-9]+$/.test(ins.value), 'invalid native literal');
     } else if (ins.kind === 'mov') {
       check(ins.width === 8, 'native transfer is not a full-word move');
-      register(ins.dst); register(ins.src);
+      writable(ins.dst); register(ins.src);
+    } else if (ins.kind === 'lea') {
+      check(ins.base === 5, 'address is not relative to the frame');
+      writable(ins.dst);
     } else if (ins.kind === 'store' || ins.kind === 'load') {
-      frameLocation(ins); register(ins.reg);
+      frameLocation(ins);
+      if (ins.kind === 'load') writable(ins.reg); else register(ins.reg);
     } else if (ins.kind === 'jmp') {
       check(Number.isSafeInteger(ins.target) && ins.target > ins.at,
         'native transfer control must advance');
@@ -201,29 +235,41 @@ function nativeCuts(region) {
     cells = {...cells};
     if (ins.kind === 'imm') cells[reg(ins.dst)] = literal(ins.value);
     else if (ins.kind === 'mov') cells[reg(ins.dst)] = cells[reg(ins.src)];
+    else if (ins.kind === 'lea') cells[reg(ins.dst)] = add(cells[reg(ins.base)],ins.displacement);
     else if (ins.kind === 'store') cells[frame(-ins.displacement)] = cells[reg(ins.reg)];
     else if (ins.kind === 'load') cells[reg(ins.reg)] = cells[frame(-ins.displacement)];
     else if (ins.kind === 'jmp') next = ins.target;
     else if (ins.kind === 'return') { returned = cells[reg(0)]; next = at; }
-    snapshots.push({step:snapshots.length,pc:nativePC(next),offset:next-region.start,
+    snapshots.push({step:snapshots.length,by:ins,pc:nativePC(next),offset:next-region.start,
       cells,returned});
     at = next;
   }
   return {snapshots,locations};
 }
 
-/** Return {maps, source, natives, matches, observations}.
+// The first instruction after which no location holds a live word any more.
+function lostWord(atom,natives) {
+  const has = s => Object.values(s.cells).includes(atom);
+  const at = natives.findIndex((s,i) => i > 0 && has(natives[i-1]) && !has(s));
+  return at < 0 ? null : {atom,offset:natives[at].by.at-natives.start,instruction:natives[at].by.kind};
+}
+
+/** Return {maps, source, natives, matches, lost, observations}.
+ *  When a live word has no location, maps is empty and lost names the word and
+ *  the instruction that overwrote its last copy.
  *  maps contains {address, locations}, where location strings are Lean Loc
  *  constructors such as ".reg 7" and ".frame 48". Dead entries are ".reg 0".
  *  A returned proposal is not evidence of acceptance. In particular observed
  *  terminal disagreement is reported, and must be refused by the Lean checker.
  */
+export {functions,selected};
 export function plan(irText, functionId, region) {
   const source = selected(irText,functionId);
   source.cuts = sourceCuts(source);
   const {snapshots:natives,locations} = nativeCuts(region);
+  natives.start = region.start;
   const terminal = natives.at(-1), maps = [], matches = [];
-  let previous = 0;
+  let previous = 0, lost = null;
   for (let cut = 0; cut < source.cuts.length; cut++) {
     const q = source.cuts[cut];
     let chosen = -1, mapping = null;
@@ -239,6 +285,7 @@ export function plan(irText, functionId, region) {
         for (const local of q.live) {
           const value = q.locals[local];
           check(value !== null, 'source liveness names an empty slot at cut ' + cut);
+          if (source.locals[local].empty) continue;
           const location = locations.find(loc => native.cells[loc] === value.atom);
           if (location === undefined) { complete = false; break; }
           proposed[local] = location;
@@ -246,8 +293,13 @@ export function plan(irText, functionId, region) {
         if (complete) { chosen = index; mapping = proposed; break; }
       }
     }
-    check(chosen >= 0, 'no native storage correspondence for source cut ' + cut +
-      ' (IR pc ' + q.pc + ')');
+    if (chosen < 0) {
+      const gone = q.live.map(i => q.locals[i].atom).filter(atom => atom !== null)
+        .map(atom => lostWord(atom,natives)).find(word => word !== null) ?? null;
+      lost = {sourceCut:cut,sourcePC:q.pc,word:gone};
+      maps.length = 0;
+      break;
+    }
     maps.push({address:natives[chosen].pc,locations:mapping});
     matches.push({sourceCut:cut,sourcePC:q.pc,nativeStep:chosen,
       nativeOffset:natives[chosen].offset,liveCount:q.live.length});
@@ -256,7 +308,9 @@ export function plan(irText, functionId, region) {
   const restoration = [3,14,15].map(r => ({location:reg(r),expected:input(reg(r)),
     actual:terminal.cells[reg(r)],restored:terminal.cells[reg(r)] === input(reg(r))}));
   const expectedReturn = source.cuts.at(-1).returned;
-  return {maps,source,natives,matches,observations:{
+  if (lost === null && expectedReturn !== terminal.returned)
+    lost = {sourceCut:source.cuts.length-1,sourcePC:source.cuts.at(-1).pc,word:lostWord(expectedReturn,natives)};
+  return {maps,source,natives,matches,lost,observations:{
     expectedReturn,actualReturn:terminal.returned,
     returnMatches:expectedReturn === terminal.returned,
     restoration,allSavedRestored:restoration.every(r => r.restored)

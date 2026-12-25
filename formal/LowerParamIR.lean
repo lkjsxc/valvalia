@@ -11,8 +11,18 @@ open IRStep LowerParamStorage
 abbrev SVal := Ty × Atom
 abbrev Slots := List (Option SVal)
 
+/-- A value without storage has exactly one inhabitant, so its atom is unused. -/
 def value (inputs : Cells) (v : SVal) : IRStepConcrete.Val :=
-  .word v.1 (evalAtom inputs v.2) .plain
+  if v.1 = .unit then .unit else .word v.1 (evalAtom inputs v.2) .plain
+
+theorem value_ty (inputs : Cells) (v : SVal) : (value inputs v).ty = v.1 := by
+  unfold value
+  split
+  · next h => exact h.symm
+  · rfl
+
+theorem value_word (inputs : Cells) {v : SVal} (stored : v.1 ≠ .unit) :
+    value inputs v = .word v.1 (evalAtom inputs v.2) .plain := if_neg stored
 
 def slots (inputs : Cells) (xs : Slots) : IRStepConcrete.Slots :=
   xs.map (Option.map (value inputs))
@@ -43,17 +53,29 @@ def concrete (inputs : Cells) (q : Point) : IRStepConcrete.Concrete :=
 def abi (i : Nat) : Loc :=
   .reg (LowerDecode.register (([7,6,2,1,8,9][i]?).getD 0))
 
+/-- Argument registers are assigned by position. A parameter without storage
+still occupies its position, and the callee may assume nothing about it. -/
 def initial (p : Program) (params : Nat) : Point :=
   ⟨0,p.locals.zipIdx.map (fun (decl,i) =>
-    if i < params then some (decl.ty,.input (abi i)) else none),none⟩
+    if i < params then some (decl.ty,
+      if decl.ty = .unit then .literal 0 else .input (abi i)) else none),none⟩
 
 def Start (p : Program) (params : Nat) (inputs : Cells)
     (pc : Nat) (s : IRStepConcrete.Concrete) : Prop :=
   pc = 0 ∧ s = concrete inputs (initial p params)
 
-def scalarDecl (row : String) : Option Decl := do
+/-- `()` and arrays of length zero, the form that PhantomData lowers to. -/
+def withoutStorage (table : Bundle.Table) (id : Nat) : Bool :=
+  id == 0 || match (table.types[id]?).bind Bundle.typeWords with
+    | some ["array",_,"0"] => true
+    | _ => false
+
+def localDecl (table : Bundle.Table) (row : String) : Option Decl := do
   let id ← Bundle.localType row
-  let ty ← match id with | 3 => some Ty.i64 | 4 => some Ty.usize | _ => none
+  let ty ← match id with
+    | 3 => some Ty.i64
+    | 4 => some Ty.usize
+    | _ => if withoutStorage table id then some Ty.unit else none
   return ⟨id,ty,(Input.words row)[3]? == some "mut"⟩
 
 structure Function where
@@ -61,18 +83,32 @@ structure Function where
   program : Program
   deriving DecidableEq, Repr
 
-/-- At most six scalar arguments, scalar result, no authority grants or
-function contracts. The existing IR decoder still validates every row. -/
+/-- A `unit` row makes a value of type `()` only, not of an empty array. -/
+def unitRow (ds : List Decl) : List String → Bool
+  | ["unit",d] => ((Input.decimal d.toList).bind (ds[·]?)).any (·.id == 0)
+  | _ => true
+
+/-- A header may name the source file of its body. Nothing else is admitted. -/
+def sourceFile : List String → Bool
+  | [] => true
+  | ["file",k] => (Input.decimal k.toList).isSome
+  | _ => false
+
+/-- At most six arguments, each a word or without storage, an i64 result, no
+authority grants or function contracts. The existing IR decoder still
+validates every row. -/
 def decode (rows : List String) (fid : Nat) : Option Function := do
   let table ← Bundle.parse rows
   let head :: rest ← table.bodies[fid]? | none
-  let ["fn",_,count,"3"] := Input.words head | none
+  let "fn"::_::count::"3"::source := Input.words head | none
+  guard (sourceFile source)
   let params ← Input.decimal count.toList
   guard (0 < params ∧ params ≤ 6)
   let (decls,body) := rest.span (fun r => (Input.words r).head? == some "local")
-  let ds ← decls.mapM scalarDecl
+  let ds ← decls.mapM (localDecl table)
   guard (params ≤ ds.length)
   let ops ← body.mapM Bundle.opWords
+  guard (ops.all (unitRow ds))
   let code ← IRStep.decodeRows ds ops
   return ⟨params,⟨.vector,ds,code⟩⟩
 
@@ -142,10 +178,19 @@ theorem no_loans (inputs : Cells) (xs : Slots) (base : Nat) (exclusive : Bool) :
   induction xs with
   | nil => rfl
   | cons v rest ih =>
-    cases v <;> simp [slots,IRStepConcrete.loanOf,value,ih,slots] at *
+    have rest : List.any (slots inputs rest) (IRStepConcrete.loanOf base exclusive) = false := ih
+    cases v with
+    | none => simpa [slots,IRStepConcrete.loanOf] using rest
+    | some v =>
+      have plain : IRStepConcrete.loanOf base exclusive (some (value inputs v)) = false := by
+        unfold value
+        split <;> rfl
+      simpa [slots,plain] using rest
 
 theorem no_vectors (inputs : Cells) (v : SVal) :
-    IRStepConcrete.isVector (value inputs v) = false := rfl
+    IRStepConcrete.isVector (value inputs v) = false := by
+  unfold value
+  split <;> rfl
 
 def ready (pc : Nat) (xs : Slots) : Point := ⟨pc,xs,none⟩
 
@@ -163,7 +208,18 @@ def row (p : Program) (pc : Nat) (xs : Slots) :
     let ⟨ys,out⟩ ← inspect (put xs d (decl.ty,.literal (BitVec.ofNat 64 n)))
     return ⟨ready (pc+1) ys,by
       intro inputs
-      exact .literal hd scalar (put_sound out inputs)⟩
+      have stored : decl.ty ≠ .unit := by
+        intro same
+        rw [same] at scalar
+        contradiction
+      have placed := put_sound out inputs
+      rw [value_word inputs stored] at placed
+      exact .literal hd scalar placed⟩
+  | .op (.unit d) => do
+    let ⟨ys,out⟩ ← inspect (put xs d (.unit,.literal 0))
+    return ⟨ready (pc+1) ys,by
+      intro inputs
+      exact .unit (put_sound out inputs)⟩
   | .op (.copy d a) => do
     let ⟨v,read⟩ ← inspect (get xs a)
     let ⟨copyable⟩ ← require (v.1.copyable = true)
@@ -172,7 +228,7 @@ def row (p : Program) (pc : Nat) (xs : Slots) :
       intro inputs
       apply Executes.copy (v := value inputs v)
       · simp [get_sound,ready,read]
-      · exact copyable
+      · simpa only [value_ty] using copyable
       · exact no_loans inputs xs a true
       · exact put_sound out inputs⟩
   | .op (.drop a) => do
@@ -184,7 +240,11 @@ def row (p : Program) (pc : Nat) (xs : Slots) :
         (s := concrete inputs (ready pc xs)) (v := value inputs v)
         (by simp [get_sound,ready,read])
         (no_loans inputs xs a false) (take_sound consumed inputs)
-      exact h⟩
+      first
+      | simp only [discard,no_vectors,Bool.false_eq_true,if_false] at h
+        exact h
+      | unfold value at h
+        split at h <;> exact h⟩
   | .op (.move d a assign) => do
     let ⟨v,read⟩ ← inspect (get xs a)
     let ⟨ys,consumed⟩ ← inspect (take xs a)
@@ -202,7 +262,7 @@ def row (p : Program) (pc : Nat) (xs : Slots) :
           · simp [get_sound,ready,read]
           · exact take_sound consumed inputs
           · exact hd
-          · exact typed
+          · simpa only [value_ty] using typed
           · exact Or.inr (by simp [get_sound,ready,live])
           · simpa [movedSlots,no_vectors] using put_sound out inputs⟩
       | some old => do
@@ -216,7 +276,8 @@ def row (p : Program) (pc : Nat) (xs : Slots) :
             (old := value inputs old) (xs := slots inputs ys)
             (no_loans inputs xs a false) (no_loans inputs xs d false)
             (by simp [get_sound,ready,read])
-            (take_sound consumed inputs) hd typed oldTyped
+            (take_sound consumed inputs) hd (by simpa only [value_ty] using typed)
+            (by simpa only [value_ty] using oldTyped)
             (by simp [get_sound,ready,live]) mutable writable
           simpa [h,concrete,ready,slots_set,movedSlots,no_vectors] using e⟩
     else do
@@ -229,7 +290,7 @@ def row (p : Program) (pc : Nat) (xs : Slots) :
         · simp [get_sound,ready,read]
         · exact take_sound consumed inputs
         · exact hd
-        · exact typed
+        · simpa only [value_ty] using typed
         · exact Or.inl (by cases assign <;> simp_all)
         · simpa [movedSlots,no_vectors] using put_sound out inputs⟩
   | .ret a => do
@@ -288,6 +349,8 @@ theorem every_cut_reachable {p params q} (member : q ∈ cuts p params) :
   exact same ▸ cut.property
 
 #print axioms live_head
+#print axioms value_ty
+#print axioms value_word
 #print axioms slots_get
 #print axioms get_sound
 #print axioms slots_set

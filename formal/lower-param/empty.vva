@@ -1,0 +1,26 @@
+// Parameters without storage beside live words. Each still takes an argument
+// position, and nothing may be written on entry on its behalf.
+use std::marker::PhantomData;
+fn after(x: i64, y: [i64; 0]) -> i64 { let _ = y; x }
+fn before(y: [i64; 0], x: i64) -> i64 { let _ = y; x }
+fn marker(x: i64, _: PhantomData<u8>) -> i64 { x }
+fn between(a: i64, y: [i64; 0], b: i64) -> i64 { let _ = y; let _ = a; b }
+fn moved(x: i64, y: [i64; 0]) -> i64 { let z = y; let _ = z; x }
+fn unit(x: i64, y: ()) -> i64 { let _ = y; x }
+fn last(a: i64, b: i64, c: i64, d: i64, y: [i64; 0], f: i64) -> i64 {
+    let _ = y; let _ = a; let _ = b; let _ = c; let _ = d; f
+}
+fn two(y: [i64; 0], a: i64, z: PhantomData<i64>, b: i64) -> i64 { let _ = y; let _ = z; let _ = b; a }
+fn pressed(a: i64, y: [i64; 0], b: i64, c: i64) -> i64 {
+    let _ = y;
+    let d = a; let e = b; let f = c;
+    let g = 5i64; let h = 6i64; let i = 7i64; let j = 8i64; let k = 9i64;
+    let sink = d; let sink = e; let sink = g; let sink = h;
+    let sink = i; let sink = j; let sink = k;
+    let _ = sink;
+    f
+}
+pub fn probe() -> i64 {
+    after(1, []) + before([], 2) + marker(3, PhantomData) + between(0, [], 4) + moved(5, [])
+        + unit(6, ()) + last(0, 0, 0, 0, [], 7) + two([], 8, PhantomData, 0) + pressed(0, [], 0, 9)
+}

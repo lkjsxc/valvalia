@@ -29,6 +29,39 @@ pub fn pressure(a: i64, b: i64, c: i64, d: i64) -> i64 {
 pub fn probe() -> i64 { pressure(1i64, 2i64, 3i64, 36i64) }
 pub fn changed() -> i64 { pressure(11i64, 22i64, 33i64, 42i64) }
 
+// More words than registers, each read twice: `d` is read once, so it lives in
+// a frame slot between its arrival and the return.
+pub fn spilled(a: i64, b: i64, c: i64, d: i64) -> i64 {
+    let k0 = 5i64;
+    let k1 = 6i64;
+    let k2 = 7i64;
+    let k3 = 8i64;
+    let k4 = 9i64;
+    let k5 = 10i64;
+    let k6 = 11i64;
+    let k7 = 12i64;
+    let sink = k0;
+    let sink = k1;
+    let sink = k2;
+    let sink = k3;
+    let sink = k4;
+    let sink = k5;
+    let sink = k6;
+    let sink = k7;
+    let sink = k0;
+    let sink = k1;
+    let sink = k2;
+    let sink = k3;
+    let sink = k4;
+    let sink = k5;
+    let sink = k6;
+    let sink = k7;
+    let _ = sink;
+    d
+}
+
+pub fn spill() -> i64 { spilled(1i64, 2i64, 3i64, 36i64) }
+
 // Arithmetic follow-on: the wrapper returns the predecessor's 36 while the
 // selected function retains real scalar parameters and callee-save storage.
 pub fn pressure_sum(a: i64, b: i64, c: i64, d: i64) -> i64 {

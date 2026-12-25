@@ -1,13 +1,15 @@
 # Parameterized scalar storage refinement
 
 This optional Lean experiment extends the [closed scalar validator](../lower-refine/README.md)
-to ordinary, unprofiled callable functions with one to six word-scalar
-parameters (`i64` or `usize`), an `i64` result and a straight-line IR path of
-transfer rows from entry to its first `return`. The decoder reads rows after
+to ordinary, unprofiled callable functions with one to six parameters, each a
+word (`i64` or `usize`) or without storage (`()`, `[T; 0]`, `PhantomData<T>`),
+an `i64` result and a straight-line IR path of transfer rows from entry to its
+first `return`. The decoder reads rows after
 that return. Validation covers the reached path. It checks literal, copy,
 move, assignment, drop and return rows and
 independently decodes full-word register transfers, aligned RBP-relative
-loads/stores, immediates, NOPs, forward jumps and the exact return epilogue.
+loads/stores, RBP-relative `lea`, immediates, NOPs, forward jumps and the exact
+return epilogue. An address formed by `lea` is a word; access through it declines.
 Arithmetic (including checked cold arms), conditional control, loops, calls
 inside the selected body, slices, vectors and other opcodes decline. The
 predecessor's closed arithmetic and universal local guard-schedule proofs
@@ -22,9 +24,14 @@ export VALVALIA_GATE_JOBS=4
 export LEAN=/absolute/path/to/lean-4.19.0-linux/bin/lean
 sh tools/bootstrap.sh
 bash formal/lower-param/check.sh
-bash formal/lower-refine/check.sh
 ```
 
+The predecessor's `formal/lower-refine/check.sh` does not pass on compilers that
+emit immediate additions and place trap code behind the body (2df676a0 is one).
+Its extractor does not know either form.
+
+The compiler needs the repair of b6004d1e: the check requires every function of
+`empty.vva` but its caller to be accepted.
 `VALVALIA_COMPILER` optionally selects a different compiler. The check rebuilds
 its Lean dependencies with warnings as errors, obtains fresh canonical IR and
 actual unoptimized ELFs, quotes the complete IR and selected callee bytes,
@@ -32,6 +39,44 @@ checks the proposals by kernel reduction and audits wrapped dependency lists
 (only `propext` and `Quot.sound`). Outputs, mutated inputs, per-phase timings
 and full logs are under `target/lower-param/check/`. Neither compiler admission
 nor either execution engine depends on this suite.
+
+## Validate a source file
+
+```sh
+node formal/lower-param/validate.mjs COMPILER "$LEAN" OUTPUT SOURCE...
+```
+
+with `LEAN_PATH` naming the compiled modules, `target/lower-param/check/lean`
+after the check above. It builds one closed caller per function, so that each
+emitted body has a unique direct call, and gives every function one verdict:
+
+| Verdict | Meaning |
+| --- | --- |
+| accepted | Lean proved `validateIR` on the emitted bytes: the result is right for every input. |
+| refused | Lean decoded both sides and proved that no certificate can pass, from one concrete input. |
+| unproved | A word that the IR still reads is gone, but the result is right. Neither proof exists. |
+| declined | The IR or the bytes are outside the slice. |
+
+The bytes come from a build with `--no-opt`. Nothing is shown about the default
+build, which also inlines. A wrong body outside the slice is only declined.
+
+Only `accepted` is a pass. The last line prints all four counts, and the exit
+status is 1 after a refused or unproved body. [empty.vva](empty.vva) holds nine
+functions with parameters without storage in different positions.
+
+### Parameters without storage
+
+The entry contract assigns argument registers by position, and such a parameter
+keeps its position. The contract says nothing about the register there. In the
+IR its value is the one inhabitant of its type, so no location has to hold it.
+Empty arrays of a type that is not `Copy` use the same rule. That their copies
+are refused is left to the production checker.
+
+[LowerParamEntryCopy.lean](../LowerParamEntryCopy.lean) keeps the emitted bytes
+of `fn scalar(x: i64, y: [i64; 0]) -> i64 { let _ = y; x }` before and after
+b6004d1e. The old body formed the address of an empty copy in RDI, where `x`
+had arrived. It decodes, returns the frame address for `x = 7`, and
+`before_refused` excludes every certificate. The repaired body is accepted.
 
 ## Guarantee
 
@@ -100,10 +145,10 @@ proofs of either implementation or execution of the separately saved ELF.
 ## Concrete witnesses and refusals
 
 `parameters.vva` emits a four-parameter `pressure` function that exercises
-RBX/R14/R15 save/reload, a parameter spill and high register pressure. Two
-closed wrappers (`probe` and `changed`) select the same 148-byte callee and
-64 cuts. Both engines return 36 and 42 respectively, while the theorem is
-universal over incoming words. Each control is checked separately:
+RBX/R14/R15 save/reload and high register pressure. Two closed wrappers
+(`probe` and `changed`) select the same callee. Both engines return 36 and 42
+respectively, while the theorem is universal over incoming words. A third
+wrapper, `spill`, selects `spilled`, whose returned parameter lives in the frame. Each control is checked separately:
 
 | Control | Required outcome |
 | --- | --- |
@@ -113,7 +158,7 @@ universal over incoming words. Each control is checked separately:
 | Change the selected IR return copy from `answer` to `first` | Production checker accepts, both engines return 1, but the unchanged native bytes with the baseline map refuse. |
 | Move a real cut address inside an instruction | The map remains ordered; validation refuses. |
 | Bind the first live parameter to the second parameter's register | The map remains ordered; validation refuses. |
-| Actual parameterized checked-add body | Both engines return 36; the transfer decoder refuses this unsupported scope. |
+| Actual parameterized checked-add body | Both engines return 36; the locator declines the body because its trap code lies behind it, and Lean's decoder refuses an ADD. |
 
 Frame decoder controls also reject positive, unaligned, out-of-frame, narrow,
 wrong-base accesses and protected-register clobbering; an explicit cycle fails

@@ -77,6 +77,18 @@ export function decodeAt(image, start) {
   return finish('setcc', { dst: rm, condition: second & 15 });
 }
 
+// Startup restores RSP, clears RBP, calls the entry and stores its word. The
+// distance from the ELF entry changes with the runtime, so find the sequence.
+export function findDispatch(image, start, limit) {
+  const found = [];
+  for (let at = start; at + 20 <= Math.min(limit, start + 4096); at++) {
+    if (equalAt(image, at, [0x49, 0x8b, 0x64, 0x24, 0x30, 0xbd, 0, 0, 0, 0, 0xe8]) &&
+      equalAt(image, at + 15, [0x49, 0x89, 0x44, 0x24, 0x18])) found.push(at);
+  }
+  check(found.length === 1, 'unsupported startup: require one unprofiled no-grant zero-argument scalar entry call');
+  return found[0];
+}
+
 export function extract(image) {
   check(equalAt(image, 0, [0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]), 'expected ELF64 little endian');
   check(u(image, 16, 2) === 2 && u(image, 18, 2) === 62, 'expected x86-64 ET_EXEC');
@@ -95,9 +107,8 @@ export function extract(image) {
   const matching = segments.filter(s => s.flags === 5 && s.address <= entry && entry < s.address + s.fileSize);
   check(matching.length === 1, 'entry must lie in one RX segment');
   const segment = matching[0], addressBias = segment.address - segment.offset;
-  const entryFile = entry - addressBias, dispatch = entryFile + 0x168;
-  check(equalAt(image, dispatch, [0x49, 0x8b, 0x64, 0x24, 0x30, 0xbd, 0, 0, 0, 0, 0xe8]) &&
-    equalAt(image, dispatch + 15, [0x49, 0x89, 0x44, 0x24, 0x18]), 'unsupported startup contract: require unprofiled no-grant zero-argument scalar entry');
+  const entryFile = entry - addressBias;
+  const dispatch = findDispatch(image, entryFile, segment.offset + segment.fileSize);
   const callee = relTarget(image, dispatch + 10, 5, 1);
   check(equalAt(image, callee, [0x49, 0x89, 0xe3, 0xb8]) &&
     equalAt(image, callee + 8, [0x49, 0x29, 0xc3, 0x0f, 0x82]) &&

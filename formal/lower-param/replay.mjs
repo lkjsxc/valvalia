@@ -47,7 +47,7 @@ function quoteMaps(maps,name='maps') {
 function functions(text) {
   return text.split('\nfn ').slice(1).map(body=>{
     const [header,...lines]=body.split('\n');
-    const match=header.match(/^"([^"]+)" (\d+) (\d+)$/);
+    const match=header.match(/^"([^"]+)" (\d+) (\d+)(?: file \d+)?$/);
     ensure(match,'unrecognized function header');
     return {name:match[1],params:Number(match[2]),result:Number(match[3]),lines:lines.slice(0,lines.indexOf('endfn'))};
   });
@@ -60,20 +60,21 @@ run('quote-ir',lean,['--run','formal/QuoteIR.lean',ir,join(out,'ParamRows.lean')
 run('compile-rows',lean,['-DwarningAsError=true','-o',join(out,'ParamRows.olean'),join(out,'ParamRows.lean')],0,true);
 const text=readFileSync(ir,'utf8'),fns=functions(text);
 let baseline,baselinePlan,baselineFid;
-for(const [entry,expected] of [['probe','36'],['changed','42']]) {
+const bases={};
+for(const [entry,expected,callee,name] of [['probe','36','pressure','ParamPressure'],
+  ['changed','42','pressure','ParamChanged'],['spill','36','spilled','ParamSpill']]) {
   const wrapper=fns.findIndex(f=>f.name===entry);
   ensure(wrapper>=0&&fns[wrapper].params===0&&fns[wrapper].result===3,'invalid wrapper');
   const calls=fns[wrapper].lines.filter(l=>/^@\d+:\d+ call /.test(l));
   ensure(calls.length===1,'wrapper needs exactly one numeric IR call');
   const call=calls[0].split(' '),fid=Number(call[3]);
-  ensure(Number.isInteger(fid)&&fns[fid].name==='pressure'&&fns[fid].params===4,'selected numeric callee mismatch');
+  ensure(Number.isInteger(fid)&&fns[fid].name===callee&&fns[fid].params===4,'selected numeric callee mismatch');
   ensure(call.length-4===fns[fid].params,'argument count mismatch');
   const elf=join(out,entry+'.elf');
   run('build-'+entry,compiler,['build',ir,'--entry',entry,'--no-opt','--no-store','-o',elf]);
   const image=readFileSync(elf),region=extract(image),proposal=plan(text,fid,region);
   writeFileSync(join(out,entry+'.bytes.json'),JSON.stringify(region,null,2)+'\n');
   writeFileSync(join(out,entry+'.plan.json'),JSON.stringify(proposal,null,2)+'\n');
-  const name=entry==='probe'?'ParamPressure':'ParamChanged';
   const body=head(name)+quote(region)+quoteMaps(proposal.maps)+
     'def functionId : Nat := '+fid+'\n'+
     'def f : LowerParamIR.Function := (LowerParamIR.decode rows functionId).getD ⟨0,⟨.vector,[],[]⟩⟩\n'+
@@ -94,17 +95,23 @@ for(const [entry,expected] of [['probe','36'],['changed','42']]) {
     ensure(r.stdout===expected+'\n'&&r.stderr==='',entry+' '+engine+' observation mismatch');
     observations.push({entry,engine,expected,seconds:r.seconds});
   }
+  bases[name]={image,plan:proposal,fid,region};
   if(!baseline){baseline=image;baselinePlan=proposal;baselineFid=fid;}
-  else ensure(JSON.stringify(extract(baseline).bytes)===JSON.stringify(region.bytes),'same callee bytes changed across wrappers');
+  else if(callee==='pressure')ensure(JSON.stringify(extract(baseline).bytes)===JSON.stringify(region.bytes),'same callee bytes changed across wrappers');
   witnesses.push({entry,wrapper,fid,expected,bytes:region.bytes.length,frameBytes:region.frameBytes,cuts:proposal.maps.length});
   console.log('ok '+entry+': '+region.bytes.length+' emitted bytes, '+proposal.maps.length+' universal cuts, both engines '+expected);
 }
-for(const [mutation,suffix,expectedAtom,saved] of [
-  ['wrong-parameter-slot','WrongSlot','.input (.frame 8)',true],
-  ['saved-not-restored','MissingRestore','.input (.reg 1)',false],
-  ['live-overwrite','LiveOverwrite','.literal 5',true]
+// The fourth argument is the result. Its store is the one to redirect.
+const spill=bases.ParamSpill.region.instructions.find(i=>i.kind==='store'&&i.base===5&&i.reg===1);
+ensure(spill,'the spilled parameter has no frame store');
+const spillSlot='.frame '+-spill.displacement;
+for(const [mutation,suffix,expectedAtom,saved,from,options] of [
+  ['wrong-parameter-slot','WrongSlot','.input ('+spillSlot+')',true,'ParamSpill',{byteOffset:spill.offset}],
+  ['saved-not-restored','MissingRestore','.input (.reg 1)',false,'ParamPressure',{}],
+  ['live-overwrite','LiveOverwrite','.literal 5',true,'ParamPressure',{}]
 ]) {
-  const changed=mutate(baseline,mutation),region=extract(changed.image),proposal=plan(text,baselineFid,region);
+  const base=bases[from];
+  const changed=mutate(base.image,mutation,options),region=extract(changed.image),proposal=plan(text,base.fid,region);
   writeFileSync(join(out,mutation+'.elf'),changed.image,{mode:0o755});
   writeFileSync(join(out,mutation+'.bytes.json'),JSON.stringify(region,null,2)+'\n');
   writeFileSync(join(out,mutation+'.mutation.json'),JSON.stringify(changed.metadata,null,2)+'\n');
@@ -114,7 +121,7 @@ for(const [mutation,suffix,expectedAtom,saved] of [
   const counterWord=mutation==='wrong-parameter-slot'?99:mutation==='live-overwrite'?5:36;
   const universal=
     'def counterInputs : Cells := fun loc => if loc == .reg 1 then 36 else if loc == .reg 3 then 123 '+
-    'else if loc == .frame 8 then 99 else if loc == .reg 5 then 8192 else if loc == .reg 4 then 8048 '+
+    'else if loc == '+spillSlot+' then 99 else if loc == .reg 5 then 8192 else if loc == .reg 4 then 8048 '+
     'else if loc == .reg 12 then 16384 else if loc == .reg 13 then 4096 else 0\n'+
     'def nativeEnd := ('+result+').getD (initialNative basePC)\n'+
     'theorem nativeFound : '+result+' = some nativeEnd := present_getD (by decide) _\n'+
@@ -122,9 +129,9 @@ for(const [mutation,suffix,expectedAtom,saved] of [
     'theorem anyPlanRefused (fuel : Nat) (otherMaps : List Mapping) : validate f regionBytes basePC frameBytes fuel otherMaps = false := by\n'+
     (mutation==='saved-not-restored'?
       '  exact bad_saved_refuses decodedBytes (LowerParamDecode.runTerminal_sound nativeFound counterInputs) (by rw [concreteCounterexample]; rfl) (loc := .reg 3) (by decide) (by decide) fuel otherMaps\n':
-      '  exact wrong_return_refuses decodedBytes ParamPressure.terminalShape (LowerParamDecode.runTerminal_sound nativeFound counterInputs) concreteCounterexample (by decide) fuel otherMaps\n');
-  const body=head(name,['ParamPressure','LowerParamValidate'])+quote(region)+
-    'def f := ParamPressure.f\n'+quoteMaps(baselinePlan.maps)+quoteMaps(proposal.maps,'replanned')+
+      '  exact wrong_return_refuses decodedBytes '+from+'.terminalShape (LowerParamDecode.runTerminal_sound nativeFound counterInputs) concreteCounterexample (by decide) fuel otherMaps\n');
+  const body=head(name,[from,'LowerParamValidate'])+quote(region)+
+    'def f := '+from+'.f\n'+quoteMaps(base.plan.maps)+quoteMaps(proposal.maps,'replanned')+
     'def code : LowerParamDecode.Code := (LowerParamDecode.decode regionBytes basePC frameBytes).getD []\n'+
     'theorem decodedBytes : LowerParamDecode.decode regionBytes basePC frameBytes = some code := by decide\n'+
     'theorem nativeResult : ('+result+').map (·.returned) = some (some ('+expectedAtom+')) := by decide\n'+
@@ -190,9 +197,13 @@ console.log('ok binding controls: checked IR mutation, misaddressed cut, wrong l
 // A real arithmetic baseline remains outside this transfer-only parameter slice.
 const sum=join(out,'sum.elf');
 run('build-sum-scope',compiler,['build',ir,'--entry','sum','--no-opt','--no-store','-o',sum]);
-const sumRegion=extract(readFileSync(sum));
-compile('ParamArithmeticScope',head('ParamArithmeticScope',['LowerParamValidate'])+quote(sumRegion)+
-  'theorem unsupported : LowerParamDecode.decode regionBytes basePC frameBytes = none := by decide\n'+
+// Its trap code lies behind the body, so the locator already declines it.
+let declined='';
+try { extract(readFileSync(sum)); } catch(error) { declined=error.message; }
+ensure(declined.startsWith('branch target outside selected instruction boundaries'),'arithmetic was not declined: '+declined);
+// Lean declines the addition itself: add rax,rdi; epilogue.
+compile('ParamArithmeticScope',head('ParamArithmeticScope',['LowerParamValidate'])+
+  'theorem unsupported : LowerParamDecode.decode [0x48,0x01,0xf8,0x48,0x89,0xec,0x5d,0xc3] 4096 8 = none := by decide\n'+
   foot('ParamArithmeticScope',['unsupported']));
 for(const engine of ['native','interpreter']) {
   const r=run('sum-'+engine,compiler,['run',ir,'--entry','sum','--engine',engine,'--no-opt','--no-store']);

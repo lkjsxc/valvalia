@@ -3,7 +3,7 @@
 // every quoted callee byte. Locator instructions never establish semantics.
 import {readFileSync, writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-import {decodeAt as scalarAt} from '../lower-refine/extract.mjs';
+import {decodeAt as scalarAt, findDispatch} from '../lower-refine/extract.mjs';
 
 function check(ok, reason) { if (!ok) throw new Error(reason); }
 function equalAt(image, at, bytes) {
@@ -43,10 +43,8 @@ function elf(image) {
     s.flags === 5 && s.address <= entry && entry < s.address + s.fileSize);
   check(matching.length === 1, 'entry must lie in exactly one RX segment');
   const segment = matching[0], addressBias = segment.address - segment.offset;
-  const entryFile = entry - addressBias, dispatch = entryFile + 0x168;
-  check(equalAt(image,dispatch,[0x49,0x8b,0x64,0x24,0x30,0xbd,0,0,0,0,0xe8]) &&
-    equalAt(image,dispatch+15,[0x49,0x89,0x44,0x24,0x18]),
-    'unsupported startup: require an unprofiled no-grant zero-argument scalar wrapper');
+  const entryFile = entry - addressBias;
+  const dispatch = findDispatch(image,entryFile,segment.offset+segment.fileSize);
   return {entry,entryFile,dispatch,segment,segments,addressBias,
     wrapperStart:relative(image,dispatch+10,5,1)};
 }
@@ -73,6 +71,14 @@ function frame(image, at, segment) {
     'invalid frame extent');
   return {functionStart:at,frameBytes,start:setup+12,trapFile};
 }
+// LEA r64,[RBP+disp8/32], the address half of an entry copy.
+function leaAt(image, at) {
+  const rex = image[at], m = image[at+2], mode = m >> 6;
+  if ((rex & 0xfb) !== 0x48 || image[at+1] !== 0x8d ||
+      (m & 7) !== 5 || (mode !== 1 && mode !== 2)) return null;
+  return {at,size:mode === 1 ? 4 : 7,kind:'lea',dst:((m >> 3) & 7) + ((rex & 4) ? 8 : 0),
+    base:5,displacement:mode === 1 ? image.readInt8(at+3) : image.readInt32LE(at+3)};
+}
 function scan(image, region, segment, calls) {
   const limit = segment.offset + segment.fileSize, instructions = [];
   let stop = region.start;
@@ -89,7 +95,7 @@ function scan(image, region, segment, calls) {
       check(ins.target >= segment.offset && ins.target < limit,
         'wrapper call target lies outside RX segment');
     } else {
-      ins = scalarAt(image,stop);
+      ins = leaAt(image,stop) ?? scalarAt(image,stop);
     }
     check(ins.size > 0 && stop + ins.size <= limit, 'truncated selected instruction');
     instructions.push(ins);
@@ -170,7 +176,7 @@ export function extract(image) {
   };
 }
 function written(ins) {
-  if (['imm','mov','movzx','add','sub','imul','xor','setcc'].includes(ins.kind)) return [ins.dst];
+  if (['imm','mov','lea','movzx','add','sub','imul','xor','setcc'].includes(ins.kind)) return [ins.dst];
   if (ins.kind === 'load') return [ins.reg];
   if (ins.kind === 'mul') return [0,2];
   return [];
@@ -179,7 +185,7 @@ function read(ins) {
   if (['mov','movzx'].includes(ins.kind)) return [ins.src];
   if (['add','sub','imul','xor','cmp','test'].includes(ins.kind)) return [ins.dst,ins.src];
   if (ins.kind === 'store') return [ins.reg,ins.base];
-  if (ins.kind === 'load') return [ins.base];
+  if (['load','lea'].includes(ins.kind)) return [ins.base];
   if (ins.kind === 'mul') return [0,ins.src];
   if (ins.kind === 'return') return [0];
   return [];
