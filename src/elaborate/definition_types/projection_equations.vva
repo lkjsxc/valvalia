@@ -205,8 +205,32 @@ impl Infer<'_, '_> {
         Ok(())
     }
 
-    fn declared_projection(&self, value: Variable) -> bool {
-        matches!(self.shape(value), Some(Shape::Projected(_, _) | Shape::Projection(_, _, _, _)))
+    /// Whether a member still has no other type than itself.
+    fn open_member(&self, value: Variable, receiver: Variable, key: &(a::DeclarationId, Vec<Variable>, String)) -> bool {
+        match self.shape(value) {
+            Some(Shape::Projected(declaration, member)) => declaration == key.0 && member == key.2,
+            Some(Shape::Projection(declaration, member, owner, arguments)) => declaration == key.0 && member == key.2
+                && self.same_projection_receiver(owner, receiver) && self.same_trait_arguments(&arguments, &key.1),
+            _ => false,
+        }
+    }
+
+    pub(super) fn waiting_member_bounds(&mut self) -> Result<()> {
+        let Some(waiting) = self.member_bounds.take() else { return Ok(()); };
+        for (receiver, bound, environment) in &waiting { self.member_bound_equations(*receiver, *bound, environment)?; }
+        Ok(())
+    }
+
+    /// `type IntoIter: Iterator<Item = Self::Item>` makes the two members one type
+    /// where nothing else determines the first. As in Rust a written bound comes
+    /// first: `I::IntoIter: Iterator<Item = T>` leaves `I::Item` as it is.
+    pub(super) fn member_bound_equations(&mut self, receiver: Variable, bound: a::TypeId,
+        environment: &BTreeMap<String, Variable>) -> Result<()> {
+        if let Some(waiting) = &mut self.member_bounds {
+            waiting.push((receiver, bound, environment.clone()));
+            return Ok(());
+        }
+        self.bound_equations(receiver, bound, environment, true, true)
     }
 
     pub(super) fn binding_equations(
@@ -216,6 +240,11 @@ impl Infer<'_, '_> {
         environment: &BTreeMap<String, Variable>,
         rigid: bool,
     ) -> Result<()> {
+        self.bound_equations(receiver, first, environment, rigid, false)
+    }
+
+    fn bound_equations(&mut self, receiver: Variable, first: a::TypeId, environment: &BTreeMap<String, Variable>,
+        rigid: bool, member: bool) -> Result<()> {
         let mut pending = vec![(first, environment.clone())];
         let mut seen: Vec<(a::DeclarationId, Vec<Variable>)> = Vec::new();
         while let Some((bound, substitutions)) = pending.pop() {
@@ -231,17 +260,15 @@ impl Infer<'_, '_> {
                 let value = self.source_type(binding.value, &substitutions)?;
                 let previous = self.projections[root].get(&key).copied();
                 if let Some(previous) = previous {
+                    if member && (self.shape(value).is_none() || !self.open_member(previous, receiver, &key)) { continue; }
                     self.projection_bindings.insert(previous, binding.span);
                     let previous = self.root(previous);
                     let value = self.root(value);
-                    // Either side can be the declared projection: `I::IntoIter: Iterator<Item = T>`
-                    // is written before or after the trait's own `Item = Self::Item`.
-                    let (projection, known) = if self.declared_projection(previous) { (previous, value) } else { (value, previous) };
-                    if previous != value && rigid && self.declared_projection(projection) {
-                        if self.occurs(projection, known) {
+                    if previous != value && rigid && matches!(self.shape(previous), Some(Shape::Projected(_, _) | Shape::Projection(_, _, _, _))) {
+                        if self.occurs(previous, value) {
                             return Err(err(binding.span, "E_TYPE", "cyclic associated-type equality binding"));
                         }
-                        let shape = self.shape(known);
+                        let shape = self.shape(value);
                         let equations = self.join_roots(previous, value, shape);
                         for (left, right) in equations { self.unify(left, right, binding.span)?; }
                     } else {

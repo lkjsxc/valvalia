@@ -1,4 +1,4 @@
-// expect: reject E_TYPE
+// expect: reject E_UNSUPPORTED
 // witness: {"rustCode":"E0204"}
 // Clone of the parameter does not make its field Copy.
 struct Pair<T> { left: T }

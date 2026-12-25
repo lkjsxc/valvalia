@@ -529,6 +529,28 @@ fn own_member(terms: &[Term], goal: Goal, member: &str, expected: usize) -> bool
     name == member && equivalent(terms, receiver, goal.0) && equivalent(terms, owner, goal.1)
 }
 
+/// The bound, member and type of `Iterator<Item = T>`.
+fn equality(terms: &[Term], bound: usize) -> Option<(usize, usize, usize)> {
+    match &terms[bound] {
+        Term::Named(name, parts) if name == "$associated-equality" && parts.len() == 3 => Some((parts[0], parts[1], parts[2])),
+        _ => None,
+    }
+}
+
+/// `type IntoIter: Iterator<Item = Self::Item>` gives `I::IntoIter: Iterator<Item = T>`
+/// where the caller assumes `I: IntoIterator<Item = T>`.
+fn assumed_equality(terms: &[Term], wanted: usize, inherited: usize, known: &[Goal]) -> bool {
+    let (Some((bound, member, expected)), Some((declared, name, value))) = (equality(terms, wanted), equality(terms, inherited))
+        else { return false; };
+    if !equivalent(terms, bound, declared) || !equivalent(terms, member, name) { return false; }
+    let Some(((receiver, owner), projected)) = projection(terms, value) else { return false; };
+    known.iter().any(|(ty, assumption)| {
+        let Some((stated, name, actual)) = equality(terms, *assumption) else { return false; };
+        equivalent(terms, receiver, *ty) && equivalent(terms, owner, stated) && equivalent(terms, expected, actual)
+            && matches!(&terms[name], Term::Named(name, _) if name.as_str().strip_prefix("$associated-member:") == Some(projected.as_str()))
+    })
+}
+
 fn declared_projection_bound(source: &Program, terms: &mut Vec<Term>, goal: Goal, known: &[Goal]) -> Result<bool, Diagnostic> {
     let Some(((receiver, owner), member)) = projection(terms, goal.0) else { return Ok(false); };
     if !known.iter().any(|(ty, bound)| equivalent(terms, receiver, *ty) && equivalent(terms, owner, *bound)) {
@@ -557,7 +579,7 @@ fn declared_projection_bound(source: &Program, terms: &mut Vec<Term>, goal: Goal
         if source.relaxed_bounds.contains(&constraint) { continue; }
         let bound = bound_type(source, constraint, goal.0, &environment, terms)?;
         for inherited in bound_closure(source, bound, goal.0, terms)? {
-            if equivalent(terms, goal.1, inherited) { return Ok(true); }
+            if equivalent(terms, goal.1, inherited) || assumed_equality(terms, goal.1, inherited, known) { return Ok(true); }
         }
     }
     Ok(false)

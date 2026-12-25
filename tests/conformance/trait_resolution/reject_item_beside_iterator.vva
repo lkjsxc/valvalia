@@ -1,0 +1,9 @@
+// expect: reject E_TYPE 5
+// witness: {"rustCode":"E0308"}
+// The item of the iterator is known; `I::Item` is still a type of its own.
+fn sum<I: IntoIterator>(items: I, first: I::Item) -> i32 where I::IntoIter: Iterator<Item = i32> {
+    let mut sum: i32 = first;
+    for item in items { sum += item; }
+    sum
+}
+pub fn probe() -> i32 { sum(vec![1, 2], 3) }

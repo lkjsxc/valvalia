@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT 4
+// witness: {"rustCode":"E0271"}
+fn wanted<I: IntoIterator<Item = i32>>(items: I) -> i32 { items.into_iter().sum() }
+fn sum<I: IntoIterator>(items: I) -> i32 where I::IntoIter: Iterator<Item = i32> { wanted(items) }
+pub fn probe() -> i32 { sum(vec![1, 2]) }

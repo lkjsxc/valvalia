@@ -332,9 +332,7 @@ pub struct Chain<I, J> {
     left: Option<I>,
     right: Option<J>,
 }
-pub fn chain<T, I: Iterator<Item = T>, J: IntoIterator>(left: I, right: J) -> Chain<I, J::IntoIter>
-    where J::IntoIter: Iterator<Item = T>
-{
+pub fn chain<T, I: Iterator<Item = T>, J: IntoIterator<Item = T>>(left: I, right: J) -> Chain<I, J::IntoIter> {
     Chain { left: Some(left), right: Some(right.into_iter()) }
 }
 impl<T, I: Iterator<Item = T>, J: Iterator<Item = T>> Iterator for Chain<I, J> {
@@ -417,7 +415,7 @@ pub trait IteratorExt<I: Iterator> {
     fn take(self, remaining: usize) -> Take<I>;
     fn skip(self, remaining: usize) -> Skip<I>;
     fn zip<J: IntoIterator>(self, right: J) -> Zip<I, J::IntoIter>;
-    fn chain<J: IntoIterator>(self, right: J) -> Chain<I, J::IntoIter> where J::IntoIter: Iterator<Item = I::Item>;
+    fn chain<J: IntoIterator<Item = I::Item>>(self, right: J) -> Chain<I, J::IntoIter>;
     fn cycle(self) -> Cycle<I> where I: Clone;
     fn try_fold<B, R: Try<Output = B>, F: FnMut(B, I::Item) -> R>(&mut self, initial: B, function: F) -> R;
     fn try_for_each<R: Try<Output = ()>, F: FnMut(I::Item) -> R>(&mut self, function: F) -> R;
@@ -455,14 +453,14 @@ pub trait IteratorExt<I: Iterator> {
     fn is_sorted(self) -> bool where I::Item: PartialOrd;
     fn is_sorted_by<F: FnMut(&I::Item, &I::Item) -> bool>(self, ordered: F) -> bool;
     fn is_sorted_by_key<K: PartialOrd, F: FnMut(I::Item) -> K>(self, key: F) -> bool;
-    fn cmp<J: IntoIterator>(self, other: J) -> Ordering where J::IntoIter: Iterator<Item = I::Item>, I::Item: Ord;
-    fn eq<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialEq;
-    fn ne<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialEq;
-    fn partial_cmp<J: IntoIterator>(self, other: J) -> Option<Ordering> where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd;
-    fn lt<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd;
-    fn le<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd;
-    fn gt<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd;
-    fn ge<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd;
+    fn cmp<J: IntoIterator<Item = I::Item>>(self, other: J) -> Ordering where I::Item: Ord;
+    fn eq<J: IntoIterator<Item = I::Item>>(self, other: J) -> bool where I::Item: PartialEq;
+    fn ne<J: IntoIterator<Item = I::Item>>(self, other: J) -> bool where I::Item: PartialEq;
+    fn partial_cmp<J: IntoIterator<Item = I::Item>>(self, other: J) -> Option<Ordering> where I::Item: PartialOrd;
+    fn lt<J: IntoIterator<Item = I::Item>>(self, other: J) -> bool where I::Item: PartialOrd;
+    fn le<J: IntoIterator<Item = I::Item>>(self, other: J) -> bool where I::Item: PartialOrd;
+    fn gt<J: IntoIterator<Item = I::Item>>(self, other: J) -> bool where I::Item: PartialOrd;
+    fn ge<J: IntoIterator<Item = I::Item>>(self, other: J) -> bool where I::Item: PartialOrd;
 }
 impl<I: Iterator> IteratorExt<I> for I {
     fn by_ref(&mut self) -> &mut I { self }
@@ -487,7 +485,7 @@ impl<I: Iterator> IteratorExt<I> for I {
     fn zip<J: IntoIterator>(self, right: J) -> Zip<I, J::IntoIter> {
         zip(self, right)
     }
-    fn chain<J: IntoIterator>(self, right: J) -> Chain<I, J::IntoIter> where J::IntoIter: Iterator<Item = I::Item> {
+    fn chain<J: IntoIterator<Item = I::Item>>(self, right: J) -> Chain<I, J::IntoIter> {
         Chain { left: Some(self), right: Some(right.into_iter()) }
     }
     fn cycle(self) -> Cycle<I> where I: Clone {
@@ -632,7 +630,7 @@ impl<I: Iterator> IteratorExt<I> for I {
     fn is_sorted_by_key<K: PartialOrd, F: FnMut(I::Item) -> K>(self, key: F) -> bool {
         ordered_pairs(map(self, key), |a: &K, b: &K| *a <= *b)
     }
-    fn cmp<J: IntoIterator>(self, other: J) -> Ordering where J::IntoIter: Iterator<Item = I::Item>, I::Item: Ord {
+    fn cmp<J: IntoIterator<Item = I::Item>>(self, other: J) -> Ordering where I::Item: Ord {
         let mut left = self;
         let mut right = other.into_iter();
         while let Some(a) = left.next() {
@@ -641,25 +639,25 @@ impl<I: Iterator> IteratorExt<I> for I {
         }
         if right.next().is_some() { Ordering::Less } else { Ordering::Equal }
     }
-    fn eq<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialEq {
+    fn eq<J: IntoIterator<Item = I::Item>>(self, other: J) -> bool where I::Item: PartialEq {
         equal_items(self, other.into_iter())
     }
-    fn ne<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialEq {
+    fn ne<J: IntoIterator<Item = I::Item>>(self, other: J) -> bool where I::Item: PartialEq {
         !equal_items(self, other.into_iter())
     }
-    fn partial_cmp<J: IntoIterator>(self, other: J) -> Option<Ordering> where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd {
+    fn partial_cmp<J: IntoIterator<Item = I::Item>>(self, other: J) -> Option<Ordering> where I::Item: PartialOrd {
         order_items(self, other.into_iter())
     }
-    fn lt<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd {
+    fn lt<J: IntoIterator<Item = I::Item>>(self, other: J) -> bool where I::Item: PartialOrd {
         match order_items(self, other.into_iter()) { Some(Ordering::Less) => true, _ => false }
     }
-    fn le<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd {
+    fn le<J: IntoIterator<Item = I::Item>>(self, other: J) -> bool where I::Item: PartialOrd {
         match order_items(self, other.into_iter()) { Some(order) => order.is_le(), None => false }
     }
-    fn gt<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd {
+    fn gt<J: IntoIterator<Item = I::Item>>(self, other: J) -> bool where I::Item: PartialOrd {
         match order_items(self, other.into_iter()) { Some(order) => order.is_gt(), None => false }
     }
-    fn ge<J: IntoIterator>(self, other: J) -> bool where J::IntoIter: Iterator<Item = I::Item>, I::Item: PartialOrd {
+    fn ge<J: IntoIterator<Item = I::Item>>(self, other: J) -> bool where I::Item: PartialOrd {
         match order_items(self, other.into_iter()) { Some(order) => order.is_ge(), None => false }
     }
 }

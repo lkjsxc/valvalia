@@ -182,8 +182,9 @@ impl Infer<'_, '_> {
         for bound in &bounds {
             self.trait_equations(receiver, alias, *bound, environment, rigid)?;
         }
-        for bound in &bounds {
-            self.binding_equations(receiver, *bound, environment, rigid)?;
+        // The members of a known type come from its implementation.
+        if rigid {
+            for bound in &bounds { self.member_bound_equations(receiver, *bound, environment)?; }
         }
         Ok(())
     }

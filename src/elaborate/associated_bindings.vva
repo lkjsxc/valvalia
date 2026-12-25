@@ -65,19 +65,7 @@ impl Compiler<'_> {
         _span: a::Span,
     ) -> Result<()> {
         for binding in &path.bindings {
-            let identity = self.binding_identity(ty, path, binding, substitutions)?;
-            let assumed = self.contracts.as_ref()
-                .is_some_and(|contracts| contracts.traits.contains_key(&(ty, identity.clone())));
-            let actual = if assumed {
-                self.associated_identity(ty, &identity, &binding.name)?
-            } else {
-                let mut witness = self.implementation_witness(ty, &identity).ok_or_else(||
-                    err(binding.span, "E_TRAIT", "associated-type equality binding needs its declared implementation witness"))?;
-                witness.substitutions.insert("Self".to_string(), ty);
-                let associated = self.implementation_associated(witness.implementation, witness.substitutions)?;
-                *associated.get(&binding.name).ok_or_else(||
-                    err(binding.span, "E_TRAIT", "associated-type equality binding has no implementation definition"))?
-            };
+            let actual = self.bound_member(ty, path, binding, substitutions)?;
             let expected = self.resolve(binding.value, substitutions)?;
             if actual != expected {
                 return Err(err(binding.span, "E_TRAIT", &format!(
@@ -86,6 +74,21 @@ impl Compiler<'_> {
             }
         }
         Ok(())
+    }
+
+    /// The type that `ty` gives the member of an associated equality.
+    fn bound_member(&mut self, ty: usize, path: &a::Path, binding: &a::AssociatedBinding,
+        substitutions: &BTreeMap<String, usize>) -> Result<usize> {
+        let identity = self.binding_identity(ty, path, binding, substitutions)?;
+        let assumed = self.contracts.as_ref()
+            .is_some_and(|contracts| contracts.traits.contains_key(&(ty, identity.clone())));
+        if assumed { return self.associated_identity(ty, &identity, &binding.name); }
+        let mut witness = self.implementation_witness(ty, &identity).ok_or_else(||
+            err(binding.span, "E_TRAIT", "associated-type equality binding needs its declared implementation witness"))?;
+        witness.substitutions.insert("Self".to_string(), ty);
+        let associated = self.implementation_associated(witness.implementation, witness.substitutions)?;
+        associated.get(&binding.name).copied().ok_or_else(||
+            err(binding.span, "E_TRAIT", "associated-type equality binding has no implementation definition"))
     }
 
     pub(super) fn assume_associated_bindings(
@@ -147,16 +150,15 @@ impl Compiler<'_> {
     ) -> Result<usize> {
         let (receiver, identity, name) = key;
         let mut value = self.contracts.as_ref().unwrap().equalities.get(key).copied();
-        let existing = value.is_some();
+        let existing = value;
         for (source, substitutions, span) in &sources {
             let expected = self.resolve(*source, substitutions)?;
             if let Some(previous) = value {
                 if previous != expected {
-                    let Some(known) = self.equate_open_member(previous, expected, *span)? else {
+                    if self.declared_sibling(*receiver, expected, previous)? { continue; }
+                    if !self.declared_sibling(*receiver, previous, expected)? {
                         return Err(err(*span, "E_TRAIT", "conflicting associated-type equality bindings"));
-                    };
-                    value = Some(known);
-                    continue;
+                    }
                 }
             }
             value = Some(expected);
@@ -175,47 +177,29 @@ impl Compiler<'_> {
         members.insert(name.clone(), expected);
         // Replaying an identical equation contributes no new assumptions. In
         // particular Next: Loop<Next = Self::Next> closes on this exact fact.
-        if existing { return Ok(expected); }
+        if existing == Some(expected) { return Ok(expected); }
         self.settle_associated_member(key, expected, sources[0].2)?;
         Ok(expected)
     }
 
-    /// Two different types for one member agree when one of them is a member
-    /// that nothing else defines: with `type IntoIter: Iterator<Item = Self::Item>`,
-    /// `I::IntoIter: Iterator<Item = T>` says that `I::Item` is T.
-    fn equate_open_member(&mut self, first: usize, second: usize, span: a::Span) -> Result<Option<usize>> {
-        for (open, known) in [(first, second), (second, first)] {
-            let mut found: Option<(usize, TraitIdentity, String)> = None;
-            for (owner, members) in &self.contracts.as_ref().unwrap().traits {
-                for (name, member) in members {
-                    let key = (owner.0, owner.1.clone(), name.clone());
-                    if *member == open && !self.contracts.as_ref().unwrap().equalities.contains_key(&key) { found = Some(key); }
-                }
+    /// With `type IntoIter: Iterator<Item = Self::Item>`, a written
+    /// `I::IntoIter: Iterator<Item = T>` or `I: IntoIterator<IntoIter = X>` gives
+    /// the item of the iterator. As in Rust `I::Item` stays a type of its own, and
+    /// every call proves that they agree. `open` is such a member of the
+    /// trait application that has `receiver` as another member.
+    fn declared_sibling(&mut self, receiver: usize, open: usize, known: usize) -> Result<bool> {
+        let contracts = self.contracts.as_ref().unwrap();
+        let mut found: Option<(usize, TraitIdentity, String)> = None;
+        for (owner, members) in &contracts.traits {
+            if !members.values().any(|member: &usize| *member == receiver) { continue; }
+            for (name, member) in members {
+                let key = (owner.0, owner.1.clone(), name.clone());
+                if *member == open && !contracts.equalities.contains_key(&key) { found = Some(key); }
             }
-            let Some(key) = found else { continue; };
-            // A type that contains the member cannot be the member.
-            if self.types[known].name.contains(self.types[open].name.as_str()) { return Ok(None); }
-            if self.contracts.as_ref().unwrap().equality_sources.contains_key(&key) {
-                let written = self.resolve_associated_equality(key)?;
-                return Ok(if written == known { Some(known) } else { None });
-            }
-            let contracts = self.contracts.as_mut().unwrap();
-            let mut stale: Vec<(usize, TraitIdentity, String)> = Vec::new();
-            for (owner, members) in &contracts.traits {
-                for (name, member) in members { if *member == open { stale.push((owner.0, owner.1.clone(), name.clone())); } }
-            }
-            // An equality is also the value of its member.
-            for (receiver, identity, name) in stale {
-                let owner = (receiver, identity.clone());
-                contracts.traits.get_mut(&owner).unwrap().insert(name.clone(), known);
-                let equality = (receiver, identity, name);
-                if contracts.equalities.contains_key(&equality) { contracts.equalities.insert(equality, known); }
-            }
-            contracts.equalities.insert(key.clone(), known);
-            self.settle_associated_member(&key, known, span)?;
-            return Ok(Some(known));
         }
-        Ok(None)
+        let Some(key) = found else { return Ok(false); };
+        if !contracts.equality_sources.contains_key(&key) { return Ok(true); }
+        Ok(self.resolve_associated_equality(key)? == known)
     }
 
     /// The bounds that a trait declares for a member hold for the type it equals.
@@ -233,9 +217,24 @@ impl Compiler<'_> {
             if rigid {
                 self.assume_bound(expected, *bound, &declared_environment)?;
             } else {
-                self.check_type_bound(expected, *bound, &declared_environment, span)?;
+                self.check_member_bound(expected, *bound, &declared_environment, span)?;
             }
         }
         Ok(())
+    }
+
+    fn check_member_bound(&mut self, ty: usize, bound: a::TypeId, substitutions: &BTreeMap<String, usize>, span: a::Span) -> Result<()> {
+        let a::Type::Path(path) = self.source.types[bound].kind.clone() else { return self.check_type_bound(ty, bound, substitutions, span); };
+        if !path.bindings.is_empty() {
+            let identity = self.trait_identity(ty, &path, substitutions, span)?;
+            if self.satisfies_identity(ty, &identity) {
+                for binding in &path.bindings {
+                    let actual = self.bound_member(ty, &path, binding, substitutions)?;
+                    let expected = self.resolve(binding.value, substitutions)?;
+                    if actual != expected && self.declared_sibling(ty, expected, actual)? { return Ok(()); }
+                }
+            }
+        }
+        self.check_type_bound(ty, bound, substitutions, span)
     }
 }

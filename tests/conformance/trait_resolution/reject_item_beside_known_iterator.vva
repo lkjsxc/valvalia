@@ -1,0 +1,8 @@
+// expect: reject E_TYPE 4
+// witness: {"rustCode":"E0308"}
+fn sum<J: IntoIterator<IntoIter = std::vec::IntoIter<i32>>>(items: J, first: J::Item) -> i32 {
+    let mut sum: i32 = first;
+    for item in items { sum += item; }
+    sum
+}
+pub fn probe() -> i32 { sum(vec![1, 2], 3) }

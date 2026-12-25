@@ -1276,8 +1276,8 @@ pub trait VecReshape<T> {
     fn dedup_by_key<K: PartialEq, F: FnMut(&mut T) -> K>(&mut self, key: F);
     fn dedup_by<F: FnMut(&mut T, &mut T) -> bool>(&mut self, same_bucket: F);
     fn drain<R: crate::range::RangeBounds<usize>>(&mut self, range: R) -> crate::iter::IntoIter<T>;
-    fn splice<R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator>(&mut self, range: R, replace_with: I)
-        -> crate::iter::IntoIter<T> where I::IntoIter: crate::iter::Iterator<Item = T>;
+    fn splice<R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator<Item = T>>(&mut self, range: R, replace_with: I)
+        -> crate::iter::IntoIter<T>;
 }
 /// Moves the elements from `at` on into a new vector, last one first.
 fn take_tail<T>(source: &mut Vec<T>, at: usize) -> Vec<T> {
@@ -1405,8 +1405,8 @@ impl<T> VecReshape<T> for Vec<T> {
         let kept = self.len() - count;
         crate::iter::owned_tail(self, kept)
     }
-    fn splice<R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator>(&mut self, range: R, replace_with: I)
-        -> crate::iter::IntoIter<T> where I::IntoIter: crate::iter::Iterator<Item = T>
+    fn splice<R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator<Item = T>>(&mut self, range: R, replace_with: I)
+        -> crate::iter::IntoIter<T>
     {
         let (start, end) = checked_range(&range, self.len());
         let mut rest = take_tail(self, end);

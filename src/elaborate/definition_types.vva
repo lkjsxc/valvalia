@@ -664,6 +664,9 @@ struct Infer<'a, 'b> {
     declared_bounds: Vec<(Variable, a::DeclarationId, Vec<Variable>)>,
     /// Type parameters that a bound of the enclosing declaration gives Clone.
     cloned_parameters: Vec<Variable>,
+    /// Bounds that a trait declares for its members. They wait here while the
+    /// written bounds of the definition are read, and then apply at once.
+    member_bounds: Option<Vec<(Variable, a::TypeId, BTreeMap<String, Variable>)>>,
     projection_receivers: Vec<Variable>,
     projection_ancestry: BTreeMap<usize, Vec<(usize, String, Vec<Variable>)>>,
     source: &'a a::Program,
@@ -3821,6 +3824,7 @@ pub(super) fn infer(
         trait_headers: Vec::new(), literal_bounds_read: Vec::new(),
         declared_bounds: Vec::new(),
         cloned_parameters: Vec::new(),
+        member_bounds: Some(Vec::new()),
         projection_receivers: Vec::new(),
         projection_ancestry: BTreeMap::new(),
         source,
@@ -3923,6 +3927,7 @@ pub(super) fn infer(
     }
     inference.parameter_equations(&function.generics, &mut environment, true)?;
     inference.predicate_equations(&function.predicates, &mut environment, true)?;
+    inference.waiting_member_bounds()?;
     inference.environment = environment.clone();
     inference.result = if let Some(form) = source.impl_traits.get(&function.result) {
         if form.result == Some(index) {
@@ -3992,6 +3997,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             trait_headers: Vec::new(), literal_bounds_read: Vec::new(),
             declared_bounds: Vec::new(),
             cloned_parameters: Vec::new(),
+            member_bounds: None,
             projection_receivers: Vec::new(),
             projection_ancestry: BTreeMap::new(),
             source,

@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT 6
+// witness: {"rustCode":"E0271"}
+use std::iter::FromIterator;
+struct Count(usize);
+impl<T> FromIterator<T> for Count {
+    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = u8> { Count(values.into_iter().count()) }
+}
+pub fn probe() -> usize { 1 }
