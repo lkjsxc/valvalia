@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+// The callee may return either input, so both must outlive the caller's result.
+fn either<'x, 'a, 'b: 'a>(x: &'x (&'a str, &'b str)) -> &'x &'a str { if x.0.len() > 1usize { &x.0 } else { &x.1 } }
+fn wrong<'x, 'a, 'b: 'a>(x: &'x (&'a str, &'b str)) -> &'x &'b str { either(x) }
+pub fn probe() -> i64 { wrong(&("abc", "de")).len() as i64 }

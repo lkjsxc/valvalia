@@ -8,16 +8,25 @@ struct Route {
     descendants: bool,
     bounded: bool,
     certain: bool,
+    call: Option<CallLeaf>,
 }
+/// A call of this body, and one of the views in the callee's contract.
+type CallLeaf = (usize, usize);
+type Behind = BTreeMap<Vec<Projection>, Option<Vec<(Place, bool)>>>;
 #[derive(Default)]
 pub(super) struct Views {
     declarations: BTreeMap<Place, BTreeMap<Region, (usize, usize)>>,
     demands: BTreeMap<Place, BTreeMap<Region, (usize, usize)>>,
+    // Demands on a view stored behind an exclusive one. Such a region cannot be
+    // shortened on its way.
+    fixed: BTreeSet<(Place, Region)>,
     routes: BTreeMap<usize, BTreeMap<Vec<Projection>, BTreeMap<Route, usize>>>,
     records: Vec<(Place, Place)>,
-    // The routes recorded now keep the regions declared behind the view. A call
-    // may declare longer ones for its result than the input it names has.
-    pub(super) certain: bool,
+    contracts: BTreeMap<CallLeaf, Behind>,
+    // The routes recorded now pass every requirement on. A call may declare
+    // longer regions for its result than an input that its contract lists has.
+    certain: bool,
+    call: Option<CallLeaf>,
 }
 /// The place that stands for every element of its sequences, as the declared
 /// leaves of a signature name it.
@@ -83,8 +92,8 @@ fn descendant(types: &[Type], from: usize, to: usize) -> Option<Vec<Projection>>
     if found.len() == 1usize { found.pop() } else { None }
 }
 enum Work {
-    Visit(Place, bool),
-    Follow { source: Place, route: usize, certain: bool },
+    Visit { place: Place, certain: bool, fixed: bool },
+    Follow { source: Place, route: usize, certain: bool, fixed: bool },
     Leave(usize),
 }
 impl Views {
@@ -113,6 +122,9 @@ impl Views {
         let regions = get_or_default(&mut self.demands, place);
         get_or_insert(regions, region, created);
     }
+    pub(super) fn fix(&mut self, place: Place, region: Region) {
+        self.fixed.insert((place, region));
+    }
     pub(super) fn declare(&mut self, place: Place, region: Region, created: (usize, usize)) {
         get_or_default(&mut self.declarations, place.clone()).insert(region.clone(), created);
         self.demand(place, region, created);
@@ -125,11 +137,40 @@ impl Views {
             descendants,
             bounded,
             certain: self.certain,
+            call: self.call,
         };
         if !routes.contains_key(&route) {
             routes.insert(route, self.records.len());
             self.records.push((to.clone(), from.clone()));
         }
+    }
+    /// The routes recorded from now on belong to no call.
+    pub(super) fn direct(&mut self) {
+        self.certain = true;
+        self.call = None;
+    }
+    /// The routes recorded from now on are those of one view that a call returns
+    /// or stores. Without a named leaf they leave every region open.
+    pub(super) fn through(&mut self, call: CallLeaf, named: Option<&NamedLeaf>, args: &[usize]) {
+        self.call = None;
+        let Some(named) = named else { self.certain = false; return; };
+        self.certain = named.certain;
+        if named.behind.is_empty() { return; }
+        self.call = Some(call);
+        if self.contracts.contains_key(&call) { return; }
+        let mut behind = Behind::new();
+        for (path, inputs) in &named.behind {
+            let mut places = None;
+            if let Some(inputs) = inputs {
+                let mut found = Vec::new();
+                for (input, same) in inputs {
+                    found.push((Place { local: args[input.index], projections: input.projections.clone() }, *same));
+                }
+                places = Some(found);
+            }
+            behind.insert(path.clone(), places);
+        }
+        self.contracts.insert(call, behind);
     }
     fn grows(&self, cycle: &[usize]) -> bool {
         let (mut required, mut produced) = self.records[cycle[0]].clone();
@@ -213,7 +254,7 @@ impl Views {
     }
     /// Name every place by its class before the routes are followed.
     fn classed(self, types: &[Type], function: &Function) -> Self {
-        let mut result = Self::default();
+        let mut result = Self { contracts: self.contracts, ..Self::default() };
         for (place, regions) in self.declarations {
             let place = class(types, function, place);
             for (region, created) in regions {
@@ -224,11 +265,13 @@ impl Views {
             let place = class(types, function, place);
             for (region, created) in regions { result.demand(place.clone(), region, created); }
         }
+        for (place, region) in self.fixed { result.fix(class(types, function, place), region); }
         for (local, paths) in self.routes {
             for (projections, routes) in paths {
                 let to = class(types, function, Place { local, projections });
                 for (route, _) in routes {
                     result.certain = route.certain;
+                    result.call = route.call;
                     result.transfer(&class(types, function, route.from), &to, route.descendants, route.bounded);
                 }
             }
@@ -253,7 +296,7 @@ impl Views {
         &self, scope: &Scope, types: &[Type], function: &Function, signature: bool,
     ) -> Result<bool, Diagnostic> {
         let mut named = true;
-        let mut seen: BTreeSet<(Place, Region, bool)> = BTreeSet::new();
+        let mut seen: BTreeSet<(Place, Region, bool, bool)> = BTreeSet::new();
         for (place, requirements) in &self.demands {
             for (required, created) in requirements {
                 let problem = |code, message: &str| {
@@ -263,16 +306,19 @@ impl Views {
                 };
                 let mut active = Vec::new();
                 let mut positions = BTreeMap::<usize, Vec<usize>>::new();
-                let mut pending = vec![Work::Visit(place.clone(), true)];
+                let fixed = signature && self.fixed.contains(&(place.clone(), required.clone()));
+                let mut pending = vec![Work::Visit { place: place.clone(), certain: true, fixed }];
                 while let Some(work) = pending.pop() {
-                    let (place, certain) = match work {
+                    let (place, certain, fixed) = match work {
                         Work::Leave(route) => {
                             positions.get_mut(&route).unwrap().pop();
                             active.pop();
                             continue;
                         }
-                        Work::Follow { source, route, certain } => {
-                            if seen.contains(&(source.clone(), required.clone(), certain)) {
+                        Work::Follow { source, route, certain, fixed } => {
+                            // Behind a shared view the source may have a longer region.
+                            let fixed = fixed && invariant_path(types, function.locals[source.local].ty, &source.projections);
+                            if seen.contains(&(source.clone(), required.clone(), certain, fixed)) {
                                 continue;
                             }
                             let prior: &mut Vec<usize> = get_or_default(&mut positions, route);
@@ -292,12 +338,12 @@ impl Views {
                             prior.push(active.len());
                             active.push(route);
                             pending.push(Work::Leave(route));
-                            pending.push(Work::Visit(source, certain));
+                            pending.push(Work::Visit { place: source, certain, fixed });
                             continue;
                         }
-                        Work::Visit(place, certain) => (place, certain),
+                        Work::Visit { place, certain, fixed } => (place, certain, fixed),
                     };
-                    if !seen.insert((place.clone(), required.clone(), certain)) {
+                    if !seen.insert((place.clone(), required.clone(), certain, fixed)) {
                         continue;
                     }
                     if let Some(declared) = self.declarations.get(&place) {
@@ -314,6 +360,22 @@ impl Views {
                                     region.name, required.name, location.0, location.1,
                                 ),
                             ));
+                        }
+                        if fixed {
+                            let mut shorter: Option<(Region, (usize, usize))> = None;
+                            for (region, location) in declared {
+                                if shorter.is_none() && !scope.outlives(required, region) { shorter = Some((region.clone(), *location)); }
+                            }
+                            if let Some((region, location)) = shorter {
+                                if !certain { named = false; continue; }
+                                return Err(problem(
+                                    "E_BORROW",
+                                    &format!(
+                                        "declared view region {} does not outlive {} (declaration at {}:{})",
+                                        required.name, region.name, location.0, location.1,
+                                    ),
+                                ));
+                            }
                         }
                     } else if signature && place.local < function.params {
                         // A type that views itself declares its first depth. A deeper
@@ -351,6 +413,21 @@ impl Views {
                         let mut matched = false;
                         for (route, id) in edges {
                             let mut source = route.from.clone();
+                            let mut settled = certain && route.certain;
+                            if signature && !suffix.is_empty() {
+                                let mut named: Option<&Option<Vec<(Place, bool)>>> = None;
+                                if let Some(call) = &route.call {
+                                    if let Some(behind) = self.contracts.get(call) { named = behind.get(&suffix.to_vec()); }
+                                }
+                                if let Some(Some(inputs)) = named {
+                                    for (input, same) in inputs {
+                                        pending.push(Work::Follow { source: class(types, function, input.clone()), route: *id,
+                                            certain, fixed: fixed && *same });
+                                    }
+                                    continue;
+                                }
+                                if named.is_some() { settled = false; }
+                            }
                             if !suffix.is_empty() && !route.descendants {
                                 if !route.bounded { continue; }
                                 if !signature {
@@ -361,7 +438,7 @@ impl Views {
                                     ))?;
                                     for source in stored {
                                         matched = true;
-                                        pending.push(Work::Follow { source, route: *id, certain });
+                                        pending.push(Work::Follow { source, route: *id, certain, fixed });
                                     }
                                     continue;
                                 }
@@ -375,8 +452,7 @@ impl Views {
                                 source.projections.push(Projection::Deref);
                                 source.projections.extend_from_slice(&inside);
                                 source.projections.extend_from_slice(&suffix[1usize..]);
-                                pending.push(Work::Follow { source: class(types, function, source), route: *id,
-                                    certain: certain && route.certain });
+                                pending.push(Work::Follow { source: class(types, function, source), route: *id, certain: settled, fixed });
                                 continue;
                             }
                             source.projections.extend_from_slice(suffix);
@@ -392,7 +468,7 @@ impl Views {
                                 ));
                             }
                             pending.push(Work::Follow { source: if signature { class(types, function, source) } else { source }, route: *id,
-                                    certain: certain && route.certain });
+                                    certain: settled, fixed });
                         }
                         if unmatched && !matched {
                             return Err(problem(

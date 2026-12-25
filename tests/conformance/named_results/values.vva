@@ -1,0 +1,39 @@
+// expect: value 3222312332
+// witness: {}
+// Each result has the lifetime that the signature of the called function names.
+struct Pair<'a, 'b> { left: &'a str, right: &'b str }
+struct Word<'a> { text: &'a str }
+struct Both<'a, 'b> { left: Word<'a>, right: Word<'b> }
+impl<'a, 'b> Both<'a, 'b> {
+    fn first(&self) -> &Word<'a> { &self.left }
+    fn second<'x>(&'x self) -> &'x Word<'b> { &self.right }
+    fn words(&self) -> (&Word<'a>, &Word<'b>) { (self.first(), self.second()) }
+}
+struct Held<'a, 'b> { pair: (&'a str, &'b str) }
+impl<'a, 'b> Held<'a, 'b> { fn first<'x>(&'x self) -> &'x &'a str { first(&self.pair) } }
+fn first<'x, 'a, 'b>(x: &'x (&'a str, &'b str)) -> &'x &'a str { &x.0 }
+fn second<'x, 'a, 'b>(x: &'x (&'a str, &'b str)) -> &'x &'b str { &x.1 }
+fn left<'x, 'a, 'b>(x: &'x (&'a str, &'b str)) -> &'x &'a str { first(x) }
+fn right<'x, 'a, 'b>(x: &'x (&'a str, &'b str)) -> &'x &'b str { second(x) }
+fn later<'x, T, U>(x: &'x (T, U)) -> &'x U { &x.1 }
+fn generic<'x, 'a, 'b>(x: &'x (&'a str, &'b str)) -> &'x &'b str { later(x) }
+fn shorter<'x, 'a: 'b, 'b>(x: &'x (&'a str, &'b str)) -> &'x &'b str { first(x) }
+fn slot<'x, 'a, 'b>(x: &'x mut Pair<'a, 'b>) -> &'x mut &'b str { &mut x.right }
+fn through<'x, 'a, 'b>(x: &'x mut Pair<'a, 'b>) -> &'x mut &'b str { slot(x) }
+fn ordered<'x, 'a: 'b, 'b>(x: &'x mut Pair<'a, 'b>) -> &'x mut &'b str { slot(x) }
+pub fn probe() -> i64 {
+    let pair = ("abc", "de");
+    let both = Both { left: Word { text: "abc" }, right: Word { text: "de" } };
+    let mut slots = Pair { left: "abc", right: "de" };
+    let mut total = left(&pair).len();
+    total = total * 10 + right(&pair).len();
+    total = total * 10 + generic(&pair).len();
+    total = total * 10 + through(&mut slots).len();
+    total = total * 10 + shorter(&pair).len();
+    total = total * 10 + slots.left.len() - 2;
+    total = total * 10 + ordered(&mut slots).len();
+    total = total * 10 + both.words().0.text.len();
+    total = total * 10 + Held { pair: ("abc", "de") }.first().len();
+    total = total * 10 + both.words().1.text.len();
+    total as i64
+}

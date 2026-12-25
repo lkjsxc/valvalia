@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+struct Pair<'a, 'b> { left: &'a str, right: &'b str }
+fn first<'x, 'a, 'b>(x: &'x mut Pair<'a, 'b>) -> &'x mut &'a str { &mut x.left }
+fn wrong<'x, 'a, 'b>(x: &'x mut Pair<'a, 'b>, _: &'b &'a str) -> &'x mut &'b str { first(x) }
+pub fn probe() -> i64 { let mut pair = Pair { left: "abc", right: "de" }; wrong(&mut pair, &"f").len() as i64 }

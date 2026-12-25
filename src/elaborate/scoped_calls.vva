@@ -2,7 +2,7 @@
 //! belong to declarations; type equality never identifies their scopes.
 use super::origins::Label;
 use super::{Compiler, Instance, PendingFunction, Result, a, err, ir};
-use crate::check::scoped::{Region, Requirement, Scope};
+use crate::check::scoped::{NamedLeaf, Region, Requirement, Scope};
 use std::collections::{BTreeMap, BTreeSet};
 
 type RegionBindings = BTreeMap<Label, BTreeSet<Region>>;
@@ -528,47 +528,88 @@ impl Compiler<'_> {
         roots
     }
 
-    /// Whether each view a callee returns or stores declares behind it the
-    /// regions that the inputs of that view declare there.
-    fn faithful(&self, callee: &Instance, target: usize) -> bool {
+    /// The views that a callee returns or stores, with the inputs that supply
+    /// each view behind them. One name is one region, so every input of that name
+    /// must outlive what the caller asks of the result.
+    fn named_leaves(&self, callee: &Instance, target: usize) -> Vec<NamedLeaf> {
         let function = &self.functions[target];
         let source = &self.source.functions[callee.source];
-        let Some(ir::ReturnSource::Leaves(contract)) = &function.return_source else {
-            return !self.has_view(function.result);
-        };
-        let Ok(elided) = self.return_elision(callee.source, &function.locals, function.result) else { return false; };
+        let mut named = Vec::new();
+        let Some(ir::ReturnSource::Leaves(contract)) = &function.return_source else { return named; };
+        let Ok(elided) = self.return_elision(callee.source, &function.locals, function.result) else { return named; };
         let result = self.region_leaves(callee.source, source.result, function.result);
         let mut inputs = Vec::new();
         for (index, parameter) in source.params.iter().enumerate() {
-            inputs.push(self.region_leaves(callee.source, parameter.ty, function.locals[index].ty));
-        }
-        for leaf in contract {
-            let outputs = match leaf.store { Some(parameter) => &inputs[parameter], None => &result };
-            for output in outputs {
-                if output.path.len() <= leaf.projections.len() || !output.path.starts_with(&leaf.projections) { continue; }
-                let label = match (&output.label, &elided) {
-                    (Label::Elided { .. }, Some(label)) if leaf.store.is_none() => label.clone(),
-                    (label, _) => label.clone(),
-                };
-                let whole = match label {
-                    Label::Lifetime(_) | Label::Elided { .. } => true,
-                    Label::Parameter(_, _) | Label::Associated(_, _) => false,
-                    _ => return false,
-                };
-                let ir::LeafOrigin::Inputs { inputs: from, .. } = &leaf.origin else { continue; };
-                for input in from {
-                    let mut same = false;
-                    let mut other = false;
-                    for candidate in &inputs[input.index] {
-                        if candidate.path.len() <= input.projections.len()
-                            || !candidate.path.starts_with(&input.projections) { continue; }
-                        if candidate.label == label { same = true; } else { other = true; }
-                    }
-                    if other && (whole || !same) { return false; }
-                }
+            for leaf in self.region_leaves(callee.source, parameter.ty, function.locals[index].ty) {
+                inputs.push((ir::InputLeaf { index, projections: leaf.path }, leaf.label));
             }
         }
-        true
+        let edges = self.region_edges(callee.source);
+        let covers = |long: &Label, short: &Label| {
+            if long == short || *long == Label::Static { return true; }
+            let (Some(long), Some(short)) = (named_region(callee.source, long), named_region(callee.source, short)) else { return false; };
+            reaches(&edges, long, &short)
+        };
+        for leaf in contract {
+            let ir::LeafOrigin::Inputs { inputs: from, .. } = &leaf.origin else { continue; };
+            let mut outputs: Vec<(Vec<ir::Projection>, Label)> = Vec::new();
+            if let Some(parameter) = leaf.store {
+                for (input, label) in &inputs {
+                    if input.index == parameter { outputs.push((input.projections.clone(), label.clone())); }
+                }
+            } else {
+                for output in &result {
+                    let mut label = output.label.clone();
+                    if matches!(label, Label::Elided { .. }) {
+                        if let Some(known) = &elided { label = known.clone(); }
+                    }
+                    outputs.push((output.path.clone(), label));
+                }
+            }
+            let mut certain = true;
+            let mut open = false;
+            let mut associated = false;
+            let mut behind: BTreeMap<Vec<ir::Projection>, Option<Vec<(ir::InputLeaf, bool)>>> = BTreeMap::new();
+            for (path, label) in &outputs {
+                if !path.starts_with(&leaf.projections) { continue; }
+                if path.len() == leaf.projections.len() {
+                    associated = matches!(label, Label::Associated(_, _));
+                    for input in from {
+                        let mut known = false;
+                        for (candidate, other) in &inputs {
+                            if candidate == input && covers(other, label) { known = true; }
+                        }
+                        certain &= known;
+                    }
+                    continue;
+                }
+                let mut supplied = Vec::new();
+                if !matches!(label, Label::Static | Label::Unknown) {
+                    for (input, other) in &inputs {
+                        if covers(other, label) { supplied.push((input.clone(), other == label)); }
+                    }
+                }
+                let known = *label == Label::Static || !supplied.is_empty();
+                open |= !known;
+                behind.insert(path[leaf.projections.len()..].to_vec(), if known { Some(supplied) } else { None });
+            }
+            // An associated type hides which of its inputs hold the view.
+            if associated { certain = !open; }
+            named.push(NamedLeaf { store: leaf.store, projections: leaf.projections.clone(), certain, behind });
+        }
+        named
+    }
+
+    fn name_calls(&self, function: &ir::Function, instances: &BTreeMap<usize, Instance>,
+        contracts: &mut BTreeMap<usize, Vec<NamedLeaf>>, scope: &mut Scope) {
+        if scope.results.is_empty() { return; }
+        for instruction in &function.body {
+            let ir::Op::Call { function: target, .. } = instruction.op else { continue; };
+            if scope.contracts.contains_key(&target) { continue; }
+            let Some(callee) = instances.get(&target) else { continue; };
+            if !contracts.contains_key(&target) { contracts.insert(target, self.named_leaves(callee, target)); }
+            if let Some(named) = contracts.get(&target) { scope.contracts.insert(target, named.clone()); }
+        }
     }
 
     /// `results` names functions of which only the result's regions are asked.
@@ -585,7 +626,7 @@ impl Compiler<'_> {
                 instances.insert(*function, instance.clone());
             }
         }
-        let mut faithful: BTreeMap<usize, bool> = BTreeMap::new();
+        let mut contracts: BTreeMap<usize, Vec<NamedLeaf>> = BTreeMap::new();
         for (function, pending) in &self.pending_functions {
             if checked.contains(function) || !results.contains(function) { continue; }
             let PendingFunction::Source(instance) = pending else { continue; };
@@ -602,14 +643,7 @@ impl Compiler<'_> {
                     }
                 }
             }
-            for (at, instruction) in declared.body.iter().enumerate() {
-                let ir::Op::Call { function: target, .. } = instruction.op else { continue; };
-                if !faithful.contains_key(&target) {
-                    let holds = match instances.get(&target) { Some(callee) => self.faithful(callee, target), None => false };
-                    faithful.insert(target, holds);
-                }
-                if faithful.get(&target) == Some(&true) { scope.faithful.insert(at); }
-            }
+            self.name_calls(declared, &instances, &mut contracts, &mut scope);
             scope.result_only = true;
             scopes.insert(*function, scope);
         }
@@ -762,6 +796,7 @@ impl Compiler<'_> {
                 || !scope.constructions.is_empty()
                 || scope.environment.is_some()
             {
+                self.name_calls(function, &instances, &mut contracts, &mut scope);
                 scopes.insert(*function_index, scope);
             }
         }

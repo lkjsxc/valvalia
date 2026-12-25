@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+// The callee's result holds its first member, so the caller's cannot hold the second.
+fn first<'x, 'a, 'b>(x: &'x (&'a str, &'b str)) -> &'x &'a str { &x.0 }
+fn wrong<'x, 'a, 'b>(x: &'x (&'a str, &'b str)) -> &'x &'b str { first(x) }
+pub fn probe() -> i64 { wrong(&("abc", "de")).len() as i64 }

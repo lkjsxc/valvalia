@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+// 'a outlives 'b, but a view behind an exclusive one keeps its own lifetime.
+fn same<'x, 'c>(x: &'x mut &'c str) -> &'x mut &'c str { x }
+fn wrong<'x, 'a, 'b>(x: &'x mut &'a str, _: &'b &'a str) -> &'x mut &'b str { same(x) }
+pub fn probe() -> i64 { let mut text = "abc"; wrong(&mut text, &"de").len() as i64 }

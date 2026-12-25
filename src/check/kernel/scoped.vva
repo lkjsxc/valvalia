@@ -69,9 +69,20 @@ pub(crate) struct Scope {
     // A type of the signature returns to itself with other lifetimes, so its
     // declared regions do not cover every depth.
     pub exchanged: bool,
-    // Calls whose result declares, behind each view, the regions that the
-    // inputs of that view declare there.
-    pub faithful: BTreeSet<usize>,
+    // What the signature of each called function says about its views.
+    pub contracts: BTreeMap<usize, Vec<NamedLeaf>>,
+}
+/// A view that a call returns or stores, and the views behind it by the names
+/// that the signature gives their regions.
+#[derive(Clone)]
+pub(crate) struct NamedLeaf {
+    pub store: Option<usize>,
+    pub projections: Vec<Projection>,
+    // Each input of this view must outlive its region.
+    pub certain: bool,
+    // The inputs that supply a view behind this one: those of its region, marked,
+    // and those declared to outlive it. None when the signature names no input.
+    pub behind: BTreeMap<Vec<Projection>, Option<Vec<(InputLeaf, bool)>>>,
 }
 impl Scope {
     fn outlives(&self, source: &Region, required: &Region) -> bool {

@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {}
+struct Word<'a> { text: &'a str }
+struct Both<'a, 'b> { left: Word<'a>, right: Word<'b> }
+impl<'a, 'b> Both<'a, 'b> { fn second<'x>(&'x self) -> &'x Word<'b> { &self.right } }
+fn wrong<'x, 'a, 'b>(both: &'x Both<'a, 'b>) -> &'x Word<'a> { both.second() }
+pub fn probe() -> i64 { wrong(&Both { left: Word { text: "abc" }, right: Word { text: "de" } }).text.len() as i64 }

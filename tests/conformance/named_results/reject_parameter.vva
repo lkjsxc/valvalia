@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+// A type parameter is one type wherever the callee writes it.
+fn second<'x, T, U>(x: &'x (T, U)) -> &'x U { &x.1 }
+fn wrong<'x, 'a, 'b>(x: &'x (&'a str, &'b str)) -> &'x &'a str { second(x) }
+pub fn probe() -> i64 { wrong(&("abc", "de")).len() as i64 }

@@ -45,7 +45,7 @@ pub(in super::super) struct Observation {
     // the routes hold every way a view moves in this body.
     signature: bool,
     complete: bool,
-    faithful: BTreeSet<usize>,
+    contracts: BTreeMap<usize, Vec<NamedLeaf>>,
 }
 fn append(place: &Place, suffix: &[Projection]) -> Place {
     let mut result = place.clone();
@@ -113,7 +113,7 @@ impl Observation {
             results: scope.results.clone(),
             signature: false,
             complete: true,
-            faithful: scope.faithful.clone(),
+            contracts: scope.contracts.clone(),
         };
         for annotation in &annotations.bindings {
             if annotation.place.projections.contains(&Projection::Deref) {
@@ -203,7 +203,8 @@ impl Observation {
             }
             Op::Call { dst, function: target, args } => match &program.functions[*target].return_source {
                 Some(ReturnSource::Leaves(leaves)) => {
-                    for leaf in leaves {
+                    for (at, leaf) in leaves.iter().enumerate() {
+                        self.through(index, at, *target, leaf, args);
                         match &leaf.origin {
                             LeafOrigin::Static => {}
                             LeafOrigin::Taken(_) => return Ok(false),
@@ -224,6 +225,18 @@ impl Observation {
             },
             _ => Ok(true),
         }
+    }
+    /// The routes recorded next are those of one leaf in a callee's contract.
+    fn through(&mut self, index: usize, at: usize, target: usize, leaf: &ReturnLeaf, args: &[usize]) {
+        let Some(known) = self.contracts.get(&target) else {
+            self.views.through((index, at), None, args);
+            return;
+        };
+        let mut found = known.len();
+        for position in 0..known.len() {
+            if known[position].store == leaf.store && known[position].projections == leaf.projections { found = position; }
+        }
+        self.views.through((index, at), known.get(found), args);
     }
     fn paths(&mut self, types: &[Type], ty: usize) -> Paths {
         if !self.paths.contains_key(&ty) {
@@ -249,11 +262,12 @@ impl Observation {
             annotation.region.clone(),
             annotation.created,
         );
+        if annotation.invariant { self.views.fix(annotation.place.clone(), annotation.region.clone()); }
         let nodes = match storage(state, &annotation.place, annotation.created.0) {
             Ok(nodes) => nodes,
             Err(problem) => {
-                // Only an exclusive path binds the storage in both directions.
-                if self.signature && !annotation.invariant { return Ok(()); }
+                // The routes hold the region of a view behind an exclusive one.
+                if self.signature { return Ok(()); }
                 return Err(problem);
             }
         };
@@ -484,8 +498,9 @@ impl Observation {
                 let callee = &program.functions[*target];
                 match &callee.return_source {
                     Some(ReturnSource::Leaves(leaves)) => {
-                        for leaf in leaves {
+                        for (at, leaf) in leaves.iter().enumerate() {
                             if leaf.store.is_some() { continue; }
+                            self.through(index, at, *target, leaf, args);
                             if let LeafOrigin::Inputs { inputs, exact } = &leaf.origin {
                                 for input in inputs {
                                     self.views.transfer(
@@ -518,9 +533,10 @@ impl Observation {
                             }
                         }
                     }
-                    Some(ReturnSource::Parameter { index, projections }) => {
+                    Some(ReturnSource::Parameter { index: input, projections }) => {
+                        self.views.through((index, 0usize), None, args);
                         let source = Place {
-                            local: args[*index],
+                            local: args[*input],
                             projections: projections.clone(),
                         };
                         let ty = place_type(types, function, &source).unwrap();
@@ -1048,8 +1064,7 @@ impl LocalPass<'_> {
     ) -> Result<(), Diagnostic> {
         match self {
             Self::Observe(observation) => {
-                observation.views.certain = !matches!(function.body[index].op, Op::Call { .. })
-                    || observation.faithful.contains(&index);
+                observation.views.direct();
                 let observed = observation.before(program, function, state, index);
                 if !observation.signature { return observed; }
                 let routed = observation.signature_routes(program, function, state, index);
