@@ -1,0 +1,22 @@
+// expect: value 15
+// witness: {}
+// The two references of `&&T` in an implementation's header have a lifetime
+// each, so a method exchanges nothing between them and may run in a loop.
+trait Find { fn at(&mut self, position: usize) -> Option<usize>; fn hit(&mut self) -> bool; }
+impl Find for &&str {
+    fn at(&mut self, position: usize) -> Option<usize> { if position + self.len() == 5 { Some(self.len()) } else { None } }
+    fn hit(&mut self) -> bool { self.len() == 2 }
+}
+impl Find for & &i32 {
+    fn at(&mut self, position: usize) -> Option<usize> { if position == ***self as usize { Some(1) } else { None } }
+    fn hit(&mut self) -> bool { ***self == 4 }
+}
+fn first<P: Find>(mut pattern: P) -> usize {
+    let mut position = 0;
+    while position < 9 {
+        if let Some(size) = pattern.at(position) { return position * 2 + size; }
+        position += 1;
+    }
+    if pattern.hit() { 90 } else { 80 }
+}
+pub fn probe() -> i64 { first(&"ab") as i64 + first(&&3) as i64 }

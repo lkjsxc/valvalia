@@ -132,12 +132,15 @@ fn associated_parameter(name: &str, parameters: &BTreeSet<String>) -> bool {
     }
 }
 /// An omitted lifetime takes part in the elision of the signature it is written
-/// in. One in an implementation's header is a parameter of the implementation.
+/// in. One in an implementation's header is a parameter of the implementation,
+/// named after its type: the references of `&&T` begin at one position.
 fn elided(source: &a::Program, environment: &Environment, site: usize, parameter: usize) -> Label {
     if !environment.header { return Label::Elided { site, parameter }; }
     let span = source.types[site].span;
-    Label::Lifetime(if parameter == 0usize { format!("'_@{}:{}", span.line, span.column) }
-        else { format!("'_@{}:{}.{parameter}", span.line, span.column) })
+    let mut inner = 0usize;
+    let mut at = site;
+    while let a::Type::Ref { inner: next, .. } = &source.types[at].kind { inner += 1; at = *next; }
+    Label::Lifetime(format!("'_@{}:{}.{inner}.{parameter}", span.line, span.column))
 }
 pub(super) fn lifetime(
     source: &a::Program,
