@@ -33,6 +33,14 @@ impl Contents<'_> {
                     if !self.value(field.ty, storage + offset, encoded, at) { return false; }
                 }
             }
+            TypeKind::Enum { variants, .. } => {
+                let tag = ir::image_word(encoded, at).unwrap();
+                self.write(storage, tag, 8usize);
+                for (index, field) in variants[tag as usize].fields.iter().enumerate() {
+                    let offset = self.layout.field_offset(ty, Some(tag as usize), index) as usize;
+                    if !self.value(field.ty, storage + offset, encoded, at) { return false; }
+                }
+            }
             TypeKind::Array { inner, len } => {
                 *at += 1usize;
                 let stride = self.layout.storage(inner).bytes as usize;
