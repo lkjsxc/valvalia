@@ -1,0 +1,28 @@
+// expect: value 25298
+// witness: {}
+use std::collections::BTreeMap;
+pub fn probe() -> usize {
+    let mut m = BTreeMap::new();
+    for k in [8usize, 4, 12, 3, 7, 13, 10, 1, 5, 9, 11] { m.insert(k, k * 10); }
+    m.remove(&3);
+    m.remove(&10);
+    let mut values = m.values_mut();
+    fn fused<I: std::iter::FusedIterator>(_: &I) {}
+    fused(&values);
+    let first = values.next().unwrap();
+    let last = values.next_back().unwrap();
+    let second = values.next().unwrap();
+    assert_eq!(values.len(), 6);
+    *first += 3;
+    *last += 2;
+    *second += 1;
+    assert_eq!(m[&1], 13);
+    assert_eq!(m[&4], 41);
+    assert_eq!(m[&13], 132);
+    m.insert(6, 60);
+    m.insert(2, 20);
+    m.remove(&8);
+    let mut n = 0usize;
+    m.values_mut().for_each(|v| { n = n * 2 + *v; *v += 100; });
+    n + m[&2] + m[&5] + m[&13]
+}
