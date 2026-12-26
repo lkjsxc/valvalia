@@ -1,0 +1,21 @@
+// expect: value 42
+// witness: {}
+fn matches_both<T: PartialEq>(a: &mut T, b: &T) -> bool {
+    a == b && b == a && !(a != b)
+}
+pub fn probe() -> usize {
+    let mut n = 39usize;
+    let r = &mut n;
+    assert!(r != &40);
+    assert!(&39 == r);
+    assert!(&r == &&39);
+    *r += 1;
+    let mut word = String::from("ok");
+    let other = String::from("ok");
+    let value = &mut word;
+    assert_eq!(value, &other);
+    assert!(matches_both(value, &other));
+    value.push('!');
+    assert!(value != &other);
+    *r + other.len()
+}
