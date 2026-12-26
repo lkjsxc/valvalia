@@ -1,0 +1,9 @@
+// expect: reject E_TYPE
+// The first push made this a list of &String, whatever a later use declares.
+fn read(list: Vec<&str>) -> usize { list[0].len() }
+pub fn probe() -> usize {
+    let name = String::from("ab");
+    let mut list = Vec::new();
+    list.push(&name);
+    read(list)
+}
