@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+use std::collections::BTreeMap;
+pub fn probe() -> i64 {
+    let mut tree = BTreeMap::new();
+    tree.insert([0usize, 1], 7i64);
+    let key = [0u8, 1];
+    if tree.get(&key[..]) == None { 1 } else { 0 }
+}

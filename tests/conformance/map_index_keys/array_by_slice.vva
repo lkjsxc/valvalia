@@ -1,0 +1,17 @@
+// expect: value 0
+// A map with array keys is read by a slice; an array and its slice hash and order alike.
+use std::collections::{BTreeMap, HashMap};
+
+pub fn probe() -> i64 {
+    let key = [0usize, 1];
+    let mut tree = BTreeMap::new();
+    tree.insert([0usize, 1], 7);
+    tree.insert([0usize, 2], 8);
+    if tree[&key[..]] != 7 || tree.get(&key[..]) != Some(&7) || tree[&key] != 7 { return 1; }
+    if tree.get(&key[..1]) != None { return 2; }
+    let mut table = HashMap::new();
+    table.insert([0usize, 1], 4);
+    if table[&key[..]] != 4 || table.get(&key[..]) != Some(&4) || table[&key] != 4 { return 3; }
+    if table.contains_key(&key[1..]) || table.remove(&key[..]) != Some(4) { return 4; }
+    0
+}
