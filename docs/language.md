@@ -426,7 +426,9 @@ at the authored member token. Renaming these members refuses until a complete
 trait-member edit cohort is supported.
 
 Generic code reads a required constant through a type parameter or `Self` with
-the qualified form `<A as Alphabet>::BASE`. The definition checks the read against
+the qualified form `<A as Alphabet>::BASE`, including in a
+[`const fn`](../tests/conformance/trait_resolution/const_function_member.vva).
+The definition checks the read against
 the declared bound, and each instance uses its implementation's constant through
 the same ordinary IR; a missing bound or implementation is `E_TRAIT`.
 [Cases](../tests/conformance/trait_resolution/).
