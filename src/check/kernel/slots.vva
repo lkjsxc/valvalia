@@ -338,7 +338,32 @@ fn absorb(loan: &mut Loan) {
     }
     loan.sources = kept;
 }
+// Two paths through different calls may leave one holder with overlapping
+// alternatives of the same storage. Widen those to their common ancestor
+// before dividing it. This discards distinctions, never creates one. Keep
+// distinct owners, cuts and sibling parts. Only this checked call separates
+// the results from each other and from what the holder keeps.
+fn widen_alternatives(loan: &mut Loan) {
+    // A partial parent proof still distinguishes the individual alternatives.
+    if loan.parents.iter().any(|parent| !parent.only.is_empty()) { return; }
+    for index in 0..loan.sources.len() {
+        let source = &loan.sources[index];
+        let mut length = source.partitions.len();
+        for other in &loan.sources {
+            if source.origin != other.origin || source.cut != other.cut { continue; }
+            let mut at = 0usize;
+            while at < length && at < other.partitions.len()
+                && source.partitions[at] == other.partitions[at] { at += 1; }
+            if at < length && (at == other.partitions.len() || source.partitions[at].0 != other.partitions[at].0) {
+                length = at;
+            }
+        }
+        loan.sources[index].partitions.truncate(length);
+    }
+    normalize_sources(&mut loan.sources);
+}
 fn divide(loan: &mut Loan, site: usize, side: usize) {
+    widen_alternatives(loan);
     for index in 0..loan.sources.len() {
         loan.sources[index].exact = false;
         loan.sources[index].partitions.push((site, side));

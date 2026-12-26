@@ -1,0 +1,12 @@
+// expect: reject E_BORROW 8
+// witness: {"rustAccept":false,"rustCode":"E0499"}
+fn run(front: bool) -> usize {
+    let mut v = vec![1usize, 2, 3];
+    let mut c = v.iter_mut();
+    if front { c.next(); } else { c.next_back(); }
+    let x = c.next().unwrap();
+    v.push(4);
+    *x
+}
+pub fn probe() -> usize { run(true) }
+// diagnostic: 8:5: E_BORROW v conflicts with exclusive borrow held by c.rest::Some.0 (created at 5:17)

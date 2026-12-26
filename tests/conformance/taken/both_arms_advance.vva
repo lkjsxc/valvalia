@@ -1,0 +1,17 @@
+// expect: value 2934
+// witness: {}
+fn run(front: bool) -> usize {
+    let mut v = vec![1usize, 2, 3];
+    let mut c = v.iter_mut();
+    if front {
+        if let Some(x) = c.next() { *x += 1; }
+    } else {
+        if let Some(x) = c.next_back() { *x += 1; }
+    }
+    let x = c.next().unwrap();
+    let y = c.next().unwrap();
+    *x += *y;
+    *y += *x;
+    v[0] * 100 + v[1] * 10 + v[2]
+}
+pub fn probe() -> usize { run(true) * 10 + run(false) }
