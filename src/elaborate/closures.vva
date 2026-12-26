@@ -143,6 +143,9 @@ impl Catalog {
         entry.expression?;
         entry.function
     }
+
+    /// What a call of this closure or function item runs.
+    pub(super) fn called_function(&self, ty: usize) -> Option<usize> { self.entries.get(&ty)?.function }
 }
 #[derive(Clone)]
 pub(super) struct RegionBound {

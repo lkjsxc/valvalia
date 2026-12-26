@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0506"}
+// `H: Fn() -> I::Item` gives both sources one region, whichever the body returns.
+struct M<I, H> { i: I, h: H }
+impl<I: Iterator, H: Fn() -> I::Item> M<I, H> { fn go(&mut self) -> I::Item { self.i.next().unwrap() } }
+pub fn probe() -> usize { let v = vec![1usize]; let mut i = v.iter(); let mut w = 7usize; let r = M { i: &mut i, h: || &w }.go(); w += 1; *r * 10 + w }

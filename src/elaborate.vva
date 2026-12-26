@@ -13,6 +13,7 @@ mod capabilities;
 mod cells;
 mod copy_impls;
 mod closures;
+mod closure_flow;
 mod constructors;
 pub(crate) mod container_replay;
 mod const_functions;

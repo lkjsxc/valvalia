@@ -69,6 +69,9 @@ struct Regions {
     fuel: usize,
 }
 impl Regions {
+    fn new() -> Regions {
+        Regions { next: STATIC, values: WRITTEN, orders: BTreeMap::new(), possible: BTreeMap::new(), settled: BTreeSet::new(), fuel: 4000usize }
+    }
     fn fresh(&mut self) -> usize { self.next += 1usize; self.next }
     fn spend(&mut self) -> Option<()> {
         if self.fuel == 0usize { return None; }
@@ -126,6 +129,8 @@ type Place = Vec<(usize, Vec<ir::Projection>)>;
 #[derive(Default)]
 struct Held { own: BTreeSet<usize>, all: BTreeSet<usize>, places: Vec<Place> }
 type Views = BTreeMap<Vec<ir::Projection>, Held>;
+/// For a view in a type, the other views there whose region outlives its own.
+pub(super) type Related = BTreeMap<Vec<ir::Projection>, Vec<Vec<ir::Projection>>>;
 
 /// Whether two views are different parts of one value. A generic function moves
 /// such a value whole, so neither can take the place of the other.
@@ -230,7 +235,7 @@ impl Compiler<'_> {
         substitutions: &BTreeMap<String, usize>) -> Option<MemberRegions> {
         // A rigid type has no implementation to read.
         if self.contracts.is_some() { return None; }
-        let mut regions = Regions { next: STATIC, values: WRITTEN, orders: BTreeMap::new(), possible: BTreeMap::new(), settled: BTreeSet::new(), fuel: 4000usize };
+        let mut regions = Regions::new();
         let mut scope = Scope { open: true, actual: substitutions.clone(), ..Scope::default() };
         let parameters = self.scoped_parameters(source_index);
         let mut predicates: Vec<a::WherePredicate> = source.predicates.clone();
@@ -484,9 +489,9 @@ impl Compiler<'_> {
         Some(())
     }
 
-    /// The bound `F: FnMut(A) -> B`. The body of the callable is not read, only
-    /// what its type allows: B can show what the callable captured and what it is
-    /// given. Where it can write a view through an argument, all of them are one.
+    /// The bound `F: FnMut(A) -> B`. The type of the callable allows B to show what
+    /// it captured and what it is given, and one that can write a view through an
+    /// argument can make all of them one. Its body proves the orders that hold.
     fn called(&self, regions: &mut Regions, scope: &mut Scope, shape: &Shape, actual: usize, path: &a::Path) -> Option<()> {
         if path.args.len() != 2usize { return None; }
         let a::Type::Tuple(parameters) = &self.source.types[path.args[0]].kind else { return None; };
@@ -495,9 +500,11 @@ impl Compiler<'_> {
         let mut signed = scope.clone();
         signed.open = true;
         let mut given: Vec<usize> = Vec::new();
+        let mut arguments: Vec<Shape> = Vec::new();
         for parameter in parameters {
             let argument = self.written_shape(regions, &signed, *parameter)?;
             given.extend_from_slice(&all_regions(&argument));
+            arguments.push(argument);
         }
         let captured = all_regions(shape);
         let result = self.actual_shape(regions, signature.result)?;
@@ -511,12 +518,79 @@ impl Compiler<'_> {
         let mut exclusive = self.holds_exclusive(signature.result);
         for argument in &signature.arguments { exclusive = exclusive || self.holds_exclusive(*argument); }
         if exclusive {
-            let mut every = given;
+            let mut every = given.clone();
             every.extend_from_slice(&captured);
             every.extend_from_slice(&shown);
             for region in &every { regions.may_equal(every[0], *region); }
         }
+        if self.returned(regions, shape, actual, &arguments, &signature.arguments, &result, signature.result).is_none() {
+            for source in given.iter().chain(captured.iter()) {
+                for region in &shown { regions.outlives(*source, *region); }
+            }
+        }
         self.match_shape(regions, scope, path.args[1], &result)
+    }
+
+    /// The orders that the body of a callable needs between the views it is given,
+    /// captured ones too, and those that it returns or writes behind an argument.
+    fn returned(&self, regions: &mut Regions, callable: &Shape, actual: usize, arguments: &[Shape], types: &[usize],
+        result: &Shape, result_type: usize) -> Option<()> {
+        let mut shape = callable;
+        let mut ty = actual;
+        while let ir::TypeKind::Ref { inner, .. } = self.types[ty].kind {
+            let Shape::View(_, behind) = shape else { return None; };
+            shape = behind;
+            ty = inner;
+        }
+        let function = self.closures.called_function(ty)?;
+        // The callable gets its environment whole or by reference.
+        let borrowed = matches!(self.types[self.functions[function].locals[0].ty].kind, ir::TypeKind::Ref { .. });
+        let mut inputs: Vec<Views> = vec![self.views(regions, shape, ty)?];
+        for index in 0usize..arguments.len() { inputs.push(self.views(regions, &arguments[index], types[index])?); }
+        let mut wanted: Vec<(Option<usize>, Vec<ir::Projection>, Vec<usize>)> = Vec::new();
+        for (path, held) in &self.views(regions, result, result_type)? {
+            wanted.push((None, path.clone(), held.own.iter().copied().collect()));
+        }
+        for index in 0usize..arguments.len() {
+            for (path, held) in &inputs[index + 1usize] {
+                if crate::check::scoped::invariant_path(&self.types, types[index], path) {
+                    wanted.push((Some(index + 1usize), path.clone(), held.own.iter().copied().collect()));
+                }
+            }
+        }
+        for (parameter, path, shorter) in &wanted {
+            for origin in &self.view_origins(function, *parameter, path)? {
+                let mut from = origin.projections.clone();
+                if origin.index == 0usize && borrowed {
+                    // The borrow of the environment itself has no region here.
+                    if from.is_empty() { continue; }
+                    from.remove(0usize);
+                }
+                for long in &inputs[origin.index].get(&from)?.own {
+                    for short in shorter { regions.outlives(*long, *short); }
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// What the declarations in a type say about its views. Nothing for a type
+    /// that hides regions.
+    pub(super) fn related_views(&self, ty: usize) -> Related {
+        let mut related: Related = BTreeMap::new();
+        if !self.has_view(ty) { return related; }
+        let mut regions = Regions::new();
+        let Some(shape) = self.actual_shape(&mut regions, ty) else { return related; };
+        let Some(views) = self.views(&mut regions, &shape, ty) else { return related; };
+        for (longer, held) in &views {
+            let reached = regions.reached(&held.own, false);
+            for (path, other) in &views {
+                if path == longer || !other.own.iter().any(|region| reached.contains(region)) { continue; }
+                if !related.contains_key(path) { related.insert(path.clone(), Vec::new()); }
+                related.get_mut(path).unwrap().push(longer.clone());
+            }
+        }
+        related
     }
 
     /// Whether a view inside a value of this type can be replaced through it.
