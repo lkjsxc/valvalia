@@ -1778,6 +1778,7 @@ pub trait FusedIterator: Iterator {}
 
 impl<I: Iterator> FusedIterator for Fuse<I> {}
 impl<T> FusedIterator for IntoIter<T> {}
+impl<T, const N: usize> FusedIterator for ArrayIntoIter<T, N> {}
 impl<'a, T> FusedIterator for Iter<'a, T> {}
 impl<T> FusedIterator for OptionIter<T> {}
 impl<T> FusedIterator for Empty<T> {}
