@@ -1424,6 +1424,20 @@ impl Infer<'_, '_> {
         if self.common_turn(from, to, span)? { return Ok(()); }
         self.unify(from, to, span)
     }
+    // A written object type lets each arm supply a different implementation.
+    // Keep concrete branches joined directly when there is no such context.
+    fn object_target(&self, expected: Option<Variable>) -> Option<Variable> {
+        let target = expected?;
+        let interface = match self.shape(target)? {
+            Shape::Ref(_, inner) | Shape::Box(inner) => inner,
+            Shape::Nominal(owner, args) if self.shared_owner(owner) && args.len() == 1usize => args[0usize],
+            _ => return None,
+        };
+        match self.shape(interface) {
+            Some(Shape::Dyn(_) | Shape::Function(_, _, a::CallableForm::Object(_))) => Some(target),
+            _ => None,
+        }
+    }
     fn may_join(&self, value: Variable) -> bool {
         matches!(self.shape(value), Some(Shape::Nominal(owner, _)) if super::suspend::joins(self.source, owner))
     }
@@ -2276,6 +2290,9 @@ impl Infer<'_, '_> {
         Ok(())
     }
     fn block(&mut self, id: a::BlockId) -> Result<Variable> {
+        self.block_with_context(id, None)
+    }
+    fn block_with_context(&mut self, id: a::BlockId, expected: Option<Variable>) -> Result<Variable> {
         let block = self.source.blocks[id].clone();
         let bindings = self.bindings.len();
         let imports = self.names.block_value_imports(id);
@@ -2290,10 +2307,16 @@ impl Infer<'_, '_> {
                     span,
                 } => {
                     let environment = self.environment.clone();
-                    let initializer = value.map(|value| self.expr(value)).transpose()?;
-                    let subject = match ty {
-                        Some(ty) => {
-                            let subject = self.source_type(ty, &environment)?;
+                    let written = match ty {
+                        Some(ty) => Some(self.source_type(ty, &environment)?),
+                        None => None,
+                    };
+                    let initializer = match value {
+                        Some(value) => Some(self.expr_with_context(value, written)?),
+                        None => None,
+                    };
+                    let subject = match written {
+                        Some(subject) => {
                             if let Some(value) = initializer {
                                 self.coerce(value, subject, span)?;
                             }
@@ -2315,7 +2338,7 @@ impl Infer<'_, '_> {
             }
         }
         let result = if let Some(tail) = block.tail {
-            self.expr(tail)?
+            self.expr_with_context(tail, expected)?
         } else {
             self.atom("()")
         };
@@ -2334,6 +2357,9 @@ impl Infer<'_, '_> {
     }
 
     fn expr(&mut self, id: a::ExprId) -> Result<Variable> {
+        self.expr_with_context(id, None)
+    }
+    fn expr_with_context(&mut self, id: a::ExprId, expected: Option<Variable>) -> Result<Variable> {
         if let Some(value) = self.definition.expressions.get(&id) {
             return Ok(*value);
         }
@@ -2879,7 +2905,7 @@ impl Infer<'_, '_> {
                     let has_break = self.loops.pop().unwrap().has_break;
                     if self.never(value) && !has_break { value } else { result }
                 }
-                None => self.block(block)?,
+                None => self.block_with_context(block, expected)?,
             },
             a::Expr::If {
                 condition,
@@ -2889,18 +2915,18 @@ impl Infer<'_, '_> {
                 let condition = self.expr(condition)?;
                 let boolean = self.atom("bool");
                 self.unify(condition, boolean, span)?;
-                let first = self.block(then_block)?;
+                let first = self.block_with_context(then_block, expected)?;
                 let second = if let Some(otherwise) = otherwise {
-                    self.expr(otherwise)?
+                    self.expr_with_context(otherwise, expected)?
                 } else {
                     self.atom("()")
                 };
-                if self.may_join(first) || self.may_join(second) {
-                    // Each branch can be a turn of its own function, as in a match.
-                    let result = self.unknown();
+                let target = self.object_target(expected);
+                if target.is_some() || self.may_join(first) || self.may_join(second) {
+                    let result = target.unwrap_or_else(|| self.unknown());
                     self.coerce(first, result, span)?;
                     self.coerce(second, result, span)?;
-                    result
+                    if self.never(first) && self.never(second) { first } else { result }
                 } else {
                     if self.owner_beside_view(second, first) {
                         // The second branch lends its String or Vec as the first one's view.
@@ -2981,7 +3007,7 @@ impl Infer<'_, '_> {
                         let boolean = self.atom("bool");
                         self.unify(guard, boolean, arm.span)?;
                     }
-                    let value = self.expr(arm.value)?;
+                    let value = self.expr_with_context(arm.value, expected)?;
                     all_never &= self.never(value);
                     self.coerce(value, result, arm.span)?;
                     self.bindings.truncate(bindings);
@@ -2994,8 +3020,8 @@ impl Infer<'_, '_> {
             }
             a::Expr::Return(value) => {
                 if let Some(value) = value {
-                    let value = self.expr(value)?;
                     let result = self.result;
+                    let value = self.expr_with_context(value, Some(result))?;
                     self.coerce(value, result, span)
                         .map_err(|problem| context(problem, "function result type differs"))?;
                 }
@@ -4168,8 +4194,8 @@ pub(super) fn infer(
         }
     }
     if let Some(body) = function.body {
-        let body = inference.block(body)?;
         let result = inference.result;
+        let body = inference.block_with_context(body, Some(result))?;
         inference
             .coerce(body, result, function.span)
             .map_err(|problem| context(problem, "function result type differs"))?;
