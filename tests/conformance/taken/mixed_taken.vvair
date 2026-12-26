@@ -1,0 +1,89 @@
+valvalia-ir 1
+# expect: value 42
+# The slot becomes empty. Keep a copy of the shared result through a write
+# to the exclusive result, then read the owner again after both results end.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Row" struct move "left" 4 "right" 4
+type "&mut Row" ref mut 7
+type "Rest" enum move
+variant "None"
+variant "Some" "0" 8
+endtype
+type "Reader" struct move "next" 9
+type "&mut Reader" ref mut 10
+type "&mut Rest" ref mut 9
+type "&mut usize" ref mut 4
+type "&usize" ref shared 4
+type "Item" struct move "key" 14 "value" 13
+fn "step" 1 15
+return-leaf 0 field 0 taken 0 deref field 0 variant 1 0
+return-leaf 0 field 1 taken 0 deref field 0 variant 1 0
+local "self" 11 let
+local "slot" 12 let
+local "none" 9 let
+local "old" 9 let
+local "some" 1 let
+local "row" 8 let
+local "key" 14 let
+local "value" 13 let
+local "pair" 15 let
+@1 borrow 1 mut 0 deref field 0
+@2 variant 2 0
+@3 intrinsic 3 "replace" 1 2
+@4 tag-test-place 4 1 3
+@5 if 4
+@6 read 5 move 3 variant 1 0
+@7 drop 3
+@8 borrow 6 shared 5 deref field 0
+@9 borrow 7 mut 5 deref field 1
+@10 drop 5
+@11 struct 8 6 7
+@12 drop 0
+@13 return 8
+@14 else
+@15 trap "empty slot"
+@16 end
+endfn
+fn "probe" 0 4
+local "x" 4 let
+local "y" 4 let
+local "row" 7 mut
+local "whole" 8 let
+local "some" 9 let
+local "cursor" 10 mut
+local "receiver" 11 let
+local "pair" 15 let
+local "key" 14 let
+local "value" 13 let
+local "left" 4 let
+local "right" 4 let
+local "sum" 4 let
+local "answer" 4 let
+@1 int 0 8
+@2 int 1 34
+@3 struct 2 0 1
+@4 borrow 3 mut 2
+@5 variant 4 1 3
+@6 struct 5 4
+@7 borrow 6 mut 5
+@8 call 7 0 6
+@9 read 8 copy 7 field 0
+@10 read 9 move 7 field 1
+@11 drop 7
+@12 drop 5
+@13 read 10 copy 8 deref
+@14 read 11 copy 9 deref
+@15 binary 12 "+" 10 11
+@16 assign 12 9 deref
+@17 drop 9
+@18 drop 8
+@19 read 13 copy 2 field 1
+@20 drop 2
+@21 return 13
+endfn

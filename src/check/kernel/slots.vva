@@ -78,15 +78,38 @@ fn below(types: &[Type], function: &Function, resolved: &ResolvedOrigin, path: &
     address.projections.extend_from_slice(path);
     if slot(types, function, &address) { Some(address) } else { None }
 }
+// A shared part can leave beside an exclusive part of the same slot. They
+// are sibling fields of one product or variant, so either both are present or
+// neither is. No other output, store or group participates in this contract.
+fn siblings(a: &[Projection], b: &[Projection]) -> bool {
+    if a.is_empty() || a.len() != b.len() || a.iter().any(|step|
+        !matches!(step, Projection::Field(_) | Projection::VariantField(_, _))) { return false; }
+    let last = a.len() - 1;
+    if a[..last] != b[..last] { return false; }
+    match (&a[last], &b[last]) {
+        (Projection::Field(i), Projection::Field(j)) => i != j,
+        (Projection::VariantField(x, i), Projection::VariantField(y, j)) => x == y && i != j,
+        _ => false,
+    }
+}
 pub(super) fn valid(types: &[Type], function: &Function, leaves: &[ReturnLeaf]) -> bool {
     let mut inputs: Vec<InputLeaf> = Vec::new();
+    let mut shared = false;
     for leaf in leaves {
         let LeafOrigin::Taken(input) = &leaf.origin else { continue; };
         if leaf.store.is_some() || leaf.separated || classes::grouped(&leaf.projections) { return false; }
         let Some(output) = projected_type(types, function.result, &leaf.projections) else { return false; };
-        if !matches!(types[output].kind, TypeKind::Ref { mutable: true, .. }) { return false; }
+        let TypeKind::Ref { mutable, .. } = types[output].kind else { return false; };
+        if !mutable {
+            if shared { return false; }
+            shared = true;
+        }
         if selected(types, function, input).is_none() { return false; }
         inputs.push(input.clone());
+    }
+    if shared {
+        return leaves.len() == 2usize && inputs.len() == 2usize && inputs[0] == inputs[1]
+            && siblings(&leaves[0].projections, &leaves[1].projections);
     }
     // A slot inside the referent of another one would change its name with it.
     !inputs.iter().any(|outer| inputs.iter().any(|inner| outer.index == inner.index
@@ -246,10 +269,17 @@ pub(super) fn returned(
     let mut earlier: Vec<(InputLeaf, Vec<SourceBound>)> = Vec::new();
     for leaf in leaves {
         let LeafOrigin::Taken(input) = &leaf.origin else { continue; };
-        let Some(loan) = value.loans.iter().find(|loan| loan.holder.projections == leaf.projections) else { continue; };
+        let Some(loan) = value.loans.iter().find(|loan| loan.holder.projections == leaf.projections) else {
+            if leaf.projections.iter().any(|step| matches!(step, Projection::VariantField(_, _)))
+                && value.absent.iter().any(|place| place.projections == leaf.projections) { continue; }
+            return Err(error(line, "E_BORROW", "a taken result must account for every live leaf"));
+        };
         let address = selected(types, function, input).unwrap();
         let own = classes::entry(&address);
-        if !loan.mutable || loan.sources.is_empty() || !loan.sources.iter().all(|part| inside(&own, part)) {
+        let output = projected_type(types, function.result, &leaf.projections).unwrap();
+        let TypeKind::Ref { mutable, .. } = types[output].kind else { unreachable!() };
+        if !mutable { check_lent(state, &loan.sources, line)?; }
+        if loan.mutable != mutable || loan.sources.is_empty() || !loan.sources.iter().all(|part| inside(&own, part)) {
             return Err(error(line, "E_BORROW", "a taken result must be part of the view that left its slot"));
         }
         if loan.parents.iter().any(|parent| parent.retired.is_none()) {
@@ -308,6 +338,14 @@ pub(super) fn call(
             part.holder = target;
             part.created = site_history(state.site);
             divide(&mut part, site, side);
+            let output = projected_type(types, callee.result, &leaf.projections).unwrap();
+            if matches!(types[output].kind, TypeKind::Ref { mutable: false, .. }) {
+                // Freeze only the side that left. A copy must keep the exclusive
+                // footprint of that part, never that of its writable sibling.
+                let from = Place { local: args[input.index], projections: input.projections.clone() };
+                retire_exclusive(&mut part, &from, site);
+                part.mutable = false;
+            }
             result.loans.push(part);
         }
     }

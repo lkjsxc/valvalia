@@ -1275,9 +1275,23 @@ impl Compiler<'_> {
     /// it out of a slot. Such a call proves a part of the input, even when
     /// it returned the whole. Try exact transport first. The fallback keeps
     /// the same selectors and must pass ordinary body checking.
-    pub(super) fn transport_inference(&self, result: usize, leaves: &[ir::ReturnLeaf],
+    pub(super) fn transport_inference(&self, source_index: usize, source: &a::Function, locals: &[ir::Local],
+        result: usize, leaves: &[ir::ReturnLeaf],
         inferred: Option<super::Inferred>) -> Option<super::Inferred> {
         let mut fallback = Vec::new();
+        // A named shared result with no direct input can be static, or it can
+        // leave the same slot as its exclusive sibling. A static result stays
+        // possible even when the signature would permit taking a pair.
+        if leaves.len() == 2usize && leaves.iter().any(|leaf| matches!(leaf.origin, ir::LeafOrigin::Taken(_))) {
+            for output in self.signature_leaves(source, source_index, source.result, result, false) {
+                if output.mutable || !leaves.iter().any(|leaf| leaf.projections == output.path
+                    && matches!(leaf.origin, ir::LeafOrigin::Static)) { continue; }
+                if !matches!(self.defined_label(source_index, source, result, &output), Label::Lifetime(_)) { continue; }
+                let Some(slot) = self.taken_slot(source_index, source, locals, result, &output) else { continue; };
+                fallback.push(ir::ReturnLeaf { store: None, separated: false, projections: output.path,
+                    origin: ir::LeafOrigin::Taken(slot) });
+            }
+        }
         for leaf in leaves {
             let ir::LeafOrigin::Inputs { inputs, exact: true } = &leaf.origin else { continue; };
             let Some(ty) = self.leaf_type(result, &leaf.projections) else { continue; };
@@ -1584,6 +1598,7 @@ impl Compiler<'_> {
         let mut mappings = Vec::new();
         let mut fallback: Vec<ir::ReturnLeaf> = Vec::new();
         let mut named_inputs: Vec<ir::ReturnLeaf> = Vec::new();
+        let pair = outputs.len() == 2usize && outputs[0].mutable != outputs[1].mutable;
         for leaf in outputs {
             let mut tied: BTreeSet<ir::InputLeaf> = BTreeSet::new();
             let origin = if matches!(leaf.label, Label::Static) {
@@ -1616,7 +1631,7 @@ impl Compiler<'_> {
                     }
                 }
                 let elided = matches!(leaf.label, Label::Elided { .. });
-                if leaf.mutable {
+                if leaf.mutable || pair && family && tied.is_empty() {
                     let made = produced.contains(&leaf.label);
                     for slot in self.family_slots(source_index, source, locals, result, &leaf, made) {
                         fallback.push(ir::ReturnLeaf { store: None, separated: false, projections: leaf.path.clone(),

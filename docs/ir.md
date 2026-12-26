@@ -1794,8 +1794,8 @@ temporary reference carrier cannot become an escaping view's origin.
 
 ### Taken views
 
-`taken` says that an exclusive result leaf is part of the exclusive view that
-its input selected on entry, and that the input no longer holds that part. The
+`taken` says that a result leaf is part of the exclusive view that its input
+selected on entry, and that the input no longer holds that part. The
 caller can then use the result beside the input:
 
 ```text
@@ -1815,6 +1815,15 @@ type in a box counts here too: its payload may own such a part. The elements of 
 selected slots are equal, or neither is a prefix of the other. The leaf is no store and no
 `disjoint` leaf. Binary origin tag 5 precedes the parameter index and selector.
 
+Taken leaves are exclusive except in a [pair](../tests/conformance/taken/mixed_taken.vvair)
+from one slot. A shared leaf may accompany an exclusive sibling at the same
+struct or the same enum variant. Their common path contains only struct and
+variant fields. There are no further leaves or declared stores. A shared leaf
+[alone](../tests/conformance/taken/shared_leaf_forged.vvair), a
+[second shared leaf](../tests/conformance/taken/mixed_taken_pair_forged.vvair)
+or a [different origin](../tests/conformance/taken/mixed_taken_input_forged.vvair)
+does not qualify.
+
 The slot has no holder in the body, so the checker records its content. At entry
 this is the referent named by the slot, with the cut after its last dereference.
 
@@ -1827,9 +1836,13 @@ this is the referent named by the slot, with the cut after its last dereference.
   loan that a later use of such a view would meet.
 - **Return.** Each taken leaf is part of its slot's entry referent, has no live
   parent, and is separate from the slot's content and from other taken leaves.
+  The checker requires a loan or proof of absence. A shared leaf must also be
+  free of any outstanding loan stored into a parameter.
 - **Call.** The input must resolve to one exact holder: a local leaf or a slot of
   the caller. The holder's loan is divided at the call's instruction position.
-  The holder keeps side zero, and each taken leaf gets a side of its own. This
+  The holder keeps side zero, and each taken leaf gets a side of its own. For
+  a shared leaf the checker retires the exclusive loan of that side and gives
+  the caller only shared access. Copies keep the retired loan. The split
   happens before any other leaf of the contract is resolved. A holder that names a
   whole view and an earlier part of it, as after a loop, first drops the part: what
   overlaps the part overlaps the whole.

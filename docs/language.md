@@ -2420,6 +2420,12 @@ of that lifetime borrowed through the result's [last use](../tests/conformance/s
 The shared argument cannot supply the writable reference. A copy of the shared borrow stays live beside the result.
 This rule covers shared reference parameters. It does not cover a shared argument nested in a record,
 a result with several regions or a call through a function value.
+A [cursor](../tests/conformance/taken/mixed_cursor.vva) can return a shared key
+and an exclusive value from one entry and advance while the pair is live. Both
+references must come from the same [exclusive slot](ir.md#taken-views). Each
+result stays separate from the other and from what remains in the slot. A
+[copy of the key reference](../tests/conformance/taken/reject_mixed_cursor.vva)
+keeps the owner borrowed.
 A member taken from behind `&mut I`, as in `fn one<I: Iterator>(a: &mut I, b: &mut I) -> Option<I::Item>`, still borrows from
 what the body returns. Rust refuses more callers there.
 
