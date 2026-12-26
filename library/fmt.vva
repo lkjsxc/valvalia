@@ -1004,93 +1004,87 @@ impl Debug for () {
     fn fmt(&self, formatter: &mut Formatter) -> Result { formatter.pad("()") }
 }
 
+// The top two settings bits carry x? and X? through Debug builders. Use
+// the integer's own radix implementation to retain its signed bit width.
+fn debug_integer<T: Display + LowerHex + UpperHex>(formatter: &mut Formatter, value: &T) -> Result {
+    if formatter.flags & 64u8 != 0 {
+        __valvalia_lower_hex(formatter, value)
+    } else if formatter.flags & 128u8 != 0 {
+        __valvalia_upper_hex(formatter, value)
+    } else {
+        __valvalia_display(formatter, value)
+    }
+}
+
 impl Debug for u8 {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
-        formatter.number(*self as u64, false, 10u64, false)
+        debug_integer(formatter, self)
     }
 }
 
 impl Debug for u16 {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
-        formatter.number(*self as u64, false, 10u64, false)
+        debug_integer(formatter, self)
     }
 }
 
 impl Debug for u32 {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
-        formatter.number(*self as u64, false, 10u64, false)
+        debug_integer(formatter, self)
     }
 }
 
 impl Debug for u64 {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
-        formatter.number(*self as u64, false, 10u64, false)
+        debug_integer(formatter, self)
     }
 }
 
 impl Debug for u128 {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
-        formatter.number128(*self as u128, false, 10u128, false)
+        debug_integer(formatter, self)
     }
 }
 
 impl Debug for usize {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
-        formatter.number(*self as u64, false, 10u64, false)
+        debug_integer(formatter, self)
     }
 }
 
 impl Debug for i8 {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
-        let value = *self as i64;
-        let negative = value < 0i64;
-        let magnitude = if negative { (-(value + 1i64)) as u64 + 1u64 } else { value as u64 };
-        formatter.number(magnitude, negative, 10u64, false)
+        debug_integer(formatter, self)
     }
 }
 
 impl Debug for i16 {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
-        let value = *self as i64;
-        let negative = value < 0i64;
-        let magnitude = if negative { (-(value + 1i64)) as u64 + 1u64 } else { value as u64 };
-        formatter.number(magnitude, negative, 10u64, false)
+        debug_integer(formatter, self)
     }
 }
 
 impl Debug for i32 {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
-        let value = *self as i64;
-        let negative = value < 0i64;
-        let magnitude = if negative { (-(value + 1i64)) as u64 + 1u64 } else { value as u64 };
-        formatter.number(magnitude, negative, 10u64, false)
+        debug_integer(formatter, self)
     }
 }
 
 impl Debug for i64 {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
-        let value = *self as i64;
-        let negative = value < 0i64;
-        let magnitude = if negative { (-(value + 1i64)) as u64 + 1u64 } else { value as u64 };
-        formatter.number(magnitude, negative, 10u64, false)
+        debug_integer(formatter, self)
     }
 }
 
 impl Debug for i128 {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
-        let value = *self as i128;
-        let negative = value < 0i128;
-        let magnitude = if negative { (-(value + 1i128)) as u128 + 1u128 } else { value as u128 };
-        formatter.number128(magnitude, negative, 10u128, false)
+        debug_integer(formatter, self)
     }
 }
 
 impl Debug for isize {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
-        let value = *self as i64;
-        let negative = value < 0i64;
-        let magnitude = if negative { (-(value + 1i64)) as u64 + 1u64 } else { value as u64 };
-        formatter.number(magnitude, negative, 10u64, false)
+        debug_integer(formatter, self)
     }
 }
 
