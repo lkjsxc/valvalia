@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0506"}
+// Both fields are reached through the exclusive result. The shared
+// argument stays borrowed until the last use of either field.
+struct Pair { left: i32, right: i32 }
+fn give<'a>(p: &'a mut Pair, _by: &'a i32) -> &'a mut Pair { p }
+pub fn probe() -> i32 {
+    let mut pair = Pair { left: 1, right: 2 };
+    let mut by = 1;
+    let view = give(&mut pair, &by);
+    let fields = (&view.left, &mut view.right);
+    by += 1;
+    *fields.1 += *fields.0;
+    by
+}
