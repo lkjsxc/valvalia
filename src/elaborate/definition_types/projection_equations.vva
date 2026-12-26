@@ -249,10 +249,20 @@ impl Infer<'_, '_> {
         let mut seen: Vec<(a::DeclarationId, Vec<Variable>)> = Vec::new();
         while let Some((bound, substitutions)) = pending.pop() {
             let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
-            let Some((declaration, arguments, declared)) = self.trait_application(receiver, &path, &substitutions)? else { continue; };
+            let Some((declaration, arguments, mut declared)) = self.trait_application(receiver, &path, &substitutions)? else { continue; };
             if seen.iter().any(|(owner, previous)| *owner == declaration && self.same_trait_arguments(previous, &arguments)) { continue; }
-            seen.push((declaration, arguments));
+            seen.push((declaration, arguments.clone()));
             let a::Item::Trait(index) = self.source.declarations[declaration].item else { continue; };
+            if !self.source.traits[index].bounds.is_empty() {
+                // `trait Child: Parent<Out = Self::Mid>` names a member of its own.
+                let root = self.projection_receiver(receiver);
+                for associated in &self.source.traits[index].associated {
+                    if !associated.generics.is_empty() { continue; }
+                    let key = self.projection_key(root, declaration, &arguments, &associated.name);
+                    let known = self.projections[root].get(&key).copied();
+                    if let Some(known) = known { declared.insert(format!("Self::{}", associated.name), known); }
+                }
+            }
             for binding in &path.bindings {
                 let (declaration, arguments, _) = self.binding_application(receiver, &path, &binding.name, &substitutions, binding.span)?;
                 let root = self.projection_receiver(receiver);
