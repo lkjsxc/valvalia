@@ -2222,7 +2222,9 @@ caller. An argument [with a region of its own](../tests/conformance/signature_so
 `G::Out` the implementation [decides which regions are shared](../tests/conformance/signature_sources/reject_member.vva).
 When a bound fixes a member to a shared reference, as in `I: Iterator<Item = &'a T>`, the
 [returned item](../tests/conformance/signature_sources/member_borrows.vva) can keep the storage supplied by `I`
-for `'a` after the call's borrow of `I` ends. A [different lifetime](../tests/conformance/signature_sources/reject_member_lifetime.vva)
+for `'a` after the call's borrow of `I` ends. A [local or closure parameter](../tests/conformance/signature_sources/member_locals.vva)
+can name that lifetime on the item. This [does not extend another borrow](../tests/conformance/signature_sources/reject_member_local.vva).
+A [different lifetime](../tests/conformance/signature_sources/reject_member_lifetime.vva)
 still needs its own source.
 This does not reach every signature yet. An exclusive result does not keep a shared argument of its region borrowed, and a
 member taken from behind `&mut I`, as in `fn one<I: Iterator>(a: &mut I, b: &mut I) -> Option<I::Item>`, still borrows from what
