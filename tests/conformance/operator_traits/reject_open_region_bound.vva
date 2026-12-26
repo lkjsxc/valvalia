@@ -1,4 +1,4 @@
-// expect: reject E_TYPE 7
+// expect: reject E_TRAIT 7
 // witness: {"rustAccept":true}
 // A bound that names a lifetime parameter wins in Rust, one over 'static does
 // not. Where that decides between two implementations neither is taken here.

@@ -273,8 +273,10 @@ impl<'d> Declared<'d> {
         }
         if !unclear { return choice; }
         // Types carry no lifetimes here, so whether such a bound wins is not
-        // known. That does not matter if the implementations give the same.
-        if other.len() == 1usize && self.agrees(&choice, &other[0usize], site) { choice } else { Choice::Wait }
+        // known. That does not matter if the implementations give the same. If
+        // they give another one the operator is refused.
+        if other.len() == 1usize && self.agrees(&choice, &other[0usize], site) || matches!(choice, Choice::Wait) { choice }
+            else { Choice::Ambiguous }
     }
 
     /// Whether a bound with this target is one for the receiver.

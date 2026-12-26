@@ -1,0 +1,31 @@
+// expect: value 101010103
+// witness: {}
+// The operand becomes the argument of the chosen bound, also in the built program.
+use std::ops::{Add, AddAssign};
+struct W<T>(T);
+impl<T> Add<&u8> for W<T> { type Output = usize; fn add(self, _: &u8) -> usize { 10 } }
+impl<T> Add<&mut u8> for W<T> { type Output = usize; fn add(self, _: &mut u8) -> usize { 3 } }
+impl<T> Add<&str> for W<T> { type Output = usize; fn add(self, _: &str) -> usize { 10 } }
+impl<T> Add<&String> for W<T> { type Output = usize; fn add(self, _: &String) -> usize { 3 } }
+struct Total<T>(T, usize);
+impl<T> AddAssign<&str> for Total<T> { fn add_assign(&mut self, _: &str) { self.1 += 10; } }
+impl<T> AddAssign<&String> for Total<T> { fn add_assign(&mut self, _: &String) { self.1 += 3; } }
+fn lent<'a, T>(value: W<T>, part: &'a mut u8) -> usize where W<T>: Add<&'a u8, Output = usize> { value + part }
+fn text<'a, T>(value: W<T>, part: &'a String) -> usize where W<T>: Add<&'a str, Output = usize> {
+    let sum = |left: W<T>| left + part;
+    sum(value)
+}
+fn grow<'a, T>(value: &mut Total<T>, part: &'a String) where Total<T>: AddAssign<&'a str> { *value += part; }
+// Inside an implementation Self::Part is the type it gives, without the trait's bound.
+struct M;
+impl Add<u64> for M { type Output = usize; fn add(self, _: u64) -> usize { 10 } }
+impl Add<i32> for M { type Output = usize; fn add(self, _: i32) -> usize { 3 } }
+trait Has { type Part: Add<u64, Output = usize>; fn go(part: Self::Part) -> usize; }
+impl Has for u8 { type Part = M; fn go(part: Self::Part) -> usize { part + 1 } }
+pub fn probe() -> usize {
+    let mut byte = 1u8;
+    let note = String::from("a");
+    let mut total = Total('a', 0);
+    grow(&mut total, &note);
+    lent(W('a'), &mut byte) * 10000000 + text(W('a'), &note) * 100000 + total.1 * 1000 + <u8 as Has>::go(M) + 100
+}

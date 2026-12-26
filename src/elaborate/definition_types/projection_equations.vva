@@ -205,6 +205,25 @@ impl Infer<'_, '_, '_> {
         Ok(())
     }
 
+    /// Inside an implementation `Self::A` is the type that it gives A, not a name
+    /// with only the bounds that the trait declares.
+    pub(super) fn own_members(&mut self, implementation: &a::Impl, environment: &BTreeMap<String, Variable>) -> Result<()> {
+        for item in &implementation.associated {
+            let Some(written) = item.value else { continue; };
+            let Some(member) = environment.get(&format!("Self::{}", item.name)).copied() else { continue; };
+            if !item.generics.is_empty() { continue; }
+            let value = self.source_type(written, environment)?;
+            let member = self.root(member);
+            let value = self.root(value);
+            if member == value || !matches!(self.shape(member), Some(Shape::Projection(_, _, _, _)))
+                || self.occurs(member, value) { continue; }
+            let shape = self.shape(value);
+            let equations = self.join_roots(member, value, shape);
+            for (left, right) in equations { self.unify(left, right, item.span)?; }
+        }
+        Ok(())
+    }
+
     /// Whether a member still has no other type than itself.
     fn open_member(&self, value: Variable, receiver: Variable, key: &(a::DeclarationId, Vec<Variable>, String)) -> bool {
         match self.shape(value) {

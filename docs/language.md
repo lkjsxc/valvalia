@@ -335,6 +335,8 @@ A bound of the item that names a parameter comes before the implementations, and
 one that names none comes after them; the trait that an `impl` block implements
 is no such bound ([cases](../tests/conformance/operator_traits/stated_bound_order.vva)).
 The only such bound [fixes the operand](../tests/conformance/operator_traits/reject_only_bound_operand.vva).
+An operand that Rust converts, such as `&mut u8` for `Add<&u8>`,
+[is converted](../tests/conformance/operator_traits/stated_bound_conversion.vva) before the call.
 It also fixes the [open parts of the receiver](../tests/conformance/operator_traits/stated_bound_open_receiver.vva),
 and one on a scalar holds for [two scalars](../tests/conformance/operator_traits/reject_scalar_bound_operand.vva) too.
 Rust applies it when it reads the operator. A receiver whose type a

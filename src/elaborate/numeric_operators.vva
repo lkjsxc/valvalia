@@ -203,7 +203,8 @@ impl Builder<'_, '_> {
         if operation.compound() { left_type = Some(self.assignment_type(left)?); }
         else if left_type.is_none() { left_type = self.hint(left); }
         let Some(base) = left_type else { return Ok(None); };
-        let mut right_type = right.and_then(|right| self.inferred.expressions.get(&right).copied());
+        let mut right_type = self.inferred.operator_arguments.get(&expression).copied();
+        if right_type.is_none() { right_type = right.and_then(|right| self.inferred.expressions.get(&right).copied()); }
         if right_type.is_none() { right_type = right.and_then(|right| self.hint(right)); }
         // A constant initializer may expose its scalar receiver before its RHS
         // block is typed. Ordinary primitive lowering still evaluates and checks

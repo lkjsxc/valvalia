@@ -128,7 +128,7 @@ impl Infer<'_, '_, '_> {
         Site::at(operation, receiver, self.term(right, &mut holes), early.clone())
     }
 
-    pub(super) fn solve_operator(&mut self, id: usize, operation: Operator,
+    pub(super) fn solve_operator(&mut self, id: usize, expression: a::ExprId, operation: Operator,
         left: Variable, right: Variable, left_value: Variable, right_value: Variable,
         result: Variable, early: &Term, span: a::Span) -> Result<bool> {
         if operation.regional_rhs() { self.ambiguous_operators.remove(&id); }
@@ -187,6 +187,7 @@ impl Infer<'_, '_, '_> {
             }
         }
         let Some(arguments) = selected else { return Ok(false); };
+        if operation.regional_rhs() { self.definition.operator_arguments.insert(expression, arguments[0usize]); }
         if operation.compound() {
             let expected = if operation.rhs_parameter() { arguments[0usize] } else { left };
             if late { self.unify(right, expected, span)?; } else { self.coerce(right, expected, span)?; }
