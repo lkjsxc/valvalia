@@ -118,6 +118,21 @@ impl Compiler<'_> {
         predicates: &[a::WherePredicate],
         substitutions: &BTreeMap<String, usize>,
     ) -> Result<Vec<(a::WherePredicate, usize)>> {
+        // Resolving a projected target can introduce equations of its own.
+        // For example, I::IntoIter imports Iterator<Item = Self::Item>.
+        // Keep these pending until the caller has also collected I's written
+        // bindings. Otherwise Self::Item can freeze as a fresh rigid type.
+        let collecting = std::mem::replace(&mut self.contracts.as_mut().unwrap().equality_collecting, true);
+        let headers = self.where_headers(predicates, substitutions);
+        self.contracts.as_mut().unwrap().equality_collecting = collecting;
+        headers
+    }
+
+    fn where_headers(
+        &mut self,
+        predicates: &[a::WherePredicate],
+        substitutions: &BTreeMap<String, usize>,
+    ) -> Result<Vec<(a::WherePredicate, usize)>> {
         // Introduce ordinary trait identities before resolving any equality
         // right-hand side. A projected target may depend on a later predicate.
         // Only unresolved targets are retried; failed bounds never become proof.

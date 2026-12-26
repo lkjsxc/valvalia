@@ -1,0 +1,29 @@
+// expect: value 371
+// witness: {}
+fn digits<I: IntoIterator<Item = usize>>(items: I) -> usize
+where I::IntoIter: DoubleEndedIterator {
+    let mut code = 0usize;
+    for x in items.into_iter().rev() { code = code * 10 + x; }
+    code
+}
+struct Row { value: usize }
+fn back<I>(items: I) -> usize
+where I: IntoIterator<Item = Row>, I::IntoIter: DoubleEndedIterator<Item = Row> {
+    items.into_iter().next_back().unwrap().value
+}
+fn first<I, T>(items: I) -> T
+where I: IntoIterator<Item = T>, I::IntoIter: Iterator {
+    items.into_iter().next().unwrap()
+}
+fn mean<'a, I: IntoIterator<Item = &'a usize>>(items: I) -> usize
+where I::IntoIter: ExactSizeIterator {
+    let it = items.into_iter();
+    let n = it.len();
+    let mut sum = 0;
+    for x in it { sum += *x; }
+    sum / n
+}
+pub fn probe() -> usize {
+    digits(vec![1usize, 2, 3]) + back(vec![Row { value: 7 }])
+        + first([38usize]) + mean(&[2usize, 4, 9])
+}
