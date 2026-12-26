@@ -376,6 +376,12 @@ fn selected(outer: bool) -> CheckedUnit {
     // A foreign seal makes each consumer check its compacted projection too.
     source.types.push(ir::Type { seal_members: None, name: "Seal".to_string(), kind: ir::TypeKind::Struct {
         sealed: true, must_consume: false, fields: Vec::new(), copy: true } });
+    // The views lend an erased value. A returned shared view of plain data is
+    // only a read, which has no row.
+    let erased = source.types.len();
+    source.types.push(ir::Type { seal_members: None, name: "dyn Tree".to_string(), kind: ir::TypeKind::Dyn {
+        slots: Vec::new(), drop_authority: Vec::new() } });
+    source.types[7usize].kind = ir::TypeKind::Ref { inner: erased, mutable: false };
     let vector = source.types.len();
     source.types.push(ir::Type { seal_members: None, name: "Vec<&usize>".to_string(), kind: ir::TypeKind::Vec { inner: 7usize } });
     source.types.push(ir::Type { seal_members: None, name: "Box<&usize>".to_string(), kind: ir::TypeKind::Box { inner: 7usize } });
