@@ -1,0 +1,24 @@
+// expect: value 1099511627834
+// A call through a type alias types its arguments and result as the type's name does.
+struct Row(u64);
+impl Row {
+    fn make(value: u64) -> Self { Row(value) }
+    fn read(text: &str) -> Option<Self> { Self::make(text.parse().ok()?).kept() }
+    fn kept(self) -> Option<Self> { Some(self) }
+}
+trait Start { fn start(value: u64) -> Self; }
+impl Start for Row { fn start(value: u64) -> Self { Row(value + 1) } }
+struct Pair<T>(T, T);
+impl<T> Pair<T> { fn both(first: T, second: T) -> Self { Pair(first, second) } }
+type Alias = Row;
+type Again = Alias;
+type Words = Pair<u64>;
+type Same<T> = Pair<T>;
+fn parsed(text: &str) -> Option<Alias> { Some(Alias::make(text.parse().ok()?)) }
+pub fn probe() -> u64 {
+    let wide = Alias::make(1 << 40).0;
+    let words = Words::both("3".parse().unwrap(), Default::default());
+    let same = Same::<u64>::both("4".parse().unwrap(), 5);
+    wide + Again::make("20".parse().unwrap()).0 + Alias::start("6".parse().unwrap()).0
+        + words.0 + words.1 + same.0 + same.1 + parsed("9").unwrap().0 + Row::read("10").unwrap().0
+}
