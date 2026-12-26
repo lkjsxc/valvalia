@@ -1,0 +1,7 @@
+// expect: value 10
+// witness: {}
+fn measure<T: AsRef<[u8]>>(x: T) -> usize {
+    let bytes: &[u8] = AsRef::as_ref(&x);
+    bytes.len() + AsRef::<[u8]>::as_ref(&x).len()
+}
+pub fn probe() -> usize { measure("é岸") }

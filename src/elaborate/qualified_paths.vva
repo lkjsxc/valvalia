@@ -373,7 +373,7 @@ impl super::Builder<'_, '_> {
                 "cannot infer the type that implements {name} for {name}::{member}; help: annotate the result or write <Type as {name}>::{member}")));
         };
         let mut identity = TraitIdentity::application(owner, call.arguments.clone());
-        if call.arguments.iter().any(|argument| self.compiler.has_view(*argument)) {
+        if call.arguments.iter().any(|argument| self.compiler.trait_argument_has_view(*argument)) {
             let declared = self.compiler.declared_application(call.receiver, &identity, span)?;
             if let Some(declared) = declared {
                 if declared.region().is_none() {
