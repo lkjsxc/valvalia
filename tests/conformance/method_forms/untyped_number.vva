@@ -1,0 +1,34 @@
+// expect: value 111311111
+// witness: {}
+// A trait's method on a number without a type yet: the implementations of the
+// trait tell the type, and i32 or f64 only if several can apply.
+trait Kind { fn kind(&self) -> u64; }
+impl Kind for u64 { fn kind(&self) -> u64 { 1 } }
+trait Many { fn many(&self) -> u64; }
+impl Many for u64 { fn many(&self) -> u64 { 1 } }
+impl Many for i32 { fn many(&self) -> u64 { 3 } }
+trait By<X> { fn by(&self, by: X) -> u64; }
+impl By<bool> for u64 { fn by(&self, by: bool) -> u64 { 1 } }
+impl By<char> for u8 { fn by(&self, by: char) -> u64 { 3 } }
+trait Next { fn next_one(self) -> Self; }
+impl Next for u64 { fn next_one(self) -> u64 { self + 1 } }
+impl Next for i32 { fn next_one(self) -> i32 { self + 5 } }
+
+struct Code(u64);
+impl From<u64> for Code { fn from(value: u64) -> Code { Code(value) } }
+impl From<bool> for Code { fn from(value: bool) -> Code { Code(3) } }
+struct Tag<T>(T, u64);
+impl<T: Default> From<u64> for Tag<T> { fn from(value: u64) -> Self { Tag(T::default(), 1) } }
+impl<T: Default> From<i32> for Tag<T> { fn from(value: i32) -> Self { Tag(T::default(), 3) } }
+fn tag<T: Default>(like: &T) -> u64 where Tag<T>: From<u64> { let found: Tag<T> = 1.into(); found.1 }
+fn code() -> Result<u64, Code> { Err(1.into()) }
+
+pub fn probe() -> u64 {
+    let later = 1;
+    let kind = later.many();
+    let same: u64 = later;
+    let next: u64 = 0.next_one();
+    let failed = match code() { Ok(value) => value + 5, Err(found) => found.0 };
+    1.kind() + 10 * (&1).kind() + 100 * kind * same + 1000 * 1.by(true) + 10000 * next
+        + 100000 * 1.many() + 1000000 * failed + 10000000 * tag(&1u8) + 100000000 * vec![1, 2][0].kind()
+}

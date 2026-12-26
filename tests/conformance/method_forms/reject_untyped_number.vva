@@ -1,0 +1,6 @@
+// expect: reject E_UNSUPPORTED
+// Two implementations can apply, and none is for the i32 that the number becomes.
+trait Kind { fn kind(&self) -> i64; }
+impl Kind for u64 { fn kind(&self) -> i64 { 1 } }
+impl Kind for u8 { fn kind(&self) -> i64 { 2 } }
+fn main() -> i64 { 1.kind() }

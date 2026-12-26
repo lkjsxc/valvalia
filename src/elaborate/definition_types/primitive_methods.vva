@@ -4,6 +4,64 @@ use super::*;
 use super::super::primitive_methods as primitive;
 
 impl Infer<'_, '_, '_> {
+    /// A method on a number without a type yet, once nothing else can tell the
+    /// type. As in Rust the one trait that can give the method is a bound on the
+    /// number: `1.into()` for a type that is only From<u64> makes it a u64.
+    pub(super) fn settle_literal_receivers(&mut self) -> Result<bool> {
+        let mut changed = false;
+        for id in 0..self.obligations.len() {
+            let Some(Obligation::Method { expression, receiver, name, types, scope, arguments, result, span }) = self.obligations[id].clone()
+                else { continue; };
+            let mut number = receiver;
+            while let Some(Shape::Ref(_, inner)) = self.shape(number) { number = inner; }
+            let number = self.root(number);
+            let node = &self.definition.nodes[number];
+            if !node.integer && !node.float { continue; }
+            let primitive = if node.float { "f64" } else { "i32" };
+            if self.shape(number).is_some() || primitive::member(primitive, &name).is_some()
+                || super::super::generic_check::BuiltinMethod::named(&name).is_some() { continue; }
+            let referenced = self.root(receiver) != number;
+            let Some((declaration, owner)) = self.literal_trait(number, &name, referenced, scope, span)? else { continue; };
+            let first = self.obligations.len();
+            if !self.shared_method_header(expression, number, declaration, &name, &types, &arguments, result, span)? { continue; }
+            if self.source.traits[owner].generics.is_empty() && self.source.traits[owner].associated.is_empty() {
+                self.obligation(Obligation::Predicate { receiver: number, owner, arguments: Vec::new(), span });
+            }
+            self.locate_call_bounds(first, expression);
+            self.obligations[id] = None;
+            self.finish_operation(result);
+            self.solve()?;
+            changed = true;
+        }
+        Ok(changed)
+    }
+
+    /// The only visible trait with a method of this name that a number can have.
+    fn literal_trait(&mut self, number: Variable, name: &str, referenced: bool, scope: a::ModuleId, span: a::Span)
+        -> Result<Option<(a::DeclarationId, usize)>> {
+        let mut found: Option<(a::DeclarationId, usize)> = None;
+        for candidate in primitive::candidates(self.source, self.implementations, None, name) {
+            if !self.visible_trait(candidate, scope, span) { continue; }
+            let environment = match self.implementation_environment(candidate, number)? {
+                projection_equations::Match::No => continue,
+                projection_equations::Match::Deferred => BTreeMap::new(),
+                projection_equations::Match::Yes(environment) => environment,
+            };
+            let Some(declaration) = self.implemented_declaration(candidate) else { return Ok(None); };
+            let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(None); };
+            if found.is_some_and(|(first, _)| first != declaration) { return Ok(None); }
+            // Behind a reference a method that takes self first sees the reference.
+            if referenced {
+                let Some(method) = crate::generics::implementation_method(self.source, candidate, name) else { return Ok(None); };
+                let mut names = environment.clone();
+                names.insert("Self".to_string(), number);
+                if self.receiver_form(method, number, &names) != Some(primitive::Receiver::Shared) { return Ok(None); }
+            }
+            found = Some((declaration, owner));
+        }
+        Ok(found)
+    }
+
     pub(super) fn primitive_method_header(
         &mut self, receiver: Variable, name: &str, types: &[a::TypeId],
         arguments: &[Variable], result: Variable,

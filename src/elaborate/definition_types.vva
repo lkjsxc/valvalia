@@ -3849,7 +3849,7 @@ impl Infer<'_, '_, '_> {
         }
         self.solve()?;
         self.settle_coercions()?;
-        while self.settle_equalities()? || self.settle_scalar_operands()? { self.settle_coercions()?; }
+        while self.settle_equalities()? || self.settle_scalar_operands()? || self.settle_literal_receivers()? { self.settle_coercions()?; }
         // Preserve the existing usize context for unresolved builtin indices.
         // A known nominal receiver keeps ordinary integer/trait inference.
         // Record every compatibility default: if its unresolved receiver later
