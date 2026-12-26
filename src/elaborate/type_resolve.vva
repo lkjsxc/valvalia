@@ -631,7 +631,7 @@ impl Compiler<'_> {
     fn field_member(&mut self, path: &a::Path, bindings: &BTreeMap<String, usize>, span: a::Span) -> Result<Option<usize>> {
         let Some(separator) = path.name.find("::") else { return Ok(None); };
         let owner = path.name[..separator].to_string();
-        let member = path.name[separator + 2..].to_string();
+        let member: String = path.name[separator + 2..].to_string();
         let Some(receiver) = bindings.get(&owner).copied() else { return Ok(None); };
         let mut pending: Vec<(a::TypeId, BTreeMap<String, usize>)> = Vec::new();
         for bound in self.names.nominal_bounds(&owner, span) { pending.push((bound, bindings.clone())); }
