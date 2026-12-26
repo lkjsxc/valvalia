@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The result borrows from the receiver, and the supertrait's member does not.
+struct Line<'a> { text: &'a str, own: String }
+trait Source { type Out; }
+trait Read: Source { fn get(&self) -> Self::Out; }
+impl<'a> Source for Line<'a> { type Out = &'a str; }
+impl<'a> Read for Line<'a> { fn get(&self) -> &str { self.own.as_str() } }
+pub fn probe() -> i64 { Line { text: "q", own: String::from("abc") }.get().len() as i64 }

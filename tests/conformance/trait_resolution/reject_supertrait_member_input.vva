@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The trait accepts every text, the implementation only one that lives for 'a.
+struct Line<'a> { text: &'a str }
+trait Source { type In; }
+trait Write: Source { fn put(&self, x: &str) -> usize; }
+impl<'a> Source for Line<'a> { type In = &'a str; }
+impl<'a> Write for Line<'a> { fn put(&self, x: Self::In) -> usize { self.text.len() + x.len() } }
+pub fn probe() -> i64 { Line { text: "k" }.put("abc") as i64 }
