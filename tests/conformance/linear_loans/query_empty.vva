@@ -1,0 +1,14 @@
+// expect: value 7
+linear struct Ticket { n: usize }
+impl Ticket {
+    fn new(n: usize) -> Self { Self { n } }
+    fn settle(self) -> usize { let Ticket { n } = self; n }
+}
+pub fn probe() -> usize {
+    let mut queue = Vec::new();
+    queue.push(Ticket::new(7));
+    let before = queue.is_empty();
+    let mut sum = 0;
+    while let Some(ticket) = queue.pop() { sum += ticket.settle(); }
+    if !before && queue.is_empty() { sum } else { 0 }
+}

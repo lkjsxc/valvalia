@@ -6244,6 +6244,7 @@ fn type_rules(types: &[Type], at: &mut Option<usize>) -> Result<(), Diagnostic> 
             return Err(error(1, "E_IR", "primitive type definition differs"));
         }
     }
+    let mut referenced = Facts::new(types.len());
     for ty in types {
         if let TypeKind::Int { bits, .. } = &ty.kind {
             if !matches!(*bits, 8 | 16 | 32 | 64 | 128) {
@@ -6254,6 +6255,7 @@ fn type_rules(types: &[Type], at: &mut Option<usize>) -> Result<(), Diagnostic> 
             if child >= types.len() {
                 return Err(error(1, "E_IR", "unknown type reference"));
             }
+            referenced.set(child, true);
         }
     }
     let linear = obligation_containment(types, false, false);
@@ -6277,6 +6279,10 @@ fn type_rules(types: &[Type], at: &mut Option<usize>) -> Result<(), Diagnostic> 
             let supported = match &ty.kind {
                 TypeKind::Struct { sealed, copy: false, must_consume: false, .. } => *sealed || tuple_fields(ty).is_some(),
                 TypeKind::Enum { copy: false, .. } | TypeKind::Vec { .. } | TypeKind::Array { .. } => true,
+                // An unsized slice descriptor is not storage. No declaration
+                // may use it, including a reference. Direct locals and results
+                // independently require sized types.
+                TypeKind::Slice { .. } => !referenced.at(index),
                 TypeKind::Ref { inner, .. } => matches!(types[*inner].kind, TypeKind::Vec { .. })
                     || owner_loan(types, index),
                 _ => false,
