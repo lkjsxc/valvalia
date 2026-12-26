@@ -1,0 +1,46 @@
+// expect: value 1111111
+// witness: {}
+// A bound that sets an associated type to the parameter itself, `Add<Output = T>`,
+// tells nothing about the parameter. The argument does, and in time for the
+// element of a collection and for a closure after it.
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::ops::Add;
+
+fn join<T: Add<Output = T>>(a: T, b: T) -> T { a + b }
+
+trait Tag { type Out; fn turn(self) -> Self::Out; }
+struct Label(u64);
+impl Tag for Label { type Out = Label; fn turn(self) -> Label { Label(self.0 + 1) } }
+fn keep<T: Tag<Out = T>>(value: T) -> T { value.turn() }
+fn invoke<T: Tag<Out = T>, F: FnOnce(T) -> T>(value: T, change: F) -> T { change(value) }
+
+// Two parameters that name each other.
+struct Left(u64);
+struct Right(u64);
+impl Tag for Left { type Out = Right; fn turn(self) -> Right { Right(self.0 * 2) } }
+impl Tag for Right { type Out = Left; fn turn(self) -> Left { Left(self.0 * 3) } }
+fn around<T: Tag<Out = U>, U: Tag<Out = T>>(value: T, other: U) -> (U, T) { (value.turn(), other.turn()) }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let mut list = Vec::new();
+    list.push(join(2usize, 3usize));
+    if list[0] == 5 { score += 1; }
+    let mut table = HashMap::new();
+    table.insert(1usize, keep(Label(4)));
+    if table[&1].0 == 5 { score += 10; }
+    if invoke(Label(3), |label| Label(label.0 * 2)).0 == 6 { score += 100; }
+    let mut order = BTreeMap::new();
+    order.insert(join(1u8, 2u8), 'a');
+    if order.get(&3u8) == Some(&'a') { score += 1000; }
+    let mut queue = VecDeque::new();
+    queue.push_back(join(1.5f64, 2.0));
+    if queue[0] == 3.5 { score += 10000; }
+    let mut pairs = Vec::new();
+    pairs.push(around(Left(1), Right(2)));
+    if pairs[0].0.0 == 2 && pairs[0].1.0 == 6 { score += 100000; }
+    let mut sums = vec![];
+    sums.push(join(join(1u32, 2), 3));
+    if sums[0] == 6 { score += 1000000; }
+    score
+}

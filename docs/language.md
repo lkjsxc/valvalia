@@ -1781,6 +1781,7 @@ Nested binding values, repeated equal constraints and sibling generic parameters
 Cycles consisting only of unresolved projection dependencies are refused; finite relationships such as `A::Next = B, B::Next = A` are supported.
 Definitions retain equality before generic-body checking; every concrete instance checks the implementation's actual associated type.
 Implementation prerequisites and trait-method signatures retain that constraint.
+A bound such as `T: Add<Output = T>` tells nothing about `T` in a call: [the arguments do](../tests/conformance/trait_resolution/bound_to_itself.vva).
 Generic parameter bounds and projected-target `where` bounds establish their
 ordinary trait identities and collect sibling equality equations before resolving
 right-hand sides. Reordering those written constraints does not change their
