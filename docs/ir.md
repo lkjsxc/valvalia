@@ -1711,7 +1711,12 @@ are separated only when their first different partition edges are siblings of
 the same operation. Each bound's nested path is conjunctive. Alternative bounds
 remain separate at joins, except that a bound covers the parts that later splits
 took from it, so [a split after a branch](../tests/conformance/taken/conditional_next.vva)
-divides the whole. Ordinary owner/index access has no such partition and
+divides the whole. Before a call splits a holder, alternatives of the same
+origin and cut whose paths first differ at different sites widen to their common
+partition prefix. The call can then divide [what both branches left](../tests/conformance/taken/both_arms_advance.vva).
+Different sides of the same split stay separate. A parent proved for only some
+alternatives prevents widening.
+Ordinary owner/index access has no such partition and
 continues to overlap both leaves.
 
 Moves, reborrows, aggregates and parameter-derived lending retain this metadata.
