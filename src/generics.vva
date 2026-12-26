@@ -4030,7 +4030,8 @@ fn signatures(source: &Program) -> Result<(), Diagnostic> {
                     ));
                 }
             }
-            method_regions::check(source, implementation, trait_id, trait_index, actual, expected)?;
+            method_regions::check(source, implementation, trait_id, trait_index, actual, expected,
+                &aenv, &eenv, &mut terms)?;
             let mut available = known.clone();
             for bound in known_bounds(source, &expected.generics, &eenv, &mut terms)? {
                 available.push(bound);

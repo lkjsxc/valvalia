@@ -1,0 +1,35 @@
+// expect: value 29
+// witness: {}
+// The lifetimes that bounds mention are paired in their order, whatever their names.
+trait Put<'a> { fn put(&mut self, text: &'a str); }
+trait Both<'a>: Put<'a> {}
+struct List<'a> { texts: Vec<&'a str> }
+impl<'a> Put<'a> for List<'a> { fn put(&mut self, text: &'a str) { self.texts.push(text); } }
+impl<'a> Both<'a> for List<'a> {}
+trait Fill {
+    fn renamed<'a, 'b, X: Put<'a>>(&self, x: &mut X, other: &'b str, text: &'a str);
+    fn omitted<'a, 'b, X: Put<'a>>(&self, x: &mut X, other: &'b str, text: &'a str);
+    fn parent<'a, X: Both<'a>>(&self, x: &mut X, text: &'a str);
+    fn call<'a, F: FnMut(&'a str)>(&self, text: &'a str, f: F);
+    fn every<F: Fn(&str) -> usize>(&self, f: F) -> usize;
+    fn all<'a, I: Iterator<Item = &'a str>>(&self, texts: I) -> usize;
+}
+struct Pen;
+impl Fill for Pen {
+    fn renamed<'b, 'a, X: Put<'b>>(&self, x: &mut X, _other: &'a str, text: &'b str) { x.put(text); }
+    fn omitted<'t, X>(&self, x: &mut X, _other: &str, text: &'t str) where X: Put<'t> { x.put(text); }
+    fn parent<'a, X: Put<'a>>(&self, x: &mut X, text: &'a str) { x.put(text); }
+    fn call<'t, F: FnMut(&'t str)>(&self, text: &'t str, mut f: F) { f(text); }
+    fn every<F: Fn(&str) -> usize>(&self, f: F) -> usize { let own = String::from("abcd"); f(own.as_str()) }
+    fn all<'t, I: Iterator<Item = &'t str>>(&self, texts: I) -> usize { texts.map(|text| text.len()).sum() }
+}
+pub fn probe() -> i64 {
+    let own = String::from("abcdefg");
+    let mut list = List { texts: Vec::new() };
+    Pen.renamed(&mut list, "", own.as_str());
+    Pen.omitted(&mut list, "", &own[1..]);
+    Pen.parent(&mut list, &own[2..]);
+    let mut total = Pen.all(list.texts.into_iter());
+    Pen.call(&own, |text| { total += text.len(); });
+    (total + Pen.every(|text| text.len())) as i64
+}

@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The caller's X keeps texts that live for 'a. The body would give it another.
+trait Put<'a> { fn put(&mut self, text: &'a str); }
+struct List<'a> { texts: Vec<&'a str> }
+impl<'a> Put<'a> for List<'a> { fn put(&mut self, text: &'a str) { self.texts.push(text); } }
+trait Fill { fn fill<'a, 'b, X: Put<'a>>(&self, x: &mut X, long: &'a str, text: &'b str); }
+struct Pen;
+impl Fill for Pen { fn fill<'a, 'b, X: Put<'b>>(&self, x: &mut X, _long: &'a str, text: &'b str) { x.put(text); } }
+pub fn probe() -> i64 { let mut list = List { texts: Vec::new() }; Pen.fill(&mut list, "k", "abc"); list.texts.len() as i64 }

@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+trait Call { fn call<'a, 'b, F: FnMut(&'a str)>(&self, long: &'a str, text: &'b str, f: F); }
+struct Pen;
+impl Call for Pen { fn call<'a, 'b, F: FnMut(&'b str)>(&self, _long: &'a str, text: &'b str, mut f: F) { f(text); } }
+pub fn probe() -> i64 { let mut n = 0; Pen.call("k", "abc", |text| { n += text.len(); }); n as i64 }
