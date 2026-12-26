@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+// A type parameter that may be unsized is no input of a callable.
+fn given<T: ?Sized, F: FnMut(T)>(_value: &T, _call: F) -> i64 { 1 }
+pub fn probe() -> i64 { 1 }
