@@ -1,0 +1,41 @@
+// expect: value 111111
+// witness: {}
+// A definition takes one step to the declared type. Every instance takes it,
+// also where the type is its own target.
+use std::ops::{Deref, DerefMut};
+
+struct Link { value: u64, next: Option<Box<Link>> }
+impl Deref for Link {
+    type Target = Link;
+    fn deref(&self) -> &Link { match &self.next { Some(next) => next, None => self } }
+}
+impl DerefMut for Link {
+    fn deref_mut(&mut self) -> &mut Link {
+        if self.next.is_none() { return self; }
+        self.next.as_mut().unwrap()
+    }
+}
+struct Wrap(Link);
+impl Deref for Wrap { type Target = Link; fn deref(&self) -> &Link { &self.0 } }
+
+fn view<T: Deref<Target = Link>>(value: &T) -> &Link { value }
+fn local<T: Deref<Target = Link>>(value: T) -> u64 { let link: &Link = &value; link.value }
+fn change<T: DerefMut<Target = Link>>(value: &mut T) { let link: &mut Link = value; link.value += 5; }
+
+fn read(link: &Link) -> u64 { link.value }
+fn passed<T: Deref<Target = Link>>(value: &T) -> u64 { read(value) }
+fn same<'a, U>(left: &'a U, _right: &U) -> &'a U { left }
+fn paired<T: Deref<Target = Link>>(link: &Link, value: &T) -> u64 { same(link, value).value + same::<Link>(value, link).value }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let mut chain = Link { value: 1, next: Some(Box::new(Link { value: 2, next: None })) };
+    if view(&chain).value == 2 { score += 1; }
+    change(&mut chain);
+    if chain.value == 1 && view(&chain).value == 7 { score += 10; }
+    if view(&Box::new(Link { value: 4, next: None })).value == 4 { score += 100; }
+    if passed(&chain) == 7 { score += 10000; }
+    if paired(&chain, &chain) == 8 { score += 100000; }
+    if local(chain) == 7 && view(&Wrap(Link { value: 9, next: None })).value == 9 { score += 1000; }
+    score
+}

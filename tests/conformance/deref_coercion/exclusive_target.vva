@@ -1,0 +1,52 @@
+// expect: value 111111111
+// witness: {}
+// `&mut W` serves as `&mut R` where that is declared, as a result, an argument
+// and a typed local, through as many `deref_mut` calls and boxes as it needs.
+use std::ops::{Deref, DerefMut};
+
+struct Core(u64);
+impl Core { fn edit(&mut self, more: u64) -> u64 { self.0 += more; self.0 } }
+struct Wrap(Core);
+impl Deref for Wrap { type Target = Core; fn deref(&self) -> &Core { &self.0 } }
+impl DerefMut for Wrap { fn deref_mut(&mut self) -> &mut Core { &mut self.0 } }
+struct Outer<T> { inner: T, changes: u64 }
+impl<T> Deref for Outer<T> { type Target = T; fn deref(&self) -> &T { &self.inner } }
+impl<T> DerefMut for Outer<T> { fn deref_mut(&mut self) -> &mut T { self.changes += 1; &mut self.inner } }
+
+fn part(wrap: &mut Wrap) -> &mut Core { wrap }
+fn returned(wrap: &mut Wrap) -> &mut Core { return &mut *wrap; }
+fn boxed(wrap: &mut Box<Wrap>) -> &mut Core { wrap }
+fn generic<W: DerefMut<Target = Core>>(wrap: &mut W) -> &mut Core { wrap }
+fn bump(core: &mut Core) { core.0 += 2; }
+fn passed(wrap: &mut Wrap) { bump(wrap); bump(wrap); }
+fn grow(items: &mut [u64]) { items[0] += 1; }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let mut wrap = Wrap(Core(3));
+    part(&mut wrap).0 += 2;
+    returned(&mut wrap).0 += 2;
+    if wrap.0.0 == 7 { score += 1; }
+    bump(&mut wrap);
+    let core: &mut Core = &mut wrap;
+    core.0 += 1;
+    if wrap.0.0 == 10 { score += 10; }
+    let mut held = Box::new(Wrap(Core(1)));
+    boxed(&mut held).0 += 4;
+    if held.0.0 == 5 { score += 100; }
+    let mut outer = Outer { inner: Wrap(Core(1)), changes: 0 };
+    bump(&mut outer);
+    if outer.inner.0.0 == 3 && outer.changes == 1 { score += 1000; }
+    let mut list = Outer { inner: vec![4u64], changes: 0 };
+    grow(&mut list);
+    if list.inner[0] == 5 && list.changes == 1 { score += 10000; }
+    generic(&mut wrap).0 = 6;
+    if wrap.0.0 == 6 { score += 100000; }
+    let mut deep = Outer { inner: Box::new(Wrap(Core(1))), changes: 0 };
+    bump(&mut deep);
+    if deep.inner.0.0 == 3 { score += 1000000; }
+    passed(&mut wrap);
+    if wrap.0.0 == 10 { score += 10000000; }
+    if Core::edit(&mut wrap, 5) == 15 && wrap.0.0 == 15 { score += 100000000; }
+    score
+}
