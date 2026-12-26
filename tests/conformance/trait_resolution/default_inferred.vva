@@ -1,0 +1,32 @@
+// expect: value 42
+// witness: {}
+// The signature of a provided method types the call like a written one.
+trait Score {
+    type Item: Clone;
+    fn rows(&self) -> &Vec<Self::Item>;
+    fn score(&self) -> usize { self.rows().len() }
+    fn scaled(&self, by: usize) -> usize { self.score() * by }
+    fn copied(&self) -> Vec<Self::Item> { self.rows().clone() }
+}
+trait Give<T> { fn give(&self) -> T; fn twice(&self) -> (T, T) { (self.give(), self.give()) } }
+trait Plus { fn value(&mut self) -> &mut usize; fn up(&mut self) { *self.value() += 1; } }
+struct Row(Vec<usize>);
+impl Score for Row { type Item = usize; fn rows(&self) -> &Vec<usize> { &self.0 } }
+impl Give<u8> for Row { fn give(&self) -> u8 { 3 } }
+struct Count(usize);
+impl Plus for Count { fn value(&mut self) -> &mut usize { &mut self.0 } }
+pub fn probe() -> i64 {
+    let rows = vec![Row(vec![1, 2]), Row(vec![4])];
+    let score = |row: &Row| row.score();
+    let copied = || rows[0].copied();
+    let twice = |row: &Row| row.twice();
+    let by = 4;
+    let mut total = 0;
+    for row in &rows { total += row.scaled(by); }
+    let sum: usize = rows.iter().map(|row| row.score()).sum();
+    let mut count = Count(9);
+    let up = |count: &mut Count| count.up();
+    up(&mut count);
+    let small = twice(&rows[1]);
+    (total + sum + score(&rows[0]) + copied().len() + count.0 + 5) as i64 + (small.0 + small.1) as i64 + 2
+}

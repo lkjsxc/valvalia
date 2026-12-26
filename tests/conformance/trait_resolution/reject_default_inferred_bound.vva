@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The signature types the call; the implementation's bound is still proved.
+struct Plain;
+struct Row<T>(T);
+trait Score { fn score(&self) -> usize { 1 } }
+impl<T: Clone> Score for Row<T> {}
+pub fn probe() -> i64 { let score = |row: &Row<Plain>| row.score(); score(&Row(Plain)) as i64 }

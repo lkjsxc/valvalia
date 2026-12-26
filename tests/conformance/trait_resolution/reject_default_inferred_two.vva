@@ -1,0 +1,8 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+trait One { fn score(&self) -> usize { 1 } }
+trait Two { fn score(&self) -> usize { 2 } }
+struct Row;
+impl One for Row {}
+impl Two for Row {}
+pub fn probe() -> i64 { let score = |row: &Row| row.score(); score(&Row) as i64 }
