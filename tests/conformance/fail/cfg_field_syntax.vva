@@ -1,0 +1,8 @@
+// expect: reject E_PARSE
+// witness: {}
+struct Record {
+    #[cfg(any())]
+    extra: ,
+    value: usize,
+}
+pub fn probe() -> usize { Record { value: 42 }.value }
