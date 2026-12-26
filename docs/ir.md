@@ -1040,6 +1040,19 @@ The kernel runs the test only against the loans its root index lists for the
 roots of the access; the model proves that every loan the test refuses is
 listed there, also where only a crossed storage conflicts, and leaves the
 upkeep of the index to the kernel.
+A call's result has a bound for its source, which names no field of the
+referent. A link to an exclusive holder with such a bound therefore also keeps
+the path taken from the holder's referent, where that path passes only fields,
+variant fields and boxes and the value at its end holds no reference and nothing
+shared. An index ends the recorded path early. Two uses do not conflict where
+both have a proven link to the same loan, live or ended, and their paths part at
+two fields of one value: `&mut p.x` and `&mut p.y` are apart
+[when `p` came from a call](../tests/conformance/loan_ancestry/fields_below_vec_elem.vva).
+Joins and loop headers keep the common part of two paths. A holder in a class
+records no path. A path through a stored reference is not recorded, because the
+slot may [hold a view of its sibling](../tests/conformance/loan_ancestry/reject_fields_below_sibling_stored.vva).
+The footprint of any other ended loan still restricts both uses. The Lean model
+above does not have these paths.
 See the `origin_` [ancestry cases](../tests/conformance/loan_ancestry/);
 `tools/origin-rule-test.sh` checks their exact diagnostics.
 Provenance tracks each reference leaf, its possible source bounds and its storage
