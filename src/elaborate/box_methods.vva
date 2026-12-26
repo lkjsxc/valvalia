@@ -111,7 +111,8 @@ impl Builder<'_, '_> {
         let inner = match self.compiler.types[boxed].kind {
             ir::TypeKind::Rc { inner } => inner,
             ir::TypeKind::Box { inner } if view(name).is_none()
-                && !matches!(self.compiler.types[inner].kind, ir::TypeKind::Dyn { .. }) => inner,
+                && (!matches!(self.compiler.types[inner].kind, ir::TypeKind::Dyn { .. })
+                    || self.compiler.object_lacks(inner, name)) => inner,
             _ => return Ok(None),
         };
         if BuiltinMethod::named(name).is_some() && self.builtin_method_available(boxed, name, steps - 1usize, span)? { return Ok(None); }

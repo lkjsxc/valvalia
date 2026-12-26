@@ -1,0 +1,99 @@
+//! An object implements its own trait and every supertrait: `dyn Shape: Shape +
+//! Named`. Each implementation is declared here, after names are resolved, as
+//! ordinary source whose methods call one slot. Selection, coherence and the
+//! definition checker then treat it like any written implementation.
+use super::Resolver;
+use crate::ast::*;
+use crate::generics::{TraitIdentity, blanket_parameter, bound_identity, dyn_traits, parameter_requires_sized};
+use std::collections::BTreeSet;
+
+/// The library implements this trait for every type with some bound, objects
+/// included, as ToString for Display. A call on the object still takes its slot.
+fn supplied(program: &Program, member: usize) -> bool {
+    program.impls.iter().any(|implementation| {
+        if !implementation.module.starts_with("$std") { return false; }
+        let Some(parameter) = blanket_parameter(program, implementation) else { return false; };
+        if parameter_requires_sized(program, &implementation.generics[parameter]) { return false; }
+        matches!(&program.types[implementation.trait_ty.unwrap()].kind,
+            Type::Path(path) if bound_identity(program, path) == TraitIdentity::Declared(member))
+    })
+}
+
+fn trait_declaration(program: &Program, member: usize) -> Option<usize> {
+    program.declarations.iter().position(|item: &Declaration| item.item == Item::Trait(member))
+}
+
+struct Declared<'a> { program: &'a mut Program, scope: ModuleId, span: Span }
+
+impl Declared<'_> {
+    fn ty(&mut self, kind: Type) -> TypeId {
+        self.program.types.push(TypeNode { scope: self.scope, block: None, kind, span: self.span,
+            higher_ranked: None, lending_input: None, trait_region: None });
+        self.program.types.len() - 1usize
+    }
+
+    fn expression(&mut self, kind: Expr) -> ExprId {
+        self.program.exprs.push(ExprNode { kind, scope: self.scope, block: None, span: self.span });
+        self.program.exprs.len() - 1usize
+    }
+
+    fn local(&mut self, name: &str) -> ExprId {
+        self.expression(Expr::Path(Path { qualification: None, declaration: None, name: name.to_string(),
+            args: Vec::new(), bindings: Vec::new() }))
+    }
+
+    /// The trait's own signature, with a body that calls the slot.
+    fn method(&mut self, declared: usize, slot: usize, implementation: usize) -> usize {
+        let mut function = self.program.functions[declared].clone();
+        let receiver = self.local("self");
+        let mut args = Vec::new();
+        for position in 1usize..function.params.len() {
+            // A trait may leave a parameter unnamed or give it a pattern.
+            function.params[position].name = format!("$argument:{position}");
+            function.params[position].mutable = false;
+            args.push(self.local(&format!("$argument:{position}")));
+        }
+        let call = self.expression(Expr::Method { receiver, name: format!("{}{slot}", dyn_traits::SLOT), types: Vec::new(), args });
+        self.program.blocks.push(Block { scope: self.scope, parent: None, statements: Vec::new(), tail: Some(call), span: self.span });
+        function.body = Some(self.program.blocks.len() - 1usize);
+        // A contract of the trait holds for every implementation without being repeated.
+        function.attrs.retain(|attribute: &Attribute| attribute.name == "authority");
+        self.program.functions.push(function);
+        self.program.function_owners.push(FunctionOwner::Implementation(ImplId { index: implementation }));
+        self.program.functions.len() - 1usize
+    }
+}
+
+/// The trait as a type, and a method for each slot that the trait declares.
+fn written(mut declared: Declared<'_>, path: Path, slots: &[(usize, usize)], member: usize, implementation: usize) -> (TypeId, Vec<usize>) {
+    let trait_ty = declared.ty(Type::Path(path));
+    let mut methods = Vec::new();
+    for position in 0usize..slots.len() {
+        let (from, method) = slots[position];
+        if from == member { methods.push(declared.method(method, position, implementation)); }
+    }
+    (trait_ty, methods)
+}
+
+pub(super) fn declare(program: &mut Program, resolver: &Resolver<'_>) {
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    for object in 0usize..program.types.len() {
+        if !matches!(program.types[object].kind, Type::Dyn(_)) { continue; }
+        // A trait without objects is refused where the type is written.
+        let Ok(owner) = dyn_traits::owner(program, object) else { continue; };
+        if !seen.insert(owner) { continue; }
+        let slots = dyn_traits::slots(program, owner);
+        for member in dyn_traits::closure(program, owner) {
+            if supplied(program, member) { continue; }
+            let Some(declaration) = trait_declaration(program, member) else { continue; };
+            let module = program.traits[owner].module.clone();
+            let (span, name) = (program.traits[owner].span, program.declarations[declaration].name.clone());
+            let implementation = program.impls.len();
+            let path = Path { qualification: None, declaration: Some(declaration), name, args: Vec::new(), bindings: Vec::new() };
+            let (trait_ty, methods) = written(Declared { scope: resolver.scope(&module), program: &mut *program, span },
+                path, &slots, member, implementation);
+            program.impls.push(Impl { module, generics: Vec::new(), predicates: Vec::new(), target: object,
+                trait_ty: Some(trait_ty), methods, associated: Vec::new(), constants: Vec::new(), span, authored: None });
+        }
+    }
+}

@@ -1,0 +1,19 @@
+// expect: value 42
+// witness: {}
+trait Shape { fn area(&self) -> i64; }
+struct Square { side: i64 }
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+trait Extended { fn twice(&self) -> i64; }
+impl Extended for dyn Shape { fn twice(&self) -> i64 { self.area() * 2 } }
+trait More { fn more(&self) -> i64; }
+impl More for dyn Shape { fn more(&self) -> i64 { self.twice() + 1 } }
+fn run<T: Extended + ?Sized>(value: &T) -> i64 { value.twice() }
+struct Holder { shape: Box<dyn Shape> }
+impl Holder { fn own(&self) -> i64 { self.shape.twice() } }
+pub fn probe() -> i64 {
+    let holder = Holder { shape: Box::new(Square { side: 2 }) };
+    let short: &dyn Shape = &Square { side: 1 };
+    let lent = &*holder.shape;
+    if holder.own() == 8 && holder.shape.more() == 9 && run(&*holder.shape) == 8
+        && lent.twice() == 8 && short.twice() == 2 { 42 } else { 0 }
+}

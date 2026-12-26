@@ -378,11 +378,8 @@ impl DefinitionTypes {
                 known.insert(id, None);
                 continue;
             }
-            if matches!(shape, Shape::Vec(_) | Shape::Array(..))
-                || (matches!(shape, Shape::Box(_)) && !matches!(compiler.types[values[0]].kind, ir::TypeKind::Dyn { .. }))
-            {
-                compiler.check_owned_element(values[0], span)?;
-            }
+            if matches!(shape, Shape::Box(_)) { compiler.check_boxed_element(values[0], span)?; }
+            if matches!(shape, Shape::Vec(_) | Shape::Array(..)) { compiler.check_owned_element(values[0], span)?; }
             let ty = match shape {
                 Shape::Atom(name) => {
                     let named = match compiler.type_names.get(&name) {
@@ -3356,6 +3353,11 @@ impl Infer<'_, '_> {
                 let Some((base, shape)) = self.strip_references(receiver, id) else {
                     return Ok(false);
                 };
+                // Past a box that lacks the method, the object's traits meet the others.
+                if let Some(object) = self.boxed_object(base, &name) {
+                    if let Some(complete) = self.reference_method_header(object, &name, None, &types,
+                        &arguments, result, (id, expression, scope, span))? { return Ok(complete); }
+                }
                 if self.dyn_method_header(base, &name, &types, &arguments, result, span)? { return Ok(true); }
                 if self.bound_method_header(base, &name, &types, &arguments, result, (scope, span))? {
                     return Ok(true);

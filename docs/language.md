@@ -1747,8 +1747,9 @@ caller chooses zero. Associated array equalities retain the distinction between
 independent named counts.
 
 This support uses existing borrowed representations. Unsized tuple and nominal tails,
-owned unsized parameters/results/locals, and `Box<T>`/`Vec<T>` with an unproven
-sized element remain located refusals. Existing restrictions on heap-stored
+owned unsized parameters/results/locals, and `Vec<T>` with an unproven sized
+element remain located refusals. `Box<T>` admits `T: ?Sized` for a trait object;
+an instance that boxes text, a slice or a function is refused. Existing restrictions on heap-stored
 views still apply. Relaxation is limited to named type parameters and plain
 trait associated types. Associated families, explicit `Self` or concrete-target
 relaxation, and relaxed anonymous `impl Trait` bounds remain unsupported. Only the resolved builtin
@@ -2142,14 +2143,30 @@ parameters and results, but cannot outlive their concrete payload or enter
 owned heap containers. Shared objects are Copy; exclusive objects are affine.
 
 The interface admits one nongeneric trait with `&self` or `&mut self`
-methods, no associated types, supertraits or generic methods. A method's
+methods, no associated types or generic methods. Its supertraits meet the same
+conditions; `Send` and `Sync` only ask something of the payload, and make the
+object `Send` or `Sync`. The object has
+the methods of every trait in that closure, each trait once. A name that two of
+them declare is ambiguous in a dot call, and `Named::name(object)` selects one.
+The object type implements each of these traits, so it can be the argument of
+`T: Named + ?Sized` or of a format string. In a dot call its methods, like those
+that a type parameter's bounds name, count as the type's own: another trait's
+method of that name is taken only in an [earlier receiver form](../tests/conformance/dyn_trait/receiver_order.vva).
+A method of a trait that is private there is `E_PRIVACY`. `impl Extended for dyn Shape` is, as in Rust, an
+implementation for `dyn Shape + 'static`. Its methods, and a bound that it meets, take an object whose
+[origin in the same function](../tests/conformance/dyn_trait/object_implementation_owned.vva) is a `Box`, an `Rc`,
+a payload without views, or a result declared as `&Self::Target` whose body returns one of these. Any other object, such as a [parameter](../tests/conformance/dyn_trait/reject_object_implementation_parameter.vva)
+`&dyn Shape`, is `E_BORROW`. A parameter `&(dyn Shape + 'static)` is `E_UNSUPPORTED`. A written implementation that covers
+the same trait and object is `E0371`, including a blanket one with `?Sized`,
+which Rust accepts. An object does not coerce to an object of its supertrait.
+A method's
 `#[authority(...)]` declaration supplies its erased slot ceiling; an absent
 method declaration supplies the existing empty erased ceiling. Explicit
 capability arguments and capability-bearing payloads retain ordinary loans,
 ownership and returned-view checks. A borrowed view acquires no payload cleanup
 obligation.
 Rust-incompatible trait signatures report `E0038` at the `dyn` token.
-Supertraits, associated-type bindings, lifetime-generic methods, by-value
+Generic supertraits, associated-type bindings, lifetime-generic methods, by-value
 receivers and `Self: Sized` method exclusions retain their specific refusals.
 
 ### Owned trait objects
@@ -2158,7 +2175,10 @@ receivers and `Self: Sized` method exclusions retain their specific refusals.
 interface shapes. An expected type in a binding, argument, result, field or
 `Vec` element position can coerce `Box<T>` to `Box<dyn Trait>`. For example,
 `let components: Vec<Box<dyn Component>> = vec![Box::new(First), Box::new(Second)];`
-uses ordinary implementation selection for both concrete types. The coercion
+uses ordinary implementation selection for both concrete types. Inside a value
+of a generic type, `T` must be written: with `struct Own<T: ?Sized> { b: Box<T> }`,
+`Own::<dyn Shape> { b: Box::new(Square { side: 3 }) }` coerces, and an annotation
+`let own: Own<dyn Shape> = Own { .. }` alone is refused with `E_TYPE`. The coercion
 transfers the existing allocation. Receiver lookup considers methods on the box
 before dereferencing it to the interface. A shared method can borrow the box's
 payload, and an exclusive method needs mutable access to the box. `&*owner` and

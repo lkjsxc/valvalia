@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+use std::rc::Rc;
+trait Coded: Send { fn code(&self) -> i64; }
+struct Counted { value: Rc<i64> }
+impl Coded for Counted { fn code(&self) -> i64 { *self.value } }
+fn rejected() -> i64 { let coded: Box<dyn Coded> = Box::new(Counted { value: Rc::new(1) }); coded.code() }

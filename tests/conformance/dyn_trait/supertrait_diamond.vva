@@ -1,0 +1,21 @@
+// expect: value 42
+// witness: {}
+trait Root { fn root(&self) -> i64; fn set(&mut self, value: i64); }
+trait Left: Root { fn left(&self) -> i64; }
+trait Right: Root { fn right(&self) -> i64; }
+trait Joined: Left + Right { fn joined(&self) -> i64; }
+struct Value(i64);
+impl Root for Value { fn root(&self) -> i64 { self.0 } fn set(&mut self, value: i64) { self.0 = value; } }
+impl Left for Value { fn left(&self) -> i64 { self.0 + 1 } }
+impl Right for Value { fn right(&self) -> i64 { self.0 + 2 } }
+impl Joined for Value { fn joined(&self) -> i64 { self.0 + 3 } }
+fn change<T: Root + ?Sized>(value: &mut T, by: i64) { let old = value.root(); value.set(old + by); }
+pub fn probe() -> i64 {
+    let mut owned: Box<dyn Joined> = Box::new(Value(1));
+    owned.set(5);
+    change(&mut *owned, 4);
+    let joined: &mut dyn Joined = &mut *owned;
+    joined.set(joined.root() * 10);
+    change(joined, 1);
+    if owned.root() == 91 && owned.left() == 92 && owned.right() == 93 && owned.joined() == 94 { 42 } else { 0 }
+}

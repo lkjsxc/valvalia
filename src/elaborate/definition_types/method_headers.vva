@@ -754,18 +754,22 @@ fn type_parameter_count(parameters: &[a::GenericParam]) -> usize {
 }
 
 impl Infer<'_, '_> {
+    /// The object that this box owns, when its traits have a method of this name.
+    pub(super) fn boxed_object(&mut self, boxed: Variable, name: &str) -> Option<Variable> {
+        let Some(Shape::Box(inner)) = self.shape(boxed) else { return None; };
+        let Some(Shape::Dyn(owner)) = self.shape(inner) else { return None; };
+        crate::generics::dyn_traits::form(self.source, owner, name)?;
+        Some(inner)
+    }
+
     pub(super) fn dyn_method_header(&mut self, mut receiver: Variable, name: &str,
         types: &[a::TypeId], arguments: &[Variable], result: Variable, span: a::Span) -> Result<bool> {
         if let Some(Shape::Box(inner)) = self.shape(receiver) {
             receiver = inner;
         }
         let Some(Shape::Dyn(owner)) = self.shape(receiver) else { return Ok(false); };
-        let declaration = self.source.traits[owner].clone();
-        let mut method = None;
-        for candidate in &declaration.methods {
-            if self.source.functions[*candidate].name == name { method = Some(*candidate); break; }
-        }
-        let method = method.ok_or_else(|| err(span, "E_TRAIT", "method is not declared by the dyn interface"))?;
+        let Some(slot) = crate::generics::dyn_traits::slot(self.source, owner, name, span)? else { return Ok(false); };
+        let method = crate::generics::dyn_traits::slots(self.source, owner)[slot].1;
         if !types.is_empty() || self.source.functions[method].params.len() != arguments.len() + 1usize {
             return Err(err(span, "E_TYPE", "dyn method arguments differ from its declared slot"));
         }

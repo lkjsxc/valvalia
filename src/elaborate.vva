@@ -42,6 +42,7 @@ mod receivers;
 mod reference_methods;
 pub(crate) mod numeric_operators;
 mod operators;
+mod object_lifetimes;
 mod opaque;
 mod suspend;
 mod const_arguments;
@@ -924,6 +925,7 @@ fn elaborate_definitions(
             next += 1;
         }
     }
+    if problems.is_empty() { problems.extend_from_slice(&c.object_lifetime_problems()); }
     c.check_phantom_types()?;
     if let Some((owner, reason)) = crate::check::invalid_obligation_payload(&c.types) {
         let field = c.nominal_declaration(owner).and_then(|id| match source.declarations[id].item {
@@ -5746,6 +5748,7 @@ impl Builder<'_, '_> {
             if selection.is_none() {
                 selection = self.reference_method_selection(base, name, expression, span)?;
             }
+            if selection.is_none() { selection = self.boxed_object_selection(base, name, expression, span)?; }
             if let Some(selected) = &mut selection { selected.dereferences += dereferences; }
             if let Some(selected) = &selection { self.record_selection(expression, selected); }
         }

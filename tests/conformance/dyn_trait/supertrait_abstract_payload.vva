@@ -1,0 +1,13 @@
+// expect: value 42
+// witness: {}
+trait Named { fn name(&self) -> i64; }
+trait Shape: Named { fn area(&self) -> i64; }
+struct Square { side: i64 }
+struct Circle { radius: i64 }
+impl Named for Square { fn name(&self) -> i64 { 3 } }
+impl Named for Circle { fn name(&self) -> i64 { 5 } }
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+impl Shape for Circle { fn area(&self) -> i64 { 3 * self.radius * self.radius } }
+fn erased<T: Shape>(shape: &T) -> i64 { let object: &dyn Shape = shape; object.name() + object.area() }
+fn lent<T: Shape>(shape: &T) -> &dyn Shape { shape }
+pub fn probe() -> i64 { erased(&Square { side: 2 }) * lent(&Circle { radius: 1 }).name() + 7 }

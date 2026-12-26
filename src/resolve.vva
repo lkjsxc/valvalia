@@ -14,6 +14,7 @@ mod primitive_limits;
 pub(crate) mod reflection;
 mod suspend;
 mod library_crates;
+mod object_impls;
 use crate::ast::*;
 use crate::names::qualified;
 use block_items::{ItemBoundary, ValueContexts};
@@ -1618,6 +1619,7 @@ fn resolve_names(source: &Program, demand: bool) -> Result<(Program, constants::
     result.resolved = true;
     trait_lifetimes::separate(&mut result)?;
     trait_regions::annotate(&mut result)?;
+    object_impls::declare(&mut result, &resolver);
     let found = if demand { constants::demand(&result, &resolver)? } else { constants::Demand::default() };
     Ok((result, found))
 }

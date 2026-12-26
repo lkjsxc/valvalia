@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+trait Shape { fn area(&self) -> i64; }
+struct Square { side: i64 }
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+trait Extended { fn twice(&self) -> i64; }
+impl Extended for dyn Shape { fn twice(&self) -> i64 { self.area() * 2 } }
+struct Seen<'a> { side: &'a i64 }
+impl<'a> Shape for Seen<'a> { fn area(&self) -> i64 { *self.side } }
+fn rejected() -> i64 {
+    let side = 4;
+    let seen = Seen { side: &side };
+    let shape: &dyn Shape = &seen;
+    shape.twice()
+}

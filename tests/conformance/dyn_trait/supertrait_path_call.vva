@@ -1,0 +1,14 @@
+// expect: value 42
+// witness: {}
+mod left { pub trait Named { fn name(&self) -> i64; } }
+mod right { pub trait Named { fn name(&self) -> i64; } }
+trait Both: left::Named + right::Named { fn name(&self) -> i64; }
+struct Value;
+impl left::Named for Value { fn name(&self) -> i64 { 1 } }
+impl right::Named for Value { fn name(&self) -> i64 { 2 } }
+impl Both for Value { fn name(&self) -> i64 { 4 } }
+pub fn probe() -> i64 {
+    let value: &dyn Both = &Value;
+    left::Named::name(value) * 30 + right::Named::name(value) * 2 + Both::name(value)
+        + <dyn Both as Both>::name(value)
+}

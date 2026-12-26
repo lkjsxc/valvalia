@@ -1,0 +1,18 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+trait Shape { fn area(&self) -> i64; }
+struct Square { side: i64 }
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+trait Extended { fn twice(&self) -> i64; }
+use std::ops::Deref;
+impl Extended for dyn Shape { fn twice(&self) -> i64 { self.area() * 2 } }
+struct View<'a> { shape: &'a dyn Shape }
+impl<'a> Deref for View<'a> {
+    type Target = dyn Shape;
+    fn deref(&self) -> &Self::Target { self.shape }
+}
+fn rejected() -> i64 {
+    let square = Square { side: 3 };
+    let view = View { shape: &square };
+    view.twice()
+}

@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":true}
+fn size<T: ?Sized>(_value: Box<T>) -> i64 { 1 }
+fn rejected(value: Box<str>) -> i64 { size(value) }
+pub fn probe() -> i64 { 42i64 }

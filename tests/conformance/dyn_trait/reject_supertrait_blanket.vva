@@ -1,0 +1,8 @@
+// expect: reject E0371
+// witness: {"rustAccept":true}
+trait Shape { fn area(&self) -> i64; }
+trait Tag { fn tag(&self) -> i64; }
+trait Full: Shape + Tag { fn full(&self) -> i64; }
+impl<T: Shape + ?Sized> Tag for T { fn tag(&self) -> i64 { self.area() } }
+fn rejected(value: &dyn Full) -> i64 { value.tag() }
+// exact: $SOURCE:6:1: E0371 the object type dyn Full already implements this trait

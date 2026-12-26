@@ -929,6 +929,11 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
                 let mut required = sized.clone();
                 required.extend_from_slice(&sized_parameters[j]);
                 if unify(source, &terms, vec![(a, b), (at, bt)], &required) {
+                    // An object's own implementations come last, after every written one.
+                    if dyn_traits::own_implementation(source, implementation) {
+                        return Err(Diagnostic::new(previous.span, "E0371",
+                            &format!("the object type {} already implements this trait", dyn_traits::object_name(source, implementation.target))));
+                    }
                     return Err(Diagnostic::new(
                         implementation.span,
                         "E_TRAIT",
@@ -2223,6 +2228,9 @@ pub(crate) struct ImplementationIndex {
     /// Traits with an implementation for every callable, and those implementations.
     callable_traits: BTreeSet<usize>,
     callable_blankets: BTreeSet<usize>,
+    /// Written implementations for an object type, and the traits they implement.
+    object_implementations: BTreeSet<usize>,
+    object_extensions: BTreeSet<usize>,
     /// Methods that take self by value in a trait implemented for every type, or
     /// for every one with some bound. A reference can be such a type.
     blanket_methods: BTreeSet<String>,
@@ -2284,6 +2292,8 @@ impl ImplementationIndex {
             reference_methods: BTreeSet::new(),
             callable_traits: BTreeSet::new(),
             callable_blankets: BTreeSet::new(),
+            object_implementations: BTreeSet::new(),
+            object_extensions: BTreeSet::new(),
             blanket_methods: BTreeSet::new(),
             covering_methods: BTreeSet::new(),
             clone_trait: false,
@@ -2359,6 +2369,9 @@ impl ImplementationIndex {
     }
     pub(crate) fn accepts_callables(&self, trait_index: usize) -> bool { self.callable_traits.contains(&trait_index) }
     pub(crate) fn callable_blanket(&self, implementation: usize) -> bool { self.callable_blankets.contains(&implementation) }
+    pub(crate) fn implements_objects(&self) -> bool { !self.object_implementations.is_empty() }
+    pub(crate) fn implements_object(&self, implementation: usize) -> bool { self.object_implementations.contains(&implementation) }
+    pub(crate) fn extends_objects(&self, owner: usize) -> bool { self.object_extensions.contains(&owner) }
     /// The library's conversion of every Iterator, a last choice by header.
     pub(crate) fn is_conversion(&self, candidate: usize) -> bool { self.conversion == Some(candidate) }
     pub(crate) fn converts(&self, owner: usize) -> bool {
@@ -2412,7 +2425,7 @@ impl ImplementationIndex {
         let head = match &terms[target] {
             Term::Named(name, _)
                 if !matches!(name.as_str(), "&" | "&mut" | "[]" | "tuple" | "fn" | "!")
-                    && name != "$array" =>
+                    && name != "$array" && name != "$dyn" =>
             {
                 term_head(&terms, target)
             }
@@ -2421,6 +2434,12 @@ impl ImplementationIndex {
         if let Some(trait_type) = implementation.trait_ty {
             if let Type::Path(path) = &source.types[trait_type].kind {
                 let identity = bound_identity(source, path);
+                // An alias of an object type is that type.
+                let object = matches!(&terms[target], Term::Named(name, _) if name == "$dyn");
+                if object && !dyn_traits::own_implementation(source, implementation) {
+                    self.object_implementations.insert(id);
+                    if let Some(owner) = identity.declaration() { self.object_extensions.insert(owner); }
+                }
                 if let TraitIdentity::Declared(owner) = &identity {
                     for method in &source.traits[*owner].methods {
                         if source.functions[*method].name == "clone" { self.clone_trait = true; }
@@ -2845,6 +2864,7 @@ fn trait_requirements(
         let mut structural = true;
         match &ty.kind {
             TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. } => {}
+            TypeKind::Dyn { .. } if automatic && dyn_traits::named_marker(source, &ty.name, bound) => {}
             TypeKind::Function { .. } | TypeKind::Dyn { .. } => return None,
             TypeKind::Str => {
                 if !automatic && !comparison {
@@ -3051,10 +3071,13 @@ fn trait_requirements(
                 }
             }
         }
-        where_predicates = where_predicates || !source.traits[index].predicates.is_empty();
-        for constraint in &source.traits[index].bounds {
-            if !add_bound(source, *constraint, goal.ty, &mut children) {
-                parameterized.push((*constraint, goal.ty, Some(declared.clone())));
+        // The payload of an object established its supertraits.
+        if !dyn_traits::own_implementation(source, implementation) {
+            where_predicates = where_predicates || !source.traits[index].predicates.is_empty();
+            for constraint in &source.traits[index].bounds {
+                if !add_bound(source, *constraint, goal.ty, &mut children) {
+                    parameterized.push((*constraint, goal.ty, Some(declared.clone())));
+                }
             }
         }
     }
@@ -3621,6 +3644,10 @@ fn builtin_children(
         "$array" if children.len() == 2usize => {
             pending.push((children[0], bound));
         }
+        "$dyn" if children.len() == 1usize => {
+            let Term::DeclaredTrait(owner, _) = &terms[children[0]] else { return None; };
+            if !dyn_traits::marker(source, *owner, &name) { return None; }
+        }
         _ => {
             let declared = declared_name(source, &type_name)?;
             if name == "Send" || name == "Sync" {
@@ -3912,7 +3939,9 @@ fn signatures(source: &Program) -> Result<(), Diagnostic> {
             let mut waiting: Vec<TypeId> = Vec::new();
             for bound in parents {
                 let constraint = signature_type(source, bound, &expected_env, &mut terms)?;
-                if !signature_bounds::prove(source, &implementations, &mut terms, target, constraint, &known)? {
+                // The payload of an object established its supertraits.
+                if !signature_bounds::prove(source, &implementations, &mut terms, target, constraint, &known)?
+                    && !dyn_traits::own_implementation(source, implementation) {
                     waiting.push(bound);
                     continue;
                 }

@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0521"}
+trait Shape { fn area(&self) -> i64; }
+struct Square { side: i64 }
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+trait Extended { fn twice(&self) -> i64; }
+impl Extended for dyn Shape { fn twice(&self) -> i64 { self.area() * 2 } }
+fn run<T: Extended + ?Sized>(value: &T) -> i64 { value.twice() }
+fn rejected(shape: &dyn Shape) -> i64 { run(shape) }

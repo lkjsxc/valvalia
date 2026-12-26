@@ -1,0 +1,341 @@
+//! `impl Extended for dyn Shape` is an implementation for `dyn Shape + 'static`,
+//! but a `&dyn Shape` may be an object of a shorter life. The object types of this
+//! compiler carry no lifetime, so the finished bodies are read instead: such a
+//! method takes only an object that is known to be `'static`. An owning box or
+//! handle holds one, since it admits no payload with views. What stays unknown is
+//! refused, also where Rust would infer the lifetime. The check follows selection
+//! and never changes it: another choice could give another value.
+use super::{Compiler, a, err, ir, library_definition};
+use crate::check::projected_type;
+use crate::generics::{TraitIdentity, select_implementation};
+use std::collections::{BTreeMap, BTreeSet};
+
+const REFUSED: &str = "a trait implemented for dyn applies to a 'static object; take this one from its Box or Rc in the same function";
+
+struct Called { source: usize, substitutions: BTreeMap<String, usize> }
+
+/// Where the object behind a reference comes from.
+#[derive(Clone, Copy)]
+enum Origin { Owned, Local(usize), Unknown }
+
+impl Compiler<'_> {
+    pub(super) fn object_lifetime_problems(&mut self) -> Vec<a::Diagnostic> {
+        let mut problems: Vec<a::Diagnostic> = Vec::new();
+        if !self.implementations.implements_objects() { return problems; }
+        let mut called: BTreeMap<usize, Called> = BTreeMap::new();
+        for ((source, substitutions), id) in &self.instance_names {
+            let mut values: BTreeMap<String, usize> = BTreeMap::new();
+            for (name, ty) in substitutions { values.insert(name.clone(), *ty); }
+            called.insert(*id, Called { source: *source, substitutions: values });
+        }
+        // An adapter for a trait's authority only forwards its parameters.
+        for id in 0usize..self.functions.len() {
+            if !self.functions[id].name.starts_with("$trait-authority:") { continue; }
+            let Some(first) = self.functions[id].body.first() else { continue; };
+            let ir::Op::Call { function, .. } = &first.op else { continue; };
+            let copy = match called.get(function) {
+                Some(target) => Some(Called { source: target.source, substitutions: target.substitutions.clone() }),
+                None => None,
+            };
+            if let Some(copy) = copy { called.insert(id, copy); }
+        }
+        let mut wanted: BTreeMap<usize, Vec<bool>> = BTreeMap::new();
+        let mut library: Vec<a::Diagnostic> = Vec::new();
+        for id in 0usize..self.functions.len() {
+            let function = self.functions[id].clone();
+            let supplied = called.get(&id).is_some_and(|own: &Called| library_definition(self.source, own.source));
+            for problem in self.object_uses(id, &function, &called, &mut wanted) {
+                if supplied { library.push(problem); } else { problems.push(problem); }
+            }
+        }
+        // The caller of a library function is the better place, when there is one.
+        if problems.is_empty() { library } else { problems }
+    }
+
+    fn object_uses(&mut self, id: usize, function: &ir::Function, called: &BTreeMap<usize, Called>,
+        wanted: &mut BTreeMap<usize, Vec<bool>>) -> Vec<a::Diagnostic> {
+        let mut problems: Vec<a::Diagnostic> = Vec::new();
+        let mut origins: Option<Vec<Vec<Origin>>> = None;
+        for instruction in &function.body {
+            let span = a::Span { file: instruction.file.unwrap_or(function.file), start: 0usize, end: 0usize,
+                line: instruction.line, column: instruction.column };
+            // A value of a type whose bound such an implementation meets.
+            if let Some(local) = instruction.op.destination() {
+                if self.bounded_object(function.locals[local].ty) { problems.push(err(span, "E_BORROW", REFUSED)); continue; }
+            }
+            let (target, args) = match &instruction.op {
+                ir::Op::Call { function: target, args, .. } => (*target, args.clone()),
+                ir::Op::Bind { function: target, .. } => (*target, Vec::new()),
+                _ => continue,
+            };
+            let needs = self.object_parameters(target, called, wanted);
+            if !needs.contains(&true) { continue; }
+            if origins.is_none() {
+                let own = self.object_parameters(id, called, wanted);
+                origins = Some(self.object_origins(function, &own, called, wanted, &mut BTreeSet::new()));
+            }
+            let mut known = args.len() == needs.len();
+            for position in 0usize..args.len() {
+                if known && needs[position] { known = owned(origins.as_ref().unwrap(), args[position]); }
+            }
+            if !known { problems.push(err(span, "E_BORROW", REFUSED)); }
+        }
+        problems
+    }
+
+    /// The parameters of a function that must refer to a `'static` object.
+    fn object_parameters(&mut self, id: usize, called: &BTreeMap<usize, Called>, wanted: &mut BTreeMap<usize, Vec<bool>>) -> Vec<bool> {
+        if let Some(found) = wanted.get(&id) { return found.clone(); }
+        let mut needs = vec![false; self.functions[id].params];
+        if let Some(target) = called.get(&id) {
+            if let Some(object) = self.required_object(target) {
+                for position in 0usize..needs.len() {
+                    needs[position] = self.lends_object(self.functions[id].locals[position].ty, object);
+                }
+            }
+        }
+        wanted.insert(id, needs.clone());
+        needs
+    }
+
+    /// The object whose implementation this instance belongs to or relies on.
+    fn required_object(&mut self, target: &Called) -> Option<usize> {
+        let source = self.source;
+        let function = &source.functions[target.source];
+        let mut seen: BTreeSet<(usize, TraitIdentity)> = BTreeSet::new();
+        match source.function_owner(a::FunctionId { index: target.source }) {
+            a::FunctionOwner::Implementation(owner) => {
+                if self.implementations.implements_object(owner.index) { return target.substitutions.get(&"Self".to_string()).copied(); }
+                let implementation = &source.impls[owner.index];
+                let found = self.bound_object(&implementation.generics, &implementation.predicates, &target.substitutions, &mut seen);
+                if found.is_some() { return found; }
+            }
+            // A provided method runs for the type that implements its trait.
+            a::FunctionOwner::Trait(owner) => {
+                if let Some(receiver) = target.substitutions.get(&"Self".to_string()).copied() {
+                    if matches!(self.types[receiver].kind, ir::TypeKind::Dyn { .. })
+                        && self.implementations.extends_objects(owner.index) { return Some(receiver); }
+                    let found = self.goal_object(receiver, &TraitIdentity::Declared(owner.index), &mut seen);
+                    if found.is_some() { return found; }
+                }
+            }
+            a::FunctionOwner::Free => {}
+        }
+        self.bound_object(&function.generics, &function.predicates, &target.substitutions, &mut seen)
+    }
+
+    fn bound_object(&mut self, generics: &[a::GenericParam], predicates: &[a::WherePredicate],
+        substitutions: &BTreeMap<String, usize>, seen: &mut BTreeSet<(usize, TraitIdentity)>) -> Option<usize> {
+        for parameter in generics {
+            if parameter.lifetime || parameter.constant { continue; }
+            let Some(ty) = substitutions.get(&parameter.name).copied() else { continue; };
+            for bound in &parameter.bounds {
+                let found = self.written_goal(ty, *bound, substitutions, seen);
+                if found.is_some() { return found; }
+            }
+        }
+        for predicate in predicates {
+            let Ok(ty) = self.resolve(predicate.target, substitutions) else { continue; };
+            for bound in &predicate.bounds {
+                let found = self.written_goal(ty, *bound, substitutions, seen);
+                if found.is_some() { return found; }
+            }
+        }
+        None
+    }
+
+    fn written_goal(&mut self, ty: usize, bound: a::TypeId, substitutions: &BTreeMap<String, usize>,
+        seen: &mut BTreeSet<(usize, TraitIdentity)>) -> Option<usize> {
+        let source = self.source;
+        if source.relaxed_bounds.contains(&bound) { return None; }
+        let a::Type::Path(path) = &source.types[bound].kind else { return None; };
+        if path.name.starts_with('\'') { return None; }
+        let identity = self.trait_identity(ty, path, substitutions, source.types[bound].span).ok()?;
+        self.goal_object(ty, &identity, seen)
+    }
+
+    fn goal_object(&mut self, ty: usize, identity: &TraitIdentity, seen: &mut BTreeSet<(usize, TraitIdentity)>) -> Option<usize> {
+        if !seen.insert((ty, identity.clone())) { return None; }
+        let source = self.source;
+        let witness = select_implementation(source, &self.implementations, &self.types, &self.applications, ty, identity)?;
+        if self.implementations.implements_object(witness.implementation) { return Some(ty); }
+        let implementation = &source.impls[witness.implementation];
+        let mut substitutions = witness.substitutions.clone();
+        substitutions.insert("Self".to_string(), ty);
+        self.bound_object(&implementation.generics, &implementation.predicates, &substitutions, seen)
+    }
+
+    /// Whether this type is a struct or enum whose own bound relies on such an
+    /// implementation while the type lends the object.
+    fn bounded_object(&mut self, ty: usize) -> bool {
+        let source = self.source;
+        let arguments = match self.applications.get(&ty) { Some((_, arguments)) => arguments.clone(), None => return false };
+        if !arguments.iter().any(|argument: &usize| matches!(self.types[*argument].kind, ir::TypeKind::Dyn { .. })) { return false; }
+        let Some(declaration) = self.nominal_declaration(ty) else { return false; };
+        let (generics, predicates) = match source.declarations[declaration].item {
+            a::Item::Struct(index) => (&source.structs[index].generics, &source.structs[index].predicates),
+            a::Item::Enum(index) => (&source.enums[index].generics, &source.enums[index].predicates),
+            _ => return false,
+        };
+        let mut substitutions: BTreeMap<String, usize> = BTreeMap::new();
+        let mut position = 0usize;
+        for parameter in generics {
+            if parameter.lifetime { continue; }
+            if let Some(argument) = arguments.get(position) { substitutions.insert(parameter.name.clone(), *argument); }
+            position += 1usize;
+        }
+        let mut seen: BTreeSet<(usize, TraitIdentity)> = BTreeSet::new();
+        match self.bound_object(generics, predicates, &substitutions, &mut seen) {
+            Some(object) => self.lends_object(ty, object),
+            None => false,
+        }
+    }
+
+    /// Whether a value of this type can refer to the object other than through a
+    /// box or handle that owns it.
+    fn lends_object(&self, ty: usize, object: usize) -> bool {
+        let mut pending = vec![ty];
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if ty == object { return true; }
+            if !seen.insert(ty) { continue; }
+            match &self.types[ty].kind {
+                ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Weak { inner } => {
+                    if *inner != object { pending.push(*inner); }
+                }
+                ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Slice { inner, .. } | ir::TypeKind::Array { inner, .. }
+                    | ir::TypeKind::Vec { inner } | ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner } => pending.push(*inner),
+                ir::TypeKind::Guard { reference, .. } => pending.push(*reference),
+                ir::TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
+                ir::TypeKind::Enum { variants, .. } => {
+                    for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
+                }
+                ir::TypeKind::Function { params, result, .. } => { pending.extend_from_slice(params); pending.push(*result); }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Every origin that a body gives each local, in any order of execution.
+    fn object_origins(&mut self, function: &ir::Function, own: &[bool], called: &BTreeMap<usize, Called>,
+        wanted: &mut BTreeMap<usize, Vec<bool>>, active: &mut BTreeSet<usize>) -> Vec<Vec<Origin>> {
+        let mut origins: Vec<Vec<Origin>> = vec![Vec::new(); function.locals.len()];
+        for position in 0usize..function.params {
+            let known = own.get(position).copied().unwrap_or(false);
+            origins[position].push(if known { Origin::Owned } else { Origin::Unknown });
+        }
+        for instruction in &function.body {
+            match &instruction.op {
+                ir::Op::Borrow { dst, place, mutable } => {
+                    origins[*dst].push(self.place_origin(function, place));
+                    // Another reference to the whole local can replace it.
+                    if *mutable && place.projections.is_empty() { origins[place.local].push(Origin::Unknown); }
+                }
+                ir::Op::Read { dst, place, .. } => {
+                    origins[*dst].push(if place.projections.is_empty() { Origin::Local(place.local) } else { Origin::Unknown });
+                }
+                ir::Op::Assign { place, src } => {
+                    if place.projections.is_empty() { origins[place.local].push(Origin::Local(*src)); }
+                }
+                ir::Op::DynBind { dst, source, .. } => {
+                    let plain = match &self.types[function.locals[*source].ty].kind {
+                        ir::TypeKind::Ref { inner, .. } => self.plain_payload(*inner),
+                        _ => false,
+                    };
+                    origins[*dst].push(if plain { Origin::Owned } else { Origin::Unknown });
+                }
+                ir::Op::Call { function: target, .. } => {
+                    if let Some(dst) = instruction.op.destination() {
+                        let known = self.returns_static_object(*target, called, wanted, active);
+                        origins[dst].push(if known { Origin::Owned } else { Origin::Unknown });
+                    }
+                }
+                other => { if let Some(dst) = other.destination() { origins[dst].push(Origin::Unknown); } }
+            }
+        }
+        origins
+    }
+
+    /// `type Target = dyn Shape` is `dyn Shape + 'static`, so a result declared as
+    /// `&Self::Target` is one. An implementation may still return an object of a
+    /// shorter life here, so its body has to name an owner too.
+    fn returns_static_object(&mut self, id: usize, called: &BTreeMap<usize, Called>,
+        wanted: &mut BTreeMap<usize, Vec<bool>>, active: &mut BTreeSet<usize>) -> bool {
+        let source = self.source;
+        let Some(target) = called.get(&id) else { return false; };
+        let declared = &source.functions[target.source];
+        let a::Type::Ref { inner, .. } = &source.types[declared.result].kind else { return false; };
+        let a::Type::Path(path) = &source.types[*inner].kind else { return false; };
+        // `<T as Deref>::Target`, `Self::Target` or `T::Target`.
+        let mut associated = path.qualification.is_some() || path.name.starts_with("Self::");
+        for parameter in &declared.generics {
+            if path.name.as_str().starts_with(&format!("{}::", parameter.name)) { associated = true; }
+        }
+        if !associated || !active.insert(id) { return false; }
+        let function = self.functions[id].clone();
+        let own = self.object_parameters(id, called, wanted);
+        let origins = self.object_origins(&function, &own, called, wanted, active);
+        active.remove(&id);
+        let mut returned = false;
+        for instruction in &function.body {
+            if let ir::Op::Return { src } = &instruction.op {
+                if !owned(&origins, *src) { return false; }
+                returned = true;
+            }
+        }
+        returned
+    }
+
+    /// A payload that holds no view, and no parameter that may stand for one.
+    fn plain_payload(&self, ty: usize) -> bool {
+        let mut pending = vec![ty];
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) { continue; }
+            if let Some(contracts) = &self.contracts { if contracts.rigid.contains_key(&ty) { return false; } }
+            match &self.types[ty].kind {
+                ir::TypeKind::Ref { .. } | ir::TypeKind::Slice { .. } | ir::TypeKind::Guard { .. } => return false,
+                ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner }
+                    | ir::TypeKind::Weak { inner } | ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner } => pending.push(*inner),
+                ir::TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
+                ir::TypeKind::Enum { variants, .. } => {
+                    for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
+    fn place_origin(&self, function: &ir::Function, place: &ir::Place) -> Origin {
+        let Some(ir::Projection::Deref) = place.projections.last() else { return Origin::Unknown; };
+        let owner = &place.projections[..place.projections.len() - 1usize];
+        let Some(ty) = projected_type(&self.types, function.locals[place.local].ty, owner) else { return Origin::Unknown; };
+        match &self.types[ty].kind {
+            // Only an erased payload is free of views: a box may hold a `&dyn Shape`.
+            ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner }
+                if matches!(self.types[*inner].kind, ir::TypeKind::Dyn { .. }) => Origin::Owned,
+            ir::TypeKind::Ref { .. } if owner.is_empty() => Origin::Local(place.local),
+            _ => Origin::Unknown,
+        }
+    }
+}
+
+/// Whether every origin of this local ends at an owner.
+fn owned(origins: &[Vec<Origin>], local: usize) -> bool {
+    let mut pending = vec![local];
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    while let Some(local) = pending.pop() {
+        if !seen.insert(local) { continue; }
+        if origins[local].is_empty() { return false; }
+        for origin in &origins[local] {
+            match origin {
+                Origin::Owned => {}
+                Origin::Local(from) => pending.push(*from),
+                Origin::Unknown => return false,
+            }
+        }
+    }
+    true
+}

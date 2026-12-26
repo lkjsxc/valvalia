@@ -1,0 +1,19 @@
+// expect: value 42
+// witness: {}
+use std::ops::Deref;
+trait Named { fn name(&self) -> i64; }
+trait Shape: Named { fn area(&self) -> i64; }
+trait Extended { fn twice(&self) -> i64; }
+struct Square { side: i64 }
+impl Named for Square { fn name(&self) -> i64 { 3 } }
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+impl Extended for dyn Shape { fn twice(&self) -> i64 { self.name() * 2 } }
+struct Holder { shape: Box<dyn Shape> }
+impl Deref for Holder {
+    type Target = dyn Shape;
+    fn deref(&self) -> &Self::Target { &*self.shape }
+}
+pub fn probe() -> i64 {
+    let holder = Holder { shape: Box::new(Square { side: 5 }) };
+    holder.area() + holder.name() + holder.twice() + 8
+}

@@ -1,0 +1,9 @@
+// expect: value 42
+// witness: {}
+trait Copied { fn clone(&self) -> i64; }
+trait Shape: Copied { fn area(&self) -> i64; }
+struct Square { side: i64 }
+impl Copied for Square { fn clone(&self) -> i64 { self.side + 12 } }
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+fn read(shape: &dyn Shape) -> i64 { shape.clone() + shape.area() }
+pub fn probe() -> i64 { read(&Square { side: 5 }) }

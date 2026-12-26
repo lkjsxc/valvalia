@@ -11,6 +11,8 @@
 //! A method that takes self by value is different: `iterator.by_ref().take(2)`
 //! consumes the exclusive reference, not the iterator behind it. A trait that
 //! every type implements, as Into, takes any reference itself: `"abc".into()`.
+//! What the traits of an object or the bounds of a type parameter name counts as
+//! the type's own: another trait's method is taken only in an earlier form.
 use super::{Builder, Result, a, box_methods, err, ir, methods};
 use super::generic_check::{BuiltinMethod, MethodSelection, MethodTarget};
 use super::primitive_methods::{Receiver, adapted_rank, candidates};
@@ -125,9 +127,7 @@ impl Builder<'_, '_> {
         }
         let inner = owners[depth + 1usize];
         let kind = self.compiler.types[inner].kind.clone();
-        if let ir::TypeKind::Dyn { slots, .. } = &kind {
-            for slot in slots { if slot.name == name { return Ok(None); } }
-        }
+        if self.compiler.object_names(inner, name) { return Ok(None); }
         let sizeless = matches!(kind, ir::TypeKind::Slice { .. } | ir::TypeKind::Str);
         if !sizeless && self.compiler.satisfies_bound(inner, "Clone") { return Ok(None); }
         for method in self.referent_methods(inner, name, expression, span)? {
@@ -185,9 +185,7 @@ impl Builder<'_, '_> {
     }
 
     fn names_method(&mut self, base: usize, name: &str) -> Result<bool> {
-        if let ir::TypeKind::Dyn { slots, .. } = &self.compiler.types[base].kind {
-            for slot in slots { if slot.name == name { return Ok(true); } }
-        }
+        if self.compiler.object_names(base, name) { return Ok(true); }
         Ok(!self.compiler.declared_methods(base, name)?.is_empty())
     }
 
@@ -236,9 +234,11 @@ impl Builder<'_, '_> {
 
     fn referent_methods(&mut self, base: usize, name: &str, expression: a::ExprId, span: a::Span) -> Result<Vec<Applicable>> {
         let mut found = Vec::new();
+        // `clone` refuses a tie with a declared trait's method instead.
+        let named = name != "clone";
         for witness in self.compiler.declared_methods(base, name)? {
             if let Some(form) = self.receiver_form(witness.method, base, &witness.substitutions) {
-                found.push(Applicable { form, inherent: false, fallback: false });
+                found.push(Applicable { form, inherent: named, fallback: false });
             }
         }
         let implementations = self.compiler.implementations.receiver_method_candidates(self.compiler.source,
@@ -258,20 +258,57 @@ impl Builder<'_, '_> {
             let Some(form) = self.receiver_form(method, base, &substitutions) else { continue; };
             if !self.form_application(expression, index, method, &mut substitutions)
                 || self.compiler.implementation_bounds(index, &substitutions).is_err() { continue; }
-            found.push(Applicable { form, inherent: implementation.trait_ty.is_none(),
+            let own = implementation.trait_ty.is_none()
+                || named && crate::generics::dyn_traits::own_implementation(self.compiler.source, &implementation);
+            found.push(Applicable { form, inherent: own,
                 fallback: methods::library_fallback(self.compiler.source, index, name) });
         }
         Ok(found)
+    }
+
+    /// The rank of the method that an object's traits or a parameter's bounds name.
+    fn named_rank(&mut self, base: usize, references: &[bool], name: &str) -> Result<Option<usize>> {
+        let mut forms = Vec::new();
+        if let Some(form) = self.compiler.object_form(base, name) { forms.push(form); }
+        for witness in self.compiler.declared_methods(base, name)? {
+            if let Some(form) = self.receiver_form(witness.method, base, &witness.substitutions) { forms.push(form); }
+        }
+        let mut earliest: Option<usize> = None;
+        for form in forms {
+            if let Some(rank) = adapted_rank(references, references.len(), None, form) {
+                earliest = Some(match earliest { Some(previous) => previous.min(rank), None => rank });
+            }
+        }
+        Ok(earliest)
+    }
+
+    /// The same choice for an object that a box owns, once the box itself lacks
+    /// the method. None leaves the object's slot.
+    pub(super) fn boxed_object_selection(&mut self, original: usize, name: &str, expression: a::ExprId,
+        span: a::Span) -> Result<Option<MethodSelection>> {
+        let mut boxed = original;
+        let mut steps = 1usize;
+        while let ir::TypeKind::Ref { inner, .. } = self.compiler.types[boxed].kind { boxed = inner; steps += 1usize; }
+        let ir::TypeKind::Box { inner } = self.compiler.types[boxed].kind else { return Ok(None); };
+        if !self.compiler.object_names(inner, name) { return Ok(None); }
+        let mut selection = self.reference_method_selection(inner, name, expression, span)?;
+        if let Some(selected) = &mut selection { selected.dereferences += steps; }
+        Ok(selection)
     }
 
     /// The rank of the type's own method when a trait's method of the same name
     /// also applies to it, or when two traits do. None leaves ordinary lookup.
     fn contested(&mut self, base: usize, references: &[bool], builtin: Supplied, name: &str,
         expression: a::ExprId, span: a::Span) -> Result<Option<usize>> {
-        if self.compiler.contracts.as_ref().is_some_and(|contracts| contracts.rigid.contains_key(&base))
-            || matches!(self.compiler.types[base].kind, ir::TypeKind::Dyn { .. }) { return Ok(None); }
         let implementations = self.compiler.implementations.receiver_method_candidates(self.compiler.source,
             &self.compiler.types, &self.compiler.applications, base, name);
+        if self.compiler.contracts.as_ref().is_some_and(|contracts| contracts.rigid.contains_key(&base))
+            || matches!(self.compiler.types[base].kind, ir::TypeKind::Dyn { .. }) {
+            // The object's own implementations only repeat its slots.
+            if !implementations.iter().any(|index: &usize| !crate::generics::dyn_traits::own_implementation(
+                self.compiler.source, &self.compiler.source.impls[*index])) { return Ok(None); }
+            return self.named_rank(base, references, name);
+        }
         if !competing(self.compiler.source, &implementations, builtin) { return Ok(None); }
         let mut own = match builtin {
             Supplied::Inherent(form) => adapted_rank(references, references.len(), None, form),
@@ -324,7 +361,8 @@ impl Builder<'_, '_> {
         let kind = if self.compiler.applications.contains_key(&base) { methods::Receiver::Other }
             else { methods::receiver(&self.compiler.types[base].kind) };
         let builtin = supplied(kind, name);
-        if builtin == Supplied::Always { return self.builtin_selection(base, &references, name, expression, span); }
+        // An object has no builtin trait: such a name is one of its slots.
+        if builtin == Supplied::Always && !self.compiler.object_names(base, name) { return self.builtin_selection(base, &references, name, expression, span); }
         let own = self.contested(base, &references, builtin, name, expression, span)?;
         if own.is_none() && !blanket && !covering && !self.compiler.implementations.reference_method(name) { return Ok(None); }
         let selected = self.earliest_method(&owners, &references, own.is_some(), blanket, false, name, expression, span)?;

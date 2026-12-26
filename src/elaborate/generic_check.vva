@@ -295,6 +295,8 @@ fn verify_batch(
         }
     }
 
+    if problems.is_empty() { problems = compiler.object_lifetime_problems(); }
+
     if let Some(prefix) = unit_prefix {
         super::packages::prepare_helpers(compiler, &templates, &mut checked_roots, prefix);
     }

@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0034"}
+trait Shape { fn poke(&mut self) -> i64; }
+trait First { fn poke(&self) -> i64; }
+trait Second { fn poke(&self) -> i64; }
+impl First for dyn Shape { fn poke(&self) -> i64 { 1 } }
+impl Second for dyn Shape { fn poke(&self) -> i64 { 2 } }
+fn rejected(mut shape: Box<dyn Shape>) -> i64 { shape.poke() }
