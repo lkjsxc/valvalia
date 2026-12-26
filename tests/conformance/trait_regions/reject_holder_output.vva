@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The output of the operator still holds the view of its operand.
+use std::ops::Add;
+struct Line<'a> { text: &'a str }
+struct Reader;
+impl<'a> Add<Line<'a>> for Reader { type Output = Line<'a>; fn add(self, line: Line<'a>) -> Line<'a> { line } }
+pub fn probe() -> i64 {
+    let kept;
+    { let text = String::from("ab"); kept = Reader + Line { text: &text }; }
+    kept.text.len() as i64
+}

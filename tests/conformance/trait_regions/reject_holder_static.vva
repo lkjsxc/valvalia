@@ -1,0 +1,10 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false}
+// A type does not record that its views are static, so this one stays refused.
+struct Line<'a> { text: &'a str }
+struct Name(&'static str);
+impl From<Line<'static>> for Name { fn from(line: Line<'static>) -> Self { Name(line.text) } }
+pub fn probe() -> i64 {
+    let text = String::from("ab");
+    Name::from(Line { text: &text }).0.len() as i64
+}

@@ -1,0 +1,8 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false}
+// The bound leaves out every shorter view, which a type does not record.
+struct Line<'a> { text: &'a str }
+struct Name(&'static str);
+impl<'a: 'static> From<Line<'a>> for Name { fn from(line: Line<'a>) -> Self { Name(line.text) } }
+fn made() -> Name { let text = String::from("ab"); Name::from(Line { text: &text }) }
+pub fn probe() -> i64 { made().0.len() as i64 }

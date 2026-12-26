@@ -2351,14 +2351,21 @@ input region. Fixed arguments consumed by trait calls still need their
 ordinary reference origins to outlive the selected region. Both execution
 routes run the resulting ordinary checked calls.
 
-In a qualified call the lifetimes of a trait argument are left out:
-`<Size as From<&str>>::from(text)`
+An argument of an implementation may also be a value that holds views, as in
+`impl<'a> From<Line<'a>> for Size`, `From<Option<&str>>` or `Take<&Vec<&str>>`
+([cases](../tests/conformance/trait_regions/holder_argument.vva)). Types do not record
+lifetimes, so the implementation has to hold for every choice of them: each is
+omitted, or is a parameter of the implementation that stands once in its header.
+A [static](../tests/conformance/trait_regions/reject_holder_static.vva) or
+[repeated](../tests/conformance/trait_regions/reject_holder_repeated.vva) lifetime, one
+that the [receiver](../tests/conformance/trait_regions/reject_holder_receiver.vva) shares,
+and such an argument in a bound are refused. In a qualified call the lifetimes are
+left out: `<Size as From<&str>>::from(text)`
 ([case](../tests/conformance/trait_regions/qualified_open_reference.vva)). It selects
 no implementation that needs a static argument.
 
 Supported regional arguments occur at most once as a direct input in each
-required, nongeneric method. The referent and other trait arguments cannot
-contain views. The standard `Add` contract permits an associated `Output`
+required, nongeneric method. The standard `Add` contract permits an associated `Output`
 with a checked return origin; `AddAssign` returns unit. Other regional contracts refuse region-dependent
 results and associated members. Supertraits, implementation prerequisites
 requiring region substitution, tied receiver regions, nested or shared binders,

@@ -1,0 +1,27 @@
+// expect: value 42
+// witness: {}
+// A value that holds views is an ordinary trait argument where the
+// implementation holds for every choice of their lifetimes.
+use std::ops::{Add, AddAssign};
+struct Line<'a> { text: &'a str }
+struct Two<'a, 'b> { left: &'a str, right: &'b str }
+struct Size(usize);
+impl<'a> From<Line<'a>> for Size { fn from(line: Line<'a>) -> Self { Size(line.text.len()) } }
+impl From<Option<&str>> for Size { fn from(text: Option<&str>) -> Self { Size(text.map_or(0, |text| text.len())) } }
+impl<'a> From<(&'a str, usize)> for Size { fn from(pair: (&'a str, usize)) -> Self { Size(pair.0.len() + pair.1) } }
+impl<'a> AddAssign<Line<'a>> for Size { fn add_assign(&mut self, line: Line<'_>) { self.0 += line.text.len(); } }
+impl<'a, 'b> Add<Two<'a, 'b>> for Size { type Output = &'b str; fn add(self, two: Two<'a, 'b>) -> &'b str { &two.right[two.left.len()..] } }
+trait Take<T> { fn take(&mut self, value: T); }
+impl Take<&Vec<&str>> for Size { fn take(&mut self, list: &Vec<&str>) { self.0 += list.len(); } }
+fn convert<T, U: From<T>>(value: T) -> U { U::from(value) }
+pub fn probe() -> i64 {
+    let text = String::from("0123456789");
+    let mut size = Size::from(Line { text: &text });
+    size += Line { text: "ab" };
+    size.take(&vec![text.as_str(), "c"]);
+    let next: Size = Some(text.as_str()).into();
+    let last: Size = convert((text.as_str(), 2));
+    let rest;
+    { let short = String::from("abcd"); rest = Size(0) + Two { left: &short, right: &text }; }
+    (size.0 + next.0 + last.0 + rest.len()) as i64
+}

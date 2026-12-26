@@ -1,0 +1,12 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false}
+// The receiver keeps the view, which its type does not tell.
+struct Line<'a> { text: &'a str }
+struct Slot<'a>(&'a str);
+trait Take<T> { fn take(&mut self, value: T); }
+impl<'a> Take<Line<'a>> for Slot<'a> { fn take(&mut self, line: Line<'a>) { self.0 = line.text; } }
+pub fn probe() -> i64 {
+    let mut slot = Slot("a");
+    { let text = String::from("ab"); slot.take(Line { text: &text }); }
+    slot.0.len() as i64
+}

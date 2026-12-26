@@ -76,8 +76,8 @@ if [[ -n $rustc ]]; then
                         fixed_assumption_is_not_fresh) reason='error[E0277]' ;;
                         fixed_call_with_local) reason='error[E0597]' ;;
                         named_different|reject_header_lifetime|reject_header_record) reason='lifetime may not live long enough' ;;
-                        wrong_impl_method_region) reason='error[E0308]' ;;
-                        reject_qualified_open_*) reason='error[E0597]' ;;
+                        wrong_impl_method_region|reject_holder_method_static) reason='error[E0308]' ;;
+                        reject_holder_*|reject_qualified_open_*) reason='error[E0597]' ;;
                         higher_ranked_outlives) reason='expected type, found lifetime' ;;
                         *) cat "$work/error" >&2; exit 1 ;;
                     esac

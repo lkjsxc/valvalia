@@ -199,6 +199,20 @@ fn written(source: &Program, first: TypeId) -> Option<Vec<String>> {
     Some(found)
 }
 
+/// Whether an implementation holds for every choice of the lifetimes in one of
+/// its trait's arguments. Types do not record lifetimes, so it can be selected
+/// by type alone exactly when no choice is left out: each lifetime is one of its
+/// own and stands nowhere else in the header.
+fn holds_for_every(source: &Program, implementation: &Impl, header: TypeId, argument: TypeId) -> bool {
+    let (Some(names), Some(mut around), Some(target)) =
+        (written(source, argument), written(source, header), written(source, implementation.target)) else { return false; };
+    around.extend_from_slice(&target);
+    names.iter().all(|name: &String| {
+        name == "'_" || named(&implementation.generics, name)
+            && around.iter().filter(|other| *other == name).count() == 1usize
+    })
+}
+
 pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
     let mut function_bounds = BTreeMap::new();
     for (index, function) in source.functions.iter().enumerate() {
@@ -243,6 +257,17 @@ pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
             if calls.contains(&id) && written(source, *ty).is_some_and(|names| names.iter().all(|name| name == "'_")) {
                 annotations.push((*ty, TraitRegion::Every));
                 continue;
+            }
+            let direct = matches!(&argument.kind, Type::Ref { inner, .. }
+                if trait_argument_regions(source, *inner) == (false, false));
+            if let Some(index) = headers.get(&id).copied() {
+                if !direct && position < source.traits[owner].generics.len()
+                    && holds_for_every(source, &source.impls[index], id, *ty) {
+                    check_trait(source, owner, position, node.span)?;
+                    check_impl(source, index, owner, position, "", argument.span, &mut annotations)?;
+                    annotations.push((*ty, TraitRegion::Every));
+                    continue;
+                }
             }
             let Type::Ref { lifetime, inner, .. } = &argument.kind else {
                 return Err(Diagnostic::new(argument.span, "E_UNSUPPORTED",
