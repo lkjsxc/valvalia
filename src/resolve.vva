@@ -3,6 +3,7 @@ mod associated_constants;
 mod block_items;
 pub(crate) mod constants;
 pub(crate) mod library_owners;
+mod header_projections;
 mod higher_ranked;
 mod trait_lifetimes;
 pub(crate) mod trait_regions;
@@ -1618,6 +1619,7 @@ fn resolve_names(source: &Program, demand: bool) -> Result<(Program, constants::
         .clone()
         .expect("unresolved source has indexed owners");
     result.resolved = true;
+    header_projections::replace(&mut result)?;
     trait_lifetimes::separate(&mut result)?;
     trait_regions::annotate(&mut result)?;
     let found = if demand { constants::demand(&result, &resolver)? } else { constants::Demand::default() };

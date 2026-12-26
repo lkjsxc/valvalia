@@ -1,0 +1,411 @@
+//! Implementations are filed and compared by the types in their headers. An
+//! associated type written there, `impl K for <u8 as Tr>::X`, stands for the
+//! type it names, so it is replaced before anything reads the header.
+use super::*;
+use crate::ast::walk::type_children;
+
+/// What the names in a type stand for while it is copied out of its declaration.
+#[derive(Clone)]
+struct Frame {
+    types: BTreeMap<String, TypeId>,
+    lifetimes: BTreeMap<String, String>,
+    receiver: Option<TypeId>,
+    implementation: Option<usize>,
+}
+impl Frame {
+    fn new() -> Self {
+        Self { types: BTreeMap::new(), lifetimes: BTreeMap::new(), receiver: None, implementation: None }
+    }
+}
+
+enum Found {
+    Type(TypeId),
+    /// No implementation supplies it. The ordinary check of its bound reports that.
+    Missing,
+    /// It depends on a parameter of the header or on a form not followed here.
+    Open,
+}
+
+fn lifetime(name: &str) -> bool { name.starts_with('\'') }
+
+fn projected(path: &Path) -> bool {
+    path.qualification.is_some() || path.declaration.is_none() && path.name.contains("::")
+}
+
+fn alias(program: &Program, path: &Path) -> Option<usize> {
+    match program.declarations[path.declaration?].item { Item::Alias(index) => Some(index), _ => None }
+}
+
+/// Whether a type names an associated type, also through an alias.
+fn projects(program: &Program, first: TypeId) -> bool {
+    let mut pending = vec![first];
+    let mut seen = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) { continue; }
+        if let Type::Path(path) = &program.types[id].kind {
+            if projected(path) { return true; }
+            if let Some(index) = alias(program, path) { pending.push(program.aliases[index].ty); }
+        }
+        pending.extend_from_slice(&type_children(program, id));
+    }
+    false
+}
+
+/// Whether a type reads the same outside its declaration.
+fn settled(program: &Program, first: TypeId, frame: &Frame) -> bool {
+    let mut pending = vec![first];
+    while let Some(id) = pending.pop() {
+        match &program.types[id].kind {
+            Type::Path(path) => {
+                if projected(path) || alias(program, path).is_some() { return false; }
+                if path.declaration.is_none() && (path.name == "Self" && frame.receiver.is_some()
+                    || frame.types.contains_key(&path.name) || frame.lifetimes.contains_key(&path.name)) { return false; }
+            }
+            Type::Ref { lifetime, .. } if frame.lifetimes.contains_key(lifetime) => return false,
+            Type::Array { len, .. } if frame.types.contains_key(len) => return false,
+            _ => {}
+        }
+        pending.extend_from_slice(&type_children(program, id));
+    }
+    true
+}
+
+fn open(program: &Program, first: TypeId, parameters: &[GenericParam]) -> bool {
+    let mut pending = vec![first];
+    while let Some(id) = pending.pop() {
+        let name = match &program.types[id].kind {
+            // `T::X` depends on T.
+            Type::Path(path) if path.declaration.is_none() => path.name.as_str().split("::").next().unwrap(),
+            Type::Array { len, .. } => len.as_str(),
+            _ => "",
+        };
+        if parameters.iter().any(|parameter| !parameter.lifetime && parameter.name.as_str() == name) { return true; }
+        pending.extend_from_slice(&type_children(program, id));
+    }
+    false
+}
+
+fn add(program: &mut Program, like: TypeId, kind: Type) -> TypeId {
+    let mut node = program.types[like].clone();
+    node.kind = kind;
+    program.types.push(node);
+    program.types.len() - 1usize
+}
+
+struct Reader<'a> {
+    parameters: &'a [GenericParam],
+    steps: usize,
+}
+impl Reader<'_> {
+    fn all(&mut self, program: &mut Program, types: &[TypeId], frame: &Frame) -> std::result::Result<Vec<TypeId>, Found> {
+        let mut read = Vec::new();
+        for id in types {
+            match self.read(program, *id, frame) {
+                Found::Type(value) => read.push(value),
+                other => return std::result::Result::Err(other),
+            }
+        }
+        std::result::Result::Ok(read)
+    }
+
+    /// The type with every alias and associated type in it replaced.
+    fn read(&mut self, program: &mut Program, id: TypeId, frame: &Frame) -> Found {
+        if settled(program, id, frame) { return Found::Type(id); }
+        if self.steps == 0usize { return Found::Open; }
+        self.steps -= 1usize;
+        let kind = program.types[id].kind.clone();
+        let copied = match kind {
+            Type::Path(path) => return self.path(program, id, path, frame),
+            Type::Ref { mutable, lifetime, inner } => {
+                let lifetime = frame.lifetimes.get(&lifetime).cloned().unwrap_or(lifetime);
+                match self.read(program, inner, frame) {
+                    Found::Type(inner) => Type::Ref { mutable, lifetime, inner },
+                    other => return other,
+                }
+            }
+            Type::Slice(inner) => match self.read(program, inner, frame) {
+                Found::Type(inner) => Type::Slice(inner),
+                other => return other,
+            },
+            Type::Array { inner, len } if !frame.types.contains_key(&len) => match self.read(program, inner, frame) {
+                Found::Type(inner) => Type::Array { inner, len },
+                other => return other,
+            },
+            Type::Tuple(parts) => match self.all(program, &parts, frame) {
+                std::result::Result::Ok(parts) => Type::Tuple(parts),
+                std::result::Result::Err(other) => return other,
+            },
+            _ => return Found::Open,
+        };
+        Found::Type(add(program, id, copied))
+    }
+
+    fn path(&mut self, program: &mut Program, id: TypeId, path: Path, frame: &Frame) -> Found {
+        if let Some(qualification) = &path.qualification {
+            let Some(bound) = qualification.trait_ty else { return Found::Open; };
+            if !path.args.is_empty() { return Found::Open; }
+            let receiver = match self.read(program, qualification.receiver, frame) {
+                Found::Type(receiver) => receiver,
+                other => return other,
+            };
+            return self.member(program, receiver, bound, frame, &path.name);
+        }
+        if path.declaration.is_none() {
+            if let Some(value) = frame.types.get(&path.name) { return Found::Type(*value); }
+            if let Some(name) = frame.lifetimes.get(&path.name) {
+                let mut path = path;
+                path.name = name.clone();
+                return Found::Type(add(program, id, Type::Path(path)));
+            }
+            if path.name == "Self" { return match frame.receiver { Some(value) => Found::Type(value), None => Found::Open }; }
+            if let Some(at) = path.name.find("::") {
+                let owner = path.name[..at].to_string();
+                let member = path.name[at + 2usize..].to_string();
+                return self.shorthand(program, &owner, &member, frame);
+            }
+        }
+        let arguments = match self.all(program, &path.args, frame) {
+            std::result::Result::Ok(arguments) => arguments,
+            std::result::Result::Err(other) => return other,
+        };
+        if !path.bindings.is_empty() { return Found::Open; }
+        if let Some(index) = alias(program, &path) {
+            let generics = program.aliases[index].generics.clone();
+            if generics.len() != arguments.len() { return Found::Open; }
+            let mut inner = Frame::new();
+            for (parameter, argument) in generics.iter().zip(&arguments) {
+                if parameter.constant { return Found::Open; }
+                if parameter.lifetime {
+                    let Type::Path(name) = &program.types[*argument].kind else { return Found::Open; };
+                    inner.lifetimes.insert(parameter.name.clone(), name.name.clone());
+                } else { inner.types.insert(parameter.name.clone(), *argument); }
+            }
+            let ty = program.aliases[index].ty;
+            return self.read(program, ty, &inner);
+        }
+        let mut copied = path;
+        copied.args = arguments;
+        Found::Type(add(program, id, Type::Path(copied)))
+    }
+
+    /// `Self::X` in an implementation, or `T::X` with one bound that declares X.
+    fn shorthand(&mut self, program: &mut Program, owner: &str, member: &str, frame: &Frame) -> Found {
+        let Some(index) = frame.implementation else { return Found::Open; };
+        let mut bounds = Vec::new();
+        let receiver = if owner == "Self" {
+            if let Some(bound) = program.impls[index].trait_ty { bounds.push(bound); }
+            frame.receiver
+        } else {
+            for parameter in &program.impls[index].generics {
+                if parameter.name == owner { bounds.extend_from_slice(&parameter.bounds); }
+            }
+            frame.types.get(&owner.to_string()).copied()
+        };
+        let Some(receiver) = receiver else { return Found::Open; };
+        let mut declaring = None;
+        for bound in bounds {
+            let Type::Path(path) = &program.types[bound].kind else { continue; };
+            let Some(declaration) = path.declaration else { continue; };
+            let Item::Trait(owner) = program.declarations[declaration].item else { continue; };
+            if !program.traits[owner].associated.iter().any(|item: &AssociatedType| item.name == member) { continue; }
+            if declaring.is_some() { return Found::Open; }
+            declaring = Some(bound);
+        }
+        let Some(bound) = declaring else { return Found::Open; };
+        self.member(program, receiver, bound, frame, member)
+    }
+
+    /// The type that the one matching implementation gives to an associated type.
+    fn member(&mut self, program: &mut Program, receiver: TypeId, bound: TypeId, frame: &Frame, member: &str) -> Found {
+        let Type::Path(applied) = program.types[bound].kind.clone() else { return Found::Open; };
+        let Some(declaration) = applied.declaration else { return Found::Open; };
+        let Item::Trait(owner) = program.declarations[declaration].item else { return Found::Open; };
+        if !applied.bindings.is_empty() || program.traits[owner].generics.len() != applied.args.len() { return Found::Open; }
+        let arguments = match self.all(program, &applied.args, frame) {
+            std::result::Result::Ok(arguments) => arguments,
+            std::result::Result::Err(other) => return other,
+        };
+        if open(program, receiver, self.parameters) { return Found::Open; }
+        for argument in &arguments { if open(program, *argument, self.parameters) { return Found::Open; } }
+        let mut selected = None;
+        for index in 0usize..program.impls.len() {
+            let implementation = &program.impls[index];
+            let Some(header) = implementation.trait_ty else { continue; };
+            let Type::Path(header) = &program.types[header].kind else { continue; };
+            if header.declaration != Some(declaration) { continue; }
+            if header.args.len() != arguments.len() { return Found::Open; }
+            let mut pairs = vec![(implementation.target, receiver)];
+            for (pattern, actual) in header.args.iter().zip(&arguments) { pairs.push((*pattern, *actual)); }
+            let mut inner = Frame::new();
+            match matches(program, pairs, &implementation.generics, &mut inner) {
+                Some(true) => {}
+                Some(false) => continue,
+                None => return Found::Open,
+            }
+            // Only the ordinary proofs can tell whether a further condition holds.
+            if selected.is_some() || !implementation.predicates.is_empty()
+                || implementation.generics.iter().any(|parameter: &GenericParam|
+                    parameter.bounds.iter().any(|bound| !program.relaxed_bounds.contains(bound))) { return Found::Open; }
+            inner.receiver = Some(receiver);
+            inner.implementation = Some(index);
+            selected = Some((index, inner));
+        }
+        let Some((index, inner)) = selected else { return Found::Missing; };
+        let mut value = None;
+        for item in &program.impls[index].associated {
+            if item.name == member && item.generics.is_empty() { value = item.value; }
+        }
+        // A default is written in the trait, with the names of the trait.
+        let Some(value) = value else { return Found::Open; };
+        self.read(program, value, &inner)
+    }
+}
+
+/// Whether the header of an implementation covers a type with no parameters of
+/// its own; None where that needs more than comparing the two as written.
+fn matches(program: &Program, mut pairs: Vec<(TypeId, TypeId)>, parameters: &[GenericParam], frame: &mut Frame) -> Option<bool> {
+    // Another pair can still tell the two apart.
+    let mut unknown = false;
+    while let Some((pattern, actual)) = pairs.pop() {
+        if let Type::Path(path) = &program.types[pattern].kind {
+            if projected(path) || !path.bindings.is_empty() { unknown = true; continue; }
+            if path.declaration.is_none() {
+                if let Some(parameter) = parameters.iter().find(|parameter: &&GenericParam| parameter.name == path.name) {
+                    if parameter.constant { unknown = true; continue; }
+                    if parameter.lifetime {
+                        let Type::Path(name) = &program.types[actual].kind else { return Some(false); };
+                        if !bind(frame, &path.name, &name.name) { unknown = true; }
+                        continue;
+                    }
+                    if let Some(previous) = frame.types.insert(path.name.clone(), actual) {
+                        if !same(program, previous, actual) { unknown = true; }
+                    }
+                    continue;
+                }
+                if lifetime(&path.name) { continue; }
+            }
+            if let Some(index) = alias(program, path) {
+                if !program.aliases[index].generics.is_empty() { unknown = true; continue; }
+                pairs.push((program.aliases[index].ty, actual));
+                continue;
+            }
+        }
+        match (&program.types[pattern].kind, &program.types[actual].kind) {
+            (Type::Path(a), Type::Path(b)) => {
+                if !names_same(program, a, b) { return Some(false); }
+                if a.args.len() != b.args.len() { unknown = true; continue; }
+                for (a, b) in a.args.iter().zip(&b.args) { pairs.push((*a, *b)); }
+            }
+            (Type::Ref { mutable: a, lifetime: named, inner }, Type::Ref { mutable: b, lifetime: given, inner: other }) => {
+                if a != b { return Some(false); }
+                if parameters.iter().any(|parameter: &GenericParam| parameter.lifetime && parameter.name == *named)
+                    && !bind(frame, named, given) { unknown = true; }
+                pairs.push((*inner, *other));
+            }
+            (Type::Slice(a), Type::Slice(b)) => pairs.push((*a, *b)),
+            (Type::Array { inner: a, len }, Type::Array { inner: b, len: other }) => {
+                if len != other { unknown = true; }
+                pairs.push((*a, *b));
+            }
+            (Type::Tuple(a), Type::Tuple(b)) => {
+                if a.len() != b.len() { return Some(false); }
+                for (a, b) in a.iter().zip(b) { pairs.push((*a, *b)); }
+            }
+            (Type::Never, Type::Never) => {}
+            (Type::Dyn(_), Type::Dyn(_)) | (Type::Function { .. }, Type::Function { .. })
+                | (Type::Infer, _) | (_, Type::Infer) => unknown = true,
+            // The spelling of the unit type has no fixed form here.
+            (Type::Path(a), Type::Tuple(b)) => { if a.name == "()" && b.is_empty() { unknown = true; } else { return Some(false); } }
+            (Type::Tuple(a), Type::Path(b)) => { if b.name == "()" && a.is_empty() { unknown = true; } else { return Some(false); } }
+            _ => return Some(false),
+        }
+    }
+    if unknown { None } else { Some(true) }
+}
+
+/// A lifetime left out of the header is a new one at each place, so no name can
+/// stand for it.
+fn bind(frame: &mut Frame, name: &str, given: &str) -> bool {
+    if given.is_empty() || given == "'_" { return false; }
+    match frame.lifetimes.insert(name.to_string(), given.to_string()) {
+        Some(previous) => previous == given,
+        None => true,
+    }
+}
+
+fn names_same(program: &Program, a: &Path, b: &Path) -> bool {
+    let nominal = |path: &Path| -> Option<Item> {
+        match program.declarations[path.declaration?].item {
+            Item::Struct(index) => Some(Item::Struct(index)),
+            Item::Enum(index) => Some(Item::Enum(index)),
+            _ => None,
+        }
+    };
+    match (nominal(a), nominal(b)) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => a.name == b.name,
+        _ => false,
+    }
+}
+
+fn same(program: &Program, a: TypeId, b: TypeId) -> bool {
+    let mut frame = Frame::new();
+    let parameters: Vec<GenericParam> = Vec::new();
+    a == b || matches(program, vec![(a, b)], &parameters, &mut frame) == Some(true)
+}
+
+pub(super) fn replace(program: &mut Program) -> Result<()> {
+    for index in 0usize..program.impls.len() {
+        let implementation = &program.impls[index];
+        let Some(header) = implementation.trait_ty else { continue; };
+        if implementation.module == "$std" || implementation.module.starts_with("$std::") { continue; }
+        // Drop belongs to a declared type and is not written for a projection.
+        if matches!(&program.types[header].kind, Type::Path(path) if path.declaration.is_none() && path.name == "Drop") { continue; }
+        let target = implementation.target;
+        let generics = implementation.generics.clone();
+        if projects(program, target) {
+            let mut reader = Reader { parameters: &generics, steps: 4096usize };
+            match reader.read(program, target, &Frame::new()) {
+                Found::Type(value) => {
+                    // Reports about the header point to the header.
+                    let kind = program.types[value].kind.clone();
+                    let written = add(program, target, kind);
+                    let length = program.constant_arguments.get(&value).cloned();
+                    if let Some(text) = length {
+                        program.constant_arguments.insert(written, text);
+                    }
+                    program.impls[index].target = written;
+                }
+                Found::Missing => continue,
+                Found::Open => return Err(Diagnostic::new(program.types[target].span, "E_UNSUPPORTED",
+                    "this associated type in an implementation target cannot be replaced by the type it names; write that type")),
+            }
+        }
+        let Type::Path(path) = program.types[header].kind.clone() else { continue; };
+        let mut arguments = Vec::new();
+        let mut changed = false;
+        for argument in &path.args {
+            let mut value = *argument;
+            // An argument that depends on a parameter is compared when it is known.
+            if projects(program, value) && !open(program, value, &generics) {
+                let mut frame = Frame::new();
+                frame.receiver = Some(program.impls[index].target);
+                let mut reader = Reader { parameters: &generics, steps: 4096usize };
+                match reader.read(program, value, &frame) {
+                    Found::Type(read) => { value = read; changed = true; }
+                    Found::Missing => {}
+                    Found::Open => return Err(Diagnostic::new(program.types[value].span, "E_UNSUPPORTED",
+                        "this associated type in an implementation header cannot be replaced by the type it names; write that type")),
+                }
+            }
+            arguments.push(value);
+        }
+        if changed {
+            let mut path = path;
+            path.args = arguments;
+            let written = add(program, header, Type::Path(path));
+            program.impls[index].trait_ty = Some(written);
+        }
+    }
+    Ok(())
+}
