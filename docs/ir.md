@@ -1354,8 +1354,11 @@ The text type shape `struct consume` is a non-Copy struct with exactly one
 scalar or affine payload. It carries an authenticated type flag (binary type
 tag 47). The zero-field form represents an opaque owner. IR cannot construct,
 call with, or drop a live opaque owner. The checker propagates obligations
-through sealed structs, tuples, affine enums and vectors, including direct
-function parameters and results. It refuses unsupported storage edges,
+through sealed structs, tuples, fixed arrays, affine enums and vectors,
+including direct function parameters and results. An array of such values
+can be dropped only after every whole slot has left the array on every
+incoming path. Only distinct, constant field projections count as evidence.
+An empty array needs no moves. The checker refuses unsupported storage edges,
 dynamic erasure, custom Drop and intrinsics other than the checked vector
 transfer operations. Indirect signatures and captured environments also
 exclude loans that provide access to a linear owner. A reference
@@ -1417,7 +1420,9 @@ fact, and a `None` tag on the corresponding `vec_pop` result establishes it
 for the resolved local receiver. Writes and possible mutable aliases kill
 the fact and its result association. Joins and loop headers intersect facts.
 A variant payload stays absent at a join when each incoming edge moves it
-or proves that its variant is inactive.
+or proves that its variant is inactive. For a direct linear enum local with
+exactly two variants, the false edge of a still-valid tag test establishes
+the other variant. This also covers a conditional with no explicit else arm.
 The rule uses existing possible/definite ownership at branch
 joins and normal returns, without hidden continuation state. A join may
 conservatively refuse when existing facts cannot prove extraction on every

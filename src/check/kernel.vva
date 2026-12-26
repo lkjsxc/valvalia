@@ -4722,11 +4722,18 @@ fn check_function_body(
                 }
                 let mut entry = state.clone();
                 if let Some(tag) = &predicate {
-                    if tag.variant == 1usize && tag.witness.projections.is_empty()
-                        && entry.pop_results.contains_key(&tag.witness.local) {
-                        let mut opposite = tag.clone();
-                        opposite.variant = 0usize;
-                        set_tag(&mut entry, opposite);
+                    // On a two-variant linear local the false edge proves the
+                    // other tag. Only an associated pop result proves emptiness.
+                    if tag.witness.projections.is_empty() {
+                        let local = tag.witness.local;
+                        let ty = function.locals[local].ty;
+                        let pair = facts.linear.at(ty) && matches!(&types[ty].kind,
+                            TypeKind::Enum { variants, .. } if variants.len() == 2usize);
+                        if pair || (tag.variant == 1usize && entry.pop_results.contains_key(&local)) {
+                            let mut opposite = tag.clone();
+                            opposite.variant = if tag.variant == 0usize { 1usize } else { 0usize };
+                            set_tag(&mut entry, opposite);
+                        }
                     }
                 }
                 controls.push(Control {
@@ -6060,6 +6067,18 @@ fn has_live_obligation(state: &State, types: &[Type], facts: &TypeFacts, place: 
                     }
                 }
             }
+            TypeKind::Array { len, .. } => {
+                // Count only distinct whole slots absent on every incoming edge.
+                // Work is bounded by the checked moves, even for a huge length.
+                let mut taken = BTreeSet::new();
+                let depth = place.projections.len();
+                for moved in &state.definitely_moved {
+                    if moved.projections.len() == depth + 1 && within(moved, &place) {
+                        if let Projection::Field(index) = moved.projections[depth] { taken.insert(index); }
+                    }
+                }
+                if taken.len() != *len { return true; }
+            }
             TypeKind::Vec { .. } => {
                 let owner = resolve_origin(state, &place);
                 if !owner.exact() || !state.empty_vectors.contains(&owner.sources[0].origin) { return true; }
@@ -6257,7 +6276,7 @@ fn type_rules(types: &[Type], at: &mut Option<usize>) -> Result<(), Diagnostic> 
         if carries_child {
             let supported = match &ty.kind {
                 TypeKind::Struct { sealed, copy: false, must_consume: false, .. } => *sealed || tuple_fields(ty).is_some(),
-                TypeKind::Enum { copy: false, .. } | TypeKind::Vec { .. } => true,
+                TypeKind::Enum { copy: false, .. } | TypeKind::Vec { .. } | TypeKind::Array { .. } => true,
                 TypeKind::Ref { inner, .. } => matches!(types[*inner].kind, TypeKind::Vec { .. })
                     || owner_loan(types, index),
                 _ => false,
