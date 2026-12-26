@@ -139,6 +139,11 @@ fn specification(text: &str, span: Span) -> Result<Specification, Diagnostic> {
         result.precision = Some(precision);
     }
     for ch in &chars[at..] { result.after.push(*ch); }
+    // Debug owns the whole value. Only the integer leaves interpret the radix.
+    if chars.get(at + 1) == Some(&'?') && matches!(chars[at], 'x' | 'X') {
+        result.flags |= if chars[at] == 'x' { 64u8 } else { 128u8 };
+        at += 1;
+    }
     if at < chars.len() {
         result.method = match chars[at] {
             'x' => "lower_hex",

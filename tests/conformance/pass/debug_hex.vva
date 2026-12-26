@@ -1,0 +1,14 @@
+// expect: value 42
+// witness: {}
+#[derive(Debug)]
+struct Number { n: i8, ok: bool }
+pub fn probe() -> usize {
+    let values = vec![10u32, 255];
+    assert_eq!(format!("{:x?}", values), "[a, ff]");
+    assert_eq!(format!("{:#X?}", values), "[\n    0xA,\n    0xFF,\n]");
+    let number = Number { n: -2i8, ok: true };
+    assert_eq!(format!("{number:x?} {:?}", -2i8), "Number { n: fe, ok: true } -2");
+    assert_eq!(std::fmt::format(format_args!("{:04X?}", 254u128)), "00FE");
+    assert_eq!(format!("{:#x?}", -1i16), "0xffff");
+    42
+}
