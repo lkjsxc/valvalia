@@ -2862,7 +2862,8 @@ caller executes both arms in order.
 `std::collections::BinaryHeap<T>` provides `new`, `len`, `is_empty`, `peek`,
 `clear`, `iter`, `into_vec`, `Default` and conditional `Clone`. `for` walks a heap
 and a shared borrow of one [in unspecified order](../tests/conformance/collection_ordering/heap_walk.vva). With `T: Ord`,
-`push`, `pop` and `retain` maintain a max-heap. Empty `peek`/`pop` return `None`;
+`push`, `pop` and `retain` maintain a max-heap, and `collect`, `from_iter`, `extend`
+and `From` of a Vec or an array [fill one](../tests/conformance/collection_ordering/heap_collected.vva). Empty `peek`/`pop` return `None`;
 `peek` borrows the actual owner. Equal elements have no stable pop order.
 `into_vec` transfers every value in unspecified heap order. Ordinary owning
 cleanup destroys the remaining values on normal scope exit or early return.

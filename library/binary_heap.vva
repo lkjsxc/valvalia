@@ -50,6 +50,26 @@ impl<T: Ord, const N: usize> crate::convert::From<[T; N]> for BinaryHeap<T> {
         heap
     }
 }
+impl<T: Ord> crate::convert::From<Vec<T>> for BinaryHeap<T> {
+    fn from(values: Vec<T>) -> Self { <Self as crate::iter::FromIterator<T>>::from_iter(values) }
+}
+impl<T: Ord> crate::iter::FromIterator<T> for BinaryHeap<T> {
+    fn from_iter<I: crate::iter::IntoIterator<Item = T>>(values: I) -> Self {
+        let mut heap = Self::new();
+        for value in values { heap.push(value); }
+        heap
+    }
+}
+impl<T: Ord> crate::iter::Extend<T> for BinaryHeap<T> {
+    fn extend<I: crate::iter::IntoIterator<Item = T>>(&mut self, values: I) {
+        for value in values { self.push(value); }
+    }
+}
+impl<T: Ord> BinaryHeap<T> {
+    pub fn from_iter<I: crate::iter::IntoIterator<Item = T>>(values: I) -> Self {
+        <Self as crate::iter::FromIterator<T>>::from_iter(values)
+    }
+}
 impl<T> crate::prelude::Default for BinaryHeap<T> {
     fn default() -> Self { Self::new() }
 }
