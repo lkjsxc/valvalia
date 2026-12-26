@@ -1,0 +1,14 @@
+// expect: value 23
+// witness: {}
+fn advance<I: Iterator>(items: &mut I) -> Option<I::Item> {
+    items.next()
+}
+pub fn probe() -> usize {
+    let mut data = vec![1usize, 2, 3];
+    let mut items = data.iter_mut();
+    let mut loan = &mut items;
+    let first = advance(&mut loan).unwrap();
+    *first += 1;
+    *items.next().unwrap() += 1;
+    data[0] * 10 + data[1]
+}
