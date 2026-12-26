@@ -1,0 +1,16 @@
+// expect: value 19
+// witness: {}
+struct Row<'a> { label: &'a str, count: usize }
+pub fn probe() -> usize {
+    let mut rows = vec![Row { label: "é", count: 4 }, Row { label: "猫", count: 5 }];
+    for p in rows.iter_mut() {
+        let n = &mut p.count;
+        let width = p.label.len();
+        *n += width;
+    }
+    let p = rows.last_mut().unwrap();
+    let n = &mut p.count;
+    let text = p.label;
+    *n += text.len() + 2;
+    rows[0].count + rows[1].count
+}
