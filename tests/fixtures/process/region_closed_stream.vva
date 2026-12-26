@@ -1,0 +1,5 @@
+// Run with standard error closed: its File is closed, whatever standard input is.
+pub fn main(mut world: World) -> i64 {
+    let mut file = world.stderr_file().unwrap();
+    file.map_readonly().unwrap_err()
+}

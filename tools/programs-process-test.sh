@@ -96,6 +96,12 @@ build_child pool_worker
 run_case parent worker 42 clock "root=$work/state"
 run_case region worker 42 clock "root=$work/state"
 run_case region_unsealed_errno none 22
+# A closed stream must not stand for standard input, which is open here.
+for engine in native interpreter;do
+    timeout --kill-after=3s 60s "$compiler" run tests/fixtures/process/region_closed_stream.vva --library-dir library --no-store --engine "$engine" < "$work/state/payload" > "$work/output" 2>&-
+    grep -E -qx 9 "$work/output"
+done
+printf 'ok process region_closed_stream native/interpreter\n'
 run_case pool pool_worker 42 clock
 run_case lifecycle pool_worker 42 clock
 "$compiler" authority tests/fixtures/process/parent.vva --library-dir library --no-store --image-key "$work/private/key" --grant "image=$work/worker" --grant clock --grant "root=$work/state" > "$work/parent.authority" 2>"$work/error"
