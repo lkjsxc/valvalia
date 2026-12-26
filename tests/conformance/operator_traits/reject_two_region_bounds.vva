@@ -1,4 +1,4 @@
-// expect: reject E_TYPE 8
+// expect: reject E_TRAIT 8
 // witness: {"rustAccept":false}
 // Two bounds that differ only in a lifetime are still two.
 use std::ops::Add;

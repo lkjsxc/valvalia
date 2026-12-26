@@ -1,4 +1,4 @@
-// expect: reject E_TYPE 9
+// expect: reject E_TRAIT 9
 // witness: {"rustAccept":false}
 // The bound has fixed the literal to u8 before a later line asks for i32.
 use std::ops::Add;
