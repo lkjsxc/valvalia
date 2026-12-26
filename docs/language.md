@@ -2245,6 +2245,10 @@ A view behind a call's result has the lifetime that the called signature names t
 [comes from the inputs of that name](../tests/conformance/named_results/values.vva), not from
 [another view of the same type](../tests/conformance/named_results/reject_first.vva). Behind an exclusive view a lifetime
 [cannot be shortened](../tests/conformance/named_results/reject_shortened.vva).
+A method may [search with a closure](../tests/conformance/named_results/search.vva)
+and return the matching record by reference. After checking what the closure
+captures, the compiler still follows the returned views back to their declared
+regions, including the [fields behind the borrow](../tests/conformance/named_results/reject_search.vva).
 A shared view copied out of such a result, as in `let text = self.peek().text;`, [no longer borrows the
 receiver](../tests/conformance/copied_views/values.vva). It keeps the loans of the views of its type stored there. Where the
 result can lie [behind a stored reference](../tests/conformance/copied_views/reject_behind.vva), or in a cell, the receiver stays borrowed.
