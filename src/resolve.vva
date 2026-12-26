@@ -2133,7 +2133,11 @@ impl Resolver<'_> {
         // A no_std crate has the methods of the core prelude only.
         let core_only = self.core_prelude(scope);
         self.trait_names.get(&(*prelude, declaration)).is_some_and(|names|
-            names.iter().any(|name| !core_only || core_prelude_name(name.as_str())))
+            // The library implements part of the core iterator method set
+            // on extension traits. Only the methods belong in this prelude.
+            names.iter().any(|name| !core_only || core_prelude_name(name.as_str())
+                || matches!(name.as_str(), "IterSource" | "SliceIterMut"
+                    | "IteratorExt" | "DoubleEndedIteratorExt" | "IteratorAggregate")))
     }
     /// Declarations reachable by ordinary paths from this unit's siblings.
     /// Walk resolved bindings so aliases and public globs can expose an item
