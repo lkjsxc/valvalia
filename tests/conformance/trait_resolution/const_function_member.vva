@@ -1,0 +1,11 @@
+// expect: value 73
+// witness: {}
+trait A { const N: usize; }
+trait B { const N: usize; }
+struct Key;
+impl A for Key { const N: usize = 3; }
+impl B for Key { const N: usize = 7; }
+const fn value<T: A + B>() -> usize {
+    <T as B>::N * 10 + <T as A>::N
+}
+pub fn probe() -> usize { value::<Key>() }

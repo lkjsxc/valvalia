@@ -163,6 +163,8 @@ impl Compiler<'_> {
         let span = declaration.span;
         for instruction in &function.body {
             let reason = match &instruction.op {
+                ir::Op::Call { function, args, .. } if args.is_empty()
+                    && self.contracts.as_ref().is_some_and(|contracts| contracts.is_constant_read(*function)) => None,
                 ir::Op::Call { function, .. } if self.const_source_declaration(*function).is_none() =>
                     Some("const fn cannot call a non-const function, trait method or dynamic callable"),
                 ir::Op::DynCall { .. } => Some("const fn cannot call a dyn trait method"),
