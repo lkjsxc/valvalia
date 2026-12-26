@@ -2789,6 +2789,11 @@ the reference must outlive `'a` on [push](../tests/conformance/declared_lifetime
 and writes through an [alias](../tests/conformance/declared_lifetimes/reject_local_alias.vva)
 or [helper](../tests/conformance/declared_lifetimes/reject_local_call.vva).
 The same rule covers [map keys](../tests/conformance/declared_lifetimes/reject_local_key.vva).
+When a write through [a mutable iterator or a split slice](../tests/conformance/declared_lifetimes/bounded_stores.vva)
+can reach several slots, the shared reference must satisfy the lifetime of
+every possible destination. A short reference is refused through either
+[the iterator](../tests/conformance/declared_lifetimes/reject_iter_store.vva)
+or [the split](../tests/conformance/declared_lifetimes/reject_split_store.vva).
 Moving the vector into a [fresh binding](../tests/conformance/declared_lifetimes/local_stores.vva)
 can shorten its element lifetime. These observations only restrict.
 
