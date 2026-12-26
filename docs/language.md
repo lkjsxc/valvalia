@@ -1123,6 +1123,7 @@ element that the function moves elsewhere, or a run of elements between those.
 [One piece](../tests/conformance/affine_arrays/whole_or_part_one_piece.vva) is accepted there.
 Keep the owner present at shared cleanup or move it wholly on
 every branch.
+
 #### Temporary scopes
 
 A temporary is dropped at the end of the smallest of these scopes around it, as in
