@@ -1128,3 +1128,45 @@ One compiler with a private switch, four workers, `--library-dir library
 | `invariants` (147 cases) | 599.2 s | 472.8 s | -21.1% |
 
 The change per round was -20% to -24% and -8% to -33%. Keep.
+
+## Mutable iterator reborrows in the interpreter (2026-12-27)
+
+Each mutable split borrows the remaining slice again. Copying all ancestors
+into each loan made a chain of depth `n` store O(n²) parent tags.
+A loan now retains each direct parent once. A live child keeps its parent
+alive even after the last holder drops. Access checks still follow the chain
+to all ancestors, so repeated checks can still take quadratic time.
+
+The [deque regression](../tests/conformance/mutable_iteration/deque_reborrows.vva)
+rotates the deque, edits every row and checks each id and UTF-8 caption.
+Both engines returned the values below before and after the change. Times
+are seconds of user CPU and elapsed time per whole `run`, including the
+front end. One observation per size and engine on shared devmain, with
+initial one-minute loads of 41 before and 29 after.
+
+| Rows | Value | Interpreter user before | After | Elapsed before | After |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 129 | 8965 | 5.76 | 1.44 | 8.22 | 1.57 |
+| 257 | 34309 | 31.22 | 2.10 | 41.03 | 2.29 |
+| 513 | 134149 | 180.13 | 6.24 | 212.43 | 7.15 |
+
+At 257 items, a vector loop calling `next` on the mutable iterator fell from
+12.86 to 2.01 user seconds. The ordinary vector loop rose from 0.88 to
+1.55 and the shared deque walk from 1.72 to 1.95. Native at 513 rows took
+1.50 then 1.72 user seconds including code generation. Keep for the large
+interpreter gain on repeated reborrows. The smaller changes need more samples.
+
+Set `before` and `after` to the fixed-point compilers for `686084de9` and
+`354b5bedb`. The measured source differs from the regression in local names,
+comments and spacing. Run this from the repository root for 513 rows.
+
+```sh
+mkdir -p target
+sed 's/129usize/513usize/g; s/value 8965/value 134149/' \
+    tests/conformance/mutable_iteration/deque_reborrows.vva > target/deque513.vva
+for compiler in "$before" "$after"; do
+    for engine in native interpreter; do
+        time "$compiler" run target/deque513.vva --engine "$engine" --entry probe --no-store
+    done
+done
+```
