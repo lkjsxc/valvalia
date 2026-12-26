@@ -59,8 +59,11 @@ if [[ -n $control ]]; then
     fi
     gzip -dc seed/valvalia.gz >"$work/seed"
     chmod 700 "$work/seed"
+    # A seed older than --stack-bytes refuses the option (tools/bootstrap.sh).
+    stack=()
+    case $("$work/seed" 2>&1 || true) in *--stack-bytes*) stack=(--stack-bytes 4294967296) ;; esac
     (cd "$work/tree" && "$work/seed" build src/main.vva --runtime-source library/runtime.vva \
-        --inline-limit 64 --stack-bytes 4294967296 --no-store -o "$work/faulty")
+        --inline-limit 64 "${stack[@]}" --no-store -o "$work/faulty")
     if "$work/faulty" test "$case" >"$work/control.out" 2>&1; then
         echo "$control: the faulty compiler emitted $case" >&2
         exit 1
