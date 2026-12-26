@@ -68,10 +68,25 @@ def background(before, after):
     return [100 * (busy - own) / elapsed, 100 * other / elapsed]
 
 
+def choose_core():
+    # The desktop exposes /proc but no sysfs topology. Require a unique peer.
+    cores = {i: (info["physical id"], info["core id"]) for i, info in measure.cpuinfo().items()}
+    pairs = []
+    for cpu in sorted(os.sched_getaffinity(0)):
+        sibling, = [i for i in cores if i != cpu and cores[i] == cores[cpu]]
+        pairs.append((cpu, sibling))
+    if len(pairs) == 1:
+        return pairs[0]
+    # Select before any sample, using only the preceding second of CPU time.
+    before = {p: usage(*p) for p in pairs}
+    time.sleep(1)
+    return min(pairs, key=lambda p: sum(background(before[p], usage(*p))))
+
+
 def capture(path):
-    kernel, model, cpu = measure.pin()
-    siblings = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")
-    sibling, = set(map(int, siblings.read_text().strip().split(","))) - {cpu}
+    cpu, sibling = choose_core()
+    kernel, model, cpu = measure.pin(cpu)
+    print(kernel, model, "cpu", cpu, "sibling", sibling, flush=True)
     copies = images()
     count = 0
     try:

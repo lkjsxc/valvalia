@@ -1,4 +1,4 @@
-"""Paired process-wide user counters on Linux x86-64 Zen 5. No perf binary needed."""
+"""Paired process-wide user counters on two Linux x86-64 hosts. No perf binary needed."""
 
 import argparse
 import ctypes
@@ -85,14 +85,24 @@ def count_child(image_fd):
                 child.kill()
 
 
-def pin():
+def cpuinfo():
+    cpus = {}
+    for block in Path("/proc/cpuinfo").read_text().strip().split("\n\n"):
+        fields = (line.split(":", 1) for line in block.splitlines())
+        info = {k.strip(): v.strip() for k, v in fields}
+        cpus[int(info["processor"])] = info
+    return cpus
+
+
+def pin(cpu=None):
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise RuntimeError("requires Linux x86-64")
-    cpu = min(os.sched_getaffinity(0))
+    if cpu is None:
+        cpu = min(os.sched_getaffinity(0))
     os.sched_setaffinity(0, {cpu})
-    fields = Path("/proc/cpuinfo").read_text().split("\n\n")[0].splitlines()
-    info = {k.strip(): v.strip() for k, v in (line.split(":", 1) for line in fields)}
-    if (info["vendor_id"], info["cpu family"], info["model"]) != ("AuthenticAMD", "26", "68"):
+    info = cpuinfo()[cpu]
+    if info["vendor_id"] != "AuthenticAMD" or (info["cpu family"], info["model"]) not in (
+            ("26", "68"), ("25", "116")):
         raise RuntimeError("review the PMU event map for this processor")
     return platform.release(), info["model name"], cpu
 
