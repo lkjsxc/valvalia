@@ -1,0 +1,23 @@
+// expect: value 42
+// witness: {}
+trait Read { type Output; fn read(self) -> Self::Output; }
+trait Source {
+    type Value;
+    type Reader: Read<Output = Self::Value>;
+    fn reader(self) -> Self::Reader;
+}
+struct Number(usize);
+impl Read for Number {
+    type Output = usize;
+    fn read(self) -> usize { self.0 }
+}
+struct File;
+impl Source for File {
+    type Reader = Number;
+    type Value = usize;
+    fn reader(self) -> Number { Number(42) }
+}
+fn value<S: Source<Value = usize>>(source: S) -> usize where S::Reader: Read {
+    source.reader().read()
+}
+pub fn probe() -> usize { value(File) }
