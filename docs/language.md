@@ -1711,7 +1711,9 @@ positive [closure-context](../tests/conformance/pass/generic_option_closure_cont
 and [loop-element](../tests/conformance/pass/vec_loop_element_inference.vva) witnesses.
 [Prerequisite witness case](../tests/conformance/pass/trait_equality_witness.vva).
 Trait const parameters remain a separate located source boundary, and
-[trait lifetimes](#traits-for-borrowed-types) select nothing. Written reference arguments, arguments through
+[trait lifetimes](#traits-for-borrowed-types) select nothing. A [bare slice argument](../tests/conformance/pass/positional_trait_slice.vva)
+introduces no lifetime of its own. Its element still needs the usual region checks.
+Written reference arguments, arguments through
 lifetime-parameterized nominal types/aliases, and projections that normalize to
 views require a region-aware witness identity and are refused. The existing
 region-erased IR type identity cannot prove that two written lifetimes denote the

@@ -310,7 +310,7 @@ impl Compiler<'_> {
             let regions = crate::resolve::trait_regions::trait_argument_regions(self.source, *argument);
             let ty = self.resolve(*argument, substitutions)?;
             if self.source.types[*argument].trait_region.is_none()
-                && (regions.0 || (regions.1 && self.has_view(ty))) {
+                && (regions.0 || (regions.1 && self.trait_argument_has_view(ty))) {
                 return Err(err(self.source.types[*argument].span, "E_UNSUPPORTED",
                     "lifetime-bearing positional trait arguments require region-aware witness identity"));
             }
@@ -329,7 +329,7 @@ impl Compiler<'_> {
                         err(span, "E_TRAIT", "trait type argument count differs"))?;
                     let value = self.resolve(default, &defaults)?;
                     if crate::resolve::trait_regions::trait_argument_regions(self.source, default).1
-                        && self.has_view(value) {
+                        && self.trait_argument_has_view(value) {
                         return Err(err(self.source.types[default].span, "E_UNSUPPORTED",
                             "lifetime-bearing trait defaults require a source region recipe"));
                     }
@@ -341,6 +341,17 @@ impl Compiler<'_> {
         self.check_regional_arguments(&arguments, region.as_ref(), span)?;
         if region.is_some() { Ok(TraitIdentity::Applied(owner, arguments, region)) }
         else { Ok(TraitIdentity::application(owner, arguments)) }
+    }
+
+    // A bare slice is an unsized trait argument. Its element can carry a
+    // region, but the slice itself introduces none. A borrowed slice still
+    // has an outer Ref and requires the usual region evidence.
+    pub(super) fn trait_argument_has_view(&self, ty: usize) -> bool {
+        match self.types[ty].kind {
+            ir::TypeKind::Slice { inner, mutable: false } if !self.applications.contains_key(&ty) =>
+                self.regional_type_has_views(inner),
+            _ => self.has_view(ty),
+        }
     }
 
     pub(super) fn check_regional_arguments(&self, arguments: &[usize], regional: Option<&crate::generics::trait_regions::Argument>,

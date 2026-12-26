@@ -364,7 +364,7 @@ impl super::Builder<'_, '_> {
         // An assumed bound carries the lifetimes it was declared with. An
         // inferred argument has no written lifetime to compare with them.
         let assumed = self.compiler.contracts.as_ref().is_some_and(|contracts| contracts.has_trait_assumption(call.receiver, &identity));
-        if assumed && call.arguments.iter().any(|argument| self.compiler.has_view(*argument)) {
+        if assumed && call.arguments.iter().any(|argument| self.compiler.trait_argument_has_view(*argument)) {
             return Err(err(span, "E_UNSUPPORTED",
                 "lifetime-bearing positional trait arguments require region-aware witness identity"));
         }
