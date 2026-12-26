@@ -1532,6 +1532,13 @@ replacing its attached payload raises `E_OBLIGATION`. An extracted shell can
 be destroyed.
 
 Sealed structs, tuples, fixed arrays and affine enums can carry linear owners.
+[`std::mem::replace`](../tests/conformance/linear_loans/enum_exchange.vva)
+can exchange a whole such enum without views, including the exchanges in
+`Option::take` and `Option::replace`. Both the
+[old](../tests/conformance/linear_loans/enum_exchange_lost.vva) and the
+[new](../tests/conformance/linear_loans/enum_exchange_live.vva) contents
+must be settled. The [empty slot](../tests/conformance/linear_loans/enum_take_cleanup.vva)
+after a direct `Option::take` can be dropped.
 A by-value [loop over an array or vector](../tests/conformance/linear_loans/ordered_loop.vva)
 transfers each element in source order. Each path through the body must
 settle or transfer that element. An early exit such as

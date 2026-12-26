@@ -1812,6 +1812,19 @@ fn invalidate(state: &mut State, targets: &[Origin]) {
         overlaps(target, owner) || overlaps(target, &Origin::local(*local))));
     state.absent_obligations.retain(|place| !targets.iter().any(|target| overlaps(target, &holder_origin(place))));
 }
+// Two reborrows of the same direct parameter can exchange the same enum.
+// Retain the original parameter as witness only while it still refers to its
+// entry storage. Its reassignment and writes to that storage invalidate the tag.
+fn exchange_witness(state: &State, resolved: &ResolvedOrigin) -> Option<Place> {
+    if !resolved.exact() || resolved.absent { return None; }
+    let source = &resolved.sources[0];
+    let Root::Parameter(local) = source.origin.root else { return None; };
+    if source.cut != 0 || !source.origin.projections.is_empty() { return None; }
+    let witness = Place { local, projections: vec![Projection::Deref] };
+    let current = resolve_origin(state, &witness);
+    if current.exact() && !current.absent && current.sources[0].cut == 0
+        && current.sources[0].origin == source.origin { Some(witness) } else { None }
+}
 fn tag_at(state: &State, targets: &[Origin], witness: &Place) -> Option<usize> {
     state
         .tags
@@ -3261,6 +3274,10 @@ fn check_intrinsic(
         ts.push(local_type(function, *arg, line)?);
     }
     if !matches!(name, IntrinsicOp::VecNew | IntrinsicOp::VecLen | IntrinsicOp::VecPush | IntrinsicOp::VecPop)
+        // A whole enum exchange consumes the new variant and returns the
+        // previous one. The ordinary Replace signature below requires &mut T, T -> T.
+        && !(name == IntrinsicOp::Replace && matches!(types[dt].kind, TypeKind::Enum { .. })
+            && !facts.opaque_linear.at(dt) && !facts.views.at(dt))
         && (facts.linear.at(dt) || ts.iter().any(|ty| facts.linear.at(*ty)
             || matches!(types[*ty].kind, TypeKind::Ref { inner, .. } if facts.linear.at(inner)))) {
         return Err(error(line, "E_OBLIGATION", "intrinsics cannot transfer or discharge an obligation"));
@@ -3927,7 +3944,7 @@ fn check_shape(
             mutable,
         } => {
             let source = place_ty(place)?;
-            if owner_loan(types, ty(*dst)?) && !place.projections.is_empty()
+            if owner_loan(types, &facts.linear, ty(*dst)?) && !place.projections.is_empty()
                 && !(place.projections.len() == 1usize && place.projections[0usize] == Projection::Deref) {
                 return Err(error(line, "E_OBLIGATION", "a linear owner loan must borrow a whole local or reborrow a loan of one"));
             }
@@ -5586,7 +5603,11 @@ fn check_function_body(
                         carried_provenance(&state, types, function, &place, &destination, line)?;
                     let mut entering = Vec::new();
                     if *name == IntrinsicOp::Replace { slots::leave(&state, types, function, &resolved, *dst, &mut returned); }
-                    let old_tag = if indexed(&stored.projections) { None } else { tag_at(&state, &targets, &stored) };
+                    let parameter = if *name == IntrinsicOp::Replace && facts.linear.at(function.locals[*dst].ty) {
+                        exchange_witness(&state, &resolved)
+                    } else { None };
+                    let witness = parameter.as_ref().unwrap_or(&stored);
+                    let old_tag = if indexed(&witness.projections) { None } else { tag_at(&state, &targets, witness) };
                     let incoming = if *name == IntrinsicOp::Replace {
                         let source = Place::local(args[1]);
                         let value =
@@ -5631,8 +5652,8 @@ fn check_function_body(
                             validate_stored_view(&state, &targets[0], line)?;
                         }
                         if let Some(variant) = tag {
-                            if !indexed(&stored.projections) {
-                                let tag = new_tag(&state, targets.clone(), stored, variant);
+                            if !indexed(&witness.projections) {
+                                let tag = new_tag(&state, targets.clone(), witness.clone(), variant);
                                 set_tag(&mut state, tag);
                             }
                         }
@@ -5966,9 +5987,9 @@ fn must_consume(types: &[Type], ty: usize) -> bool {
 
 // A visible payload lets the checker follow what a borrower does to it. An
 // opaque owner has none.
-fn owner_loan(types: &[Type], ty: usize) -> bool {
+fn owner_loan(types: &[Type], linear: &Facts, ty: usize) -> bool {
     let TypeKind::Ref { inner, .. } = types[ty].kind else { return false; };
-    lent_owner(types, inner)
+    lent_owner(types, inner) || (linear.at(inner) && matches!(types[inner].kind, TypeKind::Enum { .. }))
 }
 fn lent_owner(types: &[Type], ty: usize) -> bool {
     must_consume(types, ty) && !opaque_obligation(&types[ty].kind)
@@ -6174,7 +6195,7 @@ pub(crate) fn invalid_obligation_payload(types: &[Type]) -> Option<(usize, &'sta
 // program first makes a value of it, in its own source if possible.
 fn check_types(program: &Program) -> Result<(), Diagnostic> {
     let mut at = None;
-    type_rules(&program.types, &mut at).map_err(|problem| match at {
+    type_rules(program, &mut at).map_err(|problem| match at {
         Some(ty) => locate_type(program, ty, problem),
         None => problem,
     })
@@ -6234,7 +6255,8 @@ fn place_at(problem: &mut Diagnostic, instruction: &Instruction, file: usize) {
     problem.file = file;
 }
 
-fn type_rules(types: &[Type], at: &mut Option<usize>) -> Result<(), Diagnostic> {
+fn type_rules(program: &Program, at: &mut Option<usize>) -> Result<(), Diagnostic> {
+    let types = &program.types;
     let expected = primitives();
     if types.len() < expected.len() {
         return Err(error(1, "E_IR", "primitive types are missing"));
@@ -6264,14 +6286,29 @@ fn type_rules(types: &[Type], at: &mut Option<usize>) -> Result<(), Diagnostic> 
         return Err(error(1, "E_OBLIGATION", reason));
     }
     let has_obligations = linear.any();
+    if has_obligations {
+        // A reference to a loan is sized. Include all possible storage,
+        // even parameters and locals in unreachable functions. Signature
+        // validation below rejects any out-of-range indices.
+        for function in &program.functions {
+            if function.result < types.len() { referenced.set(function.result, true); }
+            for local in &function.locals {
+                if local.ty < types.len() { referenced.set(local.ty, true); }
+            }
+        }
+    }
     let linear_access = obligation_containment(types, false, true);
+    let opaque = obligation_containment(types, true, false);
     for (index, ty) in types.iter().enumerate() {
         *at = Some(index);
         if has_obligations && matches!(ty.kind, TypeKind::Function { .. } | TypeKind::Dyn { .. })
             && declared_children(&ty.kind).iter().any(|child| linear_access.at(*child)) {
             return Err(error(1, "E_OBLIGATION", "an indirect call cannot transfer or access a must-consume owner"));
         }
-        if has_obligations && declared_children(&ty.kind).iter().any(|child| owner_loan(types, *child)) {
+        // A bare reference description can occur during lookup without
+        // a value of that type ever being available to an instruction.
+        if has_obligations && (referenced.at(index) || !matches!(ty.kind, TypeKind::Ref { .. }))
+            && declared_children(&ty.kind).iter().any(|child| owner_loan(types, &linear, *child)) {
             return Err(error(1, "E_OBLIGATION", "a linear owner loan may only be stored in a direct local or parameter"));
         }
         let carries_child = has_obligations && declared_children(&ty.kind).iter().any(|child| linear.at(*child));
@@ -6284,7 +6321,9 @@ fn type_rules(types: &[Type], at: &mut Option<usize>) -> Result<(), Diagnostic> 
                 // independently require sized types.
                 TypeKind::Slice { .. } => !referenced.at(index),
                 TypeKind::Ref { inner, .. } => matches!(types[*inner].kind, TypeKind::Vec { .. })
-                    || owner_loan(types, index),
+                    || lent_owner(types, *inner)
+                    || (matches!(types[*inner].kind, TypeKind::Enum { .. })
+                        && !opaque.at(*inner) && !is_view(types, *inner)),
                 _ => false,
             };
             if !supported {
@@ -6427,6 +6466,7 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
             previous = Some(*member);
         }
     }
+    let linear = obligation_containment(&program.types, false, false);
     let mut function_names: BTreeSet<String> = BTreeSet::new();
     for function in &program.functions {
         if !program.sources.is_empty() {
@@ -6438,7 +6478,7 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
         if function.params > function.locals.len() || function.result >= program.types.len() {
             return Err(error(1, "E_IR", "invalid function signature"));
         }
-        if owner_loan(&program.types, function.result) {
+        if owner_loan(&program.types, &linear, function.result) {
             let mut problem = error(1, "E_OBLIGATION", "a linear owner loan cannot be returned");
             problem.file = function.file;
             for instruction in &function.body {
@@ -6509,7 +6549,6 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
             }
         }
     }
-    let linear = obligation_containment(&program.types, false, false);
     let mut declared = Vec::new();
     for (ty, called) in &program.destructors {
         if *ty >= program.types.len() || *called >= program.functions.len() || declared.contains(ty)
