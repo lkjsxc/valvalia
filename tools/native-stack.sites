@@ -662,7 +662,7 @@ owner src/native/registers.vva shared d62d2f2fccf4863213ae92420f1d5ae270c3c58b32
 owner src/native/scalar.vva shared 51a4c31b596d95a84635f37bbed37b3213aec615954e70d6086eb0fb3c2aaf75
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
 owner src/native/simd.vva shared b734ee9ea4fffa91d4b07acc83e663ddc37e34f177c6a8830f0847102973acb0
-owner src/native/spec_contracts.vva shared efcdac7400189a382fc27c4c56291145336553aa0823c342443a636100148c8c
+owner src/native/spec_contracts.vva shared 072676f6ddbed26039a384c9ea79b5043496f671fedc9ab84ac12bbfb8b7c5e6
 owner src/native/storage.vva linux c95e12daf8773a9fd3c23888c160412726b5bc26c6e0b0794225c0f053d40292
 src/native/storage.vva emit
   prologue(a,p,32,Span::default())

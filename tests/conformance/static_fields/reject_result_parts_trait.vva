@@ -1,6 +1,6 @@
-// expect: reject E_UNSUPPORTED 4
-// A trait's method and its implementations are compared as a whole, so there
-// every view of a result with a static part must be static.
+// expect: reject E_TRAIT 6
+// The two views of the result change places between the trait and its
+// implementation: the borrowed one would be handed out as static.
 trait Parse { fn parse<'a>(&self, row: &'a str) -> Result<&'a str, &'static str>; }
 struct Plain;
 impl Parse for Plain { fn parse<'a>(&self, row: &'a str) -> Result<&'static str, &'a str> { Err(row) } }
