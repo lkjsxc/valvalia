@@ -90,11 +90,21 @@ impl Builder<'_, '_> {
             if let (ir::TypeKind::Ref { inner: want, mutable: exclusive }, ir::TypeKind::Ref { inner: have, mutable }) =
                 (self.compiler.types[ty].kind.clone(), self.compiler.types[hint].kind.clone()) {
                 let span = self.compiler.source.exprs[expression].span;
-                if (mutable || !exclusive) && self.referent_reaches(have, want, span)
-                    && self.compiler.resolve_if_known(declared, context)? == Some(ty) { return Ok(()); }
+                if (mutable || !exclusive) && self.compiler.resolve_if_known(declared, context)? == Some(ty)
+                    && self.reference_converts(have, want, exclusive, span)? { return Ok(()); }
             }
         }
         self.infer_argument(expression, declared, hint, substitutions)
+    }
+
+    /// Whether a declared reference to `want` takes a reference to `have`. The
+    /// conversion itself checks that a trait object's type is implemented.
+    fn reference_converts(&mut self, have: usize, want: usize, exclusive: bool, span: a::Span) -> Result<bool> {
+        if self.referent_reaches(have, want, span) { return Ok(true); }
+        if matches!(self.compiler.types[want].kind, ir::TypeKind::Dyn { .. }) {
+            return Ok(!matches!(self.compiler.types[have].kind, ir::TypeKind::Dyn { .. }));
+        }
+        Ok(self.referent_walk(have, want, exclusive, span)?.is_some())
     }
 
     /// Transparent aliases preserve the outer reference constructor even when
