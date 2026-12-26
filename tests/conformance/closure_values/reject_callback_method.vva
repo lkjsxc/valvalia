@@ -1,0 +1,9 @@
+// expect: reject E_UNSUPPORTED 5
+// witness: {"rustAccept":true}
+// diagnostic: 5:5: E_UNSUPPORTED by-value function pointers are unsupported. For a shared callback, use &dyn Fn(A) -> B and pass &f, or take impl Fn(A) -> B as a parameter
+trait Work {
+    fn run(&self, f: fn(usize) -> usize) -> usize { f(41) }
+}
+struct Desk;
+impl Work for Desk {}
+pub fn probe() -> usize { 42 }
