@@ -1,0 +1,32 @@
+// expect: value 0
+// A bound that the item states types the operand, and wins over the
+// implementations of the type that the caller passes. So do the bounds of an
+// associated type, of a supertrait and of an opaque result.
+use std::ops::{Add, Index};
+struct M { a: i64, b: i64 }
+impl Index<u32> for M { type Output = i64; fn index(&self, _k: u32) -> &i64 { &self.a } }
+impl Index<i32> for M { type Output = i64; fn index(&self, _k: i32) -> &i64 { &self.b } }
+fn stated<T: Index<u32, Output = i64>>(t: &T) -> i64 { t[1] }
+fn chosen<T>(t: &T) -> i64 where T: Index<i32, Output = i64> { t[1] }
+
+trait Source { type Item: Add<u32, Output = u32> + Copy; fn get(&self) -> Self::Item; }
+struct S;
+impl Source for S { type Item = u32; fn get(&self) -> u32 { 4 } }
+fn member<T: Source>(t: &T) -> u32 { t.get() + 1 }
+
+trait Counts: Add<u64, Output = u64> + Copy {}
+impl Counts for u64 {}
+fn parent<T: Counts>(t: T) -> u64 { t + 3 }
+
+fn opaque() -> impl Add<u16, Output = u16> { 5u16 }
+
+pub fn probe() -> i32 {
+    let m = M { a: 1, b: 2 };
+    if stated(&m) != 1 || chosen(&m) != 2 { return 1; }
+    let first: i64 = m[7u32];
+    let second: i64 = m[7];
+    if first != 1 || second != 2 { return 2; }
+    if member(&S) != 5 || parent(4u64) != 7 { return 3; }
+    if opaque() + 2 != 7 { return 4; }
+    0
+}

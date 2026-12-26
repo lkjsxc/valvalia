@@ -6,7 +6,7 @@ use super::super::generic_check::BuiltinMethod;
 use super::super::primitive_methods::adapted_rank;
 use std::collections::BTreeSet;
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     pub(super) fn opaque_environment(&mut self, ty: a::TypeId, names: &[String], values: &[Variable])
         -> Result<BTreeMap<String, Variable>> {
         let mut environment = BTreeMap::new();
@@ -63,7 +63,7 @@ impl Infer<'_, '_> {
         // A preceding call can add obligations for this same receiver. Its
         // applied trait never becomes a declaration on the caller.
         for index in self.declared_bounds.clone() {
-            let (target, declaration, trait_arguments, environment) = self.trait_headers[index].clone();
+            let Recorded { receiver: target, declaration, arguments: trait_arguments, environment } = self.trait_headers[index].clone();
             if self.definition.root(target) != self.definition.root(receiver) { continue; }
             if seen.iter().any(|(owner, previous)| *owner == declaration && self.same_trait_arguments(previous, &trait_arguments)) { continue; }
             seen.push((declaration, trait_arguments));
@@ -201,7 +201,7 @@ impl Infer<'_, '_> {
     }
 }
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     /// A blanket trait implementation covers an abstract receiver only when its
     /// target is exactly one of its own type parameters. Concrete heads and
     /// nested, repeated, alias or projection patterns cannot supply that fact.
@@ -388,7 +388,7 @@ impl Infer<'_, '_> {
             // A written interface retains precedence even when its own method
             // header is ambiguous or still lacks an argument equation.
             for index in &self.declared_bounds {
-                let (target, declaration, _, _) = &self.trait_headers[*index];
+                let Recorded { receiver: target, declaration, .. } = &self.trait_headers[*index];
                 if self.definition.root(*target) != self.definition.root(receiver) { continue; }
                 let a::Item::Trait(owner) = self.source.declarations[*declaration].item else { continue; };
                 if self.source.traits[owner].methods.iter().any(|method|
@@ -612,7 +612,7 @@ impl Infer<'_, '_> {
     }
 }
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     // A unique inherent associated header supplies equations for an omitted
     // owner type. Eligibility remains a later obligation of the normal selector.
     pub(super) fn associated_header(
@@ -857,7 +857,7 @@ pub(super) fn type_parameter_count(parameters: &[a::GenericParam]) -> usize {
     count
 }
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     /// The object that this box owns, when its traits have a method of this name.
     pub(super) fn boxed_object(&mut self, boxed: Variable, name: &str) -> Option<Variable> {
         let Some(Shape::Box(inner)) = self.shape(boxed) else { return None; };
@@ -885,7 +885,7 @@ impl Infer<'_, '_> {
     }
 }
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     /// The builtin Clone of a scalar, a builtin container or a deriving nominal
     /// returns its receiver's type. A written `clone` that could cover the
     /// receiver leaves the choice to the ordinary selector.
