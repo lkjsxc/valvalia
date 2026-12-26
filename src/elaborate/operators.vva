@@ -212,6 +212,37 @@ impl Builder<'_, '_> {
         Ok((place, ty))
     }
 
+    /// A plain scalar is read immediately. A reference operand stays
+    /// borrowed until the right operand has also been evaluated.
+    fn scalar_equality_inputs(&mut self, place: ir::Place, ty: usize, right: usize,
+                                span: a::Span) -> Result<(usize, usize)> {
+        let by_ref = matches!(self.compiler.types[ty].kind, ir::TypeKind::Ref { .. });
+        let left = if by_ref { self.borrow(place, false, span.line)?.0 }
+            else { self.read(place, span.line)?.0 };
+        let (right_place, right_type) = self.equality_operand(right, Some(ty), span)?;
+        if !self.same_equality_type(ty, right_type) {
+            return Err(err(span, "E_TYPE", "equality operand types differ"));
+        }
+        let left = if by_ref {
+            let (value, _) = self.equality_referent(ir::Place::local(left), self.ty(left));
+            self.read(value, span.line)?.0
+        } else { left };
+        let (value, _) = self.equality_referent(right_place, right_type);
+        Ok((left, self.read(value, span.line)?.0))
+    }
+
+    /// Each pair of references forwards equality to its referents. Either
+    /// may be exclusive. An extra layer on just one side still matters.
+    fn same_equality_type(&self, mut left: usize, mut right: usize) -> bool {
+        while left != right {
+            let ir::TypeKind::Ref { inner: first, .. } = self.compiler.types[left].kind else { return false; };
+            let ir::TypeKind::Ref { inner: second, .. } = self.compiler.types[right].kind else { return false; };
+            left = first;
+            right = second;
+        }
+        true
+    }
+
     fn equality_referent(&self, mut place: ir::Place, mut ty: usize) -> (ir::Place, usize) {
         while let ir::TypeKind::Ref { inner, .. } = self.compiler.types[ty].kind {
             place.projections.push(ir::Projection::Deref);
@@ -456,7 +487,7 @@ impl Builder<'_, '_> {
         };
         let (right_place, right_type) = self.equality_operand(right, Some(expected), span)?;
         let (right_place, right_target) = self.equality_referent(right_place, right_type);
-        if right_type == left_type {
+        if self.same_equality_type(left_type, right_type) {
             let right = self.borrow(right_place, false, span.line)?.0;
             if self.compiler.depends_on_rigid(target) {
                 let function = self.compiler.comparison_contract(target, operation, span)?;
@@ -514,19 +545,25 @@ impl Builder<'_, '_> {
         } else if self.compiler.depends_on_rigid(operand_type) {
             // This also handles a rigid result of a call whose type was not
             // available to the definition checker's initial hint-based path.
-            let function = self
-                .compiler
-                .comparison_contract(operand_type, operation, span)?;
             let left = self.borrow(left_place, false, span.line)?.0;
             let (right_place, right_type) =
                 self.equality_operand(right, Some(operand_type), span)?;
-            if right_type != operand_type {
-                return Err(err(span, "E_TYPE", "equality operand types differ"));
-            }
+            let (left, target, right_place) = if right_type == operand_type {
+                (left, operand_type, right_place)
+            } else {
+                if !self.same_equality_type(operand_type, right_type) {
+                    return Err(err(span, "E_TYPE", "equality operand types differ"));
+                }
+                let (first, target) = self.equality_referent(ir::Place::local(left), self.ty(left));
+                let (second, _) = self.equality_referent(right_place, right_type);
+                (self.borrow(first, false, span.line)?.0, target, second)
+            };
+            let function = self.compiler.comparison_contract(target, operation, span)?;
             let right = self.borrow(right_place, false, span.line)?.0;
             self.equality_call(function, false, left, right, span)
         } else {
-            let (left_place, target) = self.equality_referent(left_place, operand_type);
+            let raw_left = left_place;
+            let (left_place, target) = self.equality_referent(raw_left.clone(), operand_type);
             if matches!(self.compiler.types[target].kind, ir::TypeKind::Str)
                 || self.owns_text(target, span)
             {
@@ -549,9 +586,7 @@ impl Builder<'_, '_> {
                 };
                 let left_depth = depth(operand_type);
                 let right_depth = depth(right_type);
-                let compatible = if target == right_target {
-                    operand_type == right_type
-                } else if left_owned && right_owned {
+                let compatible = if target == right_target || left_owned && right_owned {
                     left_depth == right_depth
                 } else if left_owned {
                     matches!(self.compiler.types[right_target].kind, ir::TypeKind::Str)
@@ -586,16 +621,7 @@ impl Builder<'_, '_> {
                     | ir::TypeKind::Char
                     | ir::TypeKind::Int { .. }
                     | ir::TypeKind::F32 | ir::TypeKind::F64 => {
-                        // Read scalars before evaluating the right expression. A
-                        // later assignment must not change the left operand value.
-                        let left = self.read(left_place, span.line)?.0;
-                        let (right_place, right_type) =
-                            self.equality_operand(right, Some(operand_type), span)?;
-                        if right_type != operand_type {
-                            return Err(err(span, "E_TYPE", "equality operand types differ"));
-                        }
-                        let (right_place, _) = self.equality_referent(right_place, right_type);
-                        let right = self.read(right_place, span.line)?.0;
+                        let (left, right) = self.scalar_equality_inputs(raw_left, operand_type, right, span)?;
                         let dst = self.temp(ir::BOOL);
                         self.emit(
                             ir::Op::Binary {
@@ -612,7 +638,7 @@ impl Builder<'_, '_> {
                         let left = self.borrow(left_place, false, span.line)?.0;
                         let (right_place, right_type) =
                             self.equality_operand(right, Some(operand_type), span)?;
-                        if right_type != operand_type {
+                        if !self.same_equality_type(operand_type, right_type) {
                             return Err(err(span, "E_TYPE", "equality operand types differ"));
                         }
                         let (right_place, _) = self.equality_referent(right_place, right_type);
@@ -631,7 +657,7 @@ impl Builder<'_, '_> {
                         let left = self.borrow(left_place, false, span.line)?.0;
                         let (right_place, right_type) =
                             self.equality_operand(right, Some(operand_type), span)?;
-                        if right_type != operand_type {
+                        if !self.same_equality_type(operand_type, right_type) {
                             return Err(err(span, "E_TYPE", "equality operand types differ"));
                         }
                         let (right_place, _) = self.equality_referent(right_place, right_type);

@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 4
+// witness: {"rustCode":"E0369"}
+fn same<T>(a: &mut T, b: &T) -> bool {
+    a == b
+}
+pub fn probe() -> bool { same(&mut 1usize, &1) }
