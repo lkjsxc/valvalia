@@ -1,4 +1,5 @@
 // expect: trap R0004
+// runtime-message: Cannot split off at a nonexistent index
 use std::collections::LinkedList;
 
 pub fn probe() -> u64 {

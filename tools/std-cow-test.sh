@@ -45,7 +45,7 @@ for suite in "${suites[@]}"; do
     [[ -f ${found[0]} ]] || fail "missing cases in $suite"
     sources+=("${found[@]}")
 done
-exports=0 ir_values=0 refusals=0 rust_suites=0
+exports=0 ir_values=0 ir_traps=0 refusals=0 rust_suites=0
 
 expected_output() {
     local expectation=$1 hex index
@@ -60,7 +60,7 @@ expected_output() {
                 printf '%b' "\\x${hex:index:2}" >> "$work/expected"
             done
             ;;
-        unit) : > "$work/expected" ;;
+        unit|'trap '*) : > "$work/expected" ;;
         *) fail "unsupported accepted-case expectation: $expectation" ;;
     esac
 }
@@ -116,9 +116,22 @@ for mode in off on; do
         [[ -s $ir && ! -s $work/output && ! -s $work/error ]] || fail "$source/$mode IR export streams/artifact"
         exports=$((exports + 1))
         for engine in native interpreter; do
+            status=0
             "$compiler" run "$ir" --engine "$engine" --no-store "${entry_flags[@]}" \
-                > "$work/output" 2> "$work/error" || fail "$source/$mode/$engine IR execution"
-            [[ ! -s $work/error ]] || fail "$source/$mode/$engine unexpected stderr"
+                > "$work/output" 2> "$work/error" || status=$?
+            if [[ $expectation == 'trap '* ]]; then
+                [[ $status == 1 && ! -s $work/output ]] || fail "$source/$mode/$engine trap status/output"
+                code=$(sed -nE 's/^.+:[1-9][0-9]*: (R[0-9]{4}) .*/\1/p' "$work/error")
+                [[ $code =~ ^R[0-9]{4}$ && $(wc -l < "$work/error") == 1 ]] || fail "$source/$mode/$engine located trap"
+                raw_code=$code
+                if ((10#${code#R} >= 16)); then code=R0004; fi
+                [[ $code == "${expectation#trap }" ]] || fail "$source/$mode/$engine trap code"
+                message=$(sed -n 's|^// runtime-message: ||p' "$source")
+                [[ -n $message && $(< "$work/error") == *": $raw_code $message" ]] || fail "$source/$mode/$engine trap message"
+                ir_traps=$((ir_traps + 1))
+                continue
+            fi
+            [[ $status == 0 && ! -s $work/error ]] || fail "$source/$mode/$engine IR execution/stderr"
             if ! cmp -s "$work/expected" "$work/output"; then
                 printf 'expected bytes:\n' >&2
                 od -An -v -tx1 "$work/expected" >&2
@@ -165,5 +178,5 @@ for mode in off on; do
 done
 elapsed_ns=$(( $(date +%s%N) - started_ns ))
 elapsed=$(awk -v ns="$elapsed_ns" 'BEGIN { printf "%.3f", ns / 1000000000 }')
-printf 'ok std-cow: %d source cases in both debug modes; %d IR exports, %d native/interpreter IR values; %d exact refusals; %d optional Rust suites (%s s)\n' \
-    "${#sources[@]}" "$exports" "$ir_values" "$refusals" "$rust_suites" "$elapsed"
+printf 'ok std-cow: %d source cases in both debug modes; %d IR exports, %d native/interpreter IR values, %d located IR traps; %d exact refusals; %d optional Rust suites (%s s)\n' \
+    "${#sources[@]}" "$exports" "$ir_values" "$ir_traps" "$refusals" "$rust_suites" "$elapsed"
