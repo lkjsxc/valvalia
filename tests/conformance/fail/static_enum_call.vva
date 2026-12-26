@@ -1,0 +1,5 @@
+// expect: reject E_UNSUPPORTED
+// A payload is closed data too; Rust refuses this call as E0015.
+fn run() -> usize { 3 }
+static LIMIT: Option<usize> = Some(run());
+pub fn probe() -> usize { LIMIT.unwrap() }
