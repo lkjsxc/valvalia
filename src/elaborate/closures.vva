@@ -1807,7 +1807,12 @@ impl Builder<'_, '_> {
             },
         });
         scoped_body.source_scope = Some(entry.source_function);
-        function.return_source = self.compiler.callable_return_source(&function, span)?;
+        // A written static result excludes every captured or argument
+        // origin, even if the caller would use the result only briefly.
+        let fixed = declared_result.is_some_and(|ty| super::static_values::declared(self.compiler.source, ty));
+        function.return_source = if fixed { Some(ir::ReturnSource::Static) } else {
+            self.compiler.callable_return_source(&function, span)?
+        };
         let index = self.compiler.register_closure_function(function, span)?;
         self.compiler.scoped_bodies.insert(index, scoped_body);
         self.compiler.closures.checked_functions.insert(index);
