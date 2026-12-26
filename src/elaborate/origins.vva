@@ -1008,6 +1008,48 @@ impl Compiler<'_> {
         }
     }
 
+    /// A shared argument can never be the origin of an exclusive result.
+    /// Its lifetime can still bound the result. Record this separately, so
+    /// the borrow ends with the result without granting it write access.
+    /// Track whole holders only when all their views name the same region.
+    pub(super) fn record_shared_ties(&mut self, id: usize, index: usize, locals: &[ir::Local], result: usize) {
+        if locals.len() < 2usize || !self.has_view(result)
+            || !locals.iter().any(|local| matches!(self.types[local.ty].kind, ir::TypeKind::Ref { mutable: false, .. })) {
+            return;
+        }
+        let paths = crate::check::reference_paths(&self.types, result);
+        if !paths.iter().any(|(_, mutable)| *mutable) { return; }
+        let source = &self.source.functions[index];
+        let outputs = self.region_leaves(index, source.result, result);
+        let mut name: Option<String> = None;
+        for (path, _) in paths {
+            let mut named = false;
+            for leaf in &outputs {
+                if leaf.path != path { continue; }
+                let Label::Lifetime(region) = &leaf.label else { return; };
+                if let Some(previous) = &name {
+                    if previous != region { return; }
+                }
+                name = Some(region.clone());
+                named = true;
+            }
+            if !named { return; }
+        }
+        let Some(region) = name else { return; };
+        let mut tied = Vec::new();
+        for (position, parameter) in source.params.iter().enumerate() {
+            let ty = locals[position].ty;
+            if !matches!(self.types[ty].kind, ir::TypeKind::Ref { mutable: false, .. }) { continue; }
+            for leaf in self.region_leaves(index, parameter.ty, ty) {
+                if !leaf.path.is_empty() { continue; }
+                if let Label::Lifetime(other) = leaf.label {
+                    if other == region { tied.push(position); }
+                }
+            }
+        }
+        if !tied.is_empty() { self.shared_ties.insert(id, tied); }
+    }
+
     /// Whether a body can show that it hands on the whole of one `&mut T`, so that a
     /// caller still knows what that `T` holds. The signature says only that the result
     /// is part of it. Every leaf has one exclusive source, so no source is dropped. A

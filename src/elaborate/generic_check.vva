@@ -710,6 +710,7 @@ impl Compiler<'_> {
         self.return_inference = BTreeSet::new();
         self.return_fallbacks = BTreeMap::new();
         self.return_named = BTreeMap::new();
+        self.shared_ties = BTreeMap::new();
         self.associated_queries = super::associated_types::Queries::default();
         self.diagnostic_functions = None;
         self.initialize_primitive_names();
