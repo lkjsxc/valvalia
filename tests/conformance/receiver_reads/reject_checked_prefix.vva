@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0510"}
+// Reassigning the slice would invalidate the earlier bounds check.
+pub fn probe() -> i32 {
+    let a = [[1, 2], [3, 4]];
+    let c = [[7, 8]];
+    let mut s: &[[i32; 2]] = &a;
+    s[1][{ s = &c; 0 }]
+}

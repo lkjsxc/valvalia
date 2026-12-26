@@ -1,0 +1,12 @@
+--- a/src/elaborate.vva
++++ b/src/elaborate.vva
+@@ -2709,2 +2709,3 @@
+                 let choice = place_order::IndexChoice::select(self, id, ty, place, index, borrowing, node.span)?;
++                self.expr(index, Some(ir::U64))?;
+                 let prepared = choice.prepare();
+--- a/src/elaborate/assignment.vva
++++ b/src/elaborate/assignment.vva
+@@ -224,2 +224,3 @@
+         let choice = super::place_order::AssignmentChoice::select(self, operation, place, value, span)?;
++        self.expr(value, None)?;
+         let prepared = choice.prepare();

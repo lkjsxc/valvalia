@@ -1,0 +1,11 @@
+// expect: value 45
+// witness: {}
+// A by-value operand copies x. A shared operand permits a later read
+// or a change to a different field.
+struct Pair { x: i64, y: i64 }
+pub fn probe() -> i64 {
+    let mut p = Pair { x: 1i64, y: 0i64 };
+    let first = p.x + { p.x = 10; 1i64 };
+    let second = &p.x + &{ p.y = 3; p.x };
+    first + second + (&p.x << 1usize) + p.y
+}

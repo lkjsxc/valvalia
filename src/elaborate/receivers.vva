@@ -46,7 +46,16 @@ impl Builder<'_, '_> {
     /// Hold a receiver by shared borrows, which the claim turns into the exclusive one.
     fn share_until_claimed(&mut self, target: ir::Place, line: usize) -> Result<Receiver> {
         let mut held: Vec<usize> = Vec::new();
-        for at in 0..target.projections.len() {
+        self.hold_references(&target, target.projections.len(), &mut held, line)?;
+        let borrowed = self.borrow(target.clone(), false, line)?.0;
+        held.push(borrowed);
+        Ok(Receiver { borrowed, held, exclusive: Some(target) })
+    }
+
+    /// A shared borrow of *r leaves the binding r free to change. Hold the
+    /// references we will follow again when the operand has its value.
+    fn hold_references(&mut self, target: &ir::Place, end: usize, held: &mut Vec<usize>, line: usize) -> Result<()> {
+        for at in 0..end {
             if !matches!(target.projections[at], ir::Projection::Deref) { continue; }
             // Nothing can assign to an immutable variable.
             if at == 0usize && !self.function.locals[target.local].mutable { continue; }
@@ -55,9 +64,7 @@ impl Builder<'_, '_> {
                 .is_some_and(|ty| matches!(self.compiler.types[ty].kind, ir::TypeKind::Ref { .. }));
             if reference { held.push(self.borrow(holder, false, line)?.0); }
         }
-        let borrowed = self.borrow(target.clone(), false, line)?.0;
-        held.push(borrowed);
-        Ok(Receiver { borrowed, held, exclusive: Some(target) })
+        Ok(())
     }
 
     /// The receiver operand, once every argument has its value.
@@ -158,55 +165,6 @@ impl Builder<'_, '_> {
         false
     }
 
-    /// Whether running this operand could change what the place names: it has an
-    /// effect, and it uses storage that overlaps the place or a value that can write
-    /// elsewhere. A sibling field of the place cannot reach it, and neither can what
-    /// another parameter lends, unless the body assigns that parameter.
-    pub(super) fn may_change(&self, operand: a::ExprId, target: &ir::Place) -> bool {
-        let source = self.compiler.source;
-        let nodes = a::walk::expressions(source, operand);
-        let effect = nodes.iter().any(|id| matches!(&source.exprs[*id].kind, a::Expr::Assign { .. }
-            | a::Expr::Call { .. } | a::Expr::Method { .. } | a::Expr::Borrow { mutable: true, .. }));
-        let mut inner: BTreeSet<usize> = BTreeSet::new();
-        for id in &nodes {
-            match &source.exprs[*id].kind {
-                a::Expr::Field { value, .. } | a::Expr::Index { value, .. } => { inner.insert(*value); }
-                a::Expr::Unary { op, value } if op == "*" => { inner.insert(*value); }
-                _ => {}
-            }
-        }
-        // An operator, a loop or a destructor runs code of the program without a call
-        // in the text. It can only write through a value that is moved to it.
-        if !effect && !nodes.iter().any(|id| !inner.contains(id) && self.moves_view(*id)) { return false; }
-        let path = self.steps(target);
-        for id in &nodes {
-            if let Some(named) = self.named_steps(*id, target.local) {
-                if inner.contains(id) { continue; }
-                let shared = if named.len() < path.len() { named.len() } else { path.len() };
-                if !(0..shared).any(|at| named[at].is_some() && path[at].is_some() && named[at] != path[at]) { return true; }
-                continue;
-            }
-            let place = match self.capture_aliases.get(id) {
-                Some(place) => place.clone(),
-                None => {
-                    let a::Expr::Path(written) = &source.exprs[*id].kind else { continue; };
-                    if written.qualification.is_some() { continue; }
-                    match self.guard_binding(&written.name) {
-                        Some(place) => place.clone(),
-                        None => match self.binding(&written.name) {
-                            Some(local) => ir::Place::local(local),
-                            None => continue,
-                        },
-                    }
-                }
-            };
-            if place.local < self.function.params && !self.function.locals[place.local].mutable { continue; }
-            if place_type(&self.compiler.types, self.function, &place)
-                .is_some_and(|ty| self.can_write(ty)) { return true; }
-        }
-        false
-    }
-
     /// Whether Rust makes an exclusive reference to reach this place, through
     /// `index_mut` of a Vec or `deref_mut` of a guard.
     fn lent_by_call(&self, target: &ir::Place) -> bool {
@@ -219,83 +177,9 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// Whether an operand is a plain read, so that a place taken before it is still
-    /// the same place after it.
-    pub(super) fn leaves_place(&self, operand: a::ExprId, target: &ir::Place) -> bool {
-        let source = self.compiler.source;
-        let nodes = a::walk::expressions(source, operand);
-        !self.may_change(operand, target) && !nodes.iter().any(|id| match &source.exprs[*id].kind {
-            a::Expr::Path(_) | a::Expr::Field { .. } | a::Expr::Index { .. } | a::Expr::Int(_) | a::Expr::Float(_)
-            | a::Expr::Borrow { mutable: false, .. } => false,
-            a::Expr::Unary { op, .. } => op != "*",
-            _ => true,
-        })
-    }
-
-    /// Whether this path names a value that could be moved and that can write
-    /// elsewhere. What lies behind a reference or in an element can only be copied.
-    fn moves_view(&self, expression: a::ExprId) -> bool {
-        let types = &self.compiler.types;
-        let mut written: Vec<Option<String>> = Vec::new();
-        let mut at = expression;
-        let start = loop {
-            if let Some(place) = self.capture_aliases.get(&at) { break place.clone(); }
-            match &self.compiler.source.exprs[at].kind {
-                a::Expr::Path(path) => {
-                    if path.qualification.is_some() { return false; }
-                    if let Some(place) = self.guard_binding(&path.name) { break place.clone(); }
-                    let Some(local) = self.binding(&path.name) else { return false; };
-                    break ir::Place::local(local);
-                }
-                a::Expr::Field { value, name } => { written.push(Some(name.clone())); at = *value; }
-                a::Expr::Unary { op, value } if op == "*" => { written.push(None); at = *value; }
-                _ => return false,
-            }
-        };
-        let Some(mut ty) = place_type(types, self.function, &start) else { return false; };
-        while let Some(step) = written.pop() {
-            let Some(name) = step else {
-                let ir::TypeKind::Box { inner } = types[ty].kind else { return false; };
-                ty = inner;
-                continue;
-            };
-            while let ir::TypeKind::Box { inner } = types[ty].kind { ty = inner; }
-            let ir::TypeKind::Struct { fields, .. } = &types[ty].kind else { return false; };
-            let mut found = None;
-            for field in fields {
-                if field.name == name { found = Some(field.ty); break; }
-            }
-            let Some(inner) = found else { return false; };
-            ty = inner;
-        }
-        self.can_write(ty)
-    }
-
-    /// Whether a value of this type holds exclusive access to other storage. Nothing
-    /// behind a shared reference does, so `Option<&T>` or an iterator only reads.
-    fn can_write(&self, ty: usize) -> bool {
-        let types = &self.compiler.types;
-        let mut todo = vec![ty];
-        let mut seen: BTreeSet<usize> = BTreeSet::new();
-        while let Some(at) = todo.pop() {
-            if !seen.insert(at) { continue; }
-            match &types[at].kind {
-                ir::TypeKind::Ref { mutable: true, .. } | ir::TypeKind::Slice { mutable: true, .. }
-                | ir::TypeKind::Guard { .. } => return true,
-                ir::TypeKind::Struct { fields, .. } => { for field in fields { todo.push(field.ty); } }
-                ir::TypeKind::Enum { variants, .. } => {
-                    for variant in variants { for field in &variant.fields { todo.push(field.ty); } }
-                }
-                ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } => todo.push(*inner),
-                _ => {}
-            }
-        }
-        false
-    }
-
     /// Whether Rust reaches this indexed value through a call, which takes the base
     /// before the index runs. A plain array or slice is read after its index.
-    fn indexed_by_call(&self, base: &ir::Place, ty: usize) -> bool {
+    pub(super) fn indexed_by_call(&self, base: &ir::Place, ty: usize) -> bool {
         matches!(self.compiler.types[ty].kind, ir::TypeKind::Vec { .. }) || (0..base.projections.len()).any(|at| {
             let owner = ir::Place { local: base.local, projections: base.projections[..at].to_vec() };
             let Some(owner) = place_type(&self.compiler.types, self.function, &owner) else { return false; };
@@ -308,26 +192,60 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// Fixes the base of an index before the index runs. Behind a shared reference
-    /// nothing can change, so a copy of the innermost one is enough. Otherwise shared
-    /// borrows hold the base until `release_base`.
-    pub(super) fn hold_base(&mut self, base: ir::Place, ty: usize, index: a::ExprId, line: usize) -> Result<(ir::Place, Vec<usize>)> {
-        if !self.indexed_by_call(&base, ty) || !self.may_change(index, &base) { return Ok((base, Vec::new())); }
-        self.hold_place(base, &[index], line)
-    }
-
-    /// The receiver of a builtin whose arguments could reach it, or None. An argument
-    /// that points the receiver's reference elsewhere needs the exclusive borrow first.
-    pub(super) fn reserve_builtin(&mut self, target: ir::Place, args: &[a::ExprId], line: usize) -> Result<Option<Receiver>> {
-        if !args.iter().any(|arg| self.may_change(*arg, &target)) { return Ok(None); }
-        if args.iter().any(|arg| self.assigns_path(*arg, &target)) {
-            return Ok(Some(self.reserve_receiver(target, true, args, line)?));
+    /// An earlier subscript on the path is already checked before the next
+    /// operand. A slice's length comes from its descriptor. Replacing it
+    /// would invalidate that earlier check, even though the last access waits.
+    pub(super) fn checked_prefix(&mut self, base: &ir::Place, held: &mut Vec<usize>, line: usize) -> Result<()> {
+        // hold_place may already have checked the entire base. A copied
+        // shared reference, on the other hand, leaves its suffix unchecked.
+        let checked = !held.is_empty();
+        let mut earlier = false;
+        let mut through = 0usize;
+        for at in 0..base.projections.len() {
+            if !matches!(base.projections[at], ir::Projection::Index(_)) { continue; }
+            earlier = true;
+            let owner = ir::Place { local: base.local, projections: base.projections[..at].to_vec() };
+            if place_type(&self.compiler.types, self.function, &owner)
+                .is_some_and(|ty| matches!(self.compiler.types[ty].kind, ir::TypeKind::Slice { .. })) {
+                through = at;
+            }
         }
-        let (target, held) = self.hold_place(target, args, line)?;
-        Ok(Some(Receiver { borrowed: target.local, held, exclusive: Some(target) }))
+        self.hold_references(base, through, held, line)?;
+        if earlier && !checked { self.borrow(base.clone(), false, line)?; }
+        Ok(())
     }
 
-    fn hold_place(&mut self, base: ir::Place, operands: &[a::ExprId], line: usize) -> Result<(ir::Place, Vec<usize>)> {
+    /// Like indexing, a builtin must check its receiver even if an argument
+    /// leaves the function. Freeze a reference that an argument reassigns
+    /// by taking the exclusive loan immediately.
+    pub(super) fn reserve_builtin(&mut self, target: ir::Place, args: &[a::ExprId], line: usize) -> Result<Receiver> {
+        if args.iter().any(|arg| self.assigns_path(*arg, &target)) {
+            return self.reserve_receiver(target, true, args, line);
+        }
+        let (target, mut held) = self.hold_place(target, args, line)?;
+        self.checked_prefix(&target, &mut held, line)?;
+        Ok(Receiver { borrowed: target.local, held, exclusive: Some(target) })
+    }
+
+    /// The partition operation can borrow the held place directly. When a
+    /// reference could have changed, use the loan taken before the arguments.
+    pub(super) fn partition_place(&mut self, receiver: Receiver, line: usize) -> Result<ir::Place> {
+        if let Some(place) = receiver.exclusive {
+            self.release_base(receiver.held, line)?;
+            Ok(place)
+        } else {
+            Ok(ir::Place { local: receiver.borrowed, projections: vec![ir::Projection::Deref] })
+        }
+    }
+
+    /// A destination still reserved here has a stable path. The exclusive
+    /// loan checks overlap with the operand, then the store can stay direct.
+    pub(super) fn claim_destination(&mut self, receiver: Receiver, line: usize) -> Result<(usize, Option<ir::Place>)> {
+        let direct = receiver.exclusive.clone();
+        Ok((self.claim_receiver(receiver, line)?, direct))
+    }
+
+    pub(super) fn hold_place(&mut self, base: ir::Place, operands: &[a::ExprId], line: usize) -> Result<(ir::Place, Vec<usize>)> {
         let mut exclusive: Vec<ir::Place> = Vec::new();
         for back in 0..base.projections.len() {
             let at = base.projections.len() - 1usize - back;
@@ -344,7 +262,7 @@ impl Builder<'_, '_> {
         }
         let mut held: Vec<usize> = Vec::new();
         // Holding the reference itself also stops exclusive use of what lies beside the base.
-        if operands.iter().any(|operand| self.assigns_path(*operand, &base)) {
+        if !exclusive.is_empty() && operands.iter().any(|operand| self.assigns_path(*operand, &base)) {
             for holder in exclusive { held.push(self.borrow(holder, false, line)?.0); }
         }
         held.push(self.borrow(base.clone(), false, line)?.0);

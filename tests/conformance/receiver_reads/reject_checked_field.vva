@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// The slice whose length was checked can also be stored in a field.
+struct Rows<'a> { data: &'a [[i32; 2]] }
+pub fn probe() -> i32 {
+    let a = [[1, 2], [3, 4]];
+    let c = [[7, 8]];
+    let mut rows = Rows { data: &a };
+    rows.data[1][{ rows.data = &c; 0 }]
+}
