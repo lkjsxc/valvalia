@@ -61,6 +61,8 @@ impl Infer<'_, '_, '_> {
     /// asks the same of each type argument.
     pub(super) fn lacks(&self, value: Variable, required: &str) -> bool {
         if !matches!(required, "Clone" | "PartialEq" | "Eq" | "PartialOrd" | "Ord") { return false; }
+        // An Rc is Clone itself. It compares as its contents do.
+        if let Some(inner) = self.counted_payload(value) { return required != "Clone" && self.lacks(inner, required); }
         match self.shape(value) {
             Some(Shape::Nominal(declaration, arguments)) => {
                 let head = &self.source.declarations[declaration].name;
@@ -74,6 +76,13 @@ impl Infer<'_, '_, '_> {
             Some(Shape::Rigid(name)) => self.parameter_lacks(&name, required),
             _ => false,
         }
+    }
+
+    /// Whether a box or an Rc settles this method of a builtin trait. It has
+    /// the method only if its contents do. A reference to it copies itself.
+    pub(super) fn keeps_builtin(&self, receiver: Variable, owner: Variable, name: &str) -> bool {
+        let Some(method) = BuiltinMethod::named(name) else { return false; };
+        name == "clone" && matches!(self.shape(receiver), Some(Shape::Ref(..))) || !self.lacks(owner, method.required())
     }
 
     /// Whether a type parameter of the checked item is declared without this
@@ -188,10 +197,10 @@ impl Infer<'_, '_, '_> {
                     let written = !head.starts_with("$std") && matches!(name, "clone" | "eq" | "partial_cmp");
                     self.implementations.derives(&head, method.required())
                         && !arguments.iter().any(|argument| self.lacks(*argument, method.required()))
-                        || !written && self.implementations.implements_builtin(method.required(), &head)
+                        || !written && self.implementations.implements_builtin(method.required(), &head) && !self.lacks(base, method.required())
                 }
                 Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _) => false,
-                _ => true,
+                _ => !self.lacks(base, method.required()),
             };
             if supplied { return Ok(true); }
         } else if supplied(shape.primitive(), name) != Supplied::Never { return Ok(true); }

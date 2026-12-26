@@ -1,0 +1,39 @@
+// expect: value 1111111
+// witness: {}
+// A Box or Rc has clone, eq and the comparisons only as its contents do. A
+// method that it lacks is looked up on the contents and through their Deref.
+use std::ops::Deref;
+use std::rc::Rc;
+
+struct Wrap(u64);
+impl Deref for Wrap { type Target = u64; fn deref(&self) -> &u64 { &self.0 } }
+struct Own(u64);
+impl Own { fn clone(&self) -> u64 { self.0 + 4 } }
+trait Copied { fn clone(&self) -> u64; }
+struct Other(u64);
+impl Copied for Other { fn clone(&self) -> u64 { self.0 + 5 } }
+#[derive(Clone)] struct Named<T> { text: String, data: T }
+struct Flag;
+impl<T> Deref for Named<T> { type Target = String; fn deref(&self) -> &String { &self.text } }
+
+fn through<T: Deref<Target = u64>>(boxed: Box<T>) -> u64 { boxed.clone() }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let boxed = Box::new(Wrap(3));
+    let number: u64 = boxed.clone();
+    if number == 3 { score += 1; }
+    if boxed.eq(&3u64) && boxed.ne(&4u64) && boxed.lt(&4u64) { score += 10; }
+    if Box::new(Own(3)).clone() == 7 { score += 100; }
+    if Box::new(Other(3)).clone() == 8 { score += 1000; }
+    if through(Box::new(Wrap(9))) == 9 { score += 10000; }
+    let named = Box::new(Named { text: "a".to_string(), data: Flag });
+    let mut text: String = named.clone();
+    text.push('!');
+    if text == "a!" && named.text == "a" { score += 100000; }
+    // The nearest type still answers: this box has a clone of its own.
+    let shared = Rc::new(Wrap(5));
+    let twin: Rc<Wrap> = shared.clone();
+    if shared.eq(&5u64) && Rc::strong_count(&twin) == 2 { score += 1000000; }
+    score
+}

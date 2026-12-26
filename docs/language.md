@@ -2898,7 +2898,9 @@ iterator's only if a supertrait makes it one. The bounds of a type parameter are
 [Cases](../tests/conformance/method_forms).
 
 A `Box<T>` is one such dereference: a method that the box does not have itself
-is looked up on `T`, as if the call were `(*b).m()`. A `self` method consumes the
+is looked up on `T`, as if the call were `(*b).m()`. A box has `clone`, `eq` and
+the comparisons only if its contents do, and an `Rc` has the comparisons only then
+([case](../tests/conformance/box_receivers/contents_builtin.vva)). A `self` method consumes the
 box and a `&mut self` method needs a `mut` box. `as_ref` and `as_mut` borrow the
 contents. The contents belong to the local that owns the box, so a loan of them ends
 before it is released ([case](../tests/conformance/box_receivers/stored_view.vva)). A box of an iterator is an iterator, and a box displays as its contents.
