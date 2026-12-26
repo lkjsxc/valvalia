@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+fn both<'a, 'b>(left: &'a str, right: &'b str) -> usize {
+    let mut texts: Vec<&'a str> = Vec::new();
+    texts.push(left); texts.push(right);
+    texts.len()
+}
+pub fn probe() -> i64 { both("a", "abc") as i64 }

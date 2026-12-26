@@ -91,6 +91,10 @@ fn descendant(types: &[Type], from: usize, to: usize) -> Option<Vec<Projection>>
     let mut found = occurrences(types, *root, *wanted)?;
     if found.len() == 1usize { found.pop() } else { None }
 }
+/// The name of a region in a diagnostic. An omitted one has none.
+fn title(region: &Region) -> &str {
+    if region.name.starts_with('@') { "that is left out" } else { region.name.as_str() }
+}
 enum Work {
     Visit { place: Place, certain: bool, fixed: bool },
     Follow { source: Place, route: usize, certain: bool, fixed: bool },
@@ -128,6 +132,10 @@ impl Views {
     pub(super) fn declare(&mut self, place: Place, region: Region, created: (usize, usize)) {
         get_or_default(&mut self.declarations, place.clone()).insert(region.clone(), created);
         self.demand(place, region, created);
+    }
+    pub(super) fn open(&mut self, place: Place) {
+        let region = Region { scope: 0usize, name: "'static".to_string() };
+        get_or_default(&mut self.declarations, place).insert(region, (1usize, 1usize));
     }
     pub(super) fn transfer(&mut self, from: &Place, to: &Place, descendants: bool, bounded: bool) {
         let paths = get_or_default(&mut self.routes, to.local);
@@ -357,7 +365,7 @@ impl Views {
                                 "E_BORROW",
                                 &format!(
                                     "declared view region {} does not outlive {} (declaration at {}:{})",
-                                    region.name, required.name, location.0, location.1,
+                                    title(region), title(required), location.0, location.1,
                                 ),
                             ));
                         }
@@ -372,7 +380,7 @@ impl Views {
                                     "E_BORROW",
                                     &format!(
                                         "declared view region {} does not outlive {} (declaration at {}:{})",
-                                        required.name, region.name, location.0, location.1,
+                                        title(required), title(&region), location.0, location.1,
                                     ),
                                 ));
                             }
@@ -392,7 +400,7 @@ impl Views {
                         if any && !holds && certain {
                             return Err(problem(
                                 "E_BORROW",
-                                &format!("no declared view region of this parameter outlives {}", required.name),
+                                &format!("no declared view region of this parameter outlives {}", title(required)),
                             ));
                         }
                         named = false;
