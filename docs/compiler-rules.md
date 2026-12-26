@@ -344,6 +344,12 @@ admission and execution, and retain refusal controls for diagnostic changes.
 - List in `clobbers` (`src/native/registers.vva`) every caller-saved pool register that emitting an
  operation may change. An operation missing there changes all of them. Emission never modifies a
  register that `operand` returns, because a live copy may share it.
+- In `emit_arguments` and `intrinsic_rc_take`, each register is an owned value
+ (`src/native/held.vva`). Emit there only through its rows. A row that writes a register takes
+ the register's `Free`, and a call takes every caller-saved one. A new instruction needs a row
+ that names all it reads and writes, whatever the width. Make no token outside that file. Frame
+ slots, flags and vector registers stay trusted. `tools/register-tokens-test.sh` puts the two
+ known faults back and requires the checker to refuse the compiler.
 - A register that repeats the address or count of a view is loaded after every operation that defines
  the view, by result or by assignment (`registers::defines`). Only a view with one definition that is
  never lent itself may have one. A short test at the start of a loop is emitted again at its end, so
