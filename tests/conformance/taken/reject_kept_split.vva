@@ -13,3 +13,4 @@ pub fn probe() -> usize {
     *kept.unwrap() += 1;
     v[0]
 }
+// diagnostic: 11:16: E_BORROW a.* conflicts with exclusive borrow held by kept::Some.0 (created at 10:21)

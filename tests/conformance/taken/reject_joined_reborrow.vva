@@ -14,3 +14,4 @@ fn f(c: bool, k: bool) -> i64 {
     v[0] + v[1] * 10 + x * 100 + y * 1000 + z * 10000
 }
 pub fn probe() -> i64 { f(true, true) + f(true, false) + f(false, true) + f(false, false) }
+// diagnostic: 13:5: E_BORROW b.* conflicts with exclusive borrow held by a (created at 11:23 or 11:40 or 12:16)

@@ -16,3 +16,4 @@ pub fn probe() -> usize {
     if let Some(old) = old { old.count += 1; }
     seen + v[0].count
 }
+// diagnostic: 14:5: E_BORROW now.*.count conflicts with shared borrow held by copied (created at 12:69 or 13:26)

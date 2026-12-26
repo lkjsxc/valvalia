@@ -10,3 +10,4 @@ pub fn probe() -> usize {
     *b.unwrap() += 1;
     v[2]
 }
+// diagnostic: 8:59: E_BORROW x.* conflicts with exclusive borrow held by a (created at 8:41)

@@ -12,3 +12,4 @@ pub fn probe() -> i32 {
     a[0] += 1;
     0
 }
+// diagnostic: 11:5: E_BORROW c.*[$] conflicts with exclusive borrow held by a (created at 7:22 or 9:20)

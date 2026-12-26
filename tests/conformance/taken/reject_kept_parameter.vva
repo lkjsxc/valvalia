@@ -11,3 +11,4 @@ pub fn probe() -> i32 {
     raise_largest(&mut v);
     0
 }
+// diagnostic: 6:5: E_BORROW all.*[$] conflicts with exclusive borrow held by it.rest::Some.0 (created at 3:18)
