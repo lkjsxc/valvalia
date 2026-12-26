@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+use std::borrow::Cow;
+#[derive(Clone, PartialEq)]
+struct Plain(u8);
+pub fn probe() -> u64 {
+    let left: Cow<Plain> = Cow::Owned(Plain(1));
+    let right: Cow<Plain> = Cow::Owned(Plain(2));
+    if left < right { 1 } else { 0 }
+}

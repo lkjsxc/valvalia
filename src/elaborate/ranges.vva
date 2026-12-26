@@ -12,17 +12,29 @@ impl Builder<'_, '_> {
     }
 
     pub(super) fn library_string(&self, ty: usize, span: a::Span) -> bool {
+        self.library_named(ty, "string", "String", span)
+    }
+
+    /// Whether the type is an application of this library declaration.
+    fn library_named(&self, ty: usize, module: &str, item: &str, span: a::Span) -> bool {
         let Some((name, _)) = self.compiler.applications.get(&ty) else {
             return false;
         };
         self.compiler
             .names
-            .library_type("string", "String", span)
+            .library_type(module, item, span)
             .ok()
             .and_then(|path| path.declaration)
             .is_some_and(|declaration| {
                 self.compiler.declaration_names.get(name) == Some(&declaration)
             })
+    }
+
+    /// Whether the type is Cow<str>.
+    pub(super) fn text_cow(&self, ty: usize, span: a::Span) -> bool {
+        let Some((_, arguments)) = self.compiler.applications.get(&ty) else { return false; };
+        arguments.len() == 1usize && matches!(self.compiler.types[arguments[0usize]].kind, ir::TypeKind::Str)
+            && self.library_named(ty, "borrow", "Cow", span)
     }
 
     pub(super) fn range_referent(&mut self, ty: usize, span: a::Span) -> Result<usize> {

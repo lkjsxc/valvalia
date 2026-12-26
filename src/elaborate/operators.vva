@@ -315,9 +315,19 @@ impl Builder<'_, '_> {
         {
             return self.types_compare(*a, *b, span);
         }
-        if self.library_string(left, span) { return self.text(right); }
-        if self.library_string(right, span) { return self.text(left); }
+        let owned = (self.owns_text(left, span), self.owns_text(right, span));
+        if owned.0 { return owned.1 || self.text(right); }
+        if owned.1 { return self.text(left); }
         self.compared_elements(left, right, span).is_some()
+    }
+    /// Whether the type is String or Cow<str>, which compare as their text.
+    fn owns_text(&self, ty: usize, span: a::Span) -> bool {
+        self.library_string(ty, span) || self.text_cow(ty, span)
+    }
+    /// The text of a String or Cow<str> behind this shared reference.
+    fn owned_text(&mut self, view: usize, ty: usize, span: a::Span) -> Result<usize> {
+        let module = if self.text_cow(ty, span) { "borrow" } else { "string" };
+        Ok(self.source_library_call(module, "__valvalia_as_str", std::collections::BTreeMap::new(), vec![view], span)?.0)
     }
     /// Whether the type is str or &str.
     fn text(&self, ty: usize) -> bool {
@@ -327,12 +337,11 @@ impl Builder<'_, '_> {
             _ => false,
         }
     }
-    /// A shared reference to the text of a String or str place.
+    /// A shared reference to the text of a String, Cow<str> or str place.
     fn text_view(&mut self, place: ir::Place, ty: usize, span: a::Span) -> Result<usize> {
         let (place, target) = self.equality_referent(place, ty);
         let view = self.borrow(place, false, span.line)?.0;
-        if !self.library_string(target, span) { return Ok(view); }
-        Ok(self.source_library_call("string", "__valvalia_as_str", std::collections::BTreeMap::new(), vec![view], span)?.0)
+        if self.owns_text(target, span) { self.owned_text(view, target, span) } else { Ok(view) }
     }
     /// `==` between two places whose types compare.
     fn places_equal(&mut self, mut left: ir::Place, mut first: usize, mut right: ir::Place, mut second: usize,
@@ -519,13 +528,17 @@ impl Builder<'_, '_> {
         } else {
             let (left_place, target) = self.equality_referent(left_place, operand_type);
             if matches!(self.compiler.types[target].kind, ir::TypeKind::Str)
-                || self.library_string(target, span)
+                || self.owns_text(target, span)
             {
-                let left_string = self.library_string(target, span);
+                let left_owned = self.owns_text(target, span);
+                // `text == Cow::Borrowed("x")` needs the type of the constructor.
+                let hint = if self.text_cow(target, span) {
+                    self.inferred.expressions.get(&right).copied().or(Some(operand_type))
+                } else { None };
                 let mut left = self.borrow(left_place, false, span.line)?.0;
-                let (right_place, right_type) = self.equality_operand(right, None, span)?;
+                let (right_place, right_type) = self.equality_operand(right, hint, span)?;
                 let (right_place, right_target) = self.equality_referent(right_place, right_type);
-                let right_string = self.library_string(right_target, span);
+                let right_owned = self.owns_text(right_target, span);
                 let depth = |mut ty: usize| {
                     let mut count = 0;
                     while let ir::TypeKind::Ref { inner, .. } = self.compiler.types[ty].kind {
@@ -536,13 +549,15 @@ impl Builder<'_, '_> {
                 };
                 let left_depth = depth(operand_type);
                 let right_depth = depth(right_type);
-                let compatible = if left_string == right_string {
+                let compatible = if target == right_target {
                     operand_type == right_type
-                } else if left_string {
+                } else if left_owned && right_owned {
+                    left_depth == right_depth
+                } else if left_owned {
                     matches!(self.compiler.types[right_target].kind, ir::TypeKind::Str)
                         && (right_depth == left_depth || right_depth == left_depth + 1)
                 } else {
-                    right_string && (left_depth == right_depth || left_depth == right_depth + 1)
+                    right_owned && (left_depth == right_depth || left_depth == right_depth + 1)
                 };
                 if !compatible {
                     return Err(err(
@@ -556,33 +571,13 @@ impl Builder<'_, '_> {
                     ));
                 }
                 let mut right = self.borrow(right_place, false, span.line)?.0;
-                if left_string && right_string {
+                if left_owned && target == right_target {
                     let (function, negate) =
                         self.equality_implementation(target, operation, span)?;
                     self.equality_call(function, negate, left, right, span)
                 } else {
-                    if left_string {
-                        left = self
-                            .source_library_call(
-                                "string",
-                                "__valvalia_as_str",
-                                std::collections::BTreeMap::new(),
-                                vec![left],
-                                span,
-                            )?
-                            .0;
-                    }
-                    if right_string {
-                        right = self
-                            .source_library_call(
-                                "string",
-                                "__valvalia_as_str",
-                                std::collections::BTreeMap::new(),
-                                vec![right],
-                                span,
-                            )?
-                            .0;
-                    }
+                    if left_owned { left = self.owned_text(left, target, span)?; }
+                    if right_owned { right = self.owned_text(right, right_target, span)?; }
                     self.text_equality_values(operation, left, right, span)?
                 }
             } else {
