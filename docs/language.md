@@ -1158,6 +1158,11 @@ coercion; inferred type equality alone never converts a move to a reborrow.
 | Index of a Vec | The base, including an earlier index and its bounds check, is taken before an index that calls, assigns or borrows exclusively and could reach it. `s[{ s = &other; 0 }]` reads the Vec that `s` named before ([case](../tests/conformance/receiver_reads/index_retarget.vva), [rows](../tests/conformance/receiver_reads/index_retarget_row.vva)). The index may read the Vec and change sibling fields ([case](../tests/conformance/receiver_reads/index_reads.vva)). The argument of `push`, `split_at_mut` and `disjoint_mut` follows the same order ([push](../tests/conformance/receiver_reads/push_retarget.vva)). A plain array or slice is read after its index, as in Rust. | The index may not change the Vec, directly ([case](../tests/conformance/receiver_reads/reject_index_clears.vva)), through a reference, a closure ([case](../tests/conformance/receiver_reads/reject_index_closure.vva)) or a method of its owner. Nor may it assign an exclusive reference on the way to the Vec; rustc accepts that ([case](../tests/conformance/receiver_reads/reject_index_retarget_mut.vva)). rustc refuses `b[b.len() - 1] = 5` on a Vec, which is accepted here ([case](../tests/conformance/receiver_reads/index_reads_written.vva)). |
 | Operand temporaries | Temporaries of an `if` condition or a left operand of `&&` or `\|\|` are dropped before the branches or the right operand, as in Rust, so a destructor or a `RefCell` guard there finishes first ([order](../tests/conformance/loan_ancestry/operand_drop_order.vva), [guard](../tests/conformance/loan_ancestry/operand_guard.vva)). | Owning temporaries of a match scrutinee last through the arms. |
 
+Loans of distinct fields of the same returned `&mut` can be held together
+in a [pair or record](../tests/conformance/loan_ancestry/fields_below_return.vva)
+or [captured by a closure](../tests/conformance/loan_ancestry/fields_below_capture.vva).
+Both loans keep the owner borrowed until their last use.
+
 Use `split_at_mut` to update both sides of a cut. The cut is relative to
 the input slice, including when it starts partway through a larger buffer.
 Each half can itself be split. See the [in-place partition](../tests/conformance/disjoint_loans/split_partition.vva)

@@ -1,0 +1,16 @@
+// expect: value 59
+// witness: {}
+struct Row { label: String, count: usize }
+fn select(row: &mut Row) -> &mut Row { row }
+pub fn probe() -> usize {
+    let mut row = Row { label: String::from("é"), count: 4 };
+    let p = select(&mut row);
+    let label = &mut p.label;
+    let count = &mut p.count;
+    let mut edit = || {
+        label.push_str("猫");
+        *count += label.len();
+    };
+    edit();
+    row.label.len() * 10 + row.count
+}

@@ -94,8 +94,9 @@ pub(super) fn returned(
         for left in 0usize..right {
             let (a, first) = live[left];
             let (b, second) = live[right];
+            let loan = &value.loans[first];
             if !exclusive_paths(&leaves[a].projections, &leaves[b].projections)
-                && overlaps_sources(&value.loans[first].sources, &value.loans[second].sources) {
+                && loan.sources.iter().any(|source| overlaps_loan(&loan.parents, source, &value.loans[second])) {
                 return Err(error(line, "E_SEPARATION", &format!("returned leaves {} and {} may overlap through input {}",
                     output_name(&leaves[a]), output_name(&leaves[b]), input_name(function, &leaves[a]))));
             }
