@@ -682,6 +682,15 @@ impl Infer<'_, '_> {
         let types = if owned { Vec::new() } else { path.args.clone() };
         let receiver = match path.declaration {
             Some(declaration) => {
+                if matches!(self.source.declarations[declaration].item, a::Item::Alias(_)) {
+                    // `Alias::make(..)` reads the methods of the type that the alias names.
+                    let applied = a::Path { qualification: None, bindings: Vec::new(), declaration: Some(declaration),
+                        name: owner.to_string(), args: written };
+                    let Some(receiver) = self.nominal_application(&applied)? else { return Ok(result); };
+                    self.obligation(Obligation::Associated { callee, receiver, name: name.to_string(), types, scope,
+                        arguments: arguments.to_vec(), result, span });
+                    return Ok(result);
+                }
                 if !matches!(self.source.declarations[declaration].item, a::Item::Struct(_) | a::Item::Enum(_)) {
                     return Ok(result);
                 }

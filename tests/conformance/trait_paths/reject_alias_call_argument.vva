@@ -1,0 +1,8 @@
+// expect: reject E_TYPE 7
+// witness: {"rustCode":"E0308"}
+struct Row(u64);
+impl Row { fn make(value: u64) -> Self { Row(value) } }
+type Alias = Row;
+pub fn probe() -> u64 {
+    let count = 3u8; Alias::make(count).0
+}
