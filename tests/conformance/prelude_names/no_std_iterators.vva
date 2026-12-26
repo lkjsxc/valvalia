@@ -1,0 +1,12 @@
+// expect: value 11
+// witness: {"root":true}
+#![no_std]
+extern crate std;
+fn probe() -> usize {
+    let mut filtered = [1usize, 2].iter().filter(|x| **x > 1);
+    let a = *filtered.next().unwrap();
+    let b = [1usize, 2].into_iter().count();
+    let c: usize = [1usize, 2].into_iter().map(|x: usize| x + 1).sum();
+    let mut reversed = [1usize, 2].iter().rev();
+    a + b + c + *reversed.next().unwrap()
+}

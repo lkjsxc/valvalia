@@ -1,0 +1,8 @@
+// expect: reject E_NAME
+// witness: {"root":true,"rustAccept":false,"rustCode":"E0425"}
+#![no_std]
+extern crate std;
+fn probe() -> usize {
+    let items: Vec<usize> = [1usize, 2].into_iter().collect();
+    items.len()
+}
