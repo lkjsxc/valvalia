@@ -14,14 +14,14 @@ fn x_assert(l: &Cell<u64>) { let a=(assert!(N(1,l).c()==1),t(l,6)); t(l,8); }
 fn x_matches(l: &Cell<u64>) { let a=(matches!(N(1,l),_),t(l,6)); t(l,8); }
 fn x_matches_some(l: &Cell<u64>) { let a=(matches!(o(N(1,l)),Some(_)),t(l,6)); t(l,8); }
 fn x_vec(l: &Cell<u64>) { let a=(vec![N(1,l).c()],t(l,6)); t(l,8); }
-fn log(row: fn(&Cell<u64>)) -> u64 { let l = Cell::new(0u64); row(&l); l.get() }
 pub fn probe() -> u64 {
-    if log(x_format) != 168 { return 1; }
-    if log(x_write) != 618 { return 2; }
-    if log(x_assert_eq) != 168 { return 3; }
-    if log(x_assert) != 168 { return 4; }
-    if log(x_matches) != 618 { return 5; }
-    if log(x_matches_some) != 618 { return 6; }
-    if log(x_vec) != 618 { return 7; }
+    let l = Cell::new(0u64);
+    l.set(0); x_format(&l); if l.get() != 168 { return 1; }
+    l.set(0); x_write(&l); if l.get() != 618 { return 2; }
+    l.set(0); x_assert_eq(&l); if l.get() != 168 { return 3; }
+    l.set(0); x_assert(&l); if l.get() != 168 { return 4; }
+    l.set(0); x_matches(&l); if l.get() != 618 { return 5; }
+    l.set(0); x_matches_some(&l); if l.get() != 618 { return 6; }
+    l.set(0); x_vec(&l); if l.get() != 618 { return 7; }
     0
 }

@@ -17,16 +17,16 @@ fn l_else_wild(l: &Cell<u64>) { let Some(_)=o(N(1,l)) else {return;}; t(l,8); }
 fn l_else_fail(l: &Cell<u64>) { let None=o(N(1,l)) else {t(l,6);return;}; t(l,8); }
 fn l_else_inner(l: &Cell<u64>) { let 1=N(1,l).c() else {return;}; t(l,8); }
 fn l_else_match(l: &Cell<u64>) { let 0=(match N(1,l){_=>t(l,6)}) else {return;}; t(l,8); }
-fn log(row: fn(&Cell<u64>)) -> u64 { let l = Cell::new(0u64); row(&l); l.get() }
 pub fn probe() -> u64 {
-    if log(l_plain) != 18 { return 1; }
-    if log(l_call) != 18 { return 2; }
-    if log(l_wild) != 18 { return 3; }
-    if log(l_wild_part) != 281 { return 4; }
-    if log(l_else) != 81 { return 5; }
-    if log(l_else_wild) != 18 { return 6; }
-    if log(l_else_fail) != 16 { return 7; }
-    if log(l_else_inner) != 18 { return 8; }
-    if log(l_else_match) != 618 { return 9; }
+    let l = Cell::new(0u64);
+    l.set(0); l_plain(&l); if l.get() != 18 { return 1; }
+    l.set(0); l_call(&l); if l.get() != 18 { return 2; }
+    l.set(0); l_wild(&l); if l.get() != 18 { return 3; }
+    l.set(0); l_wild_part(&l); if l.get() != 281 { return 4; }
+    l.set(0); l_else(&l); if l.get() != 81 { return 5; }
+    l.set(0); l_else_wild(&l); if l.get() != 18 { return 6; }
+    l.set(0); l_else_fail(&l); if l.get() != 16 { return 7; }
+    l.set(0); l_else_inner(&l); if l.get() != 18 { return 8; }
+    l.set(0); l_else_match(&l); if l.get() != 618 { return 9; }
     0
 }

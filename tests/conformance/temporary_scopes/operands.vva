@@ -35,30 +35,30 @@ fn o_closure_arg(l: &Cell<u64>) { let a=two(N(1,l).c(),(|x:u64|x+N(2,l).c())(3))
 fn x_compound(l: &Cell<u64>) { let mut x=0;let a=(x+=N(1,l).c(),t(l,6)); t(l,8); }
 fn x_assign(l: &Cell<u64>) { let mut x=0;let a=(x=N(1,l).c(),t(l,6)); t(l,8); }
 fn x_destructure(l: &Cell<u64>) { let x;(x,_)=(N(1,l).c(),N(2,l)); t(l,8); }
-fn log(row: fn(&Cell<u64>)) -> u64 { let l = Cell::new(0u64); row(&l); l.get() }
 pub fn probe() -> u64 {
-    if log(o_add) != 6218 { return 1; }
-    if log(o_stmt) != 18 { return 2; }
-    if log(o_stmt_value) != 18 { return 3; }
-    if log(o_arg) != 6218 { return 4; }
-    if log(o_arg_ref) != 6218 { return 5; }
-    if log(o_arg_move) != 168 { return 6; }
-    if log(o_chain) != 63218 { return 7; }
-    if log(o_tuple) != 6218 { return 8; }
-    if log(o_struct) != 618 { return 9; }
-    if log(o_field) != 6128 { return 10; }
-    if log(o_return) != 61 { return 11; }
-    if log(o_break) != 618 { return 12; }
-    if log(o_moved_break) != 6218 { return 13; }
-    if log(o_ret_expr) != 61 { return 14; }
-    if log(o_assign) != 618 { return 15; }
-    if log(o_assign_owned) != 61283 { return 16; }
-    if log(o_wild_assign) != 18 { return 17; }
-    if log(o_compare) != 218 { return 18; }
-    if log(o_index) != 618 { return 19; }
-    if log(o_closure_arg) != 2618 { return 20; }
-    if log(x_compound) != 618 { return 21; }
-    if log(x_assign) != 618 { return 22; }
-    if log(x_destructure) != 218 { return 23; }
+    let l = Cell::new(0u64);
+    l.set(0); o_add(&l); if l.get() != 6218 { return 1; }
+    l.set(0); o_stmt(&l); if l.get() != 18 { return 2; }
+    l.set(0); o_stmt_value(&l); if l.get() != 18 { return 3; }
+    l.set(0); o_arg(&l); if l.get() != 6218 { return 4; }
+    l.set(0); o_arg_ref(&l); if l.get() != 6218 { return 5; }
+    l.set(0); o_arg_move(&l); if l.get() != 168 { return 6; }
+    l.set(0); o_chain(&l); if l.get() != 63218 { return 7; }
+    l.set(0); o_tuple(&l); if l.get() != 6218 { return 8; }
+    l.set(0); o_struct(&l); if l.get() != 618 { return 9; }
+    l.set(0); o_field(&l); if l.get() != 6128 { return 10; }
+    l.set(0); o_return(&l); if l.get() != 61 { return 11; }
+    l.set(0); o_break(&l); if l.get() != 618 { return 12; }
+    l.set(0); o_moved_break(&l); if l.get() != 6218 { return 13; }
+    l.set(0); o_ret_expr(&l); if l.get() != 61 { return 14; }
+    l.set(0); o_assign(&l); if l.get() != 618 { return 15; }
+    l.set(0); o_assign_owned(&l); if l.get() != 61283 { return 16; }
+    l.set(0); o_wild_assign(&l); if l.get() != 18 { return 17; }
+    l.set(0); o_compare(&l); if l.get() != 218 { return 18; }
+    l.set(0); o_index(&l); if l.get() != 618 { return 19; }
+    l.set(0); o_closure_arg(&l); if l.get() != 2618 { return 20; }
+    l.set(0); x_compound(&l); if l.get() != 618 { return 21; }
+    l.set(0); x_assign(&l); if l.get() != 618 { return 22; }
+    l.set(0); x_destructure(&l); if l.get() != 218 { return 23; }
     0
 }
