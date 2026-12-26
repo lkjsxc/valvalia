@@ -103,6 +103,10 @@ The first seven types must match this primitive prefix exactly, including names.
 | `function RESULT PARAM ... [authority OP ...]` | Unsized borrowed-call signature with an advertised host ceiling, empty when omitted. Parameters must be sized values and the result must be owned, sized and contain no views. Only shared references may carry this type. |
 | `world`, `arguments`, `environment`, `exit_status`, `stdout`, `stdin`, `stderr`, `directory`, `read_directory`, `file`, `read_file`, `foreign_command`, `foreign_session`, `image`, `channel`, `worker`, `read_region`, `null_device`, `process`, `clock`, `child`, `listener`, `connector`, `tcp_port`, `temporary_files`, `readiness`, `entropy`, `stop`, `threads` | Affine authority-bearing values. |
 
+The checker lays out every type of the table and refuses one whose size does not fit
+64 bits with E_TYPE, even if [no value of it exists](../tests/conformance/ir/type_extent_forged.vvair).
+[Smaller limits](language.md#size-limits) of an engine are not part of admission.
+
 [Computed dimensions](language.md#computed-dimensions) arrive as concrete
 array lengths. The producer runs a separately checked, capability-free call
 closure in the interpreter. The final program carries no evaluation proof or

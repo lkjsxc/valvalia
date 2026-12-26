@@ -1,0 +1,8 @@
+// expect: value 7
+// A type may be far larger than memory as long as its size is a number.
+struct Large { a: [u8; 1099511627776], b: [u64; 1099511627776] }
+
+fn probe() -> usize {
+    let all: Vec<Large> = Vec::new();
+    all.len() + 7
+}

@@ -1,0 +1,12 @@
+// expect: reject E_TYPE 8
+// No size exists for Big, although the program never makes a value of it.
+struct Big { a: [u8; 9223372036854775807], b: [u8; 9223372036854775807], c: [u8; 16] }
+
+fn peek(big: &Big) -> u8 { big.c[0] }
+
+fn probe() -> usize {
+    let all: Vec<Big> = Vec::new();
+    let mut sum = 7usize;
+    for big in &all { sum += peek(big) as usize; }
+    sum
+}
