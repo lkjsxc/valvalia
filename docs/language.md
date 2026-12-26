@@ -1056,7 +1056,8 @@ the measured Rust 1.97 drop elaboration
 At scope exit, elaboration refuses a shared fixed-array cleanup with
 `E_UNSUPPORTED` when one incoming path moves the whole owner and another moves
 only part of it. Keep the owner present at shared cleanup or move it wholly on
-every branch.
+every branch. The arms of a match on an array temporary may differ in this way, up to
+64 slots in all where dropping an element runs code.
 
 #### Temporary scopes
 
@@ -1083,6 +1084,10 @@ borrows from a temporary cannot leave its scope: `E_BORROW`.
 valvalia has no editions. It takes the 2024 rules for all programs because the 2021 rules
 differ only in two places, block tails and the `else` of an `if let`, and there keep a
 guard or a borrow longer than its text suggests. Traps bypass all cleanup.
+
+A jump leaves the scopes from the inside out: first the temporaries of the statement, then
+those that a `let` extends, then the locals of the block. A reference inside a tuple ends
+with its last use, also where another field of the tuple is dropped later.
 [Cases](../tests/conformance/temporary_scopes/).
 
 A borrowed constant in a `let` initializer lives to the end of the block when the
@@ -1107,7 +1112,9 @@ an `if` branch or a match arm, and a value bound by `ref`, last for the block of
 dereference. Every other temporary ends with the statement, as in Rust: `let (a, _) =
 (&x(), y());` drops the result of `y` there. One exception keeps programs accepted:
 beside such a borrow, or in a let else, a temporary whose destruction runs no code and
-releases no guard or authority keeps its memory until the block ends.
+releases no guard or authority keeps its memory until the block ends. A reference that
+different branches or arms lend from owners of their own keeps those owners, but reading
+through it refuses with `E_MOVE`: the checker cannot tell which owner exists.
 [Cases](../tests/conformance/let_temporaries/).
 
 `let a;` takes its type from the first assignment

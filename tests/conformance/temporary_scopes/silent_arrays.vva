@@ -1,0 +1,7 @@
+// expect: value 111
+// Nobody sees the drop of these arrays, so an arm can take any part of them and another the whole.
+fn nested() -> [[String; 2]; 2] { [[String::from("a"), String::from("b")], [String::from("c"), String::from("de")]] }
+fn long() -> [String; 65] { std::array::from_fn(|_| String::from("a")) }
+fn inner(first: bool) -> usize { match nested() { [[x, _], _] if first => x.len(), whole => whole[1][1].len() } }
+fn many(first: bool) -> usize { match long() { [x, ..] if first => x.len(), whole => whole.len() } }
+pub fn probe() -> u64 { (inner(true) * 10 + inner(false) * 17 + many(true) + many(false) + 1) as u64 }

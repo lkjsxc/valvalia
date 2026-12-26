@@ -668,8 +668,9 @@ impl Builder<'_, '_> {
     /// The fields of a closure or a tuple that only refer to other storage.
     fn reference_fields(&mut self, ty: usize) -> Vec<usize> {
         let captured = self.compiler.closure_reference_fields(ty);
-        if !captured.is_empty() || !self.compiler.types[ty].name.is_empty() { return captured; }
-        let ir::TypeKind::Struct { fields, .. } = self.compiler.types[ty].kind.clone() else { return captured; };
+        if !captured.is_empty() { return captured; }
+        let Some(fields) = ir::tuple_fields(&self.compiler.types[ty]) else { return captured; };
+        let fields = fields.to_vec();
         let mut references = Vec::new();
         for (index, field) in fields.iter().enumerate() {
             if self.carries_references(field.ty) && self.compiler.silent_drop(field.ty, true) { references.push(index); }

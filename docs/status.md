@@ -227,7 +227,7 @@
   Both also hold a `dyn Trait`. [Cases](../tests/conformance/rc/)
 - [Let temporaries](../tests/conformance/let_temporaries/) drop when Rust drops them,
   also beside a borrow and in let else, and `let a;` infers its type.
-- [Temporaries](language.md#temporary-scopes) end where Rust's 2024 edition ends them. 188 programs
+- [Temporaries](language.md#temporary-scopes) end where Rust's 2024 edition ends them. 229 programs
   give the drop order of rustc 1.101 on both engines. [Cases](../tests/conformance/temporary_scopes/)
 
 ## Next

@@ -1,0 +1,32 @@
+// expect: value 0
+// A jump out of a let ends the temporaries of its statement before those that the let extends.
+// N(d, l) appends the digit d to the log when it is dropped, t(l, d) at once. The logs are
+// those of rustc 1.101, edition 2024. The value is the first line that differs.
+use std::cell::Cell;
+struct N<'b>(u64,&'b Cell<u64>);
+impl Drop for N<'_>{fn drop(&mut self){self.1.set(self.1.get()*10+self.0);}}
+impl<'b> N<'b>{fn c(&self)->u64{self.0} fn u(&self){} fn q(&self)->Option<u64>{Some(self.0)} fn z(&self)->Option<u64>{None} fn r(&self)->std::ops::Range<u64>{0..2} fn n(&self,d:u64)->N<'b>{N(d,self.1)}}
+fn t(l:&Cell<u64>,d:u64)->u64{l.set(l.get()*10+d);0}
+fn by(n:&N<'_>)->u64{n.0}
+fn j_return(l: &Cell<u64>) { let y=(match N(1,l){_=>&N(2,l)},{if l.get()==0{return;}3}); }
+fn j_try(l: &Cell<u64>) { let f=||->Option<u64>{let y=(match N(1,l){_=>&N(2,l)},N(3,l).z()?);Some(1)};f(); }
+fn j_break(l: &Cell<u64>) { loop{let y=(by(&N(1,l)),&N(2,l),{if l.get()==0{break;}3});} t(l,8); }
+fn j_continue(l: &Cell<u64>) { let mut i=0;while i<2{i+=1;let z=N(3,l);let y=(by(&N(1,l)),&N(2,l),{if i==1{continue;}3});} t(l,8); }
+fn j_let_else(l: &Cell<u64>) { let (Some(y),3)=(match N(3,l){_=>Some(&N(1,l))},2u64) else{return;}; }
+fn j_nested(l: &Cell<u64>) { let y=(by(&N(1,l)),&N(2,l),{let z=(by(&N(3,l)),&N(4,l),{if l.get()==0{return;}5});6}); }
+fn j_nested_local(l: &Cell<u64>) { let y=(by(&N(1,l)),&N(2,l),{let w=N(5,l);let z=(by(&N(3,l)),&N(4,l),{if l.get()==0{return;}5});6}); }
+fn j_label(l: &Cell<u64>) { 'x:{let y=(by(&N(1,l)),&N(2,l),{if l.get()==0{break 'x;}3});} t(l,8); }
+fn j_plain(l: &Cell<u64>) { let y=(by(&N(1,l)),&N(2,l),t(l,6)); t(l,8); }
+pub fn probe() -> u64 {
+    let l = Cell::new(0u64);
+    l.set(0); j_return(&l); if l.get() != 12 { return 1; }
+    l.set(0); j_try(&l); if l.get() != 312 { return 2; }
+    l.set(0); j_break(&l); if l.get() != 128 { return 3; }
+    l.set(0); j_continue(&l); if l.get() != 1231238 { return 4; }
+    l.set(0); j_let_else(&l); if l.get() != 31 { return 5; }
+    l.set(0); j_nested(&l); if l.get() != 3412 { return 6; }
+    l.set(0); j_nested_local(&l); if l.get() != 34512 { return 7; }
+    l.set(0); j_label(&l); if l.get() != 128 { return 8; }
+    l.set(0); j_plain(&l); if l.get() != 6182 { return 9; }
+    0
+}

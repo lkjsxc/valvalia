@@ -1,0 +1,17 @@
+// expect: value 0
+// An arm takes a whole array of arrays, another a slot inside it.
+// N(d, l) appends the digit d to the log when it is dropped, t(l, d) at once. The logs are
+// those of rustc 1.101, edition 2024. The value is the first line that differs.
+use std::cell::Cell;
+struct N<'b>(u64,&'b Cell<u64>);
+impl Drop for N<'_>{fn drop(&mut self){self.1.set(self.1.get()*10+self.0);}}
+impl<'b> N<'b>{fn c(&self)->u64{self.0} fn u(&self){} fn q(&self)->Option<u64>{Some(self.0)} fn z(&self)->Option<u64>{None} fn r(&self)->std::ops::Range<u64>{0..2} fn n(&self,d:u64)->N<'b>{N(d,self.1)}}
+fn t(l:&Cell<u64>,d:u64)->u64{l.set(l.get()*10+d);0}
+fn n_loud(l: &Cell<u64>) { let mut i=0;while i<3{let a=(match [[N(1,l),N(2,l)],[N(3,l),N(4,l)]]{[[a,_],_] if i==0=>{t(l,6);a.c()},[w,_] if i==1=>{t(l,5);0},w=>{t(l,9);w[1][1].c()}})+t(l,7);l.set(l.get()%1000);i+=1;} t(l,8); }
+fn n_loud_one(l: &Cell<u64>) { let mut i=0;while i<2{let a=(match [[N(1,l)],[N(2,l)]]{[[a],_] if i==0=>{t(l,6);a.c()},w=>{t(l,5);0}})+t(l,7);i+=1;} t(l,8); }
+pub fn probe() -> u64 {
+    let l = Cell::new(0u64);
+    l.set(0); n_loud(&l); if l.get() != 3478 { return 1; }
+    l.set(0); n_loud_one(&l); if l.get() != 617251278 { return 2; }
+    0
+}
