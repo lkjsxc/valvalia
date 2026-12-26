@@ -1,0 +1,4 @@
+// expect: reject E_TRAIT 3
+// witness: {"rustCode":"E0719"}
+fn twice<I: Iterator<Item = usize, Item: Copy>>(it: I) {}
+pub fn probe() -> usize { 0 }
