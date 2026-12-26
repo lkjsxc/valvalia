@@ -3226,15 +3226,19 @@ fn enum_place(types: &[Type], function: &Function, mut place: Place) -> Place {
     }
     place
 }
+/// Whether a type with a destructor holds the place, at or below the first
+/// `from` projections of its path.
 fn crosses_destructor(
     program: &Program,
     facts: &TypeFacts,
     function: &Function,
     place: &Place,
+    from: usize,
 ) -> bool {
     let mut prefix = Place::local(place.local);
     for projection in &place.projections {
-        if facts.destructors[place_type(&program.types, function, &prefix).unwrap()] {
+        if prefix.projections.len() >= from
+            && facts.destructors[place_type(&program.types, function, &prefix).unwrap()] {
             return true;
         }
         prefix.projections.push(projection.clone());
@@ -3895,7 +3899,7 @@ fn check_shape(
         }
         Op::Read { dst, place, moving } => {
             let source = place_ty(place)?;
-            if *moving && crosses_destructor(program, facts, function, place) {
+            if *moving && crosses_destructor(program, facts, function, place, 0) {
                 return Err(error(
                     line,
                     "E_MOVE",
@@ -5055,18 +5059,15 @@ fn check_function_body(
                     return Err(error(line, "E_OBLIGATION", &format!(
                         "cannot drop {owner}: live must-consume obligation; move its payload in a discharging operation")));
                 }
-                if facts.destructors[pt] {
-                    if state
-                        .moved
-                        .iter()
-                        .any(|moved| moved != place && within(moved, place))
-                    {
-                        return Err(error(
-                            line,
-                            "E_MOVE",
-                            "custom drop requires every field to be initialized",
-                        ));
-                    }
+                // The destructor of a part runs as well, and reads all of that part.
+                if state.moved.iter().any(|moved| moved != place && within(moved, place)
+                    && crosses_destructor(program, facts, function, moved, place.projections.len()))
+                {
+                    return Err(error(
+                        line,
+                        "E_MOVE",
+                        "custom drop requires every field to be initialized",
+                    ));
                 }
                 if !facts.release_shells[pt] {
                     let start: Vec<Parent> = Vec::new();

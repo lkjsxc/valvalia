@@ -1,0 +1,13 @@
+// expect: value 42
+// A field inside a type with a destructor is replaced, and the owner of that type is dropped afterwards.
+struct D<'a> { v: &'a mut i64, b: Box<i64> }
+impl<'a> Drop for D<'a> { fn drop(&mut self) { *self.v += *self.b; } }
+struct P<'a> { d: D<'a>, n: i64 }
+pub fn probe() -> i64 {
+    let mut a = 1i64;
+    {
+        let mut p = P { d: D { v: &mut a, b: Box::new(3i64) }, n: 1 };
+        p.d.b = Box::new(p.n + 40);
+    }
+    a
+}
