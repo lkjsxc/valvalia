@@ -1,0 +1,15 @@
+// expect: value 42
+// Calling an inherited slot directly and through an unsized type parameter.
+trait Width {
+    #[ensures(result <= input)]
+    fn width(&self, input: usize) -> usize;
+}
+trait Shape: Width { fn sides(&self) -> usize; }
+struct Half;
+impl Width for Half { fn width(&self, input: usize) -> usize { input / 2 } }
+impl Shape for Half { fn sides(&self) -> usize { 2 } }
+fn use_width<T: Width + ?Sized>(value: &T, input: usize) -> usize { value.width(input) }
+pub fn probe() -> usize {
+    let value: &dyn Shape = &Half;
+    value.width(40) + use_width(value, 40) + value.sides()
+}
