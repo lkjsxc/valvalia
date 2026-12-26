@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0277"}
+struct Size(usize);
+impl From<&String> for Size { fn from(text: &String) -> Self { Size(text.len()) } }
+impl From<char> for Size { fn from(_letter: char) -> Self { Size(1) } }
+pub fn probe() -> usize { let text = "ab".to_string(); Size::from(&*text).0 }

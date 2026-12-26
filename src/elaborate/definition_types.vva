@@ -3230,7 +3230,12 @@ impl Infer<'_, '_> {
                     self.watch(source, id);
                     return Ok(false);
                 }
-                _ => return Ok(false),
+                // An array has no Deref: only a method call goes on to its slice.
+                Some(Shape::Array(_, _)) => return Ok(false),
+                Some(_) => {
+                    let Some(reached) = self.called_target(source, span)? else { return Ok(false); };
+                    self.unify(result, reached, span)?
+                }
             },
             Obligation::Index {
                 expression: _,

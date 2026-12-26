@@ -1,0 +1,25 @@
+// expect: value 38
+// `*value` has the Target of the type's Deref, so `&*value` selects the
+// implementation for that view, and a closure or a method can read it.
+use std::borrow::Cow;
+use std::ops::Deref;
+struct Size(usize);
+impl From<&str> for Size { fn from(text: &str) -> Self { Size(text.len()) } }
+impl From<&[u8]> for Size { fn from(bytes: &[u8]) -> Self { Size(10 + bytes.len()) } }
+impl From<char> for Size { fn from(_letter: char) -> Self { Size(100) } }
+struct Name { text: String }
+impl Deref for Name { type Target = str; fn deref(&self) -> &str { self.text.as_str() } }
+pub fn probe() -> usize {
+    let text = "ab".to_string();
+    let boxed = Box::new("abc".to_string());
+    let shared: Cow<str> = Cow::Borrowed("c");
+    let bytes = vec![1u8, 2];
+    let name = Name { text: "wxyz".to_string() };
+    let view = &*text;
+    let letters = view.chars().map(|letter| letter.len_utf8()).sum::<usize>();
+    let borrowed = &*shared;
+    Size::from(&*text).0 + Size::from(&**boxed).0 + Size::from(&*shared).0 + Size::from(&*bytes).0
+        + Size::from(&*name).0 + letters + Size::from(borrowed).0
+        + String::from(&*text).len() + String::from(&*name).len() + String::from(&**boxed).len()
+        + String::from(borrowed).len() + String::from(&*shared).len() + usize::from(true) * 2
+}
