@@ -2192,13 +2192,14 @@ fn add_bound(source: &Program, id: TypeId, ty: usize, children: &mut Vec<Goal>) 
         if path.name.starts_with('\'') {
             return true;
         }
-        if !path.args.is_empty() {
+        let bound = bound_identity(source, path);
+        // `T: Add` leaves out an argument that has a default, `Self` for one.
+        // The caller resolves it like a written argument.
+        if !path.args.is_empty() || bound.declaration().is_some_and(|owner|
+            source.traits[owner].generics.iter().any(|parameter: &GenericParam| parameter.default.is_some())) {
             return false;
         }
-        children.push(Goal {
-            ty,
-            bound: bound_identity(source, path),
-        });
+        children.push(Goal { ty, bound });
         path.bindings.is_empty()
     } else {
         false

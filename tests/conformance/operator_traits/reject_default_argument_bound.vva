@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The left out argument is Self here, and only another one is implemented.
+trait Near<Other = Self> { fn near(&self, other: &Other) -> bool; }
+struct Point(i32);
+impl Near<i32> for Point { fn near(&self, other: &i32) -> bool { self.0 == *other } }
+struct Row<T>(T);
+trait Seen { fn seen(&self) -> u64; }
+impl<T: Near> Seen for Row<T> { fn seen(&self) -> u64 { 1 } }
+fn look<T: Seen>(value: &T) -> u64 { value.seen() }
+pub fn probe() -> u64 { look(&Row(Point(1))) }

@@ -1606,7 +1606,7 @@ type parameters, as in `trait Blend<Rhs = Self, Pair = (Rhs, i64)> { }`.
 Bounds, impl headers, and qualified paths fill omissions in the trait
 declaration's scope using the actual receiver and preceding arguments.
 For a receiver `T`, `T: Blend` and `T: Blend<T, (T, i64)>` establish the same
-application. Defaults that introduce a written region require a source
+application, also [where an implementation or a supertrait asks for it](../tests/conformance/operator_traits/default_argument_bounds.vva). Defaults that introduce a written region require a source
 region recipe and receive `E_UNSUPPORTED`.
 [Trait default case](../tests/conformance/operator_traits/trait_defaults.vva).
 
