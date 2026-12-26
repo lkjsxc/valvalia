@@ -429,6 +429,45 @@ absolute control spread by the same selection method. These are screening
 thresholds for a repeatable order. Even a pass requires a second workload
 before proposing a layout rule. Report the four other events descriptively.
 
+### Sweep result
+
+**Keep the current layout and stop this trial.** The cycle ranking partly
+repeated. The size of the difference failed the prespecified screen.
+
+The first run completed 1,024 pairs on devmain CPU 1, but sibling 17 was
+73.09% busy. Reject that entire run. Reserving both threads against other
+scheduled jobs did not exclude unrelated work.
+
+The desktop ran revision `8d90b50e2` on Linux 7.4.0-rc7-1-cachyos-rc,
+Ryzen 7 7840HS, CPU 0. Unaccounted activity was 0.30% and sibling 8 was
+0.01% busy. All 512 placement and 512 identical-image pairs passed the
+counter and output checks. The retained raw desktop file has SHA-256
+`da3fcdca87939c6c780b22a544e5f98acdab37fb012daf6d082c4e0ca097add3`.
+Its 64 image hashes match the copies checked by the whole-function
+argument below at every residue.
+
+For each row independently, rank the offsets by that event in rounds 1–4.
+Report Spearman correlations with rounds 5–8 for the placement and the
+control. The last two columns are medians of the second-half placement
+changes for that row's first eight offsets and the remaining 56. All
+changes are percentages relative to residue 5 in the same pair.
+
+| Event | Placement ρ | Control ρ | First eight | Other 56 |
+| --- | ---: | ---: | ---: | ---: |
+| Cycles | +0.5543 | −0.2366 | −0.01165% | +0.00523% |
+| Retired instructions | −0.1536 | −0.0870 | +0.00000% | +0.00000% |
+| Op-cache dispatch | +0.7019 | +0.0776 | −0.00080% | +0.00032% |
+| Decoder dispatch | +0.4347 | +0.0365 | −1.41372% | +1.30815% |
+| Empty front-end slots | +0.8880 | −0.1565 | −8.97330% | −0.46747% |
+
+The first-half cycle leaders were 34, 50, 42, 46, 37, 51, 44 and 45.
+Their second-half advantage was 0.016885 percentage points. That exceeded
+the absolute control gap of 0.005824 points but fell far short of one
+point. Residue 0 changed cycles by +0.0108% and +0.0036% in the two
+halves. The relatively strong ordering of empty slots concerns a different
+event and denominator. This one loop gives no case for aligning loops by
+default or for attributing the small cycle changes to the op cache.
+
 ## Check one complete function
 
 Run `python3 -B bench/machine/function.py` after preparation.

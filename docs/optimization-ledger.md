@@ -24,6 +24,14 @@ were +4.55% cycles and −0.017% op-cache dispatch. Cycles fell in four of
 eight pairs and the identical-image control also varied. Inconclusive.
 Keep the current layout.
 
+The [64-offset sweep](../bench/machine/design.md#sweep-result) at
+`8d90b50e2` on the Ryzen 7 7840HS desktop passed the quiet-core screen
+with 512 placement pairs and 512 interleaved identical controls. Cycle
+ranks correlated across halves (ρ +0.554, control −0.237). The eight
+first-half leaders beat the rest by 0.016885 percentage points in the
+second half, below the predeclared one-point threshold. Discarded a
+busy-sibling run on devmain. Stop the trial and retain current placement.
+
 ## Frozen compiler workload
 
 The fixed compiler workload builds `26bf2c3c021dd79810a81fa1d9054d59f3768b06`
