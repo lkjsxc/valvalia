@@ -2444,6 +2444,13 @@ A type such as `&'a &'b str` also says that `'b` outlives `'a`. The implementati
 use that only where the trait's signature says it too
 ([valid](../tests/conformance/trait_resolution/elided_implied.vva),
 [refusal](../tests/conformance/trait_resolution/reject_elided_implied.vva)).
+A member of a supertrait stands for what its implementation for the type gives it
+([valid](../tests/conformance/trait_resolution/supertrait_member_method.vva),
+[refusal](../tests/conformance/trait_resolution/reject_supertrait_member_result.vva)). Where the
+trait promises a `dyn FnMut(&'a str)`, the implementation cannot ask for a `dyn FnMut(&str)`, which
+takes every text; the other direction is allowed behind a shared reference or a `Box`
+([refusal](../tests/conformance/trait_resolution/reject_callable_lifetime.vva)).
+
 The number of lifetime parameters matters only where a bound mentions one or only
 the result does, as in Rust ([refusal](../tests/conformance/trait_resolution/reject_elided_bound.vva)).
 

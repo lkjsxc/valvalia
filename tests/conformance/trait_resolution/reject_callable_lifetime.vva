@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The caller's callable takes texts that live for 'a, and gets one that does not.
+trait Each { type Item; fn each(&self, f: &mut dyn FnMut(Self::Item)); }
+struct Line<'a> { text: &'a str }
+impl<'a> Each for Line<'a> {
+    type Item = &'a str;
+    fn each(&self, f: &mut dyn FnMut(&str)) { let own = String::from(self.text); f(own.as_str()); }
+}
+pub fn probe() -> i64 { let mut n = 0; Line { text: "abc" }.each(&mut |x| { n += x.len(); }); n as i64 }

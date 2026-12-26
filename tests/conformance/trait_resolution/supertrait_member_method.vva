@@ -1,0 +1,20 @@
+// expect: value 20
+// witness: {}
+// A member of a supertrait stands for what its implementation for the type says.
+struct Line<'a> { text: &'a str, own: String }
+trait Source { type Out; }
+trait Middle: Source {}
+trait Read: Middle { fn get(&self) -> Self::Out; fn named(&self) -> <Self as Source>::Out; fn put(&self, x: Self::Out) -> usize; }
+impl<'x> Source for Line<'x> { type Out = &'x str; }
+impl Middle for Line<'_> {}
+impl<'a> Read for Line<'a> {
+    fn get(&self) -> &'a str { self.text }
+    fn named(&self) -> &'a str { &self.text[1..] }
+    // Any input will do here, so also the one that the trait names.
+    fn put(&self, x: &str) -> usize { x.len() + self.own.len() }
+}
+fn kept<'a>(text: &'a str) -> &'a str { let line = Line { text, own: String::new() }; line.get() }
+pub fn probe() -> i64 {
+    let line = Line { text: "abcd", own: String::from("xy") };
+    (kept("abcde").len() + line.get().len() + line.named().len() + line.put("abcdef")) as i64
+}
