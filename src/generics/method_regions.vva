@@ -8,6 +8,9 @@
 //! of the implementation's method are free, and one choice of them has to fit
 //! every input and the result at once. What the types of the implementation's
 //! method imply about its lifetimes has to follow from the trait's signature.
+//!
+//! A callable that takes every lifetime at a place, as `dyn Fn(&str)` does, fits
+//! where one lifetime is asked, and not the other way round.
 use super::*;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -19,6 +22,8 @@ enum Region {
     Given(String),
     /// Of the implementation's method.
     Free(String),
+    /// Of a callable, which holds for every choice of it.
+    Bound(usize),
 }
 
 #[derive(Clone)]
@@ -28,13 +33,15 @@ struct Place {
     invariant: bool,
     /// Written, or left out, in the method itself.
     own: bool,
+    /// Below a callable, where the lifetime has to be the same one.
+    callable: bool,
 }
 
 /// From a longer lifetime to the shorter ones.
 type Orders = BTreeMap<Region, BTreeSet<Region>>;
 
 fn order(orders: &mut Orders, long: &Region, short: &Region) {
-    if long == short { return; }
+    if long == short || matches!(long, Region::Bound(_)) || matches!(short, Region::Bound(_)) { return; }
     if !orders.contains_key(long) { orders.insert(long.clone(), BTreeSet::new()); }
     orders.get_mut(long).unwrap().insert(short.clone());
 }
@@ -55,7 +62,8 @@ fn reaches(orders: &Orders, long: &Region, short: &Region) -> bool {
 #[derive(Clone, Default)]
 struct Scope {
     lifetimes: BTreeMap<String, Region>,
-    types: BTreeMap<String, (TypeId, usize)>,
+    /// Each with its scope, and whether it is written inside a callable there.
+    types: BTreeMap<String, (TypeId, usize, bool)>,
     method: bool,
 }
 
@@ -67,6 +75,8 @@ struct Reader<'a> {
     given: bool,
     scopes: Vec<Scope>,
     fresh: usize,
+    /// The callable's own lifetime that its result borrows for.
+    lent: Option<usize>,
     /// What well-formed types say about the lifetimes in them.
     orders: Orders,
 }
@@ -162,19 +172,34 @@ fn mentions(source: &Program, first: TypeId, name: &str) -> bool {
 
 fn cell(name: &str) -> bool { matches!(name, "Cell" | "RefCell") }
 
-/// The type an associated type of this implementation stands for.
-fn member<'a>(source: &Program, implementation: &'a Impl, owner: usize, path: &Path) -> Option<&'a AssociatedType> {
-    let name: &str = match &path.qualification {
+fn associated(implementation: &Impl, name: &str) -> Option<AssociatedType> {
+    implementation.associated.iter().find(|member: &&AssociatedType| member.name.as_str() == name).cloned()
+}
+
+/// The trait whose associated type a projection of Self names, and that name.
+fn projected(source: &Program, owner: usize, path: &Path) -> Option<(usize, String)> {
+    let (mut pending, name) = match &path.qualification {
         Some(qualified) => {
             let Type::Path(receiver) = &source.types[qualified.receiver].kind else { return None; };
             if receiver.name != "Self" || receiver.declaration.is_some() { return None; }
             let Type::Path(named) = &source.types[qualified.trait_ty?].kind else { return None; };
-            if bound_identity(source, named) != TraitIdentity::Declared(owner) { return None; }
-            path.name.as_str()
+            (vec![bound_identity(source, named).declaration()?], path.name.clone())
         }
-        None => if path.declaration.is_none() { path.name.as_str().strip_prefix("Self::")? } else { return None; },
+        None => {
+            if path.declaration.is_some() { return None; }
+            (vec![owner], path.name.as_str().strip_prefix("Self::")?.to_string())
+        }
     };
-    for member in &implementation.associated { if member.name.as_str() == name { return Some(member); } }
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    while let Some(index) = pending.pop() {
+        if !seen.insert(index) { continue; }
+        let declaration = &source.traits[index];
+        if declaration.associated.iter().any(|member: &AssociatedType| member.name.as_str() == name.as_str()) { return Some((index, name)); }
+        for bound in &declaration.bounds {
+            let Type::Path(parent) = &source.types[*bound].kind else { continue; };
+            if let Some(parent) = bound_identity(source, parent).declaration() { pending.push(parent); }
+        }
+    }
     None
 }
 
@@ -183,7 +208,11 @@ impl Reader<'_> {
         if name == "'static" { return Some(Region::Static); }
         if !omitted(name) { return self.scopes[scope].lifetimes.get(&name.to_string()).cloned(); }
         // Inside a callable an omitted lifetime belongs to the callable.
-        if bound { return None; }
+        if bound {
+            if let Some(lent) = self.lent { return Some(Region::Bound(lent)); }
+            self.fresh += 1usize;
+            return Some(Region::Bound(self.fresh));
+        }
         if !self.scopes[scope].method { return Some(Region::Header(format!("#{site}.{position}"))); }
         self.fresh += 1usize;
         let name = format!("#{}", self.fresh);
@@ -195,15 +224,118 @@ impl Reader<'_> {
         self.scopes.len() - 1usize
     }
 
+    /// The implementation that gives an associated type of Self its value: this
+    /// one, or the one of a supertrait for the same type. Its names are a scope.
+    fn member(&mut self, path: &Path) -> Option<(AssociatedType, usize)> {
+        let source = self.source;
+        let (owner, name) = projected(source, self.owner, path)?;
+        if owner == self.owner { return Some((associated(self.implementation, &name)?, 0usize)); }
+        let mut found: Option<(AssociatedType, Scope)> = None;
+        for candidate in &source.impls {
+            let Some(header) = candidate.trait_ty else { continue; };
+            let Type::Path(header) = &source.types[header].kind else { continue; };
+            if bound_identity(source, header) != TraitIdentity::Declared(owner) { continue; }
+            let Some(scope) = self.names_of(candidate) else { continue; };
+            // Two that fit differ in the arguments of the trait.
+            if found.is_some() { return None; }
+            found = Some((associated(candidate, &name)?, scope));
+        }
+        let (member, scope) = found?;
+        Some((member, self.scope(scope)))
+    }
+
+    /// What the names of another implementation stand for where its type is the
+    /// one implemented here.
+    fn names_of(&mut self, candidate: &Impl) -> Option<Scope> {
+        let source = self.source;
+        let mut scope = Scope::default();
+        scope.types.insert("Self".to_string(), (self.implementation.target, 0usize, false));
+        let mut pending = vec![(candidate.target, self.implementation.target)];
+        while let Some((pattern, actual)) = pending.pop() {
+            match (&source.types[pattern].kind, &source.types[actual].kind) {
+                (Type::Path(left), _) if left.declaration.is_none() && left.qualification.is_none()
+                    && candidate.generics.iter().any(|parameter: &GenericParam|
+                        !parameter.lifetime && parameter.name == left.name) => {
+                    scope.types.insert(left.name.clone(), (actual, 0usize, false));
+                }
+                (Type::Path(left), Type::Path(right)) => {
+                    if left.name.starts_with('\'') && right.name.starts_with('\'') {
+                        let region = self.region(0usize, right.name.as_str(), actual, 0usize, false)?;
+                        scope.lifetimes.insert(left.name.clone(), region);
+                        continue;
+                    }
+                    if left.declaration != right.declaration || left.name != right.name
+                        || left.qualification.is_some() || right.qualification.is_some() { return None; }
+                    let Some(declaration) = left.declaration else {
+                        if left.args.len() != right.args.len() { return None; }
+                        for (pattern, actual) in left.args.iter().zip(&right.args) { pending.push((*pattern, *actual)); }
+                        continue;
+                    };
+                    let parameters = generics(source, declaration);
+                    let given = arguments(source, &parameters, right);
+                    for (position, pattern) in arguments(source, &parameters, left).iter().enumerate() {
+                        // An omitted lifetime of the pattern has no name to stand for.
+                        let Some(pattern) = pattern else { continue; };
+                        if let Some(actual) = given[position] { pending.push((*pattern, actual)); continue; }
+                        if !parameters[position].lifetime { return None; }
+                        let Type::Path(name) = &source.types[*pattern].kind else { return None; };
+                        let region = self.region(0usize, "", actual, position, false)?;
+                        scope.lifetimes.insert(name.name.clone(), region);
+                    }
+                }
+                (Type::Ref { mutable, lifetime, inner }, Type::Ref { mutable: other, lifetime: name, inner: held }) => {
+                    if mutable != other { return None; }
+                    if !omitted(lifetime) {
+                        let region = self.region(0usize, name.as_str(), actual, 0usize, false)?;
+                        scope.lifetimes.insert(lifetime.clone(), region);
+                    }
+                    pending.push((*inner, *held));
+                }
+                (Type::Slice(inner), Type::Slice(held)) => pending.push((*inner, *held)),
+                (Type::Array { inner, len }, Type::Array { inner: held, len: other }) => {
+                    if len != other { return None; }
+                    pending.push((*inner, *held));
+                }
+                (Type::Tuple(left), Type::Tuple(right)) => {
+                    if left.len() != right.len() { return None; }
+                    for (pattern, actual) in left.iter().zip(right) { pending.push((*pattern, *actual)); }
+                }
+                _ => return None,
+            }
+        }
+        Some(scope)
+    }
+
+    /// The inputs of a callable, then its result, which borrows for the one
+    /// lifetime the inputs leave out.
+    fn callable(&mut self, inputs: &[TypeId], result: TypeId, scope: usize, found: &mut Vec<Place>) {
+        let around = self.lent;
+        self.lent = None;
+        let first = found.len();
+        let before = self.fresh;
+        for input in inputs { self.read(*input, scope, true, found); }
+        let mut own: BTreeSet<usize> = BTreeSet::new();
+        for place in &found[first..] {
+            if let Region::Bound(number) = &place.region { if *number > before { own.insert(*number); } }
+        }
+        if own.len() == 1usize { self.lent = own.first().copied(); }
+        self.read(result, scope, true, found);
+        self.lent = around;
+        for at in first..found.len() {
+            // One callable inside another turns the direction round.
+            found[at].invariant = found[at].callable;
+            found[at].callable = true;
+        }
+    }
+
     /// The lifetimes of a type in written order.
     fn read(&mut self, ty: TypeId, scope: usize, bound: bool, found: &mut Vec<Place>) {
         let source = self.source;
-        let implementation = self.implementation;
         let own = self.scopes[scope].method;
         match &source.types[ty].kind {
             Type::Ref { mutable, lifetime, inner } => {
                 let region = self.region(scope, lifetime.as_str(), ty, 0usize, bound);
-                if let Some(region) = &region { found.push(Place { region: region.clone(), invariant: bound, own }); }
+                if let Some(region) = &region { found.push(Place { region: region.clone(), invariant: false, own, callable: false }); }
                 let first = found.len();
                 self.read(*inner, scope, bound, found);
                 for at in first..found.len() {
@@ -217,22 +349,21 @@ impl Reader<'_> {
             Type::Path(path) => {
                 if path.name.starts_with('\'') {
                     if let Some(region) = self.region(scope, path.name.as_str(), ty, 0usize, bound) {
-                        found.push(Place { region, invariant: bound, own });
+                        found.push(Place { region, invariant: false, own, callable: false });
                     }
                     return;
                 }
                 if path.declaration.is_none() && path.qualification.is_none() && path.args.is_empty() {
-                    let held: Option<(TypeId, usize)> = self.scopes[scope].types.get(&path.name).copied();
-                    if let Some((actual, around)) = held {
-                        self.read(actual, around, bound, found);
+                    let held: Option<(TypeId, usize, bool)> = self.scopes[scope].types.get(&path.name).copied();
+                    if let Some((actual, around, inside)) = held {
+                        self.read(actual, around, inside, found);
                         return;
                     }
                 }
-                if let Some(member) = member(source, implementation, self.owner, path) {
+                if let Some((member, outer)) = self.member(path) {
                     if let Some(value) = member.value {
-                        let parameters = member.generics.clone();
-                        let inner = self.applied(&parameters, path, scope, ty, 0usize, bound);
-                        self.read(value, inner, bound, found);
+                        let inner = self.applied(&member.generics, path, scope, ty, outer, bound);
+                        self.read(value, inner, false, found);
                         return;
                     }
                 }
@@ -247,14 +378,15 @@ impl Reader<'_> {
                 let parameters = generics(source, declaration);
                 if let Item::Alias(index) = source.declarations[declaration].item {
                     let inner = self.applied(&parameters, path, scope, ty, usize::MAX, bound);
-                    self.read(source.aliases[index].ty, inner, bound, found);
+                    self.read(source.aliases[index].ty, inner, false, found);
                     return;
                 }
                 self.nominal(declaration, &parameters, path, ty, scope, bound, found);
             }
-            Type::Dyn(_) | Type::Function { .. } => {
+            Type::Function { params, result, .. } => self.callable(params, *result, scope, found),
+            Type::Dyn(_) => {
                 let first = found.len();
-                for child in type_children(source, ty) { self.read(child, scope, true, found); }
+                for child in type_children(source, ty) { self.read(child, scope, bound, found); }
                 for at in first..found.len() { found[at].invariant = true; }
             }
             _ => { for child in type_children(source, ty) { self.read(child, scope, bound, found); } }
@@ -272,7 +404,7 @@ impl Reader<'_> {
                 Some(argument) => self.read(*argument, scope, bound, found),
                 None => if parameters[position].lifetime {
                     if let Some(region) = self.region(scope, "", ty, position, bound) {
-                        found.push(Place { region, invariant: bound, own });
+                        found.push(Place { region, invariant: false, own, callable: false });
                     }
                 },
             }
@@ -312,9 +444,9 @@ impl Reader<'_> {
                     inner.lifetimes.insert(parameter.name.clone(), region);
                 }
             } else if let Some(argument) = argument {
-                inner.types.insert(parameter.name.clone(), (*argument, around));
+                inner.types.insert(parameter.name.clone(), (*argument, around, bound));
             } else if let Some(default) = parameter.default {
-                inner.types.insert(parameter.name.clone(), (default, around));
+                inner.types.insert(parameter.name.clone(), (default, around, bound));
             }
         }
         self.scope(inner)
@@ -356,7 +488,7 @@ fn header(source: &Program, implementation: &Impl) -> Scope {
     for parameter in &implementation.generics {
         if parameter.lifetime { scope.lifetimes.insert(parameter.name.clone(), Region::Header(parameter.name.clone())); }
     }
-    scope.types.insert("Self".to_string(), (implementation.target, 0usize));
+    scope.types.insert("Self".to_string(), (implementation.target, 0usize, false));
     scope
 }
 
@@ -378,7 +510,7 @@ fn reader<'a>(source: &'a Program, implementation: &'a Impl, trait_ty: TypeId, o
                 if parameter.constant { continue; }
                 // A default is written in the trait, where Self is the target too.
                 if let Some(ty) = path.args.get(position).copied().or(parameter.default) {
-                    method.types.insert(parameter.name.clone(), (ty, 0usize));
+                    method.types.insert(parameter.name.clone(), (ty, 0usize, false));
                 }
             }
         }
@@ -388,7 +520,7 @@ fn reader<'a>(source: &'a Program, implementation: &'a Impl, trait_ty: TypeId, o
         let name = parameter.name.clone();
         method.lifetimes.insert(name.clone(), if given { Region::Given(name) } else { Region::Free(name) });
     }
-    Reader { source, implementation, owner, given, scopes: vec![first, method], fresh: 0usize, orders: Orders::new() }
+    Reader { source, implementation, owner, given, scopes: vec![first, method], fresh: 0usize, lent: None, orders: Orders::new() }
 }
 
 /// Every parameter, then the result with its omitted lifetimes resolved.
@@ -402,7 +534,9 @@ fn signature(reader: &mut Reader<'_>, function: &Function) -> Vec<Vec<Place>> {
         if index == 0usize && parameter.name == "self" && matches!(reader.source.types[parameter.ty].kind, Type::Ref { .. }) {
             receiver = found.first().map(|place| place.region.clone());
         }
-        for place in &found { if place.own { inputs.insert(place.region.clone()); } }
+        for place in &found {
+            if place.own && !matches!(place.region, Region::Bound(_)) { inputs.insert(place.region.clone()); }
+        }
         result.push(found);
     }
     let elided = receiver.or_else(|| if inputs.len() == 1usize { inputs.first().cloned() } else { None });
@@ -425,6 +559,27 @@ fn signature(reader: &mut Reader<'_>, function: &Function) -> Vec<Vec<Place>> {
     }
     result.push(found);
     result
+}
+
+/// Whether a callable can stand for another as far as its own lifetimes go: each
+/// one that it holds for stands for one lifetime of the other.
+fn stands_for(actual: &[Place], wanted: &[Place]) -> bool {
+    let mut chosen: BTreeMap<usize, Region> = BTreeMap::new();
+    let mut taken: BTreeMap<usize, Region> = BTreeMap::new();
+    for (actual, wanted) in actual.iter().zip(wanted) {
+        let fixed = actual.invariant || wanted.invariant;
+        if let Region::Bound(number) = &actual.region {
+            if chosen.get(number).is_some_and(|region: &Region| *region != wanted.region) { return false; }
+            chosen.insert(*number, wanted.region.clone());
+            if fixed && !matches!(wanted.region, Region::Bound(_)) { return false; }
+        }
+        if let Region::Bound(number) = &wanted.region {
+            if !matches!(actual.region, Region::Bound(_)) { return false; }
+            if fixed && taken.get(number).is_some_and(|region: &Region| *region != actual.region) { return false; }
+            taken.insert(*number, actual.region.clone());
+        }
+    }
+    true
 }
 
 /// The given lifetimes that must outlive one another for some choice of the free
@@ -486,9 +641,11 @@ pub(super) fn check(source: &Program, implementation: &Impl, trait_ty: TypeId, o
         for (own, promise) in found[position].iter().zip(&given[position]) {
             let (long, short) = if input { (&promise.region, &own.region) } else { (&own.region, &promise.region) };
             order(&mut asked, long, short);
-            if own.invariant || promise.invariant { order(&mut asked, short, long); }
+            if own.invariant || promise.invariant || own.callable { order(&mut asked, short, long); }
         }
-        if !holds(&asked, &known) {
+        let fits = if input { stands_for(&given[position], &found[position]) }
+            else { stands_for(&found[position], &given[position]) };
+        if !fits || !holds(&asked, &known) {
             return Err(if input {
                 Diagnostic::new(actual.params[position].span, "E_TRAIT",
                     "implementation method input lifetime differs from trait signature")
