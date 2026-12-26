@@ -1,0 +1,9 @@
+// expect: value 42
+// witness: {}
+trait Make<T>: Sized { fn make(value: T) -> Self; }
+struct View<'a> { value: &'a i64 }
+impl<'a> Make<&'a i64> for View<'a> { fn make(value: &'a i64) -> Self { View { value } } }
+pub fn probe() -> i64 {
+    let n = 42i64;
+    *View::make(&n).value
+}

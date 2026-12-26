@@ -27,6 +27,8 @@ for mode in off on; do
         fi
     done <<'CASES'
 fixed_is_not_fresh|7:25|E_TRAIT Reader does not implement Read
+constructor_escape|9:5|E_BORROW text conflicts with shared borrow held by kept.label (created at 9:46)
+constructor_not_fresh|9:5|E_TRAIT Rec does not implement $std::convert::From
 shared_binder|4:12|E_UNSUPPORTED higher-ranked trait lifetime must occur once on a direct positional reference
 receiver_tied_to_argument|4:36|E_UNSUPPORTED regional trait arguments require an independently quantified receiver region
 argument_in_result|4:34|E_UNSUPPORTED regional trait arguments cannot determine method result regions
@@ -73,8 +75,9 @@ if [[ -n $rustc ]]; then
                 else
                     case "$name" in
                         fixed_is_not_fresh) reason='implementation of `Read` is not general enough' ;;
+                        constructor_not_fresh) reason='implementation of `From` is not general enough' ;;
                         fixed_assumption_is_not_fresh) reason='error[E0277]' ;;
-                        fixed_call_with_local) reason='error[E0597]' ;;
+                        fixed_call_with_local|constructor_escape) reason='error[E0597]' ;;
                         named_different|reject_header_lifetime|reject_header_record) reason='lifetime may not live long enough' ;;
                         wrong_impl_method_region|reject_holder_method_static) reason='error[E0308]' ;;
                         reject_holder_*|reject_qualified_open_*) reason='error[E0597]' ;;

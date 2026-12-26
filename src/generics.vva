@@ -2660,7 +2660,7 @@ pub(crate) fn select_implementation(
             continue;
         }
         let region = trait_regions::argument(source, path);
-        if !trait_regions::matches(region.as_ref(), bound.region())
+        if !trait_regions::matches(source, region.as_ref(), bound.region())
             && !bound.region().is_some_and(|requested: &trait_regions::Argument| {
                 region.is_none() && trait_regions::independent_type_argument(source, implementation, path, requested.position)
             }) { continue; }

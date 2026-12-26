@@ -15,7 +15,7 @@ count=0
 for mode in off on; do
     "$compiler" test "$suite" --library-dir "$library" --debug-assertions "$mode" \
         --inline-limit 0 --jobs 1 --no-store
-    for name in inherited-lifetime-unbounded constructor-explicit-borrow constructor-reference-bound-only; do
+    for name in inherited-lifetime-unbounded constructor-explicit-borrow constructor-reference-bound-only constructor-reference-impl; do
         ir=$work/$name.$mode.vvair
         "$compiler" ir "$suite/$name.vva" --library-dir "$library" --debug-assertions "$mode" \
             --inline-limit 0 --no-store --entry probe -o "$ir"
@@ -62,5 +62,5 @@ overlap-sized|5:1: E_TRAIT overlapping trait implementations; previous implement
 CASES
 done
 [[ $count == 38 ]]
-printf 'ok standard library bounds: 38 exact refusal owners and causes, 12 additional native/interpreter IR values across both configurations\n'
+printf 'ok standard library bounds: 38 exact refusal owners and causes, 16 additional native/interpreter IR values across both configurations\n'
 rm -rf -- "$work"
