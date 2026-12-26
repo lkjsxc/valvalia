@@ -1,0 +1,26 @@
+// expect: value 77
+// An implementation whose bound an operand surely fails does not count, so the
+// number takes the type that the one implementation left over asks for.
+use std::ops::{Add, AddAssign, Mul};
+trait Marker {}
+struct Plain;
+struct Marked;
+impl Marker for Marked {}
+struct Card<T>(T);
+impl<T> Add<u64> for Card<T> { type Output = usize; fn add(self, more: u64) -> usize { 10 * more as usize } }
+impl<T: Marker> Add<i32> for Card<T> { type Output = usize; fn add(self, more: i32) -> usize { more as usize } }
+struct Sum<T>(usize, T);
+impl<T> AddAssign<u64> for Sum<T> { fn add_assign(&mut self, more: u64) { self.0 += 10 * more as usize; } }
+impl<T> AddAssign<i32> for Sum<T> where T: Marker { fn add_assign(&mut self, more: i32) { self.0 += more as usize; } }
+impl<T> Mul<Card<T>> for u64 { type Output = usize; fn mul(self, _: Card<T>) -> usize { 5 * self as usize } }
+impl<T: Marker> Mul<Card<T>> for i32 { type Output = usize; fn mul(self, _: Card<T>) -> usize { self as usize } }
+pub fn probe() -> usize {
+    let free: usize = Card(Plain) + 2;
+    let marked: usize = Card(Marked) + 2;
+    let mut sum = Sum(0, Plain);
+    sum += 3;
+    let mut held = Sum(0, Marked);
+    held += 3;
+    let borrowed: usize = Card(&Marked) + 1;
+    free + marked + sum.0 + held.0 + borrowed + 2 * Card(Plain) + 2 * Card(Marked)
+}
