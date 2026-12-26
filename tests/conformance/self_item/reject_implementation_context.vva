@@ -1,0 +1,11 @@
+// expect: reject E_TYPE 7
+// witness: {"rustAccept":false,"rustCode":"E0308"}
+trait Make { type Item; fn make(&self) -> Self::Item; }
+struct Builder;
+impl Make for Builder {
+    type Item = (u64, bool);
+    fn make(&self) -> Self::Item { (3u8.into(), 1u8) }
+}
+pub fn probe() -> usize { 0 }
+// exact: $SOURCE:7:5: E_TYPE function result type differs: type mismatch: expected bool, found u8; help: make the expression and its declared context use the same type
+// diagnostics: 2
