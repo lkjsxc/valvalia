@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+fn labels<V: FromIterator<&'static str>>() -> V {
+    let text = String::from("ab c");
+    text.split(' ').collect()
+}
+pub fn probe() -> usize { 0 }
