@@ -6,3 +6,4 @@ pub fn probe() -> i32 {
     let item = second(&mut p.iter_mut(), &mut q.iter_mut()).unwrap();
     p[0] = 5; *item += 1; p[0]
 }
+// diagnostic: 6:1: E_BORROW a temporary value conflicts with exclusive borrow held by item (created at 6:16)

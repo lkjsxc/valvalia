@@ -5,3 +5,4 @@ struct Lent<'a, 'b> { inner: &'a mut IterMut<'b, i32> }
 impl<'a, 'b> Iterator for Lent<'a, 'b> { type Item = &'a mut i32; fn next(&mut self) -> Option<&'a mut i32> { self.inner.next() } }
 pub fn probe() -> i32 { let mut v = vec![1, 2]; let mut each = v.iter_mut();
     let item = Lent { inner: &mut each }.next().unwrap(); each.next(); *item }
+// diagnostic: 5:67: E_BORROW returned view differs from its declared source

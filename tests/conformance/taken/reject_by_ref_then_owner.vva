@@ -1,3 +1,4 @@
 // expect: reject E_BORROW
 // The borrowed iterator is used after its owner has advanced.
 pub fn probe() -> i32 { let mut v = vec![1, 2]; let mut each = v.iter_mut(); let lent = each.by_ref(); each.next(); lent.next(); 0 }
+// diagnostic: 3:104: E_BORROW each conflicts with exclusive borrow held by lent (created at 3:89)

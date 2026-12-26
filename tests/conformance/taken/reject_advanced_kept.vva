@@ -8,3 +8,4 @@ pub fn probe() -> i32 {
     items.push(4);
     *first
 }
+// diagnostic: 8:5: E_BORROW items conflicts with exclusive borrow held by each.rest::Some.0 (created at 5:20)

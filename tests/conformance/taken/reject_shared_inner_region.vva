@@ -6,3 +6,4 @@ pub fn probe() -> i32 {
     let item = keep(&mut held, &mut q).take().unwrap();
     q = 5; *item += 1; q
 }
+// diagnostic: 6:16: E_BORROW a call that takes a view out of its input needs one exact holder

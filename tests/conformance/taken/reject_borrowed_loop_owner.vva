@@ -9,3 +9,4 @@ pub fn probe() -> usize {
     }
     values[0]
 }
+// diagnostic: 7:9: E_BORROW values conflicts with exclusive borrow held by it.rest::Some.0 (created at 5:18)

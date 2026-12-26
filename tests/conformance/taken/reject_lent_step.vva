@@ -4,3 +4,4 @@ struct Each<'a> { inner: std::slice::IterMut<'a, i32> }
 impl<'a> Each<'a> { fn step(&mut self) -> Option<&mut i32> { self.inner.next() } }
 pub fn probe() -> i32 { let mut v = [1, 2]; let mut each = Each { inner: v.iter_mut() };
     let one = each.step().unwrap(); let two = each.step().unwrap(); std::mem::swap(one, two); 0 }
+// diagnostic: 6:47: E_BORROW each conflicts with exclusive borrow held by one (created at 6:15)

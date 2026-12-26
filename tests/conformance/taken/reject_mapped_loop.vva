@@ -9,3 +9,4 @@ pub fn probe() -> usize {
     }
     rows[0].number
 }
+// diagnostic: 7:9: E_BORROW rows[$].number conflicts with exclusive borrow held by the for loop (created at 6:14); help: finish the loop first, or read what the body needs before it

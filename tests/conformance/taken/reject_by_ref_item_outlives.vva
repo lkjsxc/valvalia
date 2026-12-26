@@ -1,3 +1,4 @@
 // expect: reject E_BORROW
 // An item that left through `by_ref` still borrows the elements.
 pub fn probe() -> i32 { let mut v = vec![1, 2]; let item = v.iter_mut().by_ref().next().unwrap(); v.push(3); *item }
+// diagnostic: 3:99: E_BORROW v conflicts with exclusive borrow held by item (created at 3:60)

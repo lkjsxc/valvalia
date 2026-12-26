@@ -7,3 +7,4 @@ pub fn probe() -> i32 {
     let item = step(&mut Pair { a: Some(&mut p), b: Some(&mut q) }).unwrap();
     q = 5; *item += 1; q
 }
+// diagnostic: 7:1: E_BORROW a temporary value conflicts with exclusive borrow held by item (created at 7:16)
