@@ -60,6 +60,7 @@ printf '\nmod absent { pub const thing: i64 = 0; }\n' >> "$work/poison-type-inva
 for name in ambiguous_inner ambiguous_outer ambiguous_pattern explicit_patterns grouped block_hidden; do
     sed '/^fn refusal()/d' "$work/cases/import_$name.vva" > "$work/${name//_/-}-valid.vva"
 done
+mv "$work/ambiguous-pattern-valid.vva" "$work/ambiguous-pattern-invalid.vva"
 sed '/^    fn x()/d' "$work/block-hidden-valid.vva" > "$work/block-projected-valid.vva"
 for name in outer_local macro_local type_local enum_glob; do
     sed '/^fn refusal()/d' "$work/cases/import_$name.vva" > "$work/${name//_/-}-valid.vva"
@@ -75,17 +76,15 @@ mkdir "$work/edit"
 head -c 32 /dev/urandom > "$work/edit-key"
 printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"probe","source":"{ 0i64 }"}]}' > "$work/edit-request"
 checks=0
-boundary_values=0
 refusals=0
 for mode in off on; do
     # Explicit binding modes in ambiguous globs are shared positive controls.
-    # The bare twin must remain blocked in the diagnostic report. Ordinary
-    # valvalia still admits that isolated root, unlike Rust; count those
-    # routes as a frontend boundary. The changed block projection now agrees
+    # The bare twin stays blocked in the diagnostic report, and its isolated
+    # root is refused below, as in Rust. The changed block projection agrees
     # with Rust because its newly visible inner import hides the outer local.
     # The changed pattern projection also agrees with Rust: the glob-visible
     # scalar constant makes the macro's bare `x` a constant pattern (value 0).
-    for name in "${valids[@]}" ambiguous-pattern; do
+    for name in "${valids[@]}"; do
         source="$work/$name-valid.vva"
         expected=42
         if [[ $name == block-projected ]]; then expected=22; fi
@@ -96,10 +95,7 @@ for mode in off on; do
             [[ $actual == "$expected" ]] || fail "$name valid $mode/$engine value"
             actual=$("$compiler" run "$work/$name-$mode.vvair" --entry probe --engine "$engine" --no-store 2> "$work/error") || fail "$name IR $mode/$engine"
             [[ $actual == "$expected" ]] || fail "$name IR $mode/$engine value"
-            case "$name" in
-                ambiguous-pattern) boundary_values=$((boundary_values + 2)) ;;
-                *) checks=$((checks + 2)) ;;
-            esac
+            checks=$((checks + 2))
         done
         # These cases exercise the corrected meaning rather than preserving
         # the baseline's inherited-local precedence or macro marked spelling.
@@ -179,7 +175,7 @@ for mode in off on; do
     done
     # Remove the unrelated capability refusal so the ordinary route must reach
     # ambiguity and absent lexical bindings themselves.
-    for name in ambiguity nonleak poison inner-ambiguity inner-poison; do
+    for name in ambiguity ambiguous-pattern nonleak poison inner-ambiguity inner-poison; do
         code=E_NAME
         if [[ $name == poison || $name == inner-poison ]]; then code=E_UNSUPPORTED; fi
         for engine in native interpreter; do
@@ -192,7 +188,6 @@ for mode in off on; do
     done
 done
 printf 'ok partial-import: both modes, exact slots/dependencies/causes/poison owners, %s source/IR value routes and %s execution/publication/edit/lookup refusals\n' "$checks" "$refusals"
-printf 'ok partial-import frontend boundaries: %s source/IR value routes, reported separately from Rust agreement\n' "$boundary_values"
 if [[ -n $baseline ]]; then
     printf 'ok partial-import baseline: unchanged accepted twins preserve exact ordinary IR in both modes and every prior ordinary primary diagnostic remains\n'
 fi
@@ -231,7 +226,7 @@ if [[ -n $witness ]]; then
                 esac
                 rust_verdicts=$((rust_verdicts + 1))
             done
-            cp "$work/ambiguous-pattern-valid.vva" "$work/rust.vva"
+            cp "$work/ambiguous-pattern-invalid.vva" "$work/rust.vva"
             printf '\nfn main() { println!("{}", probe()); }\n' >> "$work/rust.vva"
             if "$witness" --edition=2021 --crate-name partial_imports -C "debug-assertions=$mode" -C "opt-level=$level" "$work/rust.vva" -o "$work/rust" > "$work/rust-output" 2> "$work/rust-error"; then
                 fail "Rust accepted isolated bare ambiguous pattern $mode/$level"

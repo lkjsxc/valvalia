@@ -1,0 +1,7 @@
+// expect: value 42
+// witness: {"root":true}
+mod first { pub fn item() -> i64 { 1 } }
+mod second { pub const item: i64 = 2; }
+use first::*;
+use second::*;
+fn probe() -> i64 { let mut item = 41i64; item += 1; item }

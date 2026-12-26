@@ -1,0 +1,14 @@
+// expect: value 42
+// witness: {"root":true}
+mod first { pub fn item() -> i64 { 1 } }
+mod second { pub fn item() -> i64 { 2 } }
+use first::*;
+use second::*;
+fn parameter(mut item: i64) -> i64 { item += 1; item }
+fn probe() -> i64 {
+    let taken = { let mut item = 9; item += 1; item };
+    let shared = { let ref item = 10i64; *item };
+    let whole = { let item @ _ = 10i64; item };
+    let arm = match Some(5i64) { Some(mut item) => { item += 1; item }, None => 0 };
+    taken + shared + whole + arm + parameter(5)
+}

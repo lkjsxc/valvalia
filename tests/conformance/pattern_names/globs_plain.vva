@@ -1,0 +1,7 @@
+// expect: reject E_NAME
+// witness: {"root":true,"rustCode":"E0659"}
+mod first { pub fn item() -> i64 { 1 } }
+mod second { pub fn item() -> i64 { 2 } }
+use first::*;
+use second::*;
+fn probe() -> i64 { let item = 42i64; item }

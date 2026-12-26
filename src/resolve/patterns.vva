@@ -53,6 +53,15 @@ fn candidates(resolver: &Resolver<'_>) -> BTreeSet<String> {
     names
 }
 
+// An explicit binding never reads the name. Several glob imports of one name
+// refuse it only if the first of them is a constant or a constructor.
+fn hides_globs(resolver: &Resolver<'_>, scope: ModuleId, name: &str, span: Span) -> bool {
+    if resolver.generic_value(span, name) { return false; }
+    let Some(binding) = resolver.lookup_lexical(scope, name, Namespace::Value, span) else { return false; };
+    binding.ambiguous && !matches!(resolver.declarations[binding.declaration].item,
+        Item::Struct(_) | Item::Enum(_) | Item::Constant(_))
+}
+
 pub(super) fn resolve(program: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
     let (at_binding, refutable) = roles(program);
     let names = candidates(resolver);
@@ -65,7 +74,7 @@ pub(super) fn resolve(program: &mut Program, resolver: &Resolver<'_>) -> Result<
             Pattern::Bind { name, mutable, by_ref, .. } if !node.exact => {
                 let spelling = crate::ast::macros::source_name(name).to_string();
                 let explicit = *mutable || *by_ref || at_binding[id];
-                if names.contains(&spelling) {
+                if names.contains(&spelling) && !(explicit && hides_globs(resolver, scope, &spelling, span)) {
                     if let Some(path) = resolver.value_pattern(scope, &spelling, span)? {
                         if explicit {
                             return Err(Diagnostic::new(span, "E_TYPE",
@@ -97,6 +106,7 @@ pub(super) fn resolve(program: &mut Program, resolver: &Resolver<'_>) -> Result<
             let spelling = crate::ast::macros::source_name(&param.name).to_string();
             if !names.contains(&spelling) { continue; }
             let scope = program.types[param.ty].scope;
+            if param.mutable && hides_globs(resolver, scope, &spelling, param.span) { continue; }
             let Some(path) = resolver.value_pattern(scope, &spelling, param.span)? else { continue; };
             if param.mutable {
                 return Err(Diagnostic::new(param.span, "E_TYPE",

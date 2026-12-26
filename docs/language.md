@@ -802,7 +802,9 @@ Scalar reference matches read the referent and preserve mutable reborrows.
 A bare pattern name first looks for a visible constant or constructor, including
 imports, aliases and shorthand fields. This lookup also applies inside macros.
 A constant or unit constructor tests the value even when its name starts with a
-lowercase letter. A binding with `mut`, `ref` or `@` cannot shadow it. Ordinary
+lowercase letter. A binding with `mut`, `ref` or `@` cannot shadow it. If several
+glob imports supply the name, a plain name is refused as ambiguous, and an explicit
+binding is refused only if the first import is a constant or constructor. Ordinary
 locals can shadow other locals. An unresolved capital can bind in a plain `let`
 or a parameter. In a `match`, `if let`, `while let` or `let-else`, qualify a
 bare capitalized name or use an explicit binder such as `Other @ _`, `mut Other`

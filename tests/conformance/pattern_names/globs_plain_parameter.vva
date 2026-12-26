@@ -1,0 +1,8 @@
+// expect: reject E_NAME
+// witness: {"root":true,"rustCode":"E0659"}
+mod first { pub fn item() -> i64 { 1 } }
+mod second { pub fn item() -> i64 { 2 } }
+use first::*;
+use second::*;
+fn same(item: i64) -> i64 { item }
+fn probe() -> i64 { same(42) }
