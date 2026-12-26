@@ -1,0 +1,17 @@
+// expect: value 42
+// witness: {}
+struct Record {
+    #[cfg(test)]
+    test_only: i64,
+    #[cfg(any())]
+    value: Missing<Vec<u8>>,
+    #[cfg(all())]
+    value: i64,
+}
+struct Pair(#[cfg_attr(all(), cfg(any()))] Missing, i64, #[cfg(any())] bool, i64);
+enum Wrapper { A { #[cfg(any())] skipped: Missing, pair: Pair } }
+pub fn probe() -> i64 {
+    let record = Record { value: 42 };
+    let wrapper = Wrapper::A { pair: Pair(record.value, 2) };
+    match wrapper { Wrapper::A { pair } => pair.0 - pair.1 + 2 }
+}

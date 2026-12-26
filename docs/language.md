@@ -985,8 +985,11 @@ speculative syntax, token, macro and diagnostic state is discarded. Expanded
 attributes retain the complete authored wrapper for partial source replay and use
 the original payload tokens for diagnostics and include provenance. Selected
 unsupported payloads retain conservative refusals and producer footprints;
-inner cfg, conditional fields/variants and unsupported derive forms keep their
-existing boundaries.
+inner cfg, conditional variants and unsupported derive forms keep their existing
+boundaries. [Named and tuple fields](../tests/conformance/pass/cfg_fields.vva)
+in struct and enum declarations use the same predicates. Excluded fields are
+parsed for syntax and discarded before resolution and tuple numbering. Enabled
+fields still count toward constructor arity.
 
 Excluded declarations never enter resolution. Disabled declarations check recognized
 syntax with speculative syntax, token and macro state rolled back; unsupported grammar
