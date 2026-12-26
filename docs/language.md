@@ -3686,8 +3686,11 @@ items of the same form wherever T does. The first `None` or `Err` is the result,
 is not read past it, and an overflow before it [still traps](../tests/conformance/iterator_sum/trap_before_error.vva).
 An error type that holds a view, `&'static str` among them, is refused here
 (`E_BORROW`), though Rust accepts it: use an owned error, or collect into
-`Result<Vec<_>, _>` and sum that. Borrowed implementations such as
-`impl<'a> Sum<&'a M> for M` refuse under the regional trait argument rule. The result type of a sum or product
+`Result<Vec<_>, _>` and sum that. A [borrowed item implementation](../tests/conformance/iterator_sum/borrowed_items.vva)
+such as `impl<'a> Sum<&'a Row> for Total` takes an iterator by value and returns
+`Self`. Its `Iterator<Item = &'a Row>` bound uses the [same lifetime](../tests/conformance/iterator_sum/reject_borrowed_item_region.vva)
+as the trait argument. That lifetime is quantified independently of the receiver.
+The result type of a sum or product
 [types unsuffixed items](../tests/conformance/iterator_sum/open_items.vva), as in
 `(1..6).sum::<i64>()`. [Sum cases](../tests/conformance/iterator_sum/).
 
