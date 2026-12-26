@@ -1131,6 +1131,8 @@ parameter or field), a constant behind `&` is image data and the reference may b
 `fn first(v: &[i64]) -> &i64 { v.first().unwrap_or(&0) }`. Such a constant is built
 from scalar literals, operators, tuples, arrays, plain structs and named constants
 ([cases](../tests/conformance/let_temporaries/constant_leaves.vva)).
+Borrowing a [field or element](../tests/conformance/let_temporaries/constant_parts.vva)
+stores the whole constant in the image. A runtime index keeps its usual bounds check.
 Returning a [reference stored in a constant](../tests/conformance/let_temporaries/constant_reference_result.vva)
 uses the image of its referent. For a [borrow of an associated constant](../tests/conformance/let_temporaries/trait_constant_reference.vva)
 such as `&<T as Flag>::VALUE`, each instance uses the selected implementation's

@@ -16,7 +16,13 @@ impl Builder<'_, '_> {
             match &source.exprs[id].kind {
                 a::Expr::Borrow { mutable: false, value } => {
                     self.promoted.insert(*value);
-                    if !self.closed_constant(*value) { todo.push(*value); }
+                    // A field or an element borrows the enclosing storage.
+                    // Index evaluation stays at the use, even for a runtime key.
+                    let mut base = *value;
+                    while let a::Expr::Field { value, .. } | a::Expr::Index { value, .. } = &source.exprs[base].kind {
+                        base = *value;
+                    }
+                    if self.closed_constant(base) { self.promoted.insert(base); } else { todo.push(*value); }
                 }
                 // A path can itself denote a reference. Follow the initializer
                 // only once lookup has selected a constant, never a local.
