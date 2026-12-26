@@ -1489,7 +1489,13 @@ fn work(change: &mut Change) { change.write(1i64); change.write(2i64); }
 A borrower can read the payload and change its parts: assign a field, push to
 and pop from a `Vec`, insert into a map, or pass a loan of a part to a helper
 that does so. It cannot move, replace or drop the payload itself, here
-`self.state`, or return a reference into it. When the payload is a `Vec`,
+`self.state`, or return an exclusive reference into it. It can return a shared
+one, as in `fn name(&self) -> &str { self.state.name.as_str() }`, if what it
+refers to holds no linear value and no other reference and is not a `dyn`. So a
+`Vec<&str>` of such views can be read by a loop or an index, but `first()` and
+`sort()` on it are refused with the same message. While a view lives, the owner
+cannot be consumed or changed, also not by a method that
+[establishes a sealed invariant again](../tests/conformance/linear_loans/view_sealed_invariant_held.vva). When the payload is a `Vec`,
 `push` and `pop` change parts of it and `self.entries = Vec::new()` replaces
 it. A part can be replaced but not moved out without a replacement, as behind
 any other loan. The checker follows the loan through helpers, branches and views whose
