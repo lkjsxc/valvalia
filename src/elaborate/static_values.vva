@@ -22,7 +22,7 @@ struct Trace<'t> {
 }
 
 impl Compiler<'_> {
-    fn static_field(&self, owner: usize, step: &ir::Projection) -> bool {
+    pub(super) fn static_field(&self, owner: usize, step: &ir::Projection) -> bool {
         let Some(declaration) = self.nominal_declaration(owner) else { return false; };
         let ty = match (self.source.declarations[declaration].item, step) {
             (a::Item::Struct(index), ir::Projection::Field(at)) => self.source.structs[index].fields.get(*at).map(|field: &a::Field| field.ty),
