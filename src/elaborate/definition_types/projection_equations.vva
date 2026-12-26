@@ -21,7 +21,7 @@ fn bare_name(source: &a::Program, ty: a::TypeId) -> Option<String> {
     }
 }
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     // Equal receiver structure shares its projection result. This comparison
     // creates no equations: different unknowns and opaque projections remain
     // different, and equality of outputs never constrains their receivers.
@@ -205,6 +205,25 @@ impl Infer<'_, '_> {
         Ok(())
     }
 
+    /// Inside an implementation `Self::A` is the type that it gives A, not a name
+    /// with only the bounds that the trait declares.
+    pub(super) fn own_members(&mut self, implementation: &a::Impl, environment: &BTreeMap<String, Variable>) -> Result<()> {
+        for item in &implementation.associated {
+            let Some(written) = item.value else { continue; };
+            let Some(member) = environment.get(&format!("Self::{}", item.name)).copied() else { continue; };
+            if !item.generics.is_empty() { continue; }
+            let value = self.source_type(written, environment)?;
+            let member = self.root(member);
+            let value = self.root(value);
+            if member == value || !matches!(self.shape(member), Some(Shape::Projection(_, _, _, _)))
+                || self.occurs(member, value) { continue; }
+            let shape = self.shape(value);
+            let equations = self.join_roots(member, value, shape);
+            for (left, right) in equations { self.unify(left, right, item.span)?; }
+        }
+        Ok(())
+    }
+
     /// Whether a member still has no other type than itself.
     fn open_member(&self, value: Variable, receiver: Variable, key: &(a::DeclarationId, Vec<Variable>, String)) -> bool {
         match self.shape(value) {
@@ -350,7 +369,7 @@ impl Infer<'_, '_> {
                 });
             }
             if rigid { self.declared_bounds.push(self.trait_headers.len()); }
-            self.trait_headers.push((receiver, declaration, arguments, declared.clone()));
+            self.trait_headers.push(Recorded { receiver, declaration, arguments, environment: declared.clone() });
             for parent in &definition.bounds { pending.push((*parent, declared.clone())); }
         }
         Ok(())
@@ -389,7 +408,7 @@ impl Infer<'_, '_> {
             declared.insert(format!("Self::{}", associated.name), value);
         }
         self.declared_bounds.push(self.trait_headers.len());
-        self.trait_headers.push((receiver, declaration, arguments, declared.clone()));
+        self.trait_headers.push(Recorded { receiver, declaration, arguments, environment: declared.clone() });
         for parent in &definition.bounds {
             let mut names = declared.clone();
             self.trait_equations(receiver, "Self", *parent, &mut names, true)?;
@@ -443,11 +462,18 @@ impl Infer<'_, '_> {
         -> Result<bool> {
         let a::Type::Path(path) = self.source.types[bound].kind.clone() else { return Ok(false); };
         if path.args.is_empty() || !matches!(self.shape(argument), Some(Shape::Nominal(_, _) | Shape::Vec(_) | Shape::Slice(_)
-            | Shape::Array(_, _) | Shape::Atom(_) | Shape::Box(_))) { return Ok(false); }
+            | Shape::Array(_, _) | Shape::Atom(_) | Shape::Box(_) | Shape::Ref(_, _) | Shape::Rigid(_))) { return Ok(false); }
         let Some((declaration, arguments, _)) = self.trait_application(argument, &path, environment)? else { return Ok(false); };
         let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(false); };
+        // What the enclosing item states holds as well, for a type parameter above all.
+        for index in self.declared_bounds.clone() {
+            let Recorded { receiver: target, declaration: declared, arguments: stated, .. } = self.trait_headers[index].clone();
+            if declared == declaration && self.same_projection_receiver(target, argument)
+                && self.may_equal_arguments(&arguments, &stated) { return Ok(false); }
+        }
+        // A reference, a slice and an array have no head name: every candidate counts.
         let head = self.shape_head(argument);
-        let head = match &head { Some(head) => Some(head.as_str()), None => return Ok(false) };
+        let head = match &head { Some(head) => Some(head.as_str()), None => None };
         for candidate in self.implementations.trait_candidates_by_head(owner, head) {
             if !matches!(self.implementation_application_environment(candidate, argument, Some(arguments.as_slice()))?, Match::No) {
                 return Ok(false);
@@ -592,6 +618,22 @@ impl Infer<'_, '_> {
                 return self.solve_declared_predicate(id, receiver, owner, arguments, span),
             _ => {}
         }
+        let stated = self.stated_arguments(receiver, owner, arguments);
+        if !stated.is_empty() {
+            if stated.len() > 1usize {
+                for argument in arguments { self.watch_shape(*argument, id); }
+                return Ok(false);
+            }
+            // As with implementations, a pending operation types its result first.
+            for argument in arguments {
+                if self.shape(*argument).is_none() && self.pending_operation(*argument) {
+                    self.watch(*argument, id);
+                    return Ok(false);
+                }
+            }
+            for position in 0..arguments.len() { self.unify(arguments[position], stated[0usize][position], span)?; }
+            return Ok(true);
+        }
         let literal = self.open_literal(receiver);
         // A trait of the program without parameters only tells the type of a
         // number: `calc(3)` when usize alone implements the bound, or
@@ -603,7 +645,7 @@ impl Infer<'_, '_> {
         // An implementation for every callable applies to callable values and
         // to nothing else, whatever its header alone would match.
         let callable = self.callable_value(receiver);
-        let mut selected = None;
+        let mut selected: Option<(usize, Option<BTreeMap<String, Variable>>)> = None;
         for candidate in self.implementations.trait_candidates_by_head(owner, head_view) {
             if self.implementations.callable_blanket(candidate) != callable
                 && self.implementations.accepts_callables(owner) { continue; }
@@ -613,10 +655,16 @@ impl Infer<'_, '_> {
                 Match::Yes(environment) => Some(environment),
                 Match::Deferred => None,
             };
-            if selected.is_some() {
-                self.watch_shape(receiver, id);
-                for argument in arguments { self.watch_shape(*argument, id); }
-                return Ok(false);
+            if let Some((first, _)) = &selected {
+                // Of two headers that match, one whose bounds a part of the
+                // receiver surely fails does not count.
+                let first = *first;
+                if self.receiver_fails(candidate, receiver)? { continue; }
+                if !self.receiver_fails(first, receiver)? {
+                    self.watch_shape(receiver, id);
+                    for argument in arguments { self.watch_shape(*argument, id); }
+                    return Ok(false);
+                }
             }
             selected = Some((candidate, matched));
         }
@@ -664,6 +712,51 @@ impl Infer<'_, '_> {
         Ok(true)
     }
 
+    /// The arguments that bounds of the enclosing item give this trait for the
+    /// receiver, as `where W<T>: Put<u64>`. As in Rust they come before every
+    /// implementation, except a bound that names no parameter, and the header
+    /// of the implementation around the item is no bound.
+    pub(super) fn stated_arguments(&self, receiver: Variable, owner: usize, arguments: &[Variable]) -> Vec<Vec<Variable>> {
+        let mut found: Vec<Vec<Variable>> = Vec::new();
+        if arguments.is_empty() { return found; }
+        for position in 0..self.declared_bounds.len() {
+            if position >= self.own_bounds.0 && position < self.own_bounds.1 { continue; }
+            let Recorded { receiver: target, declaration, arguments: stated, .. } = &self.trait_headers[self.declared_bounds[position]];
+            if !matches!(self.source.declarations[*declaration].item, a::Item::Trait(index) if index == owner)
+                || !self.same_projection_receiver(*target, receiver) || !self.may_equal_arguments(arguments, stated) { continue; }
+            let mut parts = vec![*target];
+            parts.extend_from_slice(stated);
+            if !self.lifetime_bounds.contains(&position) && !self.names_parameter(parts) { continue; }
+            let mut known = false;
+            for earlier in &found { if self.same_trait_arguments(earlier, stated) { known = true; } }
+            if !known { found.push(stated.clone()); }
+        }
+        found
+    }
+
+    fn names_parameter(&self, parts: Vec<Variable>) -> bool {
+        let mut pending = parts;
+        let mut seen = BTreeSet::<Variable>::new();
+        while let Some(part) = pending.pop() {
+            let root = self.definition.root(part);
+            if !seen.insert(root) { continue; }
+            match self.shape(root) {
+                Some(Shape::Rigid(_) | Shape::ConstantRigid(_)) => return true,
+                Some(shape) => { for child in shape.children() { pending.push(child); } }
+                None => {}
+            }
+        }
+        false
+    }
+
+    /// Whether a part of the receiver surely fails a bound of this implementation.
+    fn receiver_fails(&mut self, candidate: usize, receiver: Variable) -> Result<bool> {
+        match self.implementation_environment(candidate, receiver)? {
+            Match::Yes(environment) => self.arguments_excluded(candidate, &environment),
+            _ => Ok(false),
+        }
+    }
+
     // A parameter has no implementation to ask. The one bound its declaration
     // states for the trait types the caller's open arguments: with
     // `V: FromIterator<u64>`, collecting into V makes the items u64. Two bounds
@@ -672,7 +765,7 @@ impl Infer<'_, '_> {
         owner: usize, arguments: &[Variable], span: a::Span) -> Result<bool> {
         let mut bounds = self.associated_member_bounds(receiver, owner)?;
         for index in self.declared_bounds.clone() {
-            let (target, declared, stated, _) = self.trait_headers[index].clone();
+            let Recorded { receiver: target, declaration: declared, arguments: stated, .. } = self.trait_headers[index].clone();
             if matches!(self.source.declarations[declared].item, a::Item::Trait(index) if index == owner)
                 && self.same_projection_receiver(target, receiver) { bounds.push(stated); }
         }
@@ -913,6 +1006,69 @@ impl Infer<'_, '_> {
         Ok(true)
     }
 
+    /// A member of `I::IntoIter` as the bounds declare it that `I::IntoIter` has in
+    /// its own trait. A call reads those bounds in its header. If the header's
+    /// parameter becomes I only later, as in `for v in i`, they are read here.
+    fn declared_member(&mut self, receiver: Variable, declaration: a::DeclarationId, arguments: &[Variable],
+        member: &str, result: Variable, span: a::Span) -> Result<bool> {
+        let Some(Shape::Projection(owner, name, base, given)) = self.shape(receiver) else { return Ok(false); };
+        let a::Item::Trait(index) = self.source.declarations[owner].item else { return Ok(false); };
+        let definition = self.source.traits[index].clone();
+        if definition.generics.len() != given.len() { return Ok(false); }
+        let mut bounds = Vec::new();
+        for associated in &definition.associated {
+            if associated.name == name && associated.generics.is_empty() { bounds = associated.bounds.clone(); }
+        }
+        if bounds.is_empty() { return Ok(false); }
+        let mut environment = BTreeMap::new();
+        environment.insert("Self".to_string(), base);
+        environment.insert(format!("$family::trait:{index}"), base);
+        for position in 0..given.len() { environment.insert(definition.generics[position].name.clone(), given[position]); }
+        for associated in &definition.associated {
+            if !associated.generics.is_empty() { continue; }
+            let value = self.qualified_projection(base, owner, &given, &associated.name, span);
+            environment.insert(format!("Self::{}", associated.name), value);
+        }
+        if !self.declares_trait(receiver, &bounds, &environment, declaration, arguments)? { return Ok(false); }
+        let root = self.projection_receiver(receiver);
+        let key = self.projection_key(root, declaration, arguments, member);
+        let previous = self.projections[root].get(&key).copied();
+        // A binding equates the member itself, not the open type that waits for it:
+        // that one may already be a number.
+        let mut value = previous;
+        if let Some(open) = previous { if self.shape(open).is_none() { value = None; } }
+        let value = match value {
+            Some(value) => value,
+            None => {
+                let value = self.shaped(Shape::Projection(declaration, member.to_string(), receiver, arguments.to_vec()));
+                self.projections[root].insert(key, value);
+                value
+            }
+        };
+        for bound in &bounds { self.member_bound_equations(receiver, *bound, &environment)?; }
+        if let Some(open) = previous { self.unify(open, value, span)?; }
+        self.unify(result, value, span)?;
+        Ok(true)
+    }
+
+    /// Whether these bounds or their supertraits name a trait with these arguments.
+    fn declares_trait(&mut self, receiver: Variable, bounds: &[a::TypeId], environment: &BTreeMap<String, Variable>,
+        declaration: a::DeclarationId, arguments: &[Variable]) -> Result<bool> {
+        let mut pending: Vec<(a::TypeId, BTreeMap<String, Variable>)> = Vec::new();
+        for bound in bounds { pending.push((*bound, environment.clone())); }
+        let mut seen: Vec<(a::DeclarationId, Vec<Variable>)> = Vec::new();
+        while let Some((bound, names)) = pending.pop() {
+            let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
+            let Some((stated, given, declared)) = self.trait_application(receiver, &path, &names)? else { continue; };
+            if stated == declaration && self.same_trait_arguments(&given, arguments) { return Ok(true); }
+            if seen.iter().any(|(owner, previous)| *owner == stated && self.same_trait_arguments(previous, &given)) { continue; }
+            seen.push((stated, given));
+            let a::Item::Trait(index) = self.source.declarations[stated].item else { continue; };
+            for parent in &self.source.traits[index].bounds { pending.push((*parent, declared.clone())); }
+        }
+        Ok(false)
+    }
+
     pub(super) fn solve_projection(
         &mut self,
         id: usize,
@@ -945,6 +1101,8 @@ impl Infer<'_, '_> {
         }
         let count = self.source.traits[trait_index].generics.len();
         if trait_arguments.len() < count { return Ok(false); }
+        if trait_arguments.len() == count && matches!(shape, Shape::Projection(_, _, _, _))
+            && self.declared_member(receiver, declaration, trait_arguments, member, result, span)? { return Ok(true); }
         let family_arguments = &trait_arguments[count..];
         let trait_arguments = &trait_arguments[..count];
         let head = self.shape_head(receiver);

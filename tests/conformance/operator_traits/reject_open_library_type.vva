@@ -1,0 +1,12 @@
+// expect: reject E_TYPE 9
+// witness: {"rustAccept":true}
+// The library declares less than Rust does. Rust has Debug for a range, so
+// there the first implementation counts too and i32 selects it. The other one
+// must not be chosen here because the library leaves that out.
+use std::ops::Add;
+struct Card<T>(T);
+pub fn probe() -> usize {
+    Card(0u8..3u8) + 2
+}
+impl<T: std::fmt::Debug> Add<i32> for Card<T> { type Output = usize; fn add(self, more: i32) -> usize { more as usize } }
+impl<T> Add<u64> for Card<T> { type Output = usize; fn add(self, more: u64) -> usize { 10 * more as usize } }

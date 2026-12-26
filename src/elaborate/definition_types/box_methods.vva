@@ -5,7 +5,7 @@ use super::super::generic_check::BuiltinMethod;
 use super::super::primitive_methods::candidates;
 use super::super::reference_methods::authored;
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     /// What an index applies to: below every reference and box for
     /// which the program does not implement Index. A range has no trait.
     pub(super) fn indexed_receiver(&mut self, source: Variable, range: bool, location: (usize, a::Span))

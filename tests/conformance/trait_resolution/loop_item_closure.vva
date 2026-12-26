@@ -1,0 +1,44 @@
+// expect: value 1234567
+// witness: {}
+// The item of a loop over a type parameter has the type its bound states, so a
+// closure or a method that uses the item needs no written type.
+struct Row { count: usize }
+impl Row { fn with<F: Fn(usize) -> usize>(&self, step: F) -> usize { step(self.count) } }
+fn owned<I: IntoIterator<Item = Row>>(rows: I) -> usize {
+    let mut total = 0;
+    for row in rows { total += row.with(|n| n + 1); }
+    total
+}
+fn converted<I: IntoIterator<Item = Row>>(rows: I) -> usize {
+    let mut total = 0;
+    for row in IntoIterator::into_iter(rows) { total += row.with(|n| n + 1); }
+    total
+}
+fn lent<'a, I>(rows: I) -> usize where I: IntoIterator<Item = &'a Row> {
+    let mut total = 0;
+    for row in rows { total += row.with(|n| n + 1); }
+    total
+}
+fn hidden() -> impl IntoIterator<Item = Row> { vec![Row { count: 3 }] }
+fn pairs<I: IntoIterator<Item = (u8, u64)>>(items: I) -> u64 {
+    let mut total = 0;
+    for (left, right) in items { total += Some(right).map(|n| n * 2).unwrap() + left as u64; }
+    total
+}
+// The first item is a number whose type only the bound tells.
+fn last<I: IntoIterator<Item = u64>>(items: I) -> u64 {
+    let mut kept = 0;
+    for item in items { kept = item; }
+    kept << 33 >> 33
+}
+fn nested<A: IntoIterator>(rows: A) -> u64 where A::Item: IntoIterator<Item = u64> {
+    let mut total = 0;
+    for row in rows { for item in row { total += Some(item).map(|n| n + 1).unwrap(); } }
+    total
+}
+pub fn probe() -> usize {
+    let mut shown = owned(vec![Row { count: 0 }]) * 1000000 + converted([Row { count: 1 }]) * 100000;
+    shown += lent(&vec![Row { count: 2 }]) * 10000;
+    for row in hidden() { shown += row.with(|n| n + 1) * 1000; }
+    shown + pairs([(1, 2)]) as usize * 100 + last([5, 6]) as usize * 10 + nested([[1], [4]]) as usize
+}

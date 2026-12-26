@@ -106,6 +106,9 @@ fn rust_bindings(input: &Path, text: String) -> String {
         // rustc has neither. The native checker enforces both on the original source.
         out = out.replace(" linear struct ", "        struct ").replace(" sealed struct ", "        struct ");
     }
+    if input.ends_with("src/elaborate/selector.vva") {
+        out = out.replace(" sealed struct ", "        struct ").replace(" sealed(Declared) enum ", "                  enum ");
+    }
     if input.ends_with("src/check.vva") {
         out.push_str("\n#[path = \"check/driver.rs\"]\npub(crate) mod driver;\n");
     }

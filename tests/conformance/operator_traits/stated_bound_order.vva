@@ -1,0 +1,39 @@
+// expect: value 3103103103
+// witness: {}
+// Which operator bound of an item answers, and when the implementations do.
+use std::ops::{Add, Mul};
+#[derive(Clone, Copy)]
+struct M;
+impl Add<u64> for M { type Output = usize; fn add(self, _: u64) -> usize { 10 } }
+impl Add<i32> for M { type Output = usize; fn add(self, _: i32) -> usize { 3 } }
+struct W<T>(T);
+impl<T> Add<u64> for W<T> { type Output = usize; fn add(self, _: u64) -> usize { 10 } }
+impl<T> Add<i32> for W<T> { type Output = usize; fn add(self, _: i32) -> usize { 3 } }
+impl<T> Mul<W<T>> for f64 { type Output = usize; fn mul(self, _: W<T>) -> usize { 10 } }
+impl<T> Mul<W<T>> for f32 { type Output = usize; fn mul(self, _: W<T>) -> usize { 3 } }
+// The trait that an implementation is for is no premise of its methods.
+trait Step: Sized + Add<u64, Output = usize> { fn step(self) -> usize; }
+impl Step for M { fn step(self) -> usize { self + 1 } }
+#[derive(Clone, Copy)]
+struct V(i64);
+impl Mul<i64> for V { type Output = V; fn mul(self, k: i64) -> V { if k > 5 { self * 2 } else { V(self.0 * k) } } }
+impl Mul<i32> for V { type Output = V; fn mul(self, k: i32) -> V { V(self.0 * k as i64 + 100) } }
+// A bound without a parameter does not win over the implementations.
+fn fixed() -> usize where M: Add<u64, Output = usize> { M + 1 }
+// The only bound of a parameter does.
+fn only<T>(value: W<T>) -> usize where W<T>: Add<u64, Output = usize> { value + 1 }
+// Among two the literal chooses its default.
+fn both<T>(value: W<T>) -> usize where W<T>: Add<u64, Output = usize> + Add<i32, Output = usize> { value + 1 }
+// A literal on the left takes the type that the bound names.
+fn left<T>(value: W<T>) -> usize where f32: Mul<W<T>, Output = usize> { 2.0 * value }
+trait Has { type Part: Add<u64, Output = usize>; }
+impl Has for u8 { type Part = M; }
+// A written bound comes before the one that the associated type promises.
+fn part<H: Has>(value: H::Part) -> usize where H::Part: Add<i32, Output = usize> { value + 1 }
+fn promised<H: Has>(value: H::Part) -> usize { value + 1 }
+pub fn probe() -> usize {
+    let own = (V(3) * 6i64).0 as usize - 103;
+    assert_eq!(own, 3);
+    M.step() * 1000000000 + only(W('a')) * 10000000 + fixed() * 1000000
+        + promised::<u8>(M) * 10000 + part::<u8>(M) * 1000 + only(W(1u8)) * 10 + both(W(1u8)) * 1 + (left(W(1u8)) - 3) * 1
+}

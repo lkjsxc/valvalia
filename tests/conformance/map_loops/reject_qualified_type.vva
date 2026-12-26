@@ -1,0 +1,8 @@
+// expect: reject E_TYPE 6
+// witness: {"rustAccept":false,"rustCode":"E0308"}
+use std::collections::BTreeMap;
+pub fn probe() -> i64 {
+    let mut tree: BTreeMap<i64, i64> = BTreeMap::new();
+    for (_, value) in <&mut BTreeMap<u8, i64> as IntoIterator>::into_iter(&mut tree) { *value += 1; }
+    0
+}

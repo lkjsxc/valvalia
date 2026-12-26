@@ -1,0 +1,37 @@
+// expect: value 1311111100
+// witness: {}
+// A bound of the enclosing item on W<T> tells the argument of the trait before
+// the implementations and the operands do, also through a supertrait. A bound
+// that names no parameter does not. A lifetime parameter counts.
+struct W<T>(T);
+trait Put<X> { fn put(&self, by: X) -> u64; }
+impl<T> Put<u64> for W<T> { fn put(&self, by: u64) -> u64 { 1 } }
+impl<T> Put<i32> for W<T> { fn put(&self, by: i32) -> u64 { 3 } }
+impl<T> Put<&str> for W<T> { fn put(&self, by: &str) -> u64 { 1 } }
+impl<T> Put<&String> for W<T> { fn put(&self, by: &String) -> u64 { 3 } }
+trait Get<X> { fn get(&self) -> X; }
+impl<T> Get<u64> for W<T> { fn get(&self) -> u64 { 1 } }
+impl<T> Get<u8> for W<T> { fn get(&self) -> u8 { 3 } }
+trait Both: Put<u64> {}
+impl<T> Both for W<T> {}
+struct Hold<T>(W<T>);
+impl<T> Hold<T> where W<T>: Put<u64> { fn held(&self) -> u64 { self.0.put(1) } }
+
+fn dot<T>(row: &W<T>) -> u64 where W<T>: Put<u64> { row.put(1) }
+fn path<T>(row: &W<T>) -> u64 where W<T>: Put<u64> { Put::put(row, 1) }
+fn text<'a, T>(row: &W<T>, by: &'a String) -> u64 where W<T>: Put<&'a str> { row.put(by) }
+fn result<T>(row: &W<T>) -> u64 where W<T>: Get<u64> { let found = row.get(); found as u64 }
+fn parent<T>(row: &W<T>) -> u64 where W<T>: Both { row.put(1) }
+struct View<'a>(&'a str);
+impl<'a> Put<u64> for View<'a> { fn put(&self, by: u64) -> u64 { 1 } }
+impl<'a> Put<i32> for View<'a> { fn put(&self, by: i32) -> u64 { 3 } }
+fn view<'a>(row: &View<'a>) -> u64 where View<'a>: Put<u64> { row.put(1) }
+fn fixed(row: &W<u8>) -> u64 where W<u8>: Put<u64> { row.put(1) }
+
+pub fn probe() -> u64 {
+    let row = W(1u8);
+    let name = String::from("x");
+    dot(&row) * 100 + path(&row) * 1000 + text(&row, &name) * 10000 + result(&row) * 100000
+        + parent(&row) * 1000000 + Hold(W(1u8)).held() * 10000000 + fixed(&row) * 100000000
+        + view(&View("a")) * 1000000000
+}

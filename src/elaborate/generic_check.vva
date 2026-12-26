@@ -2106,8 +2106,9 @@ impl super::Builder<'_, '_> {
             if !arguments.is_empty() { arguments.push_str(", "); }
             arguments.push_str(&self.compiler.display_type(argument));
         }
-        let missing = err(span, "E_TRAIT", &format!("{} does not implement {owner}<{}>, which this call of {name} needs",
-            self.compiler.display_type(base), arguments));
+        if !arguments.is_empty() { arguments = format!("<{arguments}>"); }
+        let missing = err(span, "E_TRAIT", &format!("{} does not implement {owner}{arguments}, which this call of {name} needs",
+            self.compiler.display_type(base)));
         if !self.compiler.satisfies_identity(base, identity) { return Err(missing); }
         let Some(witness) = self.compiler.implementation_witness(base, identity) else { return Err(missing); };
         let Some(method) = crate::generics::implementation_method(self.compiler.source, witness.implementation, name)

@@ -1,0 +1,751 @@
+//! Which declaration types the operand of an operator or an index.
+//!
+//! The answer is a function of what the checked item and the program declare and
+//! of the two operand types at the site. What inference records for calls and for
+//! other uses stays out of reach: `Declared` is sealed, made once per item before
+//! its body is visited, and nothing outside this module makes one or adds to it.
+//! Still trusted: the rule in `select`.
+use super::{Result, a, definition_types};
+use super::numeric_operators::{self as contracts, Operator};
+use crate::generics::ImplementationIndex;
+use crate::resolve::Resolver;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Literal { None, Integer, Float }
+
+/// A closed type. It names no variable of inference.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Term {
+    /// Not known at the site. Equal numbers are the same type.
+    Hole(Literal, usize),
+    /// A part of a declaration that only inference can work out.
+    Open,
+    /// A parameter of the implementation being compared.
+    Parameter(String),
+    Of(Head, Vec<Term>),
+}
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Head {
+    Atom(String),
+    Rigid(String),
+    Constant(usize),
+    ConstantRigid(String),
+    /// The receiver comes first, then the arguments of the trait and the member.
+    Projection(a::DeclarationId, String),
+    Source(a::TypeId),
+    Dyn(usize),
+    Function(a::CallableForm),
+    Opaque(a::TypeId, Vec<String>),
+    Vec,
+    Box,
+    Ref(bool),
+    Slice,
+    Array,
+    Tuple,
+    Nominal(a::DeclarationId),
+    Closure(a::ExprId),
+    FunctionItem(usize),
+    Never,
+}
+
+/// What the headers of one item state, before its body is visited.
+#[derive(Clone)]
+pub(super) struct Header {
+    /// Receiver, trait and arguments of each bound, with its supertraits.
+    pub bounds: Vec<(Term, a::DeclarationId, Vec<Term>)>,
+    /// Associated types that an equality binding fixes, such as `Item = u32`.
+    pub equalities: Vec<(Term, Term)>,
+}
+impl Header {
+    pub(super) fn empty() -> Header { Header { bounds: Vec::new(), equalities: Vec::new() } }
+}
+
+/// One operator. `early` is the receiver as it was known when the operator was
+/// read: Rust applies a bound of the item at that moment, inference may do so later.
+pub(super) sealed struct Site { operation: Operator, receiver: Term, operand: Term, early: Term }
+impl Site {
+    pub(super) fn at(operation: Operator, receiver: Term, operand: Term, early: Term) -> Site { Site { operation, receiver, operand, early } }
+    fn operation(&self) -> Operator { self.operation }
+    fn receiver(&self) -> &Term { &self.receiver }
+    fn operand(&self) -> &Term { &self.operand }
+    fn early(&self) -> &Term { &self.early }
+}
+
+pub(super) sealed(Declared) enum Choice {
+    Nothing,
+    /// The answer depends on a type that is still open.
+    Wait,
+    Ambiguous,
+    /// A bound of the item: what it says of a receiver with open parts, and the
+    /// arguments of its trait.
+    Stated(Option<Term>, Vec<Term>),
+    Implementation(usize),
+    /// The scalar type of a literal receiver, such as f64 for `2.0 * v`.
+    Scalar(String),
+}
+impl Choice {
+    fn nothing(&self) -> bool { matches!(self, Self::Nothing) }
+    pub(super) fn ambiguous(&self) -> bool { matches!(self, Self::Ambiguous) }
+    pub(super) fn stated(&self) -> Option<(Option<Term>, Vec<Term>)> {
+        if let Self::Stated(receiver, arguments) = self { Some((receiver.clone(), arguments.clone())) } else { None }
+    }
+    pub(super) fn implementation(&self) -> Option<usize> { if let Self::Implementation(index) = self { Some(*index) } else { None } }
+    pub(super) fn scalar(&self) -> Option<String> { if let Self::Scalar(name) = self { Some(name.clone()) } else { None } }
+}
+
+pub(super) sealed struct Declared<'d> {
+    source: &'d a::Program,
+    names: &'d Resolver<'d>,
+    implementations: &'d ImplementationIndex,
+    header: Header,
+}
+
+/// Type one item. The only place that makes a view: from the item's headers,
+/// before its body is visited.
+pub(super) fn checked_item(source: &a::Program, names: &Resolver<'_>, implementations: &ImplementationIndex,
+    index: usize, capture_references: bool) -> Result<definition_types::DefinitionTypes> {
+    let header = definition_types::header(source, names, implementations, index)?;
+    let declared = Declared::of(source, names, implementations, header);
+    unchanging(&declared);
+    definition_types::infer(source, names, implementations, index, capture_references, &declared)
+}
+
+/// A shared view must not change either: a Cell anywhere below it is refused here.
+fn unchanging<T: Sync>(_view: &T) {}
+
+enum Fit { No, Open, Yes }
+
+/// Bind the parameters of a declared pattern to a type of the site. One known
+/// difference decides, whatever else is open.
+fn matches(pattern: &Term, actual: &Term, bound: &mut BTreeMap<String, Term>) -> Fit {
+    let mut pending = vec![(pattern.clone(), actual.clone())];
+    let mut open = false;
+    while let Some((pattern, actual)) = pending.pop() {
+        if let Term::Parameter(name) = &pattern {
+            let previous = bound.get(name).cloned();
+            if let Some(previous) = previous { pending.push((previous, actual)); }
+            else { bound.insert(name.clone(), actual); }
+            continue;
+        }
+        if same(&pattern, &actual) { continue; }
+        match (pattern, actual) {
+            (Term::Of(left, first), Term::Of(right, second)) => {
+                if left != right || first.len() != second.len() { return Fit::No; }
+                for index in 0..first.len() { pending.push((first[index].clone(), second[index].clone())); }
+            }
+            (Term::Hole(kind, _), Term::Of(head, _)) | (Term::Of(head, _), Term::Hole(kind, _)) => {
+                if !literal_fits(kind, &head) { return Fit::No; }
+                open = true;
+            }
+            _ => open = true,
+        }
+    }
+    if open { Fit::Open } else { Fit::Yes }
+}
+
+/// Identity. Nothing is known to equal an open part, not even another one.
+fn same(left: &Term, right: &Term) -> bool {
+    match (left, right) {
+        (Term::Hole(_, left), Term::Hole(_, right)) => left == right,
+        (Term::Of(left, first), Term::Of(right, second)) => left == right && all_same(first, second),
+        _ => false,
+    }
+}
+fn all_same(left: &[Term], right: &[Term]) -> bool {
+    if left.len() != right.len() { return false; }
+    for index in 0..left.len() { if !same(&left[index], &right[index]) { return false; } }
+    true
+}
+fn literal_fits(kind: Literal, head: &Head) -> bool {
+    match kind {
+        Literal::None => true,
+        Literal::Integer => matches!(head, Head::Atom(name) if definition_types::integer_name(name)),
+        Literal::Float => matches!(head, Head::Atom(name) if name == "f32" || name == "f64"),
+    }
+}
+/// Whether the operand can still be the declared argument. Either side may be open.
+fn operand_fits(operand: &Term, argument: &Term) -> bool {
+    match (operand, argument) {
+        (Term::Of(left, first), Term::Of(right, second)) => {
+            if left != right || first.len() != second.len() { return false; }
+            for index in 0..first.len() { if !operand_fits(&first[index], &second[index]) { return false; } }
+            true
+        }
+        (Term::Hole(kind, _), Term::Of(head, _)) | (Term::Of(head, _), Term::Hole(kind, _)) => literal_fits(*kind, head),
+        (Term::Hole(left, _), Term::Hole(right, _)) => left == right || *left == Literal::None || *right == Literal::None,
+        _ => true,
+    }
+}
+fn arguments_fit(operation: Operator, operand: &Term, arguments: &[Term]) -> bool {
+    if !operation.rhs_parameter() { return arguments.is_empty(); }
+    arguments.len() == 1usize && operand_fits(operand, &arguments[0usize])
+}
+fn operands(site: &Site) -> Vec<Term> {
+    if site.operation().rhs_parameter() { vec![site.operand().clone()] } else { Vec::new() }
+}
+
+/// Whether a stated bound wins over the implementations.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Weight { Own, Global, Unclear }
+struct Stated { receiver: Term, arguments: Vec<Term>, weight: Weight }
+/// Bounds that look the same may still differ in a lifetime. Then both stay.
+fn distinct(bounds: &mut Vec<Stated>, bound: Stated, regional: bool) {
+    if regional || !bounds.iter().any(|previous| same(&previous.receiver, &bound.receiver) && all_same(&previous.arguments, &bound.arguments)) {
+        bounds.push(bound);
+    }
+}
+/// Whether a part is one that only inference can work out.
+fn pending(term: &Term) -> bool {
+    match term { Term::Of(_, parts) => parts.iter().any(pending), Term::Hole(_, _) => false, _ => true }
+}
+/// Whether a type could have become the other one while its literals were open.
+fn literals_apart(left: &Term, right: &Term) -> bool {
+    let (Term::Of(first, before), Term::Of(second, after)) = (left, right) else { return false; };
+    if first != second {
+        return literal_fits(Literal::Integer, first) && literal_fits(Literal::Integer, second)
+            || literal_fits(Literal::Float, first) && literal_fits(Literal::Float, second);
+    }
+    if before.len() != after.len() { return false; }
+    for index in 0..before.len() { if !literals_apart(&before[index], &after[index]) { return false; } }
+    true
+}
+/// Whether no part of a type is open.
+fn known(term: &Term) -> bool {
+    match term { Term::Of(_, parts) => parts.iter().all(known), _ => false }
+}
+
+impl<'d> Declared<'d> {
+    fn of(source: &'d a::Program, names: &'d Resolver<'d>, implementations: &'d ImplementationIndex, header: Header) -> Declared<'d> {
+        Declared { source, names, implementations, header }
+    }
+
+    /// The bounds that the item states, then the implementations. A stated bound
+    /// that names a parameter wins. One without a parameter only repeats what the
+    /// implementations say, so it answers where they do not. It asks the host for nothing:
+    /// tools/selector-test.py checks a copy with `#[authority()]` here, because the
+    /// stored seed refuses library code that this function reaches under that ceiling.
+    pub(super) fn select(&self, site: &Site) -> Choice {
+        let operation = site.operation();
+        let Ok((declaration, owner)) = contracts::declaration(self.source, self.names, operation, a::Span::default())
+            else { return Choice::Nothing; };
+        if matches!(site.receiver(), Term::Hole(Literal::None, _)) { return Choice::Wait; }
+        let mut written: Vec<Stated> = Vec::new();
+        for (target, stated, arguments) in &self.header.bounds {
+            if *stated != declaration { continue; }
+            let bound = Stated { receiver: target.clone(), arguments: arguments.clone(), weight: self.weight(declaration, target, arguments) };
+            if self.receives(site, target) { distinct(&mut written, bound, self.regional(declaration, target, arguments)); continue; }
+            if bound.weight == Weight::Global || !known(target) { continue; }
+            // The bound fixes the open parts of the receiver, as `P<T, u8>: Add<u64>`
+            // does for `P(t, 1) + 1`.
+            if !known(site.receiver()) && operand_fits(target, site.receiver()) {
+                if pending(site.receiver()) { return Choice::Wait; }
+                distinct(&mut written, bound, true);
+                continue;
+            }
+            // Rust would have fixed them too, before this type was known.
+            if self.passed(site, target) { return Choice::Ambiguous; }
+        }
+        // Rust takes the only bound before it looks at the operand, which then
+        // has to become the bound's argument. Among several the operand decides.
+        let only = written.len() == 1usize;
+        let mut own: Vec<Stated> = Vec::new();
+        let mut other: Vec<Stated> = Vec::new();
+        for bound in written {
+            if !(only && bound.weight != Weight::Global) && !arguments_fit(operation, site.operand(), &bound.arguments) { continue; }
+            if bound.weight == Weight::Own { own.push(bound); } else { other.push(bound); }
+        }
+        if own.len() > 1usize || !own.is_empty() && !other.is_empty() { return Choice::Ambiguous; }
+        if let Some(bound) = own.pop() { return self.taken(&bound, site.receiver()); }
+        // What the declaration of an associated type or an opaque result promises
+        // comes after the bounds of the item.
+        let promised = self.promised(site.receiver(), declaration);
+        let only = promised.len() == 1usize;
+        let mut fitting: Vec<Vec<Term>> = Vec::new();
+        for arguments in promised { if only || arguments_fit(operation, site.operand(), &arguments) { fitting.push(arguments); } }
+        if fitting.len() > 1usize { return Choice::Ambiguous; }
+        if let Some(arguments) = fitting.pop() { return Choice::Stated(None, arguments); }
+        let choice = if let Term::Hole(kind, _) = site.receiver() { self.scalar(site, owner, *kind) } else { self.implemented(site, owner) };
+        if other.is_empty() { return choice; }
+        let unclear = other.iter().any(|bound| bound.weight == Weight::Unclear);
+        if choice.nothing() {
+            return if other.len() > 1usize { Choice::Ambiguous } else { self.taken(&other[0usize], site.receiver()) };
+        }
+        if !unclear { return choice; }
+        // Types carry no lifetimes here, so whether such a bound wins is not
+        // known. That does not matter if the implementations give the same. If
+        // they give another one the operator is refused.
+        if other.len() == 1usize && self.agrees(&choice, &other[0usize], site) || matches!(choice, Choice::Wait) { choice }
+            else { Choice::Ambiguous }
+    }
+
+    /// Whether a bound with this target is one for the receiver.
+    fn receives(&self, site: &Site, target: &Term) -> bool {
+        match (site.receiver(), target) {
+            (Term::Hole(kind, _), Term::Of(head, _)) => literal_fits(*kind, head),
+            _ => same(target, site.receiver()),
+        }
+    }
+    /// Whether the bound could have applied when the operator was read, and does not now.
+    fn passed(&self, site: &Site, target: &Term) -> bool {
+        match site.early() {
+            Term::Hole(Literal::None, _) => literals_apart(target, site.receiver()),
+            early => !known(early) && operand_fits(target, early),
+        }
+    }
+    /// Whether a bound of the item reaches an operator on two scalars. With
+    /// `f64: Mul<W<T>>` stated, Rust refuses `x * 2.0`.
+    pub(super) fn scalar_bound(&self, site: &Site) -> bool {
+        if self.header.bounds.is_empty() { return false; }
+        let Ok((declaration, _)) = contracts::declaration(self.source, self.names, site.operation(), a::Span::default())
+            else { return false; };
+        for (target, stated, arguments) in &self.header.bounds {
+            if *stated == declaration && (self.receives(site, target) || self.passed(site, target))
+                && self.weight(declaration, target, arguments) != Weight::Global { return true; }
+        }
+        false
+    }
+
+    /// A literal receiver takes the scalar type that the bound names.
+    fn taken(&self, bound: &Stated, receiver: &Term) -> Choice {
+        match (receiver, &bound.receiver) {
+            (Term::Hole(_, _), Term::Of(Head::Atom(name), _)) => Choice::Scalar(name.clone()),
+            _ if known(receiver) => Choice::Stated(None, bound.arguments.clone()),
+            _ => Choice::Stated(Some(bound.receiver.clone()), bound.arguments.clone()),
+        }
+    }
+
+    /// Whether the implementations answer what this bound states.
+    fn agrees(&self, choice: &Choice, bound: &Stated, site: &Site) -> bool {
+        if let Some(name) = choice.scalar() { return matches!(&bound.receiver, Term::Of(Head::Atom(atom), _) if *atom == name); }
+        let Some(index) = choice.implementation() else { return false; };
+        let mut arguments = Vec::new();
+        matches!(self.applies(index, site.receiver(), &mut arguments), Fit::Yes) && all_same(&arguments, &bound.arguments)
+    }
+
+    /// Rust drops a bound without parameters where implementations apply too. A
+    /// lifetime parameter counts, but `&'static str` and `&'a str` are one type here.
+    fn weight(&self, declaration: a::DeclarationId, receiver: &Term, arguments: &[Term]) -> Weight {
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Weight::Unclear; };
+        let mut unclear = self.source.traits[owner].generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime);
+        let mut pending: Vec<Term> = arguments.to_vec();
+        pending.push(receiver.clone());
+        while let Some(term) = pending.pop() {
+            let Term::Of(head, parts) = term else { unclear = true; continue; };
+            match head {
+                Head::Rigid(_) | Head::ConstantRigid(_) | Head::Projection(_, _) => return Weight::Own,
+                Head::Atom(_) | Head::Constant(_) | Head::Vec | Head::Box | Head::Slice | Head::Array | Head::Tuple | Head::Never => {}
+                Head::Nominal(ty) => unclear = unclear || self.regional_type(ty),
+                _ => unclear = true,
+            }
+            for part in parts { pending.push(part); }
+        }
+        if unclear { Weight::Unclear } else { Weight::Global }
+    }
+
+    /// Whether a bound has a place for a lifetime, which its terms do not show.
+    fn regional(&self, declaration: a::DeclarationId, receiver: &Term, arguments: &[Term]) -> bool {
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return true; };
+        if self.source.traits[owner].generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime) { return true; }
+        let mut pending: Vec<Term> = arguments.to_vec();
+        pending.push(receiver.clone());
+        while let Some(term) = pending.pop() {
+            let Term::Of(head, parts) = term else { return true; };
+            match head {
+                Head::Rigid(_) | Head::ConstantRigid(_) | Head::Projection(_, _) | Head::Atom(_) | Head::Constant(_)
+                    | Head::Vec | Head::Box | Head::Slice | Head::Array | Head::Tuple | Head::Never => {}
+                Head::Nominal(ty) => if self.regional_type(ty) { return true; },
+                _ => return true,
+            }
+            for part in parts { pending.push(part); }
+        }
+        false
+    }
+    fn regional_type(&self, ty: a::DeclarationId) -> bool {
+        match self.source.declarations[ty].item {
+            a::Item::Struct(index) => self.source.structs[index].generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime),
+            a::Item::Enum(index) => self.source.enums[index].generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime),
+            _ => true,
+        }
+    }
+
+    /// The one implementation left after both operands and the bounds.
+    fn implemented(&self, site: &Site, owner: usize) -> Choice {
+        let operation = site.operation();
+        let head = self.head(site.receiver());
+        let head = match &head { Some(head) => Some(head.as_str()), None => None };
+        let mut candidates: Vec<usize> = Vec::new();
+        for index in self.implementations.trait_candidates_by_head(owner, head) {
+            let mut arguments = Vec::new();
+            match self.applies(index, site.receiver(), &mut arguments) {
+                Fit::No => continue,
+                Fit::Open => return if candidates.len() > 1usize { Choice::Ambiguous } else { Choice::Wait },
+                Fit::Yes => {}
+            }
+            if arguments_fit(operation, site.operand(), &arguments) { candidates.push(index); }
+        }
+        if candidates.len() > 1usize {
+            let mut rest: Vec<usize> = Vec::new();
+            for index in &candidates { if !self.fails(*index, site.receiver(), &operands(site), 0usize) { rest.push(*index); } }
+            // If none is left, all of them stay: the proof then names the bound.
+            if !rest.is_empty() { candidates = rest; }
+        }
+        if candidates.len() > 1usize { return Choice::Ambiguous; }
+        match candidates.pop() { Some(index) => Choice::Implementation(index), None => Choice::Nothing }
+    }
+
+    /// `2.0 * v`: the one implementation for a scalar that accepts the operand.
+    fn scalar(&self, site: &Site, owner: usize, kind: Literal) -> Choice {
+        let names = match kind {
+            Literal::None => return Choice::Wait,
+            Literal::Float => "f64 f32",
+            Literal::Integer => "i32 i64 u8 u16 u32 u64 u128 usize i8 i16 i128 isize",
+        };
+        let mut selected: Option<String> = None;
+        let mut failing: Option<String> = None;
+        let mut failures = 0usize;
+        for name in names.split(' ') {
+            let receiver = Term::Of(Head::Atom(name.to_string()), Vec::new());
+            for index in self.implementations.trait_candidates_by_head(owner, Some(name)) {
+                let mut arguments = Vec::new();
+                match self.applies(index, &receiver, &mut arguments) {
+                    Fit::No => continue,
+                    Fit::Open => return Choice::Wait,
+                    Fit::Yes => {}
+                }
+                if !arguments_fit(site.operation(), site.operand(), &arguments) { continue; }
+                if self.fails(index, &receiver, &operands(site), 0usize) {
+                    failing = Some(name.to_string());
+                    failures += 1usize;
+                    continue;
+                }
+                if selected.is_some() { return Choice::Ambiguous; }
+                selected = Some(name.to_string());
+            }
+        }
+        // As above: without any other, the ones that fail a bound stay.
+        if selected.is_none() && failures > 1usize { return Choice::Ambiguous; }
+        if selected.is_none() { selected = failing; }
+        match selected { Some(name) => Choice::Scalar(name), None => Choice::Nothing }
+    }
+
+    /// Whether these types surely fail a bound of an implementation that has
+    /// their shape: `Card(Plain) + 2` leaves out one for `Card<T>` with
+    /// `T: Marker`. An open part fails none.
+    fn fails(&self, index: usize, receiver: &Term, operands: &[Term], depth: usize) -> bool {
+        let implementation = &self.source.impls[index];
+        let parameters = self.parameters(index);
+        let target = self.written(implementation.target, &parameters);
+        let mut bound = BTreeMap::new();
+        if matches!(matches(&target, receiver, &mut bound), Fit::No) { return true; }
+        // The other operand may fix a parameter that the receiver does not.
+        if let Some(trait_ty) = implementation.trait_ty {
+            if let Some((_, patterns, _)) = self.application(trait_ty, receiver, &parameters) {
+                if patterns.len() == operands.len() {
+                    for index in 0..patterns.len() { let _fit = matches(&patterns[index], &operands[index], &mut bound); }
+                }
+            }
+        }
+        bound.insert("Self".to_string(), receiver.clone());
+        for parameter in &implementation.generics {
+            if parameter.lifetime || parameter.constant { continue; }
+            let Some(value) = bound.get(&parameter.name) else { continue; };
+            for written in &parameter.bounds { if self.lacks(value, *written, &bound, depth) { return true; } }
+        }
+        for predicate in &implementation.predicates {
+            let value = self.written(predicate.target, &bound);
+            for written in &predicate.bounds { if self.lacks(&value, *written, &bound, depth) { return true; } }
+        }
+        false
+    }
+
+    /// Whether nothing declared can give this type the trait of a bound.
+    fn lacks(&self, value: &Term, written: a::TypeId, environment: &BTreeMap<String, Term>, depth: usize) -> bool {
+        let a::Type::Path(path) = &self.source.types[written].kind else { return false; };
+        let Some(declaration) = path.declaration else { return self.lacks_builtin(value, &path.name); };
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return false; };
+        let definition = &self.source.traits[owner];
+        let library = super::library_file(self.source, definition.span.file);
+        let Term::Of(head, _) = value else { return false; };
+        // The library declares less than Rust does: that it has no `Debug` for a
+        // range, or no `TryFrom<T>` for every T, says nothing about the program.
+        // The compiler itself gives some of its traits to references and tuples.
+        let known = match head {
+            Head::Nominal(ty) => {
+                let declared = &self.source.declarations[*ty];
+                !self.implementations.derives(&declared.name, &definition.name)
+                    && (!library || definition.generics.is_empty() && !super::library_file(self.source, declared.span.file))
+            }
+            Head::Rigid(_) => !library || definition.generics.is_empty(),
+            Head::Atom(_) | Head::Vec | Head::Box | Head::Slice | Head::Array | Head::Ref(_) | Head::Tuple
+                | Head::Projection(_, _) | Head::Opaque(_, _) => !library,
+            _ => false,
+        };
+        if !known || depth == 4usize || self.implementations.accepts_callables(owner)
+            || !self.bounds(value, declaration).is_empty() { return false; }
+        for (target, stated, _) in &self.header.bounds {
+            if *stated == declaration && operand_fits(target, value) { return false; }
+        }
+        let Some((_, wanted, _)) = self.application(written, value, environment) else { return false; };
+        let head = self.head(value);
+        let head = match &head { Some(head) => Some(head.as_str()), None => None };
+        for index in self.implementations.trait_candidates_by_head(owner, head) {
+            let mut given = Vec::new();
+            match self.applies(index, value, &mut given) {
+                Fit::No => continue,
+                Fit::Open => return false,
+                Fit::Yes => {}
+            }
+            let mut fits = given.len() == wanted.len();
+            for position in 0..given.len() { fits = fits && operand_fits(&wanted[position], &given[position]); }
+            if fits && !self.fails(index, value, &wanted, depth + 1usize) { return false; }
+        }
+        true
+    }
+
+    /// The same for a trait without a declaration that a type gets by a derive
+    /// or from its parts.
+    fn lacks_builtin(&self, value: &Term, required: &str) -> bool {
+        if !matches!(required, "Clone" | "PartialEq" | "Eq" | "PartialOrd" | "Ord") { return false; }
+        let Term::Of(head, parts) = value else { return false; };
+        match head {
+            Head::Atom(name) => (name == "f32" || name == "f64") && (required == "Eq" || required == "Ord"),
+            Head::Nominal(declaration) => {
+                let name = &self.source.declarations[*declaration].name;
+                if crate::generics::phantom::is_name(name) || self.implementations.implements_builtin(required, name) { return false; }
+                if !self.implementations.derives(name, required) { return !name.starts_with("$std"); }
+                parts.iter().any(|part| self.lacks_builtin(part, required))
+            }
+            Head::Vec | Head::Box | Head::Slice | Head::Array | Head::Tuple => parts.iter().any(|part| self.lacks_builtin(part, required)),
+            Head::Ref(mutable) => if required == "Clone" { *mutable } else { self.lacks_builtin(&parts[0usize], required) },
+            _ => false,
+        }
+    }
+
+    fn parameters(&self, index: usize) -> BTreeMap<String, Term> {
+        let mut parameters = BTreeMap::new();
+        for parameter in &self.source.impls[index].generics {
+            if !parameter.lifetime { parameters.insert(parameter.name.clone(), Term::Parameter(parameter.name.clone())); }
+        }
+        parameters
+    }
+
+    fn head(&self, receiver: &Term) -> Option<String> {
+        let Term::Of(head, _) = receiver else { return None; };
+        match head {
+            Head::Nominal(declaration) => Some(self.source.declarations[*declaration].name.clone()),
+            Head::Vec => Some("Vec".to_string()),
+            Head::Box => Some("Box".to_string()),
+            Head::Atom(name) => Some(name.clone()),
+            _ => None,
+        }
+    }
+
+    /// Match the header of an implementation and give its trait arguments.
+    fn applies(&self, index: usize, receiver: &Term, arguments: &mut Vec<Term>) -> Fit {
+        let implementation = &self.source.impls[index];
+        let target = self.written(implementation.target, &self.parameters(index));
+        let mut bound = BTreeMap::new();
+        match matches(&target, receiver, &mut bound) { Fit::Yes => {} other => return other }
+        for parameter in &implementation.generics {
+            if parameter.lifetime { continue; }
+            let known = bound.get(&parameter.name).cloned();
+            let Some(value) = known else {
+                bound.insert(parameter.name.clone(), Term::Open);
+                continue;
+            };
+            // `impl<T> Trait for T` leaves out unsized types unless it says ?Sized.
+            let unsized_value = match &value {
+                Term::Of(Head::Atom(name), _) => name == "str",
+                Term::Of(Head::Slice | Head::Dyn(_), _) => true,
+                _ => false,
+            };
+            if unsized_value && crate::generics::parameter_requires_sized(self.source, parameter) { return Fit::No; }
+        }
+        bound.insert("Self".to_string(), receiver.clone());
+        let Some(trait_ty) = implementation.trait_ty else { return Fit::No; };
+        let Some((_, applied, _)) = self.application(trait_ty, receiver, &bound) else { return Fit::No; };
+        *arguments = applied;
+        Fit::Yes
+    }
+
+    /// A written trait with its defaults, and what its parameters and own
+    /// associated types mean for this receiver.
+    fn application(&self, bound: a::TypeId, receiver: &Term, environment: &BTreeMap<String, Term>)
+        -> Option<(a::DeclarationId, Vec<Term>, BTreeMap<String, Term>)> {
+        let a::Type::Path(path) = &self.source.types[bound].kind else { return None; };
+        let declaration = path.declaration?;
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return None; };
+        let definition = &self.source.traits[owner];
+        if path.args.len() > definition.generics.len()
+            || definition.generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime || parameter.constant) { return None; }
+        let mut arguments = Vec::new();
+        let mut meaning = BTreeMap::new();
+        meaning.insert("Self".to_string(), receiver.clone());
+        for index in 0..definition.generics.len() {
+            let value = if let Some(written) = path.args.get(index) { self.written(*written, environment) }
+                else { self.written(definition.generics[index].default?, &meaning) };
+            meaning.insert(definition.generics[index].name.clone(), value.clone());
+            arguments.push(value);
+        }
+        for member in &definition.associated {
+            if !member.generics.is_empty() { continue; }
+            let mut parts = vec![receiver.clone()];
+            parts.extend_from_slice(&arguments);
+            meaning.insert(format!("Self::{}", member.name), self.projection(declaration, &member.name, parts));
+        }
+        Some((declaration, arguments, meaning))
+    }
+
+    /// The arguments with which this receiver is stated or promised to have the trait.
+    fn bounds(&self, receiver: &Term, declaration: a::DeclarationId) -> Vec<Vec<Term>> {
+        let mut found = self.promised(receiver, declaration);
+        for (target, owner, arguments) in &self.header.bounds {
+            if *owner == declaration && same(target, receiver) { found.push(arguments.clone()); }
+        }
+        found
+    }
+
+    /// The same from the declaration of an associated type or an opaque result.
+    fn promised(&self, receiver: &Term, declaration: a::DeclarationId) -> Vec<Vec<Term>> {
+        let mut found: Vec<Vec<Term>> = Vec::new();
+        let Term::Of(head, parts) = receiver else { return found; };
+        // An associated type has the bounds its trait declares, an opaque result
+        // those its signature writes.
+        let mut pending: Vec<(a::TypeId, BTreeMap<String, Term>)> = Vec::new();
+        match head {
+            Head::Projection(owner, member) => {
+                let a::Item::Trait(index) = self.source.declarations[*owner].item else { return found; };
+                let definition = &self.source.traits[index];
+                let count = definition.generics.len();
+                let Some(item) = definition.associated.iter().find(|item| item.name == *member) else { return found; };
+                if parts.len() != 1usize + count + item.generics.len() { return found; }
+                let mut meaning: BTreeMap<String, Term> = BTreeMap::new();
+                meaning.insert("Self".to_string(), parts[0usize].clone());
+                for index in 0..count { meaning.insert(definition.generics[index].name.clone(), parts[1usize + index].clone()); }
+                for other in &definition.associated {
+                    if other.generics.is_empty() {
+                        meaning.insert(format!("Self::{}", other.name),
+                            self.projection(*owner, &other.name, parts[..1usize + count].to_vec()));
+                    }
+                }
+                for index in 0..item.generics.len() {
+                    meaning.insert(item.generics[index].name.clone(), parts[1usize + count + index].clone());
+                }
+                for bound in &item.bounds { pending.push((*bound, meaning.clone())); }
+                // `trait Has where Self::Part: Add<i32>` promises that as well.
+                for predicate in &definition.predicates {
+                    if !same(&self.written(predicate.target, &meaning), receiver) { continue; }
+                    for bound in &predicate.bounds { pending.push((*bound, meaning.clone())); }
+                }
+            }
+            Head::Opaque(ty, names) => {
+                let Some(form) = self.source.impl_traits.get(ty) else { return found; };
+                let mut meaning: BTreeMap<String, Term> = BTreeMap::new();
+                for index in 0..names.len() { meaning.insert(names[index].clone(), parts[index].clone()); }
+                for bound in &form.bounds { pending.push((*bound, meaning.clone())); }
+            }
+            _ => {}
+        }
+        let mut seen: Vec<(a::DeclarationId, Vec<Term>)> = Vec::new();
+        while let Some((bound, environment)) = pending.pop() {
+            let Some((owner, arguments, meaning)) = self.application(bound, receiver, &environment) else { continue; };
+            let mut known = false;
+            for (previous, terms) in &seen { if *previous == owner && *terms == arguments { known = true; } }
+            if known { continue; }
+            if owner == declaration && !found.iter().any(|previous: &Vec<Term>| all_same(previous, &arguments)) { found.push(arguments.clone()); }
+            seen.push((owner, arguments));
+            let a::Item::Trait(index) = self.source.declarations[owner].item else { continue; };
+            for parent in &self.source.traits[index].bounds { pending.push((*parent, meaning.clone())); }
+        }
+        found
+    }
+
+    /// Only a receiver without an implementation keeps its associated type as a name.
+    fn projection(&self, declaration: a::DeclarationId, member: &str, parts: Vec<Term>) -> Term {
+        if !matches!(&parts[0usize], Term::Of(Head::Rigid(_) | Head::Projection(_, _) | Head::Opaque(_, _), _)) { return Term::Open; }
+        let value = Term::Of(Head::Projection(declaration, member.to_string()), parts);
+        for (name, fixed) in &self.header.equalities { if same(name, &value) { return fixed.clone(); } }
+        value
+    }
+
+    /// A type as a declaration writes it. Whatever needs evaluation stays open.
+    fn written(&self, id: a::TypeId, environment: &BTreeMap<String, Term>) -> Term {
+        match &self.source.types[id].kind {
+            a::Type::Infer => Term::Open,
+            a::Type::Never => Term::Of(Head::Never, Vec::new()),
+            a::Type::Dyn(_) => match crate::generics::dyn_traits::owner(self.source, id) {
+                Ok(owner) => Term::Of(Head::Dyn(owner), Vec::new()),
+                Err(_) => Term::Open,
+            },
+            a::Type::Ref { mutable, inner, .. } => Term::Of(Head::Ref(*mutable), vec![self.written(*inner, environment)]),
+            a::Type::Slice(inner) => Term::Of(Head::Slice, vec![self.written(*inner, environment)]),
+            a::Type::Array { inner, len } => {
+                let length = match crate::generics::const_arguments::literal(len) {
+                    Some(value) => Term::Of(Head::Constant(value), Vec::new()),
+                    None => environment.get(len).cloned().unwrap_or(Term::Open),
+                };
+                Term::Of(Head::Array, vec![self.written(*inner, environment), length])
+            }
+            a::Type::Tuple(fields) => {
+                if fields.is_empty() { return Term::Of(Head::Atom("()".to_string()), Vec::new()); }
+                Term::Of(Head::Tuple, self.all_written(fields, environment))
+            }
+            a::Type::Function { params, result, form } => {
+                let mut parts = self.all_written(params, environment);
+                parts.push(self.written(*result, environment));
+                Term::Of(Head::Function(form.clone()), parts)
+            }
+            a::Type::Path(path) => self.named(id, path, environment),
+        }
+    }
+    fn all_written(&self, types: &[a::TypeId], environment: &BTreeMap<String, Term>) -> Vec<Term> {
+        let mut terms = Vec::new();
+        for ty in types { terms.push(self.written(*ty, environment)); }
+        terms
+    }
+    fn named(&self, id: a::TypeId, path: &a::Path, environment: &BTreeMap<String, Term>) -> Term {
+        if let Some(text) = self.source.constant_arguments.get(&id) {
+            return match crate::generics::const_arguments::literal(text) {
+                Some(value) => Term::Of(Head::Constant(value), Vec::new()),
+                None => Term::Open,
+            };
+        }
+        if let Some(qualification) = &path.qualification {
+            let Some(trait_ty) = qualification.trait_ty else { return Term::Open; };
+            let receiver = self.written(qualification.receiver, environment);
+            let Some((declaration, arguments, _)) = self.application(trait_ty, &receiver, environment) else { return Term::Open; };
+            let mut parts = vec![receiver];
+            parts.extend_from_slice(&arguments);
+            parts.extend_from_slice(&self.all_written(&path.args, environment));
+            return self.projection(declaration, &path.name, parts);
+        }
+        let mut arguments = self.all_written(&path.non_lifetime_arguments(self.source), environment);
+        let Some(declaration) = path.declaration else {
+            if arguments.is_empty() {
+                if let Some(value) = environment.get(&path.name) { return value.clone(); }
+                if definition_types::builtin_atom(&path.name) { return Term::Of(Head::Atom(path.name.clone()), Vec::new()); }
+            }
+            if arguments.len() == 1usize && path.name == "Vec" { return Term::Of(Head::Vec, arguments); }
+            if arguments.len() == 1usize && path.name == "Box" { return Term::Of(Head::Box, arguments); }
+            return Term::Open;
+        };
+        if path.name != self.source.declarations[declaration].name { return Term::Of(Head::Source(id), Vec::new()); }
+        let mut meaning = BTreeMap::new();
+        let mut position = 0usize;
+        for parameter in crate::generics::defaults::parameters(self.source, declaration) {
+            if parameter.lifetime { continue; }
+            if position == arguments.len() {
+                let Some(default) = parameter.default else { break; };
+                arguments.push(self.written(default, &meaning));
+            }
+            meaning.insert(parameter.name.clone(), arguments[position].clone());
+            position += 1usize;
+        }
+        match self.source.declarations[declaration].item {
+            a::Item::Alias(index) => self.written(self.source.aliases[index].ty, &meaning),
+            a::Item::Struct(_) | a::Item::Enum(_) => Term::Of(Head::Nominal(declaration), arguments),
+            _ => Term::Of(Head::Source(id), Vec::new()),
+        }
+    }
+}

@@ -1,0 +1,25 @@
+// expect: value 10313103
+// witness: {}
+// The only bound fixes the open parts of a receiver, and a trait may bound its
+// associated type in its own where clause.
+use std::ops::{Add, Mul};
+struct P<A, B>(A, B);
+impl<A, B> Add<u64> for P<A, B> { type Output = usize; fn add(self, _: u64) -> usize { 10 } }
+impl<A, B> Add<i32> for P<A, B> { type Output = usize; fn add(self, _: i32) -> usize { 3 } }
+impl<A, B> Mul<P<A, B>> for f64 { type Output = usize; fn mul(self, _: P<A, B>) -> usize { 10 } }
+impl<A, B> Mul<P<A, B>> for f32 { type Output = usize; fn mul(self, _: P<A, B>) -> usize { 3 } }
+fn literal<T>(value: T) -> usize where P<T, u8>: Add<u64, Output = usize> { P(value, 1) + 1 }
+fn left<T>(value: T) -> usize where f32: Mul<P<T, u8>, Output = usize> { 2.0 * P(value, 1u8) }
+// A bound on a scalar leaves other scalars alone, and two bounds let the operand choose.
+fn other<T>(_value: T) -> usize where f64: Mul<P<T, u8>, Output = usize> { let x = 1.5f32; (x * 2.0) as usize }
+fn both<T>(_value: T, x: f64) -> usize
+where f64: Mul<P<T, u8>, Output = usize> + Mul<P<T, i8>, Output = usize> { (x * 2.0) as usize }
+trait Has where Self::Part: Add<i32, Output = usize> { type Part: Add<u8, Output = usize>; }
+struct Q;
+impl Add<i32> for Q { type Output = usize; fn add(self, _: i32) -> usize { 3 } }
+impl Add<u8> for Q { type Output = usize; fn add(self, _: u8) -> usize { 5 } }
+impl Has for u8 { type Part = Q; }
+fn member<H: Has>(value: H::Part) -> usize { value + 1 }
+pub fn probe() -> usize {
+    literal('a') * 1000000 + left('a') * 100000 + both('a', 0.5) * 10000 + other('a') * 1000 + member::<u8>(Q) + 100
+}

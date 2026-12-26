@@ -1,0 +1,8 @@
+// expect: reject E_TYPE
+// The bound says that the argument is a u64, although W<T> also takes an i32.
+struct W<T>(T);
+trait Put<X> { fn put(&self, by: X) -> i64; }
+impl<T> Put<u64> for W<T> { fn put(&self, by: u64) -> i64 { 1 } }
+impl<T> Put<i32> for W<T> { fn put(&self, by: i32) -> i64 { 3 } }
+fn dot<T>(row: &W<T>) -> i64 where W<T>: Put<u64> { row.put(1i32) }
+fn main() -> i64 { dot(&W(1u8)) }

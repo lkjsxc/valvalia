@@ -1,0 +1,24 @@
+// expect: value 10101010
+// witness: {}
+// A field, an element and a referent are known receivers, so the operand becomes the argument of the stated bound.
+use std::ops::{Add, AddAssign};
+struct W<T>(T, usize);
+impl<T> AddAssign<&str> for W<T> { fn add_assign(&mut self, _: &str) { self.1 += 10; } }
+impl<T> AddAssign<&String> for W<T> { fn add_assign(&mut self, _: &String) { self.1 += 3; } }
+impl<T> Add<&str> for W<T> { type Output = usize; fn add(self, _: &str) -> usize { 10 } }
+impl<T> Add<&String> for W<T> { type Output = usize; fn add(self, _: &String) -> usize { 3 } }
+struct Holder<T> { inner: W<T> }
+fn referent<'a, T>(value: &mut W<T>, part: &'a String) where W<T>: AddAssign<&'a str> { *value += part; }
+fn field<'a, T>(value: &mut Holder<T>, part: &'a String) where W<T>: AddAssign<&'a str> { value.inner += part; }
+fn element<'a, T>(value: &mut Vec<W<T>>, part: &'a String) where W<T>: AddAssign<&'a str> { value[0] += part; }
+fn moved<'a, T>(value: Holder<T>, part: &'a String) -> usize where W<T>: Add<&'a str, Output = usize> { value.inner + part }
+pub fn probe() -> usize {
+    let note = String::from("a");
+    let mut first = W('a', 0);
+    referent(&mut first, &note);
+    let mut second = Holder { inner: W('a', 0) };
+    field(&mut second, &note);
+    let mut third = vec![W('a', 0)];
+    element(&mut third, &note);
+    first.1 * 1000000 + second.inner.1 * 10000 + third[0].1 * 100 + moved(Holder { inner: W('a', 0) }, &note)
+}

@@ -6,7 +6,7 @@ use super::super::methods;
 use super::super::primitive_methods::{self as primitive, adapted_rank};
 use super::super::reference_methods::{Supplied, implemented_trait, supplied, view_rank};
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     /// Runs once every ordinary constraint is known and before the numeric
     /// defaults, one call at a time in source order.
     pub(super) fn settle_literal_methods(&mut self) -> Result<bool> {
