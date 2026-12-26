@@ -1,0 +1,64 @@
+// expect: value 0
+// Operands, arguments, receivers and assigned values end with the statement. N(d, l) appends the digit d to the log when it is dropped,
+// t(l, d) at once. The logs are those of rustc 1.101, edition 2024. The value is the first line that differs.
+use std::cell::Cell;
+struct N<'b>(u64,&'b Cell<u64>);
+impl Drop for N<'_>{fn drop(&mut self){self.1.set(self.1.get()*10+self.0);}}
+impl<'b> N<'b>{fn c(&self)->u64{self.0} fn u(&self){} fn q(&self)->Option<u64>{Some(self.0)} fn z(&self)->Option<u64>{None} fn r(&self)->std::ops::Range<u64>{0..2} fn n(&self,d:u64)->N<'b>{N(d,self.1)}}
+struct S{a:u64,b:u64}
+fn t(l:&Cell<u64>,d:u64)->u64{l.set(l.get()*10+d);0}
+fn u(x:u64){}
+fn two(a:u64,b:u64)->u64{a+b}
+fn pair(a:N<'_>,b:N<'_>,c:u64)->u64{c}
+fn by(n:&N<'_>)->u64{n.0}
+fn own(n:N<'_>)->u64{n.0}
+fn o_add(l: &Cell<u64>) { let a=N(1,l).c()+N(2,l).c()+t(l,6); t(l,8); }
+fn o_stmt(l: &Cell<u64>) { N(1,l).c(); t(l,8); }
+fn o_stmt_value(l: &Cell<u64>) { N(1,l); t(l,8); }
+fn o_arg(l: &Cell<u64>) { let a=two(N(1,l).c(),N(2,l).c())+t(l,6); t(l,8); }
+fn o_arg_ref(l: &Cell<u64>) { let a=by(&N(1,l))+by(&N(2,l))+t(l,6); t(l,8); }
+fn o_arg_move(l: &Cell<u64>) { let a=own(N(1,l))+t(l,6); t(l,8); }
+fn o_chain(l: &Cell<u64>) { let a=N(1,l).n(2).n(3).c()+t(l,6); t(l,8); }
+fn o_tuple(l: &Cell<u64>) { let a=(N(1,l).c(),N(2,l).c(),t(l,6)); t(l,8); }
+fn o_struct(l: &Cell<u64>) { let a=S{a:N(1,l).c(),b:t(l,6)}; t(l,8); }
+fn o_field(l: &Cell<u64>) { let a=(N(1,l),N(2,l)).1.c()+t(l,6); t(l,8); }
+fn o_return(l: &Cell<u64>) { let a=two(N(1,l).c(),{t(l,6);return;}); }
+fn o_break(l: &Cell<u64>) { loop{let a=two(N(1,l).c(),{t(l,6);break;});} t(l,8); }
+fn o_moved_break(l: &Cell<u64>) { loop{let a=pair(N(1,l),N(2,l),{t(l,6);break;});} t(l,8); }
+fn o_ret_expr(l: &Cell<u64>) { return u(N(1,l).c()+t(l,6)); }
+fn o_assign(l: &Cell<u64>) { let mut x=0;x=N(1,l).c()+t(l,6); t(l,8); }
+fn o_assign_owned(l: &Cell<u64>) { let mut x=N(1,l);t(l,6);x=N(N(2,l).c()+1,l); t(l,8); }
+fn o_wild_assign(l: &Cell<u64>) { _=N(1,l); t(l,8); }
+fn o_compare(l: &Cell<u64>) { let a=N(1,l).c()<N(2,l).c(); t(l,8); }
+fn o_index(l: &Cell<u64>) { let v=[5u64,6];let a=v[N(1,l).c() as usize]+t(l,6); t(l,8); }
+fn o_closure_arg(l: &Cell<u64>) { let a=two(N(1,l).c(),(|x:u64|x+N(2,l).c())(3))+t(l,6); t(l,8); }
+fn x_compound(l: &Cell<u64>) { let mut x=0;let a=(x+=N(1,l).c(),t(l,6)); t(l,8); }
+fn x_assign(l: &Cell<u64>) { let mut x=0;let a=(x=N(1,l).c(),t(l,6)); t(l,8); }
+fn x_destructure(l: &Cell<u64>) { let x;(x,_)=(N(1,l).c(),N(2,l)); t(l,8); }
+fn log(row: fn(&Cell<u64>)) -> u64 { let l = Cell::new(0u64); row(&l); l.get() }
+pub fn probe() -> u64 {
+    if log(o_add) != 6218 { return 1; }
+    if log(o_stmt) != 18 { return 2; }
+    if log(o_stmt_value) != 18 { return 3; }
+    if log(o_arg) != 6218 { return 4; }
+    if log(o_arg_ref) != 6218 { return 5; }
+    if log(o_arg_move) != 168 { return 6; }
+    if log(o_chain) != 63218 { return 7; }
+    if log(o_tuple) != 6218 { return 8; }
+    if log(o_struct) != 618 { return 9; }
+    if log(o_field) != 6128 { return 10; }
+    if log(o_return) != 61 { return 11; }
+    if log(o_break) != 618 { return 12; }
+    if log(o_moved_break) != 6218 { return 13; }
+    if log(o_ret_expr) != 61 { return 14; }
+    if log(o_assign) != 618 { return 15; }
+    if log(o_assign_owned) != 61283 { return 16; }
+    if log(o_wild_assign) != 18 { return 17; }
+    if log(o_compare) != 218 { return 18; }
+    if log(o_index) != 618 { return 19; }
+    if log(o_closure_arg) != 2618 { return 20; }
+    if log(x_compound) != 618 { return 21; }
+    if log(x_assign) != 618 { return 22; }
+    if log(x_destructure) != 218 { return 23; }
+    0
+}

@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 8
+// witness: {"rustAccept":false,"rustCode":"E0503"}
+// The scrutinee lives to the end of the statement and writes `value` when it is dropped.
+struct Late<'a>(&'a mut u64);
+impl Drop for Late<'_> { fn drop(&mut self) { *self.0 = 9; } }
+pub fn probe() -> u64 {
+    let mut value = 1u64;
+    let sum = (match Late(&mut value) { _ => 1u64 }) + value;
+    sum
+}

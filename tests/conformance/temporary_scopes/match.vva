@@ -1,0 +1,126 @@
+// expect: value 0
+// The scrutinee of a match leaves its temporaries to the scope around the match. N(d, l) appends the digit d to the log when it is dropped,
+// t(l, d) at once. The logs are those of rustc 1.101, edition 2024. The value is the first line that differs.
+use std::cell::Cell;
+struct N<'b>(u64,&'b Cell<u64>);
+impl Drop for N<'_>{fn drop(&mut self){self.1.set(self.1.get()*10+self.0);}}
+impl<'b> N<'b>{fn c(&self)->u64{self.0} fn u(&self){} fn q(&self)->Option<u64>{Some(self.0)} fn z(&self)->Option<u64>{None} fn r(&self)->std::ops::Range<u64>{0..2} fn n(&self,d:u64)->N<'b>{N(d,self.1)}}
+struct S{a:u64,b:u64}
+fn t(l:&Cell<u64>,d:u64)->u64{l.set(l.get()*10+d);0}
+fn u(x:u64){}
+fn o<'a>(n:N<'a>)->Option<N<'a>>{Some(n)}
+fn two(a:u64,b:u64)->u64{a+b}
+fn m_wild(l: &Cell<u64>) { let a=(match N(1,l){_=>1u64})+t(l,6); t(l,8); }
+fn m_inner(l: &Cell<u64>) { let a=(match N(1,l).c(){_=>t(l,6)})+t(l,7); t(l,8); }
+fn m_stmt(l: &Cell<u64>) { match N(1,l){_=>{t(l,6);}} t(l,7); }
+fn m_stmt_semi(l: &Cell<u64>) { match N(1,l){_=>t(l,6)}; t(l,7); }
+fn m_ref(l: &Cell<u64>) { let a=(match N(1,l){ref n=>{t(l,6);n.c()}})+t(l,7); t(l,8); }
+fn m_move(l: &Cell<u64>) { let a=(match N(1,l){n=>{t(l,6);n.c()}})+t(l,7); t(l,8); }
+fn m_some_move(l: &Cell<u64>) { let a=(match o(N(1,l)){Some(n)=>{t(l,6);n.c()},None=>0})+t(l,7); t(l,8); }
+fn m_some_wild(l: &Cell<u64>) { let a=(match o(N(1,l)){Some(_)=>t(l,6),None=>0})+t(l,7); t(l,8); }
+fn m_some_ref(l: &Cell<u64>) { let a=(match &o(N(1,l)){Some(n)=>{t(l,6);n.c()},None=>0})+t(l,7); t(l,8); }
+fn m_pair_part(l: &Cell<u64>) { let a=(match (N(1,l),N(2,l)){(a,_)=>{t(l,6);a.c()}})+t(l,7); t(l,8); }
+fn m_pair_wild(l: &Cell<u64>) { let a=(match (N(1,l),N(2,l)){(_,_)=>t(l,6)})+t(l,7); t(l,8); }
+fn m_let(l: &Cell<u64>) { let x=match N(1,l){_=>t(l,6)}; t(l,7); }
+fn m_arg(l: &Cell<u64>) { let a=two(match N(1,l){_=>t(l,6)},t(l,7)); t(l,8); }
+fn m_arm(l: &Cell<u64>) { let a=(match N(1,l){_=>match N(2,l){_=>t(l,6)}})+t(l,7); t(l,8); }
+fn m_tail(l: &Cell<u64>) { let a={match N(1,l){_=>t(l,6)}}+t(l,7); t(l,8); }
+fn m_guard(l: &Cell<u64>) { let a=(match N(1,l){_ if N(2,l).c()==2=>t(l,6),_=>0})+t(l,7); t(l,8); }
+fn m_guard_no(l: &Cell<u64>) { let a=(match N(1,l){_ if N(2,l).c()==3=>0,_=>t(l,6)})+t(l,7); t(l,8); }
+fn m_return(l: &Cell<u64>) { match N(1,l){_=>{t(l,6);return;}} }
+fn m_return_arg(l: &Cell<u64>) { let a=two(N(2,l).c(),match N(1,l){_=>{t(l,6);return;}}); }
+fn m_break(l: &Cell<u64>) { loop{let a=(match N(1,l){_=>{if l.get()==0{t(l,6);break;}t(l,5)}})+t(l,7);} t(l,8); }
+fn m_continue(l: &Cell<u64>) { let mut i=0;while i<2{i+=1;let a=(match N(1,l){_=>{if i==1{t(l,6);continue;}t(l,7)}})+t(l,9);} t(l,8); }
+fn m_scrut_nest(l: &Cell<u64>) { let a=(match (match N(1,l){_=>t(l,6)}){_=>t(l,7)})+t(l,9); t(l,8); }
+fn m_question(l: &Cell<u64>) { let a=(||->Option<u64>{let x=(match N(1,l).q()?{_=>t(l,6)})+t(l,7);Some(x)})(); t(l,8); }
+fn m_question_none(l: &Cell<u64>) { let a=(||->Option<u64>{let x=(match N(1,l).z()?{_=>t(l,6)})+t(l,7);Some(x)})(); t(l,8); }
+fn m_two_arms(l: &Cell<u64>) { let mut i=0;while i<2{let a=(match (if i==0{o(N(1,l))}else{None}){Some(n)=>{t(l,6);n.c()},None=>t(l,5)})+t(l,7);i+=1;} t(l,8); }
+fn m_field(l: &Cell<u64>) { let a=(match N(1,l).0{_=>t(l,6)})+t(l,7); t(l,8); }
+fn m_field_wild(l: &Cell<u64>) { let a=(match (N(1,l),N(2,l)).0{_=>t(l,6)})+t(l,7); t(l,8); }
+fn m_field_move(l: &Cell<u64>) { let a=(match (N(1,l),N(2,l)).0{n=>{t(l,6);n.c()}})+t(l,7); t(l,8); }
+fn m_and(l: &Cell<u64>) { let a=(match N(1,l){_=>true})&&t(l,6)==0; t(l,8); }
+fn m_if(l: &Cell<u64>) { if match N(1,l){_=>true}{t(l,6);} t(l,8); }
+fn m_while(l: &Cell<u64>) { let mut i=0;while match N(1,l){_=>i<1}{i+=1;t(l,6);} t(l,8); }
+fn m_assign(l: &Cell<u64>) { let mut x=0;x=(match N(1,l){_=>t(l,6)})+t(l,7); t(l,8); }
+fn m_compound(l: &Cell<u64>) { let mut x=0;x+=(match N(1,l){_=>t(l,6)})+t(l,7); t(l,8); }
+fn m_receiver(l: &Cell<u64>) { let a=(match N(1,l){_=>7u64}).wrapping_add(t(l,6)); t(l,8); }
+fn m_index(l: &Cell<u64>) { let v=[5u64,6];let a=v[match N(1,l){_=>0usize}]+t(l,6); t(l,8); }
+fn m_tuple(l: &Cell<u64>) { let a=(match N(1,l){_=>t(l,6)},match N(2,l){_=>t(l,7)}); t(l,8); }
+fn m_array(l: &Cell<u64>) { let a=[match N(1,l){_=>t(l,6)},match N(2,l){_=>t(l,7)}]; t(l,8); }
+fn m_struct(l: &Cell<u64>) { let a=S{a:match N(1,l){_=>t(l,6)},b:match N(2,l){_=>t(l,7)}}; t(l,8); }
+fn m_closure(l: &Cell<u64>) { let f=||match N(1,l){_=>t(l,6)}; let a=f()+t(l,7); t(l,8); }
+fn m_if_branch(l: &Cell<u64>) { let a=(if l.get()==0{match N(1,l){_=>t(l,6)}}else{0})+t(l,7); t(l,8); }
+fn m_let_ref(l: &Cell<u64>) { let a=&match N(1,l){_=>5u64}; t(l,7); }
+fn m_let_scrut_ref(l: &Cell<u64>) { let (a,b)=(&N(2,l),match N(1,l){_=>t(l,6)}); t(l,7); }
+fn m_let_ref_field(l: &Cell<u64>) { let a=match (N(1,l),&N(2,l)){(n,m)=>{t(l,6);m.c()}}; t(l,7); }
+fn m_box(l: &Cell<u64>) { let a=(match *Box::new(N(1,l)){_=>t(l,6)})+t(l,7); t(l,8); }
+fn m_vec(l: &Cell<u64>) { let a=(match vec![N(1,l),N(2,l)].len(){_=>t(l,6)})+t(l,7); t(l,8); }
+fn m_result_owned(l: &Cell<u64>) { let a=(match N(1,l){_=>N(2,l)}).c()+t(l,7); t(l,8); }
+fn m_order(l: &Cell<u64>) { let a=N(3,l).c()+(match N(1,l){_=>t(l,6)})+N(2,l).c()+t(l,7); t(l,8); }
+fn x_guard_move(l: &Cell<u64>) { let mut i=0;while i<2{let a=(match o(N(1,l)){Some(n) if i==0=>{t(l,6);n.c()},_=>t(l,5)})+t(l,7);i+=1;} t(l,8); }
+fn x_bind_all(l: &Cell<u64>) { let a=(match (N(1,l),N(2,l)){(a,b)=>{t(l,6);0}})+t(l,7); t(l,8); }
+fn x_or(l: &Cell<u64>) { let a=(match (o(N(1,l)),2){(Some(_),1)|(_,2)=>t(l,6),_=>0})+t(l,7); t(l,8); }
+fn x_scrut_block(l: &Cell<u64>) { let a=(match {N(1,l)}{_=>t(l,6)})+t(l,7); t(l,8); }
+fn x_scrut_block_ref(l: &Cell<u64>) { let a=(match {let z=N(2,l);N(1,l).c()}{_=>t(l,6)})+t(l,7); t(l,8); }
+fn x_deref_guard(l: &Cell<u64>) { let c=std::cell::RefCell::new(3u64);let a=(match *c.borrow(){3=>t(l,6),_=>0})+(if c.try_borrow_mut().is_ok(){t(l,7)}else{t(l,9)}); t(l,8); }
+fn x_match_never(l: &Cell<u64>) { let a:u64=match N(1,l){_=>loop{break t(l,6);}}+t(l,7); t(l,8); }
+fn x_ret_match(l: &Cell<u64>) { return u(match N(1,l){_=>t(l,6)}+t(l,7)); }
+fn log(row: fn(&Cell<u64>)) -> u64 { let l = Cell::new(0u64); row(&l); l.get() }
+pub fn probe() -> u64 {
+    if log(m_wild) != 618 { return 1; }
+    if log(m_inner) != 6718 { return 2; }
+    if log(m_stmt) != 617 { return 3; }
+    if log(m_stmt_semi) != 617 { return 4; }
+    if log(m_ref) != 6718 { return 5; }
+    if log(m_move) != 6178 { return 6; }
+    if log(m_some_move) != 6178 { return 7; }
+    if log(m_some_wild) != 6718 { return 8; }
+    if log(m_some_ref) != 6718 { return 9; }
+    if log(m_pair_part) != 61728 { return 10; }
+    if log(m_pair_wild) != 67128 { return 11; }
+    if log(m_let) != 617 { return 12; }
+    if log(m_arg) != 6718 { return 13; }
+    if log(m_arm) != 62718 { return 14; }
+    if log(m_tail) != 6178 { return 15; }
+    if log(m_guard) != 26718 { return 16; }
+    if log(m_guard_no) != 26718 { return 17; }
+    if log(m_return) != 61 { return 18; }
+    if log(m_return_arg) != 612 { return 19; }
+    if log(m_break) != 618 { return 20; }
+    if log(m_continue) != 617918 { return 21; }
+    if log(m_scrut_nest) != 67918 { return 22; }
+    if log(m_question) != 6718 { return 23; }
+    if log(m_question_none) != 18 { return 24; }
+    if log(m_two_arms) != 617578 { return 25; }
+    if log(m_field) != 6718 { return 26; }
+    if log(m_field_wild) != 67128 { return 27; }
+    if log(m_field_move) != 61728 { return 28; }
+    if log(m_and) != 168 { return 29; }
+    if log(m_if) != 168 { return 30; }
+    if log(m_while) != 1618 { return 31; }
+    if log(m_assign) != 6718 { return 32; }
+    if log(m_compound) != 6718 { return 33; }
+    if log(m_receiver) != 618 { return 34; }
+    if log(m_index) != 618 { return 35; }
+    if log(m_tuple) != 67218 { return 36; }
+    if log(m_array) != 67218 { return 37; }
+    if log(m_struct) != 67218 { return 38; }
+    if log(m_closure) != 6178 { return 39; }
+    if log(m_if_branch) != 6178 { return 40; }
+    if log(m_let_ref) != 17 { return 41; }
+    if log(m_let_scrut_ref) != 6172 { return 42; }
+    if log(m_let_ref_field) != 6127 { return 43; }
+    if log(m_box) != 6718 { return 44; }
+    if log(m_vec) != 67128 { return 45; }
+    if log(m_result_owned) != 7218 { return 46; }
+    if log(m_order) != 672138 { return 47; }
+    if log(x_guard_move) != 6175718 { return 48; }
+    if log(x_bind_all) != 62178 { return 49; }
+    if log(x_or) != 6718 { return 50; }
+    if log(x_scrut_block) != 6718 { return 51; }
+    if log(x_scrut_block_ref) != 12678 { return 52; }
+    if log(x_deref_guard) != 698 { return 53; }
+    if log(x_match_never) != 6718 { return 54; }
+    if log(x_ret_match) != 671 { return 55; }
+    0
+}

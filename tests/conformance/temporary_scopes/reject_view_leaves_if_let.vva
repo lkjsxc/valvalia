@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 8
+// witness: {"rustAccept":false,"rustCode":"E0716"}
+// The owner made by the condition ends with the if let, its view cannot leave it.
+struct Owner(String);
+impl Drop for Owner { fn drop(&mut self) {} }
+fn owner() -> Owner { Owner(String::from("abc")) }
+pub fn probe() -> usize {
+    (if let Some(text) = Some(&owner()) { text.0.as_str() } else { "" }).len()
+}

@@ -1,0 +1,43 @@
+// expect: value 0
+// The tail of a block is a scope that ends before the locals of the block. N(d, l) appends the digit d to the log when it is dropped,
+// t(l, d) at once. The logs are those of rustc 1.101, edition 2024. The value is the first line that differs.
+use std::cell::Cell;
+struct N<'b>(u64,&'b Cell<u64>);
+impl Drop for N<'_>{fn drop(&mut self){self.1.set(self.1.get()*10+self.0);}}
+impl<'b> N<'b>{fn c(&self)->u64{self.0} fn u(&self){} fn q(&self)->Option<u64>{Some(self.0)} fn z(&self)->Option<u64>{None} fn r(&self)->std::ops::Range<u64>{0..2} fn n(&self,d:u64)->N<'b>{N(d,self.1)}}
+fn t(l:&Cell<u64>,d:u64)->u64{l.set(l.get()*10+d);0}
+fn u(x:u64){}
+fn tail(l:&Cell<u64>)->u64{let z=N(2,l);N(1,l).c()+t(l,6)}
+fn tail_match(l:&Cell<u64>)->u64{let z=N(2,l);match N(1,l){_=>t(l,6)}}
+fn b_tail(l: &Cell<u64>) { let a={let z=N(2,l);N(1,l).c()}+t(l,7); t(l,8); }
+fn b_tail_nest(l: &Cell<u64>) { let a={let y=N(3,l);({let z=N(2,l);N(1,l).c()})+t(l,6)}+t(l,7); t(l,8); }
+fn b_tail_plain(l: &Cell<u64>) { let a={N(1,l).c()}+t(l,7); t(l,8); }
+fn b_fn(l: &Cell<u64>) { let a=tail(l)+t(l,7); t(l,8); }
+fn b_fn_match(l: &Cell<u64>) { let a=tail_match(l)+t(l,7); t(l,8); }
+fn b_closure(l: &Cell<u64>) { let f=||{let z=N(2,l);N(1,l).c()};let a=f()+t(l,7); t(l,8); }
+fn b_closure_plain(l: &Cell<u64>) { let f=||N(1,l).c()+t(l,6);let a=f()+t(l,7); t(l,8); }
+fn b_label(l: &Cell<u64>) { let a='x:{let z=N(2,l);N(1,l).c()}+t(l,7); t(l,8); }
+fn b_label_break(l: &Cell<u64>) { let a='x:{let z=N(2,l);break 'x N(1,l).c()+t(l,6);}+t(l,7); t(l,8); }
+fn b_loop_break(l: &Cell<u64>) { let a=loop{let z=N(2,l);break N(1,l).c()+t(l,6);}+t(l,7); t(l,8); }
+fn b_arm(l: &Cell<u64>) { let a=(match 0{_=>N(1,l).c()+t(l,6)})+t(l,7); t(l,8); }
+fn b_if(l: &Cell<u64>) { let a=(if l.get()==0{N(1,l).c()+t(l,6)}else{0})+t(l,7); t(l,8); }
+fn b_unit(l: &Cell<u64>) { {let z=N(2,l);N(1,l).u()} t(l,7); }
+fn b_owned(l: &Cell<u64>) { let a={let z=N(2,l);N(1,l)}.c()+t(l,7); t(l,8); }
+fn log(row: fn(&Cell<u64>)) -> u64 { let l = Cell::new(0u64); row(&l); l.get() }
+pub fn probe() -> u64 {
+    if log(b_tail) != 1278 { return 1; }
+    if log(b_tail_nest) != 126378 { return 2; }
+    if log(b_tail_plain) != 178 { return 3; }
+    if log(b_fn) != 61278 { return 4; }
+    if log(b_fn_match) != 61278 { return 5; }
+    if log(b_closure) != 1278 { return 6; }
+    if log(b_closure_plain) != 6178 { return 7; }
+    if log(b_label) != 1278 { return 8; }
+    if log(b_label_break) != 61278 { return 9; }
+    if log(b_loop_break) != 61278 { return 10; }
+    if log(b_arm) != 6178 { return 11; }
+    if log(b_if) != 6178 { return 12; }
+    if log(b_unit) != 127 { return 13; }
+    if log(b_owned) != 2718 { return 14; }
+    0
+}

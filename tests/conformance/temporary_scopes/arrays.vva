@@ -1,0 +1,43 @@
+// expect: value 0
+// Arms that take a whole array, a part of it or nothing. N(d, l) appends the digit d to the log when it is dropped,
+// t(l, d) at once. The logs are those of rustc 1.101, edition 2024. The value is the first line that differs.
+use std::cell::Cell;
+struct N<'b>(u64,&'b Cell<u64>);
+impl Drop for N<'_>{fn drop(&mut self){self.1.set(self.1.get()*10+self.0);}}
+impl<'b> N<'b>{fn c(&self)->u64{self.0} fn u(&self){} fn q(&self)->Option<u64>{Some(self.0)} fn z(&self)->Option<u64>{None} fn r(&self)->std::ops::Range<u64>{0..2} fn n(&self,d:u64)->N<'b>{N(d,self.1)}}
+fn t(l:&Cell<u64>,d:u64)->u64{l.set(l.get()*10+d);0}
+fn own(n:N<'_>)->u64{n.0}
+fn x_array_scrut(l: &Cell<u64>) { let a=(match [N(1,l),N(2,l)]{[a,_]=>{t(l,6);a.c()}})+t(l,7); t(l,8); }
+fn x_array_arms(l: &Cell<u64>) { let mut i=0;while i<2{let a=(match [N(1,l),N(2,l)]{[a,_] if i==0=>{t(l,6);a.c()},w=>{t(l,5);0}})+t(l,7);i+=1;} t(l,8); }
+fn a_whole_part(l: &Cell<u64>) { let mut i=0;while i<2{let a=(match [N(1,l),N(2,l),N(3,l)]{[_,b,_] if i==0=>{t(l,6);b.c()},w=>{t(l,5);w[0].c()}})+t(l,7);i+=1;} t(l,8); }
+fn a_part_part(l: &Cell<u64>) { let mut i=0;while i<2{let a=(match [N(1,l),N(2,l),N(3,l)]{[a,_,_] if i==0=>{t(l,6);a.c()},[_,_,c]=>{t(l,5);c.c()}})+t(l,7);i+=1;} t(l,8); }
+fn a_whole_none(l: &Cell<u64>) { let mut i=0;while i<2{let a=(match [N(1,l),N(2,l)]{w if i==0=>{t(l,6);w[0].c()},_=>t(l,5)})+t(l,7);i+=1;} t(l,8); }
+fn a_part_none(l: &Cell<u64>) { let mut i=0;while i<2{let a=(match [N(1,l),N(2,l)]{[a,_] if i==0=>{t(l,6);a.c()},_=>t(l,5)})+t(l,7);i+=1;} t(l,8); }
+fn a_three(l: &Cell<u64>) { let mut i=0;while i<3{let a=(match [N(1,l),N(2,l)]{[a,_] if i==0=>{t(l,6);a.c()},w if i==1=>{t(l,5);0},_=>t(l,4)})+t(l,7);i+=1;} t(l,8); }
+fn a_tuple(l: &Cell<u64>) { let mut i=0;while i<2{let a=(match ([N(1,l),N(2,l)],N(3,l)){([a,_],_) if i==0=>{t(l,6);a.c()},(w,_)=>{t(l,5);0}})+t(l,7);i+=1;} t(l,8); }
+fn a_tuple_all(l: &Cell<u64>) { let mut i=0;while i<2{let a=(match ([N(1,l),N(2,l)],N(3,l)){([a,_],_) if i==0=>{t(l,6);a.c()},w=>{t(l,5);0}})+t(l,7);i+=1;} t(l,8); }
+fn a_some(l: &Cell<u64>) { let mut i=0;while i<2{let a=(match Some([N(1,l),N(2,l)]){Some([a,_]) if i==0=>{t(l,6);a.c()},Some(w)=>{t(l,5);0},None=>0})+t(l,7);i+=1;} t(l,8); }
+fn a_iflet(l: &Cell<u64>) { let mut i=0;while i<2{let a=(if let ([a,_],0)=([N(1,l),N(2,l)],i){t(l,6);a.c()}else{t(l,5)})+t(l,7);i+=1;} t(l,8); }
+fn a_stmt(l: &Cell<u64>) { let mut i=0;while i<2{match [N(1,l),N(2,l)]{[a,_] if i==0=>{t(l,6);},w=>{t(l,5);}} t(l,7);i+=1;} t(l,8); }
+fn a_nested(l: &Cell<u64>) { let mut i=0;while i<2{let a=(match [[N(1,l),N(2,l)],[N(3,l),N(4,l)]]{[[a,_],_] if i==0=>{t(l,6);a.c()},[w,_]=>{t(l,5);0}})+t(l,7);i+=1;} t(l,8); }
+fn a_let(l: &Cell<u64>) { let mut i=0;while i<2{let x=match [N(1,l),N(2,l)]{[a,_] if i==0=>{t(l,6);a},w=>{t(l,5);N(3,l)}};t(l,7);i+=1;} t(l,8); }
+fn a_moved_out(l: &Cell<u64>) { let mut i=0;while i<2{let a=(match [N(1,l),N(2,l)]{[a,_] if i==0=>{t(l,6);own(a)},w=>{t(l,5);0}})+t(l,7);i+=1;} t(l,8); }
+fn log(row: fn(&Cell<u64>)) -> u64 { let l = Cell::new(0u64); row(&l); l.get() }
+pub fn probe() -> u64 {
+    if log(x_array_scrut) != 61728 { return 1; }
+    if log(x_array_arms) != 617251278 { return 2; }
+    if log(a_whole_part) != 62731512378 { return 3; }
+    if log(a_part_part) != 61732537218 { return 4; }
+    if log(a_whole_none) != 612757128 { return 5; }
+    if log(a_part_none) != 617257218 { return 6; }
+    if log(a_three) != 6172512747218 { return 7; }
+    if log(a_tuple) != 61723512738 { return 8; }
+    if log(a_tuple_all) != 61723512378 { return 9; }
+    if log(a_some) != 617251278 { return 10; }
+    if log(a_iflet) != 612712578 { return 11; }
+    if log(a_stmt) != 612751278 { return 12; }
+    if log(a_nested) != 6173425127348 { return 13; }
+    if log(a_let) != 6271512738 { return 14; }
+    if log(a_moved_out) != 617251278 { return 15; }
+    0
+}

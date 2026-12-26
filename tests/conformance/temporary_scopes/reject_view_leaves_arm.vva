@@ -1,0 +1,7 @@
+// expect: reject E_BORROW 6
+// witness: {"rustAccept":false,"rustCode":"E0716"}
+// A match arm is a scope, so the owner made in it ends before the length is read.
+fn owner() -> String { String::from("abc") }
+pub fn probe() -> usize {
+    (match 0 { _ => owner().as_str() }).len()
+}
