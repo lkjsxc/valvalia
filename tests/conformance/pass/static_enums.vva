@@ -1,0 +1,32 @@
+// expect: value 42
+// A static holds enums of every variant shape, alone, in tables and in other data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Family { Length, Mass }
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shape { Dot, Circle(u8, i128), Named { name: &'static str, family: Family }, Pair((u16, bool)) }
+struct Unit { symbol: &'static str, family: Family, limit: Option<usize> }
+const HEAVY: Family = Family::Mass;
+static ONE: Family = HEAVY;
+static LIMIT: Option<usize> = Some(3);
+static NONE: Option<Option<u8>> = Some(None);
+static CHECKED: Result<char, &'static str> = Err("late");
+static SHAPES: [Shape; 5] = [Shape::Named { family: Family::Mass, name: "box" }, Shape::Dot, Shape::Circle(7, -9),
+    Shape::Pair((500, true)), Shape::Dot];
+static UNITS: [Unit; 2] = [Unit { symbol: "mm", family: Family::Length, limit: None },
+    Unit { symbol: "kg", family: Family::Mass, limit: Some(20) }];
+fn unit(name: &str) -> Option<&'static Unit> {
+    for unit in UNITS.iter() { if unit.symbol == name { return Some(unit); } }
+    None
+}
+fn name(shape: &'static Shape) -> &'static str { match shape { Shape::Named { name, .. } => name, _ => "" } }
+pub fn probe() -> usize {
+    if ONE != Family::Mass || NONE != Some(None) || CHECKED != Err("late") { return 1; }
+    if name(&SHAPES[0]) != "box" || SHAPES[1] != Shape::Dot || SHAPES[2] != Shape::Circle(7, -9) { return 2; }
+    if SHAPES[3] != Shape::Pair((500, true)) || SHAPES[4] != SHAPES[1] { return 3; }
+    if unit("mm").unwrap().limit.is_some() || unit("s").is_some() { return 4; }
+    let heavy = unit("kg").unwrap();
+    match (heavy.family, LIMIT) {
+        (Family::Mass, Some(limit)) => heavy.limit.unwrap() * 2 + limit - 1,
+        _ => 5,
+    }
+}

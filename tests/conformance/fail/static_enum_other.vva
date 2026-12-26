@@ -1,0 +1,7 @@
+// expect: reject E_TYPE
+#[derive(Clone, Copy)]
+enum Left { One }
+#[derive(Clone, Copy)]
+enum Right { One }
+static SIDE: Left = Right::One;
+pub fn probe() -> i32 { match SIDE { Left::One => 1 } }

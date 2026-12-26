@@ -22,6 +22,10 @@ impl Reader<'_> {
                 *at += 1usize;
                 return fields.iter().map(|field| (field.ty, 1usize)).collect();
             }
+            TypeKind::Enum { variants, .. } => {
+                let tag = self.word(at) as usize;
+                return variants[tag].fields.iter().map(|field| (field.ty, 1usize)).collect();
+            }
             TypeKind::Array { inner, len } => {
                 *at += 1usize;
                 return vec![(*inner, *len)];

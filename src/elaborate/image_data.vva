@@ -38,6 +38,9 @@ impl Compiler<'_> {
                 ir::TypeKind::Struct { fields, .. } => {
                     for field in fields { pending.push(field.ty); }
                 }
+                ir::TypeKind::Enum { variants, .. } => {
+                    for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
+                }
                 ir::TypeKind::Array { inner, .. } => pending.push(*inner),
                 ir::TypeKind::Ref { inner, mutable: false } => match self.types[*inner].kind {
                     ir::TypeKind::Str => {}
@@ -181,8 +184,12 @@ impl Compiler<'_> {
                 }
             }
             a::Expr::Struct { path, fields, base: None } => {
-                self.image_constructor(&path, ty, node.scope, a::VariantStyle::Named, span)?;
-                let ir::TypeKind::Struct { fields: expected, .. } = kind else { return Err(self.image_type_mismatch(span)); };
+                let tag = self.image_constructor(&path, ty, node.scope, a::VariantStyle::Named, span)?;
+                let expected = match (kind, tag) {
+                    (ir::TypeKind::Struct { fields, .. }, None) => fields,
+                    (ir::TypeKind::Enum { variants, .. }, Some(tag)) => variants[tag].fields.clone(),
+                    _ => return Err(self.image_type_mismatch(span)),
+                };
                 if fields.len() != expected.len() { return Err(self.image_type_mismatch(span)); }
                 let mut provided: BTreeMap<String, a::ExprId> = BTreeMap::new();
                 for (name, value) in fields {
@@ -190,19 +197,21 @@ impl Compiler<'_> {
                         return Err(err(span, "E_TYPE", "duplicated field in static initializer"));
                     }
                 }
-                data.push(0u8);
+                match tag { Some(tag) => word(data, tag as u64), None => data.push(0u8) }
                 for field in expected {
                     let Some(value) = provided.get(&field.name) else {
                         return Err(err(span, "E_TYPE", "missing field in static initializer"));
                     };
-                    self.field_access(ty, &field.name, node.scope, span)?;
+                    if tag.is_none() { self.field_access(ty, &field.name, node.scope, span)?; }
                     self.image_expression(*value, field.ty, pending, data)?;
                 }
             }
             a::Expr::Call { callee, args } => {
                 let a::Expr::Path(path) = self.source.exprs[callee].kind.clone() else { return Err(expression_boundary(span)); };
-                self.image_constructor(&path, ty, node.scope, a::VariantStyle::Tuple, span)?;
-                self.image_fields(ty, &args, span, pending, data)?;
+                match self.image_constructor(&path, ty, node.scope, a::VariantStyle::Tuple, span)? {
+                    Some(tag) => self.image_variant(ty, tag, &args, span, pending, data)?,
+                    None => self.image_fields(ty, &args, span, pending, data)?,
+                }
             }
             a::Expr::Path(path) => {
                 let path = self.names.value_path(node.scope, &path, span)?;
@@ -215,8 +224,10 @@ impl Compiler<'_> {
                     if actual != ty { return Err(self.image_type_mismatch(span)); }
                     data.extend_from_slice(&bytes);
                 } else {
-                    self.image_constructor(&path, ty, node.scope, a::VariantStyle::Unit, span)?;
-                    self.image_fields(ty, &[0usize; 0], span, pending, data)?;
+                    match self.image_constructor(&path, ty, node.scope, a::VariantStyle::Unit, span)? {
+                        Some(tag) => self.image_variant(ty, tag, &[0usize; 0], span, pending, data)?,
+                        None => self.image_fields(ty, &[0usize; 0], span, pending, data)?,
+                    }
                 }
             }
             a::Expr::Block(block) => {
@@ -255,17 +266,38 @@ impl Compiler<'_> {
         Ok((low, high))
     }
 
+    /// Check that a path constructs the type. For an enum, return the variant's tag.
     fn image_constructor(&self, path: &a::Path, ty: usize, scope: a::ModuleId, style: a::VariantStyle,
-        span: a::Span) -> Result<()> {
+        span: a::Span) -> Result<Option<usize>> {
         let path = self.names.value_path(scope, path, span)?;
-        let Some(a::Item::Struct(index)) = self.declaration_item(&path) else { return Err(expression_boundary(span)); };
         let owner = self.nominal_declaration(ty);
+        if let Some(name) = self.variant_name(&path) {
+            let Some(declaration) = path.declaration else { return Err(expression_boundary(span)); };
+            let a::Item::Enum(index) = self.source.declarations[declaration].item else { return Err(expression_boundary(span)); };
+            if !path.args.is_empty() { return Err(expression_boundary(span)); }
+            let Some(tag) = self.variant_positions[index].get(&name).copied() else { return Err(expression_boundary(span)); };
+            let variant = &self.source.enums[index].variants[tag];
+            let fits = variant.style == style || style == a::VariantStyle::Named && variant.fields.is_empty();
+            if path.declaration != owner || !fits { return Err(self.image_type_mismatch(span)); }
+            return Ok(Some(tag));
+        }
+        let Some(a::Item::Struct(index)) = self.declaration_item(&path) else { return Err(expression_boundary(span)); };
         let definition = &self.source.structs[index];
         let actual = if definition.unit { a::VariantStyle::Unit }
             else if definition.tuple { a::VariantStyle::Tuple } else { a::VariantStyle::Named };
         if owner.is_none() || path.declaration != owner || !path.args.is_empty() || style != actual {
             return Err(self.image_type_mismatch(span));
         }
+        Ok(None)
+    }
+
+    fn image_variant(&mut self, ty: usize, tag: usize, values: &[a::ExprId], span: a::Span,
+        pending: &mut BTreeSet<usize>, data: &mut Vec<u8>) -> Result<()> {
+        let ir::TypeKind::Enum { variants, .. } = self.types[ty].kind.clone() else { return Err(self.image_type_mismatch(span)); };
+        let fields = &variants[tag].fields;
+        if fields.len() != values.len() { return Err(self.image_type_mismatch(span)); }
+        word(data, tag as u64);
+        for (index, field) in fields.iter().enumerate() { self.image_expression(values[index], field.ty, pending, data)?; }
         Ok(())
     }
 

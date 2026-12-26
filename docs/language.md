@@ -1028,7 +1028,8 @@ their canonical library declarations under either prelude.
 
 `static NAME: Type = initializer;` declares a typed immutable object in the
 program image. The initializer is evaluated at compile time from closed data
-expressions. Scalars, fixed arrays, tuples and inert structs are supported,
+expressions. Scalars, fixed arrays, tuples, inert structs and inert
+[enums](../tests/conformance/pass/static_enums.vva), `Option` included, are supported,
 along with literal `&'static str`, byte arrays, byte slices and string tables
 such as `static NAMES: &[&str] = &["one", "two"];`. Scalar static values can
 initialize constants. A literal `usize` static can supply an array length.

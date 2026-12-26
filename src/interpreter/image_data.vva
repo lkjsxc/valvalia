@@ -37,6 +37,13 @@ impl<H: Host> Interpreter<'_, H> {
                 for field in fields { cells.push(self.image_cell(field.ty, bytes, at)?); }
                 Value::Aggregate { variant: None, fields: cells }
             }
+            TypeKind::Enum { variants, .. } => {
+                let tag = self.image_word(bytes, at)?;
+                if tag >= variants.len() as u64 { return Err(self.invalid(malformed)); }
+                let mut cells = Vec::new();
+                for field in &variants[tag as usize].fields { cells.push(self.image_cell(field.ty, bytes, at)?); }
+                Value::Aggregate { variant: Some(tag as usize), fields: cells }
+            }
             TypeKind::Array { inner, len } => {
                 if !ir::image_marker(bytes, at) { return Err(self.invalid(malformed)); }
                 Value::Sequence(self.image_sequence(inner, len, bytes, at)?)
