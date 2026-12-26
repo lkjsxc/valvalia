@@ -1842,7 +1842,13 @@ this is the referent named by the slot, with the cut after its last dereference.
   the caller. The holder's loan is divided at the call's instruction position.
   The holder keeps side zero, and each taken leaf gets a side of its own. For
   a shared leaf the checker retires the exclusive loan of that side and gives
-  the caller only shared access. Copies keep the retired loan. The split
+  the caller only shared access. Copies keep the retired loan. If a loop
+  [keeps one such item](../tests/conformance/taken/mixed_best.vva) and both
+  edges rename the shared side and its entire exclusive footprint to the same
+  header part, the checker may keep the footprint without identifying the
+  retiring call. It grants no access through that link, even on a later
+  iteration of the same call. A link that names a path cannot lose its
+  identity this way. The split
   happens before any other leaf of the contract is resolved. A holder that names a
   whole view and an earlier part of it, as after a loop, first drops the part: what
   overlaps the part overlaps the whole.
