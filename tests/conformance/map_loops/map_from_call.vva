@@ -1,0 +1,12 @@
+// expect: value 42
+// witness: {}
+// The inner map belongs to a call's exclusive result. Its entries
+// still give the loop distinct slots for the key and value.
+use std::collections::BTreeMap;
+pub fn probe() -> i32 {
+    let mut maps: BTreeMap<i32, BTreeMap<i32, i32>> = BTreeMap::new(); maps.insert(1, BTreeMap::new());
+    for (key, value) in maps.get_mut(&1).unwrap().iter_mut() { *value += *key; }
+    maps.get_mut(&1).unwrap().insert(2, 40);
+    for (key, value) in maps.get_mut(&1).unwrap().iter_mut() { *value += *key; }
+    maps[&1][&2]
+}
