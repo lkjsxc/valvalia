@@ -1,0 +1,16 @@
+// expect: reject E_BORROW
+// Only the first branch has `h`. In the other, `y` lies inside `*x`, so the fields of `h` say nothing after the join.
+struct P { x: (i64, i64), y: i64 }
+struct G<'a>(&'a mut P);
+impl<'a> Drop for G<'a> { fn drop(&mut self) {} }
+fn id(p: &mut P) -> &mut P { p }
+fn first(t: &mut (i64, i64)) -> &mut i64 { &mut t.0 }
+fn f(p: &mut P, c: bool) {
+    let h;
+    let x;
+    let y;
+    if c { h = G(id(p)); x = &mut h.0.x; y = &mut h.0.y; } else { x = &mut p.x; y = first(x); }
+    *x = (4, 4);
+    *y = 3;
+}
+pub fn probe() -> i64 { let mut p = P { x: (1, 1), y: 2 }; f(&mut p, false); p.x.0 }
