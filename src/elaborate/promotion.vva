@@ -5,7 +5,7 @@ use super::{Builder, Compiler, Result, a, ir};
 use std::collections::BTreeSet;
 
 impl Builder<'_, '_> {
-    /// Note the constants behind `&` that the value of an expression may refer to.
+    /// Note the explicitly or implicitly borrowed constants that the value of an expression may refer to.
     pub(super) fn note_constants(&mut self, value: a::ExprId) {
         let source = self.compiler.source;
         let mut todo = vec![value];
@@ -20,7 +20,16 @@ impl Builder<'_, '_> {
                 a::Expr::Tuple(items) | a::Expr::Array(items) => todo.extend_from_slice(items),
                 a::Expr::Struct { fields, .. } => { for (_, value) in fields { todo.push(*value); } }
                 a::Expr::Call { args, .. } => todo.extend_from_slice(args),
-                a::Expr::Method { receiver, args, .. } => { todo.push(*receiver); todo.extend_from_slice(args); }
+                a::Expr::Macro { name, args, .. } if name == "vec" => todo.extend_from_slice(args),
+                a::Expr::Method { receiver, args, .. } => {
+                    self.promoted.insert(*receiver);
+                    todo.push(*receiver);
+                    todo.extend_from_slice(args);
+                }
+                a::Expr::Index { value, .. } | a::Expr::Field { value, .. } => {
+                    self.promoted.insert(*value);
+                    todo.push(*value);
+                }
                 a::Expr::Cast { value, .. } | a::Expr::Try(value) => todo.push(*value),
                 _ => {}
             }
@@ -48,7 +57,7 @@ impl Builder<'_, '_> {
         while let Some(id) = pending.pop() {
             let node = &source.exprs[id];
             match &node.kind {
-                a::Expr::Int(_) | a::Expr::Float(_) | a::Expr::Bool(_) | a::Expr::Char(_) => {}
+                a::Expr::Int(_) | a::Expr::Float(_) | a::Expr::Bool(_) | a::Expr::Char(_) | a::Expr::String(_) => {}
                 a::Expr::Unary { op, value } if op == "-" || op == "!" => pending.push(*value),
                 a::Expr::Binary { op, left, right }
                     if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^") => {
@@ -76,11 +85,25 @@ impl Builder<'_, '_> {
         true
     }
 
+    /// A receiver can still become mutable. Keep its ordinary local until
+    /// the mode is known. A shared borrow can keep a constant for the block,
+    /// even when the constant itself holds a reference to image data.
+    pub(super) fn keep_constant(&mut self, value: a::ExprId, local: usize) {
+        if self.function.locals[local].name != "$" || !self.promoted.contains(&value)
+            || !self.closed_constant(value) { return; }
+        let ty = self.ty(local);
+        if self.compiler.constant_bytes(value, ty).is_some() {
+            self.function.locals[local].name = "$constant".to_string();
+        }
+    }
+
     /// The static storage of a noted constant. None leaves it in its temporary: its
     /// type or its form has no image, or its evaluation traps.
     pub(super) fn promoted_place(&mut self, value: a::ExprId, ty: usize, line: usize) -> Option<ir::Place> {
         if !self.promoted.contains(&value) || !self.closed_constant(value) { return None; }
-        let bytes = self.compiler.promoted_bytes(value, ty)?;
+        // A separately compiled unit cannot relocate a reference inside its image.
+        if self.compiler.has_view(ty) { return None; }
+        let bytes = self.compiler.constant_bytes(value, ty)?;
         // Every instance of a function has its own name, and so has each constant in it.
         let name = format!("{}::{{constant#{}}}", self.function.name, self.function.locals.len());
         let reference = self.compiler.reference(ty, false);
@@ -93,9 +116,7 @@ impl Builder<'_, '_> {
 }
 
 impl Compiler<'_> {
-    fn promoted_bytes(&mut self, value: a::ExprId, ty: usize) -> Option<Vec<u8>> {
-        // A separately compiled unit cannot relocate a reference inside its image.
-        if self.has_view(ty) { return None; }
+    fn constant_bytes(&mut self, value: a::ExprId, ty: usize) -> Option<Vec<u8>> {
         let span = self.source.exprs[value].span;
         if self.check_image_type(ty, span).is_err() { return None; }
         let mut data = Vec::new();

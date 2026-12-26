@@ -2861,6 +2861,7 @@ impl Builder<'_, '_> {
             Ok(place)
         } else {
             let v = self.expr(id, None)?;
+            if !mutable { self.keep_constant(id, v.0); }
             // Value expressions create writable temporary storage. This
             // does not change a named binding or permission through a
             // reference. Range borrows still follow the requested mode.
@@ -3784,6 +3785,7 @@ impl Builder<'_, '_> {
                         return self.associated_constant(index);
                     }
                     let t = self.compiler.resolve(constant.ty, &self.sub)?;
+                    if self.promoted.contains(&id) { self.note_constants(constant.value); }
                     return self.expr(constant.value, Some(t));
                 }
                 if let Some(a::Item::Function(source)) = self.compiler.declaration_item(&path) {
@@ -3857,6 +3859,8 @@ impl Builder<'_, '_> {
                     } else {
                         if !mutable && self.function.locals[v.0].name == "$" && self.constant_operand(value, v.1) {
                             self.function.locals[v.0].name = "$constant".to_string();
+                        } else if !mutable && self.compiler.has_view(v.1) {
+                            self.keep_constant(value, v.0);
                         }
                         ir::Place::local(v.0)
                     }

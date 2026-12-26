@@ -69,6 +69,10 @@ impl Builder<'_, '_> {
     pub(super) fn promote_range_place(&mut self, place: &ir::Place, span: a::Span) -> Result<()> {
         let mut pending = vec![place.local];
         while let Some(local) = pending.pop() {
+            // An exclusive receiver never extends a constant, even through a range.
+            if self.function.locals[local].name == "$constant" {
+                self.function.locals[local].name = "$".to_string();
+            }
             let Some(instruction) = self.range_borrows.get(&local).copied() else {
                 continue;
             };
