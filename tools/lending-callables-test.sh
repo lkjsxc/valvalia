@@ -79,7 +79,6 @@ named_explicit|5:16: E_BORROW a fresh function item lifetime cannot be supplied 
 named_fixed_helper|6:37: E_BORROW reference origin does not outlive named local region 'x (annotation at 6:5)
 named_nested|7:16: E_BORROW named item input needs a concrete view-free referent
 named_outlives|5:16: E_BORROW named function item has a fixed input region
-named_result_aggregate|5:16: E_BORROW named item result must be owned or borrow its one input
 named_result_only|5:9: E_UNSUPPORTED static return origins are unsupported for lending callables
 named_static_body|5:9: E_UNSUPPORTED static return origins are unsupported for lending callables
 named_tied|5:16: E_BORROW named function item has a fixed input region

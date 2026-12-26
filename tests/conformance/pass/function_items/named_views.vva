@@ -1,0 +1,23 @@
+// expect: value 42
+// witness: {}
+// The result of a named item may hold views of its one input in any type.
+struct Pair<'a> { left: &'a u64, right: &'a u64 }
+struct Slot<'a> { at: &'a mut u64 }
+fn all<'a>(row: &'a Vec<u64>) -> impl Iterator<Item = &'a u64> + 'a { row.iter() }
+fn listed<'a>(row: &'a Vec<u64>) -> std::slice::Iter<'a, u64> { row.iter() }
+fn first<'a>(row: &'a Vec<u64>) -> Option<&'a u64> { row.first() }
+fn both<'a>(pair: &'a (u64, u64)) -> Pair<'a> { Pair { left: &pair.0, right: &pair.1 } }
+fn slot<'a>(at: &'a mut u64) -> Slot<'a> { Slot { at } }
+pub fn probe() -> u64 {
+    let rows = vec![vec![1u64, 2], vec![], vec![4]];
+    let mut sum = 0u64;
+    for value in rows.iter().flat_map(all) { sum += *value; }
+    for value in rows.iter().flat_map(listed) { sum += *value; }
+    for value in rows.iter().filter_map(first) { sum += *value; }
+    sum += rows.iter().map(all).count() as u64;
+    let pairs = vec![(1u64, 2u64), (3, 4)];
+    for pair in pairs.iter().map(both) { sum += *pair.left * *pair.right; }
+    let mut cells = vec![1u64, 2];
+    for lent in cells.iter_mut().map(slot) { *lent.at += 1; }
+    1 + sum + cells[0] + cells[1]
+}

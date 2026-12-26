@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+struct Slot<'a> { at: &'a mut u64 }
+fn slot<'a>(at: &'a mut u64) -> Slot<'a> { Slot { at } }
+pub fn probe() -> u64 {
+    let mut value = 1u64;
+    let item = slot;
+    let left = item(&mut value);
+    let right = item(&mut value);
+    *left.at += 1;
+    *right.at += 1;
+    value
+}

@@ -2693,9 +2693,11 @@ select this lifetime explicitly. Its definition must work for every choice
 of the lifetime. A helper that requires a borrow for the full named
 lifetime can receive the input, but cannot receive a short-lived local.
 This form admits no generic bounds or where predicates. After substitution the
-referent must be concrete and contain no views. The result may be view-free
-or a direct reference to concrete view-free data with the same or elided
-lifetime. An unresolved caller type cannot establish this condition.
+referent must be concrete and contain no views. The result must be concrete, and
+each view in it must have the same or an elided lifetime. So it can be a
+reference, an `Option` or a struct of them, or an `impl Trait + 'x`
+([case](../tests/conformance/pass/function_items/named_views.vva)).
+An unresolved caller type cannot establish this condition.
 
 The checked body determines the origin of a returned view. Returning
 the input itself preserves its identity. Returning an array element
