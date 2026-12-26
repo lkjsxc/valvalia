@@ -320,7 +320,7 @@ impl Builder<'_, '_> {
     }
     /// Whether `T: PartialEq<U>` holds between two types, given `T: PartialEq`
     /// where they meet in one type. That bound is checked where it is used.
-    fn types_compare(&self, left: usize, right: usize, span: a::Span) -> bool {
+    pub(super) fn types_compare(&self, left: usize, right: usize, span: a::Span) -> bool {
         if left == right { return true; }
         if let (ir::TypeKind::Ref { inner: a, .. }, ir::TypeKind::Ref { inner: b, .. }) =
             (&self.compiler.types[left].kind, &self.compiler.types[right].kind)
@@ -356,7 +356,7 @@ impl Builder<'_, '_> {
         if self.owns_text(target, span) { self.owned_text(view, target, span) } else { Ok(view) }
     }
     /// `==` between two places whose types compare.
-    fn places_equal(&mut self, mut left: ir::Place, mut first: usize, mut right: ir::Place, mut second: usize,
+    pub(super) fn places_equal(&mut self, mut left: ir::Place, mut first: usize, mut right: ir::Place, mut second: usize,
         span: a::Span) -> Result<usize> {
         while let (ir::TypeKind::Ref { inner: a, .. }, ir::TypeKind::Ref { inner: b, .. }) =
             (&self.compiler.types[first].kind, &self.compiler.types[second].kind)

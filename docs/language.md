@@ -2003,6 +2003,10 @@ also where the type derives the trait, and so do
 [the members of the two orders](../tests/conformance/trait_paths/order_members.vva),
 as in `sort_by(Ord::cmp)`, for a type
 [that has the order](../tests/conformance/trait_paths/reject_order_float.vva).
+An explicit [PartialEq path](../tests/conformance/trait_paths/text_equality.vva)
+can compare two types that support equality with each other. For example,
+`PartialEq::eq(&word, "ab")` infers `str` as the right-hand type for a `String`.
+An explicit `PartialEq::<String>` still requires a reference to a `String`.
 
 The path of a method, an associated function or a tuple constructor
 [is a value](../tests/conformance/trait_paths/values.vva) where nothing calls it:
