@@ -678,6 +678,11 @@ impl Compiler<'_> {
         }
     }
 
+    /// Whether this type is a callable whose environment has all its fields.
+    pub(super) fn captures_known(&self, ty: usize) -> bool {
+        self.closures.entries.get(&ty).is_some_and(|entry| entry.plans.is_some())
+    }
+
     /// A function item, or a closure whose environment has no fields.
     pub(super) fn captures_nothing(&self, ty: usize) -> bool {
         self.closures.entries.get(&ty).is_some_and(|entry| entry.plans.as_ref().is_some_and(|plans| plans.is_empty()))

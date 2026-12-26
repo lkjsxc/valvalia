@@ -3571,7 +3571,11 @@ adapter and the rest stays with its owner. A method that takes `self` by value,
 from a trait implemented for every type with some bound, consumes such a
 reference and not the iterator behind it.
 `it.by_ref().last()` [exhausts the owner's iterator](../tests/conformance/library_slice5/borrowed_last_references.vva).
-An item that is a reference still counts as a loan of `it`, so it must be used before the next call on `it`.
+An item that is a reference [outlives the adapter](../tests/conformance/library_slice5/lent_adapter_item.vva)
+in `it.by_ref().skip(1).next()` and the next call on `it`.
+With a closure in the adapter, as in `map` or `filter`, it can also be
+[what the closure captured](../tests/conformance/library_slice5/lent_adapter_closure.vva), so
+[that has to live as long](../tests/conformance/library_slice5/reject_lent_adapter_capture.vva).
 A borrowed `iter_mut` [hands its exclusive items on](../tests/conformance/library_slice4/by_ref_items.vva):
 to `for x in it.by_ref()`, to `take` or `next_back` through `by_ref`, and to a function.
 An adapter that stores an item, such as `peekable` or `flatten`, still refuses

@@ -63,6 +63,8 @@ struct Regions {
     values: usize,
     /// From a longer region to the shorter ones.
     orders: BTreeMap<usize, BTreeSet<usize>>,
+    /// The orders that a callable's own signature may add. They prove nothing.
+    possible: BTreeMap<usize, BTreeSet<usize>>,
     settled: BTreeSet<(Shape, TraitIdentity)>,
     fuel: usize,
 }
@@ -82,6 +84,15 @@ impl Regions {
         self.outlives(left, right);
         self.outlives(right, left);
     }
+    fn may_outlive(&mut self, long: usize, short: usize) {
+        if long == short { return; }
+        if !self.possible.contains_key(&long) { self.possible.insert(long, BTreeSet::new()); }
+        self.possible.get_mut(&long).unwrap().insert(short);
+    }
+    fn may_equal(&mut self, left: usize, right: usize) {
+        self.may_outlive(left, right);
+        self.may_outlive(right, left);
+    }
     fn equate(&mut self, left: &Shape, right: &Shape) -> Option<()> {
         let left = all_regions(left);
         let right = all_regions(right);
@@ -89,14 +100,18 @@ impl Regions {
         for index in 0usize..left.len() { self.equal(left[index], right[index]); }
         Some(())
     }
-    /// The regions that these outlive, themselves included.
-    fn reached(&self, from: &BTreeSet<usize>) -> BTreeSet<usize> {
+    /// The regions that these outlive, themselves included, or that they may outlive.
+    fn reached(&self, from: &BTreeSet<usize>, possible: bool) -> BTreeSet<usize> {
         let mut found: BTreeSet<usize> = BTreeSet::new();
         let mut pending: Vec<usize> = Vec::new();
         for region in from { pending.push(*region); }
         while let Some(region) = pending.pop() {
             if !found.insert(region) { continue; }
             if let Some(shorter) = self.orders.get(&region) {
+                for next in shorter { pending.push(*next); }
+            }
+            if !possible { continue; }
+            if let Some(shorter) = self.possible.get(&region) {
                 for next in shorter { pending.push(*next); }
             }
         }
@@ -139,9 +154,15 @@ impl MemberRegions {
         for region in own {
             let mut from: BTreeSet<usize> = BTreeSet::new();
             from.insert(*region);
-            if !self.regions.reached(&from).contains(wanted) { return false; }
+            if !self.regions.reached(&from, false).contains(wanted) { return false; }
         }
         !own.is_empty()
+    }
+
+    /// Whether the regions of a view in a type parameter are known.
+    pub(super) fn knows(&self, label: &Label) -> bool {
+        let (Label::Parameter(name, path) | Label::Associated(name, path)) = label else { return false; };
+        match self.views.get(name) { Some(views) => views.contains_key(path), None => false }
     }
 
     /// Whether an input may hold what the result shows. An unread label may. A
@@ -149,7 +170,7 @@ impl MemberRegions {
     /// input `apart`: the item of `&mut Iter<'a, T>` lives as long as 'a, not as long
     /// as the exclusive reference.
     pub(super) fn supplies(&self, input: &Label, output: &Label, apart: bool) -> bool {
-        let Label::Associated(name, path) = output else { return true; };
+        let (Label::Associated(name, path) | Label::Parameter(name, path)) = output else { return true; };
         let Some(views) = self.views.get(name) else { return true; };
         let Some(Held { own: wanted, .. }) = views.get(path) else { return true; };
         let mut from: BTreeSet<usize> = BTreeSet::new();
@@ -166,7 +187,7 @@ impl MemberRegions {
             }
             _ => return true,
         }
-        let reached = self.regions.reached(&from);
+        let reached = self.regions.reached(&from, true);
         reached.contains(&STATIC) || wanted.iter().any(|region| reached.contains(region))
     }
 
@@ -176,7 +197,7 @@ impl MemberRegions {
     /// that holds the result is not tied: a caller that is generic in the type of
     /// that value relies on each part keeping its place.
     pub(super) fn ties(&self, input: &Label, output: &Label) -> bool {
-        let Label::Associated(name, path) = output else { return false; };
+        let (Label::Associated(name, path) | Label::Parameter(name, path)) = output else { return false; };
         let Some(views) = self.views.get(name) else { return false; };
         let Some(Held { own: wanted, places, .. }) = views.get(path) else { return false; };
         let mut from: BTreeSet<usize> = BTreeSet::new();
@@ -193,7 +214,7 @@ impl MemberRegions {
             }
             _ => return false,
         }
-        let reached = self.regions.reached(&from);
+        let reached = self.regions.reached(&from, false);
         wanted.iter().any(|region| *region != STATIC && reached.contains(region))
     }
 }
@@ -209,7 +230,7 @@ impl Compiler<'_> {
         substitutions: &BTreeMap<String, usize>) -> Option<MemberRegions> {
         // A rigid type has no implementation to read.
         if self.contracts.is_some() { return None; }
-        let mut regions = Regions { next: STATIC, values: WRITTEN, orders: BTreeMap::new(), settled: BTreeSet::new(), fuel: 4000usize };
+        let mut regions = Regions { next: STATIC, values: WRITTEN, orders: BTreeMap::new(), possible: BTreeMap::new(), settled: BTreeSet::new(), fuel: 4000usize };
         let mut scope = Scope { open: true, actual: substitutions.clone(), ..Scope::default() };
         let parameters = self.scoped_parameters(source_index);
         let mut predicates: Vec<a::WherePredicate> = source.predicates.clone();
@@ -233,6 +254,12 @@ impl Compiler<'_> {
                 let shape = self.actual_shape(&mut regions, actual)?;
                 scope.types.insert(parameter.name.clone(), shape);
             }
+        }
+        if let a::FunctionOwner::Implementation(owner) = self.source.function_owner(a::FunctionId { index: source_index }) {
+            let implementation = &self.source.impls[owner.index];
+            let shape = self.written_shape(&mut regions, &scope, implementation.target)?;
+            scope.types.insert("Self".to_string(), shape);
+            if let Some(bound) = implementation.trait_ty { self.plain_traits(&mut scope, &"Self".to_string(), &[bound]); }
         }
         for long in &parameters {
             for short in &parameters {
@@ -292,14 +319,15 @@ impl Compiler<'_> {
                 | ir::TypeKind::RefCell { inner } | ir::TypeKind::Slice { inner, .. } | ir::TypeKind::Array { inner, .. } =>
                 Some(Shape::Parts(vec![self.actual_shape(regions, *inner)?])),
             ir::TypeKind::Struct { fields, .. } => {
-                if !self.types[ty].name.starts_with('(') { return None; }
+                // A callable is the tuple of what it captured, once that is known.
+                if !self.types[ty].name.starts_with('(') && !self.captures_known(ty) { return None; }
                 let mut parts = Vec::new();
                 for field in fields { parts.push(self.actual_shape(regions, field.ty)?); }
                 Some(Shape::Parts(parts))
             }
             ir::TypeKind::Unit | ir::TypeKind::Bool | ir::TypeKind::Char | ir::TypeKind::Int { .. }
                 | ir::TypeKind::F32 | ir::TypeKind::F64 | ir::TypeKind::Str => Some(Shape::Plain),
-            // A callable, an erased type and a guard hide regions.
+            // A function pointer, an erased type and a guard hide regions.
             _ => None,
         }
     }
@@ -424,8 +452,9 @@ impl Compiler<'_> {
             for long in all_regions(shape) { regions.outlives(long, short); }
             return Some(());
         }
-        if self.is_callable_bound(bound) || self.source.types[bound].higher_ranked.is_some() { return None; }
+        if self.source.types[bound].higher_ranked.is_some() { return None; }
         let a::Type::Path(path) = &self.source.types[bound].kind else { return None; };
+        if self.is_callable_bound(bound) { return self.called(regions, scope, shape, actual?, path); }
         if !path.args.is_empty() { return None; }
         let identity = crate::generics::bound_identity(self.source, path);
         match &identity {
@@ -448,6 +477,66 @@ impl Compiler<'_> {
             self.match_shape(regions, scope, binding.value, &member)?;
         }
         Some(())
+    }
+
+    /// The bound `F: FnMut(A) -> B`. The body of the callable is not read, only
+    /// what its type allows: B can show what the callable captured and what it is
+    /// given. Where it can write a view through an argument, all of them are one.
+    fn called(&self, regions: &mut Regions, scope: &mut Scope, shape: &Shape, actual: usize, path: &a::Path) -> Option<()> {
+        if path.args.len() != 2usize { return None; }
+        let a::Type::Tuple(parameters) = &self.source.types[path.args[0]].kind else { return None; };
+        let signature = self.callable_type_signature(actual)?;
+        if signature.arguments.len() != parameters.len() { return None; }
+        let mut signed = scope.clone();
+        signed.open = true;
+        let mut given: Vec<usize> = Vec::new();
+        for parameter in parameters {
+            let argument = self.written_shape(regions, &signed, *parameter)?;
+            given.extend_from_slice(&all_regions(&argument));
+        }
+        let captured = all_regions(shape);
+        let result = self.actual_shape(regions, signature.result)?;
+        let shown = all_regions(&result);
+        // Two arguments can have one lifetime in the callable's own signature.
+        for region in &given { regions.may_equal(given[0], *region); }
+        for region in &shown {
+            for source in &given { regions.may_outlive(*source, *region); }
+            for source in &captured { regions.may_outlive(*source, *region); }
+        }
+        let mut exclusive = self.holds_exclusive(signature.result);
+        for argument in &signature.arguments { exclusive = exclusive || self.holds_exclusive(*argument); }
+        if exclusive {
+            let mut every = given;
+            every.extend_from_slice(&captured);
+            every.extend_from_slice(&shown);
+            for region in &every { regions.may_equal(every[0], *region); }
+        }
+        self.match_shape(regions, scope, path.args[1], &result)
+    }
+
+    /// Whether a view inside a value of this type can be replaced through it.
+    fn holds_exclusive(&self, root: usize) -> bool {
+        let mut pending = vec![root];
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) { continue; }
+            match &self.types[ty].kind {
+                ir::TypeKind::Ref { inner, mutable } | ir::TypeKind::Slice { inner, mutable } => {
+                    if *mutable { return true; }
+                    pending.push(*inner);
+                }
+                ir::TypeKind::Array { inner, .. } | ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } =>
+                    pending.push(*inner),
+                ir::TypeKind::Struct { fields, .. } => { for field in fields { pending.push(field.ty); } }
+                ir::TypeKind::Enum { variants, .. } => {
+                    for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
+                }
+                ir::TypeKind::Unit | ir::TypeKind::Bool | ir::TypeKind::Char | ir::TypeKind::Int { .. }
+                    | ir::TypeKind::F32 | ir::TypeKind::F64 | ir::TypeKind::Str | ir::TypeKind::Text => {}
+                _ => return true,
+            }
+        }
+        false
     }
 
     /// A borrowed parameter can implement a trait by forwarding a member
@@ -742,13 +831,29 @@ impl Compiler<'_> {
         // The numbered values around a part: the number, the type and where it starts.
         let mut pending: Vec<(Shape, usize, Vec<ir::Projection>, Vec<(usize, usize, usize)>)> =
             vec![(shape.clone(), ty, Vec::new(), Vec::new())];
-        while let Some((shape, at, path, around)) = pending.pop() {
+        // What lies behind a view, once for each type on the way.
+        let mut behind: Vec<(Shape, usize, Vec<ir::Projection>, Vec<usize>)> = Vec::new();
+        let mut referents: Vec<usize> = Vec::new();
+        loop {
+            if pending.is_empty() {
+                let Some((shape, at, path, before)) = behind.pop() else { break; };
+                referents = before;
+                pending.push((shape, at, path, Vec::new()));
+            }
+            let Some((shape, at, path, around)) = pending.pop() else { break; };
             regions.spend()?;
             if !self.has_view(at) { continue; }
-            let key = crate::check::class_path(&self.types, ty, &path)?;
+            let key = crate::check::class_path(&self.types, ty, &path).unwrap_or_else(|| path.clone());
             if !seen.insert((shape.clone(), at, key.clone())) { continue; }
             match (&shape, &self.types[at].kind) {
-                (Shape::View(region, _), ir::TypeKind::Ref { .. }) => {
+                (Shape::View(region, inner_shape), ir::TypeKind::Ref { inner, .. }) => {
+                    if self.has_view(*inner) && !referents.contains(inner) {
+                        let mut next = path.clone();
+                        next.push(ir::Projection::Deref);
+                        let mut before = referents.clone();
+                        before.push(*inner);
+                        behind.push(((**inner_shape).clone(), *inner, next, before));
+                    }
                     let mut place: Place = Vec::new();
                     for (value, holder, start) in &around {
                         place.push((*value, crate::check::class_path(&self.types, *holder, &path[*start..])?));

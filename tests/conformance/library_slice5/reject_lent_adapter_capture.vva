@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// witness: {"rustCode":"E0597"}
+// What the closure captured can be the item.
+pub fn probe() -> i64 {
+    let values = vec![1i64, 2, 3];
+    let mut items = values.iter();
+    let first = { let other = 9i64; items.by_ref().map(|x| if *x > 5 { x } else { &other }).next() };
+    *first.unwrap()
+}
