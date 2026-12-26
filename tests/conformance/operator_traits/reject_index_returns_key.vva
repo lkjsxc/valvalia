@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {}
+// The view that index returns belongs to the receiver, not to the key.
+use std::ops::Index;
+struct Shelf(Vec<usize>);
+impl Index<&usize> for Shelf {
+    type Output = usize;
+    fn index(&self, key: &usize) -> &usize { key }
+}
+pub fn probe() -> usize { let shelf = Shelf(vec![4usize]); shelf[&0usize] }

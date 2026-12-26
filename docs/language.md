@@ -2409,7 +2409,9 @@ no implementation that needs a static argument.
 
 Supported regional arguments occur at most once as a direct input in each
 required, nongeneric method. The standard `Add` contract permits an associated `Output`
-with a checked return origin; `AddAssign` returns unit. Other regional contracts refuse region-dependent
+with a checked return origin; `AddAssign` returns unit. `Index` can take a
+reference too, as in `impl Index<&Key> for Shelf`: the view it returns borrows the
+receiver, not the key ([case](../tests/conformance/operator_traits/index_reference_argument.vva)). Other regional contracts refuse region-dependent
 results and associated members. Supertraits, implementation prerequisites
 requiring region substitution, tied receiver regions, nested or shared binders,
 and higher-ranked outlives predicates remain located refusals.
