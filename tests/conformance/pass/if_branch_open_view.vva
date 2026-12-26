@@ -1,0 +1,27 @@
+// expect: value 21323141213
+// A range or a field of a branch has no known type yet where the branches meet.
+struct Log { items: Vec<i64>, text: String }
+impl Log {
+    fn recent(&self, first: bool) -> &[i64] { if first { &self.items[1..] } else { &self.items } }
+    fn name(&self, first: bool) -> &str { if first { "ab" } else { &self.text } }
+    fn chain(&self, n: usize) -> &[i64] {
+        if n == 0usize { &self.items[2..] } else if n == 1usize { &self.items } else { window(&self.items, 1usize) }
+    }
+}
+fn window(items: &[i64], n: usize) -> &[i64] { &items[..n] }
+fn direct(items: &Vec<i64>, first: bool) -> &[i64] { if first { &items[1..] } else { items } }
+fn text(s: &String, first: bool) -> &str { if first { &s[3..] } else { s } }
+fn boxed(b: &Box<usize>, c: &usize, first: bool) -> usize { let r: &usize = if first { c } else { b }; *r }
+pub fn probe() -> usize {
+    let log = Log { items: vec![1i64, 2i64, 3i64], text: "abc".to_string() };
+    let mut out = log.recent(true).len() * 10usize + 1usize;
+    out = out * 10usize + log.recent(false).len();
+    out = out * 10usize + log.name(true).len();
+    out = out * 10usize + log.name(false).len();
+    out = out * 10usize + log.chain(0usize).len();
+    out = out * 10usize + text(&"abcdefg".to_string(), true).len();
+    out = out * 10usize + log.chain(2usize).len();
+    out = out * 10usize + direct(&log.items, true).len();
+    out = out * 10usize + boxed(&Box::new(1usize), &2usize, false);
+    out * 10usize + text(&log.text, false).len()
+}
