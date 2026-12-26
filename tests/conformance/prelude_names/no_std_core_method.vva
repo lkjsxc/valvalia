@@ -1,0 +1,6 @@
+// expect: value 9
+// witness: {"root":true}
+// The core prelude keeps its methods, also beside an item named like the trait.
+#![no_std]
+struct Into { step: usize }
+fn probe() -> usize { let wide: u64 = 2u8.into(); let own = Into { step: 7 }; wide as usize + own.step }

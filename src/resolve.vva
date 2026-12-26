@@ -2101,7 +2101,10 @@ impl Resolver<'_> {
         };
         // An item of the program with the same name hides the name of a prelude
         // trait, not its methods: beside `struct Join`, `parts.join(":")` works.
-        self.trait_names.contains_key(&(*prelude, declaration))
+        // A no_std crate has the methods of the core prelude only.
+        let core_only = self.core_prelude(scope);
+        self.trait_names.get(&(*prelude, declaration)).is_some_and(|names|
+            names.iter().any(|name| !core_only || core_prelude_name(name.as_str())))
     }
     /// Declarations reachable by ordinary paths from this unit's siblings.
     /// Walk resolved bindings so aliases and public globs can expose an item

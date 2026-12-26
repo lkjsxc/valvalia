@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT 5
+// witness: {"root":true,"rustAccept":false,"rustCode":"E0599"}
+// ToString is not in the core prelude: a no_std crate has to import it.
+#![no_std]
+fn probe() -> usize { 42i32.to_string().len() }
