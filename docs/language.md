@@ -1890,6 +1890,11 @@ Equality bindings such as `Source<Item = i64>` work in generic parameter bounds,
 Nested binding values, repeated equal constraints and sibling generic parameters are supported.
 Cycles consisting only of unresolved projection dependencies are refused; finite relationships such as `A::Next = B, B::Next = A` are supported.
 A bound such as `T: Add<Output = T>` tells nothing about `T` in a call: [the arguments do](../tests/conformance/trait_resolution/bound_to_itself.vva).
+A method body can use its implementation's associated type definition as context for
+[nested expressions](../tests/conformance/self_item/iterator_context.vva).
+[Different applications of the same trait](../tests/conformance/self_item/implementation_context.vva)
+supply their own types. A [mismatched field](../tests/conformance/self_item/reject_implementation_context.vva)
+is rejected in the body.
 Definitions retain equality before generic-body checking; every concrete instance checks the implementation's actual associated type.
 Implementation prerequisites and trait-method signatures retain that constraint.
 Generic parameter bounds and projected-target `where` bounds establish their

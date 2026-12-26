@@ -1,0 +1,25 @@
+// expect: value 42
+// witness: {}
+trait Make<A> {
+    type Item;
+    fn make(&self) -> Self::Item;
+}
+struct Builder;
+struct Wrap<T> { data: T }
+impl Make<u8> for Builder {
+    type Item = Wrap<[String; 2]>;
+    fn make(&self) -> Self::Item {
+        Wrap { data: ["ab".into(), Default::default()] }
+    }
+}
+impl Make<u16> for Builder {
+    type Item = Result<Vec<usize>, String>;
+    fn make(&self) -> Self::Item {
+        Ok((1..5).collect())
+    }
+}
+pub fn probe() -> usize {
+    let labels = <Builder as Make<u8>>::make(&Builder);
+    let numbers = <Builder as Make<u16>>::make(&Builder).unwrap();
+    numbers[3] * 10 + labels.data[0].len() + labels.data[1].len()
+}
