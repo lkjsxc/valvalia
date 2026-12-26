@@ -1,0 +1,19 @@
+// expect: value 37
+linear struct Ticket { n: usize }
+impl Ticket {
+    fn new(n: usize) -> Self { Self { n } }
+    fn settle(self) -> usize { let Ticket { n } = self; n }
+}
+fn settle(slot: Option<Ticket>) -> usize {
+    match slot { Some(ticket) => ticket.settle(), None => 0 }
+}
+enum State { Live(Ticket), Empty }
+pub fn probe() -> usize {
+    let mut slot = Some(Ticket::new(3));
+    let first = slot.replace(Ticket::new(4));
+    let second = slot.take();
+    let mut state = State::Live(Ticket::new(3));
+    let old = std::mem::replace(&mut state, State::Empty);
+    let tail = match old { State::Live(t) => t.settle(), State::Empty => 0 };
+    10 * settle(first) + settle(second) + settle(slot) + tail
+}
