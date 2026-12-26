@@ -25,6 +25,8 @@ fn region(a: &mut Assembler, p: Platform) {
     a.bind(p.file_map_readonly); super::helper_frame(a, p, 208); a.store(BP,-16,DI);
     constant(a,-8,0); constant(a,-24,!0u64); constant(a,-32,0); constant(a,-40,0);
     let invalid=a.label(); let overflow=a.label(); let failed=a.label(); let finish=a.label(); let empty=a.label();
+    // A closed stream is zero, which the kernel would take for standard input.
+    a.immediate(A,(-9i64) as u64); a.test(DI,true); a.condition(4,failed);
     // Every writable alias is restricted before any size or mapping is trusted.
     seals(a,invalid,failed);
     a.load(DI,BP,-16); a.lea(SI,BP,-208); checked(a,5,failed);

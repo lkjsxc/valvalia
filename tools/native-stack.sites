@@ -621,7 +621,7 @@ src/native/profiling.vva emit
   .call(l.include)
   .raw(&[0x0f,0x0b])
   .call(l.copy)
-owner src/native/read_region.vva linux d7d5e194d45737ae16cb406c0e91c2a32bd3c1d6312ce7e73e9a5c879ffdbb0b
+owner src/native/read_region.vva linux 3112a096f2743aeee4c5e48de6fdbcc936587f69b2c5a9d62487112f50edab09
 src/native/read_region.vva region
   .bind(p.file_map_readonly)
   helper_frame(a,p,208)
