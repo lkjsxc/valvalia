@@ -1852,7 +1852,7 @@ impl Compiler<'_> {
             return_annotated: true,
             scoped_body: scoped_locals::Body::default(),
             typed_bindings: Vec::new(),
-            static_values: Vec::new(), promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
+            static_values: Vec::new(), promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize, enclosing: Vec::new(),
             sub: instance.substitutions.clone(),
             bindings,
             guard_aliases: BTreeMap::new(),
@@ -2057,6 +2057,8 @@ struct Builder<'a, 'b> {
     lasting: BTreeSet<a::ExprId>,
     extended: BTreeSet<usize>,
     initializer_start: usize,
+    /// The first local and the extended locals of each let around that one.
+    enclosing: Vec<(usize, BTreeSet<usize>)>,
     sub: BTreeMap<String, usize>,
     bindings: Bindings,
     guard_aliases: BTreeMap<String, (usize, ir::Place)>,
@@ -2399,8 +2401,28 @@ impl Builder<'_, '_> {
     fn end_scope(&mut self, start: usize, result: Option<usize>, line: usize) {
         self.end_locals(start, result, true, line);
     }
+    /// The live locals from `start` on, in the order in which a jump leaves them.
+    /// What a let extends belongs to its block, so its other temporaries go first.
+    fn leaving(&self, start: usize) -> Vec<usize> {
+        let mut order = live_indices(&self.live, start);
+        let mut lets = vec![(self.initializer_start, &self.extended)];
+        for (first, extended) in self.enclosing.iter().rev() { lets.push((*first, extended)); }
+        for (first, extended) in lets {
+            if extended.is_empty() { continue; }
+            let (mut early, mut late, mut outside) = (Vec::new(), Vec::new(), Vec::new());
+            for local in order {
+                if local < first { outside.push(local); }
+                else if extended.contains(&local) { late.push(local); }
+                else { early.push(local); }
+            }
+            early.append(&mut late);
+            early.append(&mut outside);
+            order = early;
+        }
+        order
+    }
     fn end_locals(&mut self, start: usize, except: Option<usize>, extending: bool, line: usize) {
-        let locals = live_indices(&self.live, start);
+        let locals = self.leaving(start);
         let mut pending = Vec::new();
         for i in locals {
             if Some(i) == except || self.capture_locals.contains(&i) { continue; }
@@ -2508,22 +2530,38 @@ impl Builder<'_, '_> {
         })?;
         let moving = !is_copy(&self.compiler.types, ty) || (take_payload && self.owned_linear_payload(&place));
         if moving && place.projections.is_empty() && self.function.locals[place.local].name == array_drop_order::SHARED {
-            if let ir::TypeKind::Array { inner, len } = self.compiler.types[ty].kind {
-                let mut elements = Vec::new();
-                for slot in 0usize..len {
-                    let dst = self.local(inner, array_drop_order::PART, false);
-                    let place = ir::Place { local: place.local, projections: vec![ir::Projection::Field(slot)] };
-                    self.emit(ir::Op::Read { dst, place, moving }, line);
-                    elements.push(dst);
-                }
-                let dst = self.temp(ty);
-                self.emit(ir::Op::Array { dst, elements }, line);
-                return Ok((dst, ty));
-            }
+            return Ok((self.move_slots(place, ty, line), ty));
         }
         let dst = self.temp(ty);
         self.emit(ir::Op::Read { dst, place, moving }, line);
         Ok((dst, ty))
+    }
+    /// Move an array slot by slot and leave its owner in place, also where an arm
+    /// takes a slot of an array inside it.
+    fn move_slots(&mut self, place: ir::Place, ty: usize, line: usize) -> usize {
+        let ir::TypeKind::Array { inner, len } = self.compiler.types[ty].kind else {
+            let dst = self.local(ty, array_drop_order::PART, false);
+            self.emit(ir::Op::Read { dst, place, moving: true }, line);
+            return dst;
+        };
+        let mut elements = Vec::new();
+        for slot in 0usize..len {
+            let mut element = place.clone();
+            element.projections.push(ir::Projection::Field(slot));
+            elements.push(self.move_slots(element, inner, line));
+        }
+        let dst = self.temp(ty);
+        self.emit(ir::Op::Array { dst, elements }, line);
+        dst
+    }
+    /// The slots of an array, counting those of the arrays inside it.
+    fn slots(&self, mut ty: usize) -> usize {
+        let mut slots = 1usize;
+        while let ir::TypeKind::Array { inner, len } = self.compiler.types[ty].kind {
+            slots = slots.saturating_mul(len);
+            ty = inner;
+        }
+        slots
     }
     /// Whether one arm can take a whole array and another only elements of it.
     fn takes_whole_and_part(&self, arms: &[a::Arm]) -> bool {
@@ -3011,7 +3049,7 @@ impl Builder<'_, '_> {
         }
     }
     fn cleanup_temporaries(&mut self, start: usize, line: usize) {
-        let locals = live_indices(&self.live, start);
+        let locals = self.leaving(start);
         for local in locals {
             let temporary = {
                 let name = &self.function.locals[local].name;
@@ -3113,10 +3151,12 @@ impl Builder<'_, '_> {
                         let outer = std::mem::replace(&mut self.lasting, lasting);
                         let outer_extended = std::mem::replace(&mut self.extended, BTreeSet::new());
                         let outer_start = std::mem::replace(&mut self.initializer_start, before);
+                        self.enclosing.push((outer_start, outer_extended));
                         self.pattern_initializer(pattern, value, expected, ty, span.line)?;
                         if extends { self.cleanup_unextended(before, span.line); }
                         else { self.cleanup_temporaries(before, span.line); }
                         self.lasting = outer;
+                        let (_, outer_extended) = self.enclosing.pop().unwrap();
                         self.extended = outer_extended;
                         self.initializer_start = outer_start;
                     } else {
@@ -6604,12 +6644,16 @@ impl Builder<'_, '_> {
         let scoped = repeats || arms.iter().any(|arm|
             matches!(self.compiler.source.exprs[arm.value].kind, a::Expr::Otherwise { diverges: false, .. }));
         let existing = self.names_place(value);
+        let mut ends_with_arm = false;
         let original = if existing { self.place(value)? } else {
             let (local, ty) = self.expr(value, hint)?;
             self.function.locals[local].mutable = true;
-            if matches!(self.compiler.types[ty].kind, ir::TypeKind::Array { len, .. } if len <= array_drop_order::SHARED_LENGTH)
-                && self.takes_whole_and_part(arms) {
-                self.function.locals[local].name = array_drop_order::SHARED.to_string();
+            if !scoped && matches!(self.compiler.types[ty].kind, ir::TypeKind::Array { .. }) && self.takes_whole_and_part(arms) {
+                // Where nobody sees the drop, each arm can end what it left.
+                if self.compiler.silent_drop(ty, true) { ends_with_arm = true; }
+                else if self.slots(ty) <= array_drop_order::SHARED_SLOTS {
+                    self.function.locals[local].name = array_drop_order::SHARED.to_string();
+                }
             }
             ir::Place::local(local)
         };
@@ -6742,6 +6786,7 @@ impl Builder<'_, '_> {
                     span.line,
                 );
                 self.end_scope(if scoped { tested } else { start }, Some(target), span.line);
+                if ends_with_arm && self.live.at(original.local) { self.cleanup_place(original.clone(), span.line); }
                 // An arm's new bindings are out of scope here. Preserve the
                 // reassignment history of incoming locals; the match result is
                 // an internal mutable slot and has no source name.

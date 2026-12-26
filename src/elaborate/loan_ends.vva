@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Destruction of the whole value ends loans, releases memory and does nothing else.
 const WHOLE: u8 = 1u8;
-/// A closure that also owns values whose drop shows: only its captured references end early.
+/// A closure or a tuple that also owns values whose drop shows: only its references end early.
 const CAPTURES: u8 = 2u8;
 
 /// Locals that an operation reads, borrows, writes through or consumes.
@@ -665,6 +665,17 @@ fn place_ends(body: Vec<ir::Instruction>, params: usize, mut placer: Placer<'_>)
 }
 
 impl Builder<'_, '_> {
+    /// The fields of a closure or a tuple that only refer to other storage.
+    fn reference_fields(&mut self, ty: usize) -> Vec<usize> {
+        let captured = self.compiler.closure_reference_fields(ty);
+        if !captured.is_empty() || !self.compiler.types[ty].name.is_empty() { return captured; }
+        let ir::TypeKind::Struct { fields, .. } = self.compiler.types[ty].kind.clone() else { return captured; };
+        let mut references = Vec::new();
+        for (index, field) in fields.iter().enumerate() {
+            if self.carries_references(field.ty) && self.compiler.silent_drop(field.ty, true) { references.push(index); }
+        }
+        references
+    }
     /// Finish a lowered body: decide where each silent holder ends.
     pub(super) fn end_loans(&mut self) -> Result<()> {
         array_drop_order::refuse_optional_drop(&self.compiler.types, self.function)?;
@@ -687,12 +698,12 @@ impl Builder<'_, '_> {
                 Some(kind) => kind,
                 None => {
                     let kind = if self.carries_references(ty) && self.compiler.silent_drop(ty, true) { WHOLE }
-                        else if !self.compiler.closure_reference_fields(ty).is_empty() { CAPTURES } else { 0u8 };
+                        else if !self.reference_fields(ty).is_empty() { CAPTURES } else { 0u8 };
                     known.insert(ty, kind);
                     kind
                 }
             };
-            if kind == CAPTURES { captures.insert(local, self.compiler.closure_reference_fields(ty)); }
+            if kind == CAPTURES { captures.insert(local, self.reference_fields(ty)); }
             any |= kind != 0u8;
             kinds[local] = kind;
         }
