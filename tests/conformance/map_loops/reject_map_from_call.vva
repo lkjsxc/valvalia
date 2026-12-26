@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// diagnostic: 7:9: E_BORROW the map entry of the for loop conflicts with shared borrow held by the key of the for loop (created at 7:9); help: loop over the map itself, as in `for (key, value) in map.iter_mut()`, not over an iterator or a map reference that a call returned
+// Rust accepts this: a map whose `&mut` came out of another map lends its key and value only one at a time.
+use std::collections::BTreeMap;
+pub fn probe() -> i32 {
+    let mut maps: BTreeMap<i32, BTreeMap<i32, i32>> = BTreeMap::new(); maps.insert(1, BTreeMap::new());
+    for (key, value) in maps.get_mut(&1).unwrap().iter_mut() { *value += *key; }
+    0
+}

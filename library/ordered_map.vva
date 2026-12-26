@@ -448,7 +448,7 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
     /// The same entries with exclusive values, through for_each like iter_mut.
     pub fn range_mut<'a, R: crate::range::RangeBounds<IR>>(&'a mut self, range: R) -> RangeMut<'a, IR, V> {
         let (next, end) = self.checked_range_nodes(&range);
-        RangeMut { map: self, next, end }
+        RangeMut { inner: IterMut { map: self, next, end, backward: false } }
     }
     /// Moves every entry out of `other`; its values replace those of equal keys.
     pub fn append(&mut self, other: &mut Self) {
@@ -637,15 +637,10 @@ impl<'a, IR, V> crate::iter::DoubleEndedIterator for Range<'a, IR, V> {
     }
 }
 
-pub struct RangeMut<'a, IR, V> { map: &'a mut BTreeMap<IR, V>, next: usize, end: usize }
+pub struct RangeMut<'a, IR, V> { inner: IterMut<'a, IR, V> }
 impl<'a, IR, V> RangeMut<'a, IR, V> {
-    pub fn for_each<F: FnMut((&IR, &mut V))>(mut self, mut function: F) {
-        while self.next != 0 && self.next != self.end {
-            let index = self.next;
-            self.next = self.map.successor(index);
-            if let Option::Some(entry) = &mut self.map.nodes[index].entry { function((&entry.key, &mut entry.value)); }
-        }
-    }
+    pub fn rev(self) -> RangeMut<'a, IR, V> { RangeMut { inner: self.inner.rev() } }
+    pub fn for_each<F: FnMut((&IR, &mut V))>(self, function: F) { self.inner.for_each(function); }
 }
 
 pub struct ExtractIf<'a, IR, V, F> { map: &'a mut BTreeMap<IR, V>, next: usize, end: usize, predicate: F }
@@ -950,36 +945,57 @@ impl<IR, V> BTreeMap<IR, V> {
 }
 
 /// Lending views in key order, like HashMap's: each step borrows the iterator.
-pub struct IterMut<'a, IR, V> { map: &'a mut BTreeMap<IR, V>, next: usize }
+/// The entries from `next` up to `end` remain; 0 is past the last one. `rev`
+/// turns the iterator round and keeps its type.
+pub struct IterMut<'a, IR, V> { map: &'a mut BTreeMap<IR, V>, next: usize, end: usize, backward: bool }
 pub struct ValuesMut<'a, IR, V> { inner: IterMut<'a, IR, V> }
 impl<IR, V> BTreeMap<IR, V> {
-    pub fn iter_mut<'a>(&'a mut self) -> IterMut<'a, IR, V> { let next = self.first_node(self.root); IterMut { map: self, next } }
+    pub fn iter_mut<'a>(&'a mut self) -> IterMut<'a, IR, V> {
+        let next = self.first_node(self.root);
+        IterMut { map: self, next, end: 0, backward: false }
+    }
     pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, IR, V> { ValuesMut { inner: self.iter_mut() } }
 }
 impl<'a, IR, V> IterMut<'a, IR, V> {
-    pub fn for_each<F: FnMut((&IR, &mut V))>(mut self, mut function: F) {
-        while self.next != 0 {
+    /// The next node from the front or the back, or 0.
+    fn step(&mut self, back: bool) -> usize {
+        if self.next == 0 || self.next == self.end { return 0; }
+        if back != self.backward {
+            self.end = self.map.before(self.end);
+            self.end
+        } else {
             let index = self.next;
             self.next = self.map.successor(index);
+            index
+        }
+    }
+    pub fn rev(self) -> IterMut<'a, IR, V> {
+        IterMut { map: self.map, next: self.next, end: self.end, backward: !self.backward }
+    }
+    pub fn for_each<F: FnMut((&IR, &mut V))>(mut self, mut function: F) {
+        loop {
+            let index = self.step(false);
+            if index == 0 { return; }
             if let Option::Some(entry) = &mut self.map.nodes[index].entry { function((&entry.key, &mut entry.value)); }
         }
     }
 }
 /// The parts of a `for` loop over exclusive entries, as in HashMap.
-pub fn __valvalia_first<IR, V>(map: &BTreeMap<IR, V>) -> usize { map.first_node(map.root) }
+pub fn __valvalia_entries<'a, IR, V>(map: &'a mut BTreeMap<IR, V>) -> IterMut<'a, IR, V> { map.iter_mut() }
 pub fn __valvalia_step<'a, IR, V>(entries: &mut IterMut<'a, IR, V>) -> usize {
-    let index = entries.next;
-    if index == 0 { return entries.map.nodes.len(); }
-    entries.next = entries.map.successor(index);
-    index
+    let index = entries.step(false);
+    if index == 0 { entries.map.nodes.len() } else { index }
 }
 impl<'a, IR, V> ValuesMut<'a, IR, V> {
     pub fn next(&mut self) -> Option<&mut V> {
-        let index = self.inner.next;
-        if index == 0 { return Option::None; }
-        self.inner.next = self.inner.map.successor(index);
-        Option::Some(self.inner.map.value_mut(index))
+        let index = self.inner.step(false);
+        if index == 0 { Option::None } else { Option::Some(self.inner.map.value_mut(index)) }
     }
+    pub fn next_back(&mut self) -> Option<&mut V> {
+        let index = self.inner.step(true);
+        if index == 0 { Option::None } else { Option::Some(self.inner.map.value_mut(index)) }
+    }
+    pub fn rev(self) -> ValuesMut<'a, IR, V> { ValuesMut { inner: self.inner.rev() } }
     pub fn for_each<F: FnMut(&mut V)>(mut self, mut function: F) {
         while let Option::Some(value) = self.next() { function(value); }
     }

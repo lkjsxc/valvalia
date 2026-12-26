@@ -93,6 +93,22 @@ pub(super) fn valid(types: &[Type], function: &Function, leaves: &[ReturnLeaf]) 
         && outer.projections.len() < inner.projections.len() && is_prefix(&outer.projections, &inner.projections)))
 }
 
+/// The slot that a returned loan is part of, if all its sources name one.
+pub(super) fn taken_from(types: &[Type], function: &Function, loan: &Loan) -> Option<InputLeaf> {
+    if loan.parents.iter().any(|parent| parent.retired.is_none()) { return None; }
+    let first = loan.sources.first()?;
+    let Root::Parameter(index) = first.origin.root else { return None; };
+    if first.cut == 0 || first.cut > first.origin.projections.len() { return None; }
+    let address = Origin { root: Root::Parameter(index), projections: first.origin.projections[..first.cut - 1].to_vec() };
+    let own = classes::entry(&address);
+    if !loan.sources.iter().all(|source| inside(&own, source)) { return None; }
+    let mut projections = Vec::new();
+    if matches!(types[function.locals[index].ty].kind, TypeKind::Ref { .. }) { projections.push(Projection::Deref); }
+    projections.extend_from_slice(&address.projections);
+    let input = InputLeaf { index, projections };
+    if selected(types, function, &input) == Some(address) { Some(input) } else { None }
+}
+
 /// Identifies the content of one slot. It is no place of this body.
 pub(super) fn storage(address: &Origin) -> Place {
     let Root::Parameter(local) = address.root else { unreachable!() };
@@ -272,10 +288,11 @@ pub(super) fn call(
         let mut at = inputs.len();
         for index in 0..inputs.len() { if inputs[index] == *input { at = index; } }
         if at == inputs.len() {
-            let found = holder(state, types, function, &Place { local: args[input.index], projections: input.projections.clone() }, line)?;
+            let mut found = holder(state, types, function, &Place { local: args[input.index], projections: input.projections.clone() }, line)?;
             if holders.iter().any(|(other, _)| same(other, &found.0)) {
                 return Err(error(line, "E_BORROW", "two inputs of this call name one holder"));
             }
+            if let Some(loan) = &mut found.1.loan { absorb(loan); }
             inputs.push(input.clone());
             holders.push(found);
         }
@@ -307,6 +324,19 @@ pub(super) fn call(
         }
     }
     Ok(result)
+}
+/// After a loop or a branch a loan can name a whole view and a part that an earlier
+/// call kept of it. What overlaps the part overlaps the whole, so the part says
+/// nothing more. Divided beside the whole, its two sides would seem to overlap.
+fn absorb(loan: &mut Loan) {
+    if loan.parents.iter().any(|parent| !parent.only.is_empty()) { return; }
+    let mut kept = Vec::new();
+    for part in &loan.sources {
+        let whole = loan.sources.iter().any(|outer: &SourceBound|
+            outer.partitions.len() < part.partitions.len() && outer.origin == part.origin && bound_covers(outer, part));
+        if !whole { kept.push(part.clone()); }
+    }
+    loan.sources = kept;
 }
 fn divide(loan: &mut Loan, site: usize, side: usize) {
     for index in 0..loan.sources.len() {
