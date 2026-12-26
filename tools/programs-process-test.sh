@@ -104,6 +104,14 @@ done
 printf 'ok process region_closed_stream native/interpreter\n'
 run_case pool pool_worker 42 clock
 run_case lifecycle pool_worker 42 clock
+run_case worker_mask pool_worker 0 clock root=/proc stop
+for engine in native interpreter;do
+    timeout --kill-after=3s 60s perl -MPOSIX -e 'sigprocmask(SIG_BLOCK,POSIX::SigSet->new(SIGTERM)) or die; exec @ARGV or die' \
+        "$compiler" run tests/fixtures/process/worker_mask.vva --library-dir library --no-store --image-key "$work/private/key" \
+        --grant "image=$work/pool_worker" --grant clock --grant root=/proc --grant stop --engine "$engine" > "$work/output" 2>"$work/error"
+    grep -E -qx 1 "$work/output"
+done
+printf 'ok process worker_mask with SIGTERM blocked at start native/interpreter\n'
 "$compiler" authority tests/fixtures/process/parent.vva --library-dir library --no-store --image-key "$work/private/key" --grant "image=$work/worker" --grant clock --grant "root=$work/state" > "$work/parent.authority" 2>"$work/error"
 grep -E -q 'Channel\(slot0,owned\)' "$work/parent.authority"
 head -c 32 /dev/urandom > "$work/private/wrong"
