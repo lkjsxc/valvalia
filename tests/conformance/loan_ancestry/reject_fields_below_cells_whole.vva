@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0499"}
+use std::cell::{Cell, RefCell};
+struct Row { a: Cell<usize>, b: RefCell<usize> }
+pub fn probe() -> usize {
+    let mut rows = vec![Row { a: Cell::new(1), b: RefCell::new(2) }];
+    let p = rows.get_mut(0).unwrap();
+    let a = &mut p.a;
+    let b = &mut *p;
+    a.set(3);
+    b.a.get()
+}

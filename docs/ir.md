@@ -1043,8 +1043,11 @@ upkeep of the index to the kernel.
 A call's result has a bound for its source, which names no field of the
 referent. A link to an exclusive holder with such a bound therefore also keeps
 the path taken from the holder's referent, where that path passes only fields,
-variant fields and boxes and the value at its end holds no reference and nothing
-shared. An index ends the recorded path early. Two uses do not conflict where
+variant fields and boxes and the value at its end contains no view, including
+hidden views. A cell or a counted handle can occupy such a field. This separates
+the [handle slots](../tests/conformance/loan_ancestry/fields_below_handles.vva)
+even if their payload is shared. The path cannot follow a counted handle.
+An index ends the recorded path early. Two uses do not conflict where
 both have a proven link to the same loan, live or ended, and their paths part at
 two fields of one value: `&mut p.x` and `&mut p.y` are apart
 [when `p` came from a call](../tests/conformance/loan_ancestry/fields_below_vec_elem.vva).
