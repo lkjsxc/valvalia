@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+struct S<'a> { a: &'a i64, y: i64 }
+fn id<'b, 'a>(p: &'b mut S<'a>) -> &'b mut S<'a> { p }
+pub fn probe() -> i64 {
+    let k = 1i64;
+    let mut s = S { a: &k, y: 2 };
+    let p = id(&mut s); p.a = &p.y;
+    let r = p.a; p.y = 9; *r }

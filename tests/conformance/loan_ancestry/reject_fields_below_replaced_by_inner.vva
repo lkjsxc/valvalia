@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+struct N { v: i64, next: Option<Box<N>> }
+fn id(p: &mut N) -> &mut N { p }
+pub fn probe() -> i64 {
+    let mut l = N { v: 1, next: Some(Box::new(N { v: 5, next: None })) };
+    let mut p = id(&mut l);
+    let x = &mut p.next; p = id(x.as_mut().unwrap());
+    let y = &mut p.v; *x = None; *y = 3; l.v }

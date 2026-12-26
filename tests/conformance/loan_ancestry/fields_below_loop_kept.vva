@@ -1,0 +1,7 @@
+// expect: value 115
+struct P { x: i64, y: i64 }
+fn id(p: &mut P) -> &mut P { p }
+pub fn probe() -> i64 {
+    let mut v = P { x: 1, y: 2 };
+    let p = id(&mut v);
+    let x = &mut p.x; for i in 0..3 { p.y += i; *x += p.y; } v.x * 10 + v.y }

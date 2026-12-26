@@ -1,0 +1,7 @@
+// expect: value 52
+struct P { x: Vec<i64>, y: i64 }
+fn id(p: &mut P) -> &mut P { p }
+pub fn probe() -> i64 {
+    let mut v = P { x: vec![1], y: 2 };
+    let p = id(&mut v);
+    let e = &mut p.x[0]; p.y += 1; *e += p.y; p.x.push(9); v.x[0] * 10 + v.y + v.x[1] }
