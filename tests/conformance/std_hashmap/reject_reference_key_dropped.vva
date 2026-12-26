@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// exact: $SOURCE:6:5: E_BORROW lent conflicts with shared borrow held by map.slots[..].entry::Some.0.key (created at 5:42 or 9:20)
+use std::collections::HashMap;
+pub fn probe() -> i64 {
+    let mut map: HashMap<&&str, usize> = HashMap::new();
+    {
+        let text = String::from("k");
+        let lent = text.as_str();
+        map.insert(&lent, 7);
+    }
+    map.len() as i64
+}

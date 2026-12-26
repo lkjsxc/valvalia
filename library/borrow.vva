@@ -2,6 +2,11 @@
 
 pub trait Borrow<T: ?Sized> {
     fn borrow(&self) -> &T;
+    /// Whether this value's borrowed form equals a key. The view ends within the call.
+    fn equals_borrowed(&self, key: &T) -> bool where T: Eq {
+        let stored = self.borrow();
+        *stored == *key
+    }
     /// Order this value's borrowed form against a key: negative, zero or positive.
     fn order_borrowed(&self, key: &T) -> i32 where T: Ord {
         let stored = self.borrow();
@@ -15,7 +20,8 @@ pub fn __valvalia_borrowed_code<S: ?Sized + Borrow<T>, T: ?Sized + Ord>(stored: 
 pub trait BorrowMut<T: ?Sized> { fn borrow_mut(&mut self) -> &mut T; }
 impl<T: ?Sized> Borrow<T> for T {
     fn borrow(&self) -> &T { self }
-    // No view leaves this call, so a map inside a must-consume owner can use it.
+    // No view leaves these calls, so a map inside a must-consume owner can use them.
+    fn equals_borrowed(&self, key: &T) -> bool where T: Eq { *self == *key }
     fn order_borrowed(&self, key: &T) -> i32 where T: Ord {
         if *self < *key { -1i32 } else if *self > *key { 1i32 } else { 0i32 }
     }
