@@ -17,7 +17,7 @@ fn forwards_slot(program: &a::Program, method: usize, declaration: usize) -> boo
     let Some(call) = body.tail else { return false; };
     let a::Expr::Method { name, .. } = &program.exprs[call].kind else { return false; };
     let Some(slot) = name.strip_prefix(dyn_traits::SLOT) else { return false; };
-    let Ok(position) = slot.parse::<usize>() else { return false; };
+    let Some(position) = slot.parse::<usize>().ok() else { return false; };
     let a::FunctionOwner::Implementation(owner) = program.function_owner(a::FunctionId { index: method })
         else { return false; };
     let Ok(interface) = dyn_traits::owner(program, program.impls[owner.index].target) else { return false; };
