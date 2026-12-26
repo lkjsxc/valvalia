@@ -1,0 +1,11 @@
+// expect: value 42
+// witness: {}
+// The lifetime left out in a qualified call is the one of its argument.
+struct Size(usize);
+impl From<&str> for Size { fn from(text: &str) -> Self { Size(text.len()) } }
+impl<'a> From<&'a [usize]> for Size { fn from(items: &'a [usize]) -> Self { Size(items.len()) } }
+pub fn probe() -> i64 {
+    let text = String::from("0123456789012345678901234567890123456789");
+    let first = <Size as From<&str>>::from(text.as_str());
+    (first.0 + <Size as From<&[usize]>>::from(&[1, 2]).0) as i64
+}

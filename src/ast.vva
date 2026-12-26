@@ -124,6 +124,8 @@ pub enum TraitRegion {
     Fresh,
     Function(usize, String),
     Implementation(usize, String),
+    /// Left out by a call: it selects nothing by its lifetimes.
+    Every,
 }
 
 #[derive(Clone, PartialEq, Eq)]

@@ -12,6 +12,7 @@ pub(crate) struct Argument {
 pub(crate) fn argument(source: &Program, path: &Path) -> Option<Argument> {
     for (position, ty) in path.args.iter().enumerate() {
         if let Some(region) = &source.types[*ty].trait_region {
+            if *region == TraitRegion::Every { continue; }
             return Some(Argument { position, region: region.clone() });
         }
     }
@@ -67,6 +68,7 @@ pub(super) fn key(region: &TraitRegion) -> String {
         TraitRegion::Fresh => "$trait-region:fresh".to_string(),
         TraitRegion::Function(owner, name) => format!("$trait-region:function:{owner}:{name}"),
         TraitRegion::Implementation(owner, name) => format!("$trait-region:impl:{owner}:{name}"),
+        TraitRegion::Every => "$trait-region:every".to_string(),
     }
 }
 

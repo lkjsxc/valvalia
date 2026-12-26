@@ -299,6 +299,7 @@ pub(super) fn put_trait_region(out: &mut Vec<u8>, value: &TraitRegion) {
         TraitRegion::Fresh => { out.push(1u8); }
         TraitRegion::Function(v0, v1) => { out.push(2u8); put_usize(out, v0); put_string(out, v1); }
         TraitRegion::Implementation(v0, v1) => { out.push(3u8); put_usize(out, v0); put_string(out, v1); }
+        TraitRegion::Every => { out.push(4u8); }
     }
 }
 pub(super) fn take_trait_region(input: &mut Reader<'_>) -> Option<TraitRegion> {
@@ -307,6 +308,7 @@ pub(super) fn take_trait_region(input: &mut Reader<'_>) -> Option<TraitRegion> {
         1 => TraitRegion::Fresh,
         2 => TraitRegion::Function(take_usize(input)?, take_string(input)?),
         3 => TraitRegion::Implementation(take_usize(input)?, take_string(input)?),
+        4 => TraitRegion::Every,
         _ => return None,
     })
 }

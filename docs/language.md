@@ -2331,6 +2331,11 @@ input region. Fixed arguments consumed by trait calls still need their
 ordinary reference origins to outlive the selected region. Both execution
 routes run the resulting ordinary checked calls.
 
+In a qualified call the lifetimes of a trait argument are left out:
+`<Size as From<&str>>::from(text)`
+([case](../tests/conformance/trait_regions/qualified_open_reference.vva)). It selects
+no implementation that needs a static argument.
+
 Supported regional arguments occur at most once as a direct input in each
 required, nongeneric method. The referent and other trait arguments cannot
 contain views. The standard `Add` contract permits an associated `Output`
