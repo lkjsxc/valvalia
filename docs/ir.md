@@ -1364,7 +1364,19 @@ elements. No other type may name that slice, even in a
 [reference](../tests/conformance/linear_loans/borrow_slice.vvair). Unsized
 types cannot be locals or direct results. The checker refuses unsupported storage edges,
 dynamic erasure, custom Drop and intrinsics other than the checked vector
-transfer operations. Indirect signatures and captured environments also
+transfer operations and whole enum exchange. For an affine enum containing
+visible owners and no views, `replace` consumes a new enum of exactly the
+referent type, installs it and returns the old one. Both values retain their
+own obligations. [Repeated exchanges](../tests/conformance/linear_loans/enum_refill.vva)
+on a direct parameter share a variant fact only at its exact entry origin.
+Rebinding the parameter or a [possible write](../tests/conformance/linear_loans/enum_refill_alias.vva)
+to its referent invalidates that fact. The enum loan has the same restrictions on its origin,
+storage and return as a direct owner loan. The type table may describe an
+[unused reference to such a loan](../tests/conformance/linear_loans/unused_nested_loan.vvair).
+No other [type](../tests/conformance/linear_loans/nested_loan_field.vvair),
+[parameter](../tests/conformance/linear_loans/nested_loan_parameter.vvair),
+local or result may name that description, even in unreachable code.
+A direct exchange of a linear owner or a non-Copy owner payload remains forbidden. Indirect signatures and captured environments also
 exclude loans that provide access to a linear owner. A reference
 to a linear owner with a visible payload may live in a direct local or
 parameter. The loan starts from a whole local, or reborrows such a loan. Its
