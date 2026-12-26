@@ -2018,7 +2018,8 @@ So do [the methods of `Vec`](../tests/conformance/trait_paths/vector_members.vva
 [within one receiver form](../tests/conformance/method_forms/vector_trait_forms.vva), unless the elements
 [fail a bound of the method](../tests/conformance/method_forms/vector_unmet_bounds.vva). On a slice
 such a bound [is an error](../tests/conformance/method_forms/reject_slice_unmet_bound.vva), except that of
-`join` and `concat`, [whose result it decides](../tests/conformance/method_forms/slice_result_bounds.vva). Of several
+`join` and `concat`, [whose result it decides](../tests/conformance/method_forms/slice_result_bounds.vva), also where only
+the rows [tell the element](../tests/conformance/method_forms/concat_rows_bound.vva) that the bound is on. Of several
 implementations that match a receiver, [the bounds on its parts](../tests/conformance/method_forms/bounds_choose.vva)
 can leave one. An implementation with an argument that nothing tells
 [still counts](../tests/conformance/method_forms/reject_open_argument.vva), also

@@ -456,13 +456,19 @@ impl Infer<'_, '_, '_> {
         self.implementation_application_environment(index, receiver, None)
     }
 
+    /// Whether the outer form of a type is known, so that implementations can be
+    /// compared with it: neither open nor a projection.
+    fn written_form(&self, argument: Variable) -> bool {
+        matches!(self.shape(argument), Some(Shape::Nominal(_, _) | Shape::Vec(_) | Shape::Slice(_)
+            | Shape::Array(_, _) | Shape::Atom(_) | Shape::Box(_) | Shape::Ref(_, _) | Shape::Rigid(_)))
+    }
+
     /// Whether no implementation gives a known type this trait with the written
     /// arguments, as `Borrow<str>` for `i32`. An open argument excludes nothing.
     pub(super) fn application_excluded(&mut self, bound: a::TypeId, argument: Variable, environment: &BTreeMap<String, Variable>)
         -> Result<bool> {
         let a::Type::Path(path) = self.source.types[bound].kind.clone() else { return Ok(false); };
-        if path.args.is_empty() || !matches!(self.shape(argument), Some(Shape::Nominal(_, _) | Shape::Vec(_) | Shape::Slice(_)
-            | Shape::Array(_, _) | Shape::Atom(_) | Shape::Box(_) | Shape::Ref(_, _) | Shape::Rigid(_))) { return Ok(false); }
+        if path.args.is_empty() || !self.written_form(argument) { return Ok(false); }
         let Some((declaration, arguments, _)) = self.trait_application(argument, &path, environment)? else { return Ok(false); };
         let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(false); };
         // What the enclosing item states holds as well, for a type parameter above all.
@@ -480,6 +486,47 @@ impl Infer<'_, '_, '_> {
             }
         }
         Ok(true)
+    }
+
+    /// What the only implementation that can meet a bound such as `V: Borrow<[T]>`
+    /// for a known V says about the open types in its arguments.
+    pub(super) fn told_by_bound(&mut self, bound: a::TypeId, argument: Variable, environment: &BTreeMap<String, Variable>)
+        -> Result<Vec<(Variable, Variable)>> {
+        let mut told: Vec<(Variable, Variable)> = Vec::new();
+        let a::Type::Path(path) = self.source.types[bound].kind.clone() else { return Ok(told); };
+        if path.args.is_empty() || !self.written_form(argument) { return Ok(told); }
+        let head = self.shape_head(argument);
+        let head = match &head { Some(head) => Some(head.as_str()), None => None };
+        let Some((declaration, wanted, _)) = self.trait_application(argument, &path, environment)? else { return Ok(told); };
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(told); };
+        let mut only: Option<usize> = None;
+        for candidate in self.implementations.trait_candidates_by_head(owner, head) {
+            if matches!(self.implementation_application_environment(candidate, argument, Some(wanted.as_slice()))?, Match::No) { continue; }
+            if only.is_some() { return Ok(told); }
+            only = Some(candidate);
+        }
+        let Some(candidate) = only else { return Ok(told); };
+        let Match::Yes(inputs) = self.implementation_environment(candidate, argument)? else { return Ok(told); };
+        let Some(header) = self.source.impls[candidate].trait_ty else { return Ok(told); };
+        let a::Type::Path(header) = self.source.types[header].kind.clone() else { return Ok(told); };
+        let Some((_, given, _)) = self.trait_application(argument, &header, &inputs)? else { return Ok(told); };
+        let mut pending: Vec<(Variable, Variable)> = Vec::new();
+        for position in 0..wanted.len() { pending.push((wanted[position], given[position])); }
+        while let Some((open, given)) = pending.pop() {
+            let open = self.root(open);
+            let given = self.root(given);
+            if open == given { continue; }
+            match (self.shape(open), self.shape(given)) {
+                (None, _) => if !told.iter().any(|(known, _)| *known == open) { told.push((open, given)); },
+                (Some(Shape::Slice(a)), Some(Shape::Slice(b))) | (Some(Shape::Vec(a)), Some(Shape::Vec(b)))
+                | (Some(Shape::Box(a)), Some(Shape::Box(b))) | (Some(Shape::Ref(_, a)), Some(Shape::Ref(_, b))) => pending.push((a, b)),
+                (Some(Shape::Nominal(first, a)), Some(Shape::Nominal(second, b))) if first == second && a.len() == b.len() => {
+                    for position in 0..a.len() { pending.push((a[position], b[position])); }
+                }
+                _ => {}
+            }
+        }
+        Ok(told)
     }
 
     fn implementation_application_environment(&mut self, index: usize, receiver: Variable,
