@@ -1,0 +1,11 @@
+// expect: value 42
+// witness: {}
+#[derive(Clone, Copy)]
+struct Shape { x: usize, y: usize }
+const SHAPE: Shape = Shape { x: 2, y: 21 };
+const ROW: [usize; 3] = [2, 11, 19];
+fn middle() -> &'static usize { &[2, 11, 19][1] }
+fn at(i: usize) -> &'static usize { &ROW[i] }
+fn height() -> &'static usize { &SHAPE.y }
+fn nested() -> &'static usize { &(Shape { x: 8, y: 9 }, 0usize).0.x }
+pub fn probe() -> usize { *middle() + *at(0) + *height() + *nested() }
