@@ -1,0 +1,18 @@
+// expect: value 13
+// witness: {}
+// Each place finds a lifetime in its own declaration or in the one around it.
+struct Pair<'a, 'b> { left: &'a str, right: Vec<&'b str> }
+enum Part<'a> { Text(&'a str), Empty }
+type Text<'t> = &'t str;
+trait Read<'r> { fn read(&self) -> &'r str; }
+impl<'a, 'b> Read<'a> for Pair<'a, 'b> { fn read(&self) -> &'a str { self.left } }
+impl<'a> Pair<'a, '_> {
+    fn left<'s>(&'s self, part: Part<'s>) -> &'s str { match part { Part::Text(text) => text, Part::Empty => self.left } }
+    fn both(&self) -> &'a str { self.read() }
+}
+fn every<F: for<'x> Fn(&'x str) -> &'x str>(f: F) -> usize { f("abc").len() }
+fn inner<'a>(text: Text<'a>) -> usize { fn same<'a>(text: &'a str) -> &'a str { let own: &'a str = text; own } same(text).len() }
+pub fn probe() -> i64 {
+    let pair = Pair { left: "ab", right: vec!["c"] };
+    (pair.left(Part::Empty).len() + pair.left(Part::Text("x")).len() + pair.both().len() + pair.right.len() + every(|x| x) + inner("wxyz")) as i64
+}

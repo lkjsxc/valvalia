@@ -1,0 +1,116 @@
+//! Every lifetime that a declaration writes is `'static`, `'_`, one of its own
+//! or one of the declaration around it. Bodies are checked with their locals.
+use super::*;
+
+type Names = BTreeSet<String>;
+
+fn introduce(names: &mut Names, parameters: &[GenericParam]) {
+    for parameter in parameters { if parameter.lifetime { names.insert(parameter.name.clone()); } }
+}
+
+fn read(source: &Program, names: &Names, first: TypeId) -> Result<(), Diagnostic> {
+    let binder: Option<String> = None;
+    let mut pending = vec![(first, binder)];
+    while let Some((ty, outer)) = pending.pop() {
+        let node = &source.types[ty];
+        let binder = if node.higher_ranked.is_some() { node.higher_ranked.clone() } else { outer };
+        let written: &str = match &node.kind {
+            Type::Ref { lifetime, .. } => lifetime.as_str(),
+            Type::Path(path) if path.name.starts_with('\'') => path.name.as_str(),
+            _ => "",
+        };
+        if !written.is_empty() && written != "'_" && written != "'static" && !names.contains(&written.to_string())
+            && binder.as_ref().is_none_or(|name: &String| name.as_str() != written) {
+            return Err(Diagnostic::new(node.span, "E_TYPE", &format!("undeclared lifetime {written}")));
+        }
+        if let Some(form) = source.impl_traits.get(&ty) {
+            for bound in &form.bounds { pending.push((*bound, binder.clone())); }
+        }
+        for child in type_children(source, ty) { pending.push((child, binder.clone())); }
+    }
+    Ok(())
+}
+
+fn all(source: &Program, names: &Names, types: &[TypeId]) -> Result<(), Diagnostic> {
+    for ty in types { read(source, names, *ty)?; }
+    Ok(())
+}
+
+/// The bounds and defaults of a declaration's parameters, and its predicates.
+fn header(source: &Program, names: &Names, parameters: &[GenericParam], predicates: &[WherePredicate])
+    -> Result<(), Diagnostic> {
+    for parameter in parameters {
+        all(source, names, &parameter.bounds)?;
+        if let Some(default) = parameter.default { read(source, names, default)?; }
+    }
+    for predicate in predicates {
+        read(source, names, predicate.target)?;
+        all(source, names, &predicate.bounds)?;
+    }
+    Ok(())
+}
+
+fn members(source: &Program, around: &Names, members: &[AssociatedType]) -> Result<(), Diagnostic> {
+    for member in members {
+        let mut names = around.clone();
+        introduce(&mut names, &member.generics);
+        header(source, &names, &member.generics, &member.predicates)?;
+        all(source, &names, &member.bounds)?;
+        if let Some(value) = member.value { read(source, &names, value)?; }
+    }
+    Ok(())
+}
+
+pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
+    for definition in &source.structs {
+        let mut names = Names::new();
+        introduce(&mut names, &definition.generics);
+        header(source, &names, &definition.generics, &definition.predicates)?;
+        for field in &definition.fields { read(source, &names, field.ty)?; }
+    }
+    for definition in &source.enums {
+        let mut names = Names::new();
+        introduce(&mut names, &definition.generics);
+        header(source, &names, &definition.generics, &definition.predicates)?;
+        for variant in &definition.variants { for field in &variant.fields { read(source, &names, field.ty)?; } }
+    }
+    for definition in &source.aliases {
+        let mut names = Names::new();
+        introduce(&mut names, &definition.generics);
+        header(source, &names, &definition.generics, &definition.predicates)?;
+        read(source, &names, definition.ty)?;
+    }
+    for (index, definition) in source.traits.iter().enumerate() {
+        let mut names = Names::new();
+        introduce(&mut names, source.trait_lifetime_parameters(index));
+        header(source, &names, &definition.generics, &definition.predicates)?;
+        all(source, &names, &definition.bounds)?;
+        members(source, &names, &definition.associated)?;
+        for constant in &definition.constants { read(source, &names, constant.ty)?; }
+    }
+    for definition in &source.impls {
+        let mut names = Names::new();
+        introduce(&mut names, &definition.generics);
+        read(source, &names, definition.target)?;
+        if let Some(applied) = definition.trait_ty { read(source, &names, applied)?; }
+        header(source, &names, &definition.generics, &definition.predicates)?;
+        members(source, &names, &definition.associated)?;
+        for constant in &definition.constants { read(source, &names, source.constants[*constant].ty)?; }
+    }
+    for constant in &source.constants {
+        if constant.owner.is_none() { read(source, &Names::new(), constant.ty)?; }
+    }
+    for (index, function) in source.functions.iter().enumerate() {
+        let mut names = Names::new();
+        match source.function_owner(FunctionId { index }) {
+            FunctionOwner::Free => {}
+            FunctionOwner::Implementation(owner) => introduce(&mut names, &source.impls[owner.index].generics),
+            FunctionOwner::Trait(owner) => introduce(&mut names, source.trait_lifetime_parameters(owner.index)),
+        }
+        introduce(&mut names, &function.generics);
+        header(source, &names, &function.generics, &function.predicates)?;
+        for parameter in &function.params { read(source, &names, parameter.ty)?; }
+        read(source, &names, function.result)?;
+    }
+    Ok(())
+}

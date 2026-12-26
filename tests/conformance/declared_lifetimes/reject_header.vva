@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0261"}
+struct Word<'a> { text: &'a str }
+impl Word<'q> { fn size(&self) -> usize { self.text.len() } }
+pub fn probe() -> i64 { Word { text: "abc" }.size() as i64 }

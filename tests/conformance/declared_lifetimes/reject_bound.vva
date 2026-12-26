@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0261"}
+fn call<F: Fn(&'q str) -> usize>(f: F) -> usize { f("abc") }
+pub fn probe() -> i64 { call(|text| text.len()) as i64 }

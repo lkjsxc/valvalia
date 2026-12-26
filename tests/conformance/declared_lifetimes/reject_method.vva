@@ -1,0 +1,7 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0261"}
+// The lifetimes of a method are not those of its trait's method.
+trait Read { fn read<'a>(&self, text: &'a str) -> usize; }
+struct Word;
+impl Read for Word { fn read(&self, text: &'a str) -> usize { text.len() } }
+pub fn probe() -> i64 { Word.read("abc") as i64 }

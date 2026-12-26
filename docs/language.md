@@ -2229,6 +2229,10 @@ Where a view moves in a way this does not follow, such as through a closure, a f
 with type parameters needs one exact storage for each descriptor. A function without them
 is then accepted, and each call checks what its result borrows.
 
+A lifetime has to be [declared](../tests/conformance/declared_lifetimes/names.vva) by the item that
+writes it or by the implementation or trait around it
+([refusal](../tests/conformance/declared_lifetimes/reject_function.vva)).
+
 An omitted lifetime in an implementation's header, as in `impl Part<'_>`, is
 [one lifetime for all its methods](../tests/conformance/trait_regions/header_lifetimes.vva), and
 [not that of another input](../tests/conformance/trait_regions/reject_header_record.vva).
