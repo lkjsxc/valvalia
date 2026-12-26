@@ -1,0 +1,18 @@
+// expect: value 9091
+use std::ops::Mul;
+trait Depth { fn depth() -> usize; }
+struct P(i32);
+struct Q(i32);
+impl Depth for i32 { fn depth() -> usize { 0 } }
+impl Depth for P { fn depth() -> usize { 90 } }
+impl Depth for Q { fn depth() -> usize { 90 } }
+impl<T: Depth> Depth for &T { fn depth() -> usize { 1 + T::depth() } }
+impl Mul<i32> for P { type Output = i32; fn mul(self, by: i32) -> i32 { self.0 * by } }
+impl Mul<i32> for &Q { type Output = i32; fn mul(self, by: i32) -> i32 { self.0 * by } }
+impl Mul<P> for i32 { type Output = i32; fn mul(self, by: P) -> i32 { self * by.0 } }
+trait Mark { fn mark(self) -> usize; }
+impl<T: Mul<i32> + Depth> Mark for &T { fn mark(self) -> usize { T::depth() } }
+trait Times { fn times(self) -> usize; }
+impl<T: Mul<P> + Depth> Times for &T { fn times(self) -> usize { T::depth() } }
+// The program alone says which of its operators a reference has.
+pub fn probe() -> usize { (&&P(2)).mark() * 100 + (&&Q(2)).mark() + (&&3i32).times() }
