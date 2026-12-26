@@ -1,0 +1,20 @@
+// Reads from the kernel whether SIGTERM is blocked in a worker started after the Stop
+// claim. It must be as it was before the claim: 0 normally, 1 if it was blocked already.
+fn text(root:&mut Directory,path:&str)->String {
+    let mut file=root.open(path).unwrap();
+    String::from_utf8(file.read_to_end().unwrap()).unwrap()
+}
+fn blocked(root:&mut Directory,pid:&str)->i64 {
+    let status=text(root,&format!("{pid}/status"));
+    let line=status.lines().find(|line|line.starts_with("SigBlk:")).unwrap();
+    let mask=u64::from_str_radix(line["SigBlk:".len()..].trim(),16).unwrap();
+    if mask&0x4000u64==0u64 {0} else {1}
+}
+pub fn main(mut image:Image,mut clock:Clock,mut root:Directory,mut stop:Stop)->i64 {
+    let deadline=clock.nanoseconds().unwrap()+20_000_000_000usize;
+    let _worker=image.spawn(deadline).unwrap();
+    let parent=stop.target().unwrap();
+    let children=text(&mut root,&format!("{parent}/task/{parent}/children"));
+    let pid=children.split_whitespace().last().unwrap();
+    blocked(&mut root,pid)
+}

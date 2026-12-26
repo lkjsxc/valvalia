@@ -19,18 +19,20 @@ pub(super) fn initialize(a: &mut Assembler) {
     a.immediate(A, 0x4000);
     a.store(BP, MASK, A);
 }
-pub(super) fn restore_child_mask(a: &mut Assembler, failed: Label) {
+/// Runs in a new child. `frame` holds the address of the broker's own frame.
+pub(super) fn restore_child_mask(a: &mut Assembler, frame: u8, failed: Label) {
     let done = a.label();
-    a.load(A, BP, CLAIMED);
+    a.load(A, frame, CLAIMED);
     a.test(A, true);
     a.condition(4, done);
-    a.load(A, BP, ORIGINAL);
+    a.load(A, frame, ORIGINAL);
     a.test(A, true);
     a.setcc(DI, 4); // Unblock only when the pre-claim SIGTERM bit was clear.
-    a.lea(SI, BP, MASK);
+    a.lea(SI, frame, MASK);
     a.immediate(D, 0);
     a.immediate(R10, 8);
-    syscall(a, 14);
+    a.immediate(R11, 14); a.store(frame, super::broker::LAST_OPERATION, R11);
+    super::syscall(a, 14);
     a.test(A, true);
     a.condition(8, failed);
     a.bind(done);

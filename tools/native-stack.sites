@@ -914,7 +914,7 @@ src/native/unix.vva receive
 src/native/unix.vva emit_pipe
   prologue(a,p,32,Span::default())
 owner src/native/wide.vva shared ecd4775c2e3742ca1dff5d28de34a418d73837258dc48a9c0c3f3cad7e282a66
-owner src/native/workers.vva linux def7d8421101fe52c0d5be27c45c8babbdf8306a1617ef29282687eb00bbc40d
+owner src/native/workers.vva linux 88c125ebbe04a7771528b926744634525412e845026f5fed156223049f9db9df
 src/native/workers.vva kill_wait
   helper_frame(a,p,32)
 src/native/workers.vva image

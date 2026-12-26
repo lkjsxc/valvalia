@@ -815,9 +815,10 @@ target. The returned integer identifies an endpoint but grants no signal-sending
 authority; child_request_stop takes an owned Child, never an arbitrary PID.
 
 On the first successful Stop acquisition, execution records the previous SIGTERM
-mask bit. Children spawned after that claim restore exactly this bit before exec,
-preserving every other mask bit; executions without a successful claim do not
-change it. Thus an originally blocked SIGTERM remains blocked in spawned children.
+mask bit. Children and workers spawned after that claim restore exactly this bit before
+exec, preserving every other mask bit; executions without a successful claim do not
+change it. Thus an originally blocked SIGTERM remains blocked in them. Foreign commands
+and sessions do not inherit a mask: they always start with no signal blocked.
 This rule still applies after all Stops drop. Child stop requests do not wait or
 change reaping ownership; live Child destruction still kills and reaps.
 

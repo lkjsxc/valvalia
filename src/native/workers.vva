@@ -129,6 +129,7 @@ fn spawn(a: &mut Assembler, p: Platform, ready: Label) {
     a.load(A, BP, -144); a.jump(bad);
     a.bind(eof); a.load(A, BP, -128); a.test(A, true); a.condition(4, success); a.immediate(A, (-5i64) as u64); a.jump(bad);
     a.bind(child);
+    if p.stop_signals { super::lifecycle::restore_child_mask(a, p, child_bad); }
     a.immediate(DI, 1); a.immediate(SI, 9); a.immediate(D, 0); a.immediate(R10, 0); a.immediate(R8, 0); checked(a, 157, child_bad);
     call(a, 110); a.load(C, BP, -120); a.compare(A, C); let alive = a.label(); a.condition(4, alive);
     a.immediate(A, (-10i64) as u64); a.jump(child_bad); a.bind(alive);

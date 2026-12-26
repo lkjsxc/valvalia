@@ -337,7 +337,7 @@ fn emit_spawn(a: &mut Assembler, entry: Label, reply: Label) {
     a.jump(cleanup);
 
     a.bind(child);
-    super::lifecycle::restore_child_mask(a, child_failed);
+    super::lifecycle::restore_child_mask(a, BP, child_failed);
     a.immediate(DI, 1); // PR_SET_PDEATHSIG; never orphan a program on host death.
     a.immediate(SI, 9);
     a.immediate(D, 0);
