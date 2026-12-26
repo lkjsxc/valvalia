@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0505"}
+fn append<'a, V: Extend<&'a str>>(out: &mut V, text: &'a str) {
+    out.extend(text.split(' '));
+}
+pub fn probe() -> usize {
+    let text = String::from("ab c");
+    let mut rows: Vec<&str> = Vec::new();
+    append(&mut rows, &text);
+    drop(text);
+    let mut result = 0usize;
+    for word in rows { result += word.len(); }
+    result
+}

@@ -5558,13 +5558,13 @@ impl Builder<'_, '_> {
         let call = ir::Op::Call { dst, function, args: values };
         if let Some(arms) = deferred {
             if regional.is_some()
-                || !self.compiler.trait_lifetime_requirements(function, index, receiver).is_empty() {
+                || !self.compiler.trait_lifetime_requirements(function, index, receiver, span)?.is_empty() {
                 return Err(err(span, "E_UNSUPPORTED", "par requires direct functions without trait input regions"));
             }
             arms.push((call, span));
         } else {
             self.emit_source_call(index, call, line);
-            self.record_trait_lifetimes(function, index, receiver);
+            self.record_trait_lifetimes(function, index, receiver, span)?;
         }
         if let Some((owner, region)) = regional {
             self.record_trait_input_region(owner, Some(&region), &target.name);

@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0308"}
+struct Count(usize);
+impl<'a> Extend<&'a str> for Count {
+    fn extend<I: IntoIterator<Item = &'static str>>(&mut self, words: I) {
+        for word in words { self.0 += word.len(); }
+    }
+}
+pub fn probe() -> usize { 0 }
