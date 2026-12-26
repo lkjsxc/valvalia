@@ -121,7 +121,7 @@ pub(super) fn save(cache: &mut store::Store, request: &str, source: &str, memo: 
     store::push_bytes(&mut bytes, manifest.identity.as_bytes());
     match first {
         Some(inputs) => store::push_bytes(&mut bytes, inputs),
-        None => store::push_bytes(&mut bytes, &[]),
+        None => store::push_bytes(&mut bytes, b""),
     }
     store::push_bytes(&mut bytes, &store::encode_inputs(&memo.inputs));
     store::push_bytes(&mut bytes, &ir);
