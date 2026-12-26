@@ -3251,8 +3251,9 @@ once. Each round borrows one element exclusively. A later iteration can
 [replace the kept reference](../tests/conformance/mutable_iteration/element_kept.vva)
 when that ends the previous loan. The [owner stays borrowed](../tests/conformance/mutable_iteration/element_kept_owner_write.vva)
 while the saved reference remains live. A loop that [only sometimes replaces it](../tests/conformance/mutable_iteration/element_kept_sometimes.vva)
-is still refused, even though Rust accepts it.
-It lowers to a counted index loop in ordinary checked IR. A generic
+is accepted as well.
+It lowers to a counted index loop in ordinary checked IR, or to calls of the
+iterator's `next` where the body could keep an element. A generic
 `I: IntoIterator` parameter takes these types through the iterator that `iter_mut()`
 gives
 ([case](../tests/conformance/mutable_iteration/generic_bound.vva)). A nominal type's own implementation for `&mut Type`
