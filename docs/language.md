@@ -2921,7 +2921,14 @@ returns to a type ends there, and one longer than 32 steps is `E_TYPE`.
 the same way. An exclusive method on `str` is refused, because `&mut str` has no
 representation. An index and a range [follow `Deref` too](../tests/conformance/deref_methods/index_target.vva)
 where the type has no `Index` of its own, except in generic code on a type parameter. Other
-operators and fields do not; write `(*w).field`.
+operators do not.
+
+A field is looked up on the same chain: `w.f` is the field of the nearest type that
+has one of this name which the code may see
+([reads](../tests/conformance/deref_methods/field_read.vva)). A write, `w.f = x`,
+`*w = x` or `*w += x`, calls `deref_mut` once, after the new value
+([writes](../tests/conformance/deref_methods/target_write.vva)). Each call borrows the
+whole owner, so two fields behind `deref_mut` cannot be borrowed exclusively at once.
 [Cases](../tests/conformance/deref_methods).
 
 A build with `--index` keeps the method that each call of the program chose. The

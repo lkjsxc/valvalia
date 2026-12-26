@@ -16,6 +16,17 @@ pub(super) fn authored_view(source: &a::Program, implementations: &[usize]) -> b
     implementations.iter().any(|index| !source.impls[*index].module.starts_with("$std"))
 }
 
+/// Whether code in `scope` may name this field of a struct.
+pub(super) fn field_visible(source: &a::Program, names: &crate::resolve::Resolver<'_>, declaration: a::DeclarationId, name: &str,
+    scope: a::ModuleId) -> bool {
+    let a::Item::Struct(index) = source.declarations[declaration].item else { return false; };
+    let definition = &source.structs[index];
+    let owner = crate::resolve::module_scope(source, names.scope(&definition.module));
+    if owner == crate::resolve::module_scope(source, scope) { return true; }
+    !definition.attrs.iter().any(|attr| attr.name == "must_consume")
+        && definition.fields.iter().any(|field| field.name == name && crate::resolve::visible(source, owner, field.public, scope))
+}
+
 pub(super) fn endless(display: &str, span: a::Span) -> a::Diagnostic {
     err(span, "E_TYPE", &format!("the Deref chain of {display} does not end within {LIMIT} steps"))
 }
@@ -80,6 +91,66 @@ impl super::Compiler<'_> {
 }
 
 impl Builder<'_, '_> {
+    /// The steps from a type to the nearest one with a field of this name that
+    /// the code may see, and that type. A generic definition makes this choice
+    /// from its declared bounds, and every instance repeats it.
+    pub(super) fn field_path(&mut self, expression: a::ExprId, from: usize, name: &str, span: a::Span)
+        -> Result<Option<(usize, usize)>> {
+        let site = (expression, super::generic_check::Walk::Field);
+        let mut ty = from;
+        let mut steps = 0usize;
+        if self.compiler.contracts.is_none() {
+            let recorded = self.compiler.walks.get(&site).copied();
+            if let Some(saved) = recorded {
+                while steps < saved {
+                    let next = match self.compiler.pointee(ty) {
+                        Some(inner) => Some(inner),
+                        None => self.compiler.called_target(ty, span)?,
+                    };
+                    let Some(next) = next else { return Ok(None); };
+                    ty = next;
+                    steps += 1usize;
+                }
+                return Ok(Some((steps, ty)));
+            }
+        }
+        // A field that the code may not see is reported only if no other is found.
+        let mut hidden = None;
+        let mut seen: Vec<usize> = Vec::new();
+        loop {
+            if matches!(self.compiler.types[ty].kind, ir::TypeKind::Struct { .. }) && self.compiler.field_index(ty, name).is_some() {
+                if self.compiler.field_access(ty, name, self.scope, span).is_ok() {
+                    // Without a call every type on the way is written in the definition.
+                    if self.compiler.contracts.is_some() && !seen.is_empty() { self.compiler.walks.insert(site, steps); }
+                    return Ok(Some((steps, ty)));
+                }
+                if hidden.is_none() { hidden = Some((steps, ty)); }
+            }
+            let next = match self.compiler.pointee(ty) {
+                Some(inner) => inner,
+                None => {
+                    if seen.contains(&ty) { return Ok(hidden); }
+                    if seen.len() == LIMIT { return Err(endless(&self.compiler.display_type(from), span)); }
+                    seen.push(ty);
+                    match self.compiler.called_target(ty, span)? { Some(target) => target, None => return Ok(hidden) }
+                }
+            };
+            ty = next;
+            steps += 1usize;
+        }
+    }
+
+    /// The place this many steps behind another one.
+    pub(super) fn walked_place(&mut self, mut place: ir::Place, steps: usize, span: a::Span) -> Result<ir::Place> {
+        for _ in 0..steps {
+            let ty = super::place_type(&self.compiler.types, self.function, &place)
+                .ok_or_else(|| err(span, "E_TYPE", "invalid dereference receiver"))?;
+            if self.compiler.pointee(ty).is_some() { place.projections.push(ir::Projection::Deref); }
+            else { place = self.called_place(place, span)?; }
+        }
+        Ok(place)
+    }
+
     /// How many steps lead from a referent to the declared one, or to a type
     /// whose view it is. None when no chain of `Deref` gets there. An array is
     /// no such type: as in Rust, unsizing does not follow a call. The way does

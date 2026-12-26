@@ -9,6 +9,10 @@ use super::super::reference_methods::{Supplied, supplied};
 /// Where the lookup of a method goes on.
 pub(super) enum Step { Here, Wait, Target(Variable) }
 
+/// The field that a name selects. `owner` is its declaration where a call of
+/// `deref` leads there.
+pub(super) enum Member { Unknown, Found { owner: Option<a::DeclarationId>, ty: Variable } }
+
 impl Infer<'_, '_, '_> {
     /// Below every reference and guard. The shape can still be unknown.
     fn stripped(&self, receiver: Variable) -> Variable {
@@ -55,6 +59,51 @@ impl Infer<'_, '_, '_> {
         };
         if !implemented { return Ok(None); }
         Ok(Some(self.qualified_projection(base, declaration, &[0usize; 0], "Target", span)))
+    }
+
+    /// The field of the nearest type on the way that has one of this name which
+    /// the code may see. The builder repeats the walk and proves it.
+    pub(super) fn field_member(&mut self, source: Variable, name: &str, location: (usize, a::ModuleId, a::Span)) -> Result<Member> {
+        let (id, scope, span) = location;
+        let mut at = source;
+        let mut hidden = None;
+        let mut seen: Vec<Variable> = Vec::new();
+        loop {
+            at = self.stripped(at);
+            if let Some(inner) = self.counted_payload(at) { at = inner; continue; }
+            let shape = match self.shape(at) {
+                Some(Shape::Box(inner)) => { at = inner; continue; }
+                Some(shape) => shape,
+                None => { self.watch(at, id); return Ok(Member::Unknown); }
+            };
+            match shape {
+                Shape::Tuple(fields) => {
+                    let Some(index) = name.parse::<usize>().ok() else { return Ok(Member::Unknown); };
+                    let Some(field) = fields.get(index) else { return Ok(Member::Unknown); };
+                    return Ok(Member::Found { owner: None, ty: *field });
+                }
+                Shape::Nominal(declaration, arguments) => {
+                    if let Some(field) = self.struct_field_type(declaration, name) {
+                        let environment = self.nominal_environment(declaration, &arguments)?;
+                        let ty = self.source_type(field, &environment)?;
+                        if super::super::deref_methods::field_visible(self.source, self.names, declaration, name, scope) {
+                            return Ok(Member::Found { owner: if seen.is_empty() { None } else { Some(declaration) }, ty });
+                        }
+                        if hidden.is_none() { hidden = Some(ty); }
+                    }
+                }
+                _ => {}
+            }
+            let mut again = false;
+            for previous in &seen { again |= self.same_projection_receiver(*previous, at); }
+            let next = if again { None } else { self.called_target(at, span)? };
+            let Some(next) = next else {
+                return Ok(match hidden { Some(ty) => Member::Found { owner: None, ty }, None => Member::Unknown });
+            };
+            if seen.len() == LIMIT { return Err(endless("the value", span)); }
+            seen.push(at);
+            at = next;
+        }
     }
 
     /// Whether this type certainly lacks a trait that can be derived. A derive

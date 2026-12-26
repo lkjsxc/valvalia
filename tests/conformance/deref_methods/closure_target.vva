@@ -1,0 +1,22 @@
+// expect: value 1111
+// witness: {}
+// A closure without a written result type calls a method on `*w`.
+use std::ops::{Deref, DerefMut};
+struct Core(u64);
+impl Core { fn get(&self) -> u64 { self.0 } fn twin(&self) -> Core { Core(self.0) } fn bump(&mut self) -> u64 { self.0 += 1; self.0 } }
+struct Wrap(Core);
+impl Deref for Wrap { type Target = Core; fn deref(&self) -> &Core { &self.0 } }
+impl DerefMut for Wrap { fn deref_mut(&mut self) -> &mut Core { &mut self.0 } }
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let mut wrap = Wrap(Core(3));
+    let read = || (*wrap).get();
+    if read() == 3 { score += 1; }
+    let twin = || (*wrap).twin();
+    if twin().0 == 3 { score += 10; }
+    let field = |by: u64| (*wrap).0 + by;
+    if field(2) == 5 { score += 100; }
+    let mut bump = || (*wrap).bump();
+    if bump() == 4 && bump() == 5 { score += 1000; }
+    score
+}

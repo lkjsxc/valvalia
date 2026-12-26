@@ -109,9 +109,10 @@ pub(super) struct MethodSelection {
 pub(super) type MethodSelections = BTreeMap<a::ExprId, MethodSelection>;
 
 /// An operand walks to the declared referent. An argument is late if its own
-/// type completed the parameter.
+/// type completed the parameter. A field expression walks to the type that has
+/// the field.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Walk { Operand, Late }
+pub(super) enum Walk { Operand, Late, Field }
 
 /// How many steps a definition takes there. Every instance takes as many.
 pub(super) type Walks = BTreeMap<(a::ExprId, Walk), usize>;

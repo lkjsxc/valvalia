@@ -1,0 +1,11 @@
+// expect: value 5
+// witness: {}
+// A field that the code may not name does not hide a later one.
+mod store {
+    use std::ops::Deref;
+    pub struct Row { pub count: u64 }
+    pub struct Shelf { count: u64, row: Row }
+    impl Shelf { pub fn new() -> Shelf { Shelf { count: 1, row: Row { count: 5 } } } pub fn own(&self) -> u64 { self.count } }
+    impl Deref for Shelf { type Target = Row; fn deref(&self) -> &Row { &self.row } }
+}
+pub fn probe() -> u64 { let shelf = store::Shelf::new(); if shelf.own() == 1 { shelf.count } else { 0 } }

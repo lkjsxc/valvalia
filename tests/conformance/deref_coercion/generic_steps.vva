@@ -1,4 +1,4 @@
-// expect: value 111111
+// expect: value 1111111
 // witness: {}
 // A definition takes one step to the declared type. Every instance takes it,
 // also where the type is its own target.
@@ -26,6 +26,10 @@ fn read(link: &Link) -> u64 { link.value }
 fn passed<T: Deref<Target = Link>>(value: &T) -> u64 { read(value) }
 fn same<'a, U>(left: &'a U, _right: &U) -> &'a U { left }
 fn paired<T: Deref<Target = Link>>(link: &Link, value: &T) -> u64 { same(link, value).value + same::<Link>(value, link).value }
+struct Held<'a, T> { value: &'a T }
+struct Case<'a, T> { held: Held<'a, T> }
+impl<'a, T> Deref for Case<'a, T> { type Target = Held<'a, T>; fn deref(&self) -> &Held<'a, T> { &self.held } }
+fn stored<'a, T: Deref<Target = Link>>(case: Case<'a, T>) -> u64 { let link: &Link = case.value; link.value }
 
 pub fn probe() -> u64 {
     let mut score = 0u64;
@@ -36,6 +40,7 @@ pub fn probe() -> u64 {
     if view(&Box::new(Link { value: 4, next: None })).value == 4 { score += 100; }
     if passed(&chain) == 7 { score += 10000; }
     if paired(&chain, &chain) == 8 { score += 100000; }
+    if stored(Case { held: Held { value: &chain } }) == 7 { score += 1000000; }
     if local(chain) == 7 && view(&Wrap(Link { value: 9, next: None })).value == 9 { score += 1000; }
     score
 }

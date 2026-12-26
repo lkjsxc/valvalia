@@ -158,6 +158,10 @@ impl DefinitionTypes {
         for (expression, target) in &self.local_paths { evidence.locals.insert(*expression, *target); }
         for (expression, _) in &self.expressions {
             let a::Expr::Field { value, .. } = source.exprs[*expression].kind else { continue; };
+            if let Some(declaration) = self.field_owners.get(expression) {
+                evidence.fields.insert(*expression, *declaration);
+                continue;
+            }
             let Some(mut variable) = self.expressions.get(&value).copied() else { continue; };
             let mut visited = BTreeSet::new();
             while visited.insert(self.root(variable)) {

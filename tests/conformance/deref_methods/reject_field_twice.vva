@@ -1,0 +1,16 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// Two fields behind `deref_mut` are not two apart places: each needs the whole owner.
+use std::ops::{Deref, DerefMut};
+struct Pair { left: u64, right: u64 }
+struct Wrap(Pair);
+impl Deref for Wrap { type Target = Pair; fn deref(&self) -> &Pair { &self.0 } }
+impl DerefMut for Wrap { fn deref_mut(&mut self) -> &mut Pair { &mut self.0 } }
+pub fn probe() -> u64 {
+    let mut wrap = Wrap(Pair { left: 1, right: 2 });
+    let left = &mut wrap.left;
+    let right = &mut wrap.right;
+    *left += 1;
+    *right += 1;
+    wrap.left
+}

@@ -1,0 +1,43 @@
+// expect: value 11111111
+// witness: {}
+// A field is looked up like a method: on the type, then on what it derefs to.
+use std::cell::Cell;
+use std::ops::Deref;
+
+mod store {
+    pub struct Shelf { pub name: u64, count: u64 }
+    impl Shelf { pub fn new() -> Shelf { Shelf { name: 7, count: 1 } } pub fn hidden(&self) -> u64 { self.count } }
+}
+struct Row { count: u64, name: u64, items: Vec<u64>, pair: (u64, u64) }
+struct Wrap<T>(T);
+impl<T> Deref for Wrap<T> { type Target = T; fn deref(&self) -> &T { &self.0 } }
+struct Near { count: u64, row: Row }
+impl Deref for Near { type Target = Row; fn deref(&self) -> &Row { &self.row } }
+struct Counted { calls: Cell<u64>, row: Row }
+impl Deref for Counted { type Target = Row; fn deref(&self) -> &Row { self.calls.set(self.calls.get() + 1); &self.row } }
+struct Private { shelf: store::Shelf, row: Row }
+
+fn row(count: u64) -> Row { Row { count, name: count + 1, items: vec![count, 5], pair: (count, 8) } }
+// The definition reads the field of Row, whatever fields the instance has.
+fn chosen<W: Deref<Target = Row>>(wrap: &W) -> u64 { wrap.count }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let wrap = Wrap(row(3));
+    if wrap.count + 9 == 12 && wrap.name == 4 { score += 1; }
+    if wrap.items[1] == 5 && wrap.items.len() == 2 && wrap.pair.1 == 8 { score += 10; }
+    let deep = Wrap(Box::new(Wrap(row(6))));
+    if deep.count == 6 && (&&deep).name == 7 { score += 100; }
+    let near = Near { count: 1, row: row(2) };
+    if near.count == 1 && near.name == 3 && (*near).count == 2 { score += 1000; }
+    if chosen(&near) == 2 && chosen(&wrap) == 3 { score += 10000; }
+    let counted = Counted { calls: Cell::new(0), row: row(4) };
+    let sum = counted.count + counted.pair.0;
+    if sum == 8 && counted.calls.get() == 2 { score += 100000; }
+    let view: &Vec<u64> = &wrap.items;
+    let read = || wrap.count + view[0];
+    if read() == 6 { score += 1000000; }
+    let shelf = Wrap(store::Shelf::new());
+    if shelf.name == 7 && shelf.hidden() == 1 { score += 10000000; }
+    score
+}

@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+use std::ops::Deref;
+struct Row { count: u64 }
+struct Wrap(Row);
+impl Deref for Wrap { type Target = Row; fn deref(&self) -> &Row { &self.0 } }
+pub fn probe() -> u64 { let mut wrap = Wrap(Row { count: 1 }); wrap.count = 2; wrap.count }
