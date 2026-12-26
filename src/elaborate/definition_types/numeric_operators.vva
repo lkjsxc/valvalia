@@ -2,8 +2,9 @@
 //! implementation or invert an associated output to choose an input type.
 use super::*;
 use super::super::numeric_operators::{self as contracts, Operator};
+use super::super::selector::Site;
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     fn numeric_scalar(&self, variable: Variable) -> bool {
         match self.shape(variable) {
             Some(Shape::Atom(name)) => integer_name(&name) || matches!(name.as_str(), "f32" | "f64") || name == "bool" || name == "char",
@@ -13,11 +14,6 @@ impl Infer<'_, '_> {
             }
             _ => false,
         }
-    }
-
-    fn operator_arguments_match(&self, operation: Operator, right: Variable, arguments: &[Variable]) -> bool {
-        if !operation.rhs_parameter() { return arguments.is_empty(); }
-        self.may_equal_arguments(&[right], arguments)
     }
 
     /// Whether two argument lists are equal or can still become equal.
@@ -106,41 +102,19 @@ impl Infer<'_, '_> {
         let mut operand = right;
         while let Some(Shape::Ref(_, inner)) = self.shape(operand) { operand = inner; }
         if self.shape(operand).is_none() || self.numeric_scalar(operand) { return Ok(false); }
-        let Ok((_, owner)) = contracts::declaration(self.source, self.names, operation, span) else { return Ok(false); };
-        let float = self.definition.nodes[self.definition.root(left)].float;
-        let names = if float { "f64 f32" } else { "i32 i64 u8 u16 u32 u64 u128 usize i8 i16 i128 isize" };
-        let mut selected: Option<Variable> = None;
-        for name in names.split(' ') {
-            let receiver = self.atom(name);
-            for index in self.implementations.trait_candidates_by_head(owner, Some(name)) {
-                let projection_equations::Match::Yes(environment) = self.implementation_environment(index, receiver)?
-                    else { continue; };
-                let bound = self.source.impls[index].trait_ty.unwrap();
-                let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
-                let Some((_, arguments, _)) = self.trait_application(receiver, &path, &environment)? else { continue; };
-                if !self.operator_arguments_match(operation, right, &arguments) { continue; }
-                if selected.is_some() {
-                    self.ambiguous_operators.insert(id, span);
-                    return Ok(false);
-                }
-                selected = Some(receiver);
-            }
-        }
-        let Some(receiver) = selected else { return Ok(false); };
+        let Some(declared) = self.declared else { return Ok(false); };
+        let choice = declared.select(&self.site(operation, left, right));
+        if choice.ambiguous() { self.ambiguous_operators.insert(id, span); }
+        let Some(name) = choice.scalar() else { return Ok(false); };
+        let receiver = self.atom(&name);
         self.unify(left, receiver, span)?;
         Ok(true)
     }
 
-    /// Whether a recorded header says which operands the receiver accepts. A
-    /// bound of the enclosing declaration does. A header recorded for a call or
-    /// for another use of the operator only says what that one use needed: with
-    /// `Add<u32>` and `Add<i32>`, `plus(a, 1u32)` does not type the 2 of `a + 2`.
-    /// The implementations answer for a concrete receiver. An associated type
-    /// has none to ask, so every header recorded for it counts.
-    fn states_operand(&self, receiver: Variable, header: a::DeclarationId, arguments: &[Variable]) -> bool {
-        matches!(self.shape(receiver), Some(Shape::Projected(_, _) | Shape::Projection(_, _, _, _)))
-            || self.declared_bounds.iter().any(|(target, declared, stated)| *declared == header
-                && self.same_projection_receiver(*target, receiver) && self.same_trait_arguments(stated, arguments))
+    fn site(&self, operation: Operator, left: Variable, right: Variable) -> Site {
+        let mut holes = Vec::new();
+        let receiver = self.term(left, &mut holes);
+        Site::at(operation, receiver, self.term(right, &mut holes))
     }
 
     pub(super) fn solve_operator(&mut self, id: usize, operation: Operator,
@@ -172,49 +146,25 @@ impl Infer<'_, '_> {
         if self.shape(left).is_none() || (primitive_left && right_open) {
             return Ok(false);
         }
-        let (declaration, owner) = match contracts::declaration(self.source, self.names, operation, span) {
-            Ok(value) => value, Err(_) => return Ok(false),
-        };
-        let mut selected: Option<Vec<Variable>> = None;
-        for (receiver, header, arguments, _) in self.trait_headers.clone() {
-            if header != declaration || !self.same_projection_receiver(receiver, left)
-                || !self.states_operand(receiver, header, &arguments) { continue; }
-            if !self.operator_arguments_match(operation, right, &arguments) { continue; }
-            if let Some(previous) = &selected {
-                if self.same_trait_arguments(previous, &arguments) { continue; }
-                if operation.regional_rhs() { self.ambiguous_operators.insert(id, span); }
-                return Ok(false);
-            }
+        let Ok((declaration, _)) = contracts::declaration(self.source, self.names, operation, span) else { return Ok(false); };
+        let Some(declared) = self.declared else { return Ok(false); };
+        let choice = declared.select(&self.site(operation, left, right));
+        if choice.ambiguous() && operation.regional_rhs() { self.ambiguous_operators.insert(id, span); }
+        let mut selected = None;
+        if let Some(terms) = choice.stated() {
+            let mut arguments = Vec::new();
+            for term in &terms { arguments.push(self.stated_type(term)); }
             selected = Some(arguments);
-        }
-        if selected.is_none() {
-            let head = self.shape_head(left);
-            let head = match &head { Some(head) => Some(head.as_str()), None => None };
-            let candidates = self.implementations.trait_candidates_by_head(owner, head);
-            let mut candidate: Option<(usize, BTreeMap<String, Variable>, Vec<Variable>)> = None;
-            for index in candidates {
-                let environment = match self.implementation_environment(index, left)? {
-                    projection_equations::Match::No => continue,
-                    projection_equations::Match::Deferred => {
-                        self.watch_shape(left, id); self.watch_shape(right, id); return Ok(false);
+        } else if let Some(index) = choice.implementation() {
+            let implementation = self.source.impls[index].clone();
+            if let projection_equations::Match::Yes(mut environment) = self.implementation_environment(index, left)? {
+                if let a::Type::Path(path) = self.source.types[implementation.trait_ty.unwrap()].kind.clone() {
+                    if let Some((_, arguments, _)) = self.trait_application(left, &path, &environment)? {
+                        self.parameter_equations(&implementation.generics, &mut environment, false)?;
+                        self.predicate_equations(&implementation.predicates, &mut environment, false)?;
+                        selected = Some(arguments);
                     }
-                    projection_equations::Match::Yes(environment) => environment,
-                };
-                let bound = self.source.impls[index].trait_ty.unwrap();
-                let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
-                let Some((_, arguments, _)) = self.trait_application(left, &path, &environment)? else { continue; };
-                if !self.operator_arguments_match(operation, right, &arguments) { continue; }
-                if candidate.is_some() {
-                    if operation.regional_rhs() { self.ambiguous_operators.insert(id, span); }
-                    return Ok(false);
                 }
-                candidate = Some((index, environment, arguments));
-            }
-            if let Some((index, mut environment, arguments)) = candidate {
-                let implementation = self.source.impls[index].clone();
-                self.parameter_equations(&implementation.generics, &mut environment, false)?;
-                self.predicate_equations(&implementation.predicates, &mut environment, false)?;
-                selected = Some(arguments);
             }
         }
         let Some(arguments) = selected else { return Ok(false); };

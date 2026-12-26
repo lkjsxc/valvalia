@@ -2,7 +2,7 @@
 use super::super::capabilities::Value;
 use super::{Infer, Result, Shape, Variable, a, err};
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     pub(super) fn capability_type(&mut self, value: Value, span: a::Span) -> Result<Variable> {
         Ok(match value {
             Value::Unit => self.atom("()"),

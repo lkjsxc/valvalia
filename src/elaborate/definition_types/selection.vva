@@ -1,0 +1,109 @@
+//! Between the variables of inference and the closed types of the selector.
+use super::*;
+use super::super::selector::{Head, Header, Literal, Term};
+
+impl Infer<'_, '_, '_> {
+    /// The type as far as it is known. `holes` numbers the open variables of one site.
+    pub(super) fn term(&self, variable: Variable, holes: &mut Vec<Variable>) -> Term {
+        let root = self.definition.root(variable);
+        let Some(shape) = self.shape(root) else {
+            let known = holes.iter().position(|hole| *hole == root);
+            let number = match known {
+                Some(number) => number,
+                None => { holes.push(root); holes.len() - 1usize }
+            };
+            let node = &self.definition.nodes[root];
+            let kind = if node.integer { Literal::Integer } else if node.float { Literal::Float } else { Literal::None };
+            return Term::Hole(kind, number);
+        };
+        let mut parts = Vec::new();
+        for child in shape.children() { parts.push(self.term(child, holes)); }
+        let head = match shape {
+            Shape::Atom(name) => Head::Atom(name),
+            Shape::Rigid(name) => Head::Rigid(name),
+            Shape::Constant(value) => Head::Constant(value),
+            Shape::ConstantRigid(name) => Head::ConstantRigid(name),
+            Shape::Projection(declaration, member, _, _) => Head::Projection(declaration, member),
+            Shape::ConstantProduct(_) | Shape::ConstantCall(_, _, _) | Shape::Projected(_, _) => return Term::Open,
+            Shape::Source(ty) => Head::Source(ty),
+            Shape::Dyn(owner) => Head::Dyn(owner),
+            Shape::Function(_, _, form) => Head::Function(form),
+            Shape::Opaque(ty, names, _) => Head::Opaque(ty, names),
+            Shape::Vec(_) => Head::Vec,
+            Shape::Box(_) => Head::Box,
+            Shape::Ref(mutable, _) => Head::Ref(mutable),
+            Shape::Slice(_) => Head::Slice,
+            Shape::Array(_, _) => Head::Array,
+            Shape::Tuple(_) => Head::Tuple,
+            Shape::Nominal(declaration, _) => Head::Nominal(declaration),
+            Shape::Closure(expression, _) => Head::Closure(expression),
+            Shape::FunctionItem(function, _) => Head::FunctionItem(function),
+            Shape::Never => Head::Never,
+        };
+        Term::Of(head, parts)
+    }
+
+    fn declared_term(&self, variable: Variable) -> Term {
+        let mut holes = Vec::new();
+        let term = self.term(variable, &mut holes);
+        // An unknown in a header is no type of a later site.
+        if holes.is_empty() { term } else { Term::Open }
+    }
+
+    /// The bounds and equality bindings that the headers of this item write.
+    pub(super) fn stated(&self) -> Header {
+        let mut header = Header::empty();
+        for (receiver, declaration, arguments) in &self.declared_bounds {
+            let mut terms = Vec::new();
+            for argument in arguments { terms.push(self.declared_term(*argument)); }
+            header.bounds.push((self.declared_term(*receiver), *declaration, terms));
+        }
+        for receiver in &self.projection_receivers {
+            let root = self.definition.root(*receiver);
+            for ((declaration, arguments, member), value) in &self.projections[root] {
+                let mut parts = vec![self.declared_term(root)];
+                for argument in arguments { parts.push(self.declared_term(*argument)); }
+                let name = Term::Of(Head::Projection(*declaration, member.clone()), parts);
+                let value = self.declared_term(*value);
+                if value != name && value != Term::Open { header.equalities.push((name, value)); }
+            }
+        }
+        header
+    }
+
+    /// The inference type of a stated argument. A parameter keeps the one
+    /// variable that the header gave it.
+    pub(super) fn stated_type(&mut self, term: &Term) -> Variable {
+        let Term::Of(head, parts) = term else { return self.unknown(); };
+        let mut values = Vec::new();
+        for part in parts { values.push(self.stated_type(part)); }
+        let shape = match head.clone() {
+            Head::Rigid(name) | Head::ConstantRigid(name) => {
+                let known = self.environment.get(&name).copied();
+                return match known { Some(value) => value, None => self.unknown() };
+            }
+            Head::Projection(declaration, member) =>
+                return self.qualified_projection(values[0usize], declaration, &values[1usize..], &member, a::Span::default()),
+            Head::Atom(name) => Shape::Atom(name),
+            Head::Constant(value) => Shape::Constant(value),
+            Head::Source(ty) => Shape::Source(ty),
+            Head::Dyn(owner) => Shape::Dyn(owner),
+            Head::Function(form) => {
+                let result = values.pop().unwrap();
+                Shape::Function(values, result, form)
+            }
+            Head::Opaque(ty, names) => Shape::Opaque(ty, names, values),
+            Head::Vec => Shape::Vec(values[0usize]),
+            Head::Box => Shape::Box(values[0usize]),
+            Head::Ref(mutable) => Shape::Ref(mutable, values[0usize]),
+            Head::Slice => Shape::Slice(values[0usize]),
+            Head::Array => Shape::Array(values[0usize], values[1usize]),
+            Head::Tuple => Shape::Tuple(values),
+            Head::Nominal(declaration) => Shape::Nominal(declaration, values),
+            Head::Closure(expression) => Shape::Closure(expression, values),
+            Head::FunctionItem(function) => Shape::FunctionItem(function, values),
+            Head::Never => Shape::Never,
+        };
+        self.shaped(shape)
+    }
+}

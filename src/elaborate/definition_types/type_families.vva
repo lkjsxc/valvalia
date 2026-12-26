@@ -2,7 +2,7 @@
 //! normalize a unique structural implementation but never establish its bounds.
 use super::*;
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     pub(super) fn family_projection(&mut self, receiver: Variable, declaration: a::DeclarationId,
         trait_arguments: &[Variable], member: &str, family_arguments: &[Variable],
         mut environment: BTreeMap<String, Variable>, alias: &str, span: a::Span) -> Result<Variable> {
@@ -103,7 +103,7 @@ impl Infer<'_, '_> {
         }
         if selected.is_none() {
             let headers = self.trait_headers.clone();
-            for (target, declaration, arguments, declared) in headers {
+            for Recorded { receiver: target, declaration, arguments, environment: declared } in headers {
                 if !self.same_projection_receiver(target, receiver) { continue; }
                 let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
                 let mut declares_member = false;

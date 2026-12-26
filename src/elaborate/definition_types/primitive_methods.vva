@@ -3,7 +3,7 @@
 use super::*;
 use super::super::primitive_methods as primitive;
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     pub(super) fn primitive_method_header(
         &mut self, receiver: Variable, name: &str, types: &[a::TypeId],
         arguments: &[Variable], result: Variable,
@@ -174,7 +174,7 @@ impl Infer<'_, '_> {
     }
 }
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     pub(super) fn primitive_default_header(
         &mut self, selection: (usize, usize, a::ExprId), types: &[a::TypeId],
         arguments: &[Variable], result: Variable,
