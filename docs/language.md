@@ -2761,6 +2761,14 @@ once from either end, even at the integer minimum or maximum.
 front/back cursors over ordinary optional slots; partially consumed iterators
 drop the remaining payloads in forward order.
 
+[`std::iter::FusedIterator`](../tests/conformance/trait_resolution/fused_iterator.vva)
+is an ordinary marker trait extending `Iterator`. It promises that after `next`
+returns `None`, later calls return `None` too. The library implements it for
+Vec and array iterators, slice iterators, integer ranges, Option and Result
+iterators and adapters that preserve exhaustion. For instance, `map` requires
+a [fused source](../tests/conformance/trait_resolution/reject_unfused_iterator.vva).
+`fuse()` remembers exhaustion even if the source can resume.
+
 `std::collections::VecDeque` is an ordinary ring over `Vec<Option<T>>` with
 front/back push and pop, checked access, reserve/capacity, clear, truncate,
 append, [`insert` and `remove`](../tests/conformance/library_slice4/deque_edit.vva)
