@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The call hands a shorter view to a callable that asks for 'a. The compiler does
+// not compare the two there: what keeps this sound is that a closure behind `dyn`
+// cannot store its argument.
+fn call<'a, 'b>(f: &mut dyn FnMut(&'a str), text: &'b str) { f(text); }
+pub fn probe() -> i64 {
+    let mut kept: Vec<&str> = Vec::new();
+    { let own = String::from("abc"); call(&mut |text| kept.push(text), own.as_str()); }
+    kept[0].len() as i64
+}
