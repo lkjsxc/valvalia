@@ -1,0 +1,9 @@
+// expect: value 42
+// witness: {}
+fn rows<V: FromIterator<&'static usize>>() -> V {
+    [&3usize, &4].into_iter().collect()
+}
+pub fn probe() -> usize {
+    let values: Vec<&usize> = rows();
+    (*values[0] + *values[1]) * 6
+}

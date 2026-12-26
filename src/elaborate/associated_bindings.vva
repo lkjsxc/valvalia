@@ -99,6 +99,11 @@ impl Compiler<'_> {
     ) -> Result<()> {
         for binding in &path.bindings {
             let identity = self.binding_identity(receiver, path, binding, substitutions)?;
+            if binding.name == "Item" {
+                if let Some(owner) = identity.declaration() {
+                    self.remember_item_region(receiver, owner, binding.value);
+                }
+            }
             let key = (receiver, identity, binding.name.clone());
             let contracts = self.contracts.as_mut().unwrap();
             if !contracts.equality_sources.contains_key(&key) {

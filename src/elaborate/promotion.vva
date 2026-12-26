@@ -11,7 +11,12 @@ impl Builder<'_, '_> {
         let mut todo = vec![value];
         while let Some(id) = todo.pop() {
             if let Some(ty) = self.inferred.expressions.get(&id).copied() {
-                if !self.compiler.has_view(ty) { continue; }
+                // A rigid collection has no fields in the verifier. A fixed
+                // item lifetime can still require static inputs to its constructor.
+                if !self.compiler.has_view(ty) && !self.compiler.contracts.as_ref().is_some_and(|contracts|
+                    contracts.item_regions.keys().any(|(receiver, _): &(usize, usize)| *receiver == ty)) {
+                    continue;
+                }
             }
             match &source.exprs[id].kind {
                 a::Expr::Borrow { mutable: false, value } => {

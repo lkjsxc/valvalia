@@ -1,0 +1,21 @@
+// expect: value 42
+// witness: {}
+struct Count(usize);
+impl<'a> FromIterator<&'a str> for Count {
+    fn from_iter<I: IntoIterator<Item = &'a str>>(words: I) -> Self {
+        let mut count = Count(0);
+        for word in words { count.0 += word.len(); }
+        count
+    }
+}
+impl<'a> Extend<&'a str> for Count {
+    fn extend<I: IntoIterator<Item = &'a str>>(&mut self, words: I) {
+        for word in words { self.0 += word.len(); }
+    }
+}
+pub fn probe() -> usize {
+    let text = String::from("ab c");
+    let mut value: Count = text.split(' ').collect();
+    value.extend(["d", "ef"]);
+    value.0 * 7
+}

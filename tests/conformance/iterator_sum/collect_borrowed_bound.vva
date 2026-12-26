@@ -1,0 +1,18 @@
+// expect: value 42
+// witness: {}
+fn rows<'a, V: FromIterator<&'a str>>(text: &'a str) -> V {
+    text.split(' ').collect()
+}
+fn fields<'a, V>(text: &'a str) -> V where V: FromIterator<&'a str> {
+    text.split(' ').collect()
+}
+fn labels<V: FromIterator<&'static str>>() -> V {
+    ["ab", "c"].into_iter().collect()
+}
+pub fn probe() -> usize {
+    let text = String::from("ab c");
+    let a: Vec<&str> = rows(&text);
+    let b: Vec<&str> = fields(&text);
+    let c: Vec<&str> = labels();
+    (a[0].len() + b[1].len() + c[0].len() + c[1].len()) * 7
+}

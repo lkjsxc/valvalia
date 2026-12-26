@@ -169,19 +169,20 @@ impl super::Builder<'_, '_> {
 
     /// A method of `T: Trait<'x>` takes exactly the borrows its signature
     /// names 'x. The call just emitted must pass borrows that last for 'x.
-    pub(super) fn record_trait_lifetimes(&mut self, called: usize, method: usize, receiver: Option<usize>) {
-        for requirement in self.compiler.trait_lifetime_requirements(called, method, receiver) {
+    pub(super) fn record_trait_lifetimes(&mut self, called: usize, method: usize, receiver: Option<usize>, span: a::Span) -> Result<()> {
+        for requirement in self.compiler.trait_lifetime_requirements(called, method, receiver, span)? {
             let instruction = self.function.body.len() - 1usize;
             self.require_input(instruction, requirement);
         }
         let instruction = self.function.body.len() - 1usize;
-        let ir::Op::Call { dst, .. } = self.function.body[instruction].op else { return; };
+        let ir::Op::Call { dst, .. } = self.function.body[instruction].op else { return Ok(()); };
         let created = (self.function.body[instruction].line, self.function.body[instruction].column);
         for (projections, region) in self.compiler.trait_lifetime_results(called, method, receiver) {
             let invariant = crate::check::scoped::invariant_path(&self.compiler.types, self.ty(dst), &projections);
             self.scoped_body.annotations.bindings.push(crate::check::scoped::Annotation {
                 place: ir::Place { local: dst, projections }, region, created, invariant });
         }
+        Ok(())
     }
 }
 
@@ -201,13 +202,18 @@ fn leaf_sources(leaves: &[ir::ReturnLeaf], view: &ir::Place, args: &[usize], sou
 }
 
 impl Compiler<'_> {
-    pub(super) fn trait_lifetime_requirements(&self, called: usize, method: usize, receiver: Option<usize>)
-        -> Vec<crate::check::scoped::Requirement> {
+    pub(super) fn trait_lifetime_requirements(&self, called: usize, method: usize, receiver: Option<usize>, span: a::Span)
+        -> Result<Vec<crate::check::scoped::Requirement>> {
         let mut requirements = Vec::new();
-        let (Some(contracts), Some(receiver)) = (&self.contracts, receiver) else { return requirements; };
+        let (Some(contracts), Some(receiver)) = (&self.contracts, receiver) else { return Ok(requirements); };
         let a::FunctionOwner::Trait(owner) = self.source.function_owner(a::FunctionId { index: method })
-            else { return requirements; };
-        let Some(regions) = contracts.trait_lifetimes.get(&(receiver, owner.index)) else { return requirements; };
+            else { return Ok(requirements); };
+        if let Some(region) = contracts.item_regions.get(&(receiver, owner.index)) {
+            // Both a constructor and an extension take the iterable last.
+            let argument = self.source.functions[method].params.len() - 1usize;
+            requirements.push(self.item_requirement(argument, self.functions[called].locals[argument].ty, region, span)?);
+        }
+        let Some(regions) = contracts.trait_lifetimes.get(&(receiver, owner.index)) else { return Ok(requirements); };
         for (argument, parameter) in self.source.functions[method].params.iter().enumerate() {
             for leaf in self.region_leaves(method, parameter.ty, self.functions[called].locals[argument].ty) {
                 let super::origins::Label::Lifetime(name) = &leaf.label else { continue; };
@@ -216,7 +222,7 @@ impl Compiler<'_> {
                     region: region.clone(), preserve: leaf.preserve, mutable_storage: leaf.mutable_storage });
             }
         }
-        requirements
+        Ok(requirements)
     }
 
     /// The borrows in the result of such a method last for the lifetimes the
@@ -288,6 +294,18 @@ impl Compiler<'_> {
         selected.ok_or_else(|| err(binding.span, "E_TRAIT", "associated-type equality binding names unknown member"))
     }
 
+    pub(super) fn fixed_item_region(&self, owner: usize, path: &a::Path)
+        -> Option<crate::check::scoped::Region> {
+        let item = *path.args.first()?;
+        let fixed = self.source.types[item].trait_region.as_ref()?;
+        if !crate::resolve::trait_regions::iterator_consumer(self.source, owner) { return None; }
+        match fixed {
+            a::TraitRegion::Static => Some(crate::check::scoped::Region { scope: 0, name: "'static".to_string() }),
+            a::TraitRegion::Function(scope, name) => Some(crate::check::scoped::Region { scope: *scope, name: name.clone() }),
+            _ => None,
+        }
+    }
+
     pub(super) fn trait_identity(&mut self, receiver: usize, path: &a::Path,
         substitutions: &BTreeMap<String, usize>, span: a::Span) -> Result<TraitIdentity> {
         let identity = crate::generics::bound_identity(self.source, path);
@@ -339,8 +357,12 @@ impl Compiler<'_> {
             }
         }
         self.check_regional_arguments(&arguments, region.as_ref(), span)?;
-        if region.is_some() { Ok(TraitIdentity::Applied(owner, arguments, region)) }
-        else { Ok(TraitIdentity::application(owner, arguments)) }
+        // Every admitted borrowed-item implementation quantifies its
+        // input independently. The fixed lifetime of a bound constrains
+        // the iterator's loans at the call, separately from type equality.
+        if region.is_some() && self.fixed_item_region(owner, path).is_none() {
+            Ok(TraitIdentity::Applied(owner, arguments, region))
+        } else { Ok(TraitIdentity::application(owner, arguments)) }
     }
 
     // A bare slice is an unsized trait argument. Its element can carry a

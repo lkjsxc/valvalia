@@ -1,0 +1,13 @@
+// expect: value 42
+// witness: {}
+fn append<'a, V: Extend<&'a str>>(out: &mut V, text: &'a str) {
+    out.extend(text.split(' '));
+}
+pub fn probe() -> usize {
+    let text = String::from("ab c");
+    let mut rows: Vec<&str> = Vec::new();
+    append(&mut rows, &text);
+    let mut result = 0usize;
+    for word in rows { result = result * 20 + word.len(); }
+    result + 1
+}
