@@ -1065,7 +1065,8 @@ reference holders join the loop entry as they join after a branch, in four parts
 - **Origins.** The entry takes the union, retaining a bound when both a bound and
   its exact counterpart occur. A subset on a backedge is covered. A part that the
   body split off a view of the entry [takes that view's name](../tests/conformance/taken/nested_next.vva),
-  with the splits that made the view. Any other origin is kept
+  with the splits that made the view. A bound that the header divides
+  again takes the header's names, in the entry and on the backedge. Any other origin is kept
   as it is if it has no partition and names static storage, or a local or parameter
   root followed by fields and variant fields, at most one element, and at most one
   dereference: that of a shared reference stored in the parameter. A longer path
@@ -1681,7 +1682,8 @@ For either operation the checker first proves that the consumed slice has exclus
 actual owner footprint. It gives both result leaves that same conservative
 footprint, parent ancestry and scoped permissions, then appends opposite sides
 of one checker-private partition to their source bounds. Partition identity is
-the intrinsic's instruction position within the checked function, never a source
+an instruction position within the checked function, that of the intrinsic, of a call
+that returns separate parts or of a join (below), never a source
 coordinate, scalar comparison fact, type name or producer annotation. Two bounds
 are separated only when their first different partition edges are siblings of
 the same operation. Each bound's nested path is conjunctive. Alternative bounds
@@ -1692,13 +1694,34 @@ continues to overlap both leaves.
 
 Moves, reborrows, aggregates and parameter-derived lending retain this metadata.
 A static split site cannot execute again while its partition remains in a loan
-or retained source-region effect; loop backedges require unchanged
-partitioned loans apart from exactness widening. Neither result nor any
+or retained source-region effect; a loop
+backedge may only widen their exactness or divide them again. Neither result nor any
 descendant may outlive its owner. Push, pop, replacement, movement and
 destruction of overlapping collection storage refuse
 while either result remains live. Ending both loans permits relocation, but a
 later operation must check fresh indices against its new exclusive input.
 There is no detached witness that can survive owner replacement.
+
+A partition is a claim of one state: the parts of a bound with different sides are
+disjoint there. Where a plain join would make two holders overlap that overlap in
+neither incoming state, a join or a backedge may drop the names below one bound in both
+states and give each holder a side of one new division, identified by the join
+instruction. Holders that overlap in either state share a side; the storage of ended
+loans that they are linked to counts as well. The names below the bound change
+together. If one cannot follow, nothing changes, except that live holders that lend to
+others may keep theirs, which overlap every side: a `&mut` parameter beside the halves
+of what it points to. So a loop may keep [an item](../tests/conformance/taken/kept_item.vva)
+or [a part](../tests/conformance/taken/kept_split.vva) beside the rest,
+[one arm may advance](../tests/conformance/taken/one_arm_advances.vva) an iterator, and
+holders may exchange [parts of two owners](../tests/conformance/taken/two_owners.vva).
+A holder in a local takes part only if it may name, in either state, a local, parameter
+or static of which some part is already divided. The content of a slot behind an
+exclusive input takes part whenever either state has changed it. A slot that neither
+has changed holds its whole entry view, which no other live holder can name. The new
+division may then be of any storage that
+two of them share. Without any earlier division, an exchange of two owners is refused.
+A [reborrow in one arm](../tests/conformance/taken/reject_joined_reborrow.vva) keeps
+its side with its lender.
 
 The independent interpreter checks actual element cells, occupant identities
 and parent loan tags. It compares half-open intervals in the backing sequence.

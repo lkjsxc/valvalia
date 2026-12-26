@@ -94,7 +94,7 @@ pub(super) fn valid(types: &[Type], function: &Function, leaves: &[ReturnLeaf]) 
 }
 
 /// Identifies the content of one slot. It is no place of this body.
-fn storage(address: &Origin) -> Place {
+pub(super) fn storage(address: &Origin) -> Place {
     let Root::Parameter(local) = address.root else { unreachable!() };
     Place { local, projections: address.projections.clone() }
 }
@@ -372,6 +372,28 @@ fn addresses(left: &State, right: &State) -> BTreeSet<Origin> {
     for address in right.slots.keys() { result.insert(address.clone()); }
     result
 }
+pub(super) fn any_divided(state: &State) -> bool {
+    state.slots.values().any(|content| content.loan.as_ref().is_some_and(|loan| redivide::divided(loan)))
+}
+/// What two states have in each slot that one of them has changed.
+pub(super) fn pairs(left: &State, right: &State) -> Vec<(Origin, Option<Loan>, Option<Loan>)> {
+    let mut result = Vec::new();
+    for address in addresses(left, right) {
+        let first = content(left, &address).loan;
+        let second = content(right, &address).loan;
+        result.push((address, first, second));
+    }
+    result
+}
+/// Replaces the loan of a slot, named by its storage. Returns whether it changed.
+pub(super) fn rename<F: Fn(&Loan) -> Loan>(state: &mut State, slot: &Place, next: F) -> bool {
+    let address = Origin { root: Root::Parameter(slot.local), projections: slot.projections.clone() };
+    let before = content(state, &address);
+    let Some(loan) = &before.loan else { return false; };
+    let after = Content { loan: Some(next(loan)), absent: before.absent };
+    record(state, address.clone(), after);
+    content(state, &address) != before
+}
 pub(super) fn merge(state: &mut State, other: &State) {
     for address in addresses(state, other) {
         let left = content(state, &address);
@@ -381,7 +403,9 @@ pub(super) fn merge(state: &mut State, other: &State) {
 }
 /// A backedge widens the entry content as `loop_view` widens a loan. A content
 /// that cannot be widened stays different, which `validate_merge` refuses.
-pub(super) fn widen(types: &[Type], function: &Function, entry: &mut State, back: &mut State) -> bool {
+pub(super) fn widen(
+    types: &[Type], function: &Function, entry: &mut State, back: &mut State, parts: &[SourceBound],
+) -> bool {
     let mut changed = false;
     for address in addresses(entry, back) {
         let before = content(entry, &address);
@@ -389,7 +413,7 @@ pub(super) fn widen(types: &[Type], function: &Function, entry: &mut State, back
         if before == after { continue; }
         let mut view = after.clone();
         if let Some(loan) = &after.loan {
-            let Some(wide) = loop_view(types, function, before.loan.as_ref(), loan) else { continue; };
+            let Some(wide) = loop_view(types, function, before.loan.as_ref(), loan, parts) else { continue; };
             view.loan = Some(wide);
         }
         let mut header = joined(&before, &view);

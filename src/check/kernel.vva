@@ -90,6 +90,7 @@ mod spec_index;
 pub(crate) mod cursor_replay;
 mod separation;
 mod slots;
+mod redivide;
 mod classes;
 mod mutations;
 mod parallel;
@@ -833,7 +834,9 @@ fn widen_exact(entry: &mut State, back: &State) -> bool {
 // other must be covered by the sources of the joined loan (`prune_covered`). An
 // exclusive view reached through a loan that ended is named by that loan's
 // storage, so a cursor may replace the loan it moves on through.
-fn loop_view(types: &[Type], function: &Function, entry: Option<&Loan>, loan: &Loan) -> Option<Loan> {
+fn loop_view(
+    types: &[Type], function: &Function, entry: Option<&Loan>, loan: &Loan, parts: &[SourceBound],
+) -> Option<Loan> {
     let mut view = loan.clone();
     let none: Vec<SourceBound> = Vec::new();
     let mut outer: Vec<SourceBound> = Vec::new();
@@ -845,7 +848,10 @@ fn loop_view(types: &[Type], function: &Function, entry: Option<&Loan>, loan: &L
         }
         let _ = loop_bounds(&mut outer, &none, &none);
     }
-    let known: &[SourceBound] = match entry { Some(entry) => &entry.sources, None => &none };
+    // The parts of a division that the header itself names stay as they are too.
+    let mut known: Vec<SourceBound> = parts.to_vec();
+    if let Some(entry) = entry { known.extend_from_slice(&entry.sources); }
+    let known: &[SourceBound] = &known;
     let mut finite = loop_bounds(&mut view.sources, &outer, known);
     view.parents = Vec::new();
     let mut joined = view.clone();
@@ -922,11 +928,23 @@ fn loop_source(source: &SourceBound) -> bool {
 // - A permission survives where each edge has it, has no such retained call, or
 //   retains nothing the loan overlaps. Once refused, the sources that refused it
 //   stay in the entry, so it cannot return.
-fn widen_loop(types: &[Type], function: &Function, entry: &mut State, back: &mut State) -> bool {
-    if !entry.reachable || !back.reachable { return false; }
+// - Parts that both edges keep apart are named by one division of the header
+//   (`redivide`), which the loop instruction identifies. Holders only merge
+//   from pass to pass; a header that still changes late keeps no parts.
+fn widen_loop(types: &[Type], function: &Function, control: &mut Control, back: &mut State) -> bool {
+    if !control.entry.reachable || !back.reachable { return false; }
+    control.passes += 1;
+    let mut parts: Vec<SourceBound> = Vec::new();
+    let mut renamed = false;
+    if control.passes <= 64 {
+        let (minted, changed) = redivide::join(&mut control.entry, back, control.start - 1);
+        parts = minted;
+        renamed = changed;
+    }
+    let entry = &mut control.entry;
     if widen_exact(entry, back) { return true; }
-    let mut changed = classes::widen(entry, back);
-    changed |= slots::widen(types, function, entry, back);
+    let mut changed = classes::widen(entry, back) || renamed;
+    changed |= slots::widen(types, function, entry, back, &parts);
     let mut widened = Vec::new();
     let mut covered = Vec::new();
     for (holder, loan) in &entry.loans.values {
@@ -936,7 +954,7 @@ fn widen_loop(types: &[Type], function: &Function, entry: &mut State, back: &mut
             continue;
         };
         if loan == other || loan.mutable != other.mutable { continue; }
-        let Some(other) = &loop_view(types, function, Some(loan), other) else { continue; };
+        let Some(other) = &loop_view(types, function, Some(loan), other, &parts) else { continue; };
         let mut joined = loan.clone();
         joined.effects = scoped::join_permissions(&entry.effects, &back.effects, Some(loan), other);
         if !joined.parents.is_empty() || !other.parents.is_empty() {
@@ -960,7 +978,7 @@ fn widen_loop(types: &[Type], function: &Function, entry: &mut State, back: &mut
     for (holder, loan) in &back.loans.values {
         if !classes::grouped(&holder.projections) && entry.loans.get(holder).is_none()
             && entry.absent_references.contains(holder) {
-            if let Some(view) = loop_view(types, function, None, loan) { widened.push(view); }
+            if let Some(view) = loop_view(types, function, None, loan, &parts) { widened.push(view); }
         }
     }
     changed |= !widened.is_empty();
@@ -1173,6 +1191,8 @@ struct Control {
     then_state: Option<State>,
     is_loop: bool,
     start: usize,
+    // Backedges checked so far.
+    passes: usize,
     breaks: Vec<State>,
 }
 
@@ -2935,7 +2955,7 @@ fn validate_merge(
     }
     Ok(())
 }
-fn merge(mut a: State, b: State, linear: bool) -> State {
+fn merge(mut a: State, mut b: State, linear: bool, site: usize) -> State {
     if !a.reachable {
         return b;
     }
@@ -2970,6 +2990,7 @@ fn merge(mut a: State, b: State, linear: bool) -> State {
         a.loans.remove(&holder);
         a.absent_references.push(holder);
     }
+    let _ = redivide::join(&mut a, &mut b, site);
     let mut active_a: BTreeSet<Place> = BTreeSet::new();
     for loan in a.loans.values.values() {
         if loan_active(&a, loan) {
@@ -4459,7 +4480,7 @@ fn check_function_body(
                     .pop()
                     .ok_or_else(|| error(line, "E_IR", "end outside control"))?;
                 if control.is_loop {
-                    if state.reachable && widen_loop(types, function, &mut control.entry, &mut state) {
+                    if state.reachable && widen_loop(types, function, &mut control, &mut state) {
                         state = control.entry.clone();
                         control.breaks.clear();
                         pc = control.start;
@@ -4484,10 +4505,10 @@ fn check_function_body(
                     }
                     state.reachable = false;
                     for exit in control.breaks {
-                        state = merge(state, exit, linear);
+                        state = merge(state, exit, linear, instruction_index);
                     }
                 } else {
-                    state = merge(state, control.then_state.unwrap_or(control.entry), linear);
+                    state = merge(state, control.then_state.unwrap_or(control.entry), linear, instruction_index);
                 }
                 continue;
             }
@@ -4510,6 +4531,7 @@ fn check_function_body(
                     then_state: None,
                     is_loop: false,
                     start: pc,
+                    passes: 0,
                     breaks: Vec::new(),
                 });
                 if let Some(tag) = predicate {
@@ -4524,6 +4546,7 @@ fn check_function_body(
                     then_state: None,
                     is_loop: true,
                     start: pc,
+                    passes: 0,
                     breaks: Vec::new(),
                 });
                 continue;
@@ -5546,7 +5569,7 @@ fn check_function_body(
                 let restart = {
                     let control = &mut controls[index];
                     if matches!(instruction.op, Op::Continue | Op::ContinueTo { .. }) {
-                        let widened = widen_loop(types, function, &mut control.entry, &mut state);
+                        let widened = widen_loop(types, function, control, &mut state);
                         if !widened {
                             validate_merge(&control.entry, &state, types, function, line)?;
                         }

@@ -139,6 +139,14 @@ impl Effects {
         self.values.values().any(|effect| effect.sources.iter().any(|source|
             source.partitions.iter().any(|part| part.0 == site)))
     }
+    /// Whether `test` holds for the sources of an effect that one of the loans has
+    /// no permission for and that excludes such a loan.
+    pub(super) fn any_other<O: Fn(&EffectId) -> bool, F: Fn(&[SourceBound]) -> bool>(
+        &self, own: O, mutable: bool, test: F,
+    ) -> bool {
+        self.values.iter().any(|(id, effect)| (mutable || effect.mutable)
+            && !own(id) && test(&effect.sources))
+    }
     fn insert(&mut self, id: EffectId, mut effect: Effect) {
         if let Some(previous) = self.values.get(&id) {
             effect.sources.extend_from_slice(&previous.sources);

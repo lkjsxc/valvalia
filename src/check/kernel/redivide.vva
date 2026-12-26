@@ -1,0 +1,334 @@
+//! Names of disjoint parts across a join.
+//!
+//! A partition says that, in one state, the parts of a bound with different
+//! sides are disjoint. It is a claim of that state, not of the split that ran.
+//! A state may therefore drop its names below one bound and give each holder a
+//! side of one new division, as long as holders that overlap share a side. When
+//! both incoming states of a join do this alike, the join keeps the holders
+//! apart: an item that a loop keeps beside its iterator, or an iterator that only
+//! one arm advanced. All names below the bound change together, but for a live
+//! holder that lent them. A name that stays differs from a new one first in the
+//! site, or is the bound itself, so the two overlap.
+//!
+//! This runs only where the join would make two holders overlap that neither
+//! state lets overlap, and only if it makes no other pair overlap.
+use super::*;
+
+/// A holder of this body, or the content of one slot.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Key {
+    slot: bool,
+    place: Place,
+}
+/// What each incoming state has for one holder. An inactive loan names no
+/// reference on that path, but the join still takes its names.
+struct Member {
+    key: Key,
+    mutable: bool,
+    left: Option<Loan>,
+    right: Option<Loan>,
+    // Its sources, and the storage of the ended loans it is linked to.
+    names: Vec<SourceBound>,
+    active_left: bool,
+    active_right: bool,
+}
+struct Bound {
+    origin: Origin,
+    cut: usize,
+    path: Vec<(usize, usize)>,
+}
+impl Bound {
+    fn above(&self, name: &SourceBound) -> bool {
+        self.cut == name.cut && self.origin == name.origin && divides(&self.path, &name.partitions)
+    }
+    fn part(&self, site: usize, side: usize) -> SourceBound {
+        let mut partitions = self.path.clone();
+        partitions.push((site, side));
+        SourceBound { origin: self.origin.clone(), partitions, cut: self.cut, exact: false }
+    }
+}
+fn names(loan: &Loan) -> Vec<SourceBound> {
+    let mut result = loan.sources.clone();
+    for parent in &loan.parents {
+        if let Some(old) = &parent.retired { result.extend_from_slice(&old.sources); }
+    }
+    result
+}
+pub(super) fn divided(loan: &Loan) -> bool {
+    loan.sources.iter().any(|source| !source.partitions.is_empty())
+}
+fn any_divided(state: &State) -> bool {
+    state.loans.values.values().any(|loan| divided(loan)) || slots::any_divided(state)
+}
+fn add(members: &mut Vec<Member>, key: Key, loan: &Loan, active: bool, right: bool) {
+    let mut at = members.len();
+    for index in 0..members.len() { if members[index].key == key { at = index; } }
+    if at == members.len() {
+        members.push(Member { key, mutable: false, left: None, right: None, names: Vec::new(), active_left: false, active_right: false });
+    }
+    members[at].mutable |= loan.mutable;
+    members[at].names.extend(names(loan));
+    if right {
+        members[at].right = Some(loan.clone());
+        members[at].active_right = active;
+    } else {
+        members[at].left = Some(loan.clone());
+        members[at].active_left = active;
+    }
+}
+fn divided_roots(roots: &mut BTreeSet<Root>, loan: &Loan) {
+    for name in names(loan) {
+        if !name.partitions.is_empty() { roots.insert(name.origin.root.clone()); }
+    }
+}
+fn members(left: &State, right: &State) -> Vec<Member> {
+    let mut roots: BTreeSet<Root> = BTreeSet::new();
+    let mut result: Vec<Member> = Vec::new();
+    let contents = slots::pairs(left, right);
+    for loan in left.loans.values.values() { divided_roots(&mut roots, loan); }
+    for loan in right.loans.values.values() { divided_roots(&mut roots, loan); }
+    for (_, first, second) in &contents {
+        if let Some(loan) = first { divided_roots(&mut roots, loan); }
+        if let Some(loan) = second { divided_roots(&mut roots, loan); }
+    }
+    // A holder counts with its loans of both states, or with none. A division
+    // renames both, so one left out here would lose an overlap of its state.
+    let mut holders: BTreeSet<Place> = BTreeSet::new();
+    for side in [false, true] {
+        let state = if side { right } else { left };
+        for loan in state.loans.values.values() {
+            if names(loan).iter().any(|name| roots.contains(&name.origin.root)) { holders.insert(loan.holder.clone()); }
+        }
+    }
+    for side in [false, true] {
+        let state = if side { right } else { left };
+        for loan in state.loans.values.values() {
+            if holders.contains(&loan.holder) {
+                add(&mut result, Key { slot: false, place: loan.holder.clone() }, loan, loan_active(state, loan), side);
+            }
+        }
+    }
+    for (address, first, second) in &contents {
+        let key = Key { slot: true, place: slots::storage(address) };
+        if let Some(loan) = first { add(&mut result, key.clone(), loan, true, false); }
+        if let Some(loan) = second { add(&mut result, key.clone(), loan, true, true); }
+    }
+    result.sort_by(|a, b| a.key.cmp(&b.key));
+    result
+}
+/// Only one of two payloads of one enum place exists.
+fn exclusive(a: &Member, b: &Member) -> bool {
+    !a.key.slot && !b.key.slot && exclusive_variants(&a.key.place, &b.key.place)
+}
+fn joined(member: &Member) -> Vec<SourceBound> {
+    let mut result = Vec::new();
+    if let Some(loan) = &member.left { result.extend_from_slice(&loan.sources); }
+    if let Some(loan) = &member.right { result.extend_from_slice(&loan.sources); }
+    result
+}
+/// An ended loan keeps its storage borrowed while a loan linked to it lives, as
+/// `conflicts` has it: a result that was copied out of an item points elsewhere,
+/// and only this link says that the item is still lent. Parts of one split have
+/// a proven link to the same ended loan, which excuses them from each other.
+fn protects(holder: &Loan, other: &Loan) -> bool {
+    holder.parents.iter().any(|parent| parent.retired.as_ref().is_some_and(|old|
+        other.sources.iter().any(|source| overlaps_bound(source, &old.sources)
+            && !(old.instruction.is_some() && other.parents.iter().any(|link| link.same_loan(parent) && link.covers(source))))))
+}
+fn clash(a: Option<&Loan>, b: Option<&Loan>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => overlaps_sources(&a.sources, &b.sources) || protects(a, b) || protects(b, a),
+        _ => false,
+    }
+}
+fn meet(a: &Member, b: &Member) -> bool {
+    !exclusive(a, b) && (a.active_left && b.active_left && clash(a.left.as_ref(), b.left.as_ref())
+        || a.active_right && b.active_right && clash(a.right.as_ref(), b.right.as_ref()))
+}
+/// The join makes them overlap, and at least one of them is exclusive.
+fn joined_meet(a: &Member, b: &Member) -> bool {
+    (a.mutable || b.mutable) && !exclusive(a, b) && overlaps_sources(&joined(a), &joined(b))
+}
+/// Both hold a link to one ended loan that lies only partly below the bound. A
+/// division would give them two different links, and the rest of that loan would
+/// no longer be excused between them.
+fn torn(a: Option<&Loan>, b: Option<&Loan>, bound: &Bound) -> bool {
+    let (Some(a), Some(b)) = (a, b) else { return false; };
+    a.parents.iter().any(|parent| parent.retired.as_ref().is_some_and(|old|
+        old.sources.iter().any(|name| bound.above(name)) && !old.sources.iter().all(|name| bound.above(name))
+            && b.parents.iter().any(|link| link.same_loan(parent))))
+}
+/// Whether the effect belongs to the loan, or there is no loan to ask.
+fn holds(loan: Option<&Loan>, id: &scoped::EffectId) -> bool {
+    match loan { Some(loan) => loan.effects.contains(id), None => true }
+}
+/// Names that stay overlap each side of a new division. The division is worth
+/// nothing if a holder would then meet one that its plain names keep apart.
+fn meets_kept(state: &State, member: &Member, part: &SourceBound) -> bool {
+    let plain = joined(member);
+    let fresh = |kept: &[SourceBound]| kept.iter().any(|name| overlaps_bound(name, &[part.clone()]) && !overlaps_bound(name, &plain));
+    if member.mutable && fresh(&state.lent) { return true; }
+    let own = |id: &scoped::EffectId| holds(member.left.as_ref(), id) && holds(member.right.as_ref(), id);
+    state.effects.any_other(own, member.mutable, fresh)
+}
+
+/// The smallest known bound that has every name of both holders beside `one`.
+fn bound(a: &Member, b: &Member, one: &SourceBound) -> Bound {
+    let mut path = one.partitions.clone();
+    for name in a.names.iter().chain(b.names.iter()) {
+        if name.cut != one.cut || name.origin != one.origin { continue; }
+        let mut length = 0usize;
+        while length < path.len() && length < name.partitions.len() && path[length] == name.partitions[length] { length += 1; }
+        path.truncate(length);
+    }
+    Bound { origin: one.origin.clone(), cut: one.cut, path }
+}
+/// Whether another holder is a reborrow through this one, which stays live beside
+/// it, as a parameter does beside the halves of what it points to.
+fn lends(all: &[Member], index: usize) -> bool {
+    let key = &all[index].key;
+    !key.slot && all.iter().any(|other|
+        other.active_left && other.left.as_ref().is_some_and(|loan| permits(&loan.parents, &key.place))
+            || other.active_right && other.right.as_ref().is_some_and(|loan| permits(&loan.parents, &key.place)))
+}
+/// The side of each member that has a name below the bound. A member without one
+/// gets `None`. `None` for all where the division would not keep `first` and
+/// `second` apart, or would join two holders that the plain join keeps apart.
+/// With `keep`, a holder that lends to another keeps its names, which overlap
+/// every side, and so does not bring its reborrows together.
+fn sides(all: &[Member], bound: &Bound, first: usize, second: usize, keep: bool) -> Option<Vec<Option<usize>>> {
+    let mut group: Vec<Option<usize>> = Vec::new();
+    let mut kept: Vec<bool> = Vec::new();
+    for index in 0..all.len() {
+        let below = all[index].names.iter().any(|name| bound.above(name));
+        let stays = keep && below && lends(all, index);
+        group.push(if below && !stays { Some(index) } else { None });
+        kept.push(stays);
+    }
+    for right in 0..all.len() {
+        for left in 0..right {
+            let (Some(a), Some(b)) = (group[left], group[right]) else { continue; };
+            if a == b || !meet(&all[left], &all[right]) { continue; }
+            let (low, high) = if a < b { (a, b) } else { (b, a) };
+            for index in 0..group.len() { if group[index] == Some(high) { group[index] = Some(low); } }
+        }
+    }
+    if group[first].is_none() || group[second].is_none() || group[first] == group[second] { return None; }
+    for right in 0..all.len() {
+        for left in 0..right {
+            if group[left].is_some() && group[left] == group[right] && (all[left].mutable || all[right].mutable)
+                && !exclusive(&all[left], &all[right]) && !joined_meet(&all[left], &all[right])
+                && !meet(&all[left], &all[right]) { return None; }
+            if (kept[left] && group[right].is_some() || kept[right] && group[left].is_some())
+                && (all[left].mutable || all[right].mutable) && !exclusive(&all[left], &all[right])
+                && !joined_meet(&all[left], &all[right]) { return None; }
+            // A lender that keeps its names keeps its link as well.
+            if group[left] != group[right]
+                && (torn(all[left].left.as_ref(), all[right].left.as_ref(), bound)
+                    || torn(all[left].right.as_ref(), all[right].right.as_ref(), bound)) { return None; }
+        }
+    }
+    Some(group)
+}
+/// A name that stays must not carry the new site below the same path: it would
+/// count as another side of the new division.
+fn stale(state: &State, all: &[Member], group: &[Option<usize>], bound: &Bound, site: usize) -> bool {
+    state.lent.iter().any(|name| named(name, site)) || state.effects.has_partition(site)
+        || state.stores.values().any(|store| store.iter().any(|name| named(name, site)))
+        || (0..all.len()).any(|index| all[index].names.iter().any(|name| (group[index].is_none() || !bound.above(name))
+            && named(name, site) && overlaps(&name.origin, &bound.origin)))
+}
+fn named(name: &SourceBound, site: usize) -> bool {
+    name.partitions.iter().any(|part| part.0 == site)
+}
+fn rename(sources: &mut Vec<SourceBound>, bound: &Bound, part: &SourceBound) {
+    for index in 0..sources.len() {
+        if bound.above(&sources[index]) { sources[index] = part.clone(); }
+    }
+    normalize_sources(sources);
+}
+fn renamed(loan: &Loan, bound: &Bound, part: &SourceBound) -> Loan {
+    let mut next = loan.clone();
+    rename(&mut next.sources, bound, part);
+    for index in 0..next.parents.len() {
+        let parent = loan.parents[index].clone();
+        if parent.definite && !parent.only.is_empty() {
+            // Two sources may now share a name, one proven and one not.
+            let (mut proven, mut unproven) = split_proven(Some(&parent), &loan.sources);
+            rename(&mut proven, bound, part);
+            rename(&mut unproven, bound, part);
+            next.parents[index].only = exclusive_bounds(&proven, &unproven);
+            next.parents[index].definite = !next.parents[index].only.is_empty();
+        }
+        if let Some(old) = next.parents[index].retired.as_mut() { rename(&mut old.sources, bound, part); }
+    }
+    next
+}
+/// Returns whether a loan changed.
+fn apply(state: &mut State, all: &[Member], group: &[Option<usize>], bound: &Bound, site: usize) -> bool {
+    let mut changed = false;
+    for index in 0..all.len() {
+        let Some(side) = group[index] else { continue; };
+        let part = bound.part(site, side);
+        let key = &all[index].key;
+        if key.slot {
+            changed |= slots::rename(state, &key.place, |loan| renamed(loan, bound, &part));
+            continue;
+        }
+        // Named first: the stored seed keeps the borrow of a scrutinee.
+        let found = state.loans.get(&key.place).cloned();
+        if let Some(loan) = found {
+            let next = renamed(&loan, bound, &part);
+            if next != loan { state.loans.push(next); }
+            changed |= state.loans.get(&key.place) != Some(&loan);
+        }
+    }
+    changed
+}
+
+/// The new names, and whether `left` changed.
+pub(super) fn join(left: &mut State, right: &mut State, site: usize) -> (Vec<SourceBound>, bool) {
+    let mut minted: Vec<SourceBound> = Vec::new();
+    let mut changed = false;
+    if !left.reachable || !right.reachable || !any_divided(left) && !any_divided(right) { return (minted, changed); }
+    let mut tried: Vec<(Key, Key, Origin, usize)> = Vec::new();
+    loop {
+        let all = members(left, right);
+        let mut found: Option<(usize, usize, Bound)> = None;
+        for second in 0..all.len() {
+            for first in 0..second {
+                if found.is_some() || meet(&all[first], &all[second]) || !joined_meet(&all[first], &all[second]) { continue; }
+                let others = joined(&all[second]);
+                for one in joined(&all[first]) {
+                    let again = tried.iter().any(|past| past.0 == all[first].key && past.1 == all[second].key
+                        && past.2 == one.origin && past.3 == one.cut);
+                    if found.is_none() && !again && others.iter().any(|other| other.cut == one.cut && other.origin == one.origin
+                        && overlaps_bound(&one, &[other.clone()])) {
+                        found = Some((first, second, bound(&all[first], &all[second], &one)));
+                    }
+                }
+            }
+        }
+        let Some((first, second, bound)) = found else { return (minted, changed); };
+        // Each pair is tried once for each storage that both may name, so this
+        // ends: a division names no new storage.
+        tried.push((all[first].key.clone(), all[second].key.clone(), bound.origin.clone(), bound.cut));
+        let mut divided = sides(&all, &bound, first, second, false);
+        if divided.is_none() { divided = sides(&all, &bound, first, second, true); }
+        let Some(group) = divided else { continue; };
+        if stale(left, &all, &group, &bound, site) || stale(right, &all, &group, &bound, site) { continue; }
+        let kept = (0..all.len()).any(|index| group[index].is_some_and(|side| {
+            let part = bound.part(site, side);
+            meets_kept(left, &all[index], &part) || meets_kept(right, &all[index], &part)
+        }));
+        if kept { continue; }
+        changed |= apply(left, &all, &group, &bound, site);
+        let _ = apply(right, &all, &group, &bound, site);
+        for side in group {
+            if let Some(side) = side {
+                let part = bound.part(site, side);
+                if !minted.contains(&part) { minted.push(part); }
+            }
+        }
+    }
+}
