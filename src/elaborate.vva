@@ -2103,6 +2103,7 @@ impl ExpressionContext {
         self.expected.or(self.inferred)
     }
 }
+enum LentItem { Element(bool), MapValue }
 struct LoopScope {
     /// Pattern search and labeled blocks: an unlabeled jump passes over them.
     synthetic: bool,
@@ -4162,6 +4163,9 @@ impl Builder<'_, '_> {
             }
             a::Expr::Match { value, arms } => {
                 if let Some(authored) = crate::resolve::iteration::collection_loop(self.compiler.source, id) {
+                    if self.lends_map_values(authored.iterable) {
+                        return self.lent_loop(&authored, node.span);
+                    }
                     let lent = self.lent_sequence(authored.iterable);
                     if lent.is_some_and(|(element, mutable)| !mutable || !self.may_keep(element)) {
                         return self.lent_loop(&authored, node.span);
@@ -4757,8 +4761,18 @@ impl Builder<'_, '_> {
             }
             None => self.expr(authored.iterable, None)?,
         };
-        let (element, mutable) = self.lent_element(ty).ok_or_else(||
-            err(span, "E_TYPE", "iteration requires a borrowed Vec, slice or array"))?;
+        let (element, item_kind, mutable) = if let Some(element) = self.map_value_type(ty) {
+            // A direct loop consumes the remaining slice without going back
+            // through a call result for each item. Other uses still split it.
+            let slots = self.map_value_slots(value, span)?;
+            value = slots.0;
+            ty = slots.1;
+            (element, LentItem::MapValue, true)
+        } else {
+            let (element, mutable) = self.lent_element(ty).ok_or_else(||
+                err(span, "E_TYPE", "iteration requires a borrowed Vec, slice or array"))?;
+            (element, LentItem::Element(mutable), mutable)
+        };
         // `iter_mut()` holds what is left in an Option. Only its Some arm loops.
         let mut arm = None;
         if self.lent_view(ty).is_some() {
@@ -4788,7 +4802,7 @@ impl Builder<'_, '_> {
         self.emit(ir::Op::Assign { place: ir::Place::local(counter), src: first }, line);
         self.emit(ir::Op::Assign { place: ir::Place::local(finish), src: length }, line);
         let item = self.compiler.reference(element, mutable);
-        self.counted_loop((counter, finish, false), Some((sequence, mutable)), (authored.item.clone(), item, false),
+        self.counted_loop((counter, finish, false), Some((sequence, item_kind)), (authored.item.clone(), item, false),
             authored.body, authored.label.clone(), line)?;
         self.bindings.truncate(bindings);
         if let Some((before, first)) = arm {
@@ -4805,7 +4819,7 @@ impl Builder<'_, '_> {
     }
     /// Run `body` once per counter value. Its binding is the counter itself,
     /// or a loan of that element of `sequence`, exclusive if so marked.
-    fn counted_loop(&mut self, range: (usize, usize, bool), sequence: Option<(ir::Place, bool)>,
+    fn counted_loop(&mut self, range: (usize, usize, bool), sequence: Option<(ir::Place, LentItem)>,
         item: (String, usize, bool), body: usize, label: Option<String>, line: usize) -> Result<()> {
         let (counter, finish, inclusive) = range;
         let (name, t, mutable) = item;
@@ -4847,9 +4861,12 @@ impl Builder<'_, '_> {
         self.emit(ir::Op::End, line);
         self.restore(&state);
         let mut current = self.read(ir::Place::local(counter), line)?.0;
-        if let Some((mut element, exclusive)) = sequence {
+        if let Some((mut element, kind)) = sequence {
             element.projections.push(ir::Projection::Index(current));
-            current = self.borrow(element, exclusive, line)?.0;
+            current = match kind {
+                LentItem::Element(exclusive) => self.borrow(element, exclusive, line)?.0,
+                LentItem::MapValue => self.lend_map_value(element, first, line)?,
+            };
         }
         self.emit(
             ir::Op::Assign {

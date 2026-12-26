@@ -1063,8 +1063,3 @@ impl<'a, IR, V> crate::iter::ExactSizeIterator for ValuesMut<'a, IR, V> {
     fn len(&self) -> usize { self.remaining }
 }
 impl<'a, IR, V> crate::iter::FusedIterator for ValuesMut<'a, IR, V> {}
-
-/// Keep the borrow of each direct loop item local to that iteration.
-pub fn __valvalia_next_value<'step, 'a, IR, V>(values: &'step mut ValuesMut<'a, IR, V>) -> Option<&'step mut V> {
-    values.next()
-}

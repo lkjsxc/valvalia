@@ -500,11 +500,6 @@ impl<'a, K, V, S> crate::iter::ExactSizeIterator for ValuesMut<'a, K, V, S> {
 }
 impl<'a, K, V, S> crate::iter::FusedIterator for ValuesMut<'a, K, V, S> {}
 
-/// Keep the borrow of each direct loop item local to that iteration.
-pub fn __valvalia_next_value<'step, 'a, K, V, S>(values: &'step mut ValuesMut<'a, K, V, S>) -> Option<&'step mut V> {
-    values.next()
-}
-
 /// A `for` over `&mut map` or `iter_mut` takes these: the iterator of
 /// `&mut map`, and the slot of its next entry or the slot count. The loop borrows
 /// each entry itself.

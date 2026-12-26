@@ -154,6 +154,12 @@ impl Builder<'_, '_> {
         let mut base = place_type(&self.compiler.types, self.function, &source)
             .ok_or_else(|| err(span, "E_TYPE", "invalid range base"))?;
         while let Some(inner) = self.compiler.pointee(base) {
+            // A stored shared reference is Copy. Its range borrows the
+            // referent, so the holder may receive the resulting subview.
+            if !mutable && !source.projections.is_empty()
+                && matches!(self.compiler.types[base].kind, ir::TypeKind::Ref { mutable: false, .. }) {
+                source = ir::Place::local(self.read(source, span.line)?.0);
+            }
             source.projections.push(ir::Projection::Deref);
             base = inner;
         }

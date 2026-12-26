@@ -1,0 +1,28 @@
+// expect: value 42
+// witness: {}
+// Both direct loops must lend the occupied slot. Iteration order is immaterial.
+use std::collections::{BTreeMap, HashMap};
+pub fn probe() -> usize {
+    let text = String::from("aa");
+    let mut tree: BTreeMap<i32, &str> = BTreeMap::new();
+    let mut table: HashMap<i32, &str> = HashMap::new();
+    tree.insert(2, &text);
+    tree.insert(1, "bb");
+    table.insert(2, &text);
+    table.insert(1, "bb");
+    for v in tree.values_mut() { *v = &v[..1]; }
+    for v in table.values_mut() { *v = &v[..1]; }
+    assert_eq!(tree[&1], "b");
+    assert_eq!(table[&2], "a");
+    let mut lists: BTreeMap<i32, Vec<&str>> = BTreeMap::new();
+    let mut buckets: HashMap<i32, Vec<&str>> = HashMap::new();
+    lists.insert(2, vec![]);
+    lists.insert(1, vec!["x"]);
+    buckets.insert(2, vec![]);
+    buckets.insert(1, vec!["x"]);
+    for v in lists.values_mut() { v.push(&text); }
+    for v in buckets.values_mut() { v.push(&text); }
+    assert_eq!(lists[&2][0], "aa");
+    assert_eq!(buckets[&1][1], "aa");
+    36 + tree[&2].len() + table[&1].len() + lists[&1].len() + buckets[&1].len()
+}

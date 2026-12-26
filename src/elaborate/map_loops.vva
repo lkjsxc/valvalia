@@ -92,6 +92,57 @@ impl Builder<'_, '_> {
         Ok(())
     }
 
+    pub(super) fn map_value_type(&self, ty: usize) -> Option<usize> {
+        let Some((_, Role::ValueIterator)) = self.compiler.map_role(ty) else { return None; };
+        let (_, arguments) = self.compiler.applications.get(&ty)?;
+        arguments.get(1usize).copied()
+    }
+
+    pub(super) fn lends_map_values(&mut self, iterable: usize) -> bool {
+        let Some(ty) = self.known_type(iterable) else { return false; };
+        self.map_value_type(ty).is_some()
+    }
+
+    pub(super) fn map_value_slots(&mut self, iterator: usize, span: a::Span) -> Result<(usize, usize)> {
+        let mut slots = ir::Place::local(iterator);
+        self.map_field(&mut slots, "slots", span)?;
+        let cursor = self.read(slots, span.line)?;
+        if self.lent_view(cursor.1).is_none() { return Err(err(span, "E_TYPE", "invalid map slots")); }
+        Ok(cursor)
+    }
+
+    /// The slice is in iteration order. Skip holes, including the tree's
+    /// sentinel, and lend only the value field of a present entry.
+    pub(super) fn lend_map_value(&mut self, mut slot: ir::Place, first: usize, line: usize) -> Result<usize> {
+        let span = a::Span { line, ..a::Span::default() };
+        self.map_field(&mut slot, "entry", span)?;
+        let (entry, reference) = self.borrow(slot, true, line)?;
+        self.function.locals[entry].name = "$for:entry".to_string();
+        let ir::TypeKind::Ref { inner, .. } = self.compiler.types[reference].kind else {
+            return Err(err(span, "E_TYPE", "invalid map entry reference"));
+        };
+        let ir::TypeKind::Enum { variants, .. } = &self.compiler.types[inner].kind else {
+            return Err(err(span, "E_TYPE", "invalid map entry"));
+        };
+        let some = variants.iter().position(|variant: &ir::Variant| variant.name == "Some")
+            .ok_or_else(|| err(span, "E_TYPE", "invalid map entry variant"))?;
+        let mut value = ir::Place { local: entry, projections: vec![ir::Projection::Deref] };
+        let occupied = self.temp(ir::BOOL);
+        self.emit(ir::Op::TagTest { dst: occupied, place: value.clone(), variant: some }, line);
+        self.emit(ir::Op::If { condition: occupied }, line);
+        let found = self.snapshot();
+        self.emit(ir::Op::Else, line);
+        let index = self.loops.len() - 1usize;
+        self.advance_range(index, line)?;
+        self.cleanup(first, None, line);
+        self.emit(ir::Op::Continue, line);
+        self.emit(ir::Op::End, line);
+        self.restore(&found);
+        value.projections.push(ir::Projection::VariantField(some, 0usize));
+        self.map_field(&mut value, "value", span)?;
+        Ok(self.borrow(value, true, line)?.0)
+    }
+
     /// Whether a type is one of the library's exclusive slice group iterators.
     fn group_cursor(&self, ty: usize) -> bool {
         let Some(declaration) = self.compiler.nominal_declaration(ty) else { return false; };
@@ -160,14 +211,7 @@ impl Builder<'_, '_> {
         let a::Expr::Borrow { mutable: true, value: iterator } = self.compiler.source.exprs[argument].kind else { return Ok(None); };
         let Some(ty) = self.known_type(iterator) else { return Ok(None); };
         let Some((module, role)) = self.compiler.map_role(ty) else { return Ok(None); };
-        if role == Role::Map { return Ok(None); }
-        if role == Role::ValueIterator {
-            // Retain the loop's short loan even for an iterator that can
-            // separately yield disjoint values to adapters.
-            let cursor = self.project_addressable(iterator, true, true)?;
-            let receiver = self.borrow(cursor, true, span.line)?.0;
-            return Ok(Some(self.map_call(module, "__valvalia_next_value", ty, receiver, span)?));
-        }
+        if matches!(role, Role::Map | Role::ValueIterator) { return Ok(None); }
         let Some(option) = self.known_type(expression) else { return Ok(None); };
         let ir::TypeKind::Enum { variants, .. } = self.compiler.types[option].kind.clone() else { return Ok(None); };
         let some = variants.iter().position(|variant: &ir::Variant| variant.name == "Some").unwrap();
