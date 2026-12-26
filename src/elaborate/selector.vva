@@ -651,7 +651,7 @@ impl<'d> Declared<'d> {
             let mut known = false;
             for (previous, terms) in &seen { if *previous == owner && *terms == arguments { known = true; } }
             if known { continue; }
-            if owner == declaration && !found.iter().any(|previous| all_same(previous, &arguments)) { found.push(arguments.clone()); }
+            if owner == declaration && !found.iter().any(|previous: &Vec<Term>| all_same(previous, &arguments)) { found.push(arguments.clone()); }
             seen.push((owner, arguments));
             let a::Item::Trait(index) = self.source.declarations[owner].item else { continue; };
             for parent in &self.source.traits[index].bounds { pending.push((*parent, meaning.clone())); }
