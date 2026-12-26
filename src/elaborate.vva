@@ -1429,10 +1429,12 @@ impl Compiler<'_> {
         if let Some((leaves, inferred)) =
             self.produced_return_leaf_contract(source_index, source, locals, result, substitutions)
         {
-            return Ok((Some(ir::ReturnSource::Leaves(leaves)), Some(inferred)));
+            let proof = self.transport_inference(result, &leaves, Some(inferred));
+            return Ok((Some(ir::ReturnSource::Leaves(leaves)), proof));
         }
         if let Some(leaves) = self.return_leaf_contract(source_index, source, locals, result)? {
-            return Ok((Some(ir::ReturnSource::Leaves(leaves)), None));
+            let proof = self.transport_inference(result, &leaves, None);
+            return Ok((Some(ir::ReturnSource::Leaves(leaves)), proof));
         }
         if static_lifetimes::has_static(self.source, source.result) {
             // No leaf contract: the whole result is static, or it cannot be said.
