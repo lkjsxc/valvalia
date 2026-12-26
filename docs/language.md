@@ -1803,7 +1803,9 @@ may also name a bounded parameter's member, as in
 `impl<T: Keyed> Extension for T where T::Key: Ord`. It preserves positional trait
 arguments, supported associated-family arguments and borrowed unsized results.
 A supertrait argument may refer to another inherited associated type, retaining
-the declaring trait's lexical context. Cyclic associated-owner dependencies
+the declaring trait's lexical context. A supertrait's argument or associated type may also be
+[an associated type of the trait itself](../tests/conformance/trait_resolution/supertrait_own_member.vva),
+as in `trait Child: Parent<Out = Self::Mid>`. Cyclic associated-owner dependencies
 produce a located `E_RECURSION` refusal.
 Signature comparison imports concrete parent equations only after proving the
 selected implementation's complete premises, then refreshes projected impl

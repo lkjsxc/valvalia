@@ -1,0 +1,39 @@
+// expect: value 111111
+// witness: {}
+// A trait may set the associated type or the argument of its supertrait to an
+// associated type of its own.
+use std::ops::{Add, Mul};
+
+trait Parent { type Out; fn make(self) -> Self::Out; }
+trait Child: Parent<Out = Self::Mid> + Sized { type Mid; fn take(self) -> Self::Mid { self.make() } }
+struct Row(u64);
+impl Parent for Row { type Out = u64; fn make(self) -> u64 { self.0 + 5 } }
+impl Child for Row { type Mid = u64; }
+fn go<T: Child<Mid = u64>>(value: T) -> u64 { value.make() + 1 }
+fn open<T: Child>(value: T) -> T::Mid { value.take() }
+
+struct Length(u64);
+struct Batch(u64);
+impl Add<u64> for Length { type Output = Batch; fn add(self, more: u64) -> Batch { Batch(self.0 + more) } }
+impl Mul<u64> for Batch { type Output = u64; fn mul(self, times: u64) -> u64 { self.0 * times } }
+trait Plan: Sized + Add<u64, Output = Self::Sum> { type Sum: Mul<u64, Output = u64>; fn total(self) -> u64 { (self + 2) * 3 } }
+impl Plan for Length { type Sum = Batch; }
+
+trait Reads<K> { fn read(&self, key: K) -> u64; }
+trait Table: Reads<Self::Key> { type Key; fn twice(&self, key: Self::Key) -> u64 { self.read(key) * 2 } }
+impl Reads<u8> for Row { fn read(&self, key: u8) -> u64 { self.0 + key as u64 } }
+impl Table for Row { type Key = u8; }
+
+trait Chosen where Self: Parent<Out = <Self as Chosen>::Mid> + Sized { type Mid; fn pick(self) -> Self::Mid { self.make() } }
+impl Chosen for Row { type Mid = u64; }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    if Row(1).take() == 6 { score += 1; }
+    if go(Row(2)) == 8 { score += 10; }
+    if open(Row(3)) == 8 { score += 100; }
+    if Length(3).total() == 15 { score += 1000; }
+    if Row(4).twice(3) == 14 { score += 10000; }
+    if Row(5).pick() == 10 { score += 100000; }
+    score
+}

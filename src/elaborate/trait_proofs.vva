@@ -78,37 +78,45 @@ impl Compiler<'_> {
         // Child proofs are already available in this session. Resolving an
         // associated projection consumes that evidence, not a trait-name guess.
         self.prepare_parameter_associated(&parameters, &mut witness.substitutions)?;
+        let mut declared: Vec<(a::TypeId, usize, BTreeMap<String, usize>)> = Vec::new();
         for (bound, ty, environment) in constraints {
-            let node = self.source.types[*bound].clone();
-            let a::Type::Path(path) = node.kind else {
-                return Err(err(
-                    node.span,
-                    "E_TRAIT",
-                    "invalid parameterized trait prerequisite",
-                ));
-            };
-            let _ = path;
+            // Declared trait parameters keep their own names and must never
+            // capture same-spelled implementation names.
+            if let Some(environment) = environment {
+                declared.push((*bound, *ty, environment.clone()));
+                continue;
+            }
             // Implementation prerequisites consume the completed callable and
-            // projection environment. Declared trait parameters keep their own
-            // names and must never capture same-spelled implementation names.
-            let environment = environment.as_ref().unwrap_or(&witness.substitutions);
-            self.check_type_bound(*ty, *bound, environment, node.span)?;
+            // projection environment.
+            let span = self.source.types[*bound].span;
+            self.check_type_bound(*ty, *bound, &witness.substitutions, span)?;
         }
         let predicates = self.source.impls[witness.implementation].predicates.clone();
         let trait_predicates = goal.bound.declaration().map_or(Vec::new(), |index| self.source.traits[index].predicates.clone());
-        if predicates.is_empty() && trait_predicates.is_empty() { return Ok(witness); }
+        let named = goal.bound.declaration().is_some_and(|index|
+            self.source.traits[index].associated.iter().any(|item: &a::AssociatedType| item.generics.is_empty()));
+        if !named {
+            for (bound, ty, environment) in &declared {
+                let span = self.source.types[*bound].span;
+                self.check_type_bound(*ty, *bound, environment, span)?;
+            }
+            declared.clear();
+        }
+        if declared.is_empty() && predicates.is_empty() && trait_predicates.is_empty() { return Ok(witness); }
         if self.trait_proofs.as_ref().unwrap().projections.contains_key(goal) {
             return Err(err(self.source.impls[witness.implementation].span, "E_TRAIT",
                 "recursive implementation predicates do not establish a trait witness"));
         }
         // The selected implementation supplies equations for its associated
-        // types while its own predicates are checked. Those equations do not
+        // types while its own predicates and the trait's bounds on itself are
+        // checked: `trait Child: Parent<Out = Self::Mid>` names one. Those equations do not
         // establish the trait goal: recursive satisfaction still fails through
         // Session.active until every outer prerequisite has been proved.
         let associated = self.implementation_associated(witness.implementation, witness.substitutions.clone())?;
         let proved = self.trait_proofs.as_ref().unwrap().proved.clone();
-        self.trait_proofs.as_mut().unwrap().projections.insert(goal.clone(), associated);
-        let mut checked = self.check_where_predicates(&predicates, &witness.substitutions);
+        self.trait_proofs.as_mut().unwrap().projections.insert(goal.clone(), associated.clone());
+        let mut checked = self.check_declared_bounds(declared, &associated);
+        if checked.is_ok() { checked = self.check_where_predicates(&predicates, &witness.substitutions); }
         if checked.is_ok() {
             let environment = self.trait_environment(goal.ty, &goal.bound);
             checked = self.check_where_predicates(&trait_predicates, &environment);
@@ -118,6 +126,18 @@ impl Compiler<'_> {
         if checked.is_err() { session.proved = proved; }
         checked?;
         Ok(witness)
+    }
+
+    /// The bounds that a trait puts on itself and on its parameters. They can
+    /// name the types that the implementation gives its associated types.
+    fn check_declared_bounds(&mut self, bounds: Vec<(a::TypeId, usize, BTreeMap<String, usize>)>,
+        associated: &BTreeMap<String, usize>) -> Result<()> {
+        for (bound, ty, mut environment) in bounds {
+            for (name, value) in associated { environment.insert(format!("Self::{name}"), *value); }
+            let span = self.source.types[bound].span;
+            self.check_type_bound(ty, bound, &environment, span)?;
+        }
+        Ok(())
     }
 
     fn prove_identity(
