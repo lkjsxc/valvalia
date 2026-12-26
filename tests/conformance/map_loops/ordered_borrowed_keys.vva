@@ -1,0 +1,17 @@
+// expect: value 42
+// witness: {}
+// The occupied slots must move even when a key is borrowed.
+use std::collections::BTreeMap;
+pub fn probe() -> i32 {
+    let mut map: BTreeMap<&str, i32> = BTreeMap::new();
+    map.insert("b", 19);
+    map.insert("a", 2);
+    let mut first = 0;
+    for v in map.values_mut() {
+        if first == 0 { first = *v; }
+        *v *= 2;
+    }
+    assert_eq!(first, 2);
+    assert_eq!(map["a"], 4);
+    map["a"] + map["b"]
+}
