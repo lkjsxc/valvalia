@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+fn four() -> i64 { 4 }
+fn leaves() -> &'static i64 { &four() }
+pub fn probe() -> i64 { *leaves() }

@@ -1,0 +1,28 @@
+// expect: value 0
+// The tail of a block extends its temporaries to the let statement around the block.
+use std::cell::RefCell;
+struct Note<'a>(&'a RefCell<Vec<i64>>, i64);
+impl Drop for Note<'_> { fn drop(&mut self) { self.0.borrow_mut().push(self.1); } }
+fn order(log: &RefCell<Vec<i64>>) {
+    let _a = Note(log, 1);
+    let _r = { let _b = Note(log, 2); &Note(log, 3) };
+    let _c = Note(log, 4);
+    log.borrow_mut().push(0);
+}
+fn leaves(early: bool) -> usize { let text: &String = { if early { return 99; } &String::from("abc") }; text.len() }
+fn four() -> i64 { 4 }
+pub fn probe() -> i32 {
+    let log = RefCell::new(Vec::new());
+    order(&log);
+    if log.into_inner() != vec![2, 0, 4, 3, 1] { return 1; }
+    if leaves(true) != 99 || leaves(false) != 3 { return 2; }
+    let number = { let _k = 1; &four() };
+    let text = { let _k = 1; { let _j = 2; Some(&String::from("four")) } };
+    let changed: &mut i64 = { let _k = 1; &mut 7 };
+    *changed += 1;
+    if *number != 4 || *changed != 8 || text.unwrap().len() != 4 { return 3; }
+    let mut total = 0;
+    for i in 0..4usize { let items: &Vec<usize> = { let k = i; &vec![k; k] }; total += items.len(); }
+    if total != 6 { return 4; }
+    0
+}

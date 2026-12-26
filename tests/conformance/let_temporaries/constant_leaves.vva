@@ -1,0 +1,38 @@
+// expect: value 0
+// Rust gives a constant behind `&` static storage, so the reference may leave.
+const TEN: i64 = 10;
+struct Point { x: i64, y: (bool, u8) }
+struct Pair(i64, i64);
+struct Held { at: &'static i64 }
+fn literal() -> &'static i64 { &7 }
+fn named() -> &'static i64 { &(TEN * 2 - 1) }
+fn point() -> &'static Point { &Point { x: -3, y: (true, 9) } }
+fn pair() -> &'static Pair { &Pair(3, 4) }
+fn repeated() -> &'static [i64] { &[7; 4] }
+fn wide() -> &'static i128 { &-5 }
+fn need(_first: i64, at: &'static i64) -> &'static i64 { at }
+fn two(first: bool) -> &'static i64 { if first { &1 } else { &2 } }
+fn generic<T: Copy>(value: T) -> (T, &'static i64) { (value, &11) }
+fn first(items: &[i64]) -> &i64 { items.first().unwrap_or(&0) }
+fn best(items: &[i64]) -> &i64 {
+    let mut best = &-1;
+    for item in items { if item > best { best = item; } }
+    best
+}
+pub fn probe() -> i32 {
+    if *literal() != 7 || *named() != 19 || *wide() != -5 { return 1; }
+    if point().x != -3 || !point().y.0 || point().y.1 != 9 || pair().0 * pair().1 != 12 { return 2; }
+    if repeated().len() != 4 || repeated()[3] != 7 { return 3; }
+    if *two(true) != 1 || *two(false) != 2 || *need(1, &12) != 12 { return 4; }
+    let (one, eleven) = generic(1i64);
+    let (_, again) = generic(true);
+    if one + *eleven + *again != 23 { return 5; }
+    if *first(&[]) != 0 || *first(&[4]) != 4 || *best(&[]) != -1 || *best(&[3, 9, 2]) != 9 { return 6; }
+    let held = Held { at: &8 };
+    let mut found = held.at;
+    { found = &6; }
+    let chosen = match [1i64].get(3) { Some(item) => item, None => &5 };
+    let broken = loop { if *found == 6 { break &3; } };
+    if *held.at + *found + *chosen + *broken != 22 { return 7; }
+    0
+}

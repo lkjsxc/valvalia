@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+struct View<'a>(&'a String);
+fn view(text: &String) -> View<'_> { View(text) }
+pub fn probe() -> usize { let kept = { let text = String::from("ab"); &view(&text) }; kept.0.len() }

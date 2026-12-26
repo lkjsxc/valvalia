@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// Only the tail itself extends, not an argument of a call in it.
+fn same<T>(x: &T) -> &T { x }
+pub fn probe() -> usize { let kept = { let _k = 1; same(&String::from("four")) }; kept.len() }

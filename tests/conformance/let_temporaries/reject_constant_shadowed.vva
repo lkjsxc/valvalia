@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// A local hides the constant of the same shape, so nothing is promoted.
+const K: i64 = 9;
+fn leaves() -> &'static i64 { let k = K; &k }
+pub fn probe() -> i64 { *leaves() }
