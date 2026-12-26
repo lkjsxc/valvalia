@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// As reject_kept_exchanged, but it is the other child that is used after the part that it may come from.
+fn exchange(v: &mut [i64], first: bool) -> i64 {
+    let (l, m) = v.split_at_mut(1);
+    let (_a, b) = if first { (&mut l[0], &mut m[0]) } else { (&mut m[0], &mut l[0]) };
+    l[0] += 1;
+    *b += 1;
+    m[0]
+}
+pub fn probe() -> i64 { let mut v = [5i64, 7]; let r = exchange(&mut v, false); r * 10 + v[0] }
+// diagnostic: 6:5: E_BORROW l.*[$] conflicts with exclusive borrow held by b (created at 5:42 or 5:74)
