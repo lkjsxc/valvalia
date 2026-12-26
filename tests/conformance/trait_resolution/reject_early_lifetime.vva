@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// Only the result names 'a here, so the caller chooses it. In the trait the input does.
+trait Name { fn name<'a>(&self, text: &'a str) -> &'a str; }
+struct Pen;
+impl Name for Pen { fn name<'a>(&self, _text: &str) -> &'a str { "k" } }
+pub fn probe() -> i64 { Pen.name("abc").len() as i64 }

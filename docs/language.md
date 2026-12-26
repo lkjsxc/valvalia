@@ -2449,10 +2449,18 @@ A member of a supertrait stands for what its implementation for the type gives i
 [refusal](../tests/conformance/trait_resolution/reject_supertrait_member_result.vva)). Where the
 trait promises a `dyn FnMut(&'a str)`, the implementation cannot ask for a `dyn FnMut(&str)`, which
 takes every text; the other direction is allowed behind a shared reference or a `Box`
-([refusal](../tests/conformance/trait_resolution/reject_callable_lifetime.vva)).
+([valid](../tests/conformance/trait_resolution/callable_lifetimes.vva),
+[refusal](../tests/conformance/trait_resolution/reject_callable_lifetime.vva)).
 
-The number of lifetime parameters matters only where a bound mentions one or only
-the result does, as in Rust ([refusal](../tests/conformance/trait_resolution/reject_elided_bound.vva)).
+A lifetime that a bound mentions, or that only the result does, is chosen by the caller. Both
+methods need the same number of those, and they are paired in their order, as in Rust
+([refusal](../tests/conformance/trait_resolution/reject_early_lifetime.vva)); any other lifetime
+parameter can be left out. With that pairing each bound of the implementation's method has to be a
+bound that the trait gives, or one of its supertraits, with the same lifetimes: `X: Put<'b>` does not
+follow from `X: Put<'a>` ([valid](../tests/conformance/trait_resolution/bound_lifetimes.vva),
+[refusal](../tests/conformance/trait_resolution/reject_bound_lifetime.vva),
+[a callable](../tests/conformance/trait_resolution/reject_bound_callable.vva)). The lifetimes of a
+bound that no given one names, such as `where V<'b>: Get<'a>` on a written type, are not compared.
 
 In a generic body `T: Cell<'a>` means that a `T` built through the bound may
 borrow for `'a`. A call through the bound therefore needs an argument that
