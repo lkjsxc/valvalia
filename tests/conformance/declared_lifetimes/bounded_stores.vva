@@ -1,0 +1,22 @@
+// expect: value 17
+// witness: {}
+fn update<'a>(text: &'a str) -> usize {
+    let mut words: Vec<&'a str> = vec!["a", "b"];
+    let (left, right) = words.split_at_mut(1);
+    left[0] = text;
+    right[0] = "east";
+    let before = words[0].len() + words[1].len();
+    for word in words.iter_mut() {
+        *word = text;
+    }
+    before + words[0].len() + words[1].len()
+}
+pub fn probe() -> usize {
+    let mut pages: Vec<&'static str> = vec!["x", "y"];
+    for page in pages.iter_mut() {
+        *page = "oak";
+    }
+    let (first, _) = pages.split_at_mut(1);
+    first[0] = "z";
+    update("abc") + pages[0].len() + pages[1].len()
+}

@@ -63,21 +63,32 @@ fn storage(state: &State, place: &Place, line: usize) -> Result<Vec<Origin>, Dia
     }
     Ok(source_origins(&resolved.sources))
 }
-/// The storage a descriptor is read from. Behind a bounded result a shared view
-/// comes from the classes of its type below the bound, as `classes::read` takes
-/// its loans. That is refused if the view can also lie behind another reference.
-fn read_storage(
-    state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
+/// A bounded result can reach any matching shared descriptor. Check all
+/// classes that the ordinary read or write can reach. They are insufficient
+/// if a read can cross another stored reference or a write can cross an
+/// exclusive one. Declaring a region still requires exact storage.
+fn descriptor_storage(
+    state: &State, types: &[Type], function: &Function, place: &Place, write: bool, line: usize,
 ) -> Result<Vec<Origin>, Diagnostic> {
     let exact = storage(state, place, line);
     let shared = classes::place_type(types, function, place)
         .is_some_and(|ty| matches!(types[ty].kind, TypeKind::Ref { mutable: false, .. }));
     if exact.is_ok() || !shared { return exact; }
-    match (classes::passed_bounds(state, types, function, place, false, line),
+    match (classes::passed_bounds(state, types, function, place, write, line),
         classes::addresses(state, types, function, place, line)) {
-        (Ok(passed), Ok(sources)) if passed.is_empty() => Ok(sources),
+        (Ok(passed), Ok(addresses)) if passed.is_empty() && (!write || !addresses.is_empty()) => Ok(addresses),
         _ => exact,
     }
+}
+fn record_write(
+    changed: &mut Vec<Place>, state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
+) -> Result<(), Diagnostic> {
+    for target in descriptor_storage(state, types, function, place, true, line)? {
+        if let Root::Local(local) = target.root {
+            changed.push(Place { local, projections: target.projections });
+        }
+    }
+    Ok(())
 }
 fn holds_view(types: &[Type], function: &Function, local: usize) -> bool {
     is_view(types, function.locals[local].ty)
@@ -306,8 +317,8 @@ impl Observation {
         line: usize,
     ) -> Result<(), Diagnostic> {
         self.views.transfer(from, to, false, false);
-        let sources = read_storage(state, types, function, from, line);
-        for destination in storage(state, to, line)? {
+        let sources = descriptor_storage(state, types, function, from, false, line);
+        for destination in descriptor_storage(state, types, function, to, true, line)? {
             if let Ok(sources) = &sources {
                 let edges = get_or_default(&mut self.edges, destination);
                 for source in sources {
@@ -334,7 +345,7 @@ impl Observation {
             return Ok(());
         }
         self.views.transfer(from, to, true, false);
-        for node in storage(state, to, line)? {
+        for node in descriptor_storage(state, types, function, to, true, line)? {
             if let Some(place) = self.canonical_place(&node) {
                 self.views.transfer(from, &place, true, false);
             }
@@ -384,17 +395,6 @@ impl Observation {
             self.edge(state, types, function, &descriptor, &Place::local(dst), line)?;
             if !mutable {
                 break;
-            }
-        }
-        Ok(())
-    }
-    fn changed(&mut self, state: &State, place: &Place, line: usize) -> Result<(), Diagnostic> {
-        for target in storage(state, place, line)? {
-            if let Root::Local(local) = target.root {
-                self.changed.push(Place {
-                    local,
-                    projections: target.projections,
-                });
             }
         }
         Ok(())
@@ -477,7 +477,7 @@ impl Observation {
             Op::Assign { place, src } => {
                 self.transfer(state, types, function, &Place::local(*src), place, line)?;
                 if !self.paths(types, function.locals[*src].ty).is_empty() {
-                    self.changed(state, place, line)?;
+                    record_write(&mut self.changed, state, types, function, place, line)?;
                 }
                 None
             }
@@ -675,7 +675,7 @@ impl Observation {
                             line,
                         )?;
                         if !self.paths(types, function.locals[*dst].ty).is_empty() {
-                            self.changed(state, &place, line)?;
+                            record_write(&mut self.changed, state, types, function, &place, line)?;
                         }
                     }
                 } else if *name == IntrinsicOp::DisjointMut || *name == IntrinsicOp::SplitAtMut {
@@ -1107,21 +1107,8 @@ impl LocalPass<'_> {
                     | Op::ImageRef { dst, .. } => Some(*dst),
                     Op::Intrinsic { dst, name, args } => {
                         if *name == IntrinsicOp::Replace && state.views.at(function.locals[*dst].ty) {
-                            for target in storage(
-                                state,
-                                &Place {
-                                    local: args[0],
-                                    projections: vec![Projection::Deref],
-                                },
-                                function.body[index].line,
-                            )? {
-                                if let Root::Local(local) = target.root {
-                                    changed.push(Place {
-                                        local,
-                                        projections: target.projections,
-                                    });
-                                }
-                            }
+                            let place = Place { local: args[0], projections: vec![Projection::Deref] };
+                            record_write(changed, state, &program.types, function, &place, function.body[index].line)?;
                         }
                         Some(*dst)
                     }
@@ -1129,14 +1116,7 @@ impl LocalPass<'_> {
                         if !state.views.at(place_type(&program.types, function, place).unwrap()) {
                             return Ok(());
                         }
-                        for target in storage(state, place, function.body[index].line)? {
-                            if let Root::Local(local) = target.root {
-                                changed.push(Place {
-                                    local,
-                                    projections: target.projections,
-                                });
-                            }
-                        }
+                        record_write(changed, state, &program.types, function, place, function.body[index].line)?;
                         None
                     }
                     _ => None,
