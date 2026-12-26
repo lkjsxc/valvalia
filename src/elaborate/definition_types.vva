@@ -3267,7 +3267,12 @@ impl Infer<'_, '_> {
                     self.watch(source, id);
                     return Ok(false);
                 }
-                _ => return Ok(false),
+                Some(Shape::Array(_, _)) => return Ok(false),
+                // A type's own `Deref`, or the one that a bound declares.
+                Some(_) => {
+                    let Some(target) = self.called_target(source, span)? else { return Ok(false); };
+                    self.unify(result, target, span)?
+                }
             },
             Obligation::Index {
                 expression: _,

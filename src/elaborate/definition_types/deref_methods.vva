@@ -24,7 +24,7 @@ impl Infer<'_, '_> {
     }
 
     /// What one call of `deref` reaches from this type.
-    fn called_target(&mut self, base: Variable, span: a::Span) -> Result<Option<Variable>> {
+    pub(super) fn called_target(&mut self, base: Variable, span: a::Span) -> Result<Option<Variable>> {
         if self.counted_payload(base).is_some() { return Ok(None); }
         let Some(shape) = self.shape(base) else { return Ok(None); };
         if let Shape::Array(inner, _) = shape { return Ok(Some(self.shaped(Shape::Slice(inner)))); }
