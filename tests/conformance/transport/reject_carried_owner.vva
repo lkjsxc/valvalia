@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+struct Row { key: usize, value: usize }
+struct Holder<'a> { row: Option<&'a mut Row> }
+fn split<'a>(holder: Holder<'a>) -> (&'a usize, &'a mut usize) {
+    let row = holder.row.unwrap();
+    (&row.key, &mut row.value)
+}
+pub fn probe() -> usize {
+    let mut row = Row { key: 12, value: 30 };
+    let (key, value) = split(Holder { row: Some(&mut row) });
+    *value += 1;
+    row.key = 0;
+    *key
+}

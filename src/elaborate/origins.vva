@@ -1299,6 +1299,18 @@ impl Compiler<'_> {
             fallback.push(ir::ReturnLeaf { store: None, separated: false, projections: leaf.projections.clone(),
                 origin: ir::LeafOrigin::Inputs { inputs: inputs.clone(), exact: false } });
         }
+        // A named signature can carry one exclusive input by value. Keep
+        // the complete signature even if the body cannot prove separation.
+        if inferred.is_none() && fallback.is_empty() && leaves.len() >= 2usize {
+            if let ir::LeafOrigin::Inputs { inputs, exact: false } = &leaves[0].origin {
+                if inputs.len() == 1usize && !inputs[0].projections.is_empty()
+                    && leaves.iter().all(|leaf| leaf.origin == leaves[0].origin)
+                    && leaves.iter().any(|leaf| self.leaf_type(result, &leaf.projections)
+                        .is_some_and(|ty| matches!(self.types[ty].kind, ir::TypeKind::Ref { mutable: true, .. }))) {
+                    return Some(super::Inferred { fallback, named: leaves.to_vec() });
+                }
+            }
+        }
         if fallback.is_empty() { return inferred; }
         if let Some(mut proof) = inferred {
             proof.fallback.extend_from_slice(&fallback);

@@ -1,0 +1,17 @@
+// expect: value 42
+// witness: {}
+struct Row { key: usize, value: usize }
+fn split(row: &mut Row) -> (&mut usize, &mut usize) { (&mut row.key, &mut row.value) }
+struct Rows<'a> { rest: std::slice::IterMut<'a, Row> }
+impl<'a> Iterator for Rows<'a> {
+    type Item = (&'a mut usize, &'a mut usize);
+    fn next(&mut self) -> Option<Self::Item> { Some(split(self.rest.next()?)) }
+}
+pub fn probe() -> usize {
+    let mut data = [Row { key: 3, value: 20 }, Row { key: 1, value: 18 }];
+    let (a, x) = (Rows { rest: data.iter_mut() }).last().unwrap();
+    *x += *a;
+    let (b, y) = (Rows { rest: data.iter_mut() }).max_by_key(|e| *e.1).unwrap();
+    *y += *b;
+    data[0].value + data[1].value
+}

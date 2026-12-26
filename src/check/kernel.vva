@@ -6648,6 +6648,22 @@ fn with_taken_slots(program: &Program, index: usize, facts: &TypeFacts, leaves: 
     if changed && slots::valid(&program.types, function, &taken) { Some(taken) } else { None }
 }
 
+/// A by-value argument can carry the one exclusive input in a field. Offer
+/// separation before narrowing any selector. An alternative through a stored
+/// view or a fallback keeps the ordinary contract. The same independent body
+/// check as for a direct input must prove every simultaneous result.
+fn carried_parts(types: &[Type], function: &Function, leaves: &[ReturnLeaf]) -> Option<Vec<ReturnLeaf>> {
+    if leaves.len() < 2usize || leaves.iter().any(|leaf|
+        leaf.store.is_some() || leaf.separated || leaf.origin != leaves[0].origin) { return None; }
+    let LeafOrigin::Inputs { inputs, exact: false } = &leaves[0].origin else { return None; };
+    if inputs.len() != 1usize || inputs[0].projections.is_empty()
+        || inputs[0].projections.iter().any(|step| !matches!(step, Projection::Field(_) | Projection::VariantField(_, _)))
+        || with_stored_views(types, function, leaves, false, false).is_some() { return None; }
+    let mut claim = leaves.to_vec();
+    for index in 0usize..claim.len() { claim[index].separated = true; }
+    if valid_leaf_contract(types, function, &claim) { Some(claim) } else { None }
+}
+
 /// Observe a body against its contract with the stored views offered. The
 /// program keeps the declared contract; only the returned one can name them.
 /// A store that receives such a view has to name it too: the first claim that
@@ -6667,6 +6683,14 @@ fn refined_return_contract(
     };
     // An erased slot admits only the selectors that it declares.
     if erased.contains(&index) { return observed_return_contract(program, index, facts, &leaves); }
+    if fallback.is_none() && !bound.contains(&index) {
+        if let Some(claim) = carried_parts(&program.types, &program.functions[index], &leaves) {
+            program.functions[index].return_source = Some(ReturnSource::Leaves(claim.clone()));
+            let proved = observed_return_contract(program, index, facts, &claim);
+            program.functions[index].return_source = declared.clone();
+            if proved.is_ok() { return proved; }
+        }
+    }
     let taken = match fallback {
         Some(fallback) if !bound.contains(&index) => with_taken_slots(program, index, facts, &leaves, fallback),
         _ => None,

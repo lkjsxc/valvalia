@@ -1253,7 +1253,13 @@ fn split_pair_mut<'a>(values: &'a mut [i64], i: usize, j: usize)
 
 Two or more result references in tuple fields, struct fields or enum payloads
 can select one exclusive input through their ordinary signature lifetimes.
-At most one may be shared. Elided lifetimes follow the usual unique-input or
+This input may be a [field of a value passed by ownership](../tests/conformance/transport/carried_input.vva).
+For example, a [consumed iterator](../tests/conformance/transport/consumed_cursor.vva)
+can return separate references to parts of its remaining slice. Each result
+keeps the [original owner borrowed](../tests/conformance/transport/reject_carried_owner.vva).
+[Two eligible fields](../tests/conformance/transport/ambiguous_carried_input.vva)
+do not identify a unique source, even when the body uses only one of them.
+At most one result may be shared. Elided lifetimes follow the usual unique-input or
 receiver rule. Free functions, inherent methods and
 [trait methods](../tests/conformance/transport/trait_pair.vva) use the same
 rule, including generic instances, [provided bodies](../tests/conformance/transport/trait_default.vva)
