@@ -623,10 +623,10 @@ impl<T: Copy> SliceCopy<T> for [T] {
     fn repeat(&self, count: usize) -> Vec<T> {
         let mut result: Vec<T> = Vec::new();
         if self.len() == 0 { return result; }
-        match self.len().checked_mul(count) {
-            Option::Some(total) => { if total > isize::MAX as usize { panic!("capacity overflow"); } }
-            Option::None => panic!("capacity overflow"),
-        }
+        // The name stays apart from the panic, or a rename of an item `total` is refused.
+        let fits = match self.len().checked_mul(count) { Option::Some(size) => size <= isize::MAX as usize, Option::None => false };
+        if !fits { panic!("capacity overflow"); }
+
         // As in Rust, a written Clone runs for one copy only; every copy is made of that one.
         let bulk = __valvalia_scalar::<T>();
         let mut first: Vec<T> = Vec::new();

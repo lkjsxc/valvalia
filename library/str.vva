@@ -312,10 +312,10 @@ pub fn __valvalia_to_ascii_uppercase(value: &str) -> String {
 pub fn __valvalia_repeat(value: &str, count: usize) -> String {
     let mut result = String::new();
     if value.len() == 0 { return result; }
-    match value.len().checked_mul(count) {
-        Option::Some(total) => { if total > isize::MAX as usize { panic!("capacity overflow"); } }
-        Option::None => panic!("capacity overflow"),
-    }
+    // As in sequence.vva, the name stays apart from the panic.
+    let fits = match value.len().checked_mul(count) { Option::Some(size) => size <= isize::MAX as usize, Option::None => false };
+    if !fits { panic!("capacity overflow"); }
+
     let mut i = 0usize;
     while i < count {
         result.push_str(value);
