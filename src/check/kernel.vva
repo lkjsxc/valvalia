@@ -4447,6 +4447,39 @@ fn destructor_reads(types: &[Type], facts: &TypeFacts, mut ty: usize, path: &[Pr
     false
 }
 
+// Dropping an owner releases the references stored in it and uses none of them
+// unless a destructor can read the slot. A loan made through such a slot then
+// outlives the owner: `remove_provenance` ends its link and keeps the exclusive
+// footprint of the reference that went. This holds only for slots in the owner's
+// own fields. A guard gives its cell back, and behind a box, in a list or in
+// storage whose type was erased the slot is not one of the fields. A loan of the
+// owner's storage itself still conflicts in `access`.
+fn releases_references(state: &State, types: &[Type], function: &Function, facts: &TypeFacts, place: &Place) -> bool {
+    let inline = |step: &Projection| matches!(step, Projection::Field(_) | Projection::VariantField(_, _));
+    if !place.projections.iter().all(inline) { return false; }
+    let Some(holders) = state.loans.parents.get(&place.local) else { return true; };
+    let owner = holder_origin(place);
+    for holder in holders {
+        let loan = state.loans.get(holder).unwrap();
+        if within(holder, place) || !loan_active(state, loan) { continue; }
+        for parent in &loan.parents {
+            if parent.retired.is_some() || !overlaps(&holder_origin(&parent.holder), &owner) { continue; }
+            if !within(&parent.holder, place) { return false; }
+            let path = &parent.holder.projections[place.projections.len()..];
+            if !path.iter().all(inline) { return false; }
+            let mut slot = place_type(types, function, place).unwrap();
+            for step in path {
+                if !matches!(types[slot].kind, TypeKind::Struct { .. } | TypeKind::Enum { .. }) { return false; }
+                let Some(next) = classes::concrete_step(types, slot, step) else { return false; };
+                slot = next;
+            }
+            if !matches!(types[slot].kind, TypeKind::Ref { .. })
+                || destructor_reads(types, facts, place_type(types, function, place).unwrap(), path) { return false; }
+        }
+    }
+    true
+}
+
 #[derive(Default)]
 struct ReturnObservation {
     inputs: BTreeMap<InputLeaf, Vec<SourceBound>>,
@@ -5027,14 +5060,15 @@ fn check_function_body(
                 }
                 // Projection still requires every ancestor. Conditional cleanup
                 // may skip only this exact absent place, never invent its owner.
+                let dropped = place_type(types, function, place).unwrap();
                 access(
                     &state,
                     types,
                     function,
                     place,
                     true,
-                    if state.views.at(place_type(types, function, place).unwrap())
-                        && facts.release_shells[place_type(types, function, place).unwrap()]
+                    if state.views.at(dropped)
+                        && (facts.release_shells[dropped] || releases_references(&state, types, function, facts, place))
                     {
                         3
                     } else if conditional {
