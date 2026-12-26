@@ -1,0 +1,24 @@
+// expect: value 42
+// witness: {}
+// A heap is built from an iterator or a Vec and extended, with owned items.
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Row { rank: usize, name: String }
+fn drained(mut heap: BinaryHeap<usize>) -> usize {
+    let mut all = 0;
+    while let Some(value) = heap.pop() { all = all * 10 + value; }
+    all
+}
+pub fn probe() -> usize {
+    let made = drained(vec![1usize, 3, 2].into_iter().collect::<BinaryHeap<usize>>()) == 321;
+    let listed = drained(BinaryHeap::from(vec![2usize, 5, 4])) == 542;
+    let mut grown = BinaryHeap::from_iter([1usize, 7]);
+    grown.extend(vec![9usize, 3]);
+    let grown = drained(grown) == 9731;
+    let mut rows: BinaryHeap<Row> = ["b", "c", "a"].iter().enumerate()
+        .map(|(rank, name)| Row { rank, name: name.to_string() }).collect();
+    let mut low: BinaryHeap<Reverse<usize>> = (4..7usize).map(Reverse).collect();
+    let top = rows.pop().unwrap();
+    if made && listed && grown && top.name == "a" { 36 + low.pop().unwrap().0 + top.rank } else { 0 }
+}
