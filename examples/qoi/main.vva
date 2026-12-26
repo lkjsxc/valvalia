@@ -1,0 +1,39 @@
+mod codec;
+
+fn description(args: &[Vec<u8>]) -> Option<codec::Desc> {
+    Some(codec::Desc {
+        width: std::str::from_utf8(&args[1]).ok()?.parse().ok()?,
+        height: std::str::from_utf8(&args[2]).ok()?.parse().ok()?,
+        channels: std::str::from_utf8(&args[3]).ok()?.parse().ok()?,
+        colorspace: std::str::from_utf8(&args[4]).ok()?.parse().ok()?,
+    })
+}
+
+pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout,
+            mut errors: Stderr, mut status: ExitStatus) {
+    let args = args.args();
+    let encode = args.len() == 5 && args[0].as_slice() == b"encode";
+    let decode = args.len() == 1 && args[0].as_slice() == b"decode";
+    if !encode && !decode {
+        errors.write(b"usage: qoi encode WIDTH HEIGHT CHANNELS COLORSPACE | qoi decode\n");
+        status.set_status(2);
+        return;
+    }
+    let Ok(bytes) = input.read_to_end() else {
+        errors.write(b"qoi: cannot read input\n");
+        status.set_status(1);
+        return;
+    };
+    let result = if encode {
+        description(&args).and_then(|desc| codec::encode(desc, &bytes))
+    } else {
+        codec::decode(&bytes, 0).map(|(_, pixels)| pixels)
+    };
+    match result {
+        Some(data) => out.write(&data),
+        None => {
+            errors.write(b"qoi: invalid input\n");
+            status.set_status(1);
+        }
+    }
+}

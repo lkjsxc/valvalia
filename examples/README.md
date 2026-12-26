@@ -11,6 +11,16 @@ target/valvalia run examples/hello.vva
 target/valvalia run examples/hello.vva --engine interpreter
 ```
 
+## Quite OK Image
+
+[QOI](qoi/README.md) compresses RGB or RGBA pixels and decodes a QOI file.
+Only the entry has I/O authority. The full check compares both engines
+with the C encoder and all eight official PNGs.
+
+```sh
+target/valvalia test examples/qoi --jobs 1
+```
+
 ## A length before its body
 
 [`antivalue.vva`](antivalue.vva) writes a packet's length and checksum before the

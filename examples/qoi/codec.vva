@@ -1,0 +1,177 @@
+// Translated from qoi.h, Copyright (c) 2021, Dominic Szablewski.
+// SPDX-License-Identifier: MIT (see LICENSE)
+
+const DIFF: u8 = 0x40;
+const LUMA: u8 = 0x80;
+const RUN: u8 = 0xc0;
+const RGB: u8 = 0xfe;
+const RGBA: u8 = 0xff;
+const HEADER: usize = 14;
+const END: &[u8] = b"\0\0\0\0\0\0\0\x01";
+
+#[derive(Clone, Copy)]
+pub struct Desc {
+    pub width: u32,
+    pub height: u32,
+    pub channels: u8,
+    pub colorspace: u8,
+}
+
+impl Desc {
+    fn pixels(&self) -> Option<usize> {
+        // Keep qoi.h's exact bound, including its integer division.
+        if self.width == 0 || self.height == 0 || self.height >= 400000000 / self.width
+            || (self.channels != 3 && self.channels != 4) || self.colorspace > 1 {
+            return None;
+        }
+        Some((self.width * self.height) as usize)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Pixel { r: u8, g: u8, b: u8, a: u8 }
+
+const EMPTY: Pixel = Pixel { r: 0, g: 0, b: 0, a: 0 };
+const BLACK: Pixel = Pixel { r: 0, g: 0, b: 0, a: 255 };
+
+impl Pixel {
+    fn slot(&self) -> usize {
+        (self.r as usize * 3 + self.g as usize * 5 + self.b as usize * 7 + self.a as usize * 11) & 63
+    }
+
+    fn write_change(&self, prev: Pixel, out: &mut Vec<u8>) {
+        if self.a != prev.a {
+            out.push(RGBA);
+            out.extend_from_slice(&[self.r, self.g, self.b, self.a]);
+            return;
+        }
+        // The signed differences in qoi.h wrap at eight bits.
+        let dr = self.r.wrapping_sub(prev.r) as i8;
+        let dg = self.g.wrapping_sub(prev.g) as i8;
+        let db = self.b.wrapping_sub(prev.b) as i8;
+        if dr >= -2 && dr <= 1 && dg >= -2 && dg <= 1 && db >= -2 && db <= 1 {
+            out.push(DIFF | ((dr + 2) as u8) << 4 | ((dg + 2) as u8) << 2 | (db + 2) as u8);
+            return;
+        }
+        let rg = dr.wrapping_sub(dg);
+        let bg = db.wrapping_sub(dg);
+        if dg >= -32 && dg <= 31 && rg >= -8 && rg <= 7 && bg >= -8 && bg <= 7 {
+            out.push(LUMA | (dg + 32) as u8);
+            out.push(((rg + 8) as u8) << 4 | (bg + 8) as u8);
+        } else {
+            out.push(RGB);
+            out.extend_from_slice(&[self.r, self.g, self.b]);
+        }
+    }
+}
+
+/// Encode tightly packed, top-to-bottom RGB or RGBA rows.
+#[authority()]
+pub fn encode(desc: Desc, pixels: &[u8]) -> Option<Vec<u8>> {
+    let channels = desc.channels as usize;
+    let count = desc.pixels()?;
+    if pixels.len() != count * channels { return None; }
+    let mut out = Vec::with_capacity(HEADER + count * (channels + 1) + END.len());
+    out.extend_from_slice(b"qoif");
+    out.extend_from_slice(&desc.width.to_be_bytes());
+    out.extend_from_slice(&desc.height.to_be_bytes());
+    out.push(desc.channels);
+    out.push(desc.colorspace);
+
+    let mut index = [EMPTY; 64];
+    let mut prev = BLACK;
+    let mut run = 0u8;
+    for i in 0..count {
+        let p = i * channels;
+        let px = Pixel {
+            r: pixels[p], g: pixels[p + 1], b: pixels[p + 2],
+            a: if channels == 4 { pixels[p + 3] } else { 255 },
+        };
+        if px == prev {
+            run += 1;
+            if run == 62 || i + 1 == count {
+                out.push(RUN | (run - 1));
+                run = 0;
+            }
+            continue;
+        }
+        if run != 0 {
+            out.push(RUN | (run - 1));
+            run = 0;
+        }
+        let slot = px.slot();
+        if index[slot] == px {
+            out.push(slot as u8);
+        } else {
+            index[slot] = px;
+            px.write_change(prev, &mut out);
+        }
+        prev = px;
+    }
+    out.extend_from_slice(END);
+    Some(out)
+}
+
+/// Return the image description and pixels. A request of 0 keeps the file's channel count.
+#[authority()]
+pub fn decode(data: &[u8], request: u8) -> Option<(Desc, Vec<u8>)> {
+    if data.len() < HEADER + END.len() || &data[..4] != b"qoif" { return None; }
+    let end = data.len() - END.len();
+    if &data[end..] != END { return None; }
+    let desc = Desc {
+        width: u32::from_be_bytes([data[4], data[5], data[6], data[7]]),
+        height: u32::from_be_bytes([data[8], data[9], data[10], data[11]]),
+        channels: data[12], colorspace: data[13],
+    };
+    let count = desc.pixels()?;
+    let channels = if request == 0 { desc.channels } else { request };
+    if channels != 3 && channels != 4 { return None; }
+    // Even an all-run image needs one byte per 62 pixels.
+    if (count + 61) / 62 > end - HEADER { return None; }
+    let mut pixels = Vec::new();
+    let mut index = [EMPTY; 64];
+    let mut px = BLACK;
+    let mut p = HEADER;
+    let mut left = count;
+    while p < end {
+        let tag = data[p];
+        p += 1;
+        let mut copies = 1usize;
+        if tag == RGB || tag == RGBA {
+            let n = if tag == RGB { 3 } else { 4 };
+            if n > end - p { return None; }
+            px.r = data[p];
+            px.g = data[p + 1];
+            px.b = data[p + 2];
+            if tag == RGBA { px.a = data[p + 3]; }
+            p += n;
+        } else if tag < DIFF {
+            px = index[tag as usize];
+        } else if tag < LUMA {
+            px.r = px.r.wrapping_add((tag >> 4) & 3).wrapping_sub(2);
+            px.g = px.g.wrapping_add((tag >> 2) & 3).wrapping_sub(2);
+            px.b = px.b.wrapping_add(tag & 3).wrapping_sub(2);
+        } else if tag < RUN {
+            if p == end { return None; }
+            let next = data[p];
+            p += 1;
+            let dg = (tag & 63).wrapping_sub(32);
+            px.r = px.r.wrapping_add(dg).wrapping_add(next >> 4).wrapping_sub(8);
+            px.g = px.g.wrapping_add(dg);
+            px.b = px.b.wrapping_add(dg).wrapping_add(next & 15).wrapping_sub(8);
+        } else {
+            copies += (tag & 63) as usize;
+        }
+        if copies > left { return None; }
+        left -= copies;
+        index[px.slot()] = px;
+        for _ in 0..copies {
+            pixels.push(px.r);
+            pixels.push(px.g);
+            pixels.push(px.b);
+            if channels == 4 { pixels.push(px.a); }
+        }
+    }
+    if left != 0 { return None; }
+    Some((desc, pixels))
+}
