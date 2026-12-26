@@ -2760,7 +2760,14 @@ None. Loans persist across moving/dropping/replacing descriptors; checked curren
 holders/descendants retain permissions. Elided annotations allow shorter reborrows;
 undeclared names reject even in dead source. Storage annotations constrain earlier
 and later contents through exact transfer identities and backward requirements,
-then a private verifier checks reachable stores. These observations only restrict.
+then a private verifier checks reachable stores. For a local `Vec<&'a str>`,
+the reference must outlive `'a` on [push](../tests/conformance/declared_lifetimes/reject_local_push.vva),
+[indexed assignment](../tests/conformance/declared_lifetimes/reject_local_index.vva)
+and writes through an [alias](../tests/conformance/declared_lifetimes/reject_local_alias.vva)
+or [helper](../tests/conformance/declared_lifetimes/reject_local_call.vva).
+The same rule covers [map keys](../tests/conformance/declared_lifetimes/reject_local_key.vva).
+Moving the vector into a [fresh binding](../tests/conformance/declared_lifetimes/local_stores.vva)
+can shorten its element lifetime. These observations only restrict.
 
 Typed views retain their visible leaf regions separately from referent origins.
 Shared descriptor views may shorten access without shortening the original;

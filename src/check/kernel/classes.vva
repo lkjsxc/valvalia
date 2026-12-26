@@ -577,6 +577,7 @@ pub(super) fn external(
 
 pub(super) fn write(
     state: &mut State, types: &[Type], function: &Function, place: &Place, loan: &Loan, line: usize,
+    locals: &mut Option<&mut scoped::LocalPass<'_>>,
 ) -> Result<(), Diagnostic> {
     if !passed_bounds(state, types, function, place, true, line)?.is_empty() {
         return Err(error(line, "E_BORROW", "stored view may lie behind an exclusive reference in its bound"));
@@ -588,6 +589,12 @@ pub(super) fn write(
             Root::Local(local) => {
                 let mut next = loan.clone();
                 next.holder = Place { local, projections: address.projections.clone() };
+                // A store can change a local other than the instruction's result.
+                // Report the same class the loan enters, even through an alias.
+                if let Some(pass) = locals.as_mut() {
+                    let pass = &mut **pass;
+                    pass.written(&next.holder);
+                }
                 install(state, next, types, function, line)?;
                 validate_stored_view(state, &address, line)?;
             }
@@ -688,10 +695,11 @@ pub(super) fn entry_stores(state: &mut State, types: &[Type], function: &Functio
 pub(super) fn call(
     state: &mut State, types: &[Type], function: &Function, callee: &Function, args: &[usize],
     returned: &[Loan], instruction: usize, line: usize,
+    locals: &mut Option<&mut scoped::LocalPass<'_>>,
 ) -> Result<(), Diagnostic> {
     if !has_stores(&callee.return_source) { return Ok(()); }
     for (place, loan) in transfers(state, types, function, callee, args, returned, instruction, line)? {
-        write(state, types, function, &place, &loan, line)?;
+        write(state, types, function, &place, &loan, line, locals)?;
     }
     Ok(())
 }
