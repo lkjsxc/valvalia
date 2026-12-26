@@ -1,0 +1,21 @@
+// expect: value 21
+// witness: {}
+use std::borrow::Borrow;
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+// The key's written order is found through its borrowed form as well.
+#[derive(PartialEq, Eq, Clone, Copy)]
+struct Rank(u32);
+impl PartialOrd for Rank { fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) } }
+impl Ord for Rank { fn cmp(&self, other: &Self) -> Ordering { other.0.cmp(&self.0) } }
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Badge { rank: Rank }
+impl Borrow<Rank> for Badge { fn borrow(&self) -> &Rank { &self.rank } }
+pub fn probe() -> u64 {
+    let mut map: BTreeMap<Badge, u64> = BTreeMap::new();
+    for step in 0..20u32 { map.insert(Badge { rank: Rank(step * 7 % 20) }, u64::from(step)); }
+    let mut sum = 0u64;
+    for step in 0..20u32 { if map.get(&Rank(step * 7 % 20)) == Some(&u64::from(step)) { sum += 1; } }
+    if map.keys().next().unwrap().rank.0 == 19 { sum += 1; }
+    sum
+}

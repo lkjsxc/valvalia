@@ -115,6 +115,13 @@ impl Compiler<'_> {
         if rigid_receiver {
             return self.builtin_method_contract(receiver, method, span);
         }
+        if matches!(method, BuiltinMethod::Order | BuiltinMethod::Total) {
+            if self.written_order(receiver) {
+                if let Some(function) = self.written_order_code(receiver, method, span)? { return Ok(function); }
+            } else if method == BuiltinMethod::Total {
+                return self.builtin_operation(receiver, BuiltinMethod::Order, span);
+            }
+        }
         if let Some(witness) = self.implementation_witness(receiver, &identity) {
             let mut selected = None;
             for index in &self.source.impls[witness.implementation].methods {
@@ -264,7 +271,7 @@ impl Compiler<'_> {
         let ir::TypeKind::Ref { inner: receiver, .. } = self.types[function.locals[0usize].ty].kind else { return Ok(None); };
         let ir::TypeKind::Ref { inner: hasher, .. } = self.types[function.locals[1usize].ty].kind else { return Ok(None); };
         let live = vec![true; function.params];
-        let mut body = Generated { compiler: self, function, live, span };
+        let mut body = Generated { compiler: self, function, live, span, order: BuiltinMethod::Order };
         body.hash_value(receiver, hasher)?;
         Ok(Some(body.function))
     }
@@ -339,11 +346,12 @@ impl Compiler<'_> {
             function,
             live,
             span: instance.span,
+            order: if instance.method == BuiltinMethod::Total { BuiltinMethod::Total } else { BuiltinMethod::Order },
         };
         match instance.method {
             BuiltinMethod::Clone => body.clone_value(instance.receiver)?,
             BuiltinMethod::Eq => body.equal_value(instance.receiver)?,
-            BuiltinMethod::Order => body.order_value(instance.receiver)?,
+            BuiltinMethod::Order | BuiltinMethod::Total => body.order_value(instance.receiver)?,
             BuiltinMethod::Lt | BuiltinMethod::Le | BuiltinMethod::Gt | BuiltinMethod::Ge => {
                 body.relation_value(instance.receiver, instance.method)?;
             }
@@ -398,6 +406,8 @@ struct Generated<'a, 'b> {
     function: ir::Function,
     live: Vec<bool>,
     span: a::Span,
+    /// Which order the parts are compared by.
+    order: BuiltinMethod,
 }
 
 impl Generated<'_, '_> {
@@ -716,7 +726,7 @@ impl Generated<'_, '_> {
     fn order_places(&mut self, left: ir::Place, right: ir::Place, ty: usize) -> Result<usize> {
         let function = self
             .compiler
-            .builtin_operation(ty, BuiltinMethod::Order, self.span)?;
+            .builtin_operation(ty, self.order, self.span)?;
         let left = self.borrow(left, ty);
         let right = self.borrow(right, ty);
         Ok(self.call(function, vec![left, right]))
@@ -738,8 +748,7 @@ impl Generated<'_, '_> {
         });
     }
 
-    // Source has no explicit Ord implementation yet. The library's Reverse
-    // therefore derives its order and exchanges the operands here.
+    // The library's Reverse derives its order and exchanges the operands here.
     fn order_fields(&mut self, fields: &[ir::Field], variant: Option<usize>, reversed: bool) -> Result<()> {
         let left: usize = if reversed { 1 } else { 0 };
         let right: usize = if reversed { 0 } else { 1 };
@@ -885,9 +894,7 @@ impl Generated<'_, '_> {
                     place: Self::referent(1),
                     mutable: false,
                 });
-                let function =
-                    self.compiler
-                        .sequence_instance("__valvalia_slice_order", inner, self.span)?;
+                let function = self.compiler.builtin_operation(slice, self.order, self.span)?;
                 let compared = self.call(function, vec![left, right]);
                 self.finish(compared);
             }

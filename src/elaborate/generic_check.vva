@@ -31,6 +31,8 @@ pub(super) enum BuiltinMethod {
     Ge,
     // Private comparison classification: -1, 0, 1, or 2 (unordered).
     Order,
+    // The same codes from Ord, which can differ where an order is written.
+    Total,
 }
 
 impl BuiltinMethod {
@@ -59,6 +61,7 @@ impl BuiltinMethod {
             Self::Gt => "gt",
             Self::Ge => "ge",
             Self::Order => "$order",
+            Self::Total => "$total",
         }
     }
 
@@ -67,6 +70,7 @@ impl BuiltinMethod {
             Self::Clone | Self::CloneFrom => "Clone",
             Self::Eq | Self::Ne => "PartialEq",
             Self::Lt | Self::Le | Self::Gt | Self::Ge | Self::Order => "PartialOrd",
+            Self::Total => "Ord",
         }
     }
 
@@ -79,7 +83,7 @@ impl BuiltinMethod {
             Self::Clone => receiver,
             Self::CloneFrom => ir::UNIT,
             Self::Eq | Self::Ne | Self::Lt | Self::Le | Self::Gt | Self::Ge => ir::BOOL,
-            Self::Order => ir::I32,
+            Self::Order | Self::Total => ir::I32,
         }
     }
 }
@@ -676,6 +680,7 @@ impl Compiler<'_> {
         self.functions = Vec::new();
         self.pending_functions = Vec::new();
         self.derived_functions = BTreeMap::new();
+        self.written_orders = BTreeMap::new();
         self.instance_names = BTreeMap::new();
         self.applications = BTreeMap::new();
         self.phantom_spans = BTreeMap::new();
