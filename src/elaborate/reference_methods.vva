@@ -340,7 +340,24 @@ impl Builder<'_, '_> {
             }
         }
         if ambiguous { return Err(err(span, "E_TRAIT", &format!("method {name} is ambiguous between traits of the receiver and its reference"))); }
+        if name == "into_iter" { self.exclusive_map_conversion(base, &references, rank, span)?; }
         Ok(Some(selection))
+    }
+
+    /// Rust converts `&mut HashMap` and `&mut BTreeMap` by value. The library
+    /// lacks that conversion: a program's own method in the same form would be
+    /// ambiguous in Rust, and one in a later form would not be taken.
+    fn exclusive_map_conversion(&self, base: usize, references: &[bool], rank: usize, span: a::Span) -> Result<()> {
+        if references.is_empty() || !references[references.len() - 1] { return Ok(()); }
+        let map = self.compiler.applications.get(&base).is_some_and(|application|
+            matches!(application.0.as_str(), "$std::hash_map::HashMap" | "$std::ordered_map::BTreeMap"));
+        let conversion = (references.len() - 1) * 3;
+        if !map || rank < conversion { return Ok(()); }
+        if rank == conversion {
+            return Err(err(span, "E_TRAIT", "method into_iter is ambiguous between IntoIterator and a trait in scope"));
+        }
+        Err(err(span, "E_UNSUPPORTED",
+            "into_iter on an exclusive reference to a map is not implemented; help: write a for loop over it, or name the trait of the method"))
     }
 
     /// The trait method of the earliest receiver form, its rank, and whether

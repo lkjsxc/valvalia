@@ -3008,6 +3008,10 @@ methods. HashMap's `for_each` takes separate key and value arguments.
 [Cases](../tests/conformance/map_loops/). Explicit
 entry, drain and mutable-cursor type annotations include the builder parameter;
 the existing lifetime-bearing default-type-parameter boundary remains.
+A trait of the program may have a method `into_iter` for `&mut HashMap` or
+`&mut BTreeMap`. Rust prefers its own conversion there, so the method call is
+[refused](../tests/conformance/map_loops/reject_own_into_iter_hash.vva); a
+[path that names the trait](../tests/conformance/map_loops/own_into_iter.vva) selects it.
 
 Shared `map[&key]` indexing selects the canonical ordinary `std::ops::Index`
 implementation and traps when the key is absent. The returned view borrows the
