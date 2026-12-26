@@ -229,7 +229,8 @@ impl Infer<'_, '_> {
             let Some(argument) = environment.get(&parameter.name).copied() else { continue; };
             if self.bounds_excluded(index, parameter.name.as_str(), argument)? { return Ok(true); }
             for bound in &bounds {
-                if self.binding_excluded(*bound, argument, environment)? { return Ok(true); }
+                if self.application_excluded(*bound, argument, environment)?
+                    || self.binding_excluded(*bound, argument, environment)? { return Ok(true); }
             }
         }
         Ok(false)
