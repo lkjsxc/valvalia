@@ -81,6 +81,7 @@ pub(super) sealed(Declared) enum Choice {
     Scalar(String),
 }
 impl Choice {
+    fn nothing(&self) -> bool { matches!(self, Self::Nothing) }
     pub(super) fn ambiguous(&self) -> bool { matches!(self, Self::Ambiguous) }
     pub(super) fn stated(&self) -> Option<Vec<Term>> { if let Self::Stated(arguments) = self { Some(arguments.clone()) } else { None } }
     pub(super) fn implementation(&self) -> Option<usize> { if let Self::Implementation(index) = self { Some(*index) } else { None } }
@@ -178,30 +179,125 @@ fn operands(site: &Site) -> Vec<Term> {
     if site.operation().rhs_parameter() { vec![site.operand().clone()] } else { Vec::new() }
 }
 
+/// Whether a stated bound wins over the implementations.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Weight { Own, Global, Unclear }
+struct Stated { receiver: Term, arguments: Vec<Term>, weight: Weight }
+fn distinct(bounds: &mut Vec<Stated>, bound: Stated) {
+    if !bounds.iter().any(|previous| same(&previous.receiver, &bound.receiver) && all_same(&previous.arguments, &bound.arguments)) {
+        bounds.push(bound);
+    }
+}
+/// Whether no part of a type is open.
+fn known(term: &Term) -> bool {
+    match term { Term::Of(_, parts) => parts.iter().all(known), _ => false }
+}
+
 impl<'d> Declared<'d> {
     fn of(source: &'d a::Program, names: &'d Resolver<'d>, implementations: &'d ImplementationIndex, header: Header) -> Declared<'d> {
         Declared { source, names, implementations, header }
     }
 
-    /// A bound that the item states wins over the implementations. Among either,
-    /// only one that fits both operands answers. It asks the host for nothing:
+    /// The bounds that the item states, then the implementations. A stated bound
+    /// that names a parameter wins. One without a parameter only repeats what the
+    /// implementations say, so it answers where they do not. It asks the host for nothing:
     /// tools/selector-test.py checks a copy with `#[authority()]` here, because the
     /// stored seed refuses library code that this function reaches under that ceiling.
     pub(super) fn select(&self, site: &Site) -> Choice {
         let operation = site.operation();
         let Ok((declaration, owner)) = contracts::declaration(self.source, self.names, operation, a::Span::default())
             else { return Choice::Nothing; };
-        if let Term::Hole(kind, _) = site.receiver() { return self.scalar(site, owner, *kind); }
-        let mut stated: Option<Vec<Term>> = None;
-        for arguments in self.bounds(site.receiver(), declaration) {
-            if !arguments_fit(operation, site.operand(), &arguments) { continue; }
-            if let Some(previous) = &stated {
-                if all_same(previous, &arguments) { continue; }
-                return Choice::Ambiguous;
-            }
-            stated = Some(arguments);
+        if matches!(site.receiver(), Term::Hole(Literal::None, _)) { return Choice::Wait; }
+        let mut written: Vec<Stated> = Vec::new();
+        for (target, stated, arguments) in &self.header.bounds {
+            if *stated != declaration { continue; }
+            let bound = Stated { receiver: target.clone(), arguments: arguments.clone(), weight: self.weight(declaration, target, arguments) };
+            let applies = match (site.receiver(), target) {
+                (Term::Hole(kind, _), Term::Of(head, _)) => literal_fits(*kind, head),
+                _ => same(target, site.receiver()),
+            };
+            if applies { distinct(&mut written, bound); continue; }
+            // An open part of the receiver may still become what the bound names.
+            if bound.weight == Weight::Own && known(target) && !known(site.receiver())
+                && !matches!(site.receiver(), Term::Hole(_, _)) && operand_fits(target, site.receiver()) { return Choice::Wait; }
         }
-        if let Some(arguments) = stated { return Choice::Stated(arguments); }
+        // Rust takes the only bound before it looks at the operand, which then
+        // has to become the bound's argument. Among several the operand decides.
+        let only = written.len() == 1usize;
+        let mut own: Vec<Stated> = Vec::new();
+        let mut other: Vec<Stated> = Vec::new();
+        for bound in written {
+            if !(only && bound.weight != Weight::Global) && !arguments_fit(operation, site.operand(), &bound.arguments) { continue; }
+            if bound.weight == Weight::Own { own.push(bound); } else { other.push(bound); }
+        }
+        if own.len() > 1usize || !own.is_empty() && !other.is_empty() { return Choice::Ambiguous; }
+        if let Some(bound) = own.pop() { return self.taken(&bound, site.receiver()); }
+        // What the declaration of an associated type or an opaque result promises
+        // comes after the bounds of the item.
+        let promised = self.promised(site.receiver(), declaration);
+        let only = promised.len() == 1usize;
+        let mut fitting: Vec<Vec<Term>> = Vec::new();
+        for arguments in promised { if only || arguments_fit(operation, site.operand(), &arguments) { fitting.push(arguments); } }
+        if fitting.len() > 1usize { return Choice::Ambiguous; }
+        if let Some(arguments) = fitting.pop() { return Choice::Stated(arguments); }
+        let choice = if let Term::Hole(kind, _) = site.receiver() { self.scalar(site, owner, *kind) } else { self.implemented(site, owner) };
+        if other.is_empty() { return choice; }
+        let unclear = other.iter().any(|bound| bound.weight == Weight::Unclear);
+        if choice.nothing() {
+            return if other.len() > 1usize { Choice::Ambiguous } else { self.taken(&other[0usize], site.receiver()) };
+        }
+        if !unclear { return choice; }
+        // Types carry no lifetimes here, so whether such a bound wins is not
+        // known. That does not matter if the implementations give the same.
+        if other.len() == 1usize && self.agrees(&choice, &other[0usize], site) { choice } else { Choice::Wait }
+    }
+
+    /// A literal receiver takes the scalar type that the bound names.
+    fn taken(&self, bound: &Stated, receiver: &Term) -> Choice {
+        match (receiver, &bound.receiver) {
+            (Term::Hole(_, _), Term::Of(Head::Atom(name), _)) => Choice::Scalar(name.clone()),
+            _ => Choice::Stated(bound.arguments.clone()),
+        }
+    }
+
+    /// Whether the implementations answer what this bound states.
+    fn agrees(&self, choice: &Choice, bound: &Stated, site: &Site) -> bool {
+        if let Some(name) = choice.scalar() { return matches!(&bound.receiver, Term::Of(Head::Atom(atom), _) if *atom == name); }
+        let Some(index) = choice.implementation() else { return false; };
+        let mut arguments = Vec::new();
+        matches!(self.applies(index, site.receiver(), &mut arguments), Fit::Yes) && all_same(&arguments, &bound.arguments)
+    }
+
+    /// Rust drops a bound without parameters where implementations apply too. A
+    /// lifetime parameter counts, but `&'static str` and `&'a str` are one type here.
+    fn weight(&self, declaration: a::DeclarationId, receiver: &Term, arguments: &[Term]) -> Weight {
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Weight::Unclear; };
+        let mut unclear = self.source.traits[owner].generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime);
+        let mut pending: Vec<Term> = arguments.to_vec();
+        pending.push(receiver.clone());
+        while let Some(term) = pending.pop() {
+            let Term::Of(head, parts) = term else { unclear = true; continue; };
+            match head {
+                Head::Rigid(_) | Head::ConstantRigid(_) | Head::Projection(_, _) => return Weight::Own,
+                Head::Atom(_) | Head::Constant(_) | Head::Vec | Head::Box | Head::Slice | Head::Array | Head::Tuple | Head::Never => {}
+                Head::Nominal(ty) => {
+                    let regional = match self.source.declarations[ty].item {
+                        a::Item::Struct(index) => self.source.structs[index].generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime),
+                        a::Item::Enum(index) => self.source.enums[index].generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime),
+                        _ => true,
+                    };
+                    unclear = unclear || regional;
+                }
+                _ => unclear = true,
+            }
+            for part in parts { pending.push(part); }
+        }
+        if unclear { Weight::Unclear } else { Weight::Global }
+    }
+
+    /// The one implementation left after both operands and the bounds.
+    fn implemented(&self, site: &Site, owner: usize) -> Choice {
+        let operation = site.operation();
         let head = self.head(site.receiver());
         let head = match &head { Some(head) => Some(head.as_str()), None => None };
         let mut candidates: Vec<usize> = Vec::new();
@@ -238,7 +334,11 @@ impl<'d> Declared<'d> {
             let receiver = Term::Of(Head::Atom(name.to_string()), Vec::new());
             for index in self.implementations.trait_candidates_by_head(owner, Some(name)) {
                 let mut arguments = Vec::new();
-                if !matches!(self.applies(index, &receiver, &mut arguments), Fit::Yes) { continue; }
+                match self.applies(index, &receiver, &mut arguments) {
+                    Fit::No => continue,
+                    Fit::Open => return Choice::Wait,
+                    Fit::Yes => {}
+                }
                 if !arguments_fit(site.operation(), site.operand(), &arguments) { continue; }
                 if self.fails(index, &receiver, &operands(site), 0usize) {
                     failing = Some(name.to_string());
@@ -423,12 +523,18 @@ impl<'d> Declared<'d> {
         Some((declaration, arguments, meaning))
     }
 
-    /// The arguments with which this receiver is declared to have the trait.
+    /// The arguments with which this receiver is stated or promised to have the trait.
     fn bounds(&self, receiver: &Term, declaration: a::DeclarationId) -> Vec<Vec<Term>> {
-        let mut found = Vec::new();
+        let mut found = self.promised(receiver, declaration);
         for (target, owner, arguments) in &self.header.bounds {
             if *owner == declaration && same(target, receiver) { found.push(arguments.clone()); }
         }
+        found
+    }
+
+    /// The same from the declaration of an associated type or an opaque result.
+    fn promised(&self, receiver: &Term, declaration: a::DeclarationId) -> Vec<Vec<Term>> {
+        let mut found: Vec<Vec<Term>> = Vec::new();
         let Term::Of(head, parts) = receiver else { return found; };
         // An associated type has the bounds its trait declares, an opaque result
         // those its signature writes.
@@ -468,7 +574,7 @@ impl<'d> Declared<'d> {
             let mut known = false;
             for (previous, terms) in &seen { if *previous == owner && *terms == arguments { known = true; } }
             if known { continue; }
-            if owner == declaration { found.push(arguments.clone()); }
+            if owner == declaration && !found.iter().any(|previous| all_same(previous, &arguments)) { found.push(arguments.clone()); }
             seen.push((owner, arguments));
             let a::Item::Trait(index) = self.source.declarations[owner].item else { continue; };
             for parent in &self.source.traits[index].bounds { pending.push((*parent, meaning.clone())); }

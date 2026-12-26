@@ -1,0 +1,14 @@
+// expect: reject E_TYPE 11
+// witness: {"rustAccept":true}
+// The marker is written for a projection that is P. Rust sees that both
+// implementations fit and takes Add<i32>. Here the first must not be left out.
+use std::ops::Add;
+trait Has { type Part; }
+struct P;
+impl Has for u8 { type Part = P; }
+trait Marker {}
+impl Marker for <u8 as Has>::Part {}
+pub fn probe() -> usize { Card(P) + 2 }
+struct Card<T>(T);
+impl<T: Marker> Add<i32> for Card<T> { type Output = usize; fn add(self, _: i32) -> usize { 3 } }
+impl<T> Add<u64> for Card<T> { type Output = usize; fn add(self, _: u64) -> usize { 10 } }
