@@ -1048,7 +1048,8 @@ shared. An index ends the recorded path early. Two uses do not conflict where
 both have a proven link to the same loan, live or ended, and their paths part at
 two fields of one value: `&mut p.x` and `&mut p.y` are apart
 [when `p` came from a call](../tests/conformance/loan_ancestry/fields_below_vec_elem.vva).
-Joins and loop headers keep the common part of two paths. A holder in a class
+Joins and loop headers keep the common part of two paths, and none where the holder
+has [no loan on one edge](../tests/conformance/loan_ancestry/reject_fields_below_join_without_holder.vva). A holder in a class
 records no path. A path through a stored reference is not recorded, because the
 slot may [hold a view of its sibling](../tests/conformance/loan_ancestry/reject_fields_below_sibling_stored.vva).
 The footprint of any other ended loan still restricts both uses. The Lean model

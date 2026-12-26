@@ -1,0 +1,15 @@
+// expect: value 21
+// Both branches take the fields of the same `h`, so `x` and `y` stay apart after the join.
+struct P { x: (i64, i64), y: (i64, i64) }
+struct G<'a>(&'a mut P);
+impl<'a> Drop for G<'a> { fn drop(&mut self) { self.0.x.1 += 10; } }
+fn id(p: &mut P) -> &mut P { p }
+fn f(p: &mut P, c: bool) {
+    let h = G(id(p));
+    let x;
+    let y;
+    if c { x = &mut h.0.x; y = &mut h.0.y.0; } else { x = &mut h.0.x; y = &mut h.0.y.1; }
+    *x = (4, 4);
+    *y = 3;
+}
+pub fn probe() -> i64 { let mut p = P { x: (1, 1), y: (0, 0) }; f(&mut p, false); p.x.0 + p.x.1 + p.y.0 + p.y.1 }
