@@ -1,0 +1,7 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0282"}
+struct Row;
+trait Counted<T> { fn total(&self) -> usize { 7 } }
+impl<T> Counted<T> for Row {}
+// Nothing gives T.
+pub fn probe() -> usize { Row.total() }

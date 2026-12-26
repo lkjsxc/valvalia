@@ -404,7 +404,7 @@ impl Infer<'_, '_> {
         if selected.is_none() && fallback.is_some()
             && self.provided_before_library(receiver, head_view, name, scope, span)? { return Ok(false); }
         let Some((candidate, method, mut environment)) = selected.or(fallback) else {
-            return self.provided_header(receiver, head_view, name, type_args, arguments, result, (id, scope, span));
+            return self.provided_header(receiver, head_view, name, type_args, arguments, result, (id, expression, scope, span));
         };
         let generics = self.source.impls[candidate].generics.clone();
         self.parameter_equations(&generics, &mut environment, false)?;
@@ -421,8 +421,8 @@ impl Infer<'_, '_> {
     /// The signature of a method that only the body in a trait of the program
     /// provides. One implementation must supply it, as for a written method.
     fn provided_header(&mut self, receiver: Variable, head: Option<&str>, name: &str, type_args: &[a::TypeId],
-        arguments: &[Variable], result: Variable, location: (usize, a::ModuleId, a::Span)) -> Result<bool> {
-        let (id, scope, span) = location;
+        arguments: &[Variable], result: Variable, location: (usize, a::ExprId, a::ModuleId, a::Span)) -> Result<bool> {
+        let (id, expression, scope, span) = location;
         let mut selected: Option<(usize, a::DeclarationId, BTreeMap<String, Variable>)> = None;
         for candidate in self.implementations.provided_candidates_by_head(self.source, head, name, true) {
             let implementation = self.source.impls[candidate].clone();
@@ -442,7 +442,7 @@ impl Infer<'_, '_> {
             if selected.is_some() { return Ok(false); }
             selected = Some((candidate, declaration, environment));
         }
-        let Some((candidate, declaration, environment)) = selected else { return Ok(false); };
+        let Some((candidate, declaration, mut environment)) = selected else { return Ok(false); };
         let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(false); };
         let definition = self.source.traits[owner].clone();
         if super::super::library_file(self.source, definition.span.file) { return Ok(false); }
@@ -451,21 +451,14 @@ impl Infer<'_, '_> {
         let function = self.source.functions[method].clone();
         if function.params.len() != arguments.len() + 1usize
             || (!type_args.is_empty() && type_args.len() != type_parameter_count(&function.generics)) { return Ok(false); }
-        let Some(ty) = self.source.impls[candidate].trait_ty else { return Ok(false); };
-        let a::Type::Path(path) = self.source.types[ty].kind.clone() else { return Ok(false); };
-        let Some((_, stated, _)) = self.trait_application(receiver, &path, &environment)? else { return Ok(false); };
-        let mut signature = BTreeMap::new();
-        signature.insert("Self".to_string(), receiver);
-        signature.insert(format!("$family::trait:{owner}"), receiver);
-        for position in 0..stated.len() { signature.insert(definition.generics[position].name.clone(), stated[position]); }
-        for item in &definition.associated {
-            if !item.generics.is_empty() { continue; }
-            let value = self.qualified_projection(receiver, declaration, &stated, &item.name, span);
-            signature.insert(format!("Self::{}", item.name), value);
+        let implementation = self.source.impls[candidate].clone();
+        environment.insert("Self".to_string(), receiver);
+        self.parameter_equations(&implementation.generics, &mut environment, false)?;
+        self.predicate_equations(&implementation.predicates, &mut environment, false)?;
+        if let Some(bound) = implementation.trait_ty {
+            self.trait_equations(receiver, "Self", bound, &mut environment, false)?;
         }
-        let output = self.header_signature(method, type_args, arguments, signature, 1, span)?;
-        self.unify(result, output, span)?;
-        Ok(true)
+        self.primitive_default_header((candidate, method, expression), type_args, arguments, result, environment, span)
     }
 
     /// A provided method of a program's trait also comes before a library
