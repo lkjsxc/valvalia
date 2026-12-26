@@ -1,0 +1,15 @@
+// expect: value 12
+// Each arm returns the same two or three halves in another order. The join keeps them apart.
+fn optional<'a>(v: &'a mut [i64], c: bool) -> Option<(&'a mut [i64], &'a mut [i64])> { let (a, b) = v.split_at_mut(1); let t = if c { Some((a, b)) } else { Some((b, a)) }; t }
+enum E<'a> { A(&'a mut [i64], &'a mut [i64]), B(&'a mut [i64], &'a mut [i64]) }
+fn variant<'a>(v: &'a mut [i64], c: bool) -> E<'a> { let (a, b) = v.split_at_mut(1); if c { return E::A(a, b); } let t = if v_len(&*a) == 1 { E::B(a, b) } else { E::B(b, a) }; t }
+fn v_len(v: &[i64]) -> usize { v.len() }
+fn three<'a>(v: &'a mut [i64], c: bool) -> (&'a mut [i64], &'a mut [i64], &'a mut [i64]) { let (a, r) = v.split_at_mut(1); let (m, b) = r.split_at_mut(1); let t = if c { (a, m, b) } else { (b, m, a) }; t }
+pub fn probe() -> i64 {
+    let mut v = [1i64, 2, 3];
+    let mut sum = 0i64;
+    if let Some((a, b)) = optional(&mut v, true) { sum += a[0] + b[0]; }
+    match variant(&mut v, false) { E::A(a, b) => sum += a[0] + b[0], E::B(a, b) => sum += a[0] + b[0] }
+    let (a, m, b) = three(&mut v, false);
+    sum + a[0] + m[0] + b[0]
+}

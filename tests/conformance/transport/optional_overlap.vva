@@ -1,5 +1,0 @@
-// expect: reject E_BORROW
-// witness: {"rustAccept":true}
-// Each return is safe, but the join forgets which half is which. rustc does not compare the leaves.
-fn two<'a>(v: &'a mut [i64], c: bool) -> Option<(&'a mut [i64], &'a mut [i64])> { let (a, b) = v.split_at_mut(1); let t = if c { Some((a, b)) } else { Some((b, a)) }; t }
-pub fn probe() -> i64 { let mut v = [1i64, 2, 3]; if let Some((a, b)) = two(&mut v, true) { return a[0] + b[0]; } 0 }

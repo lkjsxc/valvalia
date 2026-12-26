@@ -1,7 +1,4 @@
 // expect: reject E_BORROW
-// witness: {"rustAccept":true}
-// Each return is safe, but the join forgets which half is which. rustc does not compare the leaves.
-enum E<'a> { A(&'a mut [i64], &'a mut [i64]), B(&'a mut [i64], &'a mut [i64]) }
-fn two<'a>(v: &'a mut [i64], c: bool) -> E<'a> { let (a, b) = v.split_at_mut(1); if c { return E::A(a, b); } let t = if v_len(&*a) == 1 { E::B(a, b) } else { E::B(b, a) }; t }
-fn v_len(v: &[i64]) -> usize { v.len() }
-pub fn probe() -> i64 { let mut v = [1i64, 2, 3]; match two(&mut v, false) { E::A(a, b) => a[0] + b[0], E::B(a, b) => a[0] + b[0] } }
+enum E<'a> { A(&'a mut i64, &'a mut i64), B(&'a mut i64, &'a mut i64) }
+fn two<'a>(v: &'a mut [i64], c: bool) -> E<'a> { let (a, b) = v.disjoint_mut(0usize, 1); if c { return E::A(a, b); } let s = if *a == 1 { &mut *a } else { &mut *b }; E::B(s, b) }
+pub fn probe() -> i64 { let mut v = [1i64, 2]; match two(&mut v, false) { E::A(a, b) => *a + *b, E::B(a, b) => *a + *b } }
