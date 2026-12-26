@@ -1,0 +1,16 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":true}
+// One branch moves the whole struct and the other a part of its array, so the shared
+// cleanup cannot order the rest.
+use std::cell::RefCell;
+struct Note<'a>(i64, &'a RefCell<Vec<i64>>);
+impl Drop for Note<'_> { fn drop(&mut self) { self.1.borrow_mut().push(self.0); } }
+type Log = RefCell<Vec<i64>>;
+fn three(log: &Log, from: i64) -> [Note<'_>; 3] { [Note(from, log), Note(from + 1, log), Note(from + 2, log)] }
+fn read(log: &Log) -> i64 { let all = log.borrow().iter().fold(0, |sum, one| sum * 10 + *one); log.borrow_mut().clear(); all }
+struct Row<'a> { items: [Note<'a>; 3] }
+fn go(log: &Log, part: bool) {
+    let row = Row { items: three(log, 1) };
+    if part { let [_, middle, _] = row.items; drop(middle); } else { drop(row); }
+}
+pub fn probe() -> i64 { let log = RefCell::new(Vec::new()); go(&log, true); read(&log) }

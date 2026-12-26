@@ -667,7 +667,7 @@ fn place_ends(body: Vec<ir::Instruction>, params: usize, mut placer: Placer<'_>)
 impl Builder<'_, '_> {
     /// Finish a lowered body: decide where each silent holder ends.
     pub(super) fn end_loans(&mut self) -> Result<()> {
-        array_drop_order::refuse_optional_drop(&self.compiler.types, self.function)?;
+        array_drop_order::refuse_optional_drop(self.compiler, self.function)?;
         let count = self.function.locals.len();
         let mut assigned = Facts::new(count);
         for instruction in &self.function.body {

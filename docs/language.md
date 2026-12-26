@@ -1074,14 +1074,19 @@ Ordinary structural drops destroy fields/elements in
 declaration order and skip moved fields. For a definitely present fixed-array
 owner with possible partial moves, source lowering partitions the array around moved
 slots and drops those partitions from right to left (while intact ranges drop
-in increasing index order), recursively for nested arrays. Whole-array
+in increasing index order), recursively for nested arrays. The same holds for an
+array [inside a struct, tuple or box](../tests/conformance/affine_arrays/inside_owner.vva):
+the owner's fields go in declaration order, and the rest of the array from right to left.
+An array in an enum variant still drops its rest from left to right. Whole-array
 replacement starts a fresh drop order; only preceding partial moves count. Conditional holes
 use checked `drop-if`; the remaining owner shell is still retired. This matches
 the measured Rust 1.97 drop elaboration
 ([array qualification](../tests/affine-arrays/README.md)).
 At scope exit, elaboration refuses a shared fixed-array cleanup with
 `E_UNSUPPORTED` when one incoming path moves the whole owner and another moves
-only part of it. Keep the owner present at shared cleanup or move it wholly on
+only part of it. For a struct, tuple or box, and for
+[an array in one](../tests/conformance/affine_arrays/reject_whole_or_part_field.vva), this applies
+[when the element drops can be seen](../tests/conformance/affine_arrays/reject_whole_or_part_struct.vva). Keep the owner present at shared cleanup or move it wholly on
 every branch.
 Owned temporaries last through their statement; loop and `if` condition
 temporaries end before the body, branch or exit, including indexed locals and
