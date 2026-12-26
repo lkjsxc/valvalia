@@ -1,0 +1,12 @@
+// expect: value 42
+// witness: {}
+extern crate std as hosted;
+use hosted::vec::Vec;
+use hosted::boxed as storage;
+use storage::Box as Owned;
+pub fn probe() -> usize {
+    let mut values: Vec<usize> = Vec::new();
+    values.push(40);
+    let count = Owned::new(2usize);
+    values[0] + *count
+}
