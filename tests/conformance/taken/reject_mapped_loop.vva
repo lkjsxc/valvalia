@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 7
+// witness: {}
+struct Row { number: usize }
+pub fn probe() -> usize {
+    let mut rows = vec![Row { number: 11 }, Row { number: 19 }];
+    for x in rows.iter_mut().map(|r| &mut r.number) {
+        rows[0].number = 2;
+        *x += 1;
+    }
+    rows[0].number
+}
