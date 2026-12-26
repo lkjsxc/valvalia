@@ -1,7 +1,6 @@
 valvalia-ir 1
 # expect: reject E_BORROW
-# Each branch keeps one half and returns the other. One return after the
-# join cannot show which half the slot holds.
+# One branch keeps a half and returns a reborrow of the same half.
 type "()" unit
 type "bool" bool
 type "i32" int 32 signed
@@ -62,8 +61,8 @@ local "given" 8 mut
 @14 assign 9 16
 @15 assign 10 17
 @16 else
-@17 assign 10 16
-@18 assign 9 17
+@17 borrow 17 mut 10 deref
+@18 assign 10 16
 @19 end
 @20 variant 11 1 16
 @21 borrow 2 mut 0 deref field 0
@@ -85,4 +84,4 @@ local "n" 4 let
 @1 int 0 0
 @2 return 0
 endfn
-# diagnostic: 70:1: E_BORROW a view written into this slot is still reachable through exclusive borrow held by given (created at 57:1)
+# diagnostic: 69:1: E_BORROW a view written into this slot is still reachable through exclusive borrow held by given (created at 56:1 or 64:1)

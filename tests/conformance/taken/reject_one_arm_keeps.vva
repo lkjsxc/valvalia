@@ -1,0 +1,25 @@
+// expect: reject E_BORROW
+// As one_arm_advances.vva, but the other arm hands out an item and keeps the whole.
+struct Items<'a> { rest: Option<&'a mut [usize]> }
+impl<'a> Items<'a> {
+    fn peek(&mut self, go: bool) -> Option<&'a mut usize> {
+        let rest = self.rest.take()?;
+        if go {
+            let (first, tail) = rest.split_at_mut(1);
+            self.rest = Some(tail);
+            return Some(&mut first[0]);
+        }
+        let x = &mut rest[0];
+        self.rest = Some(rest);
+        Some(x)
+    }
+}
+pub fn probe() -> usize {
+    let mut v = vec![1usize, 2];
+    let mut items = Items { rest: Some(&mut v) };
+    let a = items.peek(false).unwrap();
+    let b = items.peek(true).unwrap();
+    *a += *b;
+    *b += *a;
+    v[0]
+}

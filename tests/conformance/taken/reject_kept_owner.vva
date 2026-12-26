@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// As kept_item.vva, but the Vec is read while the kept item is still used.
+pub fn probe() -> usize {
+    let mut v = vec![3usize, 2, 7];
+    let mut it = v.iter_mut();
+    let mut best = it.next().unwrap();
+    while let Some(x) = it.next() { if *x < *best { best = x; } }
+    let n = v[0];
+    *best = n;
+    n
+}

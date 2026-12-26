@@ -1,0 +1,31 @@
+// expect: value 3057
+// A branch exchanges two items while a third is kept for the lifetime of the Vec. The
+// third keeps its name, so the exchanged two keep theirs too.
+struct Items<'a> { rest: Option<&'a mut [usize]> }
+impl<'a> Items<'a> {
+    fn next(&mut self) -> Option<&'a mut usize> {
+        let rest = self.rest.take()?;
+        if rest.is_empty() { return None; }
+        let (first, tail) = rest.split_at_mut(1);
+        self.rest = Some(tail);
+        Some(&mut first[0])
+    }
+}
+fn middle<'a>(items: &mut Items<'a>, swap: bool, first: bool) -> &'a mut usize {
+    let mut a = items.next().unwrap();
+    let kept: &'a mut usize = items.next().unwrap();
+    let mut b = items.next().unwrap();
+    if swap { let c = a; a = b; b = c; }
+    if first { *a += 1; } else { *b += 2; }
+    kept
+}
+pub fn probe() -> usize {
+    let mut v = vec![3usize, 2, 7, 1];
+    let kept = {
+        let mut items = Items { rest: Some(&mut v) };
+        let kept = middle(&mut items, true, false);
+        *kept += 1;
+        *kept
+    };
+    kept * 1000 + v[0] * 10 + v[2]
+}

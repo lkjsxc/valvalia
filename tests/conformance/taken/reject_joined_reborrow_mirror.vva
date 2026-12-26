@@ -1,0 +1,16 @@
+// expect: reject E_BORROW
+// As reject_joined_reborrow.vva, with the arms exchanged.
+fn f(c: bool, k: bool) -> i64 {
+    let mut v = [1i64, 2];
+    let mut x = 10i64;
+    let mut y = 20i64;
+    let mut z = 30i64;
+    let (p, q) = v.split_at_mut(1);
+    let mut b: &mut i64 = &mut x;
+    let a: &mut i64;
+    if c { a = &mut y; if k { b = &mut q[0]; } }
+    else { a = if k { &mut *b } else { &mut p[0] }; }
+    *b += 1; *a += 1;
+    v[0] + v[1] * 10 + x * 100 + y * 1000 + z * 10000
+}
+pub fn probe() -> i64 { f(true, true) + f(true, false) + f(false, true) + f(false, false) }

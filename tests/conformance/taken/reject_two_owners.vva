@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// As two_owners.vva, but one arm leaves two holders of one part.
+pub fn probe() -> i32 {
+    let mut v = vec![1usize, 2, 3, 4];
+    let mut w = vec![5usize, 6, 7, 8];
+    let n = v.len();
+    let (mut a, _) = v.split_at_mut(2);
+    let (c, _) = w.split_at_mut(2);
+    if n > 3 { a = &mut *c; }
+    a[0] += 1;
+    c[0] += 2;
+    a[0] += 1;
+    0
+}

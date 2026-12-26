@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// As zip_exclusive.vva, but the Vec grows while an item is still used.
+pub fn probe() -> usize {
+    let a = vec![1usize, 2];
+    let mut b = vec![10usize, 20];
+    let p = { let mut pairs = a.iter().zip(b.iter_mut()); pairs.next().unwrap() };
+    b.push(1);
+    *p.1 += 1;
+    b[0]
+}

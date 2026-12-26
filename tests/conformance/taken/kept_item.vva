@@ -1,0 +1,53 @@
+// expect: value 0
+// A loop may keep an item, or two, beside the iterator that lent it.
+fn smallest() -> usize {
+    let mut v = vec![3usize, 2, 7];
+    let mut it = v.iter_mut();
+    let mut best = it.next().unwrap();
+    while let Some(x) = it.next() { if *x < *best { best = x; } }
+    *best = 5;
+    v[0] * 100 + v[1] * 10 + v[2]
+}
+fn previous() -> usize {
+    let mut v = vec![3usize, 2, 7];
+    let mut last: Option<&mut usize> = None;
+    let mut it = v.iter_mut();
+    while let Some(x) = it.next() { if let Some(y) = last { *y += *x; } last = Some(x); }
+    v[0] * 100 + v[1] * 10 + v[2]
+}
+fn two_smallest() -> usize {
+    let mut v = vec![3usize, 2, 7, 1];
+    let mut it = v.iter_mut();
+    let mut a = it.next().unwrap();
+    let mut b = it.next().unwrap();
+    while let Some(x) = it.next() { if *x < *a { b = a; a = x; } else if *x < *b { b = x; } }
+    *a += 10;
+    *b += 20;
+    v[0] * 1000 + v[1] * 100 + v[2] * 10 + v[3]
+}
+fn rest_after() -> usize {
+    let mut v = vec![3usize, 2, 7];
+    let mut it = v.iter_mut();
+    let mut last = it.next().unwrap();
+    let mut n = 0;
+    while n < 1 { n += 1; last = it.next().unwrap(); }
+    let y = it.next().unwrap();
+    *last += *y;
+    *y += *last;
+    v[0] * 100 + v[1] * 10 + v[2]
+}
+fn library() -> usize {
+    let mut v = vec![3usize, 2, 7];
+    if let Some(x) = v.iter_mut().max_by(|a, b| a.cmp(b)) { *x = 6; }
+    if let Some(x) = v.iter_mut().min_by_key(|n| **n) { *x = 5; }
+    if let Some(x) = v.iter_mut().reduce(|a, b| if *a < *b { a } else { b }) { *x += 4; }
+    v[0] * 100 + v[1] * 10 + v[2]
+}
+pub fn probe() -> i32 {
+    assert_eq!(smallest(), 357);
+    assert_eq!(previous(), 597);
+    assert_eq!(two_smallest(), 23281);
+    assert_eq!(rest_after(), 406);
+    assert_eq!(library(), 756);
+    0
+}

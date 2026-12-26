@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+fn raise_largest(all: &mut [usize]) {
+    let mut it = all.iter_mut();
+    let mut best = it.next().unwrap();
+    while let Some(x) = it.next() { if *x > *best { best = x; } }
+    all[0] += 1;
+    *best += 5;
+}
+pub fn probe() -> i32 {
+    let mut v = vec![3usize, 2, 7];
+    raise_largest(&mut v);
+    0
+}

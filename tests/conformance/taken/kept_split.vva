@@ -1,0 +1,27 @@
+// expect: value 0
+// A loop that splits a slice may keep a part of it beside the rest.
+fn last<'a>(all: &'a mut [usize]) -> &'a mut usize {
+    let (first, mut rest) = all.split_at_mut(1);
+    let mut best = &mut first[0];
+    while !rest.is_empty() {
+        let (a, b) = rest.split_at_mut(1);
+        rest = b;
+        best = &mut a[0];
+    }
+    best
+}
+pub fn probe() -> i32 {
+    let mut v = vec![3usize, 2, 7];
+    *last(&mut v) = 5;
+    let mut rest: &mut [usize] = &mut v;
+    let mut kept: Option<&mut [usize]> = None;
+    while !rest.is_empty() {
+        let (a, b) = rest.split_at_mut(1);
+        if let Some(before) = kept { before[0] += a[0]; }
+        rest = b;
+        kept = Some(a);
+    }
+    kept.unwrap()[0] += 1;
+    assert_eq!((v[0], v[1], v[2]), (5, 7, 6));
+    0
+}

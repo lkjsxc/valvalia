@@ -1,0 +1,15 @@
+// expect: value 0
+// `zip` advances the right side only if the left side gave an item.
+pub fn probe() -> i32 {
+    let a = vec![1usize, 2];
+    let mut b = vec![10usize, 20];
+    for (x, y) in a.iter().zip(b.iter_mut()) { *y += *x; }
+    assert_eq!((b[0], b[1]), (11, 22));
+    let mut pairs = a.iter().zip(&mut b);
+    let p = pairs.next().unwrap();
+    let q = pairs.next().unwrap();
+    *p.1 += *q.1;
+    *q.1 += *p.1;
+    assert_eq!((b[0], b[1]), (33, 55));
+    0
+}

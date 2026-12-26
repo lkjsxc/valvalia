@@ -1,0 +1,17 @@
+// expect: value 0
+// One arm exchanges parts of two owners. Each owner is divided again.
+pub fn probe() -> i32 {
+    let mut v = vec![1usize, 2, 3, 4];
+    let mut w = vec![5usize, 6, 7, 8];
+    let n = v.len();
+    let (mut a, mut b) = v.split_at_mut(2);
+    let (mut c, mut d) = w.split_at_mut(2);
+    if n > 3 { let t = a; a = c; c = t; }
+    a[0] += 1;
+    b[0] += 1;
+    c[0] += 2;
+    d[0] += 2;
+    a[0] += 1;
+    assert_eq!((v[0], v[2], w[0], w[2]), (3, 4, 7, 9));
+    0
+}

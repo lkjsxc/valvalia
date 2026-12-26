@@ -1,0 +1,17 @@
+// expect: value 8
+// As reject_kept_copied.vva, but the number is copied before the item is used again.
+struct Item<'a> { inner: &'a usize, count: usize }
+fn inner<'x, 'a>(item: &'x mut Item<'a>) -> &'x usize { item.count += 1; item.inner }
+pub fn probe() -> usize {
+    let (a, b) = (5usize, 6usize);
+    let mut v = vec![Item { inner: &a, count: 1 }, Item { inner: &b, count: 2 }];
+    let n = v.len();
+    let mut it = v.iter_mut();
+    let (mut now, next) = (it.next().unwrap(), it.next().unwrap());
+    let (mut old, mut copied): (Option<&mut Item>, usize) = (None, 0);
+    if n == 2 { copied = *inner(&mut *now); } else { old = Some(now); now = next; }
+    now.count += 1;
+    let seen = copied;
+    if let Some(old) = old { old.count += 1; }
+    seen + v[0].count
+}

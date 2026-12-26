@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// Each pass starts again at the first item, so the kept one is lent twice.
+pub fn probe() -> usize {
+    let mut v = vec![3usize, 2, 7];
+    let mut last: Option<&mut usize> = None;
+    let mut n = 0;
+    while n < 2 {
+        n += 1;
+        let mut it = v.iter_mut();
+        let x = it.next().unwrap();
+        if let Some(y) = last { *y += *x; }
+        last = Some(x);
+    }
+    v[0]
+}

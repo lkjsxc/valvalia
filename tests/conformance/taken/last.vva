@@ -1,5 +1,5 @@
-// expect: reject E_BORROW
-// An item stays live across a pass.
+// expect: value 3
+// An item stays live across a pass: the header names the item and the rest as two parts.
 struct M<'a> { rest: Option<&'a mut [usize]> }
 impl<'a> Iterator for M<'a> {
     type Item = &'a mut usize;
@@ -18,4 +18,3 @@ pub fn probe() -> usize {
     while let Some(x) = m.next() { keep = Some(x); }
     *keep.unwrap()
 }
-// diagnostic: 18:25: E_BORROW m.rest::Some.0 conflicts with exclusive borrow held by keep::Some.0 (created at 18:48)

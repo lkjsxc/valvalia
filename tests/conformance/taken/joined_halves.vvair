@@ -1,0 +1,87 @@
+valvalia-ir 1
+# expect: value 0
+# Each branch keeps one half and returns the other. The join names both halves
+# again, so one return after it is enough.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "[usize]" slice shared 4
+type "&mut [usize]" ref mut 7
+type "Rest" enum move
+variant "None"
+variant "Some" "0" 8
+endtype
+type "M" struct move "rest" 9
+type "&mut M" ref mut 10
+type "&mut Rest" ref mut 9
+type "(h,t)" struct move "0" 8 "1" 8
+type "&mut usize" ref mut 4
+type "Item" enum move
+variant "None"
+variant "Some" "0" 14
+endtype
+type "[usize;3]" array 4 3
+type "&mut [usize;3]" ref mut 16
+fn "next" 2 15
+return-leaf 0 variant 1 0 taken 0 deref field 0 variant 1 0
+local "self" 11 let
+local "left" 1 let
+local "slot" 12 let
+local "none" 9 let
+local "old" 9 let
+local "some" 1 let
+local "r" 8 let
+local "one" 4 let
+local "pair" 13 let
+local "h" 8 let
+local "t" 8 let
+local "filled" 9 let
+local "old2" 9 let
+local "zero" 4 let
+local "x" 14 let
+local "result" 15 let
+local "kept" 8 mut
+local "given" 8 mut
+@1 borrow 2 mut 0 deref field 0
+@2 variant 3 0
+@3 intrinsic 4 "replace" 2 3
+@4 tag-test-place 5 1 4
+@5 if 5
+@6 read 6 move 4 variant 1 0
+@7 drop 4
+@8 int 7 1
+@9 intrinsic 8 "split_at_mut" 6 7
+@10 read 9 move 8 field 0
+@11 read 10 move 8 field 1
+@12 drop 8
+@13 if 1
+@14 assign 9 16
+@15 assign 10 17
+@16 else
+@17 assign 10 16
+@18 assign 9 17
+@19 end
+@20 variant 11 1 16
+@21 borrow 2 mut 0 deref field 0
+@22 intrinsic 12 "replace" 2 11
+@23 drop 12
+@24 int 13 0
+@25 borrow 14 mut 17 deref index 13
+@26 drop 13
+@27 drop 17
+@28 variant 15 1 14
+@29 drop 0
+@30 return 15
+@31 else
+@32 trap "empty"
+@33 end
+endfn
+fn "probe" 0 4
+local "n" 4 let
+@1 int 0 0
+@2 return 0
+endfn

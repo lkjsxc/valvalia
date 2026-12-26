@@ -1,0 +1,32 @@
+// expect: value 0
+// Only one arm takes an item. The item and the rest stay apart after the branch.
+struct Items<'a> { rest: Option<&'a mut [usize]> }
+impl<'a> Items<'a> {
+    fn next(&mut self) -> Option<&'a mut usize> {
+        let rest = self.rest.take()?;
+        if rest.is_empty() { return None; }
+        let (first, tail) = rest.split_at_mut(1);
+        self.rest = Some(tail);
+        Some(&mut first[0])
+    }
+    fn maybe(&mut self, go: bool) -> Option<&'a mut usize> { if go { self.next() } else { None } }
+}
+pub fn probe() -> i32 {
+    let mut v = vec![1usize, 2];
+    let mut items = Items { rest: Some(&mut v) };
+    let none = items.maybe(false);
+    let a = items.maybe(true).unwrap();
+    let b = items.maybe(true).unwrap();
+    *a += *b;
+    *b += *a;
+    assert_eq!((none.is_none(), v[0], v[1]), (true, 3, 5));
+    let mut w = vec![1usize, 2, 3];
+    let mut it = w.iter_mut();
+    let a = if it.len() == 3 { it.next() } else { it.next_back() };
+    let b = it.next().unwrap();
+    let a = a.unwrap();
+    *a += *b;
+    *b += *a;
+    assert_eq!((w[0], w[1], w[2]), (3, 5, 3));
+    0
+}
