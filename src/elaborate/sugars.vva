@@ -3,6 +3,37 @@ use super::{Builder, Result, a, err, ir};
 use std::collections::BTreeMap;
 
 impl Builder<'_, '_> {
+    // Keep the replacement variant visible at the call site. The checker
+    // must be able to prove cleanup using this body alone, even after reuse.
+    fn linear_take_variant(&self, source: usize, dst: usize, args: &[usize]) -> Option<usize> {
+        let method = &self.compiler.source.functions[source];
+        if method.name != "take" || method.module != "$std::prelude" || args.len() != 1 { return None; }
+        let result = self.function.locals[dst].ty;
+        let receiver = self.function.locals[args[0]].ty;
+        if !matches!(self.compiler.types[receiver].kind, ir::TypeKind::Ref { inner, mutable: true } if inner == result) {
+            return None;
+        }
+        let owner = self.compiler.nominal_declaration(result)?;
+        if self.compiler.source.declarations[owner].name != "$std::prelude::Option"
+            || !self.compiler.contains_owner_or_view(result, true) { return None; }
+        let ir::TypeKind::Enum { variants, .. } = &self.compiler.types[result].kind else { return None; };
+        variants.iter().position(|variant| variant.name == "None" && variant.fields.is_empty())
+    }
+
+    pub(super) fn emit_source_call(&mut self, source: usize, call: ir::Op, line: usize) {
+        if let ir::Op::Call { dst, args, .. } = &call {
+            if let Some(variant) = self.linear_take_variant(source, *dst, args) {
+                let ty = self.function.locals[*dst].ty;
+                let empty = self.temp(ty);
+                self.emit(ir::Op::Variant { dst: empty, variant, fields: Vec::new() }, line);
+                self.emit(ir::Op::Intrinsic { dst: *dst, name: ir::IntrinsicOp::Replace,
+                    args: vec![args[0], empty] }, line);
+                return;
+            }
+        }
+        self.emit(call, line);
+    }
+
     // `?` on Result converts a differing error when From<input> is proved for
     // the function's error type, exactly as an ordinary F::from call would.
     fn from_evidence(&mut self, input: usize, output: usize, span: a::Span) -> Result<bool> {

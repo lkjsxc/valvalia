@@ -1,0 +1,11 @@
+// expect: reject E_OBLIGATION
+linear struct Ticket { n: usize }
+impl Ticket {
+    fn new(n: usize) -> Self { Self { n } }
+    fn settle(self) -> usize { let Ticket { n } = self; n }
+}
+pub fn probe() -> usize {
+    let mut slot: Option<Ticket> = None;
+    let old = std::mem::replace(&mut slot, Some(Ticket::new(3)));
+    match old { Some(t) => t.settle(), None => 0 }
+}
