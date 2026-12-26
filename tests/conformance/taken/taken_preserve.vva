@@ -1,0 +1,16 @@
+// expect: value 42
+// witness: {}
+// A separate take cannot erase the exact source of the returned holder.
+fn pick<T, U>(x: T, y: U) -> T {
+    let mut part = Some(y);
+    let _ = part.take();
+    x
+}
+pub fn probe() -> usize {
+    let mut value = 41usize;
+    let mut other = 0usize;
+    let mut slot = Some(&mut value);
+    let holder = pick(&mut slot, &mut other);
+    *holder.take().unwrap() += 1;
+    value
+}
