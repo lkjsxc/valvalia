@@ -2085,6 +2085,10 @@ contain each const parameter, as in
 `impl<T, const N: usize> From<[T; N]> for Vec<T>`. Every standard collection
 [converts from an array](../tests/conformance/trait_paths/arrays.vva) this way,
 also one of [borrowed keys and values](../tests/conformance/trait_paths/borrowed_pairs.vva).
+From a [shared or mutable slice or array reference](../tests/conformance/trait_paths/slice_vec.vva),
+`Vec::from` and `.into()` [clone each element](../tests/conformance/trait_paths/clone_slice_vec.vva)
+into a new vector. The elements [must implement `Clone`](../tests/conformance/trait_paths/reject_slice_into.vva).
+A cloned reference [still borrows its original referent](../tests/conformance/trait_paths/reject_slice_vec_escape.vva).
 Nominal applications retain the defining declaration and every const argument,
 even when a parameter does not affect storage. A type with const parameters can derive `Copy`, `Clone`, the comparisons
 ([cases](../tests/conformance/const_nominal/derives.vva)) and `Default`, which asks nothing of the const parameter

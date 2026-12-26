@@ -255,9 +255,10 @@ fn check_impl(source: &Program, index: usize, owner: usize, position: usize,
     }
     if !implementation.predicates.is_empty()
         || implementation.generics.iter().any(|parameter: &GenericParam| {
-            // Builtin Copy is a property of the element type alone.
+            // The builtin Copy and Clone bounds on the element type
+            // need no substitution of the trait argument's region.
             parameter.bounds.iter().any(|bound| !source.relaxed_bounds.contains(bound)
-                && !plain_parameter(source, *bound, "Copy"))
+                && !plain_parameter(source, *bound, "Copy") && !plain_parameter(source, *bound, "Clone"))
         }) {
         return Err(Diagnostic::new(span, "E_UNSUPPORTED",
             "regional implementation prerequisites require region substitution"));
