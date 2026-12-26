@@ -2839,7 +2839,8 @@ and of an inherent implementation, as in
 argument must come from static data, and an abstract type needs the same bound
 ([values](../tests/conformance/static_bounds/arguments.vva),
 [local](../tests/conformance/static_bounds/reject_local.vva),
-[no bound](../tests/conformance/static_bounds/reject_unbounded.vva)). A function used as a value
+[no bound](../tests/conformance/static_bounds/reject_unbounded.vva)), also where the
+[result holds no view](../tests/conformance/static_bounds/reject_unused_view.vva). A function used as a value
 [takes no views](../tests/conformance/static_bounds/reject_item.vva) there. The views are followed
 in values: an empty one, as `None::<&'a str>`, passes where Rust refuses its type.
 A call whose arguments [do not show the views](../tests/conformance/static_bounds/reject_absent.vva) of `T` is refused,

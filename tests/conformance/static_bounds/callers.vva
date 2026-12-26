@@ -1,0 +1,16 @@
+// expect: value 14
+// witness: {}
+// A caller without a bound of its own proves that of the function it calls.
+fn one<T: 'static>(_value: T) -> i64 { 1 }
+fn earlier<'a>(first: &'a str, second: &'static str) -> &'a str { if one(second) > 0 { first } else { second } }
+fn passed(value: Option<&'static str>) -> Option<&'static str> { let text = value?; if one(text) > 0 { Some(text) } else { None } }
+fn stored(texts: &mut Vec<&'static str>, text: &'static str) -> i64 { texts.push(text); one(text) + texts.len() as i64 }
+fn owned(text: &str) -> i64 { one(text.to_string()) + one(text.len()) }
+pub fn probe() -> i64 {
+    let text = "ab";
+    let call = move || one(text) + one(vec![text]);
+    let mut texts = Vec::new();
+    let mut sum = call() + stored(&mut texts, "c") + owned(text);
+    for item in texts.iter() { sum += one(*item); }
+    sum + earlier("ab", "c").len() as i64 + passed(Some("abc")).unwrap().len() as i64 + one(&5i64) + one("d")
+}

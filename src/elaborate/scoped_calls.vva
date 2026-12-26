@@ -588,6 +588,33 @@ impl Compiler<'_> {
         roots
     }
 
+    /// Functions that give a type with views to a parameter declared `T: 'static`.
+    /// Their calls prove the bound, also in a body without regions of its own.
+    pub(super) fn static_callers(&self) -> BTreeSet<usize> {
+        let mut bounded: BTreeSet<usize> = BTreeSet::new();
+        let mut verified: BTreeSet<usize> = BTreeSet::new();
+        for (function, pending) in &self.pending_functions {
+            let PendingFunction::Source(instance) = pending else { continue; };
+            if super::generic_check::verified_definition(self.source, instance.source) { verified.insert(*function); }
+            for (name, lifetime, _) in crate::generics::type_outlives::declared(self.source, instance.source) {
+                if lifetime == "'static" && instance.substitutions.get(&name).is_some_and(|ty| self.has_view(*ty)) {
+                    bounded.insert(*function);
+                }
+            }
+        }
+        let mut callers = BTreeSet::new();
+        if bounded.is_empty() { return callers; }
+        for (index, function) in self.functions.iter().enumerate() {
+            if verified.contains(&index) { continue; }
+            for instruction in &function.body {
+                if let ir::Op::Call { function: target, .. } = instruction.op {
+                    if bounded.contains(&target) { callers.insert(index); }
+                }
+            }
+        }
+        callers
+    }
+
     /// Whether a body can change a parameter or an annotated local that holds views.
     fn stores_views(&self, index: usize) -> bool {
         let function = &self.functions[index];
