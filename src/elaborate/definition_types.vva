@@ -657,6 +657,8 @@ struct Infer<'a, 'b> {
     projections: Vec<BTreeMap<(a::DeclarationId, Vec<Variable>, String), Variable>>,
     projection_headers: Vec<BTreeSet<(a::DeclarationId, Vec<Variable>, String)>>,
     projection_bindings: BTreeMap<Variable, a::Span>,
+    /// By type, the obligations whose associated type it is.
+    projected_by: Vec<Vec<usize>>,
     trait_headers: Vec<(Variable, a::DeclarationId, Vec<Variable>, BTreeMap<String, Variable>)>,
     /// Bounds of selected implementations that were read to type a literal.
     literal_bounds_read: Vec<(usize, Variable, Vec<Variable>)>,
@@ -747,6 +749,7 @@ impl Infer<'_, '_> {
         self.waiting.push(Vec::new());
         self.projections.push(BTreeMap::new());
         self.projection_headers.push(BTreeSet::new());
+        self.projected_by.push(Vec::new());
         id
     }
     fn unknown(&mut self) -> Variable {
@@ -939,6 +942,8 @@ impl Infer<'_, '_> {
         for id in waiting_b {
             self.enqueue(id);
         }
+        let projected = std::mem::replace(&mut self.projected_by[b], Vec::new());
+        self.projected_by[a].extend_from_slice(&projected);
         let mut equations = Vec::new();
         for (key, value) in std::mem::replace(&mut self.projections[b], BTreeMap::new()) {
             let key = self.projection_key(a, key.0, &key.1, &key.2);
@@ -1159,11 +1164,39 @@ impl Infer<'_, '_> {
         loop {
             let root = self.definition.root(variable);
             match self.shape(root) {
-                None => return self.definition.nodes[root].producers != 0,
+                None => return self.produced(root),
                 Some(Shape::Ref(_, inner) | Shape::Box(inner)) => variable = inner,
                 _ => return false,
             }
         }
+    }
+    /// Whether an operation can still tell this unknown type. An associated type
+    /// waits for the type that it belongs to. With `T: Add<Output = T>` that is
+    /// the same one, and with `T: Tag<Out = U>, U: Tag<Out = T>` each waits for
+    /// the other. Such a circle tells nothing, so an argument has to.
+    fn produced(&self, variable: Variable) -> bool {
+        let first = self.definition.root(variable);
+        if self.definition.nodes[first].producers == 0 { return false; }
+        if self.projected_by[first].is_empty() { return true; }
+        let mut pending = vec![first];
+        let mut seen = BTreeSet::<Variable>::new();
+        while let Some(root) = pending.pop() {
+            if !seen.insert(root) { continue; }
+            let mut receivers: Vec<Variable> = Vec::new();
+            for id in &self.projected_by[root] {
+                if let Some(Obligation::Projection { receiver, .. }) = &self.obligations[*id] {
+                    receivers.push(self.definition.root(*receiver));
+                }
+            }
+            let producers = self.definition.nodes[root].producers;
+            // Nothing makes the type of a receiver yet: a later argument can.
+            if producers == 0 || receivers.len() < producers { return true; }
+            for receiver in receivers {
+                if self.shape(receiver).is_some() { return true; }
+                pending.push(receiver);
+            }
+        }
+        false
     }
     fn incoming_operation(&self, variable: Variable) -> bool {
         let mut pending = vec![variable];
@@ -1173,7 +1206,7 @@ impl Infer<'_, '_> {
             if !seen.insert(root) { continue; }
             match self.shape(root) {
                 None => {
-                    if self.definition.nodes[root].producers != 0 { return true; }
+                    if self.produced(root) { return true; }
                     // A match or block result can still await an arm's producer
                     // through a coercion edge. A later &[T] argument must not
                     // turn that unknown owned Vec<T> result into an unsized [T].
@@ -1420,6 +1453,10 @@ impl Infer<'_, '_> {
             Obligation::Coercion { target, .. } => Some(*target),
             _ => None,
         };
+        if let Obligation::Projection { result, .. } = &obligation {
+            let root = self.root(*result);
+            self.projected_by[root].push(id);
+        }
         self.obligations.push(Some(obligation));
         self.queued.push(false);
         // Register the dependency when created, before another expression asks
@@ -3821,6 +3858,7 @@ pub(super) fn infer(
         projections: Vec::new(),
         projection_headers: Vec::new(),
         projection_bindings: BTreeMap::new(),
+        projected_by: Vec::new(),
         trait_headers: Vec::new(), literal_bounds_read: Vec::new(),
         declared_bounds: Vec::new(),
         cloned_parameters: Vec::new(),
@@ -3994,6 +4032,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             projections: Vec::new(),
             projection_headers: Vec::new(),
             projection_bindings: BTreeMap::new(),
+            projected_by: Vec::new(),
             trait_headers: Vec::new(), literal_bounds_read: Vec::new(),
             declared_bounds: Vec::new(),
             cloned_parameters: Vec::new(),

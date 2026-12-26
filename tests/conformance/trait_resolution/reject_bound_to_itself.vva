@@ -1,0 +1,12 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// Label::Out is another type than Label.
+trait Tag { type Out; }
+struct Label;
+impl Tag for Label { type Out = u64; }
+fn keep<T: Tag<Out = T>>(value: T) -> T { value }
+pub fn probe() -> u64 {
+    let mut list = Vec::new();
+    list.push(keep(Label));
+    list.len() as u64
+}
