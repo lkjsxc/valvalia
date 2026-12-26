@@ -1924,10 +1924,17 @@ Members that the compiler provides
 [keeps the loan](../tests/conformance/trait_paths/reject_provided_loan.vva). They come
 [before a trait's member](../tests/conformance/trait_paths/provided_first.vva) of the same name.
 So do [the methods of `Vec`](../tests/conformance/trait_paths/vector_members.vva), in a call
-[within one receiver form](../tests/conformance/method_forms/vector_trait_forms.vva). A trait's method
+[within one receiver form](../tests/conformance/method_forms/vector_trait_forms.vva), unless the elements
+[fail a bound of the method](../tests/conformance/method_forms/vector_unmet_bounds.vva). On a slice
+such a bound [is an error](../tests/conformance/method_forms/reject_slice_unmet_bound.vva). A trait's method
 named as one that Rust gives `Vec` and the library lacks, such as `capacity`,
 [is refused](../tests/conformance/trait_paths/reject_missing_vector_member.vva), unless its receiver form
-[comes earlier](../tests/conformance/method_forms/vector_trait_forms.vva).
+[comes earlier](../tests/conformance/method_forms/vector_trait_forms.vva). The same holds
+[for String](../tests/conformance/trait_paths/reject_missing_string_member.vva). The methods that Rust
+gives `str` and `[T]`, such as `trim`, `repeat`, `first` and `sort`, come after
+[every trait's method](../tests/conformance/method_forms/view_methods.vva) on String, Vec or an array
+itself. A trait written for `str` or `[T]` competes with them
+[by receiver form](../tests/conformance/method_forms/view_trait_forms.vva).
 `<[T]>::len` and `<Name>::new` name a member
 [of the type in the brackets](../tests/conformance/trait_paths/type_owner.vva). In
 `Option::as_mut(&mut value)` the

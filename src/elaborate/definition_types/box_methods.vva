@@ -92,6 +92,17 @@ impl Infer<'_, '_> {
 
     pub(super) fn box_has_method(&mut self, receiver: Variable, boxed: Variable, name: &str, scope: a::ModuleId, span: a::Span)
         -> Result<bool> {
+        self.has_member(receiver, boxed, name, true, scope, span)
+    }
+
+    /// The same without the methods of what the type dereferences to.
+    pub(super) fn owns_method(&mut self, receiver: Variable, base: Variable, name: &str, scope: a::ModuleId, span: a::Span)
+        -> Result<bool> {
+        self.has_member(receiver, base, name, false, scope, span)
+    }
+
+    fn has_member(&mut self, receiver: Variable, boxed: Variable, name: &str, views: bool, scope: a::ModuleId, span: a::Span)
+        -> Result<bool> {
         let mut owners = vec![boxed];
         if self.implementations.reference_method(name) {
             let mut owner = receiver;
@@ -104,7 +115,8 @@ impl Infer<'_, '_> {
             let head = match &head { Some(head) => Some(head.as_str()), None => None };
             for candidate in candidates(self.source, self.implementations, head, name) {
                 if at != 0usize && !authored(self.source, candidate)
-                    || super::super::box_methods::library_view(self.source, candidate, name) { continue; }
+                    || super::super::box_methods::library_view(self.source, candidate, name)
+                    || !views && super::super::methods::view_member(self.source, candidate, name) { continue; }
                 if !self.visible_trait(candidate, scope, span) || self.blanket_excluded(candidate, owner)?
                     || self.boxed_excluded(candidate, owner)? { continue; }
                 match self.implementation_environment(candidate, owner)? {

@@ -1,0 +1,21 @@
+// expect: value 1111
+// witness: {}
+// A trait written for the view competes with the view's own methods only, by receiver form.
+trait Text { fn make_ascii_uppercase(&self) -> usize; fn trim(&self) -> usize; }
+impl Text for str {
+    fn make_ascii_uppercase(&self) -> usize { 7 }
+    fn trim(&self) -> usize { 8 }
+}
+trait Row { fn sort(&self) -> usize; fn first(&self) -> usize; }
+impl Row for [usize] { fn sort(&self) -> usize { 9 } fn first(&self) -> usize { 10 } }
+fn digit(holds: bool, place: usize) -> usize { if holds { place } else { 0 } }
+pub fn probe() -> usize {
+    let mut text = String::from(" a");
+    text.push('b');
+    let mut total = digit(text.make_ascii_uppercase() == 7 && text == " ab", 1);
+    total += digit(text.trim() == "ab" && text.as_str().trim() == "ab", 10);
+    let mut row = vec![3usize, 1];
+    row.push(2);
+    total += digit(row.sort() == 9 && row == vec![3, 1, 2], 100);
+    total + digit(row.first() == Some(&3) && row[..].first() == Some(&3), 1000)
+}

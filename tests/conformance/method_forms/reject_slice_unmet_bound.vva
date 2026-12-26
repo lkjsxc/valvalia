@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT
+// Rust writes the bounds of a slice's method on the method, so one that the elements
+// fail does not leave the name to a trait's.
+struct Plain(usize);
+trait Alt { fn sort(&mut self); }
+impl Alt for [Plain] { fn sort(&mut self) { self[0].0 = 9; } }
+pub fn probe() -> usize {
+    let mut row = vec![Plain(1)];
+    row[..].sort();
+    row[0].0
+}

@@ -5,7 +5,7 @@
 //! the selected method then borrows the target exclusively.
 use super::{Builder, Result, a, box_methods, err, ir, methods};
 use super::generic_check::BuiltinMethod;
-use super::reference_methods::{Supplied, supplied};
+use super::reference_methods::{Supplied, supplied, view_rank};
 
 /// The number of calls after which a chain is refused.
 pub(super) const LIMIT: usize = 32usize;
@@ -102,6 +102,15 @@ impl Builder<'_, '_> {
             || self.referent_rank(base, &[false; 0], name, expression, span)?.is_some())
     }
 
+    /// Whether the methods of this name here all belong to what the type
+    /// dereferences to.
+    fn only_view_methods(&mut self, original: usize, name: &str, expression: a::ExprId, span: a::Span) -> Result<bool> {
+        let (_, base) = self.stripped(original);
+        if BuiltinMethod::named(name).is_some()
+            || self.reference_method_selection(original, name, expression, span)?.is_some() { return Ok(false); }
+        Ok(self.referent_rank(base, &[false; 0], name, expression, span)?.is_none_or(|(rank, _)| rank == view_rank(&[false; 0])))
+    }
+
     /// The dereferences to a type that lacks this method and reaches one that
     /// has it by calls. None leaves the lookup, and its diagnostic, here.
     pub(super) fn called_step(&mut self, original: usize, name: &str, expression: a::ExprId, span: a::Span)
@@ -112,7 +121,7 @@ impl Builder<'_, '_> {
             || self.library_string(base, span);
         if viewed {
             let kind = methods::receiver(&self.compiler.types[base].kind);
-            if supplied(kind, name) != Supplied::Never { return Ok(None); }
+            if !matches!(supplied(kind, name), Supplied::Never | Supplied::View) { return Ok(None); }
         }
         let Some(first) = self.compiler.called_target(base, span)? else { return Ok(None); };
         if viewed {
@@ -120,7 +129,9 @@ impl Builder<'_, '_> {
                 &self.compiler.types, &self.compiler.applications, first, name);
             if !authored_view(self.compiler.source, &implementations) { return Ok(None); }
         }
-        if self.has_method(original, name, expression, span)? { return Ok(None); }
+        // The library's copy of a view's method leaves the choice to the view.
+        let copied = viewed && self.only_view_methods(original, name, expression, span)?;
+        if !copied && self.has_method(original, name, expression, span)? { return Ok(None); }
         let mut seen = vec![base];
         let mut target = first;
         for _ in 0..LIMIT {
