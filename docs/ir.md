@@ -1873,7 +1873,8 @@ Unix send/receive leaves use one ordinary socket byte stream, never Channel's pr
 A host entry returns unit or a scalar. It may take no parameters, a sole World,
 or owned Arguments, Environment, ExitStatus, Stdout/Stdin/Stderr, Unix-connected File, Directory,
 ReadDirectory, ForeignCommand, NullDevice, Listener, Connector, Readiness, Process,
-Clock, Entropy, Stop and Threads parameters.
+Clock, Entropy, Stop, Threads, TemporaryFiles, TcpPort (nonzero) and Image (resolved
+before the entry) parameters.
 The sole World entry declares implicit full authority. A single `threads`
 parameter permits a positive `usize` scheduling width (`--grant NAME=N`),
 defaulting to one. The guest receives an opaque affine token with no width
@@ -2036,8 +2037,9 @@ Each process writes its own `OUTPUT.samples.PID` file. The default `profile`
 report shows function self/inclusive counts and instruction-kind counts.
 
 `--profile-ir PATH` on a profiled build writes the exact IR selected for native
-emission. Emission and serialization use the same checked selection. Rejection
-of an optimization candidate selects the original program for both outputs.
+emission. Emission and serialization use the same checked selection. If the final
+selection is the original program, because [every candidate was refused](#rechecked-optimization-and-prior-proofs),
+both outputs hold the original.
 Ordinary `ir` output continues to describe the original admitted program.
 
 A companion request bypasses the early whole-image memo return. Frontend,
