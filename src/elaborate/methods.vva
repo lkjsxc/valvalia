@@ -39,7 +39,7 @@ pub(super) fn method_owner(source: &a::Program, implementation: usize, name: &st
         || supplier.starts_with("$std::str::") || supplier == "$std::iter::IterSource") { return Owner::Trait; }
     let own = match head {
         "Vec" => vector_member(name),
-        "[T; N]" => name == "map",
+        "[T; N]" => matches!(name, "as_mut_slice" | "as_slice" | "map"),
         "$std::string::String" => false,
         "[T]" | "str" => true,
         _ => return Owner::Trait,

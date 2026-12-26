@@ -196,6 +196,17 @@ impl<T> VecPaths<T> for Vec<T> {
     fn as_mut_slice<'a>(&'a mut self) -> &'a mut [T] { self.as_mut_slice() }
 }
 
+/// The same for an array: `<[usize; 2]>::as_slice(&pair)`.
+#[doc(hidden)]
+pub trait ArrayPaths<T> {
+    fn as_slice<'a>(&'a self) -> &'a [T];
+    fn as_mut_slice<'a>(&'a mut self) -> &'a mut [T];
+}
+impl<T, const N: usize> ArrayPaths<T> for [T; N] {
+    fn as_slice<'a>(&'a self) -> &'a [T] { self.as_slice() }
+    fn as_mut_slice<'a>(&'a mut self) -> &'a mut [T] { self.as_mut_slice() }
+}
+
 /// The same for a slice: `<[usize]>::len(&values)`.
 #[doc(hidden)]
 pub trait SlicePaths<T> {

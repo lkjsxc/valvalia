@@ -9,7 +9,7 @@ pub use crate::sequence::{
     SequencePrefix, SliceClone, SliceCopy, SliceSplitSource, SliceParts, SliceGroups, VecAccess, VecAccessMut, VecClear,
     VecContains, VecExtend, VecMutate, VecRemove, VecSort, VecSortByKey,
     VecReshape, VecResize, VecDedup, VecSortBy, VecSortUnstable, SlicePermute, SliceSort,
-    SliceViews, ArrayMap, SliceSearch, VecExtract, SliceAsciiTrim, SlicePaths, VecPaths,
+    SliceViews, ArrayMap, SliceSearch, VecExtract, SliceAsciiTrim, ArrayPaths, SlicePaths, VecPaths,
 };
 pub use crate::str::{ParseInteger, SplitAsciiWhitespaceSource, TextPaths, TextView};
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
