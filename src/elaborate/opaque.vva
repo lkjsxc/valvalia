@@ -182,6 +182,7 @@ impl Compiler<'_> {
         let mut verifier = Compiler::new_with_capture(self.source, self.capture_references)?;
         let (evidence, problems) = super::generic_check::validate_demand(self.source, &mut verifier, definitions)?;
         for (expression, selection) in evidence.methods { self.method_selections.insert(expression, selection); }
+        for (site, steps) in evidence.walks { self.walks.insert(site, steps); }
         self.closures.evidence.extend(evidence.closures);
         for (source, definition) in evidence.types { self.definition_types.insert(source, definition); }
         if let Some(problem) = problems.first() { return Err(problem.clone()); }

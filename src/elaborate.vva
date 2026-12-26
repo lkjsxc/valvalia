@@ -178,6 +178,7 @@ struct Compiler<'a> {
     dyns: dyn_traits::Catalog,
     contracts: Option<generic_check::Contracts>,
     method_selections: generic_check::MethodSelections,
+    walks: generic_check::Walks,
     definition_types: BTreeMap<usize, definition_types::DefinitionTypes>,
     capture_references: bool,
     semantic_evidence: Option<semantic::Evidence>,
@@ -617,6 +618,7 @@ fn infer_demanded_definitions(
             for (expression, method) in evidence.methods {
                 compiler.method_selections.insert(expression, method);
             }
+            for (site, steps) in evidence.walks { compiler.walks.insert(site, steps); }
             for (function, definition) in evidence.types {
                 compiler.definition_types.insert(function, definition);
             }
@@ -842,6 +844,7 @@ fn elaborate_definitions(
     c.semantic_evidence = structural.take();
     c.container_evidence = footprint.take();
     c.method_selections = evidence.methods;
+    c.walks = evidence.walks;
     c.definition_types = evidence.types;
     c.closures.evidence = evidence.closures;
     instantiate_type_headers(source, &mut c, all_library)?;
@@ -1043,6 +1046,7 @@ impl<'a> Compiler<'a> {
             dyns: dyn_traits::Catalog::default(),
             contracts: None,
             method_selections: BTreeMap::new(),
+            walks: BTreeMap::new(),
             definition_types: BTreeMap::new(),
             capture_references: true,
             semantic_evidence: None,
@@ -3251,7 +3255,7 @@ impl Builder<'_, '_> {
         // A solved target may require a conversion after evaluation. It does
         // not create the place reborrow above: an inferred &mut value moves.
         let span = self.compiler.source.exprs[id].span;
-        let value = self.coerce_value(value, expected.or(inferred), span)?;
+        let value = self.coerce_operand(value, expected, inferred, (id, generic_check::Walk::Operand), span)?;
         if lasts { self.extended.insert(value.0); }
         Ok(value)
     }
@@ -3263,8 +3267,6 @@ impl Builder<'_, '_> {
         let left = self.expr(args[0], first)?;
         // The first operand gives T; the second coerces to it, as in a call.
         let right = self.expr(args[1], Some(left.1))?;
-        let right_span = self.compiler.source.exprs[args[1]].span;
-        let right = self.coerce_value(right, Some(left.1), right_span)?;
         let inner = match self.compiler.types[left.1].kind {
             ir::TypeKind::Ref { inner, mutable: true } if left.1 == right.1 => inner,
             _ => return Err(err(span, "E_TYPE", "swap requires two &mut T of one type")),
@@ -3310,12 +3312,48 @@ impl Builder<'_, '_> {
         }
         false
     }
+    /// The declared conversion of an operand. A generic definition decides how
+    /// many steps lead to the declared referent, and every instance takes them,
+    /// also where its own type is that referent already.
+    /// An argument is late when only its own type completed the parameter.
+    fn coerce_operand(&mut self, value: (usize, usize), declared: Option<usize>, inferred: Option<usize>,
+        site: (a::ExprId, generic_check::Walk), span: a::Span) -> Result<(usize, usize)> {
+        let expected = declared.or(inferred);
+        if self.compiler.contracts.is_none() {
+            let mut recorded = self.compiler.walks.get(&site).copied();
+            if recorded.is_none() && declared.is_some() { recorded = self.compiler.walks.get(&(site.0, generic_check::Walk::Late)).copied(); }
+            if let Some(steps) = recorded {
+                let exclusive = match expected {
+                    Some(target) => match self.compiler.types[target].kind {
+                        ir::TypeKind::Ref { mutable, .. } => Some(mutable),
+                        _ => None,
+                    },
+                    None => None,
+                };
+                if let Some(exclusive) = exclusive {
+                    if matches!(self.compiler.types[value.1].kind, ir::TypeKind::Ref { .. }) {
+                        let place = ir::Place { local: value.0, projections: vec![ir::Projection::Deref] };
+                        let reached = self.walked_reference(value, place, steps, exclusive, span)?;
+                        return self.coerce_value(reached, expected, None, span);
+                    }
+                }
+            }
+        } else {
+            // Only the last elaboration of an operand counts. A late conversion
+            // follows that of the operand itself, so it starts afresh with it.
+            if site.1 == generic_check::Walk::Operand { self.compiler.walks.remove(&site); }
+            self.compiler.walks.remove(&(site.0, generic_check::Walk::Late));
+        }
+        self.coerce_value(value, expected, Some((site, 0usize)), span)
+    }
     // Apply a declared reference conversion after evaluating its operand once.
     // This does not reborrow a source binding that has already been moved.
+    // `site` is the operand and the reference layers already removed from it.
     fn coerce_value(
         &mut self,
         value: (usize, usize),
         expected: Option<usize>,
+        site: Option<((a::ExprId, generic_check::Walk), usize)>,
         span: a::Span,
     ) -> Result<(usize, usize)> {
         if let Some(target) = expected {
@@ -3346,7 +3384,8 @@ impl Builder<'_, '_> {
                                 projections: vec![ir::Projection::Deref],
                             }, span.line)?;
                             self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, span.line);
-                            return self.coerce_value(inner, expected, span);
+                            let site = site.map(|(operand, removed)| (operand, removed + 1usize));
+                            return self.coerce_value(inner, expected, site, span);
                         }
                         let mut inner = have;
                         let mut place = ir::Place {
@@ -3446,56 +3485,20 @@ impl Builder<'_, '_> {
                             );
                             return Ok(result);
                         }
-                        if !want_mut {
-                            if let Some(calls) = self.dereference_calls(inner, want, span)? {
-                                let mut result = self.borrow(place, false, span.line)?;
-                                self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, span.line);
-                                for function in calls {
-                                    let ty = self.compiler.functions[function].result;
-                                    let dst = self.temp(ty);
-                                    self.emit(ir::Op::Call { dst, function, args: vec![result.0] }, span.line);
-                                    result = (dst, ty);
+                        if let Some(steps) = self.referent_walk(inner, want, want_mut, span)? {
+                            if self.compiler.contracts.is_some() {
+                                if let Some((operand, removed)) = site {
+                                    self.compiler.walks.insert(operand, removed + place.projections.len() - 1usize + steps);
                                 }
-                                return self.coerce_value(result, expected, span);
                             }
+                            let reached = self.walked_reference(value, place, steps, want_mut, span)?;
+                            return self.coerce_value(reached, expected, None, span);
                         }
                     }
                 }
             }
         }
         Ok(value)
-    }
-    /// The Deref calls that lead from a declared type to `want`, or to a type
-    /// whose view is `want`. None when no chain of implementations gets there.
-    /// An array is not such a type: as in Rust, unsizing does not follow a call.
-    fn dereference_calls(&mut self, from: usize, want: usize, span: a::Span) -> Result<Option<Vec<usize>>> {
-        let path = self.compiler.names.library_type("ops", "Deref", span)?;
-        let Some(declaration) = path.declaration else { return Ok(None); };
-        let a::Item::Trait(owner) = self.compiler.source.declarations[declaration].item else { return Ok(None); };
-        let identity = crate::generics::TraitIdentity::Declared(owner);
-        let mut calls = Vec::new();
-        let mut seen = vec![from];
-        let mut at = from;
-        loop {
-            if !self.compiler.applications.contains_key(&at)
-                && !matches!(self.compiler.types[at].kind, ir::TypeKind::Struct { .. } | ir::TypeKind::Enum { .. })
-                || !self.compiler.satisfies_identity(at, &identity) { return Ok(None); }
-            let function = self.compiler.deref_instance(at, span)?;
-            calls.push(function);
-            let result = self.compiler.functions[function].result;
-            let Some(next) = self.compiler.pointee(result) else { return Ok(None); };
-            if next == want { return Ok(Some(calls)); }
-            let viewed = match self.compiler.types[want].kind {
-                ir::TypeKind::Str => self.library_string(next, span),
-                ir::TypeKind::Slice { inner, .. } => !self.compiler.applications.contains_key(&next)
-                    && matches!(self.compiler.types[next].kind, ir::TypeKind::Vec { inner: element } if element == inner),
-                _ => false,
-            };
-            if viewed { return Ok(Some(calls)); }
-            if seen.contains(&next) { return Ok(None); }
-            seen.push(next);
-            at = next;
-        }
     }
     fn integer(
         &mut self,
@@ -5426,7 +5429,8 @@ impl Builder<'_, '_> {
                 parameter = self.compiler.resolve(declared, &sub).ok();
             }
             if static_values::declared(self.compiler.source, declared) { self.note_constants(args[i]); }
-            let value = self.expr(args[i], parameter)?;
+            let known = parameter;
+            let value = self.expr(args[i], known)?;
             if !self
                 .compiler
                 .infer_argument_bindings(declared, value.1, &mut sub)?
@@ -5435,7 +5439,8 @@ impl Builder<'_, '_> {
             }
             let parameter = self.compiler.resolve(declared, &sub).ok();
             let argument_span = self.compiler.source.exprs[args[i]].span;
-            let value = self.coerce_value(value, parameter, argument_span)?;
+            let value = if parameter == known { value }
+                else { self.coerce_operand(value, parameter, None, (args[i], generic_check::Walk::Late), argument_span)? };
             self.require_static(declared, value.0, argument_span);
             values.push(value.0);
         }
@@ -6759,6 +6764,7 @@ pub(crate) fn assert_reference_capture() {
         assert!(definitions.verifier.contracts.is_some());
         let mut compiler = definitions.compiler;
         compiler.method_selections = definitions.evidence.methods;
+        compiler.walks = definitions.evidence.walks;
         compiler.definition_types = definitions.evidence.types;
         compiler.closures.evidence = definitions.evidence.closures;
         let removed = compiler.definition_types.remove(&target).unwrap();

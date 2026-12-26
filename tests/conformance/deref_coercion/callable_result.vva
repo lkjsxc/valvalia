@@ -1,0 +1,24 @@
+// expect: value 1111
+// witness: {}
+// A reference that a callable returns converts where another one is declared.
+fn length(text: &str) -> usize { text.len() }
+fn called<F: Fn() -> &'static String>(make: F) -> usize { let text: &str = make(); text.len() }
+fn erased(make: &dyn Fn(usize) -> &'static String) -> usize { length(make(1)) }
+fn opaque<'a>(name: &'a String) -> impl Fn() -> &'a String { move || name }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let name = String::from("abc");
+    let make = || &name;
+    let text: &str = make();
+    if text.len() == 3 { score += 1; }
+    if length(make()) == 3 { score += 10; }
+    let made = opaque(&name);
+    let text: &str = made();
+    if text.len() == 3 { score += 100; }
+    let list = vec![1u64, 2];
+    let items = || &list;
+    let slice: &[u64] = items();
+    if slice.len() == 2 { score += 1000; }
+    score
+}

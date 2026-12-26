@@ -55,6 +55,7 @@ impl Infer<'_, '_> {
                 a::Pattern::Bind { name, .. } => {
                     if seen.insert(name.clone()) {
                         let value = self.operation_type();
+                        self.name_value(value);
                         names.push((name.clone(), value));
                         if self.capture_references {
                             self.definition.semantic_bindings.push((pattern, value));

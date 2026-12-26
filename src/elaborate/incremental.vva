@@ -543,6 +543,7 @@ pub fn resume<F: FnMut(&str)>(source: &a::Program, fingerprint: &Fingerprint, da
     c.image_values.clear();
     c.definition_types = evidence.types;
     c.method_selections = evidence.methods;
+    c.walks = evidence.walks;
     c.closures.evidence = evidence.closures;
     mark("type");
     c.types = original.types; c.functions = original.functions; c.destructors = original.destructors;

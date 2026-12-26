@@ -103,6 +103,14 @@ pub(super) struct MethodSelection {
 
 pub(super) type MethodSelections = BTreeMap<a::ExprId, MethodSelection>;
 
+/// An operand walks to the declared referent. An argument is late if its own
+/// type completed the parameter.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Walk { Operand, Late }
+
+/// How many steps a definition takes there. Every instance takes as many.
+pub(super) type Walks = BTreeMap<(a::ExprId, Walk), usize>;
+
 #[derive(Default)]
 pub(super) struct Contracts {
     pub(super) active_scope: usize,
@@ -142,6 +150,7 @@ pub(super) struct DefinitionEvidence {
     pub(super) template_calls: Vec<super::UnitTemplateCall>,
     pub(super) packages: Vec<ir::PackageTemplate>,
     pub(super) methods: MethodSelections,
+    pub(super) walks: Walks,
     pub(super) types: BTreeMap<usize, super::definition_types::DefinitionTypes>,
     pub(super) closures: super::closures::Evidence,
 }
@@ -226,6 +235,7 @@ fn verify_batch(
                 template_calls: Vec::new(),
                 packages: Vec::new(),
                 methods: MethodSelections::default(),
+                walks: Walks::default(),
                 closures: super::closures::Evidence::default(),
                 types: definitions,
             },
@@ -246,6 +256,7 @@ fn verify_batch(
                 template_calls: Vec::new(),
                 packages: Vec::new(),
                 methods: MethodSelections::default(),
+                walks: Walks::default(),
                 closures: super::closures::Evidence::default(),
                 types: std::mem::replace(&mut compiler.definition_types, BTreeMap::new()),
             },
@@ -504,6 +515,7 @@ fn verify_batch(
             template_calls,
             packages,
             methods: std::mem::replace(&mut compiler.method_selections, BTreeMap::new()),
+            walks: std::mem::replace(&mut compiler.walks, BTreeMap::new()),
             closures: std::mem::replace(
                 &mut compiler.closures.evidence,
                 super::closures::Evidence::default(),
@@ -533,6 +545,7 @@ fn expand_verification_dependencies(
     // specialization must not replace the source definition's dispatch/capture
     // choices that the concrete elaborator later replays.
     let source_methods = compiler.method_selections.clone();
+    let source_walks = compiler.walks.clone();
     let source_closures = compiler.closures.evidence.clone();
     let mut recorded = BTreeSet::<usize>::new();
     for root in roots { recorded.insert(*root); }
@@ -660,6 +673,7 @@ fn expand_verification_dependencies(
         }
     }
     compiler.method_selections = source_methods;
+    compiler.walks = source_walks;
     compiler.closures.evidence = source_closures;
     Ok(())
 }
@@ -683,6 +697,7 @@ impl Compiler<'_> {
         self.dyns = super::dyn_traits::Catalog::default();
         self.contracts = None;
         self.method_selections = BTreeMap::new();
+        self.walks = Walks::default();
         self.definition_types = BTreeMap::new();
         self.closures = super::closures::Catalog::default();
         self.opaque = super::opaque::Catalog::default();
@@ -2162,7 +2177,7 @@ impl super::Builder<'_, '_> {
         if expected.is_none() || written {
             let parameter = self.compiler.resolve(ty, substitutions).ok();
             let span = self.compiler.source.exprs[argument].span;
-            value = self.coerce_value(value, parameter, span)?;
+            if parameter != expected { value = self.coerce_operand(value, parameter, None, (argument, Walk::Late), span)?; }
         }
         Ok(value.0)
     }

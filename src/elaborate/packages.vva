@@ -78,6 +78,7 @@ pub(super) fn prepare_helpers(compiler: &mut Compiler<'_>, roots: &[(usize, Stri
     checked: &mut BTreeSet<usize>, prefix: &str) {
     if roots.is_empty() || !compiler.types.iter().any(|ty| ty.sealed()) { return; }
     let methods = compiler.method_selections.clone();
+    let walks = compiler.walks.clone();
     let closures = compiler.closures.evidence.clone();
     for (root, _) in roots {
         let caller = &compiler.functions[*root];
@@ -103,6 +104,7 @@ pub(super) fn prepare_helpers(compiler: &mut Compiler<'_>, roots: &[(usize, Stri
         }
     }
     compiler.method_selections = methods;
+    compiler.walks = walks;
     compiler.closures.evidence = closures;
 }
 
