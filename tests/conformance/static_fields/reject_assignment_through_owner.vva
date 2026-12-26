@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {}
+struct Record { text: &'static str, number: usize }
+impl Record {
+    fn set(&mut self, text: &str) { self.text = text; }
+}
+pub fn probe() -> usize {
+    let mut record = Record { text: "a", number: 1 };
+    record.set("bc");
+    record.text.len() + record.number
+}

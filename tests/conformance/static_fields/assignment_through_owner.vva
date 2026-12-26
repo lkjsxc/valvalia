@@ -1,0 +1,11 @@
+// expect: value 3
+// witness: {}
+struct Record { text: &'static str, number: usize }
+impl Record {
+    fn set(&mut self) { self.text = "bc"; }
+}
+pub fn probe() -> usize {
+    let mut record = Record { text: "a", number: 1 };
+    record.set();
+    record.text.len() + record.number
+}
