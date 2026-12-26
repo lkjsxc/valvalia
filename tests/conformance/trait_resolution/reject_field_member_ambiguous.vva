@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0221"}
+trait Shelf { type Item; }
+trait Drawer { type Item; }
+struct Books;
+impl Shelf for Books { type Item = i64; }
+impl Drawer for Books { type Item = u8; }
+struct Row<S: Shelf + Drawer> { first: Option<S::Item> }
+pub fn probe() { let _row: Row<Books> = Row { first: None }; }

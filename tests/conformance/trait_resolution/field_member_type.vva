@@ -1,0 +1,32 @@
+// expect: value 46
+// witness: {}
+trait Shelf { type Item; }
+trait Upper: Shelf {}
+trait Slotted<K> { type Item; }
+struct Books;
+impl Shelf for Books { type Item = i64; }
+impl Upper for Books {}
+impl Slotted<u8> for Books { type Item = u16; }
+impl Slotted<i8> for Books { type Item = i64; }
+struct Row<S: Shelf> { first: Option<S::Item>, last: S::Item }
+struct Pair<S: Shelf>(S::Item, S);
+enum Slot<S: Upper> { Full(S::Item), Named { item: S::Item }, Empty }
+struct Stack<S> where S: Shelf { items: Vec<S::Item> }
+struct Chosen<K, S: Slotted<K>> { item: S::Item, key: K }
+fn row<S: Shelf>(first: S::Item, last: S::Item) -> Row<S> { Row { first: Some(first), last } }
+trait Tagged { type Item; }
+impl Tagged for Books { type Item = u8; }
+// Row asks for a Shelf only, so its Item is the one of Shelf.
+fn both<S: Shelf + Tagged>(last: <S as Shelf>::Item) -> Row<S> { Row { first: None, last } }
+fn value(slot: Slot<Books>) -> i64 {
+    match slot { Slot::Full(value) => value, Slot::Named { item } => item, Slot::Empty => 0 }
+}
+pub fn probe() -> i64 {
+    let row = row::<Books>(3, 4);
+    let pair = Pair(6, Books);
+    let pair: Pair<Books> = pair;
+    let stack: Stack<Books> = Stack { items: vec![1] };
+    let chosen: Chosen<u8, Books> = Chosen { item: 8, key: 2 };
+    let slots = value(Slot::Full(5)) + value(Slot::Named { item: 7 }) + value(Slot::Empty);
+    row.first.unwrap() + row.last + pair.0 + slots + stack.items[0] + chosen.item as i64 + chosen.key as i64 + both::<Books>(2).last + 8
+}

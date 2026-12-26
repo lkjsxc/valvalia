@@ -1769,6 +1769,7 @@ checkpoints, while unchanged authenticated images remain reusable.
 [meaning, edits and cache checks](../tools/maybe-sized-test.sh).
 
 Associated equations key on receiver variable, resolved declaring trait, its positional type arguments and member, including inherited members; different trait applications remain distinct.
+In the fields of a struct or enum, `Q::Item` is [the associated type](../tests/conformance/trait_resolution/field_member_type.vva) by the bound of its parameter `Q`.
 Equality bindings such as `Source<Item = i64>` work in generic parameter bounds, parameter where clauses, supertraits and associated-type bounds.
 Nested binding values, repeated equal constraints and sibling generic parameters are supported.
 Cycles consisting only of unresolved projection dependencies are refused; finite relationships such as `A::Next = B, B::Next = A` are supported.

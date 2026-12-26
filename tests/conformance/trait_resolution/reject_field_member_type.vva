@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+trait Shelf { type Item; }
+struct Row<S> { first: Option<S::Item> }
+pub fn probe() {}

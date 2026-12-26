@@ -1930,6 +1930,30 @@ impl Resolver<'_> {
         path.qualification.is_none() && path.declaration.is_none() && !root.starts_with('\'') && self.generic(span, root)
     }
 
+    /// The bounds that the struct or enum written around this place gives its parameter of this name.
+    pub(crate) fn nominal_bounds(&self, name: &str, span: Span) -> Vec<TypeId> {
+        let mut bounds: Vec<TypeId> = Vec::new();
+        for item in &self.program.structs {
+            if in_span(item.span, span) { self.parameter_bounds(name, &item.generics, &item.predicates, &mut bounds); }
+        }
+        for item in &self.program.enums {
+            if in_span(item.span, span) { self.parameter_bounds(name, &item.generics, &item.predicates, &mut bounds); }
+        }
+        bounds
+    }
+
+    fn parameter_bounds(&self, name: &str, parameters: &[GenericParam], predicates: &[WherePredicate], bounds: &mut Vec<TypeId>) {
+        for parameter in parameters {
+            if parameter.name.as_str() == name { bounds.extend_from_slice(&parameter.bounds); }
+        }
+        for predicate in predicates {
+            let Type::Path(target) = &self.program.types[predicate.target].kind else { continue; };
+            if target.name.as_str() == name && target.qualification.is_none() && target.declaration.is_none() {
+                bounds.extend_from_slice(&predicate.bounds);
+            }
+        }
+    }
+
     pub(crate) fn is_type_parameter(&self, path: &Path, span: Span) -> bool {
         !path.name.contains("::") && self.generic_path(path, span)
     }

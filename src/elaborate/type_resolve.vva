@@ -4,7 +4,8 @@
 //! use explicit work frames. In-progress nominal IDs are interned before their
 //! fields, preserving recursive types through indirection without native recursion.
 use super::{Compiler, Result, TypeKey, a, err, ir, is_copy};
-use std::collections::BTreeMap;
+use crate::generics::TraitIdentity;
+use std::collections::{BTreeMap, BTreeSet};
 
 enum Work {
     Source {
@@ -349,6 +350,8 @@ impl Compiler<'_> {
                     let bindings = &work.environments[environment];
                     if path.args.is_empty() && self.names.generic_path(&path, span) {
                         if let Some(value) = bindings.get(&path.name) { work.values.push(*value); continue; }
+                        // The field's own declaration decides, whatever else the caller's bounds declare.
+                        if let Some(value) = self.field_member(&path, bindings, span)? { work.values.push(value); continue; }
                     }
                     if let Some(value) = self.named_family(&path, bindings, span)? {
                         work.values.push(value); continue;
@@ -621,6 +624,36 @@ impl Compiler<'_> {
             }
         }
         Ok(work.values.pop().expect("resolved type"))
+    }
+
+    /// `Q::Item` in a field of a struct or enum is `<Q as Trait>::Item` by the
+    /// bounds of its parameter Q, wherever the field's type is needed.
+    fn field_member(&mut self, path: &a::Path, bindings: &BTreeMap<String, usize>, span: a::Span) -> Result<Option<usize>> {
+        let Some(separator) = path.name.find("::") else { return Ok(None); };
+        let owner = path.name[..separator].to_string();
+        let member = path.name[separator + 2..].to_string();
+        let Some(receiver) = bindings.get(&owner).copied() else { return Ok(None); };
+        let mut pending: Vec<(a::TypeId, BTreeMap<String, usize>)> = Vec::new();
+        for bound in self.names.nominal_bounds(&owner, span) { pending.push((bound, bindings.clone())); }
+        let mut seen = BTreeSet::<TraitIdentity>::new();
+        let mut selected: Option<TraitIdentity> = None;
+        while let Some((bound, environment)) = pending.pop() {
+            let a::Type::Path(bound_path) = self.source.types[bound].kind.clone() else { continue; };
+            if crate::generics::bound_identity(self.source, &bound_path).declaration().is_none() { continue; }
+            let place = self.source.types[bound].span;
+            let identity = self.trait_identity(receiver, &bound_path, &environment, place)?;
+            let Some(index) = identity.declaration() else { continue; };
+            if !seen.insert(identity.clone()) { continue; }
+            let declared = self.trait_environment(receiver, &identity);
+            for parent in &self.source.traits[index].bounds { pending.push((*parent, declared.clone())); }
+            if !self.source.traits[index].associated.iter().any(|item: &a::AssociatedType| item.name.as_str() == member.as_str()) { continue; }
+            if selected.is_some() {
+                return Err(err(span, "E_TRAIT", "associated type name is ambiguous between declared trait bounds"));
+            }
+            selected = Some(identity);
+        }
+        let Some(identity) = selected else { return Ok(None); };
+        Ok(Some(self.associated_family_for_identity(receiver, &identity, &member, &[], span)?))
     }
 
     fn apply_named_type(
