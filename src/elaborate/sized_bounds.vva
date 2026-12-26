@@ -30,6 +30,9 @@ impl Compiler<'_> {
 
     pub(super) fn require_source_sized(&self, ty: usize, span: a::Span) -> Result<()> {
         if self.source_sized(ty) { return Ok(()); }
+        if matches!(self.types[ty].kind, ir::TypeKind::Function { .. }) {
+            return Err(err(span, "E_TYPE", super::BY_VALUE_FUNCTION));
+        }
         if matches!(self.types[ty].kind, ir::TypeKind::Dyn { .. }) {
             return Err(err(span, "E_UNSUPPORTED", "owned dyn values are not implemented; use a borrowed dyn reference"));
         }
