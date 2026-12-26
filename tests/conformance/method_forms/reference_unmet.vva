@@ -1,0 +1,19 @@
+// expect: value 34
+// A reference has a trait only through its own implementation, so `&T` with
+// T = &usize fails the bound and the next reference decides, as in Rust.
+trait Marker {}
+impl Marker for usize {}
+trait Mark { fn mark(self) -> usize; }
+impl Mark for usize { fn mark(self) -> usize { self } }
+impl<T: Marker> Mark for &T { fn mark(self) -> usize { 7 } }
+trait Tag { fn tag(self) -> usize; }
+impl<T> Tag for &T where T: Marker { fn tag(self) -> usize { 5 } }
+trait Seen { fn seen(self) -> usize; }
+struct Row;
+trait Held {}
+impl Held for &Row {}
+impl<T: Held> Seen for &T { fn seen(self) -> usize { 20 } }
+pub fn probe() -> usize {
+    (&&3usize).mark() + (&3usize).mark() - 7 + (&&&3usize).mark() - 7 + 3usize.mark()
+        + (&&3usize).tag() - 1 + (&&Row).seen()
+}

@@ -1,0 +1,7 @@
+// expect: reject E_UNSUPPORTED 7
+// witness: {"rustCode":"E0599"}
+trait Marker {}
+trait Mark { fn mark(self) -> usize; }
+impl<T: Marker> Mark for &T { fn mark(self) -> usize { 7 } }
+// Nothing implements Marker, so no reference has the method.
+pub fn probe() -> usize { (&&3usize).mark() }

@@ -307,6 +307,7 @@ impl Infer<'_, '_> {
         let nominal = match self.shape(receiver) {
             Some(Shape::Nominal(_, _)) => true,
             Some(Shape::Vec(_) | Shape::Slice(_) | Shape::Array(_, _) | Shape::Atom(_) | Shape::Box(_)) => false,
+            Some(Shape::Ref(..)) => return self.reference_lacks(index, parameter, receiver),
             _ => return Ok(false),
         };
         let head = self.shape_head(receiver);
@@ -337,6 +338,33 @@ impl Infer<'_, '_> {
                 if possible { break; }
                 possible = !matches!(self.implementation_environment(candidate, receiver)?, projection_equations::Match::No)
                     && !self.boxed_excluded(candidate, receiver)?;
+            }
+            if !possible { return Ok(true); }
+        }
+        Ok(false)
+    }
+
+    /// Whether a reference surely fails a bound. Only a written implementation or
+    /// a declared bound gives a reference a trait of the program. Rust's library
+    /// has implementations for references that this one lacks, as of Display, so
+    /// a missing one proves nothing for a library trait.
+    fn reference_lacks(&mut self, index: usize, parameter: &str, reference: Variable) -> Result<bool> {
+        for bound in self.written_bounds(index, parameter) {
+            let a::Type::Path(path) = &self.source.types[bound].kind else { continue; };
+            let Some(declaration) = path.declaration else {
+                if self.lacks(reference, &path.name) { return Ok(true); }
+                continue;
+            };
+            let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
+            if self.source.traits[owner].module.starts_with("$std") || self.implementations.accepts_callables(owner)
+                || self.declared_bounds.iter().any(|index| {
+                    let (target, _, _, _) = &self.trait_headers[*index];
+                    self.may_equal_arguments(&[*target], &[reference])
+                }) { continue; }
+            let mut possible = false;
+            for candidate in self.implementations.trait_candidates_by_head(owner, None) {
+                if possible { break; }
+                possible = !matches!(self.implementation_environment(candidate, reference)?, projection_equations::Match::No);
             }
             if !possible { return Ok(true); }
         }

@@ -497,7 +497,10 @@ impl Infer<'_, '_> {
                     projection_equations::Match::Deferred => { uncertain = true; continue; }
                     projection_equations::Match::Yes(environment) => environment,
                 };
-                if contested && self.unmet(candidate, name, &environment)? { continue; }
+                // A candidate whose bounds surely fail does not count, as in the selector.
+                // A blanket by value over a lone reference keeps its error on the bound.
+                if (contested || !universal_by_value(self.source, candidate, name))
+                    && self.unmet(candidate, name, &environment)? { continue; }
                 environment.insert("Self".to_string(), owner);
                 let Some(method) = crate::generics::implementation_method(self.source, candidate, name) else { continue; };
                 let Some(form) = self.receiver_form(method, owner, &environment) else { continue; };

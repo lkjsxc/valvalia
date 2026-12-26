@@ -1,0 +1,10 @@
+// expect: reject E_TYPE 10
+// witness: {"rustAccept":true}
+trait Depth { fn depth() -> usize; }
+impl Depth for usize { fn depth() -> usize { 0 } }
+impl<T: Depth> Depth for &T { fn depth() -> usize { 1 + T::depth() } }
+trait Mark { fn mark(self) -> usize; }
+impl<T: std::fmt::Display + Depth> Mark for &T { fn mark(self) -> usize { T::depth() } }
+// The library has no Display for a reference yet. That is no reason to pass to
+// the next reference, which would give 0. Rust gives 1.
+pub fn probe() -> usize { (&&3usize).mark() }
