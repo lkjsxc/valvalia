@@ -1017,7 +1017,7 @@ mod functions {
                     return Err(fail(&unit.owner.identity, "SOURCE_CONTEXT", "relative include paths need an explicit source-file relocation rule"));
                 }
             }
-            if matches!(node.kind, a::Expr::Return(_) | a::Expr::Try(_) | a::Expr::Diverge(_)
+            if matches!(node.kind, a::Expr::Return(_) | a::Expr::Try(_) | a::Expr::Otherwise { diverges: true, .. }
                 | a::Expr::Break(_) | a::Expr::Continue | a::Expr::Closure { .. }) && terminal != Some(index) {
                 return Err(fail(&unit.owner.identity, "CONTROL", &format!("escaping control or closure needs a decision at {}:{from}..{to}", semantic::quote(&unit.owner.file))));
             }

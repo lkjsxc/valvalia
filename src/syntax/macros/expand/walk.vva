@@ -357,7 +357,7 @@ impl Expander {
             }
             Expr::Repeat { value, count } => { self.expression_node(program, value)?; self.expression_node(program, count)?; }
             Expr::Unary { value, .. } | Expr::Borrow { value, .. } | Expr::Cast { value, .. }
-            | Expr::Field { value, .. } | Expr::Try(value) | Expr::Diverge(value)
+            | Expr::Field { value, .. } | Expr::Try(value) | Expr::Otherwise { value, .. }
             | Expr::Labeled { value, .. } => self.expression_node(program, value)?,
             Expr::Binary { left, right, .. } => { self.expression_node(program, left)?; self.expression_node(program, right)?; }
             Expr::Assign { op, place, value } => {
