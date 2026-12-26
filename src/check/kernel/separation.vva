@@ -10,16 +10,21 @@ pub(super) fn declared(function: &Function) -> bool {
 
 /// This fragment has one group of leaves from one exclusive input leaf. A leaf
 /// is reached through struct fields and enum payloads, and at least two leaves
-/// can exist together.
+/// can exist together. At most one leaf can be shared.
 pub(super) fn valid(types: &[Type], function: &Function, leaves: &[ReturnLeaf]) -> bool {
     if !leaves.iter().any(|leaf| leaf.separated) { return true; }
     let LeafOrigin::Inputs { inputs: selected, .. } = &leaves[0].origin else { return false; };
     if selected.len() != 1usize { return false; }
+    let mut shared = false;
     for leaf in leaves {
         if !leaf.separated || leaf.projections.iter().any(|projection|
             !matches!(projection, Projection::Field(_) | Projection::VariantField(_, _))) { return false; }
         let Some(output) = projected_type(types, function.result, &leaf.projections) else { return false; };
-        if !matches!(types[output].kind, TypeKind::Ref { mutable: true, .. }) { return false; }
+        let TypeKind::Ref { mutable, .. } = types[output].kind else { return false; };
+        if !mutable {
+            if shared { return false; }
+            shared = true;
+        }
         let LeafOrigin::Inputs { inputs, exact: false } = &leaf.origin else { return false; };
         if inputs.len() != 1usize { return false; }
         let input = &inputs[0];
@@ -53,21 +58,13 @@ pub(super) fn fresh_site(state: &State, site: usize, line: usize) -> Result<(), 
     Ok(())
 }
 
-/// The input provenance was mapped normally. Only the current call creates
-/// these identities; no callee site or producer label crosses the boundary.
-pub(super) fn instantiate(
-    function: &Function, value: &mut Provenance, site: usize,
-) {
-    let Some(ReturnSource::Leaves(leaves)) = &function.return_source else { return; };
-    for side in 0usize..leaves.len() {
-        if !leaves[side].separated { continue; }
-        for at in 0usize..value.loans.len() {
-            if value.loans[at].holder.projections != leaves[side].projections { continue; }
-            for source in 0usize..value.loans[at].sources.len() {
-                value.loans[at].sources[source].exact = false;
-                value.loans[at].sources[source].partitions.push((site, side));
-            }
-        }
+/// Split the mapped input before a shared result retains its exclusive
+/// footprint. That footprint still conflicts with the owner, but its
+/// sibling has a different edge at this call. No callee site crosses it.
+pub(super) fn instantiate(loan: &mut Loan, site: usize, side: usize) {
+    for source in 0usize..loan.sources.len() {
+        loan.sources[source].exact = false;
+        loan.sources[source].partitions.push((site, side));
     }
 }
 
