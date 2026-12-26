@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+trait Read<K> { fn get(&self, key: K) -> usize; }
+struct Row<T>(T);
+impl Read<usize> for Row<usize> {
+    fn get(&self, key: usize) -> usize { key + 1 }
+}
+fn calc<T: Clone>(row: &Row<T>) -> usize where Row<T>: Read<T> {
+    row.get(row.0.clone())
+}
+pub fn probe() -> usize { calc::<u8>(&Row(4u8)) }

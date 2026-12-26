@@ -113,6 +113,8 @@ pub(super) struct Contracts {
     pub(super) active_scope: usize,
     pub(super) rigid: BTreeMap<usize, BTreeSet<TraitIdentity>>,
     pub(super) member_view_owners: BTreeSet<usize>,
+    // A predicate on S<T> supplies trait evidence without making S<T> opaque.
+    pub(super) compound: BTreeMap<usize, BTreeSet<TraitIdentity>>,
     pub(super) type_outlives: BTreeMap<usize, BTreeSet<crate::check::scoped::Region>>,
     // (rigid receiver, trait) -> the regions its lifetime parameters stand for.
     pub(super) trait_lifetimes: BTreeMap<(usize, usize), BTreeMap<String, crate::check::scoped::Region>>,
@@ -840,7 +842,8 @@ impl Compiler<'_> {
             }
             if retained { continue; }
             let contracts = self.contracts.as_mut().unwrap();
-            contracts.rigid.get_mut(&receiver).unwrap().remove(&identity);
+            if let Some(bounds) = contracts.rigid.get_mut(&receiver) { bounds.remove(&identity); }
+            if let Some(bounds) = contracts.compound.get_mut(&receiver) { bounds.remove(&identity); }
             contracts.traits.remove(&(receiver, identity.clone()));
             let mut removed: Vec<(usize, TraitIdentity, String)> = Vec::new();
             for key in contracts.equalities.keys() {
@@ -954,7 +957,9 @@ impl Compiler<'_> {
     ) -> Result<()> {
         let predicates = self.assume_bound_with_equalities(ty, first, substitutions, true)?;
         for (predicates, environment) in predicates { self.assume_where_predicates(&predicates, &environment)?; }
-        let identities = self.contracts.as_ref().unwrap().rigid.get(&ty).unwrap().clone();
+        let contracts = self.contracts.as_ref().unwrap();
+        let identities = if let Some(bounds) = contracts.rigid.get(&ty) { bounds.clone() }
+            else { contracts.compound.get(&ty).unwrap().clone() };
         let span = self.source.types[first].span;
         for identity in identities { self.trait_argument_contract(ty, &identity, span)?; }
         Ok(())
@@ -1008,14 +1013,19 @@ impl Compiler<'_> {
             if !seen.insert(identity.clone()) { continue; }
             pending.extend_from_slice(&waiting);
             waiting.clear();
-            let inserted = self
-                .contracts
-                .as_mut()
-                .unwrap()
-                .rigid
-                .get_mut(&ty)
-                .unwrap()
-                .insert(identity.clone());
+            let rigid = self.contracts.as_ref().unwrap().rigid.contains_key(&ty);
+            if !rigid && identity.declaration().is_none() {
+                // A builtin supertrait cannot change a compound type's representation.
+                if equalities { self.check_type_bound(ty, id, &inherited_substitutions, node.span)?; }
+                continue;
+            }
+            let contracts = self.contracts.as_mut().unwrap();
+            let inserted = if rigid {
+                contracts.rigid.get_mut(&ty).unwrap().insert(identity.clone())
+            } else {
+                if !contracts.compound.contains_key(&ty) { contracts.compound.insert(ty, BTreeSet::new()); }
+                contracts.compound.get_mut(&ty).unwrap().insert(identity.clone())
+            };
             if !inserted && !equalities {
                 continue;
             }

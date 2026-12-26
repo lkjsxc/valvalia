@@ -1950,6 +1950,12 @@ Implementation signature proofs normalize qualified equality values for the
 current receiver. A qualified equality value requiring a separate concrete
 implementation may remain a located refusal.
 
+A [declared trait bound on a compound type](../tests/conformance/pass/where_compound.vva)
+such as `where Row<T>: Read<T>` is available while checking a generic definition.
+The bound applies to that exact receiver and trait application. Each use must
+prove it after substitution. A fully concrete target still needs evidence at
+the definition. Builtin properties of a compound type follow its structure.
+
 Associated and concrete type predicates apply to functions, nominal types, aliases,
 traits and implementations. A method implementation cannot strengthen its declared
 predicate. Invalid concrete predicates and missing trait/member evidence reject
@@ -2079,8 +2085,7 @@ normalize to one parameter are supported in those patterns. Selection validates
 the normalized receiver and trait arguments after expanding aliases and omitted
 type defaults; a supplied argument replaces its unused default.
 Where predicates whose written target contains a symbolic array length also
-remain a located boundary: the current predicate engine introduces assumptions
-for direct rigid types, while compound targets require concrete trait evidence.
+remain a located boundary.
 Queries retain written const parameters and symbolic array lengths, report const
 parameters as `usize`, and identify references in both type and value positions.
 Checked const-parameter renames update those references when the replacement

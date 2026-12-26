@@ -202,9 +202,9 @@ impl Compiler<'_> {
             let target = self.resolve(predicate.target, substitutions);
             self.contracts.as_mut().unwrap().active_where_predicates.remove(&predicate.target);
             let receiver = target?;
-            let rigid = self.contracts.as_ref().unwrap().rigid.contains_key(&receiver);
+            let dependent = self.depends_on_rigid(receiver);
             self.contracts.as_mut().unwrap().active_where_predicates.insert(predicate.target);
-            let result = self.assume_where_bounds(predicate, receiver, rigid, substitutions);
+            let result = self.assume_where_bounds(predicate, receiver, dependent, substitutions);
             self.contracts.as_mut().unwrap().active_where_predicates.remove(&predicate.target);
             result?;
         }
@@ -218,9 +218,9 @@ impl Compiler<'_> {
         substitutions: &BTreeMap<String, usize>,
         equalities: bool,
     ) -> Result<()> {
-        if !self.contracts.as_ref().unwrap().rigid.contains_key(&receiver) { return Ok(()); }
+        if !self.depends_on_rigid(receiver) { return Ok(()); }
         for bound in &predicate.bounds {
-            if !self.is_callable_bound(*bound) {
+            if !self.is_callable_bound(*bound) && self.where_assumption(receiver, *bound) {
                 let _ = self.assume_bound_with_equalities(receiver, *bound, substitutions, equalities)?;
             }
         }
@@ -238,15 +238,25 @@ impl Compiler<'_> {
         Ok(())
     }
 
+    // The target of a declared trait premise may be built from a parameter.
+    // Builtin properties and callable shapes of compound types still follow
+    // their actual structure, including field layout and Copy behavior.
+    fn where_assumption(&self, receiver: usize, bound: a::TypeId) -> bool {
+        if self.contracts.as_ref().unwrap().rigid.contains_key(&receiver) { return true; }
+        let a::Type::Path(path) = &self.source.types[bound].kind else { return false; };
+        !self.is_callable_bound(bound)
+            && crate::generics::bound_identity(self.source, path).declaration().is_some()
+    }
+
     fn assume_where_bounds(
         &mut self,
         predicate: &a::WherePredicate,
         receiver: usize,
-        rigid: bool,
+        dependent: bool,
         substitutions: &BTreeMap<String, usize>,
     ) -> Result<()> {
         for bound in &predicate.bounds {
-            if rigid {
+            if dependent && self.where_assumption(receiver, *bound) {
                 self.assume_bound(receiver, *bound, substitutions)?;
             } else {
                 self.check_where_bound(receiver, *bound, substitutions, predicate.span)?;
