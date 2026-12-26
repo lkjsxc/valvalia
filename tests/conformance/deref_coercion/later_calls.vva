@@ -1,0 +1,67 @@
+// expect: value 11111111
+// witness: {}
+// Each use of a named value makes its own calls, at that use and in its order.
+// Within one statement the declared type reaches the operand itself.
+use std::cell::Cell;
+use std::ops::{Deref, DerefMut};
+
+struct Core(u64);
+struct Logged<'a> { log: &'a Cell<u64>, core: Core }
+impl<'a> Deref for Logged<'a> {
+    type Target = Core;
+    fn deref(&self) -> &Core { self.log.set(self.log.get() * 10 + 1); &self.core }
+}
+impl<'a> DerefMut for Logged<'a> {
+    fn deref_mut(&mut self) -> &mut Core { self.log.set(self.log.get() * 10 + 2); &mut self.core }
+}
+
+fn first<U>(value: U, _rest: u64) -> U { value }
+fn read(core: &Core) -> u64 { core.0 }
+fn bump(core: &mut Core) { core.0 += 1; }
+fn note(log: &Cell<u64>) -> u64 { log.set(log.get() * 10 + 9); 0 }
+fn unused(logged: &mut Logged<'_>, wanted: bool) -> u64 {
+    let value = first(logged, 0);
+    if wanted { let core: &mut Core = value; return core.0; }
+    0
+}
+fn generic<T: Deref<Target = Core>>(value: &T, log: &Cell<u64>) -> u64 {
+    let make = || value;
+    let made = make();
+    note(log);
+    let core: &Core = made;
+    core.0
+}
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let log = Cell::new(0u64);
+    let mut logged = Logged { log: &log, core: Core(3) };
+    let value = first(&mut logged, 0);
+    note(&log);
+    bump(value);
+    bump(value);
+    if log.replace(0) == 922 { score += 1; }
+    let looped = loop { break &mut logged; };
+    note(&log);
+    bump(looped);
+    if log.replace(0) == 92 { score += 10; }
+    let exclusive = &mut logged;
+    let make = move || exclusive;
+    let made = make();
+    note(&log);
+    let core: &mut Core = made;
+    core.0 += 1;
+    if log.replace(0) == 92 { score += 100; }
+    if unused(&mut logged, false) == 0 && log.replace(0) == 0 { score += 1000; }
+    let shared = match score { 0 => panic!(), _ => &logged };
+    if read(shared) + read(shared) == 14 && log.replace(0) == 11 { score += 10000; }
+    let make = || &logged;
+    make();
+    make();
+    let core: &Core = make();
+    if core.0 == 7 && log.replace(0) == 1 { score += 100000; }
+    if generic(&logged, &log) == 7 && log.replace(0) == 91 { score += 1000000; }
+    let core: &Core = first(&logged, note(&log));
+    if core.0 == 7 && log.replace(0) == 19 { score += 10000000; }
+    score
+}
