@@ -1,0 +1,24 @@
+// expect: value 42
+// witness: {}
+use std::collections::BTreeMap;
+pub fn probe() -> usize {
+    let mut map = BTreeMap::from([(3usize, 15usize), (2, 12), (1, 9), (0, 7)]);
+    map.remove(&0);
+    let mut entries = map.iter_mut();
+    assert_eq!(entries.len(), 3);
+    let (a, x) = entries.next().unwrap();
+    let (c, z) = entries.next_back().unwrap();
+    assert_eq!(entries.len(), 1);
+    let (b, y) = entries.next_back().unwrap();
+    assert!(entries.next().is_none());
+    assert!(entries.next_back().is_none());
+    drop(entries);
+    assert_eq!((*a, *b, *c), (1, 2, 3));
+    *x += *b;
+    *y += *c;
+    *z += *a;
+    assert_eq!(map[&1], 11);
+    assert_eq!(map[&2], 15);
+    assert_eq!(map[&3], 16);
+    map[&1] + map[&2] + map[&3]
+}

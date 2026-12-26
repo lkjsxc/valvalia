@@ -1,0 +1,27 @@
+// expect: value 45
+// witness: {}
+use std::collections::BTreeMap;
+fn count<I: IntoIterator>(items: I) -> usize {
+    let mut total = 0;
+    for _ in items { total += 1; }
+    total
+}
+pub fn probe() -> usize {
+    let mut map = BTreeMap::new();
+    map.insert(2usize, 4usize);
+    map.insert(1, 2);
+    map.insert(3, 9);
+    map.insert(4, 10);
+    map.remove(&4);
+    assert_eq!(count(&mut map), 3);
+    let mut filtered = map.iter_mut().filter(|e| *e.0 < 3);
+    let (a, x) = filtered.next().unwrap();
+    let (b, y) = filtered.next().unwrap();
+    assert!(filtered.next().is_none());
+    *x += *b;
+    *y += *a;
+    let (k, v) = map.iter_mut().max_by_key(|e| *e.1).unwrap();
+    *v += *k;
+    assert_eq!(map[&3], 12);
+    map[&1] * 10 + map[&2]
+}

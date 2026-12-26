@@ -445,10 +445,10 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
         let (next, end) = self.checked_range_nodes(&range);
         Range { map: self, next, end }
     }
-    /// The same entries with exclusive values, through for_each like iter_mut.
+    /// The same entries with exclusive values, one at a time.
     pub fn range_mut<'a, R: crate::range::RangeBounds<IR>>(&'a mut self, range: R) -> RangeMut<'a, IR, V> {
         let (next, end) = self.checked_range_nodes(&range);
-        RangeMut { inner: IterMut { map: self, next, end, backward: false } }
+        RangeMut { map: self, next, end, backward: false }
     }
     /// Moves every entry out of `other`; its values replace those of equal keys.
     pub fn append(&mut self, other: &mut Self) {
@@ -635,12 +635,6 @@ impl<'a, IR, V> crate::iter::DoubleEndedIterator for Range<'a, IR, V> {
         self.end = map.before(self.end);
         Option::Some((map.key_at(self.end), map.value_at(self.end)))
     }
-}
-
-pub struct RangeMut<'a, IR, V> { inner: IterMut<'a, IR, V> }
-impl<'a, IR, V> RangeMut<'a, IR, V> {
-    pub fn rev(self) -> RangeMut<'a, IR, V> { RangeMut { inner: self.inner.rev() } }
-    pub fn for_each<F: FnMut((&IR, &mut V))>(self, function: F) { self.inner.for_each(function); }
 }
 
 pub struct ExtractIf<'a, IR, V, F> { map: &'a mut BTreeMap<IR, V>, next: usize, end: usize, predicate: F }
@@ -944,17 +938,9 @@ impl<IR, V> BTreeMap<IR, V> {
     pub fn into_values(self) -> IntoValues<IR, V> { IntoValues { inner: self.into_iter() } }
 }
 
-/// Lending views in key order, like HashMap's: each step borrows the iterator.
-/// The entries from `next` up to `end` remain; 0 is past the last one. `rev`
-/// turns the iterator round and keeps its type.
-pub struct IterMut<'a, IR, V> { map: &'a mut BTreeMap<IR, V>, next: usize, end: usize, backward: bool }
-impl<IR, V> BTreeMap<IR, V> {
-    pub fn iter_mut<'a>(&'a mut self) -> IterMut<'a, IR, V> {
-        let next = self.first_node(self.root);
-        IterMut { map: self, next, end: 0, backward: false }
-    }
-}
-impl<'a, IR, V> IterMut<'a, IR, V> {
+/// A bounded cursor lends one entry to each round of a direct loop.
+pub struct RangeMut<'a, IR, V> { map: &'a mut BTreeMap<IR, V>, next: usize, end: usize, backward: bool }
+impl<'a, IR, V> RangeMut<'a, IR, V> {
     /// The next node from the front or the back, or 0.
     fn step(&mut self, back: bool) -> usize {
         if self.next == 0 || self.next == self.end { return 0; }
@@ -967,8 +953,8 @@ impl<'a, IR, V> IterMut<'a, IR, V> {
             index
         }
     }
-    pub fn rev(self) -> IterMut<'a, IR, V> {
-        IterMut { map: self.map, next: self.next, end: self.end, backward: !self.backward }
+    pub fn rev(self) -> RangeMut<'a, IR, V> {
+        RangeMut { map: self.map, next: self.next, end: self.end, backward: !self.backward }
     }
     pub fn for_each<F: FnMut((&IR, &mut V))>(mut self, mut function: F) {
         loop {
@@ -978,15 +964,13 @@ impl<'a, IR, V> IterMut<'a, IR, V> {
         }
     }
 }
-/// The parts of a `for` loop over exclusive entries, as in HashMap.
-pub fn __valvalia_entries<'a, IR, V>(map: &'a mut BTreeMap<IR, V>) -> IterMut<'a, IR, V> { map.iter_mut() }
-pub fn __valvalia_step<'a, IR, V>(entries: &mut IterMut<'a, IR, V>) -> usize {
+pub fn __valvalia_step<'a, IR, V>(entries: &mut RangeMut<'a, IR, V>) -> usize {
     let index = entries.step(false);
     if index == 0 { entries.map.nodes.len() } else { index }
 }
 
-/// A slice cursor keeps the unvisited values separate from every item it yields.
-pub struct ValuesMut<'a, IR, V> {
+/// The unvisited slots are separate from every item the cursor yields.
+pub struct IterMut<'a, IR, V> {
     slots: crate::slice::IterMut<'a, Node<IR, V>>,
     remaining: usize,
 }
@@ -1009,7 +993,7 @@ impl<IR, V> BTreeMap<IR, V> {
         }
     }
 
-    pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, IR, V> {
+    pub fn iter_mut<'a>(&'a mut self) -> IterMut<'a, IR, V> {
         // Put the occupied slots in key order without allocating, comparing
         // keys or moving any vacant slot. Each prefix stays in place.
         let mut next = self.first_node(self.root);
@@ -1020,7 +1004,10 @@ impl<IR, V> BTreeMap<IR, V> {
             next = self.successor(index);
             index += 1;
         }
-        ValuesMut { slots: self.nodes.iter_mut(), remaining: self.count }
+        IterMut { slots: self.nodes.iter_mut(), remaining: self.count }
+    }
+    pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, IR, V> {
+        ValuesMut { inner: self.iter_mut() }
     }
 }
 
@@ -1028,34 +1015,62 @@ fn exchanged(index: usize, a: usize, b: usize) -> usize {
     if index == a { b } else if index == b { a } else { index }
 }
 
-impl<'a, IR, V> Iterator for ValuesMut<'a, IR, V> {
-    type Item = &'a mut V;
-    fn next(&mut self) -> Option<&'a mut V> {
+impl<'a, IR, V> IterMut<'a, IR, V> {
+    fn next_pair(&mut self) -> Option<&'a mut Pair<IR, V>> {
         if self.remaining == 0 { return Option::None; }
         while let Option::Some(node) = self.slots.next() {
             if let Option::Some(entry) = &mut node.entry {
                 self.remaining -= 1;
-                return Option::Some(&mut entry.value);
+                return Option::Some(entry);
             }
         }
         Option::None
     }
-    fn size_hint(&self) -> (usize, Option<usize>) { (self.remaining, Option::Some(self.remaining)) }
-}
-impl<'a, IR, V> crate::iter::DoubleEndedIterator for ValuesMut<'a, IR, V> {
-    fn next_back(&mut self) -> Option<&'a mut V> {
+    fn last_pair(&mut self) -> Option<&'a mut Pair<IR, V>> {
         if self.remaining == 0 { return Option::None; }
         while let Option::Some(node) = self.slots.next_back() {
             if let Option::Some(entry) = &mut node.entry {
                 self.remaining -= 1;
-                return Option::Some(&mut entry.value);
+                return Option::Some(entry);
             }
         }
         Option::None
     }
 }
-impl<'a, IR, V> crate::iter::ExactSizeIterator for ValuesMut<'a, IR, V> {
+
+/// This call proves the two fields disjoint before the iterator hands them on.
+fn parts<IR, V>(entry: &mut Pair<IR, V>) -> (&IR, &mut V) {
+    (&entry.key, &mut entry.value)
+}
+impl<'a, IR, V> Iterator for IterMut<'a, IR, V> {
+    type Item = (&'a IR, &'a mut V);
+    fn next(&mut self) -> Option<(&'a IR, &'a mut V)> { Option::Some(parts(self.next_pair()?)) }
+    fn size_hint(&self) -> (usize, Option<usize>) { (self.remaining, Option::Some(self.remaining)) }
+}
+impl<'a, IR, V> crate::iter::DoubleEndedIterator for IterMut<'a, IR, V> {
+    fn next_back(&mut self) -> Option<(&'a IR, &'a mut V)> { Option::Some(parts(self.last_pair()?)) }
+}
+impl<'a, IR, V> crate::iter::ExactSizeIterator for IterMut<'a, IR, V> {
     fn len(&self) -> usize { self.remaining }
+}
+impl<'a, IR, V> crate::iter::FusedIterator for IterMut<'a, IR, V> {}
+impl<'a, IR, V> crate::iter::IntoIterator for &'a mut BTreeMap<IR, V> {
+    type Item = (&'a IR, &'a mut V);
+    type IntoIter = IterMut<'a, IR, V>;
+    fn into_iter(self) -> IterMut<'a, IR, V> { self.iter_mut() }
+}
+
+pub struct ValuesMut<'a, IR, V> { inner: IterMut<'a, IR, V> }
+impl<'a, IR, V> Iterator for ValuesMut<'a, IR, V> {
+    type Item = &'a mut V;
+    fn next(&mut self) -> Option<&'a mut V> { Option::Some(&mut self.inner.next_pair()?.value) }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
+}
+impl<'a, IR, V> crate::iter::DoubleEndedIterator for ValuesMut<'a, IR, V> {
+    fn next_back(&mut self) -> Option<&'a mut V> { Option::Some(&mut self.inner.last_pair()?.value) }
+}
+impl<'a, IR, V> crate::iter::ExactSizeIterator for ValuesMut<'a, IR, V> {
+    fn len(&self) -> usize { self.inner.remaining }
 }
 impl<'a, IR, V> crate::iter::FusedIterator for ValuesMut<'a, IR, V> {}
 
