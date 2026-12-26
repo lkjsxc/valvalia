@@ -2979,6 +2979,8 @@ fn trait_requirements(
                         tuple = false;
                     }
                 }
+                // Rust compares tuples of at most twelve parts.
+                if comparison && tuple && fields.len() > 12 { return None; }
                 if automatic || tuple || index.derived(types, applications, goal.ty, bound) {
                     if !automatic && !tuple {
                         for argument in index.derived_arguments(applications, goal.ty) {
@@ -3634,6 +3636,8 @@ fn builtin_children(
             }
         }
         "tuple" => {
+            // Rust compares tuples of at most twelve parts.
+            if children.len() > 12 && matches!(name.as_str(), "Eq" | "Ord" | "PartialEq" | "PartialOrd") { return None; }
             for child in children {
                 pending.push((child, bound));
             }
