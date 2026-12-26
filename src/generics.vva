@@ -13,6 +13,7 @@ mod sized_bounds;
 pub(crate) mod dyn_traits;
 pub(crate) use sized_bounds::{parameter_requires_sized, parameter_may_be_linear, associated_requires_sized};
 mod lifetime_predicates;
+mod lifetime_names;
 mod method_regions;
 pub(crate) mod trait_regions;
 pub(crate) mod trait_lifetimes;
@@ -1851,6 +1852,7 @@ pub fn validate(source: &Program) -> Result<(), Diagnostic> {
     associated_bindings::validate(source)?;
     lifetime_predicates::validate(source)?;
     type_outlives::validate(source)?;
+    lifetime_names::validate(source)?;
     sized_bounds::validate(source)?;
     phantom::validate(source)?;
     constant_cycles(source)?;

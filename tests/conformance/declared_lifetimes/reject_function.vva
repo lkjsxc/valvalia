@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0261"}
+fn same(text: &'q str) -> &'q str { text }
+pub fn probe() -> i64 { same("abc").len() as i64 }
