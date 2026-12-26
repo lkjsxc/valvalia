@@ -1480,9 +1480,10 @@ has its final value. An exclusive loan of a part
 that it does read may be used locally, also by a call, but may not leave the
 method: the owner could no longer be checked, which produces `E_CONTRACT`. An
 element such as `all[i]` is checked before `i` changes, so an update of it that
-takes several statements needs `let p = &mut all[i]`. Replacing a whole owner
-through a reference (`*self = value`) checks the old value first. An owner held by value
-can be replaced or dropped unchecked, unless a destructor would see it.
+takes several statements needs `let p = &mut all[i]`. A whole owner can be replaced,
+by value or [through a reference](../tests/conformance/invariants/taken_replaced_loan.vva)
+(`*self = value`), or dropped without a check of the old value, unless a destructor
+would see it. The new value is checked like any other constructed owner.
 
 The ordinary [external view write rules](#ownership-storage-and-views) still govern
 which assignments are admissible. The rule uses the standard trait's
