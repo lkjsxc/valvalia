@@ -1,7 +1,6 @@
 //! Linux capability leaves for processes, monotonic time and directory changes.
 use super::platform::Platform;
-use super::{epilogue, prologue};
-use crate::diagnostic::Span;
+use super::{epilogue, helper_frame};
 use crate::x86::*;
 
 fn syscall(a: &mut Assembler, number: u64) {
@@ -140,7 +139,7 @@ fn files(a: &mut Assembler, p: Platform) {
     a.condition(4, duplicate_closed);
     // A descriptor is at most one machine word: twenty decimal digits plus
     // the sealed prefix and terminator fit in this stack buffer.
-    prologue(a, p, 160, Span::default());
+    helper_frame(a, p, 160);
     let readonly_done = a.label();
     let readonly_open = a.label();
     a.store(BP, -8, DI);
@@ -260,7 +259,7 @@ fn directories(a: &mut Assembler, p: Platform) {
     a.ret();
 
     a.bind(p.directory_rename);
-    prologue(a, p, 48, Span::default());
+    helper_frame(a, p, 48);
     let registers = vec![DI, SI, D, C, R8, R9];
     for index in 0..registers.len() {
         a.store(BP, -8 - index as i64 * 8, registers[index]);
@@ -283,7 +282,7 @@ fn directories(a: &mut Assembler, p: Platform) {
     epilogue(a);
 
     a.bind(p.directory_rename_new);
-    prologue(a, p, 40, Span::default());
+    helper_frame(a, p, 40);
     let arguments = vec![DI, SI, D, C, R8];
     for index in 0usize..arguments.len() {
         a.store(BP, -8 - index as i64 * 8, arguments[index]);
@@ -312,7 +311,7 @@ fn directories(a: &mut Assembler, p: Platform) {
     a.immediate(A, 16);
     a.compare(D, A);
     a.condition(5, identity_invalid);
-    prologue(a, p, 160, Span::default());
+    helper_frame(a, p, 160);
     a.store(BP, -152, SI);
     a.lea(SI, BP, -144);
     syscall(a, 5); // fstat writes private scratch, never the caller's buffer.
@@ -343,7 +342,7 @@ fn directories(a: &mut Assembler, p: Platform) {
 
 fn children(a: &mut Assembler, p: Platform) {
     a.bind(p.child_wait);
-    prologue(a, p, 32, Span::default());
+    helper_frame(a, p, 32);
     a.store(BP, -8, DI);
     a.mov(D, SI);
     a.load(DI, DI, 0);
@@ -380,7 +379,7 @@ fn children(a: &mut Assembler, p: Platform) {
     a.ret();
 
     a.bind(p.child_drop);
-    prologue(a, p, 16, Span::default());
+    helper_frame(a, p, 16);
     a.store(BP, -8, DI);
     let dropped = a.label();
     a.load(A, DI, 0);
@@ -399,7 +398,7 @@ fn children(a: &mut Assembler, p: Platform) {
 // stdin, stdout, stderr and the raw scalar-result stream.
 fn spawn(a: &mut Assembler, p: Platform) {
     a.bind(p.process_spawn);
-    prologue(a, p, 144, Span::default());
+    helper_frame(a, p, 144);
     a.store(BP, -8, DI);
     a.immediate(A, 0);
     a.store(BP, -24, A);

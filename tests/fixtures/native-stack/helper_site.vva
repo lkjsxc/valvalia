@@ -1,0 +1,16 @@
+// The recursion ends when the stack is exhausted, usually inside the shared helper of
+// the host call. The trap must name that call or this function, never line 1.
+fn deep(file: &mut File, stop: &mut Stop, depth: usize) -> usize {
+    if depth == 0usize { return 0usize; }
+    if depth % 2usize == 0usize {
+        let _ = file.modified_nanoseconds(); // call
+    } else {
+        let _ = stop.requested(); // call
+    }
+    deep(file, stop, depth - 1usize) + 1usize
+}
+pub fn main(mut world: World) {
+    let mut file = world.temporary_file().unwrap();
+    let mut stop = world.stop().unwrap();
+    assert!(deep(&mut file, &mut stop, 10000000usize) == 0usize);
+}

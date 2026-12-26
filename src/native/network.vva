@@ -1,7 +1,6 @@
 //! Linux IPv4 listener leaves. A returned descriptor is owned and at least three.
 use super::platform::Platform;
-use super::{epilogue, prologue};
-use crate::diagnostic::Span;
+use super::{epilogue, helper_frame};
 use crate::x86::*;
 
 fn syscall(a: &mut Assembler, number: u64) {
@@ -21,7 +20,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     let listen_failed = a.label();
     let listen_done = a.label();
     a.bind(p.world_listen);
-    prologue(a, p, if p.listener_reuse { 32 } else { 16 }, Span::default());
+    helper_frame(a, p, if p.listener_reuse { 32 } else { 16 });
     a.immediate(A, 16);
     a.compare(SI, A);
     a.condition(5, listen_invalid);
@@ -78,7 +77,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     epilogue(a);
 
     a.bind(p.listener_accept);
-    prologue(a, p, 0, Span::default());
+    helper_frame(a, p, 0);
     a.immediate(SI, 0);
     a.immediate(D, 0);
     a.immediate(R10, 0x80000); // SOCK_CLOEXEC
@@ -89,7 +88,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     let address_invalid = a.label();
     let address_done = a.label();
     a.bind(p.listener_address);
-    prologue(a, p, 32, Span::default());
+    helper_frame(a, p, 32);
     a.immediate(A, 16);
     a.compare(D, A);
     a.condition(5, address_invalid);
@@ -147,7 +146,7 @@ pub(super) fn emit_connector(a: &mut Assembler, p: Platform) {
     let invalid = a.label();
     let packed = a.label();
     a.bind(p.world_connector);
-    prologue(a, p, 0, Span::default());
+    helper_frame(a, p, 0);
     a.immediate(A, 16);
     a.compare(SI, A);
     a.condition(5, invalid);
@@ -171,7 +170,7 @@ pub(super) fn emit_connector(a: &mut Assembler, p: Platform) {
     let connected = a.label();
     let promoted = a.label();
     a.bind(p.connector_connect);
-    prologue(a, p, 32, Span::default());
+    helper_frame(a, p, 32);
     a.mov(A, DI);
     a.shift(A, 4, 16);
     a.immediate(C, 2);
@@ -230,7 +229,7 @@ pub(super) fn emit_accept_nodelay(a: &mut Assembler, p: Platform) {
     let failed = a.label();
     let tcp = a.label();
     a.bind(p.listener_accept_nodelay);
-    prologue(a, p, 32, Span::default());
+    helper_frame(a, p, 32);
     a.store(BP, -8, DI);
     a.immediate(A, 4);
     a.store_width(BP, -24, A, 4);

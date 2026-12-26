@@ -51,6 +51,17 @@ for phase in cold warm; do
 done
 cmp "$work/cold" "$work/warm"
 perl tools/native-stack-elf.pl "$work/warm" > "$work/warm.sites"
+# A stack trap inside a shared host helper names the call, not file 0 line 1.
+calls=$(grep -n '// call$' "$fixture/helper_site.vva" | cut -d: -f1)
+named=0
+for bytes in 65536 69632 73728 77824; do
+    status=0
+    "$compiler" run "$fixture/helper_site.vva" --engine native --no-store --stack-bytes "$bytes" > "$work/out" 2> "$work/err" || status=$?
+    line=$(sed -n 's/^.*helper_site\.vva:\([0-9]*\):.* R0008 .*$/\1/p' "$work/err")
+    [[ $status != 0 && -n $line && $line -gt 1 ]] || { printf 'helper trap at %s bytes, line "%s"\n' "$bytes" "$line"; cat "$work/err"; exit 1; }
+    if grep -qx "$line" <<< "$calls"; then named=$((named + 1)); fi
+done
+((named)) || { printf 'no stack trap landed in a host helper\n'; exit 1; }
 if [[ ${2:-} == --debug ]]; then
     "$compiler" build tests/fixtures/profile.vva --profile --no-store -o "$work/profile"
     for executable in direct warm worker profile; do

@@ -2194,7 +2194,7 @@ fn emit_drop(
             }
             a.store(DI, 0, A);
         }
-        TypeKind::ForeignSession => { a.load(DI, BP, -8); a.load(DI, DI, 0); a.call(p.foreign_session_drop); }
+        TypeKind::ForeignSession => { helper_site(a, site); a.load(DI, BP, -8); a.load(DI, DI, 0); a.call(p.foreign_session_drop); }
         TypeKind::ReadRegion => {
             helper_site(a, site);
             a.load(DI,BP,-8); a.load(DI,DI,0); a.call(p.read_region_drop);
@@ -2208,6 +2208,7 @@ fn emit_drop(
             a.load(DI, BP, -8); a.load(DI, DI, 0); a.call(p.handle_close);
         }
         TypeKind::Child => {
+            helper_site(a, site);
             a.load(DI, BP, -8);
             a.call(p.child_drop);
         }

@@ -1,8 +1,7 @@
 //! Attached persistent foreign processes. State and buffers are runtime-owned;
 //! only a checked affine ForeignSession can name them. No native foreign calls.
 use super::platform::Platform;
-use super::{epilogue, prologue};
-use crate::diagnostic::Span;
+use super::{epilogue, helper_frame};
 use crate::x86::*;
 
 fn call(a: &mut Assembler, number: u64) {
@@ -11,7 +10,7 @@ fn call(a: &mut Assembler, number: u64) {
     a.immediate(A, number); a.syscall(); a.immediate(C, (-4i64) as u64); a.compare(A,C); a.condition(4,again);
 }
 fn checked(a: &mut Assembler, number: u64, failed: Label) { call(a,number); a.test(A,true); a.condition(8,failed); }
-fn enter(a: &mut Assembler, p: Platform, bytes: u64) { prologue(a,p,bytes,Span::default()); }
+fn enter(a: &mut Assembler, p: Platform, bytes: u64) { helper_frame(a,p,bytes); }
 fn constant(a: &mut Assembler, at: i64, value: u64) { a.immediate(A,value); a.store(BP,at,A); }
 fn close(a: &mut Assembler, slot: i64) { let skip=a.label(); a.load(DI,BP,slot); a.test(DI,true); a.condition(8,skip); call(a,3); constant(a,slot,!0); a.bind(skip); }
 fn promote(a: &mut Assembler, failed: Label) {

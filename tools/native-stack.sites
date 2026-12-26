@@ -1,4 +1,4 @@
-owner src/native.vva shared 20b7c1221dfa5bb8a75f089bb051d32462620409c9f0fb3ac6dcce57d3b5ca98
+owner src/native.vva shared dcf47fc7ccaf76172c906e6d1417e51da7f8d3452f2ad11cf17bb723075a96b4
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -192,12 +192,14 @@ src/native.vva emit_drop
   .call(runtime.release)
   .call(runtime.release)
   .call(runtime.release)
+  helper_site(a,site)
   .call(p.foreign_session_drop)
   helper_site(a,site)
   .call(p.read_region_drop)
   helper_site(a,site)
   .call(ifmatches!(program.types[ty].kind,TypeKind::Image){p.image_drop}else{p.worker_drop})
   .call(p.handle_close)
+  helper_site(a,site)
   .call(p.child_drop)
   .call(p.handle_close)
 src/native.vva prepare_program
@@ -237,9 +239,9 @@ src/native/child_entry.vva finish
   .restore_frame()
 src/native/child_entry.vva prepare
   prologue(a,p,256,Span::default())
-owner src/native/connect_deadline.vva linux be6feca51c0778ca026932a981fa01a361a3e3e7e69b00ddf0278e1a9e2a1138
+owner src/native/connect_deadline.vva linux e6561a7bf337943edb4dc758b88d9580f1232028a3f92421463b89a2ae6c5a2c
 src/native/connect_deadline.vva emit
-  prologue(a,p,96,Span::default())
+  helper_frame(a,p,96)
 owner src/native/diagnostics.vva linux 581223f4ed9c1f9634d5560b3522dfabaff34b438ad35c220daaf0efd3d85f8f
 src/native/diagnostics.vva append
   .raw(&[0xfc,0xf3,0xa4])
@@ -262,9 +264,9 @@ src/native/entry.vva prepare
 owner src/native/environment.vva linux 919e2485b114d994e95090662bc3a27af393a2e415f4aa9b75cdbbcdf3ca91b9
 src/native/environment.vva emit
   .raw(&[0xfc,0xf3,0xa4])
-owner src/native/foreign.vva linux 0996cd5de1131be67adc8ac0ead98d1df0e9d450799bf1d30f03eee027cdd1aa
+owner src/native/foreign.vva linux d92eb6bf5954adb89586d4ca4f9a8eb492bad0e17053991c8041d96c05953dd9
 src/native/foreign.vva enter
-  prologue(a,p,bytes,Span::default())
+  helper_frame(a,p,bytes)
 src/native/foreign.vva reopen
   .bind(label)
 src/native/foreign.vva image
@@ -289,9 +291,9 @@ src/native/foreign.vva emit
   .raw(&bytes)
   .raw(text.as_bytes())
   .raw(&[0])
-owner src/native/foreign_session.vva linux 0119ee8bf9d3f104eaff590b8c0e3d3b67a2f752bcf7ff75bf3697190812eefc
+owner src/native/foreign_session.vva linux cd36a5111c3aabed13e39281d45446739d20960c9544c1b64fb5318cdfcdf670
 src/native/foreign_session.vva enter
-  prologue(a,p,bytes,Span::default())
+  helper_frame(a,p,bytes)
 src/native/foreign_session.vva timer
   .bind(label)
 src/native/foreign_session.vva ready
@@ -327,8 +329,9 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared be8c30e68533ae1541e72c4eb94836613142654ad71753596b6f06d99fe62ea4
+owner src/native/intrinsics.vva shared b236476b8152fd48ca1b94159acbbf84e2a2693c58f51155db4a1fcdfad8956b
 src/native/intrinsics.vva intrinsic_io
+  helper_site(self.a,self.site)
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
   .call(self.platform.argument_count)
   .call(self.platform.argument_length)
@@ -363,7 +366,6 @@ src/native/intrinsics.vva intrinsic_io
   .call(self.platform.file_seek)
   .call(self.platform.file_modified_nanoseconds)
   .call(ifname==IntrinsicOp::DirectoryOpenRegular{self.platform.directory_open_regular}else{self.platform.file_open_regular})
-  helper_site(self.a,self.site)
   .call(self.platform.file_open)
   .call(self.platform.stdin_read)
   .call(ifname==IntrinsicOp::FileRead{self.platform.file_read}else{self.platform.file_write})
@@ -374,25 +376,18 @@ src/native/intrinsics.vva intrinsic_io
   .call(ifname==IntrinsicOp::ForeignStart{self.platform.foreign_start}else{self.platform.foreign_run})
   .call(self.platform.foreign_exchange)
   .call(self.platform.foreign_finish)
-  helper_site(self.a,self.site)
   .call(self.platform.image_buffer)
-  helper_site(self.a,self.site)
   .call(self.platform.file_map_readonly)
-  helper_site(self.a,self.site)
   .call(self.platform.image_spawn)
-  helper_site(self.a,self.site)
   .call(ifmatches!(name,IntrinsicOp::ChannelReceive|IntrinsicOp::WorkerReceive){self.platform.channel_receive}else{self.platform.channel_send})
-  helper_site(self.a,self.site)
   .call(self.platform.channel_send_file)
   .call(self.platform.channel_receive_file)
-  helper_site(self.a,self.site)
   .call(self.platform.worker_wait)
   .call(self.platform.worker_terminate)
   .call(self.platform.file_readonly)
   .call(self.platform.process_spawn)
   .call(self.platform.child_wait)
   .call(self.platform.child_terminate)
-  helper_site(self.a,self.site)
   .call(self.platform.directory_open_directory)
   .call(self.platform.directory_read)
   .call(ifname==IntrinsicOp::FileExecutable{self.platform.file_executable}elseifname==IntrinsicOp::FileSeal{self.platform.file_seal}else{self.platform.handle_rewind})
@@ -425,30 +420,30 @@ src/native/intrinsics.vva intrinsic
   .call(self.runtime.text_truncate)
   .call(self.runtime.utf8_validate)
 owner src/native/layout.vva shared db2f44e4eb2df9a2a9ae2f2c07468519429045cca3139c1be90116a3d9fed53c
-owner src/native/lifecycle.vva linux 2b91309f7e88164929650d226248cf313a7052338f0f5f30fe8630f99f83acfa
+owner src/native/lifecycle.vva linux c0bbcb3742a07d2f3be3660da4bcf127b4180f019595513a8eae5d903bbc61cd
 src/native/lifecycle.vva entropy
-  prologue(a,p,0,Span::default())
+  helper_frame(a,p,0)
 src/native/lifecycle.vva wall_time
-  prologue(a,p,16,Span::default())
+  helper_frame(a,p,16)
 src/native/lifecycle.vva wall_nanoseconds
-  prologue(a,p,16,Span::default())
+  helper_frame(a,p,16)
 src/native/lifecycle.vva private_file
-  prologue(a,p,0,Span::default())
+  helper_frame(a,p,0)
 src/native/lifecycle.vva stop
-  prologue(a,p,32,Span::default())
-  prologue(a,p,144,Span::default())
-owner src/native/network.vva linux 7adeb0150ab0d7adb1c4f836b85d16fcf019d4fc2f3a5c971cc276b4ff4a3937
+  helper_frame(a,p,32)
+  helper_frame(a,p,144)
+owner src/native/network.vva linux fb39ec0c95fd1fef54ba8592006cb7becf11288aaa1da963bc8166338da26ab8
 src/native/network.vva emit
-  prologue(a,p,ifp.listener_reuse{32}else{16},Span::default())
+  helper_frame(a,p,ifp.listener_reuse{32}else{16})
   .call(promote)
-  prologue(a,p,0,Span::default())
+  helper_frame(a,p,0)
   .call(promote)
-  prologue(a,p,32,Span::default())
+  helper_frame(a,p,32)
 src/native/network.vva emit_connector
-  prologue(a,p,0,Span::default())
-  prologue(a,p,32,Span::default())
+  helper_frame(a,p,0)
+  helper_frame(a,p,32)
 src/native/network.vva emit_accept_nodelay
-  prologue(a,p,32,Span::default())
+  helper_frame(a,p,32)
   .call(p.listener_accept)
 owner src/native/ownership.vva shared 79072b9fa29972d45f3099b2a88f089af0ede246a5ccd0d67970e56178dc2833
 owner src/native/parallel.vva linux 58c1a95385453969a0e9ce15efd532cc33d5edb50891f5bbb4718160c6e54b86
@@ -469,7 +464,7 @@ src/native/parallel.vva emit
   .call_register(R11)
   .resume_join(FRAME)
   .call_register(R11)
-owner src/native/platform.vva linux 3ee61ed58a9fec3f0643d0f77a00e6ebbfc829362d233d887e06f08bb02ec8d6
+owner src/native/platform.vva linux 42aa0fccf418887377042f46109e53db1f99f88f230ab82d6bfbf63b03f6e960
 src/native/platform.vva new
   .manage_stack()
 src/native/platform.vva emit
@@ -580,15 +575,15 @@ src/native/platform.vva stream_write
   .bind(label)
 src/native/platform.vva io
   .raw(&[0xfc,0xf3,0xa4])
-  prologue(a,p,ROOT_PATH_BYTESasu64,crate::diagnostic::Span::default())
+  helper_frame(a,p,ROOT_PATH_BYTESasu64)
   .restore_frame()
   .bind(p.file_open)
   stack_check(a,p,8,None)
   .call(p.open_beneath)
 owner src/native/preparation.vva shared 7aaa856bea544358f83ec9f3e860a958a2d091cacb13ad8fae6ac96d3d55e32d
-owner src/native/process.vva linux 305cf13930bc1fd3ab0830d0f1ea36094ac6a188114b84c5c7327b69380f20fc
+owner src/native/process.vva linux 8c4cf780489cbe46f1edc75d742b349ff512972b5e24e953153710d20099d4f5
 src/native/process.vva files
-  prologue(a,p,160,Span::default())
+  helper_frame(a,p,160)
   .restore_frame()
   .raw(b"valvalia\0")
   .raw(b"/proc/self/exe\0")
@@ -596,16 +591,16 @@ src/native/process.vva directories
   .bind(p.directory_open_directory)
   stack_check(a,p,8,None)
   .call(p.open_beneath)
-  prologue(a,p,48,Span::default())
-  prologue(a,p,40,Span::default())
-  prologue(a,p,160,Span::default())
+  helper_frame(a,p,48)
+  helper_frame(a,p,40)
+  helper_frame(a,p,160)
 src/native/process.vva children
-  prologue(a,p,32,Span::default())
-  prologue(a,p,16,Span::default())
+  helper_frame(a,p,32)
+  helper_frame(a,p,16)
   .call(p.child_terminate)
   .call(p.child_wait)
 src/native/process.vva spawn
-  prologue(a,p,144,Span::default())
+  helper_frame(a,p,144)
   .call(p.map)
   .call(p.unmap)
   .raw(&[0])
@@ -631,15 +626,15 @@ src/native/read_region.vva buffer
   .bind(p.image_buffer)
   helper_frame(a,p,64)
   .raw(b"valvalia-read-region\0")
-owner src/native/readiness.vva linux 8c8cf29d9f6d8283fa5a4bd2191fbd0c10795c51284438901e02060d622a69f8
+owner src/native/readiness.vva linux 06f5caf105248260dc399622d1af0faecffe349262f6a94f89d4827f9dd531e1
 src/native/readiness.vva emit_nonblocking
-  prologue(a,p,16,Span::default())
+  helper_frame(a,p,16)
 src/native/readiness.vva emit
-  prologue(a,p,16,Span::default())
-  prologue(a,p,48,Span::default())
-  prologue(a,p,0,Span::default())
+  helper_frame(a,p,16)
+  helper_frame(a,p,48)
+  helper_frame(a,p,0)
 src/native/readiness.vva emit_wait
-  prologue(a,p,848,Span::default())
+  helper_frame(a,p,848)
 owner src/native/records.vva data e099b20007d8c7d9cf2447603a6694a91c4431da26a1e67f73f4502dd4a2659c
 src/native/records.vva new
   .word()
@@ -661,31 +656,31 @@ owner src/native/scalar.vva shared 51a4c31b596d95a84635f37bbed37b3213aec615954e7
 owner src/native/semantic.vva shared 572dd21f3afc92f9410ebb32853b899b01e8f5c7c19f38d429097b3ffe05e3db
 owner src/native/simd.vva shared b734ee9ea4fffa91d4b07acc83e663ddc37e34f177c6a8830f0847102973acb0
 owner src/native/spec_contracts.vva shared efcdac7400189a382fc27c4c56291145336553aa0823c342443a636100148c8c
-owner src/native/storage.vva linux c95e12daf8773a9fd3c23888c160412726b5bc26c6e0b0794225c0f053d40292
+owner src/native/storage.vva linux b7fa024aa7f47270a01ac207e5f23bc942ac7646b69a3bf974893c421066d20f
 src/native/storage.vva emit
-  prologue(a,p,32,Span::default())
+  helper_frame(a,p,32)
   .call(p.open_beneath)
-  prologue(a,p,0,Span::default())
-  prologue(a,p,0,Span::default())
-  prologue(a,p,0,Span::default())
-  prologue(a,p,0,Span::default())
-  prologue(a,p,32,Span::default())
+  helper_frame(a,p,0)
+  helper_frame(a,p,0)
+  helper_frame(a,p,0)
+  helper_frame(a,p,0)
+  helper_frame(a,p,32)
   .call(p.open_beneath)
   .raw(b".\0")
 src/native/storage.vva read_files
-  prologue(a,p,144,Span::default())
-  prologue(a,p,16,Span::default())
+  helper_frame(a,p,144)
+  helper_frame(a,p,16)
   .bind(p.file_open_regular)
-  prologue(a,p,16,Span::default())
+  helper_frame(a,p,16)
   .call(p.file_storage_open)
   .call(stat)
   .call(p.file_readonly)
   .call(p.handle_close)
-  prologue(a,p,0,Span::default())
-  prologue(a,p,0,Span::default())
+  helper_frame(a,p,0)
+  helper_frame(a,p,0)
   .call(stat)
 src/native/storage.vva beneath
-  prologue(a,p,256,Span::default())
+  helper_frame(a,p,256)
   .raw(&[0xfc,0xf3,0xa4])
 owner src/native/storage_plan.vva shared ab4bc9abd93e52762e1828a4b2085dd1689711776b73db46c5c35a7fc5e726c8
 owner src/native/uefi.vva firmware 9cda380cf195c46e9688cd86c8d4258acb9aee7c34279ba54afe823bb2b3c65a
@@ -890,29 +885,29 @@ owner src/native/units/claims/tests.vva test 5e305d5f7149394e7f3001a51f4fe89d7e3
 owner src/native/units/image_tables.vva data b297f93feee076ebef87db5921fa5ed3e15cd71fa54d0208ff3e998fc7e29c3e
 owner src/native/units/table_data.vva data b340a44a004a010e1830d75ffcfd279d9cbe2c9b5359b2a533fb511424a50a73
 owner src/native/units/table_tests.vva test 3dbed2cdbf02926bf09d485ce6e88ba7b3fc0586af0bbe6feb5c1f7e672560c9
-owner src/native/unix.vva linux 95b87632c46c76a2106942368fc23265068b093b82e0b80dff7aaaead90e1e8d
+owner src/native/unix.vva linux bff8f9475c319b31978151f835e2e982f31c4da26baf9e44daccf442b97c2651
 src/native/unix.vva open_socket
-  prologue(a,p,160,Span::default())
+  helper_frame(a,p,160)
   .raw(&[0xfc,0xf3,0xa4])
 src/native/unix.vva connect_beneath
-  prologue(a,p,384,Span::default())
+  helper_frame(a,p,384)
   .call(p.file_storage_open)
   .call(p.unix_connect)
 src/native/unix.vva wait
-  prologue(a,p,64,Span::default())
+  helper_frame(a,p,64)
 src/native/unix.vva socket_kind
-  prologue(a,p,32,Span::default())
+  helper_frame(a,p,32)
 src/native/unix.vva send
-  prologue(a,p,256,Span::default())
+  helper_frame(a,p,256)
   .call(valid)
   .call(ready)
 src/native/unix.vva receive
-  prologue(a,p,320,Span::default())
+  helper_frame(a,p,320)
   .call(valid)
   .raw(&[0xfc,0xf3,0xa4])
   .call(ready)
 src/native/unix.vva emit_pipe
-  prologue(a,p,32,Span::default())
+  helper_frame(a,p,32)
 owner src/native/wide.vva shared ecd4775c2e3742ca1dff5d28de34a418d73837258dc48a9c0c3f3cad7e282a66
 owner src/native/workers.vva linux 88c125ebbe04a7771528b926744634525412e845026f5fed156223049f9db9df
 src/native/workers.vva kill_wait

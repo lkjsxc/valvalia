@@ -1,8 +1,7 @@
 //! Kernel confinement leaves. Every restriction is installed in the owned child.
 //! No helper image and no ambient inherited descriptors reach foreign code.
 use super::platform::Platform;
-use super::{epilogue, prologue};
-use crate::diagnostic::Span;
+use super::{epilogue, helper_frame};
 use crate::x86::*;
 
 fn call(a: &mut Assembler, number: u64) {
@@ -15,7 +14,7 @@ fn call(a: &mut Assembler, number: u64) {
 fn checked(a: &mut Assembler, number: u64, failure: Label) {
     call(a, number); a.test(A, true); a.condition(8, failure);
 }
-fn enter(a: &mut Assembler, p: Platform, bytes: u64) { prologue(a, p, bytes, Span::default()); }
+fn enter(a: &mut Assembler, p: Platform, bytes: u64) { helper_frame(a, p, bytes); }
 fn constant(a: &mut Assembler, offset: i64, value: u64) { a.immediate(A, value); a.store(BP, offset, A); }
 fn close_slot(a: &mut Assembler, offset: i64) {
     let absent = a.label(); a.load(DI, BP, offset); a.test(DI, true); a.condition(8, absent);

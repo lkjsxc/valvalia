@@ -1,7 +1,6 @@
 //! Kernel entropy, wall time and owned graceful-stop effects.
 use super::platform::Platform;
-use super::{epilogue, prologue};
-use crate::diagnostic::Span;
+use super::{epilogue, helper_frame};
 use crate::x86::*;
 
 fn syscall(a: &mut Assembler, number: u64) {
@@ -16,7 +15,7 @@ fn syscall(a: &mut Assembler, number: u64) {
 }
 pub(super) fn entropy(a: &mut Assembler, p: Platform) {
     a.bind(p.entropy_fill);
-    prologue(a, p, 0, Span::default());
+    helper_frame(a, p, 0);
     let next = a.label();
     let done = a.label();
     let failed = a.label();
@@ -42,7 +41,7 @@ pub(super) fn entropy(a: &mut Assembler, p: Platform) {
 }
 pub(super) fn wall_time(a: &mut Assembler, p: Platform) {
     a.bind(p.clock_unix_seconds);
-    prologue(a, p, 16, Span::default());
+    helper_frame(a, p, 16);
     a.immediate(DI, 0); // CLOCK_REALTIME; seconds retain their signed representation.
     a.lea(SI, BP, -16);
     syscall(a, 228);
@@ -51,7 +50,7 @@ pub(super) fn wall_time(a: &mut Assembler, p: Platform) {
 }
 pub(super) fn wall_nanoseconds(a: &mut Assembler, p: Platform) {
     a.bind(p.clock_unix_nanoseconds);
-    prologue(a, p, 16, Span::default());
+    helper_frame(a, p, 16);
     a.immediate(DI, 0);
     a.lea(SI, BP, -16);
     syscall(a, 228);
@@ -79,7 +78,7 @@ pub(super) fn wall_nanoseconds(a: &mut Assembler, p: Platform) {
 }
 pub(super) fn private_file(a: &mut Assembler, p: Platform) {
     a.bind(p.file_set_private);
-    prologue(a, p, 0, Span::default());
+    helper_frame(a, p, 0);
     let live = a.label();
     a.test(DI, true);
     a.condition(5, live);
@@ -105,7 +104,7 @@ pub(super) fn child_stop(a: &mut Assembler, p: Platform) {
 }
 pub(super) fn stop(a: &mut Assembler, p: Platform) {
     a.bind(p.world_stop);
-    prologue(a, p, 32, Span::default());
+    helper_frame(a, p, 32);
     a.immediate(A, 0x4000);
     a.store(BP, -8, A);
     a.immediate(DI, 0); // Block SIGTERM, retaining the previous complete mask.
@@ -168,7 +167,7 @@ pub(super) fn stop(a: &mut Assembler, p: Platform) {
     epilogue(a);
 
     a.bind(p.stop_requested);
-    prologue(a, p, 144, Span::default());
+    helper_frame(a, p, 144);
     a.store(BP, -8, DI);
     a.load(A, DI, 8);
     let requested = a.label();

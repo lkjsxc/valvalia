@@ -1,7 +1,6 @@
 //! Unix stream operations retain File ownership; bytes are never protocol-framed.
 use super::platform::Platform;
-use super::{epilogue, prologue};
-use crate::diagnostic::Span;
+use super::{epilogue, helper_frame};
 use crate::x86::*;
 
 fn syscall(a: &mut Assembler, number: u64) {
@@ -31,7 +30,7 @@ fn promote(a: &mut Assembler) {
 }
 fn open_socket(a: &mut Assembler, p: Platform, listening: bool) {
     a.bind(if listening { p.unix_listen } else { p.unix_connect });
-    prologue(a,p,160,Span::default());
+    helper_frame(a,p,160);
     a.store(BP,-8,DI); a.store(BP,-16,SI);
     let invalid=a.label(); let done=a.label(); let failed=a.label(); let success=a.label();
     a.immediate(A,2); a.compare(SI,A); a.condition(2,invalid);
@@ -68,7 +67,7 @@ fn open_socket(a: &mut Assembler, p: Platform, listening: bool) {
 
 fn connect_beneath(a: &mut Assembler, p: Platform) {
     // The caller's Directory authorizes resolution, never a string's ambient root.
-    a.bind(p.directory_unix_connect); prologue(a,p,384,Span::default());
+    a.bind(p.directory_unix_connect); helper_frame(a,p,384);
     a.immediate(C,0x2a0000); a.immediate(R8,0); a.call(p.file_storage_open);
     let dir_done=a.label(); let cleanup=a.label(); let is_socket=a.label();
     a.test(A,true); a.condition(8,dir_done); a.store(BP,-8,A);
@@ -99,7 +98,7 @@ fn connect_beneath(a: &mut Assembler, p: Platform) {
 }
 fn wait(a: &mut Assembler, p: Platform, ready: Label) {
     // DI descriptor, SI poll mask, D absolute monotonic nanoseconds.
-    a.bind(ready); prologue(a,p,64,Span::default());
+    a.bind(ready); helper_frame(a,p,64);
     a.store(BP,-8,DI); a.store(BP,-16,SI); a.store(BP,-24,D);
     let again=a.label(); let expired=a.label(); let done=a.label();
     a.bind(again); a.immediate(DI,1); a.lea(SI,BP,-48); syscall(a,228);
@@ -118,7 +117,7 @@ fn wait(a: &mut Assembler, p: Platform, ready: Label) {
 }
 fn socket_kind(a: &mut Assembler, p: Platform, valid: Label) {
     // File may contain any descriptor. Rights transport requires AF_UNIX/SOCK_STREAM.
-    a.bind(valid); prologue(a,p,32,Span::default());
+    a.bind(valid); helper_frame(a,p,32);
     a.store(BP,-8,DI); word(a,-24,4);
     a.immediate(SI,1); a.immediate(D,39); a.lea(R10,BP,-16); a.lea(R8,BP,-24); syscall(a,55);
     let done=a.label(); let domain=a.label(); let kind=a.label();
@@ -139,7 +138,7 @@ fn initialize_message(a: &mut Assembler) {
 }
 fn send(a: &mut Assembler, p: Platform, ready: Label, valid: Label) {
     // DI points to fd, payload, length, owned descriptor words, count, deadline.
-    a.bind(p.file_send_message); prologue(a,p,256,Span::default());
+    a.bind(p.file_send_message); helper_frame(a,p,256);
     for index in 0usize..6usize {a.load(A,DI,index as i64*8); a.store(BP,-8-index as i64*8,A);}
     word(a,-56,0); word(a,-64,0);
     let invalid=a.label(); let bad_fd=a.label(); let overflow=a.label(); let cleanup=a.label(); let done=a.label();
@@ -180,7 +179,7 @@ fn send(a: &mut Assembler, p: Platform, ready: Label, valid: Label) {
 }
 fn receive(a: &mut Assembler, p: Platform, ready: Label, valid: Label) {
     // The output File array is caller-allocated, but ownership begins only on success.
-    a.bind(p.file_receive_message); prologue(a,p,320,Span::default());
+    a.bind(p.file_receive_message); helper_frame(a,p,320);
     for index in 0usize..6usize {a.load(A,DI,index as i64*8); a.store(BP,-8-index as i64*8,A);}
     word(a,-56,0); word(a,-64,0); word(a,-80,0); word(a,-176,0); word(a,-184,0);
     let invalid=a.label(); let overflow=a.label(); let bad_fd=a.label(); let cleanup=a.label();
@@ -262,7 +261,7 @@ pub(super) fn emit_listen(a: &mut Assembler, p: Platform) {
 pub(super) fn emit_pipe(a: &mut Assembler, p: Platform) {
     // Return read in A and write in D, or negative errno in A.
     a.bind(p.pipe);
-    prologue(a, p, 32, Span::default());
+    helper_frame(a, p, 32);
     let read_failed = a.label();
     let write_failed = a.label();
     let close_other = a.label();
