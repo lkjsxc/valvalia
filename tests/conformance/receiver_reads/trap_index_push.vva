@@ -1,0 +1,5 @@
+// expect: trap R0003
+// witness: {}
+// The receiver of push is checked before its argument can leave the function.
+fn put(a: &mut Vec<Vec<i64>>, k: Option<i64>) -> Option<i64> { a[1].push(k?); Some(0) }
+pub fn main(_world: World) { let mut a = vec![vec![1i64]]; let _ = put(&mut a, None); }

@@ -1,0 +1,4 @@
+// expect: trap R0003
+// witness: {}
+fn put(a: &mut [[i64; 2]]) -> i64 { let i = a.len(); a[i][{ if i == 1 { return 7; } 0 }] = 5; 0 }
+pub fn main(_world: World) { let mut a = [[1i64, 2]]; put(&mut a); }

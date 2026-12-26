@@ -1,0 +1,204 @@
+//! Operator selection fixes the order, independently of whether the IR uses
+//! a call or a projection. Only a prepared operation can emit the operand.
+//! Each open choice borrows the builder until the base is ready. Linear
+//! states carry failures inside their payload so the same transition
+//! consumes each state on success and on every diagnostic path.
+use super::{Builder, Result, a, err, ir, numeric_operators, receivers::Receiver};
+
+enum Order { BaseFirst, OperandFirst }
+fn order(library: bool) -> Order {
+    if library { Order::BaseFirst } else { Order::OperandFirst }
+}
+
+enum IndexPlan { Call, Field(usize), Project(Order) }
+pub(super) sealed struct IndexChoice<'e, 'a, 'b> {
+    builder: &'e mut Builder<'a, 'b>,
+    plan: IndexPlan, base: ir::Place, ty: usize, index: a::ExprId, span: a::Span,
+}
+enum PreparedBase {
+    Call(usize, usize, Option<usize>),
+    Field(ir::Place),
+    Project(ir::Place, Vec<usize>),
+}
+struct IndexInput { base: PreparedBase, index: a::ExprId, span: a::Span }
+pub(super) linear struct PreparedIndex { input: Result<IndexInput> }
+
+impl<'e, 'a, 'b> IndexChoice<'e, 'a, 'b> {
+    pub(super) fn select(b: &'e mut Builder<'a, 'b>, id: usize, ty: usize, base: ir::Place,
+                         index: usize, borrowing: bool, span: a::Span) -> Result<IndexChoice<'e, 'a, 'b>> {
+        let plan = if b.compiler.applications.contains_key(&ty)
+            || !matches!(b.compiler.types[ty].kind, ir::TypeKind::Vec { .. }
+                | ir::TypeKind::Slice { .. } | ir::TypeKind::Array { .. }) {
+            if b.inferred.defaulted_indices.contains(&id) {
+                let nominal = b.compiler.applications.contains_key(&ty)
+                    || matches!(b.compiler.types[ty].kind, ir::TypeKind::Struct { .. } | ir::TypeKind::Enum { .. });
+                let (_, owner) = numeric_operators::declaration(b.compiler.source,
+                    &b.compiler.names, numeric_operators::Operator::Index, span)?;
+                let candidates = b.compiler.implementations.candidates(&b.compiler.types,
+                    &b.compiler.applications, ty, &crate::generics::TraitIdentity::Declared(owner));
+                if nominal && !candidates.is_empty() {
+                    return Err(err(span, "E_TYPE", "nominal index type needs an annotation; help: annotate the receiver or key"));
+                }
+                return Err(err(span, "E_TYPE", &format!("{} has no applicable std::ops::Index implementation",
+                    b.compiler.display_type(ty))));
+            }
+            IndexPlan::Call
+        } else if let Some(slot) = if borrowing { b.literal_array_slot(ty, index)? } else { None } {
+            IndexPlan::Field(slot)
+        } else {
+            IndexPlan::Project(order(b.indexed_by_call(&base, ty)))
+        };
+        Ok(IndexChoice { builder: b, plan, base, ty, index, span })
+    }
+
+    pub(super) fn prepare(self) -> PreparedIndex {
+        PreparedIndex::new(self.reserve())
+    }
+
+    fn reserve(self) -> Result<IndexInput> {
+        let b = self.builder;
+        let span = self.span;
+        let ty = self.ty;
+        let index = self.index;
+        let mut place = self.base;
+        let base = match self.plan {
+            IndexPlan::Call => {
+                let input = b.borrow(place, false, span.line)?.0;
+                let map = b.compiler.names.library_type("hash_map", "HashMap", span).ok()
+                    .and_then(|path| path.declaration);
+                let is_map = map.is_some() && b.compiler.applications.get(&ty).is_some_and(|(name, _)|
+                    b.compiler.declaration_names.get(name).copied() == map);
+                let expected = if is_map {
+                    match b.inferred.expressions.get(&index).copied() {
+                        Some(key) => match b.compiler.types[key].kind {
+                            ir::TypeKind::Ref { inner, mutable: true } => Some(b.compiler.reference(inner, false)),
+                            _ => None,
+                        },
+                        None => None,
+                    }
+                } else { None };
+                PreparedBase::Call(input, ty, expected)
+            }
+            IndexPlan::Field(slot) => {
+                place.projections.push(ir::Projection::Field(slot));
+                PreparedBase::Field(place)
+            }
+            IndexPlan::Project(plan) => {
+                let (base, mut held) = match plan {
+                    Order::BaseFirst => b.hold_place(place, &[index], span.line)?,
+                    Order::OperandFirst => (place, Vec::new()),
+                };
+                b.checked_prefix(&base, &mut held, span.line)?;
+                PreparedBase::Project(base, held)
+            }
+        };
+        Ok(IndexInput { base, index, span })
+    }
+}
+
+impl PreparedIndex {
+    fn new(input: Result<IndexInput>) -> PreparedIndex { PreparedIndex { input } }
+
+    pub(super) fn operand(self, b: &mut Builder<'_, '_>) -> Result<ir::Place> {
+        let input = self.input?;
+        let span = input.span;
+        let index = input.index;
+        match input.base {
+            PreparedBase::Field(place) => Ok(place),
+            PreparedBase::Call(input, ty, expected) => {
+                let (argument, argument_type) = b.expr(index, expected)?;
+                let function = b.compiler.index_instance(ty, argument_type, span)?;
+                let result = b.compiler.functions[function].result;
+                let output = b.temp(result);
+                b.emit(ir::Op::Call { dst: output, function, args: vec![input, argument] }, span.line);
+                let mut place = ir::Place::local(output);
+                place.projections.push(ir::Projection::Deref);
+                Ok(place)
+            }
+            PreparedBase::Project(mut base, held) => {
+                let position = b.expr(index, Some(ir::U64))?.0;
+                b.release_base(held, span.line)?;
+                base.projections.push(ir::Projection::Index(position));
+                Ok(base)
+            }
+        }
+    }
+}
+
+// With primitive scalars the incoming value precedes the destination. A
+// borrowed operand selects a library operation even on the scalar IR path.
+struct Assignment {
+    place: usize, value: usize, ty: usize, span: a::Span, shift: bool, compound: bool,
+}
+pub(super) sealed struct AssignmentChoice<'e, 'a, 'b> {
+    builder: &'e mut Builder<'a, 'b>, plan: Order, task: Assignment,
+}
+enum Destination {
+    Late,
+    Reserved(Receiver),
+}
+struct AssignmentInput { task: Assignment, destination: Destination }
+pub(super) linear struct PreparedAssignment { input: Result<AssignmentInput> }
+
+impl<'e, 'a, 'b> AssignmentChoice<'e, 'a, 'b> {
+    pub(super) fn select(b: &'e mut Builder<'a, 'b>, operation: &str, place: usize,
+                         value: usize, span: a::Span) -> Result<AssignmentChoice<'e, 'a, 'b>> {
+        let ty = b.assignment_type(place)?;
+        let shift = matches!(operation, "<<=" | ">>=")
+            && matches!(b.compiler.types[ty].kind, ir::TypeKind::Int { .. });
+        let compound = operation != "=" && b.numeric_scalar(ty);
+        let plan = order(compound && b.borrowed_operand(value));
+        Ok(AssignmentChoice { builder: b, plan, task: Assignment { place, value, ty, span, shift, compound } })
+    }
+
+    pub(super) fn prepare(self) -> PreparedAssignment {
+        PreparedAssignment::new(self.reserve())
+    }
+
+    fn reserve(self) -> Result<AssignmentInput> {
+        let b = self.builder;
+        let task = self.task;
+        let destination = match self.plan {
+            Order::OperandFirst => Destination::Late,
+            Order::BaseFirst => {
+                let target = b.destination(task.place, task.span)?;
+                Destination::Reserved(b.reserve_destination(target, task.value, task.span.line)?)
+            }
+        };
+        Ok(AssignmentInput { task, destination })
+    }
+}
+
+impl PreparedAssignment {
+    fn new(input: Result<AssignmentInput>) -> PreparedAssignment { PreparedAssignment { input } }
+
+    pub(super) fn operand(self, b: &mut Builder<'_, '_>) -> Result<(ir::Place, (usize, usize), usize)> {
+        let input = self.input?;
+        let task = input.task;
+        let span = task.span;
+        let ty = task.ty;
+        let mut held = None;
+        let incoming = match input.destination {
+            Destination::Reserved(reserved) => {
+                let operand = b.expr(task.value, None)?;
+                // Claim before reading through the operand. A reference to x
+                // in x += &x must still conflict with the exclusive loan.
+                held = Some(b.claim_destination(reserved, span.line)?);
+                b.primitive_value(operand, span)?
+            }
+            Destination::Late => {
+                if !task.compound { b.note_constants(task.value); }
+                let operand = b.expr(task.value, if task.shift { None } else { Some(ty) })?;
+                if task.compound { b.primitive_value(operand, span)? } else { operand }
+            }
+        };
+        let incoming = if task.shift { (b.shift_amount(ty, incoming.0, incoming.1, span)?, ty) } else { incoming };
+        if incoming.1 != ty { return Err(err(span, "E_TYPE", "assignment type differs")); }
+        let place = match held {
+            Some((loan, Some(target))) => { b.read(ir::Place::local(loan), span.line)?; target }
+            Some((loan, None)) => ir::Place { local: loan, projections: vec![ir::Projection::Deref] },
+            None => b.destination(task.place, span)?,
+        };
+        Ok((place, incoming, ty))
+    }
+}

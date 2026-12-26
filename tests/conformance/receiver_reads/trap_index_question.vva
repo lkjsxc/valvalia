@@ -1,0 +1,5 @@
+// expect: trap R0003
+// witness: {}
+// An earlier index is checked before the next one can leave the function.
+fn at(a: &Vec<Vec<i64>>, k: Option<usize>) -> Option<i64> { Some(a[1][k?]) }
+pub fn main(_world: World) { let a = vec![vec![1i64]]; let _ = at(&a, None); }

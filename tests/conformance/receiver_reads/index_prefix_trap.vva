@@ -1,0 +1,10 @@
+// expect: trap R0003 6
+// The earlier bounds check precedes even a failing second key.
+pub fn probe() -> i32 {
+    let a = [[1, 2]];
+    let s: &[[i32; 2]] = &a;
+    s[1][{
+        let b = [2usize];
+        b[3]
+    }]
+}

@@ -1,5 +1,5 @@
-//! Assignment has a different operand order from ordinary binary expressions:
-//! first compute the incoming value, then the destination, then replace it.
+//! Ordinary assignment takes the incoming value first. Compound assignment
+//! with a borrowed number reserves its destination before the operand.
 use super::{Bindings, Builder, Facts, LoopScope, Result, a, err, ir, place_type};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -201,7 +201,7 @@ impl Builder<'_, '_> {
         Ok(ty)
     }
 
-    fn destination(&mut self, expression: usize, span: a::Span) -> Result<ir::Place> {
+    pub(super) fn destination(&mut self, expression: usize, span: a::Span) -> Result<ir::Place> {
         let place = self.place_with_mutability(expression, true)?;
         self.guard_write(&place, span)?;
         if place.projections.is_empty()
@@ -220,43 +220,13 @@ impl Builder<'_, '_> {
         value: usize,
         span: a::Span,
     ) -> Result<(usize, usize)> {
-        let ty = self.assignment_type(place)?;
-        let scalar_shift = matches!(operation, "<<=" | ">>=")
-            && matches!(self.compiler.types[ty].kind, ir::TypeKind::Int { .. });
-        let compound = operation != "=" && self.numeric_scalar(ty);
-        // In Rust a borrowed operand makes this a trait call, so the destination is
-        // evaluated first and borrowed until the call. The operand may still read it, as
-        // an argument may read a receiver, unless a call made the place. Between two
-        // scalars the operand comes first.
-        let mut held = None;
-        let incoming = if compound && self.borrowed_operand(value) {
-            let target = self.destination(place, span)?;
-            let steady = self.leaves_place(value, &target);
-            let reserved = self.reserve_destination(target.clone(), value, span.line)?;
-            let operand = self.expr(value, None)?;
-            // The call holds the reference to the operand beside the exclusive loan, so
-            // `x += &x` is refused.
-            held = Some((self.claim_receiver(reserved, span.line)?, target, steady));
-            self.primitive_value(operand, span)?
-        } else if scalar_shift { self.primitive_operand(value, None, span)? }
-            else if compound { self.primitive_operand(value, Some(ty), span)? }
-            else { self.note_constants(value); self.expr(value, Some(ty))? };
-        let incoming = if scalar_shift { (self.shift_amount(ty, incoming.0, incoming.1, span)?, ty) } else { incoming };
-        if incoming.1 != ty {
-            return Err(err(span, "E_TYPE", "assignment type differs"));
-        }
-        let place = match held {
-            // An operand that cannot move the destination only needs the loan checked;
-            // the write then stays direct, as in `total += part`.
-            Some((loan, target, true)) => { self.read(ir::Place::local(loan), span.line)?; target }
-            Some((loan, _, false)) => ir::Place { local: loan, projections: vec![ir::Projection::Deref] },
-            None => self.destination(place, span)?,
-        };
+        let choice = super::place_order::AssignmentChoice::select(self, operation, place, value, span)?;
+        let prepared = choice.prepare();
+        let (place, incoming, ty) = prepared.operand(self)?;
         let value = if operation == "=" {
             incoming.0
         } else {
-            // Only primitive compound operations are currently supported. Their
-            // RHS is evaluated before both the destination and its scalar read.
+            // Source trait implementations have already taken their method path.
             let left = self.read(place.clone(), span.line)?.0;
             let dst = self.temp(ty);
             let mut end = operation.len();

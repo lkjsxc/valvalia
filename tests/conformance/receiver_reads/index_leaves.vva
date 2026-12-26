@@ -1,0 +1,17 @@
+// expect: value 0
+// As trap_index_question.vva and its kin, with an earlier index in bounds.
+fn at(a: &Vec<Vec<i64>>, k: Option<usize>) -> Option<i64> { Some(a[1][k?]) }
+fn put(a: &mut Vec<Vec<i64>>, k: Option<usize>) -> Option<i64> { a[1][k?] += 4; Some(a[1][0]) }
+fn push(a: &mut Vec<Vec<i64>>, k: Option<i64>) -> Option<usize> { a[1].push(k?); Some(a[1].len()) }
+fn cut(a: &mut Vec<Vec<i64>>, k: Option<usize>) -> Option<i64> { let (x, y) = a[1].split_at_mut(k?); x[0] += y[0]; Some(x[0]) }
+fn next(n: &mut usize) -> usize { *n += 1; *n - 1 }
+fn walk(a: &mut [[i64; 2]; 2]) -> i64 { let mut n = 0; a[next(&mut n)][next(&mut n)] = 9; a[0][1] }
+pub fn probe() -> i32 {
+    let mut a = vec![vec![1i64], vec![2i64]];
+    assert_eq!((at(&a, None), at(&a, Some(0))), (None, Some(2)));
+    assert_eq!((put(&mut a, None), put(&mut a, Some(0))), (None, Some(6)));
+    assert_eq!((push(&mut a, None), push(&mut a, Some(3))), (None, Some(2)));
+    assert_eq!((cut(&mut a, None), cut(&mut a, Some(1))), (None, Some(9)));
+    assert_eq!(walk(&mut [[1, 2], [3, 4]]), 9);
+    0
+}

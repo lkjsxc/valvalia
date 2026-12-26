@@ -1,5 +1,6 @@
 //! Rust-compatible syntax to explicit IR. Inference lives here; IR trusts none of it.
 mod assignment;
+mod place_order;
 mod array_drop_order;
 mod authority_contracts;
 mod spec_contracts;
@@ -2772,64 +2773,9 @@ impl Builder<'_, '_> {
                 let (steps, ty) = self.indexed_path(id, receiver);
                 self.record_indexed_path(id, steps);
                 for _ in 0..steps { place.projections.push(ir::Projection::Deref); }
-                if self.compiler.applications.contains_key(&ty)
-                    || !matches!(self.compiler.types[ty].kind, ir::TypeKind::Vec { .. }
-                        | ir::TypeKind::Slice { .. } | ir::TypeKind::Array { .. }) {
-                    if self.inferred.defaulted_indices.contains(&id) {
-                        let nominal = self.compiler.applications.contains_key(&ty)
-                            || matches!(self.compiler.types[ty].kind, ir::TypeKind::Struct { .. } | ir::TypeKind::Enum { .. });
-                        let (_, owner) = numeric_operators::declaration(self.compiler.source,
-                            &self.compiler.names, numeric_operators::Operator::Index, node.span)?;
-                        let candidates = self.compiler.implementations.candidates(&self.compiler.types,
-                            &self.compiler.applications, ty, &crate::generics::TraitIdentity::Declared(owner));
-                        if nominal && !candidates.is_empty() {
-                            return Err(err(node.span, "E_TYPE", "nominal index type needs an annotation; help: annotate the receiver or key"));
-                        }
-                        return Err(err(node.span, "E_TYPE", &format!("{} has no applicable std::ops::Index implementation",
-                            self.compiler.display_type(ty))));
-                    }
-                    // Reserve the shared receiver before evaluating the key, just
-                    // as for an ordinary call. IndexMut is not implied by Index.
-                    let input = self.borrow(place, false, node.span.line)?.0;
-                    let map = self.compiler.names.library_type("hash_map", "HashMap", node.span).ok()
-                        .and_then(|path| path.declaration);
-                    let is_map = map.is_some() && self.compiler.applications.get(&ty).is_some_and(|(name, _)|
-                        self.compiler.declaration_names.get(name).copied() == map);
-                    let expected = if is_map {
-                        match self.inferred.expressions.get(&index).copied() {
-                            Some(key) => match self.compiler.types[key].kind {
-                                ir::TypeKind::Ref { inner, mutable: true } => Some(self.compiler.reference(inner, false)),
-                                _ => None,
-                            },
-                            None => None,
-                        }
-                    } else { None };
-                    let (argument, argument_type) = self.expr(index, expected)?;
-                    let function = self.compiler.index_instance(ty, argument_type, node.span)?;
-                    let result = self.compiler.functions[function].result;
-                    let output = self.temp(result);
-                    self.emit(ir::Op::Call { dst: output, function, args: vec![input, argument] }, node.span.line);
-                    let mut place = ir::Place::local(output);
-                    place.projections.push(ir::Projection::Deref);
-                    return Ok(place);
-                }
-                let projection = if borrowing {
-                    self.literal_array_slot(ty, index)?
-                } else {
-                    None
-                };
-                let projection = match projection {
-                    Some(slot) => ir::Projection::Field(slot),
-                    None => {
-                        let (base, held) = self.hold_base(place, ty, index, node.span.line)?;
-                        place = base;
-                        let position = self.expr(index, Some(ir::U64))?.0;
-                        self.release_base(held, node.span.line)?;
-                        ir::Projection::Index(position)
-                    }
-                };
-                place.projections.push(projection);
-                Ok(place)
+                let choice = place_order::IndexChoice::select(self, id, ty, place, index, borrowing, node.span)?;
+                let prepared = choice.prepare();
+                prepared.operand(self)
             }
             _ => Err(err(node.span, "E_TYPE", "expression is not a place")),
         }
@@ -3927,8 +3873,7 @@ impl Builder<'_, '_> {
                     let right = self.primitive_operand(right, operand, node.span)?;
                     (self.primitive_operand(left, Some(right.1), node.span)?, right)
                 } else {
-                    let left = self.primitive_operand(left, operand, node.span)?;
-                    (left, self.primitive_operand(right, Some(left.1), node.span)?)
+                    self.primitive_pair(left, right, operand, false, node.span)?
                 };
                 if ty != rt {
                     return Err(err(
@@ -6043,17 +5988,11 @@ impl Builder<'_, '_> {
                     _ => return Err(err(span, "E_TYPE", "partition requires a collection")),
                 };
                 let mut operands = vec![0usize];
-                let reserved = self.reserve_builtin(target.clone(), args, span.line)?;
+                let reserved = self.reserve_builtin(target, args, span.line)?;
                 for arg in args {
                     operands.push(self.expr(*arg, Some(ir::U64))?.0);
                 }
-                let target = match reserved {
-                    Some(receiver) => ir::Place {
-                        local: self.claim_receiver(receiver, span.line)?,
-                        projections: vec![ir::Projection::Deref],
-                    },
-                    None => target,
-                };
+                let target = self.partition_place(reserved, span.line)?;
                 let receiver = if matches!(self.compiler.types[base].kind, ir::TypeKind::Slice { .. }) {
                     self.borrow(target, true, span.line)?.0
                 } else {
@@ -6103,12 +6042,9 @@ impl Builder<'_, '_> {
                     ir::TypeKind::Vec { inner } => inner,
                     _ => return Err(err(span, "E_TYPE", "push requires Vec")),
                 };
-                let reserved = self.reserve_builtin(target.clone(), args, span.line)?;
+                let reserved = self.reserve_builtin(target, args, span.line)?;
                 let value = self.expr(args[0], Some(inner))?;
-                let r = match reserved {
-                    Some(receiver) => self.claim_receiver(receiver, span.line)?,
-                    None => self.borrow(target, true, span.line)?.0,
-                };
+                let r = self.claim_receiver(reserved, span.line)?;
                 let dst = self.temp(ir::UNIT);
                 self.emit(
                     ir::Op::Intrinsic {

@@ -1,0 +1,16 @@
+// expect: value 177
+// witness: {}
+// The same subscript has two orders. Only the Vec uses the library's order.
+pub fn probe() -> i64 {
+    let a = vec![1i64, 2];
+    let c = vec![7i64, 8];
+    let mut v = &a;
+    let first = v[{ v = &c; 0 }];
+    let x = [1i64, 2];
+    let y = [7i64, 8];
+    let mut array = &x;
+    let second = array[{ array = &y; 0 }];
+    let mut slice: &[i64] = &x;
+    let third = slice[{ slice = &y; 0 }];
+    first * 100 + second * 10 + third
+}
