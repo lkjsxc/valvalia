@@ -1,0 +1,33 @@
+// expect: value 111
+// witness: {}
+// The reference in a struct ends after its last use, also where the drop of
+// another field shows and has to wait for the end of the scope.
+use std::cell::RefCell;
+use std::rc::Rc;
+struct Note { tag: u64, log: Rc<RefCell<Vec<u64>>> }
+impl Drop for Note { fn drop(&mut self) { self.log.borrow_mut().push(self.tag); } }
+struct Parcel<'a> { row: &'a mut String, first: Note, second: Note }
+fn choose<'a>(row: &'a mut String, first: Note, second: Note) -> &'a mut String { drop(first); drop(second); row }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut text = String::from("a");
+    let parcel = Parcel { row: &mut text, first: Note { tag: 1, log: log.clone() }, second: Note { tag: 2, log: log.clone() } };
+    choose(parcel.row, parcel.first, parcel.second).push('b');
+    if text == "ab" && *log.borrow() == vec![1, 2] { score += 1; }
+    {
+        let parcel = Parcel { row: &mut text, first: Note { tag: 3, log: log.clone() }, second: Note { tag: 4, log: log.clone() } };
+        parcel.row.push('c');
+        // Nothing uses the parcel any more, but its notes are not dropped yet.
+        if text == "abc" && log.borrow().len() == 2 { score += 10; }
+    }
+    let mut spare = String::from("s");
+    let mut parcel = Parcel { row: &mut text, first: Note { tag: 5, log: log.clone() }, second: Note { tag: 6, log: log.clone() } };
+    parcel.row.push('d');
+    parcel = Parcel { row: &mut spare, first: Note { tag: 7, log: log.clone() }, second: Note { tag: 8, log: log.clone() } };
+    parcel.row.push('t');
+    drop(parcel);
+    if text == "abcd" && spare == "st" && *log.borrow() == vec![1, 2, 3, 4, 5, 6, 7, 8] { score += 100; }
+    score
+}

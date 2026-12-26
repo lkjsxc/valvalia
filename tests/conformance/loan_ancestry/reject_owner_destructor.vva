@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The owner's own drop writes through the reference that was given away.
+struct Row<'a> { value: &'a mut u64, note: String }
+impl Drop for Row<'_> { fn drop(&mut self) { *self.value += self.note.len() as u64; } }
+fn open<'a>(row: Row<'a>) -> &'a mut u64 { &mut *row.value }
+pub fn probe() -> u64 {
+    let mut n = 3u64;
+    *open(Row { value: &mut n, note: String::from("a") }) += 1;
+    n
+}

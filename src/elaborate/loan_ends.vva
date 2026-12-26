@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Destruction of the whole value ends loans, releases memory and does nothing else.
 const WHOLE: u8 = 1u8;
-/// A closure that also owns values whose drop shows: only its captured references end early.
+/// A closure or struct that also owns values whose drop shows: only the references in its fields end early.
 const CAPTURES: u8 = 2u8;
 
 /// Locals that an operation reads, borrows, writes through or consumes.
@@ -539,7 +539,7 @@ impl Placer<'_> {
             self.push(if certain { Op::Drop { place } } else { Op::DropIf { place } }, at);
             if let Some(held) = &mut self.state { held.set(local, false); }
         } else if certain {
-            // The owned captures keep their place in the scope's drop order.
+            // The owned fields keep their place in the scope's drop order.
             let fields = self.captures.get(&local).unwrap().clone();
             for field in fields {
                 self.push(Op::DropIf { place: ir::Place { local, projections: vec![ir::Projection::Field(field)] } }, at);
@@ -633,7 +633,7 @@ fn emptied(body: &[ir::Instruction], kinds: &[u8], ends: &Ends) -> BTreeMap<usiz
         let gone = emptied.get_mut(region).unwrap();
         consumed(&instruction.op, gone);
         if let Some(local) = whole_drop(&instruction.op) { gone.push(local); }
-        // A closure that also owns values keeps them when its references end.
+        // A value that also owns others keeps them when its references end.
         for local in &ends.after[at] { if kinds[*local] == WHOLE { gone.push(*local); } }
         for local in &ends.before[at] { if kinds[*local] == WHOLE { gone.push(*local); } }
     }
@@ -687,12 +687,12 @@ impl Builder<'_, '_> {
                 Some(kind) => kind,
                 None => {
                     let kind = if self.carries_references(ty) && self.compiler.silent_drop(ty, true) { WHOLE }
-                        else if !self.compiler.closure_reference_fields(ty).is_empty() { CAPTURES } else { 0u8 };
+                        else if !self.compiler.separate_reference_fields(ty).is_empty() { CAPTURES } else { 0u8 };
                     known.insert(ty, kind);
                     kind
                 }
             };
-            if kind == CAPTURES { captures.insert(local, self.compiler.closure_reference_fields(ty)); }
+            if kind == CAPTURES { captures.insert(local, self.compiler.separate_reference_fields(ty)); }
             any |= kind != 0u8;
             kinds[local] = kind;
         }

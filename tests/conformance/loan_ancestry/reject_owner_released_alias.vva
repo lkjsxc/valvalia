@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The owner is gone, but the loan made through it still holds n.
+struct Row<'a> { value: &'a mut u64, note: String }
+impl<'a> Row<'a> { fn take(self) -> &'a mut u64 { self.value } }
+pub fn probe() -> u64 {
+    let mut n = 3u64;
+    let value = Row { value: &mut n, note: String::from("a") }.take();
+    n += 1;
+    *value += 1;
+    n
+}

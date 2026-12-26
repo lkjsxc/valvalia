@@ -628,13 +628,14 @@ impl Compiler<'_> {
         Ok(index)
     }
 
-    pub(super) fn closure_reference_fields(&self, ty: usize) -> Vec<usize> {
-        if !self.closures.entries.contains_key(&ty) {
-            return Vec::new();
-        }
-        let ir::TypeKind::Struct { fields, .. } = &self.types[ty].kind else {
+    /// The fields of a closure or struct that are references, if every other
+    /// field is free of them. Such a field can end before the value does.
+    pub(super) fn separate_reference_fields(&self, ty: usize) -> Vec<usize> {
+        // A destructor reads every field, and a linear value is consumed whole.
+        let ir::TypeKind::Struct { fields, must_consume: false, .. } = &self.types[ty].kind else {
             return Vec::new();
         };
+        if self.has_destructor(ty) { return Vec::new(); }
         let mut references = Vec::new();
         for (index, field) in fields.iter().enumerate() {
             if matches!(self.types[field.ty].kind, ir::TypeKind::Ref { .. }) {

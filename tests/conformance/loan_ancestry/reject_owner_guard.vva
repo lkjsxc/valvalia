@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// A guard gives its cell back when the owner goes away.
+use std::cell::{RefCell, RefMut};
+struct Row<'a> { guard: RefMut<'a, u64>, note: String }
+fn open<'a>(mut row: Row<'a>) -> &'a mut u64 { &mut *row.guard }
+pub fn probe() -> u64 {
+    let cell = RefCell::new(3u64);
+    *open(Row { guard: cell.borrow_mut(), note: String::from("a") }) += 1;
+    let seen = *cell.borrow();
+    seen
+}

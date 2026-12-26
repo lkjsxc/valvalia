@@ -878,7 +878,11 @@ leaking an owned value. Custom destruction requires all fields it may inspect
 to remain initialized.
 
 Shared loans prohibit conflicting writes/moves; exclusive loans also prohibit
-conflicting reads and loans. A reborrow keeps each ancestor's original storage
+conflicting reads and loans. Dropping an owner releases the references in its own
+fields and uses none of them, so a loan made through such a reference lives on
+and keeps its exclusive footprint. This does not hold where a destructor can read
+the reference, for a guard, or for a reference behind a box or in a list.
+A reborrow keeps each ancestor's original storage
 and access restrictions alive until its last descendant ends. A call that
 returns a shared view of an exclusive argument is such a reborrow: until the
 view and its copies end, other reads of the argument's referent are refused. This

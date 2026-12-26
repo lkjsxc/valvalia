@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// This reference points into the owner itself, which goes away here.
+struct Row<'a> { value: &'a mut u64, note: String }
+impl<'a> Row<'a> { fn take(mut self) -> &'a mut String { *self.value += 1; &mut self.note } }
+pub fn probe() -> u64 {
+    let mut n = 3u64;
+    Row { value: &mut n, note: String::from("a") }.take().push('b');
+    n
+}

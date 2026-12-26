@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The drop of a field writes through the reference in it.
+struct Inner<'a> { value: &'a mut u64 }
+impl Drop for Inner<'_> { fn drop(&mut self) { *self.value = 0; } }
+struct Row<'a> { inner: Inner<'a>, note: String }
+fn open<'a>(row: Row<'a>) -> &'a mut u64 { &mut *row.inner.value }
+pub fn probe() -> u64 {
+    let mut n = 3u64;
+    *open(Row { inner: Inner { value: &mut n }, note: String::from("a") }) += 1;
+    n
+}
