@@ -91,25 +91,42 @@ fn plain_parameter(source: &Program, ty: TypeId, name: &str) -> bool {
         && path.args.is_empty() && path.bindings.is_empty())
 }
 
+pub(crate) fn iterable(source: &Program, owner: usize) -> bool {
+    let iterator = &source.traits[owner];
+    iterator.module == "$std::iter" && (iterator.name == "Iterator" || iterator.name == "IntoIterator")
+}
+
 /// A consumer takes its iterator by value. The only occurrence of the
 /// borrowed element in its signature is the iterator's Item equality.
 fn iterator_item(source: &Program, method: usize) -> Option<TypeId> {
     let function = &source.functions[method];
-    if function.generics.len() != 1usize || function.params.len() != 1usize
-        || !function.predicates.is_empty() || !function.outlives.is_empty() { return None; }
+    if function.generics.len() != 1usize || !function.predicates.is_empty()
+        || !function.outlives.is_empty() { return None; }
+    // A by-value source can construct Self or extend a separate receiver.
+    // The receiver cannot supply the item lifetime.
+    let argument = match function.params.len() {
+        1 => 0usize,
+        2 => {
+            let receiver = &function.params[0usize];
+            if receiver.name != "self" || !matches!(&source.types[receiver.ty].kind,
+                Type::Ref { mutable: true, lifetime, inner }
+                    if anonymous(lifetime) && plain_parameter(source, *inner, "Self")) { return None; }
+            1usize
+        }
+        _ => return None,
+    };
     let input = &function.generics[0usize];
     if input.lifetime || input.constant || input.default.is_some() || input.bounds.len() != 1usize
-        || !plain_parameter(source, function.params[0usize].ty, &input.name) { return None; }
+        || !plain_parameter(source, function.params[argument].ty, &input.name) { return None; }
     let Type::Path(bound) = &source.types[input.bounds[0usize]].kind else { return None; };
     if !bound.args.is_empty() || bound.bindings.len() != 1usize || bound.bindings[0usize].name != "Item" { return None; }
     let declaration = bound.declaration?;
     let Item::Trait(owner) = source.declarations[declaration].item else { return None; };
-    let iterator = &source.traits[owner];
-    if iterator.module != "$std::iter" || iterator.name != "Iterator" { return None; }
+    if !iterable(source, owner) { return None; }
     Some(bound.bindings[0usize].value)
 }
 
-fn iterator_consumer(source: &Program, owner: usize) -> bool {
+pub(crate) fn iterator_consumer(source: &Program, owner: usize) -> bool {
     let declaration = &source.traits[owner];
     if declaration.generics.len() != 1usize || declaration.methods.len() != 1usize { return false; }
     let parameter = &declaration.generics[0usize];
@@ -117,8 +134,13 @@ fn iterator_consumer(source: &Program, owner: usize) -> bool {
         return false;
     }
     let method = declaration.methods[0usize];
-    plain_parameter(source, source.functions[method].result, "Self")
-        && iterator_item(source, method).is_some_and(|item| plain_parameter(source, item, &parameter.name))
+    let function = &source.functions[method];
+    let output = if function.params.len() == 1usize {
+        plain_parameter(source, function.result, "Self")
+    } else {
+        matches!(&source.types[function.result].kind, Type::Tuple(parts) if parts.is_empty())
+    };
+    output && iterator_item(source, method).is_some_and(|item| plain_parameter(source, item, &parameter.name))
 }
 
 /// Sized adds no members and no lifetimes to a trait.
@@ -422,12 +444,16 @@ pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
                 return Err(Diagnostic::new(argument.span, "E_UNSUPPORTED",
                     "named trait argument lifetime requires a function bound or implementation header"));
             };
-            // There is no direct argument on which to check a fixed region.
-            // Only an implementation valid for every item lifetime can be used.
-            if iterator_consumer(source, owner) && (!matches!(region, TraitRegion::Implementation(_, _))
-                || anonymous(lifetime)) {
-                return Err(Diagnostic::new(argument.span, "E_UNSUPPORTED",
-                    "an iterator consumer needs an independently named implementation lifetime"));
+            // No fixed implementation may be selected by erased item types.
+            // A fixed *bound* on a function parameter instead obliges the
+            // calling body to prove the origins carried by the iterable.
+            if iterator_consumer(source, owner) {
+                let independent = matches!(region, TraitRegion::Implementation(_, _)) && !anonymous(lifetime);
+                let fixed = function.is_some() && matches!(region, TraitRegion::Function(_, _) | TraitRegion::Static);
+                if !independent && !fixed {
+                    return Err(Diagnostic::new(argument.span, "E_UNSUPPORTED",
+                        "an iterator consumer needs an independent item lifetime or a fixed function bound"));
+                }
             }
             check_trait(source, owner, position, node.span, header)?;
             if let Some(index) = header {

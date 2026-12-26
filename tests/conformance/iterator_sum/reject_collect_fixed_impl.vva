@@ -1,0 +1,12 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":true}
+struct Count(usize);
+impl FromIterator<&'static str> for Count {
+    fn from_iter<I: IntoIterator<Item = &'static str>>(input: I) -> Self {
+        Count(input.into_iter().count())
+    }
+}
+pub fn probe() -> usize {
+    let count: Count = ["a", "b"].into_iter().collect();
+    count.0
+}
