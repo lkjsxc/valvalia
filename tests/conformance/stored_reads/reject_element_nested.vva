@@ -1,0 +1,18 @@
+// expect: reject E_BORROW 16
+// witness: {"rustCode":"E0505"}
+// Through a Vec of Vecs that a record holds, as the value of a block.
+struct Row<'a> { note: Option<&'a str> }
+struct Page<'b, 'a> { rows: Vec<Vec<&'b Row<'a>>> }
+fn size(note: Option<&str>) -> usize { match note { Some(text) => text.len(), None => 9 } }
+pub fn probe() -> usize {
+    let text = String::from("oak");
+    let note = {
+        let row = Row { note: Some(&text) };
+        let page = Page { rows: vec![vec![&row]] };
+        let copy = page.rows[0][0].note;
+        copy
+    };
+    // The page and the row are gone.
+    drop(text);
+    size(note)
+}

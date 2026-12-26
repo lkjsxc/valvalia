@@ -1,0 +1,35 @@
+// expect: value 3543
+// witness: {}
+// A view copied out of a record through a reference stored in a Vec, an array
+// or a Box is the record's own. The container and the record may end first.
+struct Row<'a> { label: &'a str, note: Option<&'a str> }
+struct Page<'b, 'a> { rows: Vec<&'b Row<'a>> }
+fn size(note: Option<&str>) -> usize { match note { Some(text) => text.len(), None => 9 } }
+pub fn probe() -> usize {
+    let mut text = String::from("oak");
+    let name = String::from("maple");
+    let mut total = 0;
+    {
+        let label;
+        let note;
+        {
+            let row = Row { label: &name, note: Some(&text) };
+            let rows = vec![&row];
+            label = rows[0].label;
+            note = rows[0].note;
+        }
+        total += size(note) * 1000 + label.len() * 100;
+    }
+    {
+        let (first, second) = (Row { label: "elm", note: None }, Row { label: &text, note: None });
+        let page = Page { rows: vec![&first, &second] };
+        for row in &page.rows { let label = row.label; total += label.len() * 5; }
+        let pair = [&first, &second];
+        let label = pair[1].label;
+        let held = Box::new(&first);
+        let other = held.label;
+        total += label.len() + other.len() + size(page.rows[0].note) - 2;
+    }
+    text.push('s');
+    total + text.len() - 4
+}
