@@ -14,7 +14,28 @@
 use super::{Builder, Result, a, box_methods, err, ir, methods};
 use super::generic_check::{BuiltinMethod, MethodSelection, MethodTarget};
 use super::primitive_methods::{Receiver, adapted_rank, candidates};
-use std::collections::BTreeMap;
+use crate::generics::TraitIdentity;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The trait that an implementation is written for, without its arguments.
+/// None for the methods of the type itself.
+pub(super) fn implemented_trait(source: &a::Program, implementation: usize) -> Option<TraitIdentity> {
+    let a::Type::Path(path) = &source.types[source.impls[implementation].trait_ty?].kind else { return None; };
+    Some(crate::generics::bound_identity(source, path))
+}
+
+/// One trait for all implementations seen so far: none yet, its index, or no
+/// single one. A plain number keeps the callers' loops cheap to check.
+pub(super) const NO_TRAIT: usize = 18446744073709551615usize;
+const MIXED: usize = 18446744073709551614usize;
+pub(super) fn joined_trait(source: &a::Program, implementation: usize, name: &str, before: usize) -> usize {
+    if methods::library_fallback(source, implementation, name) { return before; }
+    let owner = match implemented_trait(source, implementation) {
+        Some(TraitIdentity::Declared(owner)) => owner,
+        _ => return MIXED,
+    };
+    if before == NO_TRAIT || before == owner { owner } else { MIXED }
+}
 
 pub(super) fn ambiguous_clone(span: a::Span) -> a::Diagnostic {
     err(span, "E_TRAIT", "method clone is ambiguous between Clone and another trait of the receiver or its reference")
@@ -89,25 +110,27 @@ pub(super) fn builtin_form(method: BuiltinMethod) -> Receiver {
 }
 
 /// Whether these implementations can leave a choice between receiver forms:
-/// the type's own method beside a trait's, or two traits.
+/// the type's own method beside a trait's, or two traits. As in Rust, all
+/// implementations of one trait are one candidate: its arguments come later.
 pub(super) fn competing(source: &a::Program, implementations: &[usize], kind: methods::Receiver, supplied: Supplied, name: &str) -> bool {
     let mut own = matches!(supplied, Supplied::Inherent(_) | Supplied::View);
-    let mut traits = 0usize;
+    let mut traits: BTreeSet<Option<TraitIdentity>> = BTreeSet::new();
     for index in implementations {
         if methods::view_member(source, *index, name) { continue; }
-        if !methods::own_member(source, *index, name) { traits += 1usize; } else if methods::serves(source, *index, kind) { own = true; }
+        if !methods::own_member(source, *index, name) { traits.insert(implemented_trait(source, *index)); }
+        else if methods::serves(source, *index, kind) { own = true; }
     }
-    traits > 1usize || own && traits == 1usize
+    traits.len() > 1usize || own && !traits.is_empty()
 }
 
 /// The rank of a method behind the type that these references lead to.
 pub(super) fn view_rank(references: &[bool]) -> usize { (references.len() + 1usize) * 3usize }
 
 /// A method that applies to the referent of a receiver.
-struct Applicable { form: Receiver, inherent: bool, fallback: bool, view: bool }
+struct Applicable { form: Receiver, inherent: bool, fallback: bool, view: bool, provider: Option<TraitIdentity> }
 
 impl Builder<'_, '_> {
-    fn receiver_form(&mut self, method: usize, owner: usize, substitutions: &BTreeMap<String, usize>) -> Option<Receiver> {
+    pub(super) fn receiver_form(&mut self, method: usize, owner: usize, substitutions: &BTreeMap<String, usize>) -> Option<Receiver> {
         let parameter = self.compiler.source.functions[method].params.first()?.clone();
         if parameter.name != "self" { return None; }
         let first = self.compiler.resolve(parameter.ty, substitutions).ok()?;
@@ -247,7 +270,8 @@ impl Builder<'_, '_> {
         let mut found = Vec::new();
         for witness in self.compiler.declared_methods(base, name)? {
             if let Some(form) = self.receiver_form(witness.method, base, &witness.substitutions) {
-                found.push(Applicable { form, inherent: false, fallback: false, view: false });
+                found.push(Applicable { form, inherent: false, fallback: false, view: false,
+                    provider: Some(TraitIdentity::Declared(witness.declaration)) });
             }
         }
         let implementations = self.compiler.implementations.receiver_method_candidates(self.compiler.source,
@@ -270,7 +294,8 @@ impl Builder<'_, '_> {
                     && !methods::keeps_name(self.compiler.source, index, name) { continue; }
             found.push(Applicable { form, inherent: methods::own_member(self.compiler.source, index, name),
                 fallback: methods::library_fallback(self.compiler.source, index, name),
-                view: methods::view_member(self.compiler.source, index, name) });
+                view: methods::view_member(self.compiler.source, index, name),
+                provider: implemented_trait(self.compiler.source, index) });
         }
         Ok(found)
     }
@@ -291,17 +316,17 @@ impl Builder<'_, '_> {
             Supplied::View => Some(view_rank(references)),
             _ => None,
         };
-        let mut traits = 0usize;
-        let mut fallbacks = 0usize;
+        let mut traits: BTreeSet<Option<TraitIdentity>> = BTreeSet::new();
+        let mut fallbacks = false;
         for method in self.referent_methods(base, name, expression, span)? {
             if method.view { continue; }
             if method.inherent {
                 let rank = adapted_rank(references, references.len(), None, method.form);
                 own = match (own, rank) { (Some(first), Some(second)) => Some(first.min(second)), (None, rank) => rank, (own, None) => own };
-            } else if method.fallback { fallbacks += 1usize; } else { traits += 1usize; }
+            } else if method.fallback { fallbacks = true; } else { traits.insert(method.provider); }
         }
-        if own.is_some() && traits + fallbacks > 0usize { return Ok(own); }
-        Ok(if traits > 1usize { Some(!0usize) } else { None })
+        if own.is_some() && (fallbacks || !traits.is_empty()) { return Ok(own); }
+        Ok(if traits.len() > 1usize { Some(!0usize) } else { None })
     }
 
     /// A builtin trait's method comes before the type's own method of that name
@@ -402,6 +427,56 @@ impl Builder<'_, '_> {
             "into_iter on an exclusive reference to a map is not implemented; help: write a for loop over it, or name the trait of the method"))
     }
 
+    /// Several implementations of one trait for one type are one candidate.
+    /// Which of them the call means follows from the trait arguments that
+    /// inference found for it. None if it found none.
+    pub(super) fn shared_identity(&self, expression: a::ExprId, receiver: usize, provider: &TraitIdentity) -> Option<TraitIdentity> {
+        let owner = provider.declaration()?;
+        let call = self.inferred.owner_calls.get(&expression)?;
+        if call.selected != Some(owner) || call.receiver != receiver { return None; }
+        Some(TraitIdentity::application(owner, call.arguments.clone()))
+    }
+
+    pub(super) fn joined_identity(&self, expression: a::ExprId, receiver: usize, joined: usize) -> Option<TraitIdentity> {
+        if joined >= MIXED { return None; }
+        self.shared_identity(expression, receiver, &TraitIdentity::Declared(joined))
+    }
+
+    /// The references between two types of a lookup, which starts anew behind a guard.
+    fn crossed_references(&self, start: usize, base: usize) -> Vec<bool> {
+        let mut references = Vec::new();
+        let mut current = start;
+        while current != base {
+            if let ir::TypeKind::Ref { mutable, .. } = self.compiler.types[current].kind { references.push(mutable); }
+            else { references.clear(); }
+            let Some(next) = self.compiler.pointee(current) else { return Vec::new(); };
+            current = next;
+        }
+        references
+    }
+
+    /// Of the methods that bounds declare, those of the earliest receiver form,
+    /// and of one trait's applications the one that the call means.
+    pub(super) fn earliest_declared(&mut self, found: Vec<super::generic_check::MethodWitness>, base: usize,
+        start: usize, expression: a::ExprId) -> Vec<super::generic_check::MethodWitness> {
+        let references = self.crossed_references(start, base);
+        let mut best = !0usize;
+        let mut earliest: Vec<super::generic_check::MethodWitness> = Vec::new();
+        for witness in found {
+            let form = self.receiver_form(witness.method, base, &witness.substitutions);
+            let rank = form.and_then(|form| adapted_rank(&references, references.len(), None, form)).unwrap_or(!0usize);
+            if rank > best { continue; }
+            if rank < best { earliest = Vec::new(); best = rank; }
+            earliest.push(witness);
+        }
+        let owner = earliest[0usize].declaration;
+        if earliest.len() == 1usize || earliest.iter().any(|witness| witness.declaration != owner) { return earliest; }
+        let Some(identity) = self.shared_identity(expression, base, &TraitIdentity::Declared(owner)) else { return earliest; };
+        let mut meant: Vec<super::generic_check::MethodWitness> = Vec::new();
+        for witness in &earliest { if witness.identity.arguments() == identity.arguments() { meant.push(witness.clone()); } }
+        if meant.is_empty() { earliest } else { meant }
+    }
+
     /// The trait method of the earliest receiver form, its rank, and whether
     /// another one shares that form. Unless the referent's own methods compete,
     /// only implementations that the program writes for references count, blanket
@@ -420,6 +495,8 @@ impl Builder<'_, '_> {
             }
         }
         let mut selected: Option<(usize, usize, Option<bool>, MethodTarget)> = None;
+        let mut provider: Option<(TraitIdentity, usize)> = None;
+        let mut shared = false;
         let mut ambiguous = false;
         for (owner, depth, autoref) in variants {
             let by_value = blanket && autoref.is_none() && depth < references.len();
@@ -459,8 +536,14 @@ impl Builder<'_, '_> {
                 let previous = match &selected { Some((previous, _, _, _)) => Some(*previous), None => None };
                 match previous {
                     Some(previous) if previous < rank => {}
-                    Some(previous) if previous == rank => ambiguous = true,
+                    Some(previous) if previous == rank => {
+                        let found = implemented_trait(self.compiler.source, index);
+                        if provider.as_ref().is_some_and(|(first, ty)| *ty == owner && found.as_ref() == Some(first)) { shared = true; }
+                        else { ambiguous = true; }
+                    }
                     _ => {
+                        provider = implemented_trait(self.compiler.source, index).map(|found| (found, owner));
+                        shared = false;
                         // An exclusive reference taken by value is reborrowed.
                         let reborrowed = form == Receiver::Value && autoref.is_none() && depth < references.len() && references[depth];
                         selected = Some(if reborrowed { (rank, depth + 1usize, Some(true), target) }
@@ -470,7 +553,14 @@ impl Builder<'_, '_> {
                 }
             }
         }
-        let Some((rank, depth, autoref, target)) = selected else { return Ok(None); };
+        let Some((rank, depth, autoref, mut target)) = selected else { return Ok(None); };
+        if shared && !ambiguous {
+            let (provider, owner) = provider.unwrap();
+            match self.shared_identity(expression, owner, &provider) {
+                Some(identity) => target = self.compiler.bound_method_target(&identity, &self.sub, span)?,
+                None => ambiguous = true,
+            }
+        }
         Ok(Some((rank, ambiguous, MethodSelection { autoref, dereferences: depth, target })))
     }
 }

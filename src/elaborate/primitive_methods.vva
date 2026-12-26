@@ -4,6 +4,7 @@
 //! participate in type-qualified lookup, never in dot-call lookup.
 use super::{Builder, Result, a, err, ir, methods};
 use super::generic_check::{MethodSelection, MethodTarget};
+use super::reference_methods::implemented_trait;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -280,6 +281,8 @@ impl Builder<'_, '_> {
             None => None,
         };
         let mut selected: Option<(usize, usize, Option<bool>, MethodTarget)> = None;
+        let mut provided: Option<(crate::generics::TraitIdentity, usize)> = None;
+        let mut shared = false;
         let mut ambiguous = false;
         let mut source_inherent = None;
         let mut unresolved_rank: Option<usize> = None;
@@ -358,8 +361,17 @@ impl Builder<'_, '_> {
                     let previous_rank = match &selected { Some((previous, _, _, _)) => Some(*previous), None => None };
                     match previous_rank {
                         Some(previous) if previous < candidate_rank => {}
-                        Some(previous) if previous == candidate_rank => ambiguous = true,
-                        _ => { selected = Some((candidate_rank, depth, autoref, target)); ambiguous = false; }
+                        Some(previous) if previous == candidate_rank => {
+                            let found = implemented_trait(self.compiler.source, index);
+                            if provided.as_ref().is_some_and(|(first, ty)| *ty == owner && found.as_ref() == Some(first)) { shared = true; }
+                            else { ambiguous = true; }
+                        }
+                        _ => {
+                            provided = implemented_trait(self.compiler.source, index).map(|found| (found, owner));
+                            selected = Some((candidate_rank, depth, autoref, target));
+                            shared = false;
+                            ambiguous = false;
+                        }
                     }
                 }
             }
@@ -372,7 +384,14 @@ impl Builder<'_, '_> {
                 } else { "cannot infer the earlier primitive trait implementation arguments" }));
             }
         }
-        if let Some((_, depth, autoref, target)) = selected {
+        if let Some((_, depth, autoref, mut target)) = selected {
+            if shared && !ambiguous {
+                let (found, owner) = provided.unwrap();
+                match self.shared_identity(expression, owner, &found) {
+                    Some(identity) => target = self.compiler.bound_method_target(&identity, &self.sub, span)?,
+                    None => ambiguous = true,
+                }
+            }
             if ambiguous { return Err(err(span, "E_TRAIT", if owned_dyn { "ambiguous owning-box receiver methods" } else { "ambiguous primitive receiver methods" })); }
             return Ok(Some(MethodSelection { autoref, dereferences: depth, target }));
         }

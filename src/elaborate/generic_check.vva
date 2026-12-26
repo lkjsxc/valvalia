@@ -2075,12 +2075,36 @@ impl super::Builder<'_, '_> {
             return Err(err(span, "E_GENERIC", "provided method has no implemented trait"));
         };
         let identity = self.compiler.trait_identity(base, &path, application, span)?;
+        self.identified_method(target, base, expression, method, &identity, types, args, span)
+    }
+
+    /// The method of a trait that the type implements more than once, for the
+    /// arguments of the trait that inference found.
+    pub(super) fn shared_method(&mut self, target: &ir::Place, base: usize, expression: a::ExprId, name: &str,
+        identity: &crate::generics::TraitIdentity, types: &[usize], args: &[usize], span: a::Span) -> Result<(usize, usize)> {
+        let owner = self.compiler.source.traits[identity.declaration().unwrap()].name.clone();
+        let mut arguments = String::new();
+        for argument in identity.arguments() {
+            if !arguments.is_empty() { arguments.push_str(", "); }
+            arguments.push_str(&self.compiler.display_type(argument));
+        }
+        let missing = err(span, "E_TRAIT", &format!("{} does not implement {owner}<{}>, which this call of {name} needs",
+            self.compiler.display_type(base), arguments));
+        if !self.compiler.satisfies_identity(base, identity) { return Err(missing); }
+        let Some(witness) = self.compiler.implementation_witness(base, identity) else { return Err(missing); };
+        let Some(method) = crate::generics::implementation_method(self.compiler.source, witness.implementation, name)
+            else { return Err(missing); };
+        self.identified_method(target, base, expression, method, identity, types, args, span)
+    }
+
+    fn identified_method(&mut self, target: &ir::Place, base: usize, expression: a::ExprId, method: usize,
+        identity: &crate::generics::TraitIdentity, types: &[usize], args: &[usize], span: a::Span) -> Result<(usize, usize)> {
         if let Some(evidence) = self.compiler.semantic_evidence.as_mut() { evidence.method(expression, method); }
         if self.compiler.contracts.is_some() {
-            let selected = self.compiler.bound_method_target(&identity, &self.sub, span)?;
+            let selected = self.compiler.bound_method_target(identity, &self.sub, span)?;
             self.compiler.method_selections.get_mut(&expression).unwrap().target = selected;
         }
-        self.witnessed_method(target, base, &identity, expression, types, args)
+        self.witnessed_method(target, base, identity, expression, types, args)
     }
 
     pub(super) fn complete_method_application(&mut self, expression: a::ExprId,
@@ -2274,12 +2298,14 @@ impl super::Builder<'_, '_> {
         name: &str,
         types: &[usize],
         args: &[usize],
+        start: usize,
     ) -> Result<Option<(usize, usize)>> {
         let span = self.compiler.source.exprs[expression].span;
         let mut candidates = self.compiler.declared_methods(base, name)?;
         if candidates.len() > 1usize {
             self.select_regional_method(&mut candidates, args, span);
         }
+        if candidates.len() > 1usize { candidates = self.earliest_declared(candidates, base, start, expression); }
         let builtin = BuiltinMethod::named(name).filter(|_| {
             self.compiler
                 .contracts

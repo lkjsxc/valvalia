@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// Nothing tells which of the two implementations is meant.
+trait Give<T> { fn give(&self) -> T; }
+struct S;
+impl Give<u8> for S { fn give(&self) -> u8 { 8 } }
+impl Give<u16> for S { fn give(&self) -> u16 { 16 } }
+pub fn probe() -> u64 { let _ = S.give(); 1 }

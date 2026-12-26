@@ -5752,6 +5752,7 @@ impl Builder<'_, '_> {
         if selection.is_none() {
             if let Some(result) = self.dyn_method(expression, &target, name, _types, args, span)? { return Ok(result); }
         }
+        let start = base;
         loop {
             if selection
                 .as_ref()
@@ -5824,7 +5825,7 @@ impl Builder<'_, '_> {
         if let Some(value) = self.wrapping_method(&target, base, name, _types, args, span)? {
             return Ok(value);
         }
-        if let Some(value) = self.generic_method(expression, &target, base, name, _types, args)? {
+        if let Some(value) = self.generic_method(expression, &target, base, name, _types, args, start)? {
             return Ok(value);
         }
         let receiver_kind = if self.compiler.applications.contains_key(&base) { methods::Receiver::Other }
@@ -6080,6 +6081,7 @@ impl Builder<'_, '_> {
                 let mut private_trait = false;
                 let mut prerequisite_problem = None;
                 let mut iterator_problem = None;
+                let mut provider = reference_methods::NO_TRAIT;
                 let impls = self.compiler.implementations.receiver_method_candidates(
                     self.compiler.source,
                     &self.compiler.types,
@@ -6127,6 +6129,7 @@ impl Builder<'_, '_> {
                                 }
                                 continue;
                             }
+                            provider = reference_methods::joined_trait(self.compiler.source, index, name, provider);
                             if let Some(method) = provided {
                                 let mut application = sub.clone();
                                 // The call may name an argument that the receiver does not, as in
@@ -6168,6 +6171,9 @@ impl Builder<'_, '_> {
                             }
                         }
                     }
+                }
+                if let Some(identity) = self.joined_identity(expression, base, provider) {
+                    return self.shared_method(&target, base, expression, name, &identity, _types, args, span);
                 }
                 if !inherent_candidates.is_empty() {
                     candidates = inherent_candidates;
