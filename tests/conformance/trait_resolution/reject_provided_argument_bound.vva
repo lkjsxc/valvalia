@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+trait Marker {}
+struct Row;
+trait Counted<T> { fn total(&self, _: T) -> usize { 7 } }
+impl<T: Marker> Counted<T> for Row {}
+pub fn probe() -> usize { Row.total(3u8) }

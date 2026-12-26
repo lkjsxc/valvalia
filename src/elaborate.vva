@@ -6102,6 +6102,9 @@ impl Builder<'_, '_> {
                             }
                             if let Some(method) = provided {
                                 let mut application = sub.clone();
+                                // The call may name an argument that the receiver does not, as in
+                                // `impl<T> A<T> for R`. One that stays open is an error of the bounds.
+                                self.complete_method_application(expression, index, method, &mut application);
                                 if let Err(problem) = self.compiler.implementation_bounds(index, &application) {
                                     prerequisite_problem.get_or_insert(problem);
                                     continue;

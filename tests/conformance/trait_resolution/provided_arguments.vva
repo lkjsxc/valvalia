@@ -1,0 +1,29 @@
+// expect: value 77
+// An implementation for every T supplies a method that only the trait writes.
+// The call gives T, by an argument or by its result, as for a written method.
+use std::fmt::Display;
+struct Row;
+trait Counted<T> { fn total(&self, _: &T) -> usize { 7 } }
+impl<T> Counted<T> for Row {}
+trait Same<T> { fn same(&self, value: T) -> T { value } }
+impl<T> Same<T> for Row {}
+trait Made<T: Default> { fn made(&self) -> T { T::default() } }
+impl<T: Default> Made<T> for Row {}
+trait Shown<T: Display> { fn shown(&self, value: T) -> String { format!("<{value}>") } }
+impl<T: Display> Shown<T> for Row {}
+trait Pair<U> { fn pair<T>(&self, first: U, second: T) -> (U, T) { (first, second) } }
+impl<T> Pair<T> for Row {}
+trait Step<T> { fn one(&self, value: T) -> T; fn two(&self, value: T) -> T { self.one(self.one(value)) } }
+impl<T> Step<T> for Row { fn one(&self, value: T) -> T { value } }
+trait Named<T> { type Kept; fn twice(&self, value: T) -> (T, usize) { (value, 2) } }
+impl<T> Named<T> for Row { type Kept = T; }
+pub fn probe() -> usize {
+    let shared = &Row;
+    let text = String::from("ab");
+    let wide: u16 = Row.same(30);
+    let made: usize = Row.made();
+    let (first, second) = Row.pair(1u8, "xyz");
+    let (kept, count) = Row.twice(5u8);
+    Row.total(&3usize) + shared.total(&"x") + wide as usize + Row.same(text.as_str()).len() + made
+        + Row.shown(4).len() + first as usize + second.len() + Row.two(6usize) + kept as usize + count + 11
+}

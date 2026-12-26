@@ -48,7 +48,8 @@ An unsuffixed number takes the type of the operand beside it, also when that
 operand is a method call, as in `0..k.min(n)`. A field of `Self { .. }` or
 `Self(..)` gives its type as the written name does. [Cases](../tests/conformance/open_literals/).
 A method that only the body in a trait of the program provides types its arguments and result
-as a written one does ([case](../tests/conformance/literal_bounds/provided_method.vva)), and so
+as a written one does ([case](../tests/conformance/literal_bounds/provided_method.vva)), also where the
+call alone gives an argument of the trait ([case](../tests/conformance/trait_resolution/provided_arguments.vva)), and so
 does `T::scaled(3)` through the bound of `T` ([case](../tests/conformance/literal_bounds/parameter_call.vva)).
 `value.clone()` has the type `T` where a bound of `T` or a supertrait of one declares `Clone` or `Copy`,
 so `value.clone() + 2` takes the operand type that `T` declares ([case](../tests/conformance/literal_bounds/declared_clone.vva)). In
