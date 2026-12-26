@@ -1,4 +1,4 @@
-//! Source-only ordering of partial fixed-array cleanup, also inside structs and boxes. Checked IR still owns
+//! Source-only ordering of partial fixed-array cleanup, also inside structs, enums and boxes. Checked IR still owns
 //! initialization: every emitted conditional drop is independently validated.
 use super::{a, err, ir, Compiler, Result};
 use ir::Op;
@@ -72,12 +72,13 @@ fn mixed_moves(types: &[ir::Type], ty: usize, body: &[ir::Instruction], incoming
 }
 
 /// The parts of a place that some operation moves and that hold an array of which
-/// another operation moves a part.
+/// another operation moves a part. What an enum holds then keeps the ordinary order.
 fn divided(types: &[ir::Type], function: &ir::Function, owner: &ir::Place) -> Vec<ir::Place> {
     let mut moves: Vec<Vec<ir::Projection>> = Vec::new();
     for instruction in &function.body {
         if let Op::Read { place, moving: true, .. } = &instruction.op {
             if place.local == owner.local && place.projections.len() > owner.projections.len()
+                && !place.projections.iter().any(|step: &ir::Projection| matches!(step, ir::Projection::VariantField(..)))
                 && place.projections.starts_with(&owner.projections) && !moves.contains(&place.projections) {
                 moves.push(place.projections.clone());
             }
@@ -212,6 +213,82 @@ fn through_array(types: &[ir::Type], mut ty: usize, path: &[ir::Projection]) -> 
     false
 }
 
+/// An enum in a local, below struct fields only, of which some operation moves a part
+/// of an array out of one variant. The kernel reads no tag of a value that a part is
+/// missing from, so a local keeps the result of a test made while the value is whole.
+struct Flag {
+    place: ir::Place,
+    variant: usize,
+    local: usize,
+}
+
+/// The enums that need a flag. The tag must hold until the cleanup, so an owner that
+/// something can write into has none, nor has an enum that loses parts of two variants:
+/// a part missing from one of them closes the other. Their rests keep the ordinary order.
+fn tag_flags(compiler: &mut Compiler, function: &mut ir::Function) -> Vec<Flag> {
+    let mut found: Vec<(Flag, bool)> = Vec::new();
+    let mut closed: Vec<ir::Place> = Vec::new();
+    for instruction in &function.body {
+        match &instruction.op {
+            Op::Read { place, moving: true, .. } => {
+                let Some(depth) = place.projections.iter().position(|step: &ir::Projection| !matches!(step, ir::Projection::Field(_)))
+                    else { continue; };
+                let ir::Projection::VariantField(variant, _) = place.projections[depth] else { continue; };
+                let owner = ir::Place { local: place.local, projections: place.projections[..depth].to_vec() };
+                let payload = ir::Place { local: place.local, projections: place.projections[..depth + 1].to_vec() };
+                let Some(ty) = super::place_type(&compiler.types, function, &payload) else { continue; };
+                let part = through_array(&compiler.types, ty, &place.projections[depth + 1..]) && shows_order(compiler, ty);
+                let mut at = 0usize;
+                while at < found.len() && found[at].0.place != owner { at += 1; }
+                if at < found.len() {
+                    if found[at].0.variant != variant { closed.push(owner); }
+                    if part { found[at].1 = true; }
+                } else { found.push((Flag { place: owner, variant, local: 0 }, part)); }
+            }
+            Op::Borrow { place, mutable: true, .. } | Op::SliceBorrow { place, mutable: true, .. }
+                | Op::ViewRange { place, mutable: true, .. } => closed.push(ir::Place::local(place.local)),
+            Op::Assign { place, .. } if !place.projections.is_empty() => closed.push(ir::Place::local(place.local)),
+            _ => {}
+        }
+    }
+    let mut flags = Vec::new();
+    let Some(ty) = compiler.types.iter().position(|ty: &ir::Type| matches!(ty.kind, ir::TypeKind::Bool)) else { return flags; };
+    for (mut flag, part) in found {
+        if !part || closed.contains(&flag.place) || closed.contains(&ir::Place::local(flag.place.local)) { continue; }
+        flag.local = function.locals.len();
+        function.locals.push(ir::Local { name: "$".to_string(), ty, mutable: false });
+        flags.push(flag);
+    }
+    flags
+}
+
+fn flag_of(flags: &[Flag], place: &ir::Place) -> Option<usize> {
+    for at in 0..flags.len() { if flags[at].place == *place { return Some(at); } }
+    None
+}
+
+/// The same question where enums with a flag count as well.
+fn reaches_array(types: &[ir::Type], flags: &[Flag], place: &ir::Place, mut ty: usize, path: &[ir::Projection]) -> bool {
+    let mut at = place.clone();
+    for step in path {
+        ty = match (step, &types[ty].kind) {
+            (ir::Projection::Field(_), ir::TypeKind::Array { .. }) => return true,
+            (ir::Projection::Field(index), ir::TypeKind::Struct { fields, .. }) => fields[*index].ty,
+            (ir::Projection::Deref, ir::TypeKind::Box { inner }) => *inner,
+            (ir::Projection::VariantField(variant, index), ir::TypeKind::Enum { variants, .. })
+                if flag_of(flags, &at).is_some() => variants[*variant].fields[*index].ty,
+            _ => return false,
+        };
+        at.projections.push(step.clone());
+    }
+    false
+}
+
+fn any_reaches(types: &[ir::Type], flags: &[Flag], place: &ir::Place, ty: usize, paths: &[Vec<ir::Projection>]) -> bool {
+    for path in paths { if reaches_array(types, flags, place, ty, path) { return true; } }
+    false
+}
+
 /// What is left of the moves below one step.
 fn below(moves: &[Vec<ir::Projection>], step: &ir::Projection) -> Vec<Vec<ir::Projection>> {
     let mut rest = Vec::new();
@@ -229,10 +306,10 @@ fn drops_nothing(types: &[ir::Type], ty: usize) -> bool {
 
 /// A move of the whole part may leave it absent on a branch. Do not descend
 /// through its potentially absent shell.
-fn split_part(types: &[ir::Type], ty: usize, place: ir::Place, moves: &[Vec<ir::Projection>],
+fn split_part(types: &[ir::Type], flags: &[Flag], ty: usize, place: ir::Place, moves: &[Vec<ir::Projection>],
     template: &ir::Instruction, body: &mut Vec<ir::Instruction>) {
     if moves.iter().any(|path: &Vec<ir::Projection>| path.is_empty()) { drop_if(template, place, body); }
-    else { split_drop(types, ty, place, moves, template, body); }
+    else { split_drop(types, flags, ty, place, moves, template, body); }
 }
 
 // rustc's partial-array MIR separates intact ranges at each possibly moved
@@ -240,16 +317,18 @@ fn split_part(types: &[ir::Type], ty: usize, place: ir::Place, moves: &[Vec<ir::
 // each intact range retains the ordinary left-to-right array drop order.
 // Descending into a partially moved array element applies the same partition.
 // A struct or tuple around such an array drops its fields in declaration order,
-// and a box its content before its memory. What lies in an enum stays with it.
+// and a box its content before its memory. An enum does so for the one variant that
+// lost a part, behind the test that its flag kept.
 fn split_drop(
     types: &[ir::Type],
+    flags: &[Flag],
     ty: usize,
     place: ir::Place,
     moves: &[Vec<ir::Projection>],
     template: &ir::Instruction,
     body: &mut Vec<ir::Instruction>,
 ) {
-    if !moves.iter().any(|path: &Vec<ir::Projection>| through_array(types, ty, path)) {
+    if !any_reaches(types, flags, &place, ty, moves) {
         drop_if(template, place, body);
         return;
     }
@@ -258,7 +337,7 @@ fn split_drop(
         ir::TypeKind::Struct { fields, .. } => {
             for index in 0..fields.len() {
                 if drops_nothing(types, fields[index].ty) { continue; }
-                split_part(types, fields[index].ty, field(place.clone(), index), &below(moves, &ir::Projection::Field(index)), template, body);
+                split_part(types, flags, fields[index].ty, field(place.clone(), index), &below(moves, &ir::Projection::Field(index)), template, body);
             }
             drop_if(template, place, body);
             return;
@@ -266,7 +345,26 @@ fn split_drop(
         ir::TypeKind::Box { inner } => {
             let mut content = place.clone();
             content.projections.push(ir::Projection::Deref);
-            split_part(types, *inner, content, &below(moves, &ir::Projection::Deref), template, body);
+            split_part(types, flags, *inner, content, &below(moves, &ir::Projection::Deref), template, body);
+            drop_if(template, place, body);
+            return;
+        }
+        ir::TypeKind::Enum { variants, .. } => {
+            let flag = &flags[flag_of(flags, &place).unwrap()];
+            let mut test = template.clone();
+            test.op = Op::If { condition: flag.local };
+            body.push(test);
+            let fields = &variants[flag.variant].fields;
+            for index in 0..fields.len() {
+                if drops_nothing(types, fields[index].ty) { continue; }
+                let step = ir::Projection::VariantField(flag.variant, index);
+                let mut part = place.clone();
+                part.projections.push(step.clone());
+                split_part(types, flags, fields[index].ty, part, &below(moves, &step), template, body);
+            }
+            let mut end = template.clone();
+            end.op = Op::End;
+            body.push(end);
             drop_if(template, place, body);
             return;
         }
@@ -300,24 +398,52 @@ fn split_drop(
         for slot in index + 1..end {
             drop_if(template, field(place.clone(), slot), body);
         }
-        split_part(types, inner, field(place.clone(), index), &below(moves, &ir::Projection::Field(index)), template, body);
+        split_part(types, flags, inner, field(place.clone(), index), &below(moves, &ir::Projection::Field(index)), template, body);
         end = index;
     }
     // The old array remains a live, now-empty shell after element drops.
     drop_if(template, place, body);
 }
 
-pub(super) fn lower(types: &[ir::Type], function: &mut ir::Function) -> super::loan_ends::Moved {
+fn test_tag(template: &ir::Instruction, flag: &Flag, body: &mut Vec<ir::Instruction>) {
+    let mut instruction = template.clone();
+    instruction.op = Op::TagTest { dst: flag.local, place: flag.place.clone(), variant: flag.variant };
+    body.push(instruction);
+}
+
+pub(super) fn lower(compiler: &mut Compiler, function: &mut ir::Function) -> super::loan_ends::Moved {
     // This is only a source-producer hint. Record projected moves reaching the
     // current drop, not every move in the function: replacing an entire array
     // resets its order boundary and must not reorder the previous array value.
     // `if` joins unite possible paths; an `else` begins from its entry snapshot.
+    let flags = tag_flags(compiler, function);
+    let types = &compiler.types;
     let mut paths = Paths::new();
     let mut flow = Vec::new();
     let previous = std::mem::replace(&mut function.body, Vec::new());
     let mut points = Vec::new();
+    let mut operations = Vec::new();
+    for flag in &flags {
+        if flag.place.local < function.params { test_tag(&previous[0], flag, &mut function.body); }
+    }
     for instruction in previous {
         points.push(function.body.len());
+        // A flag lives exactly as long as its owner: a loop makes both again.
+        let mut ended: Vec<usize> = Vec::new();
+        let mut made: Option<usize> = None;
+        let mut template: Option<ir::Instruction> = None;
+        if !flags.is_empty() {
+            super::loan_ends::consumed(&instruction.op, &mut ended);
+            for flag in &flags {
+                if ended.contains(&flag.place.local) { drop_if(&instruction, ir::Place::local(flag.local), &mut function.body); }
+            }
+            ended.clear();
+            if let Some(local) = super::loan_ends::whole_drop(&instruction.op) { ended.push(local); }
+            made = super::loan_ends::defined(&instruction.op);
+            template = Some(instruction.clone());
+        }
+        let mut split = false;
+        operations.push(function.body.len());
         match &instruction.op {
             ir::Op::If { .. } | ir::Op::Loop => {
                 flow.push(Flow {
@@ -356,7 +482,7 @@ pub(super) fn lower(types: &[ir::Type], function: &mut ir::Function) -> super::l
             // A new value for one field first destroys what is left of the old
             // one. An owner of the part, or the part itself, may be absent.
             ir::Op::Drop { place } | ir::Op::DropIf { place } if !place.projections.is_empty() => {
-                let mut rest = Vec::new();
+                let mut rest: Vec<Vec<ir::Projection>> = Vec::new();
                 let mut present = true;
                 if let Some(moves) = paths.get(&place.local) {
                     for path in moves {
@@ -366,9 +492,9 @@ pub(super) fn lower(types: &[ir::Type], function: &mut ir::Function) -> super::l
                 }
                 forget(&mut paths, place);
                 let ty = super::place_type(types, function, place).unwrap();
-                if present && rest.iter().any(|path: &Vec<ir::Projection>| through_array(types, ty, path)) {
-                    split_drop(types, ty, place.clone(), &rest, &instruction, &mut function.body);
-                    continue;
+                if present && any_reaches(types, &flags, place, ty, &rest) {
+                    split_drop(types, &flags, ty, place.clone(), &rest, &instruction, &mut function.body);
+                    split = true;
                 }
             }
             ir::Op::Drop { place } | ir::Op::DropIf { place } if place.projections.is_empty() => {
@@ -378,9 +504,9 @@ pub(super) fn lower(types: &[ir::Type], function: &mut ir::Function) -> super::l
                     // map entry across this mutation.
                     if let Some(moves) = paths.remove(&place.local) {
                         let ty = function.locals[place.local].ty;
-                        if moves.iter().any(|path: &Vec<ir::Projection>| through_array(types, ty, path)) {
-                            split_drop(types, ty, place.clone(), &moves, &instruction, &mut function.body);
-                            continue;
+                        if any_reaches(types, &flags, place, ty, &moves) {
+                            split_drop(types, &flags, ty, place.clone(), &moves, &instruction, &mut function.body);
+                            split = true;
                         }
                     }
                 }
@@ -388,7 +514,13 @@ pub(super) fn lower(types: &[ir::Type], function: &mut ir::Function) -> super::l
             }
             _ => {}
         }
-        function.body.push(instruction);
+        if !split { function.body.push(instruction); }
+        if let Some(template) = template {
+            for flag in &flags {
+                if ended.contains(&flag.place.local) { drop_if(&template, ir::Place::local(flag.local), &mut function.body); }
+                if made == Some(flag.place.local) { test_tag(&template, flag, &mut function.body); }
+            }
+        }
     }
-    super::loan_ends::Moved { operations: points.clone(), points }
+    super::loan_ends::Moved { operations, points }
 }

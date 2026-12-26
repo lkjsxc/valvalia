@@ -1105,7 +1105,10 @@ slots and drops those partitions from right to left (while intact ranges drop
 in increasing index order), recursively for nested arrays. The same holds for an
 array [inside a struct, tuple or box](../tests/conformance/affine_arrays/inside_owner.vva):
 the owner's fields go in declaration order, and the rest of the array from right to left.
-An array in an enum variant still drops its rest from left to right. Whole-array
+So does an array [in an enum variant](../tests/conformance/affine_arrays/inside_enum.vva),
+unless the function moves parts out of two variants of the enum, moves the enum whole on
+another path, borrows it exclusively or writes to a part of it. Its rest then still drops
+from left to right. Whole-array
 replacement starts a fresh drop order; only preceding partial moves count. Conditional holes
 use checked `drop-if`; the remaining owner shell is still retired. This matches
 the measured Rust 1.97 drop elaboration

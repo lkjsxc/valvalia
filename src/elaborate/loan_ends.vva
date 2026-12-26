@@ -68,7 +68,7 @@ pub(super) fn defined(op: &Op) -> Option<usize> {
     }
 }
 
-fn whole_drop(op: &Op) -> Option<usize> {
+pub(super) fn whole_drop(op: &Op) -> Option<usize> {
     match op {
         Op::Drop { place } | Op::DropIf { place } if place.projections.is_empty() => Some(place.local),
         _ => None,
