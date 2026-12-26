@@ -7,7 +7,7 @@ impl Parser {
         for attr in &definition.attrs {
             if attr.name == "derive" {
                 for name in &attr.args {
-                    if name == "Default" {
+                    if name == "Default" || name.ends_with("::Default") {
                         requested += 1;
                     }
                 }
