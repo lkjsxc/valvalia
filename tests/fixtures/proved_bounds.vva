@@ -94,7 +94,7 @@ fn no_subview(s: &[i64]) -> i64 {
     }
     42i64
 }
-fn no_reassign(mut s: &[i64], other: &[i64]) -> i64 {
+fn no_reassign<'a>(mut s: &'a [i64], other: &'a [i64]) -> i64 {
     if s.len() >= 4usize { s = other; return s[3]; }
     42i64
 }
@@ -166,7 +166,7 @@ fn guard_local_loop() -> i64 {
         return s[3];
     }
 }
-fn no_loan(mut s: &[i64], other: &[i64]) -> i64 {
+fn no_loan<'a>(mut s: &'a [i64], other: &'a [i64]) -> i64 {
     if s.len() >= 4usize {
         { let loan = &mut s; *loan = other; }
         return s[3];
