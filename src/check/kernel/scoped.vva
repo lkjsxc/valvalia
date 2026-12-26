@@ -73,6 +73,10 @@ pub(crate) struct Scope {
     pub covered: bool,
     // What the signature of each called function says about its views.
     pub contracts: BTreeMap<usize, Vec<NamedLeaf>>,
+    // The views of the parameters whose region has no name in the signature.
+    pub unnamed: BTreeSet<InputLeaf>,
+    // The body can put a view into storage that has a declared region.
+    pub stores: bool,
 }
 /// A view that a call returns or stores, and the views behind it by the names
 /// that the signature gives their regions.
@@ -647,6 +651,29 @@ fn proves_signature(program: &Program, function: &Function, facts: &TypeFacts, s
     observation.proved(scope, &program.types, function)
 }
 
+/// A parameter and an annotated local keep their declared regions for the whole
+/// body, whatever it stores in them. Only a certain contradiction is refused.
+fn keeps_storage(program: &Program, function: &Function, facts: &TypeFacts, scope: &Scope) -> Result<(), Diagnostic> {
+    let mut kept = Scope {
+        parameters: scope.parameters.clone(),
+        parameter_sites: scope.parameter_sites.clone(),
+        outlives: scope.outlives.clone(),
+        contracts: scope.contracts.clone(),
+        ..Scope::default()
+    };
+    kept.annotations.bindings = scope.annotations.bindings.clone();
+    for leaf in &scope.unnamed { kept.parameters.remove(leaf); }
+    let mut site = None;
+    let mut observation = locals::Observation::storage(&kept, &scope.unnamed, &program.types, function);
+    let checked = {
+        let mut observed = LocalPass::Observe(&mut observation);
+        check_function_body(program, function, facts, &mut site, None, None, Some(&mut observed), None, None).is_ok()
+    };
+    // The ordinary check reports any other problem of this body.
+    if checked { observation.proved(&kept, &program.types, function)?; }
+    Ok(())
+}
+
 /// The generic verifier consumes these diagnostics. This API never returns the
 /// capability required by an encoder, and ordinary IR cannot supply a Scope.
 pub(crate) fn check_definitions(
@@ -708,7 +735,14 @@ pub(crate) fn check_definitions(
             && scope.annotations.checkpoints.is_empty()
             && (scope.results.is_empty() || scope.covered && scope.environment.is_none())
             && scope.calls.is_empty();
-        match proves_signature(program, function, &facts, &scope) {
+        let kept = if scope.stores { keeps_storage(program, function, &facts, &scope) } else { Ok(()) };
+        let proved = match kept {
+            Err(problem) => Err(problem),
+            // Without a question about the result only the storage was asked.
+            Ok(()) if scope.result_only && scope.covered => Ok(true),
+            Ok(()) => proves_signature(program, function, &facts, &scope),
+        };
+        match proved {
             Ok(proved) => settled |= proved || scope.result_only,
             Err(mut problem) => {
                 settled = true;

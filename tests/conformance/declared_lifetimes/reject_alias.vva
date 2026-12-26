@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+fn put<'a, 'b>(mut texts: Vec<&'a str>, text: &'b str) -> usize { let view = &mut texts; view.push(text); view.len() }
+pub fn probe() -> i64 { put(Vec::new(), "abc") as i64 }

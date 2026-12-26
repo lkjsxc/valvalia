@@ -1,0 +1,24 @@
+// expect: value 25
+// witness: {}
+// What a parameter keeps has to live as long as its type says, and may live longer.
+struct Pair<'a> { texts: Vec<&'a str>, one: &'a str }
+fn same<'a>(mut texts: Vec<&'a str>, text: &'a str, other: &str) -> usize { texts.push(text); texts.push("lit"); texts.len() + other.len() }
+fn longer<'a, 'b: 'a>(mut texts: Vec<&'a str>, text: &'b str) -> usize { texts.push(text); texts.len() }
+fn implied<'a, 'b>(mut texts: Vec<&'a str>, text: &'a &'b str) -> usize { texts.push(*text); texts.len() }
+fn field<'a>(mut pair: Pair<'a>) -> usize { pair.texts.push(pair.one); pair.one = &pair.one[1..]; pair.texts.len() + pair.one.len() }
+// A new list takes the shorter of the two.
+fn moved<'a, 'b>(texts: Vec<&'a str>, text: &'b str) -> usize { let mut both = texts; both.push(text); both.len() }
+fn generic<T>(mut items: Vec<T>, item: T, other: &str) -> usize { items.push(item); items.len() + other.len() }
+fn supplied<'a, I: Iterator<Item = &'a str>>(mut texts: Vec<&'a str>, more: I, other: &str) -> usize { texts.extend(more); texts.len() + other.len() }
+fn locals<'a, 'b>(left: &'a str, right: &'b str) -> usize {
+    let mut first: Vec<&'a str> = Vec::new(); let mut second: Vec<&'b str> = Vec::new();
+    first.push(left); second.push(right); first.push("lit");
+    first.len() + second.len()
+}
+pub fn probe() -> i64 {
+    let own = String::from("abc"); let text = own.as_str();
+    let mut total = same(vec!["a"], text, "z") + longer(Vec::new(), text) + implied(Vec::new(), &text);
+    total += field(Pair { texts: Vec::new(), one: text }) + moved(vec!["k"], text);
+    total += generic(vec!["a"], text, "zz") + supplied(vec!["a"], vec![text, text].into_iter(), "zzzz") + locals("a", text);
+    total as i64
+}

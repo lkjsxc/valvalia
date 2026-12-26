@@ -2229,6 +2229,15 @@ Where a view moves in a way this does not follow, such as through a closure, a f
 with type parameters needs one exact storage for each descriptor. A function without them
 is then accepted, and each call checks what its result borrows.
 
+A parameter and an annotated local keep the lifetimes of their types for the whole body.
+`fn f<'a, 'b>(mut v: Vec<&'a str>, s: &'b str) { v.push(s); }` is refused, as in Rust, and so is
+[an assignment](../tests/conformance/declared_lifetimes/reject_assign.vva) between two omitted
+lifetimes. A longer lifetime can go in, and a new local without a written type takes the
+[shorter of the two](../tests/conformance/declared_lifetimes/kept_storage.vva). A view that enters
+in a way the compiler does not follow is accepted, and each call checks what it borrows. An
+exclusive reference put in the place of another is asked only for lifetimes that are long
+enough, where Rust asks for equal ones behind it.
+
 A lifetime has to be [declared](../tests/conformance/declared_lifetimes/names.vva) by the item that
 writes it or by the implementation or trait around it
 ([refusal](../tests/conformance/declared_lifetimes/reject_function.vva)).
