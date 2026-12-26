@@ -1,0 +1,25 @@
+// expect: value 56
+// witness: {}
+use std::iter::{Sum, Product};
+struct Row { value: usize }
+struct Total(usize);
+impl<'a> Sum<&'a Row> for Total {
+    fn sum<I: Iterator<Item = &'a Row>>(rows: I) -> Self {
+        let mut n = 0;
+        for row in rows { n += row.value; }
+        Total(n)
+    }
+}
+impl<'a> Product<&'a Row> for Total {
+    fn product<I: Iterator<Item = &'a Row>>(rows: I) -> Self {
+        let mut n = 1;
+        for row in rows { n *= row.value; }
+        Total(n)
+    }
+}
+pub fn probe() -> usize {
+    let rows = [Row { value: 2 }, Row { value: 3 }];
+    let sum: Total = rows.iter().sum();
+    let product: Total = rows.iter().product();
+    10 * sum.0 + product.0
+}
