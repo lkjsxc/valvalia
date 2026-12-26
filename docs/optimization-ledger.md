@@ -1109,3 +1109,21 @@ Instructions per call at 1024 items, host and method as in the previous section.
 | `windows(2).nth(512)` | 2 | 43,227 | 236 |
 
 Keep.
+
+## Library syntax in every test worker (2026-12-26)
+
+A `batch` worker with `--library-dir` or without a store parsed the whole library
+again for every program. It now keeps the syntax of unchanged library files as a
+store-backed worker with the embedded library did. The key holds the text read,
+so an edited file is parsed again.
+
+One compiler with a private switch, four workers, `--library-dir library
+--no-store`, both engines, three alternating rounds on a shared devmain (load 16 to
+24), user and system time summed over the rounds. Each pair printed the same bytes.
+
+| Suite | Off | On | Change |
+| --- | ---: | ---: | ---: |
+| `trait_regions` (24 cases) | 81.4 s | 64.2 s | -21.1% |
+| `invariants` (147 cases) | 599.2 s | 472.8 s | -21.1% |
+
+The change per round was -20% to -24% and -8% to -33%. Keep.

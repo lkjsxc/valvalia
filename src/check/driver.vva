@@ -1790,14 +1790,12 @@ fn batch(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Mem
     let input = text(read_path(world, &options.path)?, &options.path)?;
     let mut runtime = None;
     let rows = split(&input, b'\n', 0);
-    // A store-backed worker reuses embedded library syntax across its rows.
+    // A worker reuses library syntax across its rows, with or without a store.
     // Rows up to the last source row may capture; that row and later ones only hit.
     let mut last = 0usize;
-    if memo.store.is_some() {
-        memo.prefix.start();
-        for (i, row) in rows.iter().enumerate() {
-            if row.ends_with(".vva") { last = i; }
-        }
+    memo.prefix.start();
+    for (i, row) in rows.iter().enumerate() {
+        if row.ends_with(".vva") { last = i; }
     }
     for (index, row) in rows.iter().enumerate() {
         memo.prefix.later = index < last;
@@ -1832,7 +1830,7 @@ fn batch(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Mem
 // Both variants are one request for one source snapshot in this compiler
 // process. Only its pre-inlining IR (or source refusal) lives across variants.
 // No IR, check or plan survives the row; the worker table keeps only exact
-// embedded library syntax bytes. Store plans, checks and executions stay distinct.
+// library syntax bytes. Store plans, checks and executions stay distinct.
 fn batch_row(
     world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Memo,
     runtime: &mut Option<runtime::Runtime>, row: usize, mut request: Options,
@@ -3559,11 +3557,11 @@ fn compile_snapshot(
     // Keep authored-file packs provisional until the source reads finish.
     let mut parse_groups: Vec<ParseGroup> = Vec::new();
     let mut resolution_files: Vec<String> = Vec::new();
-    // The worker table answers fresh parses of the embedded library only. It
-    // holds exact syntax bytes, never a Program, resolution result or proof.
+    // The worker table answers fresh parses of the library only, embedded or from
+    // --library-dir: its key holds the text that was read. It holds exact syntax
+    // bytes, never a Program, resolution result or proof.
     let mut prefix: crate::syntax::parse_cache::worker::Table = std::mem::replace(&mut memo.prefix, crate::syntax::parse_cache::worker::Table::default());
-    let embedded = track_store && options.library_directory.is_none() && !options.no_library
-        && options.macro_providers.is_empty();
+    let mounted = !options.no_library && options.macro_providers.is_empty();
     let start_hits = prefix.hits;
     let mut library_unchanged = options.command != "check-library";
     let mut loaded = source::load_report_with_parser(&root, standard, &options.macro_providers, options.configuration, &mut |path: &str| {
@@ -3627,7 +3625,7 @@ fn compile_snapshot(
                     }
                 }
                 parsed_files += 1usize;
-                let report = prefix.parse(program, text, file, scope, embedded);
+                let report = prefix.parse(program, text, file, scope, mounted);
                 if let Some(bytes) = crate::syntax::parse_cache::encode(program, &stamp, &report) {
                     let identity = match crate::syntax::parse_cache::resolution_input(program, &stamp, &report, text, file, scope) {
                         Some(input) => format!("p{}", sha256::hex_digest(&input)),
@@ -3644,7 +3642,7 @@ fn compile_snapshot(
         }
         parsed_files += 1usize;
         resolution_files.push(String::new());
-        prefix.parse(program, text, file, scope, embedded)
+        prefix.parse(program, text, file, scope, mounted)
     });
     // Table hits are neither fresh parses nor authenticated restores.
     let memo_hits = prefix.hits - start_hits;

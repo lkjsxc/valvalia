@@ -1,5 +1,5 @@
-//! Batch-local syntax reuse for embedded library files. A store-backed batch
-//! worker keeps the exact key and syntax of a file's first eligible fresh parse
+//! Batch-local syntax reuse for library files, embedded or from --library-dir.
+//! A batch worker keeps the exact key and syntax of a file's first eligible fresh parse
 //! while a later source row remains, and installs it on an exact key match.
 //! The loader, whole outcomes and authenticated store restores run first.
 use super::*;
@@ -49,11 +49,11 @@ impl Table {
         assert!(self.records.insert(path, Record { key, data }).is_none());
     }
 
-    // `embedded` is the caller's mount selection: the embedded library with no
-    // explicit library directory and no macro providers. A path alone cannot select it.
+    // `mounted` is the caller's mount selection: a source library and no macro
+    // providers. A path alone cannot select it.
     pub(crate) fn parse(&mut self, p: &mut Program, text: &str, file: usize, scope: usize,
-        embedded: bool) -> ParseReport {
-        if !self.enabled || !embedded || p.files[file].crate_root != 1usize {
+        mounted: bool) -> ParseReport {
+        if !self.enabled || !mounted || p.files[file].crate_root != 1usize {
             return syntax::parse_file_report(p, text, file, scope);
         }
         let Some(site) = fragment::site(p, text, file, scope) else {
