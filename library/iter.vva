@@ -1768,6 +1768,9 @@ impl<I: Iterator> FusedIterator for Fuse<I> {}
 impl<T> FusedIterator for IntoIter<T> {}
 impl<'a, T> FusedIterator for Iter<'a, T> {}
 impl<T> FusedIterator for OptionIter<T> {}
+impl<T> FusedIterator for Empty<T> {}
+impl<T, F: FnOnce() -> T> FusedIterator for OnceWith<F> {}
+impl<T, F: FnMut() -> T> FusedIterator for RepeatWith<F> {}
 impl<T: Clone> FusedIterator for Repeat<T> {}
 impl<T, F: FnMut(&T) -> Option<T>> FusedIterator for Successors<T, F> {}
 impl<I: Iterator + Clone> FusedIterator for Cycle<I> {}
