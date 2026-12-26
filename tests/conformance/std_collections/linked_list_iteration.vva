@@ -1,0 +1,67 @@
+// expect: value 46420
+use std::collections::LinkedList;
+use std::collections::linked_list::{Iter, IterMut, IntoIter};
+
+fn mix(total: u64, value: u64) -> u64 { total.wrapping_mul(131).wrapping_add(value) % 1000003 }
+
+fn make(front: u64, back: u64) -> LinkedList<u64> {
+    let mut list = LinkedList::new();
+    let mut i = 0u64;
+    while i < back { list.push_back(100 + i); i += 1; }
+    let mut j = 0u64;
+    while j < front { list.push_front(50 + j); j += 1; }
+    list
+}
+
+pub fn probe() -> u64 {
+    let mut total = 0u64;
+    let mut front = 0u64;
+    while front < 4 {
+        let mut back = 0u64;
+        while back < 4 {
+            let mut list = make(front, back);
+            for value in &list { total = mix(total, *value); }
+            for value in list.iter().rev() { total = mix(total, *value); }
+            {
+                let mut iter = list.iter();
+                loop {
+                    total = mix(total, iter.len() as u64);
+                    let a = iter.next();
+                    if a.is_none() { break; }
+                    total = mix(total, *a.unwrap());
+                    let copy = iter.clone();
+                    total = mix(total, copy.len() as u64);
+                    if let Some(b) = iter.next_back() { total = mix(total, *b); }
+                }
+                total = mix(total, if iter.next_back().is_none() { 1 } else { 2 });
+            }
+            for value in &mut list { *value += 1; }
+            {
+                let mut iter = list.iter_mut();
+                while let Some(a) = iter.next_back() {
+                    *a += 10;
+                    if let Some(b) = iter.next() { *b += 20; }
+                    total = mix(total, iter.len() as u64);
+                }
+            }
+            for value in list.iter_mut().rev() { *value *= 2; }
+            for value in list.iter() { total = mix(total, *value); }
+            {
+                let mut owned = make(front, back).into_iter();
+                loop {
+                    total = mix(total, owned.len() as u64);
+                    match owned.next_back() { Some(v) => total = mix(total, v), None => break }
+                    if let Some(v) = owned.next() { total = mix(total, v); }
+                }
+            }
+            for value in list { total = mix(total, value); }
+            back += 1;
+        }
+        front += 1;
+    }
+    let a: Iter<'_, u64> = Default::default();
+    let b: IterMut<'_, u64> = Default::default();
+    let c: IntoIter<u64> = Default::default();
+    total = mix(total, (a.len() + b.len() + c.len()) as u64);
+    total
+}

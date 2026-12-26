@@ -1,0 +1,52 @@
+// expect: value 237068
+use std::collections::LinkedList;
+
+fn mix(total: u64, value: u64) -> u64 { total.wrapping_mul(131).wrapping_add(value) % 1000003 }
+fn fold(mut total: u64, list: &LinkedList<u64>) -> u64 {
+    total = mix(total, list.len() as u64 + 7);
+    for value in list { total = mix(total, *value); }
+    total
+}
+fn make(front: u64, back: u64) -> LinkedList<u64> {
+    let mut list = LinkedList::new();
+    let mut i = 0u64;
+    while i < back { list.push_back(100 + i); i += 1; }
+    let mut j = 0u64;
+    while j < front { list.push_front(50 + j); j += 1; }
+    list
+}
+
+pub fn probe() -> u64 {
+    let mut total = 0u64;
+    let mut front = 0u64;
+    while front < 5 {
+        let mut back = 0u64;
+        while back < 5 {
+            let mut at = 0usize;
+            while at <= (front + back) as usize {
+                let mut list = make(front, back);
+                let mut rest = list.split_off(at);
+                total = fold(total, &list);
+                total = fold(total, &rest);
+                rest.append(&mut list);
+                total = fold(total, &rest);
+                total = fold(total, &list);
+                list.append(&mut rest);
+                total = fold(total, &list);
+                total = fold(total, &rest);
+                let mut other = make(back, front);
+                list.append(&mut other);
+                total = fold(total, &list);
+                total = fold(total, &other);
+                while let Some(v) = list.pop_front() {
+                    total = mix(total, v);
+                    if let Some(w) = list.pop_back() { total = mix(total, w); }
+                }
+                at += 1;
+            }
+            back += 1;
+        }
+        front += 1;
+    }
+    total
+}

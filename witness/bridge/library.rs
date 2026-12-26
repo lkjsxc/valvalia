@@ -25,6 +25,7 @@ pub fn standard_library() -> Vec<SourceInput> {
         ("$std/hash.vva", include_str!("../../library/hash.vva")),
         ("$std/hash_map.vva", include_str!("../../library/hash_map.vva")),
         ("$std/hash_set.vva", include_str!("../../library/hash_set.vva")),
+        ("$std/linked_list.vva", include_str!("../../library/linked_list.vva")),
         ("$std/vec_deque.vva", include_str!("../../library/vec_deque.vva")),
         ("$std/binary_heap.vva", include_str!("../../library/binary_heap.vva")),
         ("$std/integer.vva", include_str!("../../library/integer.vva")),
