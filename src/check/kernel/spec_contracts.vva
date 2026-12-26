@@ -30,7 +30,8 @@ fn length(program: &Program, ty: usize) -> bool {
 
 fn owned_length(types: &[crate::ir::Type], ty: usize, parameter: bool) -> bool {
     let actual = match types.get(ty).map(|value: &crate::ir::Type| &value.kind) {
-        Some(TypeKind::Ref { inner, mutable: true }) if parameter => *inner,
+        // Nothing changes a container while a shared loan of it is live.
+        Some(TypeKind::Ref { inner, .. }) if parameter => *inner,
         Some(TypeKind::Ref { .. }) => return false,
         _ => ty,
     };
@@ -78,7 +79,7 @@ fn clause(program: &Program, function: &Function, value: &SpecClause, post: bool
                     return Err(error(value, "specification owned length parameter is outside the signature"));
                 }
                 if !owned_length(&program.types, function.locals[*index].ty, true) {
-                    return Err(error(value, "specification owned length requires an owned Vec/String or exclusive loan"));
+                    return Err(error(value, "specification owned length requires an owned Vec/String or a loan of one"));
                 }
                 3
             }

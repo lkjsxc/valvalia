@@ -275,11 +275,11 @@ or reading elements. Slice counts are elements and string counts are bytes.
 Return lengths are captured before result transfer.
 
 Owned-container length is a separately checked, total observation. Only a
-concrete `Vec<T>` owner, canonical `String` owner, or an **exclusive**
-`&mut Vec<T>` / `&mut String` parameter is admitted; only owned `Vec<T>` or
-`String` results are admitted. A shared `&Vec<T>` / `&String`, an unowned
+concrete `Vec<T>` owner, canonical `String` owner, or a parameter that is one
+loan of either, shared or exclusive, is admitted; only owned `Vec<T>` or
+`String` results are admitted. An unowned
 view, nested reference, other nominal with the same layout, or a projected
-field is not an owned-container observation. An exclusive parameter must carry
+field is not an owned-container observation. A lent parameter must carry
 an ordinary valid, live loan; existing loan checking independently refuses
 aliasing. The concrete vector type has the checked `Vec { inner }` IR kind.
 An owned text is a non-Copy struct whose one field has the kind `text`, as the

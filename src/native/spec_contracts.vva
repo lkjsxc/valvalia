@@ -52,14 +52,14 @@ impl Body<'_> {
             if let Some(slot) = self.spec.parameters[index] {
                 let ty = self.ty(index);
                 let owned_loan = match self.program.types[ty].kind {
-                    TypeKind::Ref { inner, mutable: true } => matches!(self.program.types[inner].kind,
+                    TypeKind::Ref { inner, .. } => matches!(self.program.types[inner].kind,
                         TypeKind::Vec { .. } | TypeKind::Struct { .. }),
                     _ => false,
                 };
                 let has_descriptor = matches!(self.program.types[ty].kind,
                     TypeKind::Ref { .. } | TypeKind::Vec { .. } | TypeKind::Struct { .. });
                 if owned_loan {
-                    // Exclusive owned-container loan: read the live owner
+                    // A loan of an owned container: read the live owner
                     // descriptor once, while the ordinary loan is valid.
                     self.read(index, A);
                     self.a.load(A, A, 8);

@@ -25,7 +25,7 @@ fn length(types: &[ir::Type], ty: usize) -> bool {
 
 fn owned_length(types: &[ir::Type], ty: usize, parameter: bool) -> bool {
     let actual = match types.get(ty).map(|value: &ir::Type| &value.kind) {
-        Some(ir::TypeKind::Ref { inner, mutable: true }) if parameter => *inner,
+        Some(ir::TypeKind::Ref { inner, .. }) if parameter => *inner,
         Some(ir::TypeKind::Ref { .. }) => return false,
         _ => ty,
     };
@@ -223,7 +223,7 @@ impl Parser<'_> {
             } else if owned_length(self.types, self.locals[index].ty, true) {
                 self.push(ir::SpecOp::ParamOwnedLen(index), Scalar::Usize);
             } else {
-                return Err(self.problem("specification length requires an immutable view, owned Vec/String, or exclusive owned-container loan"));
+                return Err(self.problem("specification length requires an immutable view, or a Vec/String that is owned or lent"));
             }
             return Ok(());
         }

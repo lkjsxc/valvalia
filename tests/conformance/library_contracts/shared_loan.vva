@@ -1,0 +1,17 @@
+// expect: value 42
+// The length of a lent Vec or String is its length at entry. A shared loan
+// cannot change it, and an exclusive one still says so with old.
+#[requires(items.len() > 0usize)]
+#[ensures(result.len() == items.len())]
+fn doubled(items: &Vec<i64>) -> Vec<i64> { items.iter().map(|item| *item * 2).collect() }
+#[ensures(result <= text.len())]
+fn spaces(text: &String) -> usize { text.bytes().filter(|byte| *byte == b' ').count() }
+#[ensures(result == old(items.len()) + 1)]
+fn add(items: &mut Vec<i64>, item: i64) -> usize { items.push(item); items.len() }
+#[ensures(result == items.len())]
+fn units(items: &Vec<()>) -> usize { items.len() }
+pub fn probe() -> i64 {
+    let mut items = doubled(&vec![4, 12]);
+    let size = add(&mut items, 5);
+    items.iter().sum::<i64>() + size as i64 + spaces(&String::from("a b")) as i64 + units(&vec![(), ()]) as i64 - 1
+}
