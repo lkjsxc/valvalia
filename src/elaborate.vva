@@ -207,6 +207,19 @@ fn live_indices(facts: &Facts, start: usize) -> Vec<usize> {
     }
     indices
 }
+/// Put the locals that a `let` extends behind the other locals from its start on.
+fn extended_last(order: Vec<usize>, first: usize, extended: &BTreeSet<usize>) -> Vec<usize> {
+    if extended.is_empty() { return order; }
+    let (mut early, mut late, mut outside) = (Vec::new(), Vec::new(), Vec::new());
+    for local in order {
+        if local < first { outside.push(local); }
+        else if extended.contains(&local) { late.push(local); }
+        else { early.push(local); }
+    }
+    early.append(&mut late);
+    early.append(&mut outside);
+    early
+}
 // Source construction retains the defining instruction's location. Diagnose an
 // impossible owned unsized local here before IR's independent structural gate;
 // this provenance check never grants checked-program authority.
@@ -2404,21 +2417,8 @@ impl Builder<'_, '_> {
     /// The live locals from `start` on, in the order in which a jump leaves them.
     /// What a let extends belongs to its block, so its other temporaries go first.
     fn leaving(&self, start: usize) -> Vec<usize> {
-        let mut order = live_indices(&self.live, start);
-        let mut lets = vec![(self.initializer_start, &self.extended)];
-        for (first, extended) in self.enclosing.iter().rev() { lets.push((*first, extended)); }
-        for (first, extended) in lets {
-            if extended.is_empty() { continue; }
-            let (mut early, mut late, mut outside) = (Vec::new(), Vec::new(), Vec::new());
-            for local in order {
-                if local < first { outside.push(local); }
-                else if extended.contains(&local) { late.push(local); }
-                else { early.push(local); }
-            }
-            early.append(&mut late);
-            early.append(&mut outside);
-            order = early;
-        }
+        let mut order = extended_last(live_indices(&self.live, start), self.initializer_start, &self.extended);
+        for (first, extended) in self.enclosing.iter().rev() { order = extended_last(order, *first, extended); }
         order
     }
     fn end_locals(&mut self, start: usize, except: Option<usize>, extending: bool, line: usize) {
@@ -2558,7 +2558,8 @@ impl Builder<'_, '_> {
     fn slots(&self, mut ty: usize) -> usize {
         let mut slots = 1usize;
         while let ir::TypeKind::Array { inner, len } = self.compiler.types[ty].kind {
-            slots = slots.saturating_mul(len);
+            if len != 0usize && slots > usize::MAX / len { return usize::MAX; }
+            slots *= len;
             ty = inner;
         }
         slots
