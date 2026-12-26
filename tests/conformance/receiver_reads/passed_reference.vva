@@ -17,7 +17,7 @@ fn find(p: &mut Vec<usize>, x: usize) -> usize { if p[x] == x { x } else { find(
 fn field(w: &mut W) { push(w.v, w.v[0] + 1); }
 fn values(v: &mut Vec<i64>) {
     let c = |v: &mut Vec<i64>, x: i64| v.push(x);
-    let f: fn(&mut Vec<i64>, i64) -> i64 = push;
+    let f = push;
     c(v, v[0] + 2);
     f(v, v[0] + 3);
 }
