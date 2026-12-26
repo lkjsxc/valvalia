@@ -1,0 +1,8 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0599"}
+mod names {
+    pub struct Key;
+    pub trait Label { const TEXT: &'static str; }
+    impl Label for Key { const TEXT: &'static str = "ab"; }
+}
+pub fn probe() -> usize { names::Key::TEXT.len() }

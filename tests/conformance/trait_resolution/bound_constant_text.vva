@@ -1,0 +1,14 @@
+// expect: value 5
+// witness: {}
+trait Left { const NAME: &'static str; }
+trait Right { const NAME: &'static str; }
+struct Key;
+impl Left for Key { const NAME: &'static str = "é"; }
+impl Right for Key { const NAME: &'static str = "雪"; }
+fn joined<T: Left + Right>() -> usize {
+    let mut text = <T as Left>::NAME.to_string();
+    text.push_str(<T as Right>::NAME);
+    assert_eq!(text, "é雪");
+    text.len()
+}
+pub fn probe() -> usize { joined::<Key>() }
