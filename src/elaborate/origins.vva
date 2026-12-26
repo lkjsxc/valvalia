@@ -1147,6 +1147,30 @@ impl Compiler<'_> {
         Ok(Some(leaves))
     }
 
+    /// An exclusive view carried as T can pass through a call that takes
+    /// it out of a slot. Such a call proves a part of the input, even when
+    /// it returned the whole. Try exact transport first. The fallback keeps
+    /// the same selectors and must pass ordinary body checking.
+    pub(super) fn transport_inference(&self, result: usize, leaves: &[ir::ReturnLeaf],
+        inferred: Option<super::Inferred>) -> Option<super::Inferred> {
+        let mut fallback = Vec::new();
+        for leaf in leaves {
+            let ir::LeafOrigin::Inputs { inputs, exact: true } = &leaf.origin else { continue; };
+            let Some(ty) = self.leaf_type(result, &leaf.projections) else { continue; };
+            if !matches!(self.types[ty].kind, ir::TypeKind::Ref { mutable: true, .. }) { continue; }
+            fallback.push(ir::ReturnLeaf { store: None, separated: false, projections: leaf.projections.clone(),
+                origin: ir::LeafOrigin::Inputs { inputs: inputs.clone(), exact: false } });
+        }
+        if fallback.is_empty() { return inferred; }
+        if let Some(mut proof) = inferred {
+            proof.fallback.extend_from_slice(&fallback);
+            return Some(proof);
+        }
+        // An authored signature retains all of its inputs, including those
+        // absent from this body's observed returns.
+        Some(super::Inferred { fallback, named: leaves.to_vec() })
+    }
+
     pub(super) fn return_leaf_contract(
         &self,
         source_index: usize,

@@ -1,0 +1,22 @@
+// expect: value 456
+// witness: {}
+struct Holder<T> { slot: Option<T> }
+impl<T> Holder<T> {
+    fn pull(mut self) -> T { self.slot.take().unwrap() }
+    fn empty(&mut self) -> Option<T> { std::mem::replace(&mut self.slot, None) }
+}
+fn pull<T>(x: T) -> T { let mut y = Some(x); y.take().unwrap() }
+fn forward<T>(x: T) -> T { pull(x) }
+fn extract<T>(x: T) -> T {
+    let mut holder = Holder { slot: Some(x) };
+    holder.empty().unwrap()
+}
+pub fn probe() -> usize {
+    let mut a = 3usize;
+    let mut b = 4usize;
+    let mut c = 5usize;
+    *forward(&mut a) += 1;
+    *Holder { slot: Some(&mut b) }.pull() += 1;
+    *extract(&mut c) += 1;
+    a * 100 + b * 10 + c
+}
