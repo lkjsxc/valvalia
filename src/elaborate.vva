@@ -209,6 +209,9 @@ fn live_indices(facts: &Facts, start: usize) -> Vec<usize> {
     }
     indices
 }
+
+const BY_VALUE_FUNCTION: &str = "by-value function pointers are unsupported. For a shared callback, use &dyn Fn(A) -> B and pass &f, or take impl Fn(A) -> B as a parameter";
+
 // Source construction retains the defining instruction's location. Diagnose an
 // impossible owned unsized local here before IR's independent structural gate;
 // this provenance check never grants checked-program authority.
@@ -225,14 +228,14 @@ fn unsized_local_problem(
         if !matches!(ty.kind, ir::TypeKind::Slice { .. } | ir::TypeKind::Str | ir::TypeKind::Function { .. } | ir::TypeKind::Dyn { .. }) {
             continue;
         }
-        let mut problem = err(
-            source_span,
-            "E_UNSUPPORTED",
-            &format!(
+        let mut problem = if matches!(ty.kind, ir::TypeKind::Function { .. }) {
+            err(source_span, "E_UNSUPPORTED", BY_VALUE_FUNCTION)
+        } else {
+            err(source_span, "E_UNSUPPORTED", &format!(
                 "unsized values need a borrowed type: local {} ({}) in function {}",
                 local.name, ty.name, function.name
-            ),
-        );
+            ))
+        };
         for instruction in &function.body {
             let destination = match &instruction.op {
                 ir::Op::Text { dst, .. }

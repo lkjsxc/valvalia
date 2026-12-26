@@ -1,0 +1,14 @@
+// expect: value 42
+// witness: {}
+trait Work {
+    fn run(&self, f: &dyn Fn(usize) -> usize) -> usize { f(12) }
+}
+struct Desk;
+impl Work for Desk {}
+struct Task<'a> { f: &'a dyn Fn(usize) -> usize }
+fn run(f: impl Fn(usize) -> usize) -> usize { f(13) }
+fn inc(n: usize) -> usize { n + 1 }
+pub fn probe() -> usize {
+    let task = Task { f: &inc };
+    (task.f)(14) + Desk.run(&inc) + run(|n| n + 1)
+}
