@@ -3262,7 +3262,7 @@ impl Builder<'_, '_> {
                     _ => None,
                 };
                 if let Some(later) = later {
-                    let receiver = self.reserve_receiver(place, true, &later, line)?;
+                    let receiver = self.reserve_passed(place, &later, line)?;
                     let borrowed = receiver.local();
                     if receiver.waits() {
                         self.reserved = Some(receiver);

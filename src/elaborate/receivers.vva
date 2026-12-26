@@ -40,6 +40,15 @@ impl Builder<'_, '_> {
         Ok((value, self.reserved.take()))
     }
 
+    /// A later argument may point the variable elsewhere and read the new referent:
+    /// `g(v, { v = o; v[0] })`. The call keeps the old one, so that borrow begins at once.
+    pub(super) fn reserve_passed(&mut self, target: ir::Place, later: &[a::ExprId], line: usize) -> Result<Receiver> {
+        if later.iter().any(|argument| self.assigns_path(*argument, &target)) {
+            return Ok(Receiver::value(self.borrow(target, true, line)?.0));
+        }
+        self.reserve_receiver(target, true, later, line)
+    }
+
     /// The arguments of a call whose parameter types are known.
     pub(super) fn typed_arguments(&mut self, args: &[a::ExprId], types: &[usize], line: usize) -> Result<Vec<usize>> {
         let mut values: Vec<usize> = Vec::new();
