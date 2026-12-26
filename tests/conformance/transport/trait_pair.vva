@@ -1,0 +1,28 @@
+// expect: value 67
+// witness: {}
+struct Row { a: usize, b: usize }
+struct Pair<'a> { first: &'a mut usize, second: &'a mut usize }
+trait Desk { fn fields(&mut self) -> Pair<'_>; }
+impl Desk for Row {
+    fn fields(&mut self) -> Pair<'_> {
+        Pair { first: &mut self.a, second: &mut self.b }
+    }
+}
+fn generic<T: Desk>(x: &mut T) {
+    let Pair { first, second } = x.fields();
+    *first += 1;
+    *second += *first;
+}
+fn erased(x: &mut dyn Desk) {
+    let p = x.fields();
+    *p.first += *p.second;
+    *p.second += 2;
+}
+pub fn probe() -> usize {
+    let mut row = Row { a: 1, b: 2 };
+    generic(&mut row);
+    erased(&mut row);
+    let pair = Desk::fields(&mut row);
+    *pair.second += 1;
+    *pair.first * 10 + *pair.second
+}
