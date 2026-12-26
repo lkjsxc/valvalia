@@ -1,0 +1,25 @@
+// expect: value 21221
+// witness: {}
+// Two implementations of one trait match the receiver. The bounds on a part of
+// it leave one, also where that part is a type parameter or becomes known late.
+use std::borrow::Borrow;
+trait Kind<Item: ?Sized> { fn kind(&self) -> u64; }
+impl<S: Borrow<str>> Kind<str> for [S] { fn kind(&self) -> u64 { 1 } }
+impl<T: Clone, V: Borrow<[T]>> Kind<T> for [V] { fn kind(&self) -> u64 { 2 } }
+
+trait Mark {}
+trait Has<X> {}
+impl Has<u8> for i64 {}
+struct Wrap<T>(T);
+trait Pick<X> { fn pick(&self) -> u64; }
+impl<T: Mark> Pick<bool> for Wrap<T> { fn pick(&self) -> u64 { 1 } }
+impl<U, T: Has<U>> Pick<(U,)> for Wrap<T> { fn pick(&self) -> u64 { 2 } }
+
+fn rows<T: Clone, V: Borrow<[T]>>(items: &[V]) -> u64 { items.kind() }
+fn text<V: Borrow<str>>(items: &[V]) -> u64 { items.kind() }
+
+pub fn probe() -> u64 {
+    let parts = [&[1u8][..]];
+    let late = &parts[..];
+    text(&["a"]) + 10 * rows::<u8, Vec<u8>>(&[vec![1u8]]) + 100 * late.kind() + 1000 * ["a"].kind() + 10000 * Wrap(1i64).pick()
+}

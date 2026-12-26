@@ -9,13 +9,15 @@ impl Infer<'_, '_, '_> {
     /// The trait that several implementations of this method for the receiver
     /// share, if nothing else gives it the method. An own method, another trait
     /// or a match that is still undecided leaves the ordinary headers.
-    pub(super) fn shared_trait(&mut self, receiver: Variable, name: &str, scope: a::ModuleId, span: a::Span)
+    /// With methods of the type's own, only those are asked.
+    pub(super) fn shared_trait(&mut self, receiver: Variable, name: &str, own: &[usize], scope: a::ModuleId, span: a::Span)
         -> Result<Option<a::DeclarationId>> {
         let head = self.shape_head(receiver);
         let mut found: Option<a::DeclarationId> = None;
         let mut count = 0usize;
         for index in candidates(self.source, self.implementations, head.as_ref().map(|head| head.as_str()), name) {
-            if super::super::box_methods::library_view(self.source, index, name) || !self.visible_trait(index, scope, span)
+            if !own.is_empty() && !own.contains(&index) { continue; }
+            if super::super::box_methods::library_view(self.source, index, name) || own.is_empty() && !self.visible_trait(index, scope, span)
                 || self.blanket_excluded(index, receiver)? || self.boxed_excluded(index, receiver)? { continue; }
             let environment = match self.implementation_environment(index, receiver)? {
                 projection_equations::Match::No => continue,
@@ -24,7 +26,7 @@ impl Infer<'_, '_, '_> {
             };
             if self.unmet(index, name, &environment)? { continue; }
             let Some(declaration) = self.implemented_declaration(index) else { return Ok(None); };
-            if super::super::methods::library_fallback(self.source, index, name)
+            if own.is_empty() && super::super::methods::library_fallback(self.source, index, name)
                 || found.is_some_and(|first| first != declaration) { return Ok(None); }
             found = Some(declaration);
             count += 1usize;

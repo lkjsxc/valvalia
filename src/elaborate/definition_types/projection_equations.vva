@@ -462,11 +462,18 @@ impl Infer<'_, '_, '_> {
         -> Result<bool> {
         let a::Type::Path(path) = self.source.types[bound].kind.clone() else { return Ok(false); };
         if path.args.is_empty() || !matches!(self.shape(argument), Some(Shape::Nominal(_, _) | Shape::Vec(_) | Shape::Slice(_)
-            | Shape::Array(_, _) | Shape::Atom(_) | Shape::Box(_))) { return Ok(false); }
+            | Shape::Array(_, _) | Shape::Atom(_) | Shape::Box(_) | Shape::Ref(_, _) | Shape::Rigid(_))) { return Ok(false); }
         let Some((declaration, arguments, _)) = self.trait_application(argument, &path, environment)? else { return Ok(false); };
         let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(false); };
+        // What the enclosing item states holds as well, for a type parameter above all.
+        for index in self.declared_bounds.clone() {
+            let Recorded { receiver: target, declaration: declared, arguments: stated, .. } = self.trait_headers[index].clone();
+            if declared == declaration && self.same_projection_receiver(target, argument)
+                && self.may_equal_arguments(&arguments, &stated) { return Ok(false); }
+        }
+        // A reference, a slice and an array have no head name: every candidate counts.
         let head = self.shape_head(argument);
-        let head = match &head { Some(head) => Some(head.as_str()), None => return Ok(false) };
+        let head = match &head { Some(head) => Some(head.as_str()), None => None };
         for candidate in self.implementations.trait_candidates_by_head(owner, head) {
             if !matches!(self.implementation_application_environment(candidate, argument, Some(arguments.as_slice()))?, Match::No) {
                 return Ok(false);
@@ -621,7 +628,7 @@ impl Infer<'_, '_, '_> {
         // An implementation for every callable applies to callable values and
         // to nothing else, whatever its header alone would match.
         let callable = self.callable_value(receiver);
-        let mut selected = None;
+        let mut selected: Option<(usize, Option<BTreeMap<String, Variable>>)> = None;
         for candidate in self.implementations.trait_candidates_by_head(owner, head_view) {
             if self.implementations.callable_blanket(candidate) != callable
                 && self.implementations.accepts_callables(owner) { continue; }
@@ -631,10 +638,16 @@ impl Infer<'_, '_, '_> {
                 Match::Yes(environment) => Some(environment),
                 Match::Deferred => None,
             };
-            if selected.is_some() {
-                self.watch_shape(receiver, id);
-                for argument in arguments { self.watch_shape(*argument, id); }
-                return Ok(false);
+            if let Some((first, _)) = &selected {
+                // Of two headers that match, one whose bounds a part of the
+                // receiver surely fails does not count.
+                let first = *first;
+                if self.receiver_fails(candidate, receiver)? { continue; }
+                if !self.receiver_fails(first, receiver)? {
+                    self.watch_shape(receiver, id);
+                    for argument in arguments { self.watch_shape(*argument, id); }
+                    return Ok(false);
+                }
             }
             selected = Some((candidate, matched));
         }
@@ -680,6 +693,14 @@ impl Infer<'_, '_, '_> {
             }
         } else { self.part_predicates(candidate, &environment, literal, span)?; }
         Ok(true)
+    }
+
+    /// Whether a part of the receiver surely fails a bound of this implementation.
+    fn receiver_fails(&mut self, candidate: usize, receiver: Variable) -> Result<bool> {
+        match self.implementation_environment(candidate, receiver)? {
+            Match::Yes(environment) => self.arguments_excluded(candidate, &environment),
+            _ => Ok(false),
+        }
     }
 
     // A parameter has no implementation to ask. The one bound its declaration

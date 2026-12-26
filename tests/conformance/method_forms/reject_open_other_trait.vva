@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// Both traits give the method. That nothing tells U does not leave it to the first.
+trait Plain { fn pick(&self) -> i64; }
+trait Pick<X> { fn pick(&self) -> i64; }
+struct Item;
+impl Plain for Item { fn pick(&self) -> i64 { 1 } }
+impl<U> Pick<U> for Item { fn pick(&self) -> i64 { 2 } }
+fn main() -> i64 { Item.pick() }

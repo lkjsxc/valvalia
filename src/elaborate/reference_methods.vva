@@ -30,8 +30,7 @@ pub(super) fn implemented_trait(source: &a::Program, implementation: usize) -> O
 /// single one. A plain number keeps the callers' loops cheap to check.
 pub(super) const NO_TRAIT: usize = 18446744073709551615usize;
 const MIXED: usize = 18446744073709551614usize;
-pub(super) fn joined_trait(source: &a::Program, implementation: usize, name: &str, before: usize) -> usize {
-    if methods::library_fallback(source, implementation, name) { return before; }
+pub(super) fn joined_trait(source: &a::Program, implementation: usize, before: usize) -> usize {
     let owner = match implemented_trait(source, implementation) {
         Some(TraitIdentity::Declared(owner)) => owner,
         _ => return MIXED,
@@ -289,9 +288,9 @@ impl Builder<'_, '_> {
             // As in Rust, a private method of another module does not hide a later one.
             if implementation.trait_ty.is_none() && self.compiler.method_access(method, self.scope, span).is_err() { continue; }
             let Some(form) = self.receiver_form(method, base, &substitutions) else { continue; };
-            if !self.form_application(expression, index, method, &mut substitutions)
+            if !self.told(expression, base, index) && (!self.form_application(expression, index, method, &mut substitutions)
                 || self.compiler.implementation_bounds(index, &substitutions).is_err()
-                    && !methods::keeps_name(self.compiler.source, index, name) { continue; }
+                    && !methods::keeps_name(self.compiler.source, index, name)) { continue; }
             let own = methods::own_member(self.compiler.source, index, name)
                 || named && crate::generics::dyn_traits::own_implementation(self.compiler.source, &implementation);
             found.push(Applicable { form, inherent: own,
@@ -473,6 +472,23 @@ impl Builder<'_, '_> {
         Some(TraitIdentity::application(owner, call.arguments.clone()))
     }
 
+    /// Whether inference took the trait of this implementation for this receiver.
+    /// Which implementation it is follows from the arguments found for the trait.
+    fn told(&self, expression: a::ExprId, receiver: usize, implementation: usize) -> bool {
+        implemented_trait(self.compiler.source, implementation)
+            .is_some_and(|provider| self.shared_identity(expression, receiver, &provider).is_some())
+    }
+
+    /// Whether neither the receiver nor inference tells an argument of this
+    /// implementation. A header that inference took has ruled out the others.
+    pub(super) fn open_application(&self, expression: a::ExprId, implementation: usize, application: &BTreeMap<String, usize>) -> bool {
+        if self.inferred.method_applications.contains_key(&expression) { return false; }
+        for parameter in &self.compiler.source.impls[implementation].generics {
+            if !parameter.lifetime && !application.contains_key(&parameter.name) { return true; }
+        }
+        false
+    }
+
     pub(super) fn joined_identity(&self, expression: a::ExprId, receiver: usize, joined: usize) -> Option<TraitIdentity> {
         if joined >= MIXED { return None; }
         self.shared_identity(expression, receiver, &TraitIdentity::Declared(joined))
@@ -534,6 +550,8 @@ impl Builder<'_, '_> {
         let mut provider: Option<(TraitIdentity, usize)> = None;
         let mut shared = false;
         let mut ambiguous = false;
+        // The earliest form of an implementation whose arguments nothing tells.
+        let mut open: Option<usize> = None;
         for (owner, depth, autoref) in variants {
             let by_value = blanket && autoref.is_none() && depth < references.len();
             let implementations = if depth == references.len() && autoref.is_none() {
@@ -559,8 +577,11 @@ impl Builder<'_, '_> {
                 let Some(method) = crate::generics::implementation_method(self.compiler.source, index, name) else { continue; };
                 let Some(form) = self.receiver_form(method, owner, &substitutions) else { continue; };
                 let Some(rank) = adapted_rank(references, depth, autoref, form) else { continue; };
-                if !self.form_application(expression, index, method, &mut substitutions)
-                    || !universal && self.compiler.implementation_bounds(index, &substitutions).is_err() { continue; }
+                if !self.told(expression, owner, index) && (!self.form_application(expression, index, method, &mut substitutions)
+                    || !universal && self.compiler.implementation_bounds(index, &substitutions).is_err()) {
+                    if self.open_application(expression, index, &substitutions) && open.is_none_or(|first| rank < first) { open = Some(rank); }
+                    continue;
+                }
                 // No bound of a universal implementation is on the receiver. One that
                 // fails refuses the call, and does not lead on to the referent.
                 let target = if matches!(self.compiler.source.function_owner(a::FunctionId { index: method }), a::FunctionOwner::Trait(_)) {
@@ -597,6 +618,7 @@ impl Builder<'_, '_> {
                 None => ambiguous = true,
             }
         }
+        ambiguous = ambiguous || open.is_some_and(|open| open <= rank);
         Ok(Some((rank, ambiguous, MethodSelection { autoref, dereferences: depth, target })))
     }
 }

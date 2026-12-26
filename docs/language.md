@@ -2018,7 +2018,11 @@ So do [the methods of `Vec`](../tests/conformance/trait_paths/vector_members.vva
 [within one receiver form](../tests/conformance/method_forms/vector_trait_forms.vva), unless the elements
 [fail a bound of the method](../tests/conformance/method_forms/vector_unmet_bounds.vva). On a slice
 such a bound [is an error](../tests/conformance/method_forms/reject_slice_unmet_bound.vva), except that of
-`join` and `concat`, [whose result it decides](../tests/conformance/method_forms/slice_result_bounds.vva). A trait's method
+`join` and `concat`, [whose result it decides](../tests/conformance/method_forms/slice_result_bounds.vva). Of several
+implementations that match a receiver, [the bounds on its parts](../tests/conformance/method_forms/bounds_choose.vva)
+can leave one. An implementation with an argument that nothing tells
+[still counts](../tests/conformance/method_forms/reject_open_argument.vva), also
+[beside another trait's](../tests/conformance/method_forms/reject_open_other_trait.vva): the call is refused. A trait's method
 named as one that Rust gives `Vec` and the library lacks, such as `capacity`,
 [is refused](../tests/conformance/trait_paths/reject_missing_vector_member.vva), unless its receiver form
 [comes earlier](../tests/conformance/method_forms/vector_trait_forms.vva). The same holds
@@ -3720,13 +3724,13 @@ contract. Dot calls to `cmp` compare borrowed values and return
 calls its callback once on equality. The qualified builtin `Ord::cmp` path
 remains unsupported.
 
-`slice::Join<str>` borrows a separator and builds a `String` from slice or
-array elements implementing `Borrow<str>`. It preserves UTF-8 and inserts
-the separator between adjacent pieces, including empty pieces. The source
-prelude supplies the join method. Ordinary dot calls keep an existing source
-method when one applies. The heap-view rules still govern the construction of
-any sequence containing references. The source trait takes its unsized
-separator parameter by reference.
+`concat` and `join` take [every element that can be borrowed](../tests/conformance/method_forms/rows_by_borrow.vva)
+as text or as a slice, through `Borrow<str>` or `Borrow<[T]>`. Text gives a
+`String`, rows give a `Vec<T>`. `join` puts text between pieces of text, also
+empty ones, and one element or a slice of elements between rows. Elements that
+can be borrowed as both [leave the call open](../tests/conformance/method_forms/reject_open_concat.vva).
+The heap-view rules still govern the construction of any sequence containing
+references. The source trait takes its unsized separator parameter by reference.
 
 `mem::drop/replace/take`
 compose the existing ownership operations, with `take` requiring `Default`.

@@ -1,0 +1,34 @@
+// expect: value 1111111
+// witness: {}
+// concat and join take every item that can be borrowed as text or as a slice,
+// and come before a trait of the program with a method of the same name.
+use std::borrow::Borrow;
+struct Line(String);
+impl Borrow<str> for Line { fn borrow(&self) -> &str { &self.0 } }
+struct Row(Vec<usize>);
+impl Borrow<[usize]> for Row { fn borrow(&self) -> &[usize] { &self.0 } }
+trait Glue { fn concat(&self) -> usize; fn join(&self, by: &usize) -> usize; }
+impl Glue for [Row] { fn concat(&self) -> usize { 7 } fn join(&self, by: &usize) -> usize { *by } }
+
+fn all<T: Clone, V: Borrow<[T]>>(rows: &[V], by: &T) -> Vec<T> {
+    let mut found = rows.concat();
+    found.extend(rows.join(by));
+    found
+}
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let rows = vec![Row(vec![1, 2]), Row(vec![3])];
+    if rows.concat() == vec![1usize, 2, 3] && rows.join(&9) == vec![1usize, 2, 9, 3] { score += 1; }
+    let lines = [Line(String::from("a")), Line(String::from("bc"))];
+    if lines.concat() == "abc" && lines.join("-") == "a-bc" { score += 10; }
+    let parts = [&[1u8, 2][..], &[3][..]];
+    if parts.concat() == vec![1u8, 2, 3] && parts.join(&0) == vec![1u8, 2, 0, 3] { score += 100; }
+    let pairs = [[1u8, 2], [3, 4]];
+    if pairs.concat().len() == 4 && pairs.join(&0).len() == 5 { score += 1000; }
+    if rows.join(&[8, 9][..]) == vec![1usize, 2, 8, 9, 3] && parts.join(&[][..]).len() == 3 { score += 10000; }
+    if all(&[vec!['a'], vec!['b']], &'-').len() == 5 { score += 100000; }
+    let none: Vec<Vec<u8>> = Vec::new();
+    if none.concat().is_empty() && none.join(&1).is_empty() { score += 1000000; }
+    score
+}

@@ -298,6 +298,23 @@ impl Infer<'_, '_, '_> {
         Ok(if applies { rest } else { candidates })
     }
 
+    /// The candidates of the slice behind the receiver, unless another can apply.
+    fn behind(&mut self, candidates: &[usize], receiver: Variable, name: &str, scope: a::ModuleId, span: a::Span) -> Result<Vec<usize>> {
+        let mut found = Vec::new();
+        for index in candidates {
+            if super::super::methods::view_member(self.source, *index, name) { found.push(*index); continue; }
+            if !self.visible_trait(*index, scope, span) { continue; }
+            match self.implementation_environment(*index, receiver)? {
+                projection_equations::Match::No => {}
+                projection_equations::Match::Deferred => return Ok(Vec::new()),
+                projection_equations::Match::Yes(environment) => {
+                    if !self.unmet(*index, name, &environment)? { return Ok(Vec::new()); }
+                }
+            }
+        }
+        Ok(found)
+    }
+
     fn parameter_excluded(&mut self, index: usize, parameter: a::TypeId, receiver: Variable) -> Result<bool> {
         let a::Type::Path(target) = self.source.types[parameter].kind.clone() else { return Ok(false); };
         self.bounds_excluded(index, target.name.as_str(), receiver)
@@ -411,11 +428,16 @@ impl Infer<'_, '_, '_> {
             if super::super::methods::supplied_member(self.source, *index, name)
                 && super::super::methods::serves(self.source, *index, kind) { own.push(*index); }
         }
-        if own.is_empty() {
-            if let Some(declaration) = self.shared_trait(receiver, name, scope, span)? {
+        // The type's own methods come first, also where one trait of the library
+        // writes them more than once: `concat` for pieces of text and for rows.
+        // Those of the slice behind a Vec or an array count if nothing else is left.
+        if own.is_empty() { own = self.behind(&candidates, receiver, name, scope, span)?; }
+        if own.len() != 1usize {
+            if let Some(declaration) = self.shared_trait(receiver, name, &own, scope, span)? {
                 return self.shared_method_header(expression, receiver, declaration, name, type_args, arguments, result, span);
             }
-        } else { candidates = own; }
+        }
+        if !own.is_empty() { candidates = own; }
         let mut selected: Option<(usize, usize, BTreeMap<String, Variable>)> = None;
         let mut fallback = None;
         for candidate in candidates {

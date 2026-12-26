@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// The items can be borrowed as text and as a row, and nothing tells which one is meant.
+use std::borrow::Borrow;
+struct Both(String, Vec<u8>);
+impl Borrow<str> for Both { fn borrow(&self) -> &str { &self.0 } }
+impl Borrow<[u8]> for Both { fn borrow(&self) -> &[u8] { &self.1 } }
+fn main() -> i64 { let items = vec![Both(String::new(), vec![1])]; items.concat().len() as i64 }

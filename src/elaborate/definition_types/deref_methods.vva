@@ -210,7 +210,8 @@ impl Infer<'_, '_, '_> {
         };
         if viewed {
             if !matches!(supplied(shape.primitive(), name), Supplied::Never | Supplied::View) { return Ok(Step::Here); }
-            let head = if matches!(shape, Shape::Nominal(_, _)) { Some("str") } else { None };
+            // No type of a program has the name of a slice, so that a method of one does not count.
+            let head = Some(if matches!(shape, Shape::Nominal(_, _)) { "str" } else { "[T]" });
             if !authored_view(self.source, &candidates(self.source, self.implementations, head, name)) { return Ok(Step::Here); }
         }
         let Some(first) = self.called_target(base, span)? else { return Ok(Step::Here); };

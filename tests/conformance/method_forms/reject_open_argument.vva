@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// Nothing tells U, so the second implementation can apply as well as the first.
+trait Pick<X> { fn pick(&self) -> i64; }
+struct Item;
+impl Pick<bool> for Item { fn pick(&self) -> i64 { 1 } }
+impl<U> Pick<(U,)> for Item { fn pick(&self) -> i64 { 2 } }
+fn main() -> i64 { Item.pick() }
