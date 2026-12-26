@@ -138,6 +138,17 @@ impl Observation {
         result.signature = true;
         result
     }
+    /// Follow the declared regions of parameters and locals. A view whose region
+    /// has no name asks nothing and answers everything.
+    pub(in super::super) fn storage(
+        scope: &Scope, unnamed: &BTreeSet<InputLeaf>, types: &[Type], function: &Function,
+    ) -> Self {
+        let mut result = Self::signature(scope, types, function);
+        for leaf in unnamed {
+            result.views.open(Place { local: leaf.index, projections: leaf.projections.clone() });
+        }
+        result
+    }
     /// True when the routes alone prove every declared region of the result.
     pub(in super::super) fn proved(self, scope: &Scope, types: &[Type], function: &Function) -> Result<bool, Diagnostic> {
         let complete = self.complete;

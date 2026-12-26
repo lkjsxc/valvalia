@@ -267,6 +267,9 @@ impl Compiler<'_> {
                         }
                     }
                 }
+                if !matches!(leaf.label, Label::Lifetime(_) | Label::Static | Label::Elided { .. }) {
+                    scope.unnamed.insert(input.clone());
+                }
                 scope.exchanged |= scope.parameters.get(&input).is_some_and(|known| known != &region);
                 scope.parameters.insert(input, region);
             }
@@ -531,9 +534,35 @@ impl Compiler<'_> {
         for (function, pending) in &self.pending_functions {
             let PendingFunction::Source(instance) = pending else { continue; };
             if !super::generic_check::verified_definition(self.source, instance.source)
-                && self.has_view(self.functions[*function].result) { roots.insert(*function); }
+                && (self.has_view(self.functions[*function].result) || self.stores_views(*function)) { roots.insert(*function); }
         }
         roots
+    }
+
+    /// Whether a body can change a parameter or an annotated local that holds views.
+    fn stores_views(&self, index: usize) -> bool {
+        let function = &self.functions[index];
+        let mut held = 0usize;
+        for local in 0..function.params { if self.has_view(function.locals[local].ty) { held += 1usize; } }
+        if held == 0usize { return false; }
+        if self.scoped_bodies.get(&index).is_some_and(|body| !body.annotations.bindings.is_empty()) { return true; }
+        function.body.iter().any(|instruction| {
+            let place = match &instruction.op {
+                ir::Op::Assign { place, .. } | ir::Op::Borrow { place, mutable: true, .. } => place,
+                ir::Op::SliceBorrow { place, mutable: true, .. } => place,
+                _ => return false,
+            };
+            place.local < function.params && self.has_view(function.locals[place.local].ty)
+        })
+    }
+
+    /// Whether the body can mix two declared regions in the storage of one.
+    fn mixes_regions(&self, index: usize, scope: &Scope) -> bool {
+        if scope.exchanged || !self.stores_views(index) { return false; }
+        let mut regions: BTreeSet<Region> = BTreeSet::new();
+        for (leaf, region) in &scope.parameters { if !scope.unnamed.contains(leaf) { regions.insert(region.clone()); } }
+        for annotation in &scope.annotations.bindings { regions.insert(annotation.region.clone()); }
+        regions.len() > 1usize
     }
 
     /// The views that a callee returns or stores, with the inputs that supply
@@ -612,7 +641,7 @@ impl Compiler<'_> {
 
     fn name_calls(&self, function: &ir::Function, instances: &BTreeMap<usize, Instance>,
         contracts: &mut BTreeMap<usize, Vec<NamedLeaf>>, scope: &mut Scope) {
-        if scope.results.is_empty() { return; }
+        if scope.results.is_empty() && !scope.stores { return; }
         for instruction in &function.body {
             let ir::Op::Call { function: target, .. } = instruction.op else { continue; };
             if scope.contracts.contains_key(&target) { continue; }
@@ -643,7 +672,9 @@ impl Compiler<'_> {
             let declared = &self.functions[*function];
             // The ordinary contract reports a signature it cannot read.
             let Ok(mut scope) = self.source_scope(instance, declared) else { continue; };
-            if !self.result_scope_required(declared, &scope) { continue; }
+            scope.covered = !self.result_scope_required(declared, &scope);
+            scope.stores = self.mixes_regions(*function, &scope);
+            if scope.covered && !scope.stores { continue; }
             // A caller proves the result type well formed as well.
             let results = scope.results.clone();
             for outer in &results {
@@ -818,13 +849,15 @@ impl Compiler<'_> {
                 }
             }
             scope.covered = !self.result_scope_required(function, &scope);
-            if !scope.calls.is_empty()
+            let asked = !scope.calls.is_empty()
                 || !scope.covered
                 || !scope.annotations.bindings.is_empty()
                 || !scope.annotations.checkpoints.is_empty()
                 || !scope.constructions.is_empty()
-                || scope.environment.is_some()
-            {
+                || scope.environment.is_some();
+            scope.stores = scope.environment.is_none() && self.mixes_regions(*function_index, &scope);
+            if asked || scope.stores {
+                scope.result_only = !asked;
                 self.name_calls(function, &instances, &mut contracts, &mut scope);
                 scopes.insert(*function_index, scope);
             }

@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// Each omitted lifetime is another one.
+fn last(mut left: &str, right: &str) -> usize { left = right; left.len() }
+pub fn probe() -> i64 { last("a", "abc") as i64 }

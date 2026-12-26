@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The list keeps texts that live for 'a, and nothing says that 'b outlives it.
+fn put<'a, 'b>(mut texts: Vec<&'a str>, text: &'b str) -> usize { texts.push(text); texts.len() }
+pub fn probe() -> i64 { put(Vec::new(), "abc") as i64 }
