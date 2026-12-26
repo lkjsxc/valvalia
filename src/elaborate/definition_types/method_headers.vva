@@ -261,6 +261,24 @@ impl Infer<'_, '_, '_> {
         bounds
     }
 
+    /// The parameters that the receiver gives, and those that only a bound gives:
+    /// rows of type V tell T in `impl<T: Clone, V: Borrow<[T]>> Concat<T> for [V]`.
+    fn told_by_bounds(&mut self, index: usize, environment: &BTreeMap<String, Variable>) -> Result<BTreeMap<String, Variable>> {
+        let mut told = environment.clone();
+        for parameter in self.source.impls[index].generics.clone() {
+            if parameter.lifetime { continue; }
+            let Some(argument) = told.get(&parameter.name).copied() else { continue; };
+            for bound in self.written_bounds(index, &parameter.name) {
+                for (open, given) in self.told_by_bound(bound, argument, &told)? {
+                    let mut next: BTreeMap<String, Variable> = BTreeMap::new();
+                    for (name, value) in &told { next.insert(name.clone(), if self.root(*value) == open { given } else { *value }); }
+                    told = next;
+                }
+            }
+        }
+        Ok(told)
+    }
+
     /// Whether the receiver surely fails a bound of this implementation, as
     /// `Vec<Plain>` fails that of `dedup`. An open type fails none.
     pub(super) fn unmet(&mut self, index: usize, name: &str, environment: &BTreeMap<String, Variable>) -> Result<bool> {
@@ -277,19 +295,36 @@ impl Infer<'_, '_, '_> {
         self.arguments_excluded(index, environment)
     }
 
+    fn implemented_trait(&self, index: usize) -> Option<a::DeclarationId> {
+        let a::Type::Path(path) = &self.source.types[self.source.impls[index].trait_ty?].kind else { return None; };
+        path.declaration
+    }
+
     /// These candidates without those whose bounds the receiver surely fails.
     /// All of them stay if no other applies: the selector then names the bound.
     pub(super) fn fitting(&mut self, candidates: Vec<usize>, receiver: Variable, name: &str, scope: a::ModuleId, span: a::Span)
         -> Result<Vec<usize>> {
         if candidates.len() < 2usize { return Ok(candidates); }
-        let mut rest = Vec::new();
-        let mut applies = false;
+        let mut left: Vec<(usize, Option<BTreeMap<String, Variable>>)> = Vec::new();
         for index in &candidates {
             match self.implementation_environment(*index, receiver)? {
-                projection_equations::Match::No => continue,
-                projection_equations::Match::Deferred => {}
+                projection_equations::Match::No => {}
+                projection_equations::Match::Deferred => left.push((*index, None)),
                 projection_equations::Match::Yes(environment) => {
-                    if self.unmet(*index, name, &environment)? { continue; }
+                    if !self.unmet(*index, name, &environment)? { left.push((*index, Some(environment))); }
+                }
+            }
+        }
+        // Two possible implementations of one trait keep the name, as `Join<T>` and
+        // `Join<[T]>` do. The only one also has to meet what its bounds tell.
+        let mut rest = Vec::new();
+        let mut applies = false;
+        for (index, environment) in &left {
+            let supplier = self.implemented_trait(*index);
+            if let Some(environment) = environment {
+                if supplier.is_some() && left.iter().filter(|(other, _)| self.implemented_trait(*other) == supplier).count() == 1usize {
+                    let told = self.told_by_bounds(*index, environment)?;
+                    if self.unmet(*index, name, &told)? { continue; }
                 }
             }
             applies |= self.visible_trait(*index, scope, span);

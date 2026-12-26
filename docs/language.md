@@ -2022,7 +2022,8 @@ So do [the methods of `Vec`](../tests/conformance/trait_paths/vector_members.vva
 [within one receiver form](../tests/conformance/method_forms/vector_trait_forms.vva), unless the elements
 [fail a bound of the method](../tests/conformance/method_forms/vector_unmet_bounds.vva). On a slice
 such a bound [is an error](../tests/conformance/method_forms/reject_slice_unmet_bound.vva), except that of
-`join` and `concat`, [whose result it decides](../tests/conformance/method_forms/slice_result_bounds.vva). In a chain of
+`join` and `concat`, [whose result it decides](../tests/conformance/method_forms/slice_result_bounds.vva), also where only
+the rows [tell the element](../tests/conformance/method_forms/concat_rows_bound.vva) that the bound is on. In a chain of
 references, an implementation for `&T` whose bound `T` fails
 [leaves the call to the next one](../tests/conformance/method_forms/reference_unmet.vva). A reference meets
 [the bounds that the library gives it](../tests/conformance/method_forms/reference_library_bound.vva), such as
@@ -3580,7 +3581,11 @@ adapter and the rest stays with its owner. A method that takes `self` by value,
 from a trait implemented for every type with some bound, consumes such a
 reference and not the iterator behind it.
 `it.by_ref().last()` [exhausts the owner's iterator](../tests/conformance/library_slice5/borrowed_last_references.vva).
-An item that is a reference still counts as a loan of `it`, so it must be used before the next call on `it`.
+An item that is a reference [outlives the adapter](../tests/conformance/library_slice5/lent_adapter_item.vva)
+in `it.by_ref().skip(1).next()` and the next call on `it`.
+With a closure in the adapter, as in `map` or `filter`, it can also be
+[what the closure captured](../tests/conformance/library_slice5/lent_adapter_closure.vva), so
+[that has to live as long](../tests/conformance/library_slice5/reject_lent_adapter_capture.vva).
 A borrowed `iter_mut` [hands its exclusive items on](../tests/conformance/library_slice4/by_ref_items.vva):
 to `for x in it.by_ref()`, to `take` or `next_back` through `by_ref`, and to a function.
 An adapter that stores an item, such as `peekable` or `flatten`, still refuses

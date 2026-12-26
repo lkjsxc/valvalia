@@ -143,6 +143,9 @@ impl Catalog {
         entry.expression?;
         entry.function
     }
+
+    /// What a call of this closure or function item runs.
+    pub(super) fn called_function(&self, ty: usize) -> Option<usize> { self.entries.get(&ty)?.function }
 }
 #[derive(Clone)]
 pub(super) struct RegionBound {
@@ -676,6 +679,11 @@ impl Compiler<'_> {
             ir::TypeKind::Rc { inner } => Some(inner),
             _ => None,
         }
+    }
+
+    /// Whether this type is a callable whose environment has all its fields.
+    pub(super) fn captures_known(&self, ty: usize) -> bool {
+        self.closures.entries.get(&ty).is_some_and(|entry| entry.plans.is_some())
     }
 
     /// A function item, or a closure whose environment has no fields.

@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0506"}
+// Two fields with one lifetime have one region.
+struct S<'a> { a: &'a usize, b: &'a usize }
+pub fn probe() -> usize { let v = vec![1usize]; let mut i = v.iter(); let mut w = 7usize; let r = i.by_ref().map(|x| { let s = S { a: x, b: &w }; s.a }).next(); w += 1; *r.unwrap() * 10 + w }

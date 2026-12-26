@@ -1,0 +1,33 @@
+// expect: value 0
+// The rows tell the element of the library's concat. Without Clone it does not
+// exist, and a trait's method of the name takes its place, as in Rust.
+use std::borrow::Borrow;
+struct Plain;
+#[derive(Clone)]
+struct Copied(i32);
+struct Row(Vec<Plain>);
+impl Borrow<[Plain]> for Row { fn borrow(&self) -> &[Plain] { &self.0 } }
+
+trait Count { fn concat(&self) -> usize; }
+impl Count for [[Plain; 1]] { fn concat(&self) -> usize { self.len() + 10 } }
+impl<T> Count for [Vec<T>] { fn concat(&self) -> usize { self.len() + 20 } }
+impl Count for [&[Plain]] { fn concat(&self) -> usize { self.len() + 30 } }
+impl Count for [Row] { fn concat(&self) -> usize { self[0].0.len() + 40 } }
+
+fn open<T>(rows: &[Vec<T>]) -> usize { rows.concat() }
+
+pub fn probe() -> i32 {
+    let arrays = [[Plain], [Plain]];
+    if arrays.as_slice().concat() != 12 || arrays.concat() != 12 { return 1; }
+    let lists = vec![vec![Plain, Plain]];
+    if lists[..].concat() != 21 || lists.concat() != 21 { return 2; }
+    let views = [&lists[0][..], &lists[0][1..]];
+    if views.as_slice().concat() != 32 { return 3; }
+    if [Row(vec![Plain, Plain])].as_slice().concat() != 42 { return 4; }
+    if open(&[vec![1i32]]) != 21 { return 5; }
+    // With Clone the library's method comes first.
+    let copied = [vec![Copied(1)], vec![Copied(2), Copied(3)]];
+    let joined: Vec<Copied> = copied.as_slice().concat();
+    if joined.len() != 3 || joined[2].0 != 3 { return 6; }
+    0
+}

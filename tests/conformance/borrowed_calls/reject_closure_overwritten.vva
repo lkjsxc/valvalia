@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0506"}
+// A local of the closure has one region for every view that it held.
+pub fn probe() -> usize { let v = vec![1usize]; let mut i = v.iter(); let mut w = 7usize; let r = i.by_ref().map(|x| { let mut r = &w; r = x; r }).next(); w += 1; *r.unwrap() * 10 + w }

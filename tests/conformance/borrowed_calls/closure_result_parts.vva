@@ -1,0 +1,20 @@
+// expect: value 9
+// A closure returns what a call makes of its argument: the views in an enum, a
+// tuple or a struct are those of the table's elements, so the table can end first.
+struct Two<'a> { left: &'a [u8], right: &'a [u8] }
+fn some(text: &[u8]) -> Option<&[u8]> { Some(text) }
+fn pair(text: &[u8]) -> (&[u8], usize) { (text, text.len()) }
+fn two<'a>(text: &'a [u8]) -> Two<'a> { Two { left: text, right: text } }
+fn call<R, F: Fn() -> R>(function: F) -> R { function() }
+pub fn main() -> usize {
+    let bytes = vec![1u8, 2];
+    let options: Vec<Option<&[u8]>> = { let table = [&bytes[..]]; table.iter().map(|p| some(p)).collect() };
+    let pairs: Vec<(&[u8], usize)> = [&bytes[..], &bytes[1..]].iter().map(|p| pair(p)).collect();
+    let mut last: &[u8] = &bytes;
+    {
+        let table = [&bytes[1..]];
+        if let Some(both) = table.iter().map(|p| two(p)).next() { last = both.right; }
+    }
+    let made = { let view = &bytes[..]; let outer = &view; call(|| pair(outer)) };
+    options[0].unwrap().len() + pairs[0].1 + pairs[1].0.len() + last.len() + made.0.len() + options.len()
+}

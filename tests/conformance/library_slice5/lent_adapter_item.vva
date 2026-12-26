@@ -1,0 +1,25 @@
+// expect: value 23234114
+// witness: {}
+// An item that is a reference outlives the adapter that lent the iterator.
+struct Lent<I> { iterator: I }
+impl<I: Iterator> Iterator for Lent<I> {
+    type Item = I::Item;
+    fn next(&mut self) -> Option<I::Item> { self.iterator.next() }
+}
+pub fn probe() -> i64 {
+    let values = vec![1i64, 2, 3, 4];
+    let mut items = values.iter();
+    let skipped = items.by_ref().skip(1).next();
+    let after = items.next();
+    let mut again = values.iter();
+    let filtered = again.by_ref().filter(|x| **x > 1).next();
+    let next = again.next();
+    let mut ends = values.iter();
+    let back = ends.by_ref().rev().next();
+    let front = Lent { iterator: &mut ends }.next();
+    let words = String::from("a,bcd");
+    let mut parts = words.split(',');
+    let word = parts.by_ref().take(1).next();
+    *skipped.unwrap() * 10000000 + *after.unwrap() * 1000000 + *filtered.unwrap() * 100000 + *next.unwrap() * 10000
+        + *back.unwrap() * 1000 + *front.unwrap() * 100 + word.unwrap().len() as i64 * 10 + parts.next().unwrap().len() as i64 + 1
+}
