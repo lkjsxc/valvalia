@@ -466,7 +466,7 @@ struct Parent {
     // Where a call's bound names the holder's referent, a field of it has no
     // source of its own. This path from that referent then includes all that
     // the carrier reaches for the sources the link is proven for. It is known
-    // only for plain owned storage (`owned_path`) below an exclusive holder.
+    // only for storage that carries no view (`owned_path`) below an exclusive holder.
     below: Option<Vec<Projection>>,
 }
 impl Parent {
@@ -500,11 +500,12 @@ fn common_path(a: &Parent, b: &Parent) -> Option<Vec<Projection>> {
     if length == 0usize { None } else { Some(left[..length].to_vec()) }
 }
 // What `place` adds to the referent of `holder`, if the value there holds no
-// reference and nothing shared, and the path passes only fields and boxes. A
+// view and the path passes only fields and boxes. A shared handle occupies
+// its own slot; the path cannot follow it to claim its shared payload. A
 // stored reference may view a sibling of its own slot, so a path through one
 // says nothing about where its referent lies. An index ends the path early: the
 // storage before it includes the element.
-fn owned_path(types: &[Type], function: &Function, holder: &Place, path: &[Projection]) -> Option<Vec<Projection>> {
+fn owned_path(state: &State, types: &[Type], function: &Function, holder: &Place, path: &[Projection]) -> Option<Vec<Projection>> {
     if holder.projections.iter().any(|step| !matches!(step, Projection::Field(_) | Projection::VariantField(_, _))) { return None; }
     let reference = projected_type(types, function.locals[holder.local].ty, &holder.projections)?;
     let TypeKind::Ref { inner, mutable: true } = types[reference].kind else { return None; };
@@ -521,24 +522,7 @@ fn owned_path(types: &[Type], function: &Function, holder: &Place, path: &[Proje
         ty = place_step(types, function, ty, step)?;
         if whole { result.push(step.clone()); }
     }
-    if !result.is_empty() && plain_storage(types, ty) { Some(result) } else { None }
-}
-// Every kind not listed counts as shared or as a reference.
-fn plain_storage(types: &[Type], ty: usize) -> bool {
-    let mut seen: BTreeSet<usize> = BTreeSet::new();
-    let mut pending = vec![ty];
-    while let Some(ty) = pending.pop() {
-        if !seen.insert(ty) { continue; }
-        match &types[ty].kind {
-            TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64
-                | TypeKind::Text => {}
-            TypeKind::Struct { .. } | TypeKind::Enum { .. } | TypeKind::Array { .. } =>
-                pending.extend_from_slice(&direct_children(&types[ty].kind)),
-            TypeKind::Vec { inner } | TypeKind::Box { inner } => pending.push(*inner),
-            _ => return false,
-        }
-    }
-    true
+    if result.is_empty() || state.views.at(ty) || classes::unnamed_views(types, ty) { None } else { Some(result) }
 }
 // Whether `source`, reached with the links `parents`, and all that `loan`
 // reaches descend from one exclusive loan through different fields of its
@@ -1676,7 +1660,7 @@ fn walk_origin(
                 }
                 let below = match typed {
                     Some((types, function)) if loan.mutable && loan.sources.iter().any(|bound| !bound.exact) =>
-                        owned_path(types, function, &loan.holder, &source.origin.projections[index + 1..]),
+                        owned_path(state, types, function, &loan.holder, &source.origin.projections[index + 1..]),
                     _ => None,
                 };
                 inherit_parent(&mut visited, &Parent {

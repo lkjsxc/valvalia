@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0499"}
+use std::rc::Rc;
+struct Row { a: Rc<usize>, b: Rc<usize> }
+fn select(row: &mut Row) -> &mut Row { row }
+pub fn probe() -> usize {
+    let mut row = Row { a: Rc::new(1), b: Rc::new(2) };
+    let p = select(&mut row);
+    let a = &mut p.a;
+    let b = &mut p.a;
+    *a = Rc::new(4);
+    **b
+}
