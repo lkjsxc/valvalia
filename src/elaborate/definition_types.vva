@@ -1155,7 +1155,7 @@ impl Infer<'_, '_> {
         {
             return Ok(());
         }
-        // String and str compare without being one type.
+        // String, Cow<str> and str compare without being one type.
         if self.text_value(left, span) && self.text_value(right, span) { return Ok(()); }
         self.unify(left, right, span)
             .map_err(|problem| context(problem, "equality operand types differ"))
@@ -3603,16 +3603,20 @@ impl Infer<'_, '_> {
         }
         Ok(())
     }
-    /// Whether the known type is String or str. The two compare with each other
-    /// without being one type.
+    /// Whether the known type is String, Cow<str> or str. They compare with each
+    /// other without being one type.
     /// A program without the library's string module has no String.
     fn text_value(&self, value: Variable, span: a::Span) -> bool {
         match self.shape(value) {
             Some(Shape::Atom(name)) => name == "str",
-            Some(Shape::Nominal(declaration, _)) => match self.names.library_type("string", "String", span) {
-                Ok(path) => path.declaration == Some(declaration),
-                Err(_) => false,
-            },
+            Some(Shape::Nominal(declaration, arguments)) => {
+                let named = |module: &str, name: &str| match self.names.library_type(module, name, span) {
+                    Ok(path) => path.declaration == Some(declaration),
+                    Err(_) => false,
+                };
+                named("string", "String") || arguments.len() == 1usize && named("borrow", "Cow")
+                    && matches!(self.shape(arguments[0usize]), Some(Shape::Atom(name)) if name == "str")
+            }
             _ => false,
         }
     }
@@ -3626,9 +3630,9 @@ impl Infer<'_, '_> {
         }
         (left, right, shared)
     }
-    /// Wait while an operand is open beside String, a reference or another open
-    /// operand: String compares with str and &str, and Vec, slices and arrays with
-    /// each other. A number or any other known type compares only with itself.
+    /// Wait while an operand is open beside String, Cow<str>, a reference or another
+    /// open operand: text compares with other text types, and Vec, slices and arrays
+    /// with each other. A number or any other known type compares only with itself.
     fn equality_open(&self, left: Variable, right: Variable, span: a::Span) -> bool {
         let (left, right, shared) = self.compared_referents(left, right);
         match (self.shape(left), self.shape(right)) {
@@ -3637,14 +3641,16 @@ impl Infer<'_, '_> {
                 let right = &self.definition.nodes[self.definition.root(right)];
                 shared || (!left.integer && !left.float && !right.integer && !right.float)
             }
-            (Some(known), None) | (None, Some(known)) => {
-                shared || matches!(known, Shape::Ref(..) | Shape::Vec(_) | Shape::Slice(_) | Shape::Array(..))
-                    || matches!(&known, Shape::Atom(name) if name == "str") || self.owned_string(&known, span)
-            }
+            (Some(known), None) => shared || self.compares_widely(&known, left, span),
+            (None, Some(known)) => shared || self.compares_widely(&known, right, span),
             // `values == &other` with `other` still open.
             (Some(Shape::Vec(_)), Some(Shape::Ref(_, inner))) => self.shape(inner).is_none(),
             _ => false,
         }
+    }
+    /// Whether a value of this known shape also compares with values of other types.
+    fn compares_widely(&self, known: &Shape, value: Variable, span: a::Span) -> bool {
+        matches!(known, Shape::Ref(..) | Shape::Vec(_) | Shape::Slice(_) | Shape::Array(..)) || self.text_value(value, span)
     }
     /// Text beside an open operand does not decide between String and str. The
     /// referent of a reference must itself be known to decide.

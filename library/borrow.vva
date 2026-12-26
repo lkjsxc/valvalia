@@ -104,6 +104,9 @@ impl<'a, B: ?Sized + ToOwned> Clone for Cow<'a, B> {
         }
     }
 }
+// `==` between a Cow<str> and a String, str or &str compares this text.
+pub fn __valvalia_as_str<'a>(value: &'a Cow<str>) -> &'a str { <Cow<str> as crate::ops::Deref>::deref(value) }
+
 impl<'a> crate::convert::From<crate::String> for Cow<'a, str> {
     fn from(value: crate::String) -> Self { Cow::Owned(value) }
 }
@@ -121,6 +124,21 @@ impl<'a, B: ?Sized + ToOwned + PartialEq> PartialEq for Cow<'a, B> {
     fn ne(&self, other: &Self) -> bool { !self.eq(other) }
 }
 impl<'a, B: ?Sized + ToOwned + Eq> Eq for Cow<'a, B> {}
+impl<'a, B: ?Sized + ToOwned + PartialOrd> PartialOrd for Cow<'a, B> {
+    fn partial_cmp(&self, other: &Self) -> Option<crate::cmp::Ordering> {
+        crate::cmp::__valvalia_partial_cmp(<Self as crate::ops::Deref>::deref(self), <Self as crate::ops::Deref>::deref(other))
+    }
+}
+impl<'a, B: ?Sized + ToOwned + Ord> Ord for Cow<'a, B> {
+    fn cmp(&self, other: &Self) -> crate::cmp::Ordering {
+        crate::cmp::__valvalia_total_cmp(<Self as crate::ops::Deref>::deref(self), <Self as crate::ops::Deref>::deref(other))
+    }
+}
+impl<'a, B: ?Sized + ToOwned + crate::hash::Hash> crate::hash::Hash for Cow<'a, B> {
+    fn hash<H: crate::hash::Hasher>(&self, state: &mut H) {
+        <B as crate::hash::Hash>::hash(<Self as crate::ops::Deref>::deref(self), &mut *state);
+    }
+}
 impl<'a, B: ?Sized + ToOwned + crate::fmt::Debug> crate::fmt::Debug for Cow<'a, B> {
     fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
         <B as crate::fmt::Debug>::fmt(<Self as crate::ops::Deref>::deref(self), formatter)

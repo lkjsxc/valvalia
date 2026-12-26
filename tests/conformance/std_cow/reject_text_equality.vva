@@ -1,0 +1,8 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+// Only the text of a Cow<str> compares with a &str.
+use std::borrow::Cow;
+pub fn probe() -> u64 {
+    let bytes: Cow<[u8]> = Cow::Borrowed(&[97]);
+    if bytes == "a" { 1 } else { 0 }
+}

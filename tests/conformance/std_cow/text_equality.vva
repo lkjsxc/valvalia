@@ -1,0 +1,25 @@
+// expect: value 255
+// witness: {}
+// A Cow<str> compares with str, &str and String in both orders, also as an element.
+use std::borrow::Cow;
+fn name(short: bool) -> Cow<'static, str> { if short { Cow::Borrowed("ab") } else { Cow::Owned("abc".to_string()) } }
+pub fn probe() -> u64 {
+    let mut bits = 0u64;
+    let low = name(true);
+    let high = name(false);
+    if low == "ab" && high == "abc" && low != "abc" { bits += 1; }
+    if "ab" == low && "ab" != high { bits += 2; }
+    let text = String::from("abc");
+    if high == text && text == high && low != text && text != low { bits += 4; }
+    if low == *"ab" && *"abc" == high { bits += 8; }
+    if &low == "ab" && &high == &text { bits += 16; }
+    if low == Cow::Borrowed("ab") && name(false) == name(false) && low != high { bits += 32; }
+    let words: Vec<Cow<str>> = vec![Cow::Borrowed("x"), Cow::Owned("y".to_string())];
+    let plain = vec!["x".to_string(), "y".to_string()];
+    if words == ["x", "y"] && words != ["x"] && words == plain && plain == words { bits += 64; }
+    assert_eq!(low, "ab");
+    assert_ne!(low, text);
+    let item = "x";
+    if name(true) == "ab" && words[1] == "y" && ["x", "y"] == words[..] && words[..1] == [item] { bits += 128; }
+    bits
+}
