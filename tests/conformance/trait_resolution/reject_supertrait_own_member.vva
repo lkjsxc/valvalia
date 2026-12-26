@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The supertrait gives u64 where the trait asks for its own u8.
+trait Parent { type Out; fn make(self) -> Self::Out; }
+trait Child: Parent<Out = Self::Mid> + Sized { type Mid; fn take(self) -> Self::Mid { self.make() } }
+struct Row;
+impl Parent for Row { type Out = u64; fn make(self) -> u64 { 5 } }
+impl Child for Row { type Mid = u8; }
+pub fn probe() -> u64 { Row.take() as u64 }
