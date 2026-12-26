@@ -1,0 +1,22 @@
+// expect: value 0
+// As kept_for.vva, but the variable that keeps the item names its lifetime.
+fn last<'a, T: PartialOrd + Copy>(v: &'a mut [T], t: T) -> Option<&'a mut T> {
+    let mut m: Option<&'a mut T> = None;
+    for x in v { if *x > t { m = Some(x); } }
+    m
+}
+fn first_and_next<'a>(v: &'a mut [i64], k: bool) -> Option<&'a mut i64> {
+    let mut it = v.iter_mut();
+    let mut m: Option<&'a mut i64> = None;
+    if k { m = it.next(); }
+    if let Some(x) = it.next() { *x = 9; }
+    m
+}
+pub fn probe() -> i32 {
+    let mut v = [1i64, 5, 3];
+    *last(&mut v, 2).unwrap() = 0;
+    assert_eq!(v[0] * 100 + v[1] * 10 + v[2], 150);
+    *first_and_next(&mut v, true).unwrap() = 2;
+    assert_eq!(v[0] * 100 + v[1] * 10 + v[2], 290);
+    0
+}

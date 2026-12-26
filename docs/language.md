@@ -3266,6 +3266,7 @@ counted loop as `for x in &mut xs`, so such loops
 [nest](../tests/conformance/library_slice4/iter_mut.vva).
 If a variable declared before the loop could keep an item, the loop calls `next`
 instead, so [an item may outlive its pass](../tests/conformance/taken/kept_for.vva).
+That variable may [name the lifetime](../tests/conformance/taken/kept_named.vva) of the items.
 You can write such an iterator yourself. Keep the rest in a field of type
 `Option<&'a mut [T]>`, take it, split it, and put one part back:
 
