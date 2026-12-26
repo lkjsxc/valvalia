@@ -2651,6 +2651,9 @@ ambiguous (`E_TRAIT`). All implementations of one trait for one type are
 [one candidate](../tests/conformance/method_forms/one_trait_twice.vva): with `Score<usize>` and `Score<u16>`
 for `S`, the arguments and the result of `s.score(2u16)` tell which is meant. If they fit none, the call
 [is refused](../tests/conformance/method_forms/reject_one_trait_twice.vva); it does not go on to another trait.
+Inside an item whose bounds state the trait for the receiver, as `where W<T>: Put<u64>`, that bound
+[tells the argument](../tests/conformance/method_forms/stated_bound.vva) before the call does, and another argument
+[is an error](../tests/conformance/method_forms/reject_stated_bound.vva). A bound without a type parameter tells nothing.
 An implementation for a `&'static` argument beside another one is not found this way: call it by its path.
 
 The same steps decide when a type and a trait both have a method of that name:

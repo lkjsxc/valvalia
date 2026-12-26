@@ -618,6 +618,22 @@ impl Infer<'_, '_, '_> {
                 return self.solve_declared_predicate(id, receiver, owner, arguments, span),
             _ => {}
         }
+        let stated = self.stated_arguments(receiver, owner, arguments);
+        if !stated.is_empty() {
+            if stated.len() > 1usize {
+                for argument in arguments { self.watch_shape(*argument, id); }
+                return Ok(false);
+            }
+            // As with implementations, a pending operation types its result first.
+            for argument in arguments {
+                if self.shape(*argument).is_none() && self.pending_operation(*argument) {
+                    self.watch(*argument, id);
+                    return Ok(false);
+                }
+            }
+            for position in 0..arguments.len() { self.unify(arguments[position], stated[0usize][position], span)?; }
+            return Ok(true);
+        }
         let literal = self.open_literal(receiver);
         // A trait of the program without parameters only tells the type of a
         // number: `calc(3)` when usize alone implements the bound.
@@ -693,6 +709,41 @@ impl Infer<'_, '_, '_> {
             }
         } else { self.part_predicates(candidate, &environment, literal, span)?; }
         Ok(true)
+    }
+
+    /// The arguments that bounds of the enclosing item give this trait for the
+    /// receiver, as `where W<T>: Put<u64>`. As in Rust they come before every
+    /// implementation, except a bound that names no parameter, and the header
+    /// of the implementation around the item is no bound.
+    pub(super) fn stated_arguments(&self, receiver: Variable, owner: usize, arguments: &[Variable]) -> Vec<Vec<Variable>> {
+        let mut found: Vec<Vec<Variable>> = Vec::new();
+        if arguments.is_empty() { return found; }
+        for position in 0..self.declared_bounds.len() {
+            if position >= self.own_bounds.0 && position < self.own_bounds.1 { continue; }
+            let Recorded { receiver: target, declaration, arguments: stated, .. } = &self.trait_headers[self.declared_bounds[position]];
+            if !matches!(self.source.declarations[*declaration].item, a::Item::Trait(index) if index == owner)
+                || !self.same_projection_receiver(*target, receiver) || !self.may_equal_arguments(arguments, stated) { continue; }
+            let mut parts = vec![*target];
+            parts.extend_from_slice(stated);
+            if !self.lifetime_bounds.contains(&position) && !self.names_parameter(parts) || found.iter().any(|known| self.same_trait_arguments(known, stated)) { continue; }
+            found.push(stated.clone());
+        }
+        found
+    }
+
+    fn names_parameter(&self, parts: Vec<Variable>) -> bool {
+        let mut pending = parts;
+        let mut seen = BTreeSet::<Variable>::new();
+        while let Some(part) = pending.pop() {
+            let root = self.definition.root(part);
+            if !seen.insert(root) { continue; }
+            match self.shape(root) {
+                Some(Shape::Rigid(_) | Shape::ConstantRigid(_)) => return true,
+                Some(shape) => { for child in shape.children() { pending.push(child); } }
+                None => {}
+            }
+        }
+        false
     }
 
     /// Whether a part of the receiver surely fails a bound of this implementation.

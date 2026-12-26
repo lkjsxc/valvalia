@@ -52,6 +52,21 @@ fn function_declares(source: &Program, function: usize, name: &str) -> bool {
         }
 }
 
+/// Whether a written type names a lifetime parameter.
+pub(crate) fn uses_lifetime(source: &Program, root: TypeId) -> bool {
+    let mut pending = vec![root];
+    while let Some(ty) = pending.pop() {
+        let name = match &source.types[ty].kind {
+            Type::Path(path) => path.name.as_str(),
+            Type::Ref { lifetime, .. } => lifetime.as_str(),
+            _ => "",
+        };
+        if name.starts_with('\'') && name != "'static" { return true; }
+        pending.extend_from_slice(&type_children(source, ty));
+    }
+    false
+}
+
 pub(crate) fn uses_parameter(source: &Program, root: TypeId, name: &str) -> bool {
     let mut pending = vec![root];
     while let Some(ty) = pending.pop() {

@@ -688,6 +688,10 @@ struct Infer<'a, 'b, 'd> {
     literal_bounds_read: Vec<(usize, Variable, Vec<Variable>)>,
     /// Indices in trait_headers of bounds stated by the enclosing item.
     declared_bounds: Vec<usize>,
+    /// The positions there of the header of the implementation around the item.
+    own_bounds: (usize, usize),
+    /// The positions there of bounds that name a lifetime parameter, which no type shows.
+    lifetime_bounds: BTreeSet<usize>,
     /// Type parameters that a bound of the enclosing declaration gives Clone.
     cloned_parameters: Vec<Variable>,
     /// Bounds that a trait declares for its members. They wait here while the
@@ -3961,7 +3965,7 @@ fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
         projection_bindings: BTreeMap::new(),
         projected_by: Vec::new(),
         trait_headers: Vec::new(), literal_bounds_read: Vec::new(),
-        declared_bounds: Vec::new(),
+        declared_bounds: Vec::new(), own_bounds: (0usize, 0usize), lifetime_bounds: BTreeSet::new(),
         cloned_parameters: Vec::new(),
         member_bounds: Some(Vec::new()),
         projection_receivers: Vec::new(),
@@ -4043,7 +4047,6 @@ fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
         }
     }
     let mut environment = inference.environment.clone();
-    let mut own = (0usize, 0usize);
     match source.function_owner(a::FunctionId { index }) {
         a::FunctionOwner::Implementation(owner) => {
             let implementation = source.impls[owner.index].clone();
@@ -4051,9 +4054,9 @@ fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
             inference.predicate_equations(&implementation.predicates, &mut environment, true)?;
             if let Some(bound) = implementation.trait_ty {
                 let receiver = *environment.get(&"Self".to_string()).unwrap();
-                own.0 = inference.declared_bounds.len();
+                inference.own_bounds.0 = inference.declared_bounds.len();
                 inference.trait_equations(receiver, "Self", bound, &mut environment, true)?;
-                own.1 = inference.declared_bounds.len();
+                inference.own_bounds.1 = inference.declared_bounds.len();
                 inference.own_members(&implementation, &environment)?;
             }
         }
@@ -4074,7 +4077,7 @@ fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
     inference.environment = environment.clone();
     if declared.is_none() {
         inference.solve()?;
-        return Ok((inference.stated(own), None));
+        return Ok((inference.stated(inference.own_bounds), None));
     }
     inference.result = if let Some(form) = source.impl_traits.get(&function.result) {
         if form.result == Some(index) {
@@ -4144,7 +4147,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             projection_bindings: BTreeMap::new(),
             projected_by: Vec::new(),
             trait_headers: Vec::new(), literal_bounds_read: Vec::new(),
-            declared_bounds: Vec::new(),
+            declared_bounds: Vec::new(), own_bounds: (0usize, 0usize), lifetime_bounds: BTreeSet::new(),
             cloned_parameters: Vec::new(),
             member_bounds: None,
             projection_receivers: Vec::new(),

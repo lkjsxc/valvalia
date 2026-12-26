@@ -298,6 +298,16 @@ impl Infer<'_, '_, '_> {
         Ok(if applies { rest } else { candidates })
     }
 
+    /// The trait of this implementation, if a bound of the enclosing item states
+    /// it for the receiver.
+    pub(super) fn stated_trait(&mut self, receiver: Variable, implementation: usize) -> Option<a::DeclarationId> {
+        let declaration = self.implemented_declaration(implementation)?;
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return None; };
+        let mut open = Vec::new();
+        for _ in self.source.traits[owner].generics.iter().filter(|parameter: &&a::GenericParam| !parameter.lifetime) { open.push(self.unknown()); }
+        if self.stated_arguments(receiver, owner, &open).is_empty() { None } else { Some(declaration) }
+    }
+
     /// The candidates of the slice behind the receiver, unless another can apply.
     fn behind(&mut self, candidates: &[usize], receiver: Variable, name: &str, scope: a::ModuleId, span: a::Span) -> Result<Vec<usize>> {
         let mut found = Vec::new();
@@ -510,6 +520,9 @@ impl Infer<'_, '_, '_> {
         let Some((candidate, method, mut environment)) = selected.or(fallback) else {
             return self.provided_header(receiver, head_view, name, type_args, arguments, result, (id, expression, scope, span));
         };
+        if let Some(declaration) = self.stated_trait(receiver, candidate) {
+            return self.shared_method_header(expression, receiver, declaration, name, type_args, arguments, result, span);
+        }
         let generics = self.source.impls[candidate].generics.clone();
         self.parameter_equations(&generics, &mut environment, false)?;
         let predicates = self.source.impls[candidate].predicates.clone();

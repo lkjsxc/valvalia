@@ -98,6 +98,12 @@ impl Infer<'_, '_, '_> {
             trait_arguments.push(value);
             environment.insert(definition.generics[index].name.clone(), value);
         }
+        // The one bound that states the trait for this receiver tells its
+        // arguments before the operands do.
+        let stated = self.stated_arguments(receiver, owner, &trait_arguments);
+        if stated.len() == 1usize {
+            for position in 0..trait_arguments.len() { self.unify(trait_arguments[position], stated[0usize][position], span)?; }
+        }
         if !trait_arguments.is_empty() || !definition.associated.is_empty() {
             self.obligation(Obligation::Predicate { receiver, owner, arguments: trait_arguments.clone(), span });
         }
@@ -426,7 +432,12 @@ impl Infer<'_, '_, '_> {
             let receiver = self.source_type(predicate.target, environment)?;
             let alias = super::super::semantic::source_type_name(self.source, predicate.target);
             for bound in &predicate.bounds {
+                let first = self.declared_bounds.len();
                 self.trait_equations(receiver, &alias, *bound, environment, rigid)?;
+                if crate::resolve::trait_regions::uses_lifetime(self.source, predicate.target)
+                    || crate::resolve::trait_regions::uses_lifetime(self.source, *bound) {
+                    for position in first..self.declared_bounds.len() { self.lifetime_bounds.insert(position); }
+                }
             }
         }
         for predicate in predicates {
