@@ -5,6 +5,7 @@ mod uefi;
 mod trace;
 mod unnoticed;
 mod live_catalog;
+mod query_check;
 use crate::{
     ast, backend, check, driver_host, elaborate, embedded, interpreter, ir, ir_text, json, runtime,
     source, reuse, store, sha256, optimizer,
@@ -2921,6 +2922,7 @@ impl ParseGroup {
 }
 
 struct Memo {
+    direct_check: bool,
     prefix: crate::syntax::parse_cache::worker::Table,
     store: Option<store::Store>,
     private_source_digest: Option<[u8; 32]>,
@@ -2981,7 +2983,7 @@ impl Memo {
             if let Some(store) = store.as_mut() { store.enable_io_stats(); }
         }
         Self {
-            store,
+            store, direct_check: options.command == "check",
             prefix: crate::syntax::parse_cache::worker::Table::default(),
             private_source_digest: None,
             input_limit: options.input_bytes,
@@ -3028,7 +3030,11 @@ impl Memo {
         track_store: bool, remaining: &mut source::InputBudget) -> Result<Option<Vec<u8>>, String> {
         stats.mark("load_parse")?;
         remaining.check(path, "input-bytes")?;
-        let result = if track_store || self.capture_catalog {
+        // A rejected query probe may already have pinned a prefix. Charge
+        // those same bytes in ordinary loader order on the fallback.
+        let pinned = self.direct_check && !self.input_snapshot.is_empty()
+            && self.input_snapshot.contains_key(&(root.to_string(), path.to_string()));
+        let result = if track_store || self.capture_catalog || pinned {
             self.pin_input(directory, root, path, remaining, stats)
         } else {
             self.read_input(directory, path, path, remaining)
@@ -3526,6 +3532,10 @@ fn compile_snapshot(
             Ok(directory) => directory,
             Err(errno) => return Err(io(path, "open library", errno)),
         });
+    }
+    if let Some(selection) = query_check::probe(world, options, stats, memo,
+        &mut directory, &directory_path, &mut library) {
+        return Ok(selection);
     }
     let standard = if options.no_library {
         None

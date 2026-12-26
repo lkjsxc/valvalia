@@ -534,7 +534,7 @@ if [[ $mode != all ]]; then
     exit 0
 fi
 echo "ok query-live cases=$cases; expected=$expected complete (--cold)"
-expected=46
+expected=47
 
 # Comparing two questions with identical argv also checks command text, logical
 # page counts and the live cursor. No home or cache root forces a fresh read.
@@ -578,6 +578,31 @@ fresh_match "${outline[@]}" --cursor "$cursor"
 catalog 1 "${project[@]}" --kind callers --id side::get
 has $'level=checked-ir\tfact=callers'
 fresh_match "${project[@]}" --kind callers --id side::get
+
+# A direct check must recheck the original IR. After a same-size module
+# edit the entry still matches, but hashing the compiler is wasted work.
+begin catalog-check-module-edit
+"$compiler" check "${project[@]}" --stats > "$fixture/out" 2> "$fixture/error" || fail 'check after query'
+has '"live_check_reused":1' error
+has '"live_check_probed":1' error
+has '"check_attempts":1' error
+has '"checked_reused":0' error
+grep -Eq '"checked_rechecked":[1-9]' "$fixture/error" || fail 'no body rechecked'
+cp -p "$tree/side.vva" "$fixture/original-side"
+sed 's/{ 1 }/{ x }/' "$fixture/original-side" > "$tree/side.vva"
+touch -r "$fixture/original-side" "$tree/side.vva"
+status=0
+"$compiler" check "${project[@]}" --stats > "$fixture/out" 2> "$fixture/error" || status=$?
+[[ $status == 1 && ! -s "$fixture/out" ]] || fail 'changed module was not refused'
+has '"live_check_reused":0' error
+lacks '"live_check_probed":1' error
+lacks '"live_catalog_open_ms"' error
+sed '/^VALVALIA_STATS /d' "$fixture/error" > "$fixture/refusal"
+status=0
+"$compiler" check "${project[@]}" --no-store > "$fixture/next.out" 2> "$fixture/next.error" || status=$?
+[[ $status == 1 && ! -s "$fixture/next.out" ]] || fail 'fresh check of changed module'
+cmp "$fixture/refusal" "$fixture/next.error" || fail 'module edit changed the diagnostic'
+mv "$fixture/original-side" "$tree/side.vva"
 
 begin catalog-private
 (

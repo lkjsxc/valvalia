@@ -1,7 +1,7 @@
-//! Disposable live facts. This store never enters Memo.store, so even a valid
-//! catalog cannot supply a check result, executable, or published snapshot.
+//! A live catalog can supply the original IR for a fresh check, never a verdict.
+//! It stays outside Memo.store and supplies no executable or published snapshot.
 use super::{check_reusing, live_answer, Memo, Options, Stats};
-use crate::{check, driver_host, ir_binary, semantic_facts, semantic_store, sha256, store};
+use crate::{check, driver_host, ir_binary, reuse, semantic_facts, semantic_store, sha256, store};
 
 fn child(world: &mut World, parent: &mut Directory, name: &str) -> Option<Directory> {
     match parent.open_directory(name) {
@@ -35,23 +35,54 @@ fn cache_path(world: &mut World, mut path: String) -> Option<Directory> {
     Some(root)
 }
 
-fn cache_root(world: &mut World) -> Option<Directory> {
+fn cache_root(world: &mut World, create: bool) -> Option<Directory> {
     if let Some(value) = driver_host::environment_value(world, b"XDG_CACHE_HOME").ok()? {
         let path = String::from_utf8(value).ok()?;
-        if path.starts_with('/') { return cache_path(world, path); }
+        if path.starts_with('/') {
+            if create { return cache_path(world, path); }
+            return world.directory(&path).ok();
+        }
     }
     let home = driver_host::environment_value(world, b"HOME").ok()?;
     let path = String::from_utf8(home?).ok()?;
     if !path.starts_with('/') { return None; }
     let mut root = world.directory(&path).ok()?;
-    child(world, &mut root, ".cache")
+    if create { child(world, &mut root, ".cache") } else { root.open_directory(".cache").ok() }
 }
 
 pub(super) fn open(world: &mut World, options: &Options) -> Option<store::Store> {
     if options.no_store || options.no_library || options.store_bytes == 0usize { return None; }
-    let mut root = cache_root(world)?;
+    let mut root = cache_root(world, true)?;
     let mut owner = child(world, &mut root, "valvalia")?;
     let directory = child(world, &mut owner, "live-query")?;
+    let secret = owner_key(world, &mut owner, true)?;
+    store::Store::from_directory(world, directory, secret, options.store_bytes)
+}
+
+pub(super) struct History {
+    directory: Directory,
+    secret: Vec<u8>,
+    pub(super) payload: reuse::VerifiedPayload,
+}
+
+pub(super) fn history(world: &mut World, request: &str, capacity: usize) -> Option<History> {
+    let mut root = cache_root(world, false)?;
+    let mut owner = root.open_directory("valvalia").ok()?;
+    let mut directory = owner.open_directory("live-query").ok()?;
+    let secret = owner_key(world, &mut owner, false)?;
+    let payload = store::live_history(&mut directory, &secret, request, capacity)?;
+    Some(History { directory, secret, payload })
+}
+
+impl History {
+    pub(super) fn current(self, world: &mut World, capacity: usize) -> Option<(store::Store, reuse::VerifiedPayload)> {
+        let mut cache = store::Store::from_directory(world, self.directory, self.secret, capacity)?;
+        cache.disable_writes();
+        Some((cache, self.payload))
+    }
+}
+
+fn owner_key(world: &mut World, owner: &mut Directory, create: bool) -> Option<Vec<u8>> {
     // Only this private cache owner may supply the authentication key. It is
     // outside the evictable directory and unrelated to any explicit store.
     let name = "live-query.key";
@@ -67,21 +98,39 @@ pub(super) fn open(world: &mut World, options: &Options) -> Option<store::Store>
             let mut extra = [0u8; 1];
             if file.read(&mut extra).ok()? != 0usize { return None; }
         }
-        Err(2i64) => {
+        Err(2i64) if create => {
             world.entropy().fill(&mut secret).ok()?;
             let mut file = owner.create_private(name).ok()?;
             file.write_all(&secret).ok()?;
         }
         Err(_) => return None,
     }
-    store::Store::from_directory(world, directory, secret, options.store_bytes)
+    Some(secret)
 }
 
 pub(super) fn load(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Memo,
     access: &mut semantic_store::Live, request: &str) -> Option<Result<String, String>> {
     let cache = access.cache.as_mut()?;
-    let bytes = cache.get("live-catalog", request)?;
-    let mut input = store::Reader::new(&bytes);
+    let payload = cache.get_verified("live-catalog", request)?;
+    let plan = resume(world, options, stats, memo, cache, request, payload, false)?;
+    let source = plan.snapshot.source.clone();
+    let mut reader = semantic_store::Reader::cached(plan.snapshot, !plan.problems.is_empty());
+    let answer = live_answer(access, &mut reader, &source, &plan.problems, plan.library_only, &plan.unreferenced, options);
+    if access.damaged { None } else { Some(answer) }
+}
+
+pub(super) struct Resumed {
+    pub(super) checked: Option<check::Checked>,
+    snapshot: semantic_store::Snapshot,
+    problems: Vec<String>,
+    library_only: bool,
+    unreferenced: Option<String>,
+}
+
+pub(super) fn resume(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Memo,
+    cache: &mut store::Store, request: &str, payload: reuse::VerifiedPayload, direct: bool) -> Option<Resumed> {
+    if !payload.matches_domain(&cache.proof_domain(), "live-catalog", request) { return None; }
+    let mut input = store::Reader::new(payload.bytes());
     let identity = input.text()?;
     let first = input.bytes()?;
     let inputs = input.bytes()?;
@@ -92,21 +141,21 @@ pub(super) fn load(world: &mut World, options: &Options, stats: &mut Stats, memo
         0usize => None, 1usize => Some(input.text()?), _ => return None,
     };
     if !input.done() || (problems.is_empty() && (ir.is_empty() || !first.is_empty())) { return None; }
+    if direct && (!problems.is_empty() || unreferenced.is_some()) { return None; }
     let snapshot = semantic_store::open(cache, request, &Some(identity)).ok()?;
     if snapshot.checked_ir != sha256::hex_digest(&ir) { return None; }
     if !first.is_empty() && !memo.inputs_match(world, &first, stats) { return None; }
     if !memo.inputs_match(world, &inputs, stats) { return None; }
     let _ = stats.mark("live_catalog_inputs");
+    let mut checked = None;
     if !ir.is_empty() {
         let program = ir_binary::read(&ir)?;
         let _ = stats.mark("live_catalog_ir");
-        check_reusing(program, memo, options.roundtrip, stats).ok()?;
+        let fresh = check_reusing(program, memo, options.roundtrip, stats).ok()?;
+        if direct { checked = Some(fresh); }
         let _ = stats.mark("check");
     }
-    let source = snapshot.source.clone();
-    let mut reader = semantic_store::Reader::cached(snapshot, !problems.is_empty());
-    let answer = live_answer(access, &mut reader, &source, &problems, !first.is_empty(), &unreferenced, options);
-    if access.damaged { None } else { Some(answer) }
+    Some(Resumed { checked, snapshot, problems, library_only: !first.is_empty(), unreferenced })
 }
 
 pub(super) fn save(cache: &mut store::Store, request: &str, source: &str, memo: &Memo,

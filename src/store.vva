@@ -138,6 +138,12 @@ impl Store {
         })
     }
 
+    // Read-only probes must leave even a rejected entry alone. Disable the
+    // writer before the first read, including discard and Drop accounting.
+    pub(crate) fn disable_writes(&mut self) {
+        self.write_state = 2u8;
+    }
+
     fn raw(&mut self, namespace: &str, key: &str) -> Option<reuse::VerifiedPayload> {
     if namespace == "semantic-container-v3" { return None; }
     let span = self.io_begin();
@@ -389,6 +395,52 @@ fn at_end(file: &mut File) -> bool {
     let mut byte = [0u8; 1];
     match file.read(&mut byte) { Ok(0) => true, _ => false }
 }
+/// Use the first authenticated history for this request as a negative
+/// filter. Only its producer and the live plan's owner are known here.
+/// A check must still match the full proof domain of this executable.
+pub(crate) fn live_history(directory: &mut Directory, secret: &[u8], request: &str,
+    capacity: usize) -> Option<reuse::VerifiedPayload> {
+    let mut names = budget_io::DirectoryNames::new(directory).ok()?;
+    let suffix = format!("-{request}");
+    while let Some(raw) = names.next().ok()? {
+        let Ok(name) = String::from_utf8(raw) else { continue; };
+        if !name.starts_with("live-catalog-") || !name.ends_with(suffix.as_str())
+            || name.len() != "live-catalog-".len() + 64usize + suffix.len() { continue; }
+        let Some(slot) = entry_producer(&name) else { continue; };
+        if let Some(payload) = read_live_history(directory, secret, request, capacity, &name, &slot) {
+            return Some(payload);
+        }
+    }
+    None
+}
+
+fn read_live_history(directory: &mut Directory, secret: &[u8], request: &str,
+    capacity: usize, name: &str, slot: &str) -> Option<reuse::VerifiedPayload> {
+    // A fixed prefix can only name a container inside this cache. No
+    // unverified length, source path or producer is used to load a plan.
+    let mut file = cache_file(directory, name)?;
+    let at = reuse::header_size() + 8usize;
+    if file.seek(at as i64, 0u8).ok()? != at { return None; }
+    let mut hint = vec![0u8; 64];
+    if !read_exact(&mut file, &mut hint) { return None; }
+    let identity = String::from_utf8(hint).ok()?;
+    if !hex_identity(&identity) { return None; }
+    let mut container = cache_file(directory, &query_container_name(slot, &identity))?;
+    let mut counts = QueryHeaderRead::new();
+    let manifest = read_query_manifest(&mut container, secret, slot, &identity, capacity, &mut counts)?;
+    if manifest.total_bytes > capacity || manifest.selector != request { return None; }
+    let producer = query_digest(&manifest.producer)?;
+    if file.seek(0i64, 0u8).ok()? != 0usize { return None; }
+    let payload = read_envelope(&mut file, &producer, secret, "live-catalog", request, capacity)?;
+    if live_plan_identity(payload.bytes())? != identity { return None; }
+    Some(payload)
+}
+
+fn live_plan_identity(bytes: &[u8]) -> Option<String> {
+    let mut input = Reader::new(bytes);
+    input.text()
+}
+
 fn read_envelope(
     file: &mut File, producer: &[u8], secret: &[u8], namespace: &str, key: &str, capacity: usize,
 ) -> Option<reuse::VerifiedPayload> {

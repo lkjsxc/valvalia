@@ -137,3 +137,69 @@ same digest as in the original comparison. All nine statuses were zero and
 all stderr streams were empty. In the ordered comparison `find Vec` had to
 build and save the catalog. Here its second invocation could reuse it.
 Cold and disabled times varied in both directions.
+
+## Direct checks after a live query
+
+A successful query has already produced original valvalia IR. A direct
+source check can skip loading and elaborating the same program if it
+revalidates the inputs, authenticates the current producer and checks that
+IR independently. A check only reads the cache. It never creates a key,
+discards a damaged record or writes new state.
+
+Reading the compiler executable to identify its producer is expensive.
+Filtering only on the entry bytes cost a first prototype 4.365 s for a
+check after a module edit versus 2.899 s with reuse disabled. A small
+two-file regression spent 1,243 ms opening the cache out of 1,249 ms
+total, even though the ordinary check had to run anyway.
+
+Instead, look for a plan for the requested query. Use the filename and a
+fixed prefix only to locate a container in the private cache. Authenticate
+its manifest, length and plan with the producing compiler's identity and
+the cache owner's key. Before hashing this executable, compare the regular
+files under the caller's held roots, starting with the entry. Retain the
+bytes and absent candidates for the ordinary loader on a miss. A mismatch
+ends the attempt. Considering one authenticated history bounds the work
+to one recorded closure. An older producer may cause an unnecessary miss.
+
+Only the current executable, key, namespace and request can authorize
+reading the plan's IR. Recheck the current manifest, input list and IR
+digest, then run the independent checker. Refused and library-only plans
+cannot answer a check. The [module case](../tools/query-live-test.sh)
+requires an exact hit first. After a same-length, same-mtime module edit
+it requires the ordinary refusal without opening the current store.
+
+### Devmain results on batch 28
+
+Build the first generation as above with base `686084de9` plus this change.
+The measured binary was 89,877,001 bytes with SHA-256
+`ab2b521807224b7cf59d1b7caac4f11aa33b3a3490cf9598f1c7c99223fda768`.
+Run the [paired measurements](check-after-query.py) and the
+[focused controls](../tools/check-after-query-test.py) from the repository root.
+
+```sh
+python3 bench/check-after-query.py target/candidate
+python3 tools/check-after-query-test.py target/candidate
+bash tools/query-live-test.sh target/candidate
+```
+
+The 2026-12-27 JST run on the same devmain CPU as the query trial alternated
+the order of the two processes across successive pairs. Exit status, stdout
+and stderr matched after removing the `--stats` record.
+The table gives median elapsed seconds including process startup and exit.
+
+| Check of a copy of `examples/hello.vva` | Pairs | Default | `--no-store` |
+| --- | ---: | ---: | ---: |
+| Empty cache | 1 | 1.569069 | 1.564447 |
+| After a successful query | 5 | 0.865549 | 1.491292 |
+| Entry edited | 3 | 1.766361 | 1.950686 |
+| Entry restored | 1 | 0.882456 | 1.576589 |
+| Different debug configuration | 1 | 1.501199 | 1.508930 |
+| Added module edited after its query | 3 | 1.606221 | 2.365791 |
+
+Each of the five exact hits rechecked all four bodies in one attempt.
+Median peak RSS fell from 196,075,520 to 26,091,520 bytes. Opening the
+catalog still took a median 863 ms. Three intervening warm queries took a
+median 0.867 s and matched the initial 34.536 s query. Both edits preserved
+file length and mtime. Neither edit entered the expensive probe. The module
+control varied from 1.655 to 3.039 s. The absent probe shows the wasted
+work was avoided. The timings alone do not establish a speedup on errors.

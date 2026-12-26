@@ -159,6 +159,9 @@
   A first question still builds the full catalog. The earlier compiler-source query took
   seven minutes and 7.9 GB, so use a published index for a large program.
   [The live test](../tools/query-live-test.sh) includes cache, edit and refusal controls.
+  A [direct check after a successful query](../bench/live-query-catalog.md#direct-checks-after-a-live-query)
+  rechecked all four bodies in a median 0.866 s on the same example, versus
+  1.491 s with reuse disabled. Entry and module edits skipped the compiler hash.
 - [Certificate policy](structure.md#certificate-output-and-policy) checks
   candidate ⇒ baseline separately for `requires` and `ensures` in whole programs
   and units. The [paired controls](../tools/certificate-implication-test.sh)

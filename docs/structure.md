@@ -32,6 +32,14 @@ answering any question about a checked program. A refusal can supply source
 claims and diagnostics only. This cache never publishes a snapshot. Use a
 published index to ask questions about a particular earlier build.
 
+A plain `valvalia check SOURCE` may read a successful live query's original
+valvalia IR. It authenticates the current compiler and request, checks
+the input contents and runs the independent checker again. A changed input,
+an earlier refusal or an unusable record leaves the ordinary source check
+in charge of diagnostics. This lookup writes nothing. Batch checks,
+explicit stores, `--items` and `--blocker-sets` use their own routes.
+Pass `--no-store` to skip the lookup.
+
 Three kinds find a place without a known identity. `find --id NAME` lists the
 declarations whose own name is `NAME`, the impl blocks of a type named `NAME`
 and the files that end in `NAME.vva`; the match ignores case and takes the

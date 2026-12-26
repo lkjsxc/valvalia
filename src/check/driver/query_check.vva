@@ -1,0 +1,75 @@
+//! A direct source check may recheck the original IR of a successful live
+//! query. The query store never enters Memo.store and has no writer here.
+use super::{live_catalog, request_key, Memo, Options, Stats};
+use crate::{check, source, store};
+
+pub(super) fn probe(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Memo,
+    directory: &mut Directory, root: &str, library: &mut Option<Directory>) -> Option<check::Selection> {
+    // Batch and internal commands can change the command on a cloned Options.
+    if !memo.direct_check || options.command != "check" || options.no_store || options.no_library
+        || options.store_bytes == 0usize || options.store_directory.is_some() || options.store_key.is_some()
+        || options.program.is_some() || options.uefi || options.user_target || options.roundtrip
+        || super::reports_items(options)
+        || options.index || memo.capture_catalog || memo.regular_inputs || memo.private_source_digest.is_some()
+        || memo.store.is_some() || !memo.input_snapshot.is_empty() { return None; }
+    // Never speculate through a stream. Keep bytes already read on a miss,
+    // and restore the ordinary input policy before the normal loader runs.
+    memo.regular_inputs = true;
+    let result = attempt(world, options, stats, memo, directory, root, library);
+    memo.regular_inputs = false;
+    memo.inputs.clear();
+    stats.count("live_check_reused", result.is_some() as usize);
+    result
+}
+
+fn attempt(world: &mut World, options: &Options, stats: &mut Stats, memo: &mut Memo,
+    directory: &mut Directory, root: &str, library: &mut Option<Directory>) -> Option<check::Selection> {
+    let mut query = options.clone();
+    query.command = "query".to_string();
+    let request = request_key(&query);
+    let history = live_catalog::history(world, &request, options.store_bytes)?;
+    preflight(options, stats, memo, directory, root, library, history.payload.bytes())?;
+    stats.count("live_check_probed", 1usize);
+    let (mut cache, payload) = history.current(world, options.store_bytes)?;
+    let _ = stats.mark("live_catalog_open");
+    let plan = live_catalog::resume(world, options, stats, memo, &mut cache, &request, payload, true)?;
+    Some(check::Selection::unchanged(plan.checked?))
+}
+
+// Historical source claims can reject a probe before we hash the compiler.
+// Use only the caller's held grants and pin the bytes for either outcome.
+// The current plan still has to pass the ordinary complete inputs_match.
+fn preflight(options: &Options, stats: &mut Stats, memo: &mut Memo, directory: &mut Directory,
+    root: &str, library: &mut Option<Directory>, plan: &[u8]) -> Option<()> {
+    let mut input = store::Reader::new(plan);
+    let _identity = input.text()?;
+    if !input.bytes()?.is_empty() { return None; }
+    let inputs = input.bytes()?;
+    // A refused plan has no original IR. Its diagnostic is for query only.
+    if input.word()? == 0usize { return None; }
+    let entry = if options.source_directory.is_some() {
+        source::scoped_path(&options.path).ok()?
+    } else if options.path.starts_with('/') {
+        options.path[1usize..].to_string()
+    } else { options.path.clone() };
+    let mut reads = store::Reader::new(&inputs);
+    let count = reads.word()?;
+    if count == 0usize || count > inputs.len() / 24usize { return None; }
+    let mut budget = source::InputBudget::new(options.input_bytes);
+    for index in 0usize..count {
+        let owner = reads.text()?;
+        let path = reads.text()?;
+        let wanted = reads.text()?;
+        if index == 0usize && (owner != root || path != entry || wanted.is_empty()) { return None; }
+        if source::scoped_path(&path).ok()? != path { return None; }
+        if owner == root {
+            memo.pin_input(directory, &owner, &path, &mut budget, stats).ok()?;
+        } else if &owner == options.library_directory.as_ref()? {
+            memo.pin_input(library.as_mut()?, &owner, &path, &mut budget, stats).ok()?;
+        } else { return None; }
+        let digest = &memo.inputs.last()?.digest;
+        if digest.as_ref().map(|s: &String| s.as_str()).unwrap_or("") != wanted.as_str() { return None; }
+    }
+    if !reads.done() { return None; }
+    Some(())
+}
