@@ -1,0 +1,6 @@
+// expect: trap R0001
+fn call(f: &dyn Fn(usize) -> usize, x: usize) -> usize { f(x) }
+pub fn probe() -> usize {
+    let one = 1usize;
+    call(&|x| x - one, 0)
+}

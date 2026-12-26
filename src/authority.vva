@@ -244,7 +244,7 @@ fn enqueue(
         pending.push((function, through_drop));
     }
 }
-fn cleanup(
+pub(crate) fn cleanup(
     program: &Program,
     first: usize,
     stamp: usize,
@@ -316,7 +316,7 @@ struct Block {
     otherwise: Option<usize>,
     is_loop: bool,
 }
-fn reachable(function: &Function) -> Vec<bool> {
+pub(crate) fn reachable(function: &Function) -> Vec<bool> {
     let count = function.body.len();
     let mut ends = vec![count; count];
     let mut alternatives = vec![count; count];

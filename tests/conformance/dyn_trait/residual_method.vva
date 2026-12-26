@@ -1,0 +1,5 @@
+// expect: trap R0001
+trait W { fn w(&self, x: usize) -> usize; }
+struct S;
+impl W for S { fn w(&self, x: usize) -> usize { x - 1 } }
+pub fn probe() -> usize { let v: &dyn W = &S; v.w(0) }

@@ -1,5 +1,5 @@
 //! An untrusted, read-only inventory of post-acquisition instruction and contract traps.
-//! This consumes the authority graph, never changes IR, and proves no judgment.
+//! This extends the authority graph locally, never changes IR, and proves no judgment.
 use crate::check::CheckedProgram;
 use crate::check::cursor_replay::{prove as prove_cursor_invariants, Proof as CursorProof};
 use crate::ir::{BinaryOp, Function, IntrinsicOp, Op, Place, Program, Projection, TypeKind, UnaryOp};
@@ -204,21 +204,94 @@ fn propagate(reverse: &[Vec<usize>], mut nonempty: Vec<bool>) -> Vec<bool> {
     }
     nonempty
 }
+// Index an indirect edge by the checked callable signature or by the exact
+// interface and slot. One intermediate node per key avoids a product of the
+// number of call sites and the number of potential implementations.
+fn dispatch_node(
+    nodes: &mut std::collections::BTreeMap<(usize, usize), usize>,
+    edges: &mut Vec<Vec<usize>>,
+    ty: usize,
+    slot: usize,
+) -> usize {
+    if let Some(node) = nodes.get(&(ty, slot)) { return *node; }
+    let index = edges.len();
+    edges.push(Vec::new());
+    nodes.insert((ty, slot), index);
+    index
+}
+
+// A report may start at a function whose erased arguments were supplied
+// elsewhere. Include all checked bindings of the requested signature or slot.
+// A binding alone does not execute a body. Only an invocation reaches it.
+fn call_graph(checked: &CheckedProgram) -> Vec<Vec<usize>> {
+    let program = checked.program();
+    let mut edges: Vec<Vec<usize>> = Vec::new();
+    for relation in crate::authority::relations(checked) {
+        let mut row = Vec::new();
+        for (callee, _) in relation.calls { row.push(callee); }
+        edges.push(row);
+    }
+    let mut nodes = std::collections::BTreeMap::new();
+    let mut seen = vec![false; program.dyn_witnesses.len()];
+    let mut visited = vec![0usize; program.types.len()];
+    let mut marked = vec![false; program.functions.len()];
+    for (caller, owner) in program.functions.iter().enumerate() {
+        if !owner.body.iter().any(|i| matches!(i.op, Op::Bind { .. } | Op::Invoke { .. }
+            | Op::DynBind { .. } | Op::DynCall { .. })) { continue; }
+        let live = crate::authority::reachable(owner);
+        for (position, instruction) in owner.body.iter().enumerate() {
+            if !live[position] { continue; }
+            match instruction.op {
+                Op::Bind { dst, function, .. } => {
+                    let TypeKind::Ref { inner, .. } = program.types[owner.locals[dst].ty].kind else { unreachable!() };
+                    let node = dispatch_node(&mut nodes, &mut edges, inner, 0);
+                    edges[node].push(function);
+                }
+                Op::DynBind { witness, .. } => {
+                    let record = &program.dyn_witnesses[witness];
+                    if !seen[witness] {
+                        seen[witness] = true;
+                        for (slot, method) in record.methods.iter().enumerate() {
+                            let node = dispatch_node(&mut nodes, &mut edges, record.interface, slot);
+                            edges[node].push(*method);
+                        }
+                    }
+                    // Erasure transfers owned storage. Its eventual cleanup
+                    // can run destructors below the concrete payload too.
+                    if record.owned {
+                        let mut drops = Vec::new();
+                        crate::authority::cleanup(program, record.payload, caller + 1usize,
+                            &mut visited, &mut marked, &mut drops, &mut Vec::new(), instruction.line, instruction.column);
+                        for (drop, _) in drops { marked[drop] = false; edges[caller].push(drop); }
+                    }
+                }
+                Op::Invoke { callee, .. } | Op::DynCall { callee, .. } => {
+                    let TypeKind::Ref { inner, .. } = program.types[owner.locals[callee].ty].kind else { unreachable!() };
+                    let slot = match instruction.op { Op::DynCall { slot, .. } => slot, _ => 0 };
+                    let node = dispatch_node(&mut nodes, &mut edges, inner, slot);
+                    edges[caller].push(node);
+                }
+                _ => {}
+            }
+        }
+    }
+    edges
+}
 pub fn analyze(checked: &CheckedProgram, entry: usize) -> Result<Report, String> {
     let program = checked.program();
     if entry >= program.functions.len() { return Err("E_ENTRY unknown residual entry".to_string()); }
-    let relations = crate::authority::relations(checked);
-    let count = relations.len();
+    let edges = call_graph(checked);
+    let count = edges.len();
     let mut reverse: Vec<Vec<usize>> = Vec::new();
     for _ in 0usize..count { reverse.push(Vec::new()); }
     for caller in 0usize..count {
-        for (callee, _) in &relations[caller].calls { reverse[*callee].push(caller); }
+        for callee in &edges[caller] { reverse[*callee].push(caller); }
     }
     let mut live = vec![false; count];
     let mut pending = vec![entry];
     live[entry] = true;
     while let Some(caller) = pending.pop() {
-        for (callee, _) in &relations[caller].calls {
+        for callee in &edges[caller] {
             if !live[*callee] { live[*callee] = true; pending.push(*callee); }
         }
     }
@@ -226,7 +299,7 @@ pub fn analyze(checked: &CheckedProgram, entry: usize) -> Result<Report, String>
     let mut sites: Vec<Vec<Site>> = Vec::new();
     let mut raw = vec![false; count];
     let mut residual = vec![false; count];
-    for index in 0usize..count {
+    for index in 0usize..program.functions.len() {
         let cursor_transition = cursors.iter().any(|proof: &CursorProof|
             proof.transitions.contains(&index) || proof.constructors.contains(&index));
         let listed = if live[index] { local_sites(checked, index, cursor_transition) } else { Vec::new() };
@@ -234,10 +307,13 @@ pub fn analyze(checked: &CheckedProgram, entry: usize) -> Result<Report, String>
         for site in &listed { if !site.discharged { residual[index] = true; } }
         sites.push(listed);
     }
+    let mut raw_nonempty = propagate(&reverse, raw);
+    let mut residual_nonempty = propagate(&reverse, residual);
+    live.truncate(program.functions.len());
+    raw_nonempty.truncate(program.functions.len());
+    residual_nonempty.truncate(program.functions.len());
     Ok(Report {
-        entry, reachable: live, sites,
-        raw_nonempty: propagate(&reverse, raw),
-        residual_nonempty: propagate(&reverse, residual),
+        entry, reachable: live, sites, raw_nonempty, residual_nonempty,
         cursors,
     })
 }
@@ -285,7 +361,7 @@ pub fn render(checked: &CheckedProgram, report: &Report) -> String {
     out.push_str("excluded: allocation and stack exhaustion (including allocation identity representation exhaustion)\n");
     out.push_str("status: untrusted conservative report; site discounts change no IR or checked judgment\n");
     out.push_str("coordinates: current input only; instruction numbers and requires:/ensures: clause indices are not persistent identities\n");
-    let kinds = vec!["precondition".to_string(), "postcondition".to_string(), "explicit-trap".to_string(), "checked-arithmetic".to_string(), "division-remainder".to_string(), "shift".to_string(), "index-bounds".to_string(), "range-bounds".to_string(), "utf8-boundary".to_string(), "assert".to_string(), "argument-bounds".to_string(), "host-write".to_string()];
+    let kinds = vec!["precondition".to_string(), "postcondition".to_string(), "explicit-trap".to_string(), "checked-arithmetic".to_string(), "division-remainder".to_string(), "shift".to_string(), "index-bounds".to_string(), "range-bounds".to_string(), "utf8-boundary".to_string(), "assert".to_string(), "argument-bounds".to_string(), "host-write".to_string(), "borrowed-call".to_string()];
     for kind in kinds {
         let mut raw = 0usize;
         let mut residual = 0usize;

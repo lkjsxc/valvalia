@@ -201,6 +201,21 @@ for setting in default zero inline; do
     cmp "$test_directory/batch-$setting-cold.out" "$test_directory/batch-$setting-warm.out"
 done
 
+# The object calls just one slot. Its method passes an erased closure
+# through a helper. Count the actual arithmetic, including its source line.
+for entry in probe bound_only; do
+    "$compiler" residual tests/fixtures/residual_dispatch.vva --entry "$entry" \
+        --no-store -o "$test_directory/dispatch-$entry.report"
+done
+awk -F '\t' '
+    $1=="kind" && $2=="borrowed-call" && $3==2 && $4==2 { summary++ }
+    $1=="site" && $4=="borrowed-call" { indirect++ }
+    $1=="site" && $4=="checked-arithmetic" { arithmetic++; selected+=($5=="residual" && $7==11) }
+    END { exit !(summary==1 && indirect==2 && arithmetic==1 && selected==1) }
+' "$test_directory/dispatch-probe.report" || fail "wrong indirect trap closure"
+awk -F '\t' '$1=="site" { exit 1 }' "$test_directory/dispatch-bound_only.report" ||
+    fail "binding an unused borrowed object executed a method"
+
 # Test the ordinary residual report on admitted numeric instructions. A literal
 # may exclude a branch even in a loop, while an unknown condition cannot.
 cat > "$source_directory/branches.vva" <<'SOURCE'

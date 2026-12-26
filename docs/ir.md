@@ -2570,8 +2570,13 @@ that is process-kill atomicity, not a sudden-power-loss experiment.
 
 `valvalia residual SOURCE_OR_IR --entry FUNCTION` lists instruction traps and
 function specification guards in
-any checked function's call and owned-cleanup closure, using the existing
-`authority::relations` graph. Arguments are already supplied. Executable entries
+any checked function's call and owned-cleanup closure. The report extends
+`authority::relations` locally. An invocation can reach every checked binding
+of its callable signature or of its interface and selected slot. This includes
+bindings outside the entry's direct calls, since arguments are already supplied.
+The report follows the bodies from the invocation, including when a different
+function made the binding. An owning binding can also reach the concrete
+payload's cleanup. A borrowed binding carries no cleanup edge. Executable entries
 start after grant acquisition, before the first user instruction. Grant failures,
 including an explicitly granted native profiling prefix, belong to a separate
 pre-entry execution phase. They are not synthetic IR sites.
@@ -2656,6 +2661,7 @@ representation exhaustion in the interpreter.
 | Intrinsic `assert` | `assert` | False condition. |
 | Intrinsics `world_arg_len`, `world_arg_copy` | `argument-bounds` | Invocation argument index is out of bounds. |
 | Intrinsics `stdout_write`, `stderr_write` | `host-write` | A strict output write fails. Other fallible host operations return error values. |
+| `invoke`, `dyn-call` | `borrowed-call` and possible concrete bodies | The indirect instruction retains its conservative row. Actual traps in a body require their own sites and coordinates. |
 | `call`; owned `drop` and `drop-if` | Follow callee/destructor instructions | The authority graph supplies edges; do not count a call again as a trap site. Structural host-handle cleanup itself returns no language trap. |
 | `text`, `int`, `float`, `unit`, `array`, `struct`, `variant`, `discriminant`; non-indexed place operations; remaining unary/binary operations; `if`, `else`, `end`, `loop`, `break`, `continue`, depth-selecting transfers, `return`; remaining intrinsics | None outside resource exclusions and followed cleanup/calls | Wrapping, bitwise and floating arithmetic, comparisons and casts add no language trap. Invalid UTF-8/character construction, empty-vector pop and a refused refcell acquisition return values. |
 

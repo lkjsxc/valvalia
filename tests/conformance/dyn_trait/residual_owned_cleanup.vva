@@ -1,0 +1,10 @@
+// expect: trap R0001
+trait Score { fn score(&self) -> usize; }
+struct Mark { n: usize }
+impl Drop for Mark { fn drop(&mut self) { self.n = self.n - 1; } }
+struct Rule { mark: Mark }
+impl Score for Rule { fn score(&self) -> usize { self.mark.n } }
+pub fn probe() -> usize {
+    let rule: Box<dyn Score> = Box::new(Rule { mark: Mark { n: 0 } });
+    rule.score()
+}
