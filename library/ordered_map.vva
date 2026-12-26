@@ -997,7 +997,12 @@ impl<IR, V> BTreeMap<IR, V> {
     fn exchange_nodes(&mut self, a: usize, b: usize) {
         let nearby = [a, b, self.nodes[a].parent, self.nodes[b].parent, self.nodes[a].left,
             self.nodes[a].right, self.nodes[b].left, self.nodes[b].right];
-        self.nodes.as_mut_slice().swap(a, b);
+        // Move each node exactly once out of its slot. A node can include
+        // borrowed keys or values, which cannot use the raw swap intrinsic.
+        let empty: Node<IR, V> = Node { entry: Option::None, left: 0, right: 0, parent: 0, height: 0 };
+        let first = std::mem::replace(&mut self.nodes[a], empty);
+        let second = std::mem::replace(&mut self.nodes[b], first);
+        self.nodes[a] = second;
         self.root = exchanged(self.root, a, b);
         for i in 0usize..nearby.len() {
             let index = nearby[i];
