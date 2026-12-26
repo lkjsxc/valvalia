@@ -343,6 +343,12 @@ fn sides(all: &[Member], bound: &Bound, first: usize, second: usize, site: usize
     }
     Some(group)
 }
+/// Whether a retained loan that is on no side conflicts with one only because of the join.
+fn blocks(all: &[Member], group: &[Option<usize>]) -> bool {
+    (0..all.len()).any(|index| matches!(all[index].key, Key::Retained(_)) && group[index].is_none()
+        && (0..all.len()).any(|other| group[other].is_some()
+            && !meet(&all[index], &all[other]) && joined_meet(&all[index], &all[other])))
+}
 /// A name that stays must not carry the new site below the same path: it would
 /// count as another side of the new division.
 fn stale(state: &State, all: &[Member], group: &[Option<usize>], bound: &Bound, site: usize) -> bool {
@@ -432,11 +438,14 @@ pub(super) fn join(left: &mut State, right: &mut State, site: usize) -> (Vec<Sou
         // Each pair is tried once for each storage that both may name, so this
         // ends: a division names no new storage.
         tried.push((all[first].key.clone(), all[second].key.clone(), bound.origin.clone(), bound.cut));
+        // Retained loans move only if one would else conflict with a side, and
+        // stay after all where they cannot.
         let mut divided: Option<Vec<Option<usize>>> = None;
-        for attempt in 0..4 {
+        for attempt in 0..6 {
             if divided.is_some() { continue; }
-            let moves = attempt >= 2;
+            let moves = attempt / 2 == 1;
             let Some(group) = sides(&all, &bound, first, second, site, attempt % 2 == 1, moves) else { continue; };
+            if attempt < 2 && blocks(&all, &group) { continue; }
             if stale(left, &all, &group, &bound, site) || stale(right, &all, &group, &bound, site) { continue; }
             let kept = (0..all.len()).any(|index| group[index].is_some_and(|side| {
                 let part = bound.part(site, side);
