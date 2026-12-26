@@ -8,4 +8,4 @@ impl<'a> M<'a> { fn next(&mut self) -> Option<(&'a u32, &'a mut u32)> {
     let e = &mut h[0]; Some((&e.key, &mut e.value)) } }
 pub fn probe() -> u32 { let mut v = [Pair { key: 1, value: 2 }]; let mut m = M { rest: Some(&mut v) };
     let (k, x) = m.next().unwrap(); *x += *k; v[0].value }
-// diagnostic: 8:29: E_BORROW view contains aliasing mutable references
+// diagnostic: 5:18: E_BORROW returned view differs from its declared source
