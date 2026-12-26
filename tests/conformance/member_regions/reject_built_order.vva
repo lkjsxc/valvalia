@@ -1,0 +1,23 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// A field orders the two lifetimes, and the item is no part of a value that moves whole.
+struct Keys<'a, 'b> { key: &'a str, value: &'b str, tie: Option<&'a &'b str>, done: bool }
+impl<'a, 'b> Iterator for Keys<'a, 'b> {
+    type Item = &'a str;
+    fn next(&mut self) -> Option<&'a str> {
+        if self.done { return None; }
+        self.done = true;
+        Some(self.key)
+    }
+}
+fn first<I: Iterator>(v: I, w: I) -> Option<I::Item> { let mut v = v; v.next() }
+pub fn probe() -> usize {
+    let a = String::from("alpha");
+    let key;
+    {
+        let b = String::from("b");
+        key = first(Keys { key: a.as_str(), value: a.as_str(), tie: None, done: false },
+            Keys { key: a.as_str(), value: b.as_str(), tie: None, done: false }).unwrap();
+    }
+    key.len()
+}

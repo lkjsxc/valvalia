@@ -1,0 +1,36 @@
+// expect: value 1212
+// witness: {}
+// A generic function moves a record whole, so each of its views keeps its place
+// also where the record has one lifetime for both.
+struct Row<'a> { key: &'a str, other: &'a str }
+struct Mixed<'a> { key: &'a str, owner: &'a String }
+struct Pair<T> { left: T, right: T }
+fn pass<T>(values: Vec<T>) -> Vec<T> {
+    let mut slots: Vec<Option<T>> = Vec::new();
+    for value in values { slots.push(Some(value)); }
+    let mut out = Vec::new();
+    for index in 0..slots.len() { out.push(slots[index].take().unwrap()); }
+    out
+}
+fn each<T>(values: Vec<T>) -> Vec<T> {
+    let mut out = Vec::new();
+    for value in values { out.push(value); }
+    out
+}
+pub fn probe() -> usize {
+    let a = String::from("b");
+    let b = String::from("a");
+    let mut rows = vec![Row { key: a.as_str(), other: b.as_str() }, Row { key: b.as_str(), other: a.as_str() }];
+    rows.sort_by(|x, y| x.key.cmp(y.key));
+    let sorted = rows[0].key == "a" && rows[0].other == "b";
+    rows.sort_by_key(|row| row.other);
+    let keyed = rows[0].other == "a" && rows[0].key == "b";
+    rows.sort_unstable_by(|x, y| x.key.cmp(y.key));
+    let unstable = rows[0].key == "a";
+    let rows = pass(rows);
+    let mixed = each(vec![Mixed { key: a.as_str(), owner: &b }]);
+    let pairs = each(vec![Pair { left: Row { key: "l", other: "m" }, right: Row { key: "r", other: "s" } }]);
+    let whole = rows[1].key == "b" && mixed[0].owner.as_str() == "a" && mixed[0].key == "b";
+    let nested = pairs[0].left.other == "m" && pairs[0].right.key == "r";
+    if sorted && keyed && unstable && whole && nested { 1212 } else { 0 }
+}

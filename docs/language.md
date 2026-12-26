@@ -2249,6 +2249,11 @@ A generic result borrows from every argument whose region it shares, whatever th
 [keeps `w` borrowed too](../tests/conformance/signature_sources/reject_iterator.vva), so an edit inside the body cannot break a
 caller. An argument [with a region of its own](../tests/conformance/signature_sources/values.vva) can end first. For a member such as
 `G::Out` the implementation [decides which regions are shared](../tests/conformance/signature_sources/reject_member.vva).
+A record that the call [moves whole](../tests/conformance/member_regions/whole.vva) keeps each of its views in its place, so
+one view of it does not hold the owner of another, also where Rust
+[refuses that](../tests/conformance/member_regions/field_order.vva). A record that the implementation
+[builds itself](../tests/conformance/member_regions/reject_whole_rebuilt.vva) has no such places, and an order that its fields
+declare [counts](../tests/conformance/member_regions/reject_built_order.vva).
 This does not reach every signature yet. An exclusive result does not keep a shared argument of its region borrowed, and a
 member taken from behind `&mut I`, as in `fn one<I: Iterator>(a: &mut I, b: &mut I) -> Option<I::Item>`, still borrows from what
 the body returns. Rust refuses more callers there.

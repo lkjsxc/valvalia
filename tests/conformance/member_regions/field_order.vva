@@ -1,6 +1,7 @@
-// expect: reject E_BORROW
-// witness: {"rustAccept":false}
-// A field orders the two lifetimes: a reference for 'a to one for 'b.
+// expect: value 5
+// Rust refuses this one: a field orders the two lifetimes, so `b` has to live as long
+// as the key. Here a record that moves whole keeps its views apart, as it does without
+// the call, and nothing can reach `b` through the key.
 struct Entry<'a, 'b> { key: &'a str, value: &'b str, tie: Option<&'a &'b str> }
 fn start<I: IntoIterator>(values: I) -> I::IntoIter { values.into_iter() }
 pub fn probe() -> usize {

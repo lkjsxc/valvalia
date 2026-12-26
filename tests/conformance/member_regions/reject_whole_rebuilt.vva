@@ -1,0 +1,23 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// This implementation makes a new record, and may put any of its views in each place.
+struct Row<'a> { key: &'a str, other: &'a str }
+struct Swap<'a> { key: &'a str, other: &'a str, done: bool }
+impl<'a> Iterator for Swap<'a> {
+    type Item = Row<'a>;
+    fn next(&mut self) -> Option<Row<'a>> {
+        if self.done { return None; }
+        self.done = true;
+        Some(Row { key: self.other, other: self.key })
+    }
+}
+fn first<I: Iterator>(v: I) -> Option<I::Item> { let mut v = v; v.next() }
+pub fn probe() -> usize {
+    let a = String::from("abc");
+    let kept: &str;
+    {
+        let b = String::from("de");
+        kept = first(Swap { key: &a, other: &b, done: false }).unwrap().key;
+    }
+    kept.len()
+}

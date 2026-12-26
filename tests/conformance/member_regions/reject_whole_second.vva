@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The same view of a second record of this type stays tied to the result.
+struct Row<'a> { key: &'a str, other: &'a str }
+fn first<I: Iterator>(v: I, w: I) -> Option<I::Item> { let mut v = v; v.next() }
+pub fn probe() -> usize {
+    let a = String::from("abc");
+    let kept: &str;
+    {
+        let b = String::from("de");
+        kept = first(vec![Row { key: &a, other: &a }].into_iter(), vec![Row { key: &b, other: &b }].into_iter()).unwrap().key;
+    }
+    kept.len()
+}
