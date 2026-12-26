@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// A value that an adapter returned keeps the map lent.
+use std::collections::BTreeMap;
+pub fn probe() -> i32 {
+    let mut map: BTreeMap<i32, i32> = BTreeMap::new(); map.insert(1, 2);
+    let value = map.values_mut().find(|value| **value == 2).unwrap();
+    map.insert(3, 4);
+    *value
+}

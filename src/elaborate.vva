@@ -1936,6 +1936,7 @@ impl Compiler<'_> {
             live,
             loops: Vec::new(),
             label: None,
+            lent_call: None,
             reachable: true,
         };
         let result_ty = builder.function.result;
@@ -2148,6 +2149,8 @@ struct Builder<'a, 'b> {
     loops: Vec<LoopScope>,
     /// The label written on the expression about to be elaborated.
     label: Option<String>,
+    /// The iterable of a loop over a map's values, while it is elaborated.
+    lent_call: Option<a::ExprId>,
     reachable: bool,
 }
 impl Builder<'_, '_> {
@@ -6323,6 +6326,7 @@ impl Builder<'_, '_> {
                         .unwrap()
                         .target = generic_check::MethodTarget::Source(index);
                 }
+                if let Some(values) = self.lent_values(expression, index, &target, base, span)? { return Ok(values); }
                 self.source_method_with_application(
                     &target,
                     base,

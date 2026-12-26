@@ -1633,6 +1633,7 @@ impl Builder<'_, '_> {
                 live,
                 loops: Vec::new(),
                 label: None,
+                lent_call: None,
                 reachable: true,
             };
             for (index, parameter) in params.iter().enumerate() {

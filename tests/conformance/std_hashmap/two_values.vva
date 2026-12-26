@@ -1,5 +1,5 @@
-// expect: reject E_BORROW
-// Lending traversal retains its preceding exclusive result until its last use.
+// expect: value 42
+// Each value is lent apart from the others, so two may live at once.
 use std::collections::HashMap;
 pub fn probe() -> i64 {
     let mut map: HashMap<i64, i64> = HashMap::new(); map.insert(1, 42); map.insert(2, 0);
@@ -8,5 +8,3 @@ pub fn probe() -> i64 {
     let second = values.next().unwrap();
     *first + *second
 }
-// exact: $SOURCE:8:18: E_BORROW values conflicts with exclusive borrow held by first (created at 7:17)
-// witness: {"rustAccept":true}
