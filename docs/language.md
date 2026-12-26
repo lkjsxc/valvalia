@@ -3332,8 +3332,9 @@ The map may be in a variable, a field, an element, a box, or behind a RefCell gu
 An entry loop also accepts a cursor [returned from a function](../tests/conformance/map_loops/bound_iterator.vva)
 or [a map borrowed through a call](../tests/conformance/map_loops/map_from_call.vva) when the key
 and value occupy separate fields below an exclusive reference.
-A key that is itself a reference, such as `&str`, can still [conflict with the value](../tests/conformance/map_loops/reject_reference_key.vva)
-when read through the key. Copy it first with `for (&key, value) in &mut map`.
+For a [borrowed key](../tests/conformance/map_loops/reference_key.vva) such as
+`&str`, the loop can read through the key or copy it with a pattern like
+`for (&key, value) in &mut map`.
 
 A loop converts its operand itself, so `for .. in IntoIterator::into_iter(&mut map)` is
 the same loop ([case](../tests/conformance/map_loops/converted.vva)). A generic

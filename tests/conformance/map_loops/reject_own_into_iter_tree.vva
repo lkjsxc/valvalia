@@ -1,5 +1,5 @@
-// expect: reject E_UNSUPPORTED 6
-// Rust takes the conversion of the exclusive reference, which the library lacks.
+// expect: reject E_TRAIT 6
+// Rust selects the conversion of the exclusive reference. Method lookup still reports ambiguity.
 use std::collections::BTreeMap;
 trait X { fn into_iter(&self) -> std::ops::Range<usize>; }
 impl X for &mut BTreeMap<usize, usize> { fn into_iter(&self) -> std::ops::Range<usize> { 0..9 } }
