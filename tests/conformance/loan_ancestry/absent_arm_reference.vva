@@ -1,0 +1,23 @@
+// expect: value 1311
+// A test through a reference knows the variant of the one place that it names.
+fn largest(v: &[usize]) -> usize {
+    let mut best: Option<&usize> = None;
+    for x in v.iter() {
+        let better = match &best { Some(old) => *x > **old, None => true };
+        if better { best = Some(x); }
+    }
+    match &best { Some(old) => **old, None => 0 }
+}
+fn first(k: usize) -> usize {
+    let mut best: Option<&usize> = None;
+    if let Some(old) = &best { return **old; }
+    best = Some(&k);
+    match &best { Some(old) => **old + 1, None => 0 }
+}
+fn either(c: bool) -> usize {
+    let a: Option<&usize> = None;
+    let b: Option<&usize> = None;
+    let named = if c { &a } else { &b };
+    match named { Some(old) => **old, None => 1 }
+}
+pub fn probe() -> usize { largest(&[3, 13, 2]) * 100 + first(9) + either(true) }

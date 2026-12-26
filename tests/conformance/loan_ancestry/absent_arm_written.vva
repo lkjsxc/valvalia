@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// The write through the exclusive reference ends what was known of its referent.
+pub fn probe() -> usize {
+    let mut x = 1usize;
+    let mut best: Option<&usize> = None;
+    let slot = &mut best;
+    *slot = Some(&x);
+    x = 2;
+    match &best { Some(old) => **old, None => 0 }
+}

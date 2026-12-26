@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// Only one of the two places that the reference may name is known to be None.
+fn f(c: bool) -> usize {
+    let mut x = 1usize;
+    let a: Option<&usize> = None;
+    let b: Option<&usize> = Some(&x);
+    let named = if c { &a } else { &b };
+    x = 2;
+    match named { Some(old) => **old, None => 0 }
+}
+pub fn probe() -> usize { f(false) }

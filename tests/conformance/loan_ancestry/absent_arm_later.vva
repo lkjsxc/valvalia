@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// The arm cannot run in the first iteration, but it can in the second.
+pub fn probe() -> usize {
+    let mut text = String::from("ab");
+    let mut last: Option<&str> = None;
+    let mut i = 0usize;
+    let mut total = 0usize;
+    while i < 2 {
+        text.push('x');
+        if let Some(old) = &last { total += old.len(); }
+        last = Some(&text[..1]);
+        i += 1;
+    }
+    total
+}
