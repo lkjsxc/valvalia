@@ -413,10 +413,15 @@ impl Compiler<'_> {
         let Some(ir::ReturnSource::Leaves(contract)) = &self.functions[callee].return_source else { return None; };
         let flow = Flow::new(&self.types, &self.functions, function);
         let mut exchanges: BTreeSet<Exchange> = BTreeSet::new();
+        // The callee may still fall back to a wider bound.
+        let mut contract = contract.clone();
+        if let Some(wider) = self.return_fallbacks.get(&callee) {
+            for leaf in wider { if leaf.store.is_some() { contract.push(leaf.clone()); } }
+        }
         for instruction in &function.body {
             let ir::Op::Call { function: target, args, .. } = &instruction.op else { continue; };
             if *target != callee { continue; }
-            for leaf in contract {
+            for leaf in &contract {
                 let Some(stored) = leaf.store else { continue; };
                 let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin else { continue; };
                 for input in inputs {
