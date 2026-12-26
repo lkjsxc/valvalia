@@ -39,6 +39,8 @@ pub(super) enum Supplied {
     Always,
     /// An inherent method of the type, taken in this form.
     Inherent(Receiver),
+    /// A method of what the type dereferences to.
+    View,
     Never,
 }
 
@@ -46,6 +48,8 @@ pub(super) fn supplied(kind: methods::Receiver, name: &str) -> Supplied {
     if BuiltinMethod::named(name).is_some() { return Supplied::Always; }
     match methods::direct(kind, name) {
         None => Supplied::Never,
+        Some(methods::Direct::SplitAtMut) if kind != methods::Receiver::Slice => Supplied::View,
+        Some(methods::Direct::Length) if kind == methods::Receiver::Array => Supplied::View,
         Some(methods::Direct::Text | methods::Direct::Length) => Supplied::Inherent(Receiver::Shared),
         Some(methods::Direct::Slice) if name == "as_slice" => Supplied::Inherent(Receiver::Shared),
         Some(methods::Direct::Slice | methods::Direct::Push | methods::Direct::Pop
@@ -86,17 +90,21 @@ pub(super) fn builtin_form(method: BuiltinMethod) -> Receiver {
 
 /// Whether these implementations can leave a choice between receiver forms:
 /// the type's own method beside a trait's, or two traits.
-pub(super) fn competing(source: &a::Program, implementations: &[usize], supplied: Supplied, name: &str) -> bool {
-    let mut own = matches!(supplied, Supplied::Inherent(_));
+pub(super) fn competing(source: &a::Program, implementations: &[usize], kind: methods::Receiver, supplied: Supplied, name: &str) -> bool {
+    let mut own = matches!(supplied, Supplied::Inherent(_) | Supplied::View);
     let mut traits = 0usize;
     for index in implementations {
-        if methods::own_member(source, *index, name) { own = true; } else { traits += 1usize; }
+        if methods::view_member(source, *index, name) { continue; }
+        if !methods::own_member(source, *index, name) { traits += 1usize; } else if methods::serves(source, *index, kind) { own = true; }
     }
     traits > 1usize || own && traits == 1usize
 }
 
+/// The rank of a method behind the type that these references lead to.
+pub(super) fn view_rank(references: &[bool]) -> usize { (references.len() + 1usize) * 3usize }
+
 /// A method that applies to the referent of a receiver.
-struct Applicable { form: Receiver, inherent: bool, fallback: bool }
+struct Applicable { form: Receiver, inherent: bool, fallback: bool, view: bool }
 
 impl Builder<'_, '_> {
     fn receiver_form(&mut self, method: usize, owner: usize, substitutions: &BTreeMap<String, usize>) -> Option<Receiver> {
@@ -225,6 +233,7 @@ impl Builder<'_, '_> {
         let mut best: Option<(usize, bool)> = None;
         for method in self.referent_methods(base, name, expression, span)? {
             let Some(rank) = adapted_rank(references, references.len(), None, method.form) else { continue; };
+            let rank = if method.view { view_rank(references) } else { rank };
             best = match best {
                 Some((previous, kind)) if previous < rank => Some((previous, kind)),
                 Some((previous, kind)) if previous == rank => Some((previous, kind || method.inherent)),
@@ -238,7 +247,7 @@ impl Builder<'_, '_> {
         let mut found = Vec::new();
         for witness in self.compiler.declared_methods(base, name)? {
             if let Some(form) = self.receiver_form(witness.method, base, &witness.substitutions) {
-                found.push(Applicable { form, inherent: false, fallback: false });
+                found.push(Applicable { form, inherent: false, fallback: false, view: false });
             }
         }
         let implementations = self.compiler.implementations.receiver_method_candidates(self.compiler.source,
@@ -257,9 +266,11 @@ impl Builder<'_, '_> {
             if implementation.trait_ty.is_none() && self.compiler.method_access(method, self.scope, span).is_err() { continue; }
             let Some(form) = self.receiver_form(method, base, &substitutions) else { continue; };
             if !self.form_application(expression, index, method, &mut substitutions)
-                || self.compiler.implementation_bounds(index, &substitutions).is_err() { continue; }
+                || self.compiler.implementation_bounds(index, &substitutions).is_err()
+                    && !methods::keeps_name(self.compiler.source, index, name) { continue; }
             found.push(Applicable { form, inherent: methods::own_member(self.compiler.source, index, name),
-                fallback: methods::library_fallback(self.compiler.source, index, name) });
+                fallback: methods::library_fallback(self.compiler.source, index, name),
+                view: methods::view_member(self.compiler.source, index, name) });
         }
         Ok(found)
     }
@@ -272,14 +283,18 @@ impl Builder<'_, '_> {
             || matches!(self.compiler.types[base].kind, ir::TypeKind::Dyn { .. }) { return Ok(None); }
         let implementations = self.compiler.implementations.receiver_method_candidates(self.compiler.source,
             &self.compiler.types, &self.compiler.applications, base, name);
-        if !competing(self.compiler.source, &implementations, builtin, name) { return Ok(None); }
+        let kind = if self.compiler.applications.contains_key(&base) { methods::Receiver::Other }
+            else { methods::receiver(&self.compiler.types[base].kind) };
+        if !competing(self.compiler.source, &implementations, kind, builtin, name) { return Ok(None); }
         let mut own = match builtin {
             Supplied::Inherent(form) => adapted_rank(references, references.len(), None, form),
+            Supplied::View => Some(view_rank(references)),
             _ => None,
         };
         let mut traits = 0usize;
         let mut fallbacks = 0usize;
         for method in self.referent_methods(base, name, expression, span)? {
+            if method.view { continue; }
             if method.inherent {
                 let rank = adapted_rank(references, references.len(), None, method.form);
                 own = match (own, rank) { (Some(first), Some(second)) => Some(first.min(second)), (None, rank) => rank, (own, None) => own };
@@ -325,8 +340,9 @@ impl Builder<'_, '_> {
             else { methods::receiver(&self.compiler.types[base].kind) };
         let builtin = supplied(kind, name);
         if builtin == Supplied::Always { return self.builtin_selection(base, &references, name, expression, span); }
-        if methods::missing_vector_member(&self.compiler.types, base, name) {
-            if let Some(form) = methods::missing_vector_form(name) {
+        let string = self.library_string(base, span);
+        if methods::missing_member(&self.compiler.types, base, string, name) {
+            if let Some(form) = methods::missing_form(name) {
                 // Only a trait's method in an earlier form comes before the one that is missing.
                 let own = adapted_rank(&references, references.len(), None, form);
                 if let Some((rank, ambiguous, selection)) =
@@ -336,7 +352,7 @@ impl Builder<'_, '_> {
                         return Ok(Some(selection));
                     }
                 }
-                return Err(methods::missing_vector_problem(name, span));
+                return Err(methods::missing_problem(string, name, span));
             }
         }
         let own = self.contested(base, &references, builtin, name, expression, span)?;
@@ -414,6 +430,7 @@ impl Builder<'_, '_> {
             for index in implementations {
                 let universal = by_value && universal_by_value(self.compiler.source, index, name);
                 if methods::own_member(self.compiler.source, index, name)
+                    || methods::view_member(self.compiler.source, index, name)
                     || name == "clone" && builtin_trait(self.compiler.source, index)
                     || !contested && !universal && !authored(self.compiler.source, index)
                         && !(!references.is_empty()

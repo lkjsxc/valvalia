@@ -3,7 +3,7 @@
 use super::*;
 use super::super::primitive_methods::{Receiver, adapted_rank, candidates};
 use super::super::generic_check::BuiltinMethod;
-use super::super::reference_methods::{Supplied, authored, blanket_by_value, builtin_form, builtin_trait, competing, supplied, universal_by_value};
+use super::super::reference_methods::{Supplied, authored, blanket_by_value, builtin_form, builtin_trait, competing, supplied, view_rank, universal_by_value};
 
 impl Infer<'_, '_> {
     fn receiver_form(&mut self, method: usize, owner: Variable, environment: &BTreeMap<String, Variable>) -> Option<Receiver> {
@@ -239,12 +239,14 @@ impl Infer<'_, '_> {
         let mut found = Vec::new();
         for index in implementations {
             if authored(self.source, *index) || !self.visible_trait(*index, scope, span)
+                || super::super::methods::view_member(self.source, *index, name)
                 || self.blanket_excluded(*index, base)? || self.boxed_excluded(*index, base)? { continue; }
             let mut own = match self.implementation_environment(*index, base)? {
                 projection_equations::Match::No => continue,
                 projection_equations::Match::Deferred => return Ok(None),
                 projection_equations::Match::Yes(own) => own,
             };
+            if self.unmet(*index, name, &own)? { continue; }
             own.insert("Self".to_string(), base);
             let Some(method) = crate::generics::implementation_method(self.source, *index, name) else { continue; };
             if let Some(form) = self.receiver_form(method, base, &own) {
@@ -318,13 +320,14 @@ impl Infer<'_, '_> {
         // name may also apply, as the ordinary selector decides it.
         let mut own: Option<usize> = None;
         if before.is_none() && !matches!(shape, Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _) | Shape::Dyn(_))
-            && competing(self.source, &implementations, builtin, name) {
+            && competing(self.source, &implementations, shape.primitive(), builtin, name) {
             let Some(found) = self.referent_methods(base, &implementations, name, scope, span)? else {
                 self.watch_shape(receiver, id);
                 return Ok(Some(false));
             };
             let mut inherent = match builtin {
                 Supplied::Inherent(form) => adapted_rank(&references, references.len(), None, form),
+                Supplied::View => Some(view_rank(&references)),
                 _ => None,
             };
             let mut traits = false;
@@ -356,7 +359,8 @@ impl Infer<'_, '_> {
             let direct = depth == references.len() && autoref.is_none();
             let considered = if direct { implementations.clone() } else { candidates(self.source, self.implementations, None, name) };
             for candidate in considered {
-                if super::super::methods::own_member(self.source, candidate, name) || !self.visible_trait(candidate, scope, span)
+                if super::super::methods::own_member(self.source, candidate, name)
+                    || super::super::methods::view_member(self.source, candidate, name) || !self.visible_trait(candidate, scope, span)
                     || before.is_some() && builtin_trait(self.source, candidate) { continue; }
                 let covers = covering && crate::generics::covers_references(self.source, &self.source.impls[candidate]);
                 if covers && !self.reference_covered(candidate, owner)? { continue; }
@@ -373,6 +377,7 @@ impl Infer<'_, '_> {
                     projection_equations::Match::Deferred => { uncertain = true; continue; }
                     projection_equations::Match::Yes(environment) => environment,
                 };
+                if contested && self.unmet(candidate, name, &environment)? { continue; }
                 environment.insert("Self".to_string(), owner);
                 let Some(method) = crate::generics::implementation_method(self.source, candidate, name) else { continue; };
                 let Some(form) = self.receiver_form(method, owner, &environment) else { continue; };
@@ -414,12 +419,14 @@ impl Infer<'_, '_> {
         for index in implementations {
             if contested { break; }
             if authored(self.source, index) || !self.visible_trait(index, scope, span)
+                || super::super::methods::view_member(self.source, index, name)
                 || covering && (self.blanket_excluded(index, base)? || !self.reference_covered(index, base)?) { continue; }
             let mut own = match self.implementation_environment(index, base)? {
                 projection_equations::Match::No => continue,
                 projection_equations::Match::Deferred => { self.watch_shape(receiver, id); return Ok(Some(false)); }
                 projection_equations::Match::Yes(own) => own,
             };
+            if self.unmet(index, name, &own)? { continue; }
             own.insert("Self".to_string(), base);
             let Some(method) = crate::generics::implementation_method(self.source, index, name) else { continue; };
             if let Some(form) = self.receiver_form(method, base, &own) { found.push(form); }

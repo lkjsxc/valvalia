@@ -1,0 +1,5 @@
+// expect: reject E_UNSUPPORTED
+// In Rust this is the capacity of String, which the library lacks, and not the trait's method.
+trait Room { fn capacity(&self) -> usize; }
+impl Room for String { fn capacity(&self) -> usize { 0 } }
+pub fn probe() -> usize { let text = String::from("a"); text.capacity() }

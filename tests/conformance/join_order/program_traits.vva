@@ -1,0 +1,35 @@
+// expect: value 42
+// witness: {}
+// Rust declares join on the slice itself, so a trait's join on [String] is reached by its path only.
+use std::cmp::Ordering;
+
+trait CustomCmp {
+    fn cmp(&self, other: &Self) -> i32;
+}
+impl CustomCmp for u16 {
+    fn cmp(&self, _other: &Self) -> i32 { 39 }
+}
+
+trait CustomJoin {
+    fn join(&self, separator: &str) -> i32;
+}
+impl CustomJoin for [String] {
+    fn join(&self, _separator: &str) -> i32 { 2 }
+}
+
+fn joined(parts: &[String]) -> String {
+    parts.join(", ")
+}
+
+trait CustomThen {
+    fn then(self, other: Self) -> i32;
+}
+impl CustomThen for Ordering {
+    fn then(self, _other: Self) -> i32 { 1 }
+}
+
+pub fn probe() -> i32 {
+    let parts = [String::from("a"), String::from("b")];
+    assert!(joined(&parts) == "a, b");
+    CustomCmp::cmp(&1u16, &2u16) + CustomJoin::join(&parts[..], ", ") + CustomThen::then(Ordering::Less, Ordering::Equal)
+}

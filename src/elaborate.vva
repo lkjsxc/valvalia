@@ -6120,6 +6120,7 @@ impl Builder<'_, '_> {
                                         let problem = if fallback && name == "cmp" && problem.code == "E_TRAIT" {
                                             err(span, "E_TRAIT", &format!("cannot call cmp: {}", problem.message))
                                         } else { problem };
+                                        if methods::keeps_name(self.compiler.source, index, name) { return Err(problem); }
                                         // The iterator methods are offered to every type. That the
                                         // receiver is no iterator explains a call only if nothing else does.
                                         if im.module == "$std::iter" { iterator_problem.get_or_insert(problem); }
