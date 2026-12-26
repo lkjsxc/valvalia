@@ -58,6 +58,7 @@ mod sequences;
 pub mod semantic;
 mod static_lifetimes;
 mod static_range;
+mod promotion;
 mod static_values;
 mod spec_discharge;
 mod projection_labels;
@@ -1851,7 +1852,7 @@ impl Compiler<'_> {
             return_annotated: true,
             scoped_body: scoped_locals::Body::default(),
             typed_bindings: Vec::new(),
-            static_values: Vec::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
+            static_values: Vec::new(), promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
             sub: instance.substitutions.clone(),
             bindings,
             guard_aliases: BTreeMap::new(),
@@ -2049,6 +2050,8 @@ struct Builder<'a, 'b> {
     scoped_body: scoped_locals::Body,
     typed_bindings: Vec<crate::check::scoped::Annotation>,
     static_values: Vec<(usize, a::Span)>,
+    /// Constants behind `&` whose reference can leave its statement.
+    promoted: BTreeSet<a::ExprId>,
     /// Of the let statement being lowered: the expressions whose temporaries
     /// outlive it, the locals that hold them, and its first local.
     lasting: BTreeSet<a::ExprId>,
@@ -2906,6 +2909,7 @@ impl Builder<'_, '_> {
                 }
                 a::Expr::Call { callee, args } if self.extending_constructor(*callee) => todo.extend_from_slice(args),
                 a::Expr::Tuple(items) | a::Expr::Par(items) | a::Expr::Array(items) => todo.extend_from_slice(items),
+                a::Expr::Block(block) => { if let Some(tail) = source.blocks[*block].tail { todo.push(tail); } }
                 a::Expr::Struct { fields, .. } => {
                     for (_, value) in fields {
                         todo.push(*value);
@@ -3046,6 +3050,7 @@ impl Builder<'_, '_> {
                     };
                     if let Some(value) = value {
                         let before = self.live.len();
+                        self.note_constants(value);
                         let lasting = self.lasting_temporaries(value, pattern);
                         let extends = lasting.is_some();
                         let lasting = match lasting { Some(lasting) => lasting, None => BTreeSet::new() };
@@ -3082,6 +3087,7 @@ impl Builder<'_, '_> {
                 }
                 a::Stmt::Expr { value, semicolon } => {
                     let before = self.live.len();
+                    self.note_stored_constants(value);
                     let result = self.expr(value, None)?;
                     if !semicolon && self.reachable && result.1 != ir::UNIT {
                         return Err(err(
@@ -3131,6 +3137,7 @@ impl Builder<'_, '_> {
         }
         let result = if self.reachable {
             if let Some(tail) = block.tail {
+                self.note_constants(tail);
                 self.expr_with_inference(tail, expected, context.inferred)?
             } else {
                 self.unit(block.span.line)
@@ -3138,14 +3145,28 @@ impl Builder<'_, '_> {
         } else {
             self.unit(block.span.line)
         };
-        self.cleanup(start, Some(result.0), block.span.line);
+        self.leave_block(start, result.0, block.span.line);
         self.bindings.truncate(bindings);
         self.bindings.leave_imports(&imports);
         Ok(result)
     }
+    /// End the locals of a block, except the temporaries that its tail extends to
+    /// the let statement around it.
+    fn leave_block(&mut self, start: usize, result: usize, line: usize) {
+        let mut kept = Vec::new();
+        for local in live_indices(&self.live, start) {
+            let name = &self.function.locals[local].name;
+            if local != result && self.extended.contains(&local) && name.starts_with('$')
+                && self.binding(name) != Some(local) { kept.push(local); }
+        }
+        for local in &kept { self.live.set(*local, false); }
+        self.cleanup(start, Some(result), line);
+        for local in &kept { self.live.set(*local, true); }
+    }
     // Inferred closure results constrain types without creating a reborrow site.
     // A declared return annotation keeps its ordinary coercion behavior.
     fn return_value(&mut self, id: usize) -> Result<(usize, usize)> {
+        self.note_constants(id);
         let result = self.function.result;
         let expected = if self.return_annotated {
             Some(result)
@@ -3764,10 +3785,14 @@ impl Builder<'_, '_> {
                     if mutable {
                         self.function.locals[v.0].mutable = true;
                     }
-                    if !mutable && self.function.locals[v.0].name == "$" && self.constant_operand(value, v.1) {
-                        self.function.locals[v.0].name = "$constant".to_string();
+                    if let Some(place) = if mutable { None } else { self.promoted_place(value, v.1, line) } {
+                        place
+                    } else {
+                        if !mutable && self.function.locals[v.0].name == "$" && self.constant_operand(value, v.1) {
+                            self.function.locals[v.0].name = "$constant".to_string();
+                        }
+                        ir::Place::local(v.0)
                     }
-                    ir::Place::local(v.0)
                 };
                 self.borrow(place, mutable, line)
             }
@@ -4089,6 +4114,7 @@ impl Builder<'_, '_> {
                 let value = if let Some(result) = result {
                     let value = if let Some(value) = value {
                         let inferred = if typed { Some(self.ty(result)) } else { None };
+                        self.note_constants(value);
                         self.expr_with_inference(value, declared, inferred)?
                     } else {
                         self.unit(line)
@@ -5399,6 +5425,7 @@ impl Builder<'_, '_> {
                 }
                 parameter = self.compiler.resolve(declared, &sub).ok();
             }
+            if static_values::declared(self.compiler.source, declared) { self.note_constants(args[i]); }
             let value = self.expr(args[i], parameter)?;
             if !self
                 .compiler
@@ -6624,6 +6651,7 @@ impl Builder<'_, '_> {
                 let start = self.initializer_start;
                 self.cleanup_temporaries(start, arm.span.line);
             }
+            self.note_constants(arm.value);
             let value = self.expr_with_inference(arm.value, context.expected, inferred)?;
             if self.reachable && !exhausted {
                 let target = if let Some(target) = result {

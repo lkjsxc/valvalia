@@ -44,7 +44,7 @@ impl Compiler<'_> {
             };
             let mut builder = Builder {
                 source_function: None, scope, file: constant.span.file, compiler: self, function: &mut scratch,
-                return_annotated: true, scoped_body: super::scoped_locals::Body::default(), typed_bindings: Vec::new(), static_values: Vec::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
+                return_annotated: true, scoped_body: super::scoped_locals::Body::default(), typed_bindings: Vec::new(), static_values: Vec::new(), promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
                 sub: BTreeMap::new(), bindings: Bindings::default(), guard_aliases: BTreeMap::new(),
                 guard_shells: Vec::new(), capture_aliases: BTreeMap::new(), capture_locals: BTreeSet::new(),
                 active_span: constant.span, active_expression: None, const_calls: BTreeMap::new(),
