@@ -1,0 +1,26 @@
+// expect: value 0
+// `join` and `concat` of a slice have several implementations. One whose bound
+// fails gives way to the next, and then to a trait's method of the name.
+trait Glue {
+    fn join(&self, by: &i32) -> i32;
+    fn concat(&self) -> i32;
+}
+
+impl Glue for [i32] {
+    fn join(&self, by: &i32) -> i32 { self[0] + *by }
+    fn concat(&self) -> i32 { self[0] }
+}
+
+fn rows_with<T: Clone>(rows: &[Vec<T>], between: &T) -> Vec<T> { rows.join(between) }
+
+pub fn probe() -> i32 {
+    let rows = vec![vec![1i32, 2], vec![3i32]];
+    if rows[..].join(&0) != vec![1i32, 2, 0, 3] { return 1; }
+    if rows.as_slice().join(&0i32) != vec![1i32, 2, 0, 3] { return 2; }
+    if rows_with(&rows, &9) != vec![1i32, 2, 9, 3] { return 3; }
+    let words = vec![vec![String::from("a")], vec![String::from("b")]];
+    if words[..].join(&String::from("-")).concat() != "a-b" { return 4; }
+    let numbers = vec![5i32, 6];
+    if numbers[..].join(&2) != 7 || numbers[..].concat() != 5 { return 5; }
+    0
+}
