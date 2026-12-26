@@ -1,0 +1,20 @@
+// expect: value 17
+// witness: {}
+use std::collections::BTreeMap;
+fn write<'a>(texts: &mut Vec<&'a str>, text: &'a str) { texts.push(text); }
+fn fill<'a, 'b: 'a>(text: &'a str, longer: &'b str) -> usize {
+    let short = String::from("local");
+    let mut texts: Vec<&'a str> = vec!["t"];
+    texts[0] = text;
+    texts.push(longer);
+    let alias = &mut texts;
+    alias.push("lit");
+    write(&mut texts, "x");
+    let mut counts: BTreeMap<&'a str, usize> = BTreeMap::new();
+    counts.insert(longer, 0);
+    // A move to a fresh binding can shorten the element lifetime.
+    let mut moved = texts;
+    moved.push(&short);
+    moved[0].len() + moved[1].len() + moved[2].len() + moved[3].len() + moved[4].len() + counts.len()
+}
+pub fn probe() -> i64 { fill("abc", "wxyz") as i64 }

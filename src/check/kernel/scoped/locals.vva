@@ -1053,6 +1053,12 @@ pub(in super::super) enum LocalPass<'a> {
     },
 }
 impl LocalPass<'_> {
+    pub(in super::super) fn written(&mut self, holder: &Place) {
+        match self {
+            Self::Observe(observation) => observation.changed.push(holder.clone()),
+            Self::Verify { changed, .. } => changed.push(holder.clone()),
+        }
+    }
     pub(in super::super) fn entry(
         &self,
         scope: Option<&Scope>,
