@@ -4000,6 +4000,7 @@ fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
         }
     }
     let mut environment = inference.environment.clone();
+    let mut own = (0usize, 0usize);
     match source.function_owner(a::FunctionId { index }) {
         a::FunctionOwner::Implementation(owner) => {
             let implementation = source.impls[owner.index].clone();
@@ -4007,7 +4008,9 @@ fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
             inference.predicate_equations(&implementation.predicates, &mut environment, true)?;
             if let Some(bound) = implementation.trait_ty {
                 let receiver = *environment.get(&"Self".to_string()).unwrap();
+                own.0 = inference.declared_bounds.len();
                 inference.trait_equations(receiver, "Self", bound, &mut environment, true)?;
+                own.1 = inference.declared_bounds.len();
             }
         }
         a::FunctionOwner::Trait(owner) => {
@@ -4027,7 +4030,7 @@ fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
     inference.environment = environment.clone();
     if declared.is_none() {
         inference.solve()?;
-        return Ok((inference.stated(), None));
+        return Ok((inference.stated(own), None));
     }
     inference.result = if let Some(form) = source.impl_traits.get(&function.result) {
         if form.result == Some(index) {

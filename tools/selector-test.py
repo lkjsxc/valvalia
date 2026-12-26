@@ -29,7 +29,7 @@ MAKER = "    fn of(source: &'d a::Program, names: &'d Resolver<'d>, implementati
 LITERAL = "        Declared { source, names, implementations, header }\n"
 FIELD = "    header: Header,\n}\n"
 SITE = "    fn site(&self, operation: Operator, left: Variable, right: Variable) -> Site {\n"
-STATED = "        for arguments in self.bounds(site.receiver(), declaration) {\n"
+STATED = "        for (target, stated, arguments) in &self.header.bounds {\n            if *stated != declaration { continue; }\n"
 
 # One new door each: (what, old text, new text).
 DOORS = [
@@ -48,7 +48,7 @@ BODIES = [
     ("select loops over the recorded headers", SELECTOR, SELECT,
      SELECT + "        for _used in &self.trait_headers { return Choice::Wait; }\n", "E_TYPE", "unknown field"),
     ("inference makes a second view", SOLVER, SITE,
-     "    fn second(&self) { let _view = super::super::selector::Declared::of(self.source, self.names, self.implementations, self.stated()); }\n" + SITE,
+     "    fn second(&self) { let _view = super::super::selector::Declared::of(self.source, self.names, self.implementations, self.stated((0usize, 0usize))); }\n" + SITE,
      "E_PRIVACY", "method of is private"),
     ("inference reads or writes a field of the view", SOLVER, SITE,
      "    fn reach(&self) { if let Some(declared) = self.declared { let _header = &declared.header; } }\n" + SITE,
@@ -62,7 +62,8 @@ SUPPORT = [(SELECTOR, LITERAL, "        Declared { source, names, implementation
 ALLOWED = [
     CEILING,
     (SELECTOR, 'Literal::Float => "f64 f32"', 'Literal::Float => "f32 f64"'),
-    (SELECTOR, STATED, "        let mut declared = self.bounds(site.receiver(), declaration);\n        declared.reverse();\n        for arguments in declared {\n"),
+    (SELECTOR, STATED, "        for back in 1usize..self.header.bounds.len() + 1usize {\n            let (target, stated, arguments) = &self.header.bounds[self.header.bounds.len() - back];\n"
+     "            if *stated != declaration { continue; }\n"),
     (SOLVER, SITE, "    fn elsewhere(&self, left: Variable, right: Variable) -> bool {\n        match self.declared {\n"
      "            Some(declared) => declared.select(&self.site(Operator::Index, left, right)).ambiguous(),\n            None => false,\n        }\n    }\n" + SITE),
     (SOLVER, "        if operation.regional_rhs() { self.ambiguous_operators.remove(&id); }\n",

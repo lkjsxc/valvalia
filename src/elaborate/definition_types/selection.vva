@@ -50,10 +50,14 @@ impl Infer<'_, '_, '_> {
         if holes.is_empty() { term } else { Term::Open }
     }
 
-    /// The bounds and equality bindings that the headers of this item write.
-    pub(super) fn stated(&self) -> Header {
+    /// The bounds and equality bindings that the headers of this item write. The
+    /// bounds from `own.0` up to `own.1` are those of the implementation the item
+    /// is part of. They are no premise: `impl Mul<i64> for V` leaves `self * 2` open.
+    pub(super) fn stated(&self, own: (usize, usize)) -> Header {
         let mut header = Header::empty();
-        for (receiver, declaration, arguments) in &self.declared_bounds {
+        for position in 0..self.declared_bounds.len() {
+            if position >= own.0 && position < own.1 { continue; }
+            let (receiver, declaration, arguments) = &self.declared_bounds[position];
             let mut terms = Vec::new();
             for argument in arguments { terms.push(self.declared_term(*argument)); }
             header.bounds.push((self.declared_term(*receiver), *declaration, terms));

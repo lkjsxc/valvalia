@@ -1,0 +1,10 @@
+// expect: reject E_TYPE 7
+// witness: {"rustAccept":true}
+// A bound that names a lifetime parameter wins in Rust, one over 'static does
+// not. Where that decides between two implementations neither is taken here.
+use std::ops::Add;
+struct View<'a>(&'a u8);
+fn sum<'a>(view: View<'a>) -> usize where View<'a>: Add<u64, Output = usize> { view + 1 }
+impl<'a> Add<u64> for View<'a> { type Output = usize; fn add(self, _: u64) -> usize { 10 } }
+impl<'a> Add<i32> for View<'a> { type Output = usize; fn add(self, _: i32) -> usize { 3 } }
+pub fn probe() -> usize { sum(View(&1)) }

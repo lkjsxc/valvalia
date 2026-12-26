@@ -2415,7 +2415,8 @@ impl ImplementationIndex {
         let head = match &terms[target] {
             Term::Named(name, _)
                 if !matches!(name.as_str(), "&" | "&mut" | "[]" | "tuple" | "fn" | "!")
-                    && name != "$array" =>
+                    // `impl K for <u8 as Tr>::X` is one for whatever type X is.
+                    && name != "$array" && !name.starts_with("$projection:") =>
             {
                 term_head(&terms, target)
             }

@@ -1,0 +1,11 @@
+// expect: reject E_TYPE 7
+// witness: {"rustAccept":false,"rustCode":"E0308"}
+// The only bound fixes the operand, although an implementation takes an i32.
+use std::ops::Add;
+struct W<T>(T);
+fn sum<T>(value: W<T>) -> usize where W<T>: Add<u64, Output = usize> {
+    value + 1i32
+}
+impl<T> Add<u64> for W<T> { type Output = usize; fn add(self, _: u64) -> usize { 10 } }
+impl<T> Add<i32> for W<T> { type Output = usize; fn add(self, _: i32) -> usize { 3 } }
+pub fn probe() -> usize { sum(W('a')) }
