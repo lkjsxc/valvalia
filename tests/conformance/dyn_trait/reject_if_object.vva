@@ -1,0 +1,13 @@
+// expect: reject E_TRAIT 10
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+trait Count { fn value(&self) -> usize; }
+struct Plain;
+struct Other;
+impl Count for Plain { fn value(&self) -> usize { 42 } }
+fn read(left: bool) -> usize {
+    let a = Plain;
+    let b = Other;
+    let seen: &dyn Count = if left { &a } else { &b };
+    seen.value()
+}
+pub fn probe() -> usize { read(true) }
