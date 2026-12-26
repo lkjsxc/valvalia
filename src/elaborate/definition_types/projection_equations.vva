@@ -832,8 +832,8 @@ impl Infer<'_, '_> {
         }
     }
 
-    /// A `for` over `&mut` Vec, slice, array or map, or over a map's `iter_mut` or
-    /// `values_mut`, lends each element for one round, so no implementation
+    /// A `for` over `&mut` Vec, slice, array or map, or over a map's `iter_mut`,
+    /// lends each element for one round, so no implementation
     /// describes it. Only its item type enters inference here. Any other use still
     /// needs an implementation when the body is constructed.
     fn exclusive_iteration(&mut self, id: usize, receiver: Variable, trait_index: usize,
@@ -843,17 +843,15 @@ impl Infer<'_, '_> {
         let element = match self.shape(receiver) {
             Some(Shape::Nominal(declaration, arguments)) => {
                 let Some((_, role)) = map_loops::role(self.source, declaration) else { return Ok(false); };
-                if role == map_loops::Role::Map { return Ok(false); }
+                if role != map_loops::Role::Entries { return Ok(false); }
                 if owner.name == "IntoIterator" {
                     self.unify(result, receiver, span)?;
                     return Ok(true);
                 }
                 if owner.name != "Iterator" { return Ok(false); }
                 let value = self.shaped(Shape::Ref(true, arguments[1usize]));
-                let item = if role == map_loops::Role::Values { value } else {
-                    let key = self.shaped(Shape::Ref(false, arguments[0usize]));
-                    self.shaped(Shape::Tuple(vec![key, value]))
-                };
+                let key = self.shaped(Shape::Ref(false, arguments[0usize]));
+                let item = self.shaped(Shape::Tuple(vec![key, value]));
                 self.unify(result, item, span)?;
                 return Ok(true);
             }

@@ -951,10 +951,8 @@ impl<IR, V> BTreeMap<IR, V> {
 
 /// Lending views in key order, like HashMap's: each step borrows the iterator.
 pub struct IterMut<'a, IR, V> { map: &'a mut BTreeMap<IR, V>, next: usize }
-pub struct ValuesMut<'a, IR, V> { inner: IterMut<'a, IR, V> }
 impl<IR, V> BTreeMap<IR, V> {
     pub fn iter_mut<'a>(&'a mut self) -> IterMut<'a, IR, V> { let next = self.first_node(self.root); IterMut { map: self, next } }
-    pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, IR, V> { ValuesMut { inner: self.iter_mut() } }
 }
 impl<'a, IR, V> IterMut<'a, IR, V> {
     pub fn for_each<F: FnMut((&IR, &mut V))>(mut self, mut function: F) {
@@ -973,14 +971,82 @@ pub fn __valvalia_step<'a, IR, V>(entries: &mut IterMut<'a, IR, V>) -> usize {
     entries.next = entries.map.successor(index);
     index
 }
-impl<'a, IR, V> ValuesMut<'a, IR, V> {
-    pub fn next(&mut self) -> Option<&mut V> {
-        let index = self.inner.next;
-        if index == 0 { return Option::None; }
-        self.inner.next = self.inner.map.successor(index);
-        Option::Some(self.inner.map.value_mut(index))
+
+/// A slice cursor keeps the unvisited values separate from every item it yields.
+pub struct ValuesMut<'a, IR, V> {
+    slots: crate::slice::IterMut<'a, Node<IR, V>>,
+    remaining: usize,
+}
+
+impl<IR, V> BTreeMap<IR, V> {
+    /// Swap two occupied node numbers without changing the tree. Only
+    /// these nodes and their direct neighbours can mention either number.
+    fn exchange_nodes(&mut self, a: usize, b: usize) {
+        let nearby = [a, b, self.nodes[a].parent, self.nodes[b].parent, self.nodes[a].left,
+            self.nodes[a].right, self.nodes[b].left, self.nodes[b].right];
+        self.nodes.as_mut_slice().swap(a, b);
+        self.root = exchanged(self.root, a, b);
+        for i in 0usize..nearby.len() {
+            let index = nearby[i];
+            if index == 0 || nearby[..i].contains(&index) { continue; }
+            let node = &mut self.nodes[index];
+            node.parent = exchanged(node.parent, a, b);
+            node.left = exchanged(node.left, a, b);
+            node.right = exchanged(node.right, a, b);
+        }
     }
-    pub fn for_each<F: FnMut(&mut V)>(mut self, mut function: F) {
-        while let Option::Some(value) = self.next() { function(value); }
+
+    pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, IR, V> {
+        // Put the occupied slots in key order without allocating, comparing
+        // keys or moving any vacant slot. Each prefix stays in place.
+        let mut next = self.first_node(self.root);
+        let mut index = 1usize;
+        while next != 0 {
+            while self.nodes[index].entry.is_none() { index += 1; }
+            if next != index { self.exchange_nodes(next, index); }
+            next = self.successor(index);
+            index += 1;
+        }
+        ValuesMut { slots: self.nodes.iter_mut(), remaining: self.count }
     }
+}
+
+fn exchanged(index: usize, a: usize, b: usize) -> usize {
+    if index == a { b } else if index == b { a } else { index }
+}
+
+impl<'a, IR, V> Iterator for ValuesMut<'a, IR, V> {
+    type Item = &'a mut V;
+    fn next(&mut self) -> Option<&'a mut V> {
+        if self.remaining == 0 { return Option::None; }
+        while let Option::Some(node) = self.slots.next() {
+            if let Option::Some(entry) = &mut node.entry {
+                self.remaining -= 1;
+                return Option::Some(&mut entry.value);
+            }
+        }
+        Option::None
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) { (self.remaining, Option::Some(self.remaining)) }
+}
+impl<'a, IR, V> crate::iter::DoubleEndedIterator for ValuesMut<'a, IR, V> {
+    fn next_back(&mut self) -> Option<&'a mut V> {
+        if self.remaining == 0 { return Option::None; }
+        while let Option::Some(node) = self.slots.next_back() {
+            if let Option::Some(entry) = &mut node.entry {
+                self.remaining -= 1;
+                return Option::Some(&mut entry.value);
+            }
+        }
+        Option::None
+    }
+}
+impl<'a, IR, V> crate::iter::ExactSizeIterator for ValuesMut<'a, IR, V> {
+    fn len(&self) -> usize { self.remaining }
+}
+impl<'a, IR, V> crate::iter::FusedIterator for ValuesMut<'a, IR, V> {}
+
+/// Keep the borrow of each direct loop item local to that iteration.
+pub fn __valvalia_next_value<'step, 'a, IR, V>(values: &'step mut ValuesMut<'a, IR, V>) -> Option<&'step mut V> {
+    values.next()
 }

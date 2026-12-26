@@ -11,17 +11,17 @@ use std::collections::BTreeMap;
 
 /// What a declaration of a map module means to a loop.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Role { Map, Entries, Values }
+pub(super) enum Role { Map, Entries, ValueIterator }
 
 /// The map module and role of a library declaration. Source text cannot spell `$std`.
 pub(super) fn role(source: &a::Program, declaration: a::DeclarationId) -> Option<(&'static str, Role)> {
     match source.declarations[declaration].name.as_str() {
         "$std::hash_map::HashMap" => Some(("hash_map", Role::Map)),
         "$std::hash_map::IterMut" => Some(("hash_map", Role::Entries)),
-        "$std::hash_map::ValuesMut" => Some(("hash_map", Role::Values)),
+        "$std::hash_map::ValuesMut" => Some(("hash_map", Role::ValueIterator)),
         "$std::ordered_map::BTreeMap" => Some(("ordered_map", Role::Map)),
         "$std::ordered_map::IterMut" => Some(("ordered_map", Role::Entries)),
-        "$std::ordered_map::ValuesMut" => Some(("ordered_map", Role::Values)),
+        "$std::ordered_map::ValuesMut" => Some(("ordered_map", Role::ValueIterator)),
         _ => None,
     }
 }
@@ -56,7 +56,8 @@ impl Builder<'_, '_> {
             return Ok(Some(self.map_cursor(module, map, cursor, span)?));
         }
         match self.compiler.map_role(ty) {
-            Some((_, Role::Entries | Role::Values)) => {
+            Some((_, Role::ValueIterator)) => Ok(Some(self.expr(args[0usize], None)?)),
+            Some((_, Role::Entries)) => {
                 let outer = std::mem::replace(&mut self.lent_call, Some(args[0usize]));
                 let value = self.expr(args[0usize], None);
                 self.lent_call = outer;
@@ -66,7 +67,7 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// `map.iter_mut()` or `map.values_mut()` as the iterable of a loop, once method
+    /// `map.iter_mut()` as the iterable of a loop, once method
     /// lookup has selected the library's own method. A call would only bound the map
     /// in its result, and then the key and the value of one entry could not be lent
     /// side by side. The loop builds the same cursor itself.
@@ -78,31 +79,21 @@ impl Builder<'_, '_> {
             self.compiler.source.function_owner(a::FunctionId { index: method }) else { return Ok(None); };
         let implementation = &self.compiler.source.impls[owner.index];
         if implementation.trait_ty.is_some() || implementation.module != format!("$std::{module}") { return Ok(None); }
-        let wanted = match self.compiler.source.functions[method].name.as_str() {
-            "iter_mut" => Role::Entries,
-            "values_mut" => Role::Values,
-            _ => return Ok(None),
-        };
+        if self.compiler.source.functions[method].name != "iter_mut" { return Ok(None); }
         let Some(cursor) = self.known_type(expression) else { return Ok(None); };
-        if self.compiler.map_role(cursor) != Some((module, wanted)) { return Ok(None); }
+        if self.compiler.map_role(cursor) != Some((module, Role::Entries)) { return Ok(None); }
         let map = self.borrow(target.clone(), true, span.line)?;
         Ok(Some(self.map_cursor(module, map, cursor, span)?))
     }
 
-    /// The library's `IterMut` or `ValuesMut` over a borrowed map, built in place.
+    /// The library's `IterMut` over a borrowed map, built in place.
     fn map_cursor(&mut self, module: &str, map: (usize, usize), cursor: usize, span: a::Span) -> Result<(usize, usize)> {
         let line = span.line;
         let ir::TypeKind::Ref { inner: owner, .. } = self.compiler.types[map.1].kind else {
             return Err(err(span, "E_TYPE", "map loop requires a borrowed map"));
         };
-        let ir::TypeKind::Struct { fields, .. } = self.compiler.types[cursor].kind.clone() else {
+        if !matches!(self.compiler.types[cursor].kind, ir::TypeKind::Struct { .. }) {
             return Err(err(span, "E_TYPE", "map loop differs from the library's map"));
-        };
-        if matches!(self.compiler.map_role(cursor), Some((_, Role::Values))) {
-            let entries = self.map_cursor(module, map, fields[0usize].ty, span)?;
-            let dst = self.temp(cursor);
-            self.emit(ir::Op::Struct { dst, fields: vec![entries.0] }, line);
-            return Ok((dst, cursor));
         }
         let shared = self.borrow(ir::Place { local: map.0, projections: vec![ir::Projection::Deref] }, false, line)?.0;
         let first = self.map_call(module, "__valvalia_first", owner, shared, span)?.0;
@@ -211,17 +202,21 @@ impl Builder<'_, '_> {
         let Some(ty) = self.known_type(iterator) else { return Ok(None); };
         let Some((module, role)) = self.compiler.map_role(ty) else { return Ok(None); };
         if role == Role::Map { return Ok(None); }
+        if role == Role::ValueIterator {
+            // Retain the loop's short loan even for an iterator that can
+            // separately yield disjoint values to adapters.
+            let cursor = self.project_addressable(iterator, true, true)?;
+            let receiver = self.borrow(cursor, true, span.line)?.0;
+            return Ok(Some(self.map_call(module, "__valvalia_next_value", ty, receiver, span)?));
+        }
         let Some(option) = self.known_type(expression) else { return Ok(None); };
         let ir::TypeKind::Enum { variants, .. } = self.compiler.types[option].kind.clone() else { return Ok(None); };
         let some = variants.iter().position(|variant: &ir::Variant| variant.name == "Some").unwrap();
         let item = variants[some].fields[0usize].ty;
         let line = span.line;
-        let mut cursor = self.project_addressable(iterator, true, true)?;
-        if role == Role::Values { self.map_field(&mut cursor, "inner", span)?; }
-        let entries = place_type(&self.compiler.types, self.function, &cursor)
-            .ok_or_else(|| err(span, "E_TYPE", "invalid map iterator"))?;
+        let cursor = self.project_addressable(iterator, true, true)?;
         let receiver = self.borrow(cursor.clone(), true, line)?.0;
-        let position = self.map_call(module, "__valvalia_step", entries, receiver, span)?.0;
+        let position = self.map_call(module, "__valvalia_step", ty, receiver, span)?.0;
         let mut slots = cursor;
         self.map_field(&mut slots, "map", span)?;
         slots.projections.push(ir::Projection::Deref);
@@ -250,15 +245,12 @@ impl Builder<'_, '_> {
         pair.projections.push(ir::Projection::VariantField(some, 0usize));
         let mut value = pair.clone();
         self.map_field(&mut value, "value", span)?;
-        let payload = if role == Role::Values { self.borrow(value, true, line)?.0 } else {
-            self.map_field(&mut pair, "key", span)?;
-            let key = self.borrow(pair, false, line)?.0;
-            self.function.locals[key].name = "$for:key".to_string();
-            let value = self.borrow(value, true, line)?.0;
-            let both = self.temp(item);
-            self.emit(ir::Op::Struct { dst: both, fields: vec![key, value] }, line);
-            both
-        };
+        self.map_field(&mut pair, "key", span)?;
+        let key = self.borrow(pair, false, line)?.0;
+        self.function.locals[key].name = "$for:key".to_string();
+        let value = self.borrow(value, true, line)?.0;
+        let payload = self.temp(item);
+        self.emit(ir::Op::Struct { dst: payload, fields: vec![key, value] }, line);
         self.finish_entry(option, some, vec![payload], result, first, line);
         let found = self.snapshot();
         self.emit(ir::Op::Else, line);
