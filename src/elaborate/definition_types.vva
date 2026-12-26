@@ -1126,6 +1126,10 @@ impl Infer<'_, '_> {
                     true
                 }
                 (Some(Shape::Dyn(x)), Some(Shape::Dyn(y))) if x == y => true,
+                (Some(Shape::Function(_, _, a::CallableForm::Pointer(_))), Some(Shape::FunctionItem(..) | Shape::Closure(..)))
+                | (Some(Shape::FunctionItem(..) | Shape::Closure(..)), Some(Shape::Function(_, _, a::CallableForm::Pointer(_)))) => {
+                    return Err(err(span, "E_TYPE", super::BY_VALUE_FUNCTION));
+                }
                 (Some(Shape::Function(xs, xr, xa)), Some(Shape::Function(ys, yr, ya)))
                     if xs.len() == ys.len() && xa == ya => {
                     for index in 0..xs.len() { pending.push((xs[index], ys[index])); }
