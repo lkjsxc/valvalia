@@ -218,14 +218,68 @@ impl Infer<'_, '_> {
     /// Whether a known argument lacks an implementation that a bound asks for.
     pub(super) fn arguments_excluded(&mut self, index: usize, environment: &BTreeMap<String, Variable>) -> Result<bool> {
         for parameter in self.source.impls[index].generics.clone() {
-            if parameter.lifetime || parameter.bounds.is_empty() { continue; }
+            if parameter.lifetime { continue; }
+            let bounds = self.written_bounds(index, &parameter.name);
+            if bounds.is_empty() { continue; }
             let Some(argument) = environment.get(&parameter.name).copied() else { continue; };
             if self.bounds_excluded(index, parameter.name.as_str(), argument)? { return Ok(true); }
-            for bound in &parameter.bounds {
+            for bound in &bounds {
                 if self.binding_excluded(*bound, argument, environment)? { return Ok(true); }
             }
         }
         Ok(false)
+    }
+
+    /// The bounds of a parameter, inline and in the where clause.
+    fn written_bounds(&self, index: usize, parameter: &str) -> Vec<a::TypeId> {
+        let implementation = &self.source.impls[index];
+        let mut bounds = Vec::new();
+        for declared in &implementation.generics {
+            if declared.name == parameter { bounds.extend_from_slice(&declared.bounds); }
+        }
+        for predicate in &implementation.predicates {
+            if matches!(&self.source.types[predicate.target].kind, a::Type::Path(path) if path.declaration.is_none() && path.name == parameter) {
+                bounds.extend_from_slice(&predicate.bounds);
+            }
+        }
+        bounds
+    }
+
+    /// Whether the receiver surely fails a bound of this implementation, as
+    /// `Vec<Plain>` fails that of `dedup`. An open type fails none.
+    pub(super) fn unmet(&mut self, index: usize, name: &str, environment: &BTreeMap<String, Variable>) -> Result<bool> {
+        if super::super::methods::keeps_name(self.source, index, name) { return Ok(false); }
+        for parameter in &self.source.impls[index].generics {
+            if parameter.lifetime { continue; }
+            let Some(argument) = environment.get(&parameter.name).copied() else { continue; };
+            let bounds = self.written_bounds(index, &parameter.name);
+            for bound in &bounds {
+                if matches!(&self.source.types[*bound].kind, a::Type::Path(path)
+                    if path.declaration.is_none() && self.lacks(argument, &path.name)) { return Ok(true); }
+            }
+        }
+        self.arguments_excluded(index, environment)
+    }
+
+    /// These candidates without those whose bounds the receiver surely fails.
+    /// All of them stay if no other applies: the selector then names the bound.
+    pub(super) fn fitting(&mut self, candidates: Vec<usize>, receiver: Variable, name: &str, scope: a::ModuleId, span: a::Span)
+        -> Result<Vec<usize>> {
+        if candidates.len() < 2usize { return Ok(candidates); }
+        let mut rest = Vec::new();
+        let mut applies = false;
+        for index in &candidates {
+            match self.implementation_environment(*index, receiver)? {
+                projection_equations::Match::No => continue,
+                projection_equations::Match::Deferred => {}
+                projection_equations::Match::Yes(environment) => {
+                    if self.unmet(*index, name, &environment)? { continue; }
+                }
+            }
+            applies |= self.visible_trait(*index, scope, span);
+            rest.push(*index);
+        }
+        Ok(if applies { rest } else { candidates })
     }
 
     fn parameter_excluded(&mut self, index: usize, parameter: a::TypeId, receiver: Variable) -> Result<bool> {
@@ -244,34 +298,31 @@ impl Infer<'_, '_> {
             Some(head) => Some(head.as_str()),
             None => None,
         };
-        let implementation = self.source.impls[index].clone();
-        for declared in &implementation.generics {
-            if declared.name != parameter { continue; }
-            for bound in &declared.bounds {
-                let a::Type::Path(path) = &self.source.types[*bound].kind else { continue; };
-                let Some(declaration) = path.declaration else {
-                    // Only a derive or a written implementation orders a nominal type.
-                    if self.lacks(receiver, &path.name) { return Ok(true); }
-                    if nominal && matches!(path.name.as_str(), "Ord" | "PartialOrd") {
-                        if let Some(name) = head_view {
-                            if !self.implementations.derives(name, &path.name)
-                                && !self.implementations.implements_builtin(&path.name, name) { return Ok(true); }
-                        }
+        let bounds = self.written_bounds(index, parameter);
+        for bound in &bounds {
+            let a::Type::Path(path) = &self.source.types[*bound].kind else { continue; };
+            let Some(declaration) = path.declaration else {
+                // Only a derive or a written implementation orders a nominal type.
+                if self.lacks(receiver, &path.name) { return Ok(true); }
+                if nominal && matches!(path.name.as_str(), "Ord" | "PartialOrd") {
+                    if let Some(name) = head_view {
+                        if !self.implementations.derives(name, &path.name)
+                            && !self.implementations.implements_builtin(&path.name, name) { return Ok(true); }
                     }
-                    continue;
-                };
-                let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
-                let mut possible = match head_view {
-                    Some(name) => nominal && self.implementations.derives(name, &self.source.traits[owner].name),
-                    None => false,
-                };
-                for candidate in self.implementations.trait_candidates_by_head(owner, head_view) {
-                    if possible { break; }
-                    possible = !matches!(self.implementation_environment(candidate, receiver)?, projection_equations::Match::No)
-                        && !self.boxed_excluded(candidate, receiver)?;
                 }
-                if !possible { return Ok(true); }
+                continue;
+            };
+            let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
+            let mut possible = match head_view {
+                Some(name) => nominal && self.implementations.derives(name, &self.source.traits[owner].name),
+                None => false,
+            };
+            for candidate in self.implementations.trait_candidates_by_head(owner, head_view) {
+                if possible { break; }
+                possible = !matches!(self.implementation_environment(candidate, receiver)?, projection_equations::Match::No)
+                    && !self.boxed_excluded(candidate, receiver)?;
             }
+            if !possible { return Ok(true); }
         }
         Ok(false)
     }
@@ -332,13 +383,18 @@ impl Infer<'_, '_> {
             Some(head) => Some(head.as_str()),
             None => None,
         };
-        let mut candidates = self
+        let candidates = self
             .implementations
             .method_candidates_by_head(head_view, name);
+        let mut candidates = self.fitting(candidates, receiver, name, scope, span)?;
         // Traits in an earlier receiver form were weighed before this.
-        if candidates.iter().any(|index| super::super::methods::vector_member(self.source, *index, name)) {
-            candidates.retain(|index| super::super::methods::vector_member(self.source, *index, name));
+        let kind = match self.shape(receiver) { Some(shape) => shape.primitive(), None => super::super::methods::Receiver::Other };
+        let mut own = Vec::new();
+        for index in &candidates {
+            if super::super::methods::supplied_member(self.source, *index, name)
+                && super::super::methods::serves(self.source, *index, kind) { own.push(*index); }
         }
+        if !own.is_empty() { candidates = own; }
         let mut selected: Option<(usize, usize, BTreeMap<String, Variable>)> = None;
         let mut fallback = None;
         for candidate in candidates {
@@ -388,6 +444,7 @@ impl Infer<'_, '_> {
                     || (!type_args.is_empty()
                         && type_args.len() != type_parameter_count(&function.generics))
                 {
+                    if super::super::methods::view_member(self.source, candidate, name) { continue; }
                     return Ok(false);
                 }
                 let slot = if super::super::methods::library_fallback(self.source, candidate, name) {

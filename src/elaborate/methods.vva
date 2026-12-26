@@ -2,28 +2,109 @@
 //! discovery can use this inventory without manufacturing a IR receiver layout.
 use super::{a, ir};
 
-/// Whether the library writes this method of `Vec` in one of its own traits. Rust
-/// declares these names on `Vec` itself, so they come before a trait of the
-/// program. The other methods of those traits, as `sort` and `first`, belong to
-/// the slice behind the vector and are not named here.
-pub(super) fn vector_member(source: &a::Program, implementation: usize, name: &str) -> bool {
+/// Where Rust declares a method that a library implementation writes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Owner {
+    /// The type itself, as `Vec::push`. It comes before a trait's in one form.
+    Type,
+    /// A trait, as `Extend::extend`.
+    Trait,
+    /// What the type dereferences to, as `trim` of str for a String. Any method
+    /// of the type itself comes before it, also a trait's.
+    View,
+}
+
+/// The library writes most methods of text and sequences in traits of its own,
+/// and repeats those of `str` and `[T]` for String, Vec and arrays. Rust has no
+/// such traits, so the name and the type tell where the method belongs.
+pub(super) fn method_owner(source: &a::Program, implementation: usize, name: &str) -> Owner {
     let owner = &source.impls[implementation];
-    owner.module == "$std::sequence" && owner.trait_ty.is_some()
-        && matches!(name, "append" | "as_slice" | "clear" | "dedup" | "dedup_by" | "dedup_by_key" | "drain"
-            | "extend_from_slice" | "extend_from_within" | "extract_if" | "insert" | "is_empty" | "len" | "pop" | "pop_if"
-            | "push" | "remove" | "resize" | "resize_with" | "retain" | "retain_mut" | "splice" | "split_off"
-            | "swap_remove" | "truncate")
-        && matches!(&source.types[owner.target].kind, a::Type::Path(path) if path.declaration.is_none() && path.name == "Vec")
+    let library = owner.module.starts_with("$std");
+    let head = match &source.types[owner.target].kind {
+        a::Type::Path(path) if path.declaration.is_none() => path.name.as_str(),
+        a::Type::Path(path) => source.declarations[path.declaration.unwrap()].name.as_str(),
+        a::Type::Array { .. } => "[T; N]",
+        a::Type::Slice(_) => "[T]",
+        _ => "",
+    };
+    let Some(bound) = owner.trait_ty else {
+        let view = library && head == "$std::string::String" && !string_member(name);
+        return if view { Owner::View } else { Owner::Type };
+    };
+    if !library { return Owner::Trait; }
+    let a::Type::Path(path) = &source.types[bound].kind else { return Owner::Trait; };
+    let Some(declaration) = path.declaration else { return Owner::Trait; };
+    let supplier = source.declarations[declaration].name.as_str();
+    if supplier == "$std::str::FromStr" || !(supplier.starts_with("$std::sequence::") || supplier.starts_with("$std::slice::")
+        || supplier.starts_with("$std::str::") || supplier == "$std::iter::IterSource") { return Owner::Trait; }
+    let own = match head {
+        "Vec" => vector_member(name),
+        "[T; N]" => name == "map",
+        "$std::string::String" => false,
+        "[T]" | "str" => true,
+        _ => return Owner::Trait,
+    };
+    if own { Owner::Type } else { Owner::View }
+}
+
+/// The names that Rust declares on `Vec` itself, of those that the library has.
+fn vector_member(name: &str) -> bool {
+    matches!(name, "append" | "as_mut_slice" | "as_slice" | "clear" | "dedup" | "dedup_by" | "dedup_by_key" | "drain"
+        | "extend_from_slice" | "extend_from_within" | "extract_if" | "insert" | "is_empty" | "len" | "pop" | "pop_if"
+        | "push" | "remove" | "resize" | "resize_with" | "retain" | "retain_mut" | "splice" | "split_off"
+        | "swap_remove" | "truncate")
+}
+
+/// The same for String. `to_string` is a trait's in Rust.
+fn string_member(name: &str) -> bool {
+    matches!(name, "as_bytes" | "as_str" | "clear" | "drain" | "from" | "from_str" | "from_utf16" | "from_utf16_lossy"
+        | "from_utf8" | "from_utf8_lossy" | "insert" | "insert_str" | "into_bytes" | "is_empty" | "len" | "new" | "pop"
+        | "push" | "push_str" | "remove" | "replace_range" | "retain" | "split_off" | "to_string" | "truncate"
+        | "with_capacity")
 }
 
 /// Whether this implementation gives the type the method itself, not through a trait.
 pub(super) fn own_member(source: &a::Program, implementation: usize, name: &str) -> bool {
-    source.impls[implementation].trait_ty.is_none() || vector_member(source, implementation, name)
+    method_owner(source, implementation, name) == Owner::Type
 }
 
-/// Whether Rust declares this name on `Vec` and the library lacks it. A trait's
-/// method of that name must not stand in for it without a word.
-pub(super) fn missing_vector_member(types: &[ir::Type], owner: usize, name: &str) -> bool {
+/// The same where the library writes it in a trait.
+pub(super) fn supplied_member(source: &a::Program, implementation: usize, name: &str) -> bool {
+    source.impls[implementation].trait_ty.is_some() && own_member(source, implementation, name)
+}
+
+/// Whether an unmet bound is an error here instead of leaving the name to a trait:
+/// Rust writes the bounds of a slice's methods, as `T: Ord` of `sort`, on the method.
+pub(super) fn keeps_name(source: &a::Program, implementation: usize, name: &str) -> bool {
+    matches!(source.types[source.impls[implementation].target].kind, a::Type::Slice(_)) && supplied_member(source, implementation, name)
+}
+
+/// Whether the type's own methods here can be those of a receiver of this kind.
+/// Slices and arrays have no name to look up by, so the candidates of every
+/// receiver include theirs.
+pub(super) fn serves(source: &a::Program, implementation: usize, kind: Receiver) -> bool {
+    match &source.types[source.impls[implementation].target].kind {
+        a::Type::Slice(_) => kind == Receiver::Slice,
+        a::Type::Array { .. } => kind == Receiver::Array,
+        a::Type::Path(path) if path.declaration.is_none() && path.name == "Vec" => kind == Receiver::Vector,
+        a::Type::Path(path) if path.declaration.is_none() && path.name == "str" => kind == Receiver::Text,
+        _ => true,
+    }
+}
+
+/// Whether the method belongs to what the type dereferences to.
+pub(super) fn view_member(source: &a::Program, implementation: usize, name: &str) -> bool {
+    method_owner(source, implementation, name) == Owner::View
+}
+
+/// Whether Rust declares this name on `Vec` or String and the library lacks it. A
+/// trait's method of that name must not stand in for it without a word.
+pub(super) fn missing_member(types: &[ir::Type], owner: usize, string: bool, name: &str) -> bool {
+    if string {
+        return matches!(name, "as_mut_str" | "as_mut_vec" | "capacity" | "extend_from_within" | "from_raw_parts"
+            | "from_utf8_lossy_owned" | "from_utf8_unchecked" | "into_boxed_str" | "into_chars" | "into_raw_parts" | "leak"
+            | "reserve" | "reserve_exact" | "shrink_to" | "shrink_to_fit" | "try_reserve" | "try_reserve_exact");
+    }
     let ir::TypeKind::Vec { inner } = types[owner].kind else { return false; };
     match name {
         "allocator" | "as_mut_ptr" | "as_ptr" | "capacity" | "from_fn" | "from_parts" | "from_raw_parts" | "insert_mut"
@@ -36,23 +117,23 @@ pub(super) fn missing_vector_member(types: &[ir::Type], owner: usize, name: &str
 }
 
 /// The form in which such a method takes its receiver. None for one without.
-pub(super) fn missing_vector_form(name: &str) -> Option<super::primitive_methods::Receiver> {
+pub(super) fn missing_form(name: &str) -> Option<super::primitive_methods::Receiver> {
     match name {
-        "from_fn" | "from_parts" | "from_raw_parts" => None,
+        "from_fn" | "from_parts" | "from_raw_parts" | "from_utf8_lossy_owned" | "from_utf8_unchecked" => None,
         "allocator" | "as_ptr" | "capacity" => Some(super::primitive_methods::Receiver::Shared),
-        "into_boxed_slice" | "into_flattened" | "into_parts" | "into_raw_parts" | "leak" =>
+        "into_boxed_slice" | "into_boxed_str" | "into_chars" | "into_flattened" | "into_parts" | "into_raw_parts" | "leak" =>
             Some(super::primitive_methods::Receiver::Value),
         _ => Some(super::primitive_methods::Receiver::Mutable),
     }
 }
 
-pub(super) fn missing_vector_problem(name: &str, span: a::Span) -> a::Diagnostic {
+pub(super) fn missing_problem(string: bool, name: &str, span: a::Span) -> a::Diagnostic {
     super::err(span, "E_UNSUPPORTED", &format!(
-        "Vec::{name} is not provided, and a trait's method of that name does not take its place"))
+        "{}::{name} is not provided, and a trait's method of that name does not take its place", if string { "String" } else { "Vec" }))
 }
 
-/// Existing source providers retain their selection when a library extension
-/// adds the same method spelling. Match the loaded declaration and its owner.
+/// A library method that gives way to any other of the name: one that belongs to
+/// what the type dereferences to, or that Rust writes in another place.
 pub(super) fn library_fallback(source: &a::Program, implementation: usize, name: &str) -> bool {
     let owner = &source.impls[implementation];
     if name == "into_iter" { return crate::generics::iterator_conversion(source, owner); }
@@ -61,27 +142,10 @@ pub(super) fn library_fallback(source: &a::Program, implementation: usize, name:
             a::Type::Path(path) if path.declaration.is_some_and(|id|
                 source.declarations[id].name == "$std::cmp::Ordering"));
     }
-    // Rust finds the slice methods of an array only after its unsized view, so
-    // a program's own trait on the array comes first. `map` belongs to the array.
-    if matches!(owner.module.as_str(), "$std::sequence" | "$std::slice") && owner.trait_ty.is_some()
-        && !matches!(name, "map" | "default")
-        && matches!(&source.types[owner.target].kind, a::Type::Array { .. }) {
-        return true;
-    }
-    let expected: &str = if name == "cmp" && owner.module == "$std::integer" {
-        "$std::integer::ScalarOrder"
-    } else if name == "join" && owner.module == "$std::slice" {
-        "$std::slice::Join"
-    } else if name == "sort_by_key" && owner.module == "$std::sequence" {
-        "$std::sequence::VecSortByKey"
-    } else if name == "split_ascii_whitespace" && owner.module == "$std::str" {
-        "$std::str::SplitAsciiWhitespaceSource"
-    } else {
-        return false;
-    };
-    owner.trait_ty.is_some_and(|ty| matches!(&source.types[ty].kind,
+    if view_member(source, implementation, name) { return true; }
+    name == "cmp" && owner.module == "$std::integer" && source.impls[implementation].trait_ty.is_some_and(|ty| matches!(&source.types[ty].kind,
         a::Type::Path(path) if path.declaration.is_some_and(|id|
-            source.declarations[id].name == expected)))
+            source.declarations[id].name == "$std::integer::ScalarOrder")))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

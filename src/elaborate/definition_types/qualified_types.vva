@@ -266,6 +266,7 @@ impl Infer<'_, '_> {
         let head = self.shape_head(receiver);
         let head_view = match &head { Some(head) => Some(head.as_str()), None => None };
         let implementations = self.implementations.associated_method_candidates_by_head(self.source, head_view, name);
+        let implementations = self.fitting(implementations, receiver, name, scope, span)?;
         let mut candidates: Vec<(usize, usize, BTreeMap<String, Variable>)> = Vec::new();
         let mut inherent: Vec<(usize, usize, BTreeMap<String, Variable>)> = Vec::new();
         let mut provided: Vec<(usize, usize, BTreeMap<String, Variable>)> = Vec::new();
@@ -277,7 +278,7 @@ impl Infer<'_, '_> {
                 _ => None,
             });
             let canonical = provider.is_some() && trait_declaration == provider
-                || super::super::methods::vector_member(self.source, candidate, name);
+                || super::super::methods::supplied_member(self.source, candidate, name);
             if !canonical && trait_declaration.is_some_and(|declaration| !self.names.trait_in_scope(scope, declaration, span)) {
                 continue;
             }
@@ -295,7 +296,7 @@ impl Infer<'_, '_> {
             if let Some(method) = crate::generics::implementation_method(self.source, candidate, name) {
                 let function = &self.source.functions[method];
                 if function.name != name || function.params.len() != arguments.len() { continue; }
-                if implementation.trait_ty.is_none() {
+                if implementation.trait_ty.is_none() && !super::super::methods::view_member(self.source, candidate, name) {
                     if crate::resolve::visible(self.source, self.names.scope(&function.module), function.public, scope) {
                         inherent.push((candidate, method, environment.clone()));
                     }
@@ -311,6 +312,9 @@ impl Infer<'_, '_> {
             }
         }
 
+        if candidates.iter().any(|(index, _, _)| !super::super::methods::view_member(self.source, *index, name)) {
+            candidates.retain(|(index, _, _)| !super::super::methods::view_member(self.source, *index, name));
+        }
         if candidates.len() > 1 || (deferred && !candidates.is_empty()) {
             // Implementations of one trait share its declared header. The
             // arguments then select among them, as in `<Owner as Trait<_>>::member(..)`.

@@ -70,7 +70,7 @@ impl Infer<'_, '_> {
     }
 
     /// Whether a type parameter of the checked item is declared without this
-    /// trait. A bound by a declared trait may still bring it.
+    /// trait, also through the supertraits of its bounds.
     fn parameter_lacks(&self, name: &str, required: &str) -> bool {
         let function = &self.source.functions[self.source_function];
         let mut generics = function.generics.clone();
@@ -96,11 +96,21 @@ impl Infer<'_, '_> {
                 bounds.extend_from_slice(&predicate.bounds);
             }
         }
-        found && bounds.iter().all(|bound| match &self.source.types[*bound].kind {
-            a::Type::Path(path) => path.declaration.is_none() && path.name != required
-                && !crate::generics::builtin_parents(&path.name).iter().any(|parent| parent == required),
-            _ => false,
-        })
+        found && bounds.iter().all(|bound| !self.brings(*bound, required, 0usize))
+    }
+
+    /// Whether what meets this bound may have the builtin trait by it.
+    fn brings(&self, bound: a::TypeId, required: &str, depth: usize) -> bool {
+        let a::Type::Path(path) = &self.source.types[bound].kind else { return true; };
+        let Some(declaration) = path.declaration else {
+            return path.name == required
+                || crate::generics::builtin_parents(&path.name).iter().any(|parent| parent == required);
+        };
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return true; };
+        let declared = &self.source.traits[owner];
+        // A supertrait may be written as a predicate on Self. A cycle has its own diagnostic.
+        depth == 8usize || !declared.predicates.is_empty()
+            || declared.bounds.iter().any(|parent| self.brings(*parent, required, depth + 1usize))
     }
 
     /// Whether the only implementation of a bound such as `Iterator<Item = usize>`
@@ -199,12 +209,14 @@ impl Infer<'_, '_> {
             _ => false,
         };
         if viewed {
-            if supplied(shape.primitive(), name) != Supplied::Never { return Ok(Step::Here); }
+            if !matches!(supplied(shape.primitive(), name), Supplied::Never | Supplied::View) { return Ok(Step::Here); }
             let head = if matches!(shape, Shape::Nominal(_, _)) { Some("str") } else { None };
             if !authored_view(self.source, &candidates(self.source, self.implementations, head, name)) { return Ok(Step::Here); }
         }
         let Some(first) = self.called_target(base, span)? else { return Ok(Step::Here); };
-        if self.has_method(receiver, name, scope, span)? { return Ok(Step::Here); }
+        // The library's copy of a view's method leaves the choice to the view.
+        let copied = viewed && BuiltinMethod::named(name).is_none() && !self.owns_method(receiver, base, name, scope, span)?;
+        if !copied && self.has_method(receiver, name, scope, span)? { return Ok(Step::Here); }
         let mut seen = vec![base];
         let mut target = first;
         for _ in 0..LIMIT {
