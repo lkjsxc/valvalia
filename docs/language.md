@@ -2337,6 +2337,8 @@ for `'a` after the call's borrow of `I` ends. This includes a borrowed iterator 
 forwards the item type. A predicate can borrow a local for the call. A
 [callback returning the item](../tests/conformance/signature_sources/reject_member_capture.vva)
 must supply the item's lifetime.
+A [local or closure parameter](../tests/conformance/signature_sources/member_locals.vva)
+can name that lifetime on the item. This [does not extend another borrow](../tests/conformance/signature_sources/reject_member_local.vva).
 A [different lifetime](../tests/conformance/signature_sources/reject_member_lifetime.vva)
 still needs its own source.
 This does not reach every signature yet. An exclusive result does not keep a shared argument of its region borrowed, and a

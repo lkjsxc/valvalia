@@ -222,6 +222,16 @@ impl Compiler<'_> {
         for (index, parameter) in source.params.iter().enumerate() {
             scope.exchanged |= self.exchanges_regions(instance.source, parameter.ty, function.locals[index].ty);
         }
+        let mut bindings: BTreeMap<String, Vec<(String, a::TypeId)>> = BTreeMap::new();
+        for parameter in self.scoped_parameters(instance.source) {
+            if parameter.lifetime || parameter.constant { continue; }
+            let views = self.member_views(instance.source, &parameter.name);
+            if !views.is_empty() { bindings.insert(parameter.name, views); }
+        }
+        let members: Option<super::implementation_regions::MemberRegions> = if bindings.is_empty() { None } else {
+            let outputs: Vec<Label> = Vec::new();
+            self.member_regions(instance.source, source, &outputs, &instance.substitutions)
+        };
         let mut elisions: BTreeMap<Label, Region> = BTreeMap::new();
         let mut input_regions: BTreeMap<Label, Region> = BTreeMap::new();
         for (index, parameter) in source.params.iter().enumerate() {
@@ -259,7 +269,23 @@ impl Compiler<'_> {
                         self.source.types[parameter.ty].span.column,
                     ),
                 );
-                if let Label::Parameter(name, _) = &leaf.label {
+                if let Label::Parameter(name, path) = &leaf.label {
+                    // A shared member equality supplies its own reference for
+                    // the named lifetime. No other field of I inherits it.
+                    if let Some(views) = bindings.get(name) {
+                        for (index, (lifetime, _)) in views.iter().enumerate() {
+                            let supplied = if let Some(contracts) = &self.contracts {
+                                instance.substitutions.get(name).is_some_and(|ty| contracts.member_view_owners.contains(ty))
+                                    && path.len() == 1usize && path[0] == ir::Projection::Field(index)
+                            } else {
+                                members.as_ref().is_some_and(|proof| proof.outlives_named(name, path, lifetime))
+                            };
+                            if supplied {
+                                insert_outlives(&mut scope.outlives, region.clone(),
+                                    super::type_outlives::region(instance.source, lifetime));
+                            }
+                        }
+                    }
                     for (parameter, long, _) in &type_bounds {
                         if parameter == name {
                             insert_outlives(&mut scope.outlives, region.clone(),

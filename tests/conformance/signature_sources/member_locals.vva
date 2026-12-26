@@ -1,0 +1,13 @@
+// expect: value 55
+// witness: {}
+fn closure<'a, I: Iterator<Item = &'a usize>>(mut it: I) -> usize {
+    it.next().map(|v: &'a usize| *v).unwrap_or(0)
+}
+fn local<'a, I>(mut it: I) -> usize where I: Iterator<Item = &'a usize> {
+    let item: Option<&'a usize> = it.next();
+    match item { Some(value) => *value, None => 0 }
+}
+pub fn probe() -> usize {
+    let v = vec![5usize, 6];
+    closure(v.iter()) * 10 + local(v.iter())
+}

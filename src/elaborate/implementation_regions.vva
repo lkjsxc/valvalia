@@ -130,6 +130,20 @@ pub(super) struct MemberRegions {
     views: BTreeMap<String, Views>,
 }
 impl MemberRegions {
+    /// Every reference represented at this path must live for the named
+    /// region. A recursive path can stand for several distinct references.
+    pub(super) fn outlives_named(&self, owner: &String, path: &Vec<ir::Projection>, lifetime: &String) -> bool {
+        let Some(wanted) = self.lifetimes.get(lifetime) else { return false; };
+        let Some(views) = self.views.get(owner) else { return false; };
+        let Some(Held { own, .. }) = views.get(path) else { return false; };
+        for region in own {
+            let mut from: BTreeSet<usize> = BTreeSet::new();
+            from.insert(*region);
+            if !self.regions.reached(&from).contains(wanted) { return false; }
+        }
+        !own.is_empty()
+    }
+
     /// Whether an input may hold what the result shows. An unread label may.
     pub(super) fn supplies(&self, input: &Label, output: &Label) -> bool {
         let Label::Associated(name, path) = output else { return true; };
