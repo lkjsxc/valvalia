@@ -464,9 +464,9 @@ struct Parent {
     definite: bool,
     only: Vec<SourceBound>,
     // Where a call's bound names the holder's referent, a field of it has no
-    // source of its own. This path from that referent then includes all that
-    // the carrier reaches for the sources the link is proven for. It is known
-    // only for storage that carries no view (`owned_path`) below an exclusive holder.
+    // source of its own. This path includes everything the carrier reaches
+    // inside that bound for the sources the link is proven for. A shared
+    // read may reach outside the bound as well (`independent_read`).
     below: Option<Vec<Projection>>,
 }
 impl Parent {
@@ -499,30 +499,51 @@ fn common_path(a: &Parent, b: &Parent) -> Option<Vec<Projection>> {
     while length < left.len() && length < right.len() && left[length] == right[length] { length += 1; }
     if length == 0usize { None } else { Some(left[..length].to_vec()) }
 }
-// What `place` adds to the referent of `holder`, if the value there holds no
-// view and the path passes only fields and boxes. A shared handle occupies
-// its own slot; the path cannot follow it to claim its shared payload. A
-// stored reference may view a sibling of its own slot, so a path through one
-// says nothing about where its referent lies. An index ends the path early: the
-// storage before it includes the element.
-fn owned_path(state: &State, types: &[Type], function: &Function, holder: &Place, path: &[Projection]) -> Option<Vec<Projection>> {
+// A stored reference may point into a sibling. Only stop at its slot when
+// every possible copy points outside the exclusive bound. Read the same
+// classes, including declared stores, as a copy would. A read through an
+// unknown reference also includes the whole bound and fails this test.
+fn independent_read(
+    state: &State, types: &[Type], function: &Function, loan: &Loan, path: &[Projection], line: usize,
+) -> bool {
+    let mut slot = loan.holder.clone();
+    slot.projections.push(Projection::Deref);
+    slot.projections.extend_from_slice(path);
+    if !classes::stored_below(state, types, function, &slot) { return false; }
+    let Ok(Some(stored)) = classes::read(state, types, function, &slot, &slot, line) else { return false; };
+    let none: Vec<Parent> = Vec::new();
+    !conflicts(&stored, &none, &loan.sources, true)
+}
+// What the path adds to an exclusive referent. A shared handle occupies
+// its own slot; the path cannot follow it to claim its shared payload. An
+// index ends the path early: the storage before it includes the element.
+fn owned_path(
+    state: &State, types: &[Type], function: &Function, loan: &Loan, path: &[Projection], read: Option<usize>,
+) -> Option<Vec<Projection>> {
+    let holder = &loan.holder;
     if holder.projections.iter().any(|step| !matches!(step, Projection::Field(_) | Projection::VariantField(_, _))) { return None; }
     let reference = projected_type(types, function.locals[holder.local].ty, &holder.projections)?;
     let TypeKind::Ref { inner, mutable: true } = types[reference].kind else { return None; };
     let mut ty = inner;
     let mut result: Vec<Projection> = Vec::new();
     let mut whole = true;
-    for step in path {
+    for (index, step) in path.iter().enumerate() {
         match step {
             Projection::Field(_) | Projection::VariantField(_, _) => {}
             Projection::Deref if matches!(types[ty].kind, TypeKind::Box { .. }) => {}
+            Projection::Deref if index + 1 == path.len() && matches!(types[ty].kind, TypeKind::Ref { mutable: false, .. }) => break,
             Projection::Index(_) => whole = false,
             _ => return None,
         }
         ty = place_step(types, function, ty, step)?;
         if whole { result.push(step.clone()); }
     }
-    if result.is_empty() || state.views.at(ty) || classes::unnamed_views(types, ty) { None } else { Some(result) }
+    if result.is_empty() { return None; }
+    if let TypeKind::Ref { mutable: false, inner } = types[ty].kind {
+        if !whole || !independent_read(state, types, function, loan, &result, read?) { return None; }
+        ty = inner;
+    }
+    if state.views.at(ty) || classes::unnamed_views(types, ty) { None } else { Some(result) }
 }
 // Whether `source`, reached with the links `parents`, and all that `loan`
 // reaches descend from one exclusive loan through different fields of its
@@ -1428,13 +1449,13 @@ fn overlaps_sources(a: &[SourceBound], b: &[SourceBound]) -> bool {
 // rows), which treat a referent as part of the storage that holds its
 // reference. A loan or an access takes its sources from `resolve_place`.
 fn resolve_origin(state: &State, place: &Place) -> ResolvedOrigin {
-    walk_origin(state, place, None, None, false).0
+    walk_origin(state, place, None, Walk::Place).0
 }
 // The sources of an access, an exclusive borrow or a moved exclusive
 // reference: each source in parameter storage carries its cut, and `crossed`
 // lists the stored references this place read on the way.
 fn resolve_place(state: &State, types: &[Type], function: &Function, place: &Place) -> ResolvedOrigin {
-    walk_origin(state, place, Some((types, function)), None, false).0
+    walk_origin(state, place, Some((types, function)), Walk::Place).0
 }
 // The loan of a shared reference copied out of storage that is not one exact
 // local place. `place` is the reference's referent, `<reference>.*`. On each
@@ -1449,7 +1470,7 @@ fn resolve_place(state: &State, types: &[Type], function: &Function, place: &Pla
 // in parameter storage is the exception: its referent has a root of its own
 // (`SourceBound::cut`), and the copy takes that source with no links.
 fn resolve_copied_reference(state: &State, types: &[Type], function: &Function, place: &Place) -> ResolvedOrigin {
-    walk_origin(state, place, Some((types, function)), None, true).0
+    walk_origin(state, place, Some((types, function)), Walk::Stored).0
 }
 // The loan a shared borrow, slice borrow or view range records. Where the
 // borrow dereferences a shared reference it wrote, it copies that reference,
@@ -1464,7 +1485,7 @@ fn resolve_copied_reference(state: &State, types: &[Type], function: &Function, 
 fn resolve_shared_borrow(
     state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
 ) -> Result<ResolvedOrigin, Diagnostic> {
-    let (resolved, uncopied) = walk_origin(state, place, Some((types, function)), Some(line), false);
+    let (resolved, uncopied) = walk_origin(state, place, Some((types, function)), Walk::Borrow(line));
     match uncopied {
         Some(loan) => Err(error(line, "E_BORROW", &format!(
             "{} cannot copy the {}",
@@ -1563,13 +1584,18 @@ fn finish_path(
     }
     sources.push(source);
 }
+// Only reads and shared borrows can use the slot of an independent shared
+// reference. Looking up a stored loan never asks for that proof again.
+#[derive(Clone, Copy)]
+enum Walk { Place, Read(usize), Borrow(usize), Stored }
 // Also returns the first shared loan that a shared borrow form stepped
-// without copying its reference. `borrow` is the line of a shared borrow
-// form. `stored` resolves the referent of a copied shared reference
-// (`resolve_copied_reference`). Both need `typed`.
+// without copying its reference.
 fn walk_origin(
-    state: &State, place: &Place, typed: Option<(&[Type], &Function)>, borrow: Option<usize>, stored: bool,
+    state: &State, place: &Place, typed: Option<(&[Type], &Function)>, walk: Walk,
 ) -> (ResolvedOrigin, Option<Loan>) {
+    let borrow = match walk { Walk::Borrow(line) => Some(line), _ => None };
+    let read = match walk { Walk::Read(line) => Some(line), _ => borrow };
+    let stored = matches!(walk, Walk::Stored);
     let initial = SourceBound {
         partitions: Vec::new(),
         origin: holder_origin(place),
@@ -1665,7 +1691,7 @@ fn walk_origin(
                 }
                 let below = match typed {
                     Some((types, function)) if loan.mutable && loan.sources.iter().any(|bound| !bound.exact) =>
-                        owned_path(state, types, function, &loan.holder, &source.origin.projections[index + 1..]),
+                        owned_path(state, types, function, loan, &source.origin.projections[index + 1..], read),
                     _ => None,
                 };
                 inherit_parent(&mut visited, &Parent {
@@ -2717,7 +2743,8 @@ fn access(
         }
         prefix.projections.push(projection.clone());
     }
-    let resolved = resolve_place(state, types, function, place);
+    let walk = if write { Walk::Place } else { Walk::Read(line) };
+    let resolved = walk_origin(state, place, Some((types, function)), walk).0;
     let mut touched = resolved.sources.clone();
     for (_, storage) in &resolved.crossed {
         touched.push(storage.clone());
