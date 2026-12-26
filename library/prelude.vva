@@ -687,6 +687,24 @@ impl<A: Default, B: Default, C: Default, D: Default, E: Default> Default for (A,
 impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default> Default for (A, B, C, D, E, F) {
     fn default() -> Self { (A::default(), B::default(), C::default(), D::default(), E::default(), F::default()) }
 }
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default> Default for (A, B, C, D, E, F, G) {
+    fn default() -> Self { (A::default(), B::default(), C::default(), D::default(), E::default(), F::default(), G::default()) }
+}
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default, H: Default> Default for (A, B, C, D, E, F, G, H) {
+    fn default() -> Self { (A::default(), B::default(), C::default(), D::default(), E::default(), F::default(), G::default(), H::default()) }
+}
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default, H: Default, I: Default> Default for (A, B, C, D, E, F, G, H, I) {
+    fn default() -> Self { (A::default(), B::default(), C::default(), D::default(), E::default(), F::default(), G::default(), H::default(), I::default()) }
+}
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default, H: Default, I: Default, J: Default> Default for (A, B, C, D, E, F, G, H, I, J) {
+    fn default() -> Self { (A::default(), B::default(), C::default(), D::default(), E::default(), F::default(), G::default(), H::default(), I::default(), J::default()) }
+}
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default, H: Default, I: Default, J: Default, K: Default> Default for (A, B, C, D, E, F, G, H, I, J, K) {
+    fn default() -> Self { (A::default(), B::default(), C::default(), D::default(), E::default(), F::default(), G::default(), H::default(), I::default(), J::default(), K::default()) }
+}
+impl<A: Default, B: Default, C: Default, D: Default, E: Default, F: Default, G: Default, H: Default, I: Default, J: Default, K: Default, L: Default> Default for (A, B, C, D, E, F, G, H, I, J, K, L) {
+    fn default() -> Self { (A::default(), B::default(), C::default(), D::default(), E::default(), F::default(), G::default(), H::default(), I::default(), J::default(), K::default(), L::default()) }
+}
 impl<'a> Default for &'a str {
     fn default() -> &'a str { "" }
 }

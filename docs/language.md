@@ -3260,6 +3260,10 @@ hash their referents. String and Vec delegate to their borrowed representations;
 strings terminate their byte sequence, sequences include their length, and
 Option includes its variant. Equal keys must hash equally. Custom `Borrow<Q>`
 implementations must preserve the key's equality and hashing meaning.
+
+Comparison and `Default` stop where they stop in Rust: tuples of at most twelve
+fields, and arrays of at most 32 elements for `Default`
+([case](../tests/conformance/std_values/trait_limits.vva)). Copies have no limit.
 `#[derive(Hash)]` supports named, tuple and unit structs and enums through an
 ordinary generated implementation of the canonical `std::hash::Hash` trait.
 The method's `Hasher` bound must also resolve to the canonical library declaration.

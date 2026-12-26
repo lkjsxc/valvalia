@@ -912,7 +912,7 @@ impl SplitAsciiWhitespaceSource for str {
 }
 
 /// Why integer text was rejected; the variants and their texts follow Rust.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IntErrorKind { Empty, InvalidDigit, PosOverflow, NegOverflow, Zero }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseIntError { kind: IntErrorKind }
@@ -1070,7 +1070,7 @@ impl FromStr for char {
 /// Rust's float grammar and its two error kinds; see float_text::parse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FloatErrorKind { Empty, Invalid }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseFloatError { kind: FloatErrorKind }
 impl crate::fmt::Display for ParseFloatError {
     fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
