@@ -1,0 +1,22 @@
+// expect: value 7
+// witness: {}
+struct Word<'a> { text: &'a str }
+struct Dict<'a> { entries: Vec<Word<'a>> }
+impl<'a> Dict<'a> {
+    fn find(&self, key: &str) -> Option<&Word<'a>> {
+        self.entries.iter().find(|entry| entry.text == key)
+    }
+}
+struct Row { text: &'static str }
+struct Table { rows: Vec<Row> }
+impl Table {
+    fn find(&self, key: &str) -> Option<&Row> {
+        self.rows.iter().find(|row| row.text == key)
+    }
+}
+pub fn probe() -> usize {
+    let s = String::from("abc");
+    let dict = Dict { entries: vec![Word { text: s.as_str() }] };
+    let table = Table { rows: vec![Row { text: "long" }] };
+    dict.find("abc").unwrap().text.len() + table.find("long").unwrap().text.len()
+}

@@ -648,8 +648,11 @@ pub(super) fn common_permissions(values: &[BTreeSet<EffectId>]) -> BTreeSet<Effe
 /// Whether the declared regions of a result hold along every way a view moves
 /// in the body. False leaves the answer to the storage of each descriptor.
 fn proves_signature(program: &Program, function: &Function, facts: &TypeFacts, scope: &Scope) -> Result<bool, Diagnostic> {
+    // The caller has already turned every capture requirement into a
+    // checkpoint. Constructing a closure with no such requirement leaves
+    // the same result proof as passing a named function.
     if scope.exchanged || scope.results.is_empty() || !scope.calls.is_empty() || !scope.annotations.bindings.is_empty()
-        || !scope.annotations.checkpoints.is_empty() || !scope.constructions.is_empty() || scope.environment.is_some() {
+        || !scope.annotations.checkpoints.is_empty() || scope.environment.is_some() {
         return Ok(false);
     }
     let mut site = None;
