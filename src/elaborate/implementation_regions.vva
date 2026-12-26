@@ -548,13 +548,18 @@ impl Compiler<'_> {
         let mut inputs: Vec<Views> = vec![self.views(regions, shape, ty)?];
         for index in 0usize..arguments.len() { inputs.push(self.views(regions, &arguments[index], types[index])?); }
         let mut wanted: Vec<(Option<usize>, Vec<ir::Projection>, Vec<usize>)> = Vec::new();
+        // The stored seed cannot copy the items of a set's iterator.
         for (path, held) in &self.views(regions, result, result_type)? {
-            wanted.push((None, path.clone(), held.own.iter().copied().collect()));
+            let mut own = Vec::new();
+            for region in &held.own { own.push(*region); }
+            wanted.push((None, path.clone(), own));
         }
         for index in 0usize..arguments.len() {
             for (path, held) in &inputs[index + 1usize] {
                 if crate::check::scoped::invariant_path(&self.types, types[index], path) {
-                    wanted.push((Some(index + 1usize), path.clone(), held.own.iter().copied().collect()));
+                    let mut own = Vec::new();
+                    for region in &held.own { own.push(*region); }
+                    wanted.push((Some(index + 1usize), path.clone(), own));
                 }
             }
         }
