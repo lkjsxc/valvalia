@@ -1,0 +1,18 @@
+// expect: value 1234
+linear struct Note { n: usize }
+impl Note {
+    fn new(n: usize) -> Self { Self { n } }
+    fn settle(self) -> usize { let Note { n } = self; n }
+}
+pub fn probe() -> usize {
+    let mut notes = Vec::new();
+    notes.push(Note::new(1));
+    notes.push(Note::new(2));
+    let mut code = 0usize;
+    for note in notes { code = code * 10 + note.settle(); }
+    let more = [Some(Note::new(3)), None, Some(Note::new(4))];
+    for item in more {
+        if let Some(note) = item { code = code * 10 + note.settle(); }
+    }
+    code
+}
