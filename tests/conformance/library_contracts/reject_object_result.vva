@@ -1,0 +1,12 @@
+// expect: reject E_CONTRACT 8
+// A concrete implementation still owes the proof, even with only a dyn client.
+trait Width {
+    #[ensures(result <= input)]
+    fn width(&self, input: usize) -> usize;
+}
+struct Wider;
+impl Width for Wider { fn width(&self, input: usize) -> usize { input + 1 } }
+pub fn probe() -> usize {
+    let value: &dyn Width = &Wider;
+    value.width(41)
+}

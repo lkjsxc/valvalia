@@ -2,16 +2,35 @@
 //! Facts describe captured values, never addresses. No proof crosses into IR.
 use super::{a, err, ir, Compiler, Result};
 use super::static_range::location;
+use crate::generics::dyn_traits;
 use crate::interpreter::{const_scalar_binary, const_scalar_cast};
 use ir::{BinaryOp, Op, SpecOp, TypeKind};
 use std::collections::{BTreeMap, BTreeSet};
+
+// object_impls emits a single call to the corresponding slot. Its result
+// comes from a concrete implementation with the same contract. The source
+// cannot name this private slot. Both boundaries keep their runtime guards.
+fn forwards_slot(program: &a::Program, method: usize, declaration: usize) -> bool {
+    let Some(body) = program.functions[method].body else { return false; };
+    let body = &program.blocks[body];
+    if !body.statements.is_empty() { return false; }
+    let Some(call) = body.tail else { return false; };
+    let a::Expr::Method { name, .. } = &program.exprs[call].kind else { return false; };
+    let Some(slot) = name.strip_prefix(dyn_traits::SLOT) else { return false; };
+    let Ok(position) = slot.parse::<usize>() else { return false; };
+    let a::FunctionOwner::Implementation(owner) = program.function_owner(a::FunctionId { index: method })
+        else { return false; };
+    let Ok(interface) = dyn_traits::owner(program, program.impls[owner.index].target) else { return false; };
+    dyn_traits::slots(program, interface).get(position).is_some_and(|pair| pair.1 == declaration)
+}
 
 pub(super) fn inherited_returns(c: &Compiler<'_>) -> BTreeSet<usize> {
     let mut inherited = BTreeSet::new();
     if c.functions.iter().any(|f| !f.ensures.is_empty()) {
         for ((source, _), id) in &c.instance_names {
             if !c.functions[*id].ensures.is_empty()
-                && c.trait_authority_source(*source).is_some_and(|declaration| declaration != *source) {
+                && c.trait_authority_source(*source).is_some_and(|declaration| declaration != *source
+                    && !forwards_slot(c.source, *source, declaration)) {
                 inherited.insert(*id);
             }
         }

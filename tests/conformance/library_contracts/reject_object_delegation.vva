@@ -1,0 +1,11 @@
+// expect: reject E_CONTRACT 10
+// This authored delegation has an indirect result and no source proof.
+trait Width {
+    #[ensures(result <= input)]
+    fn width(&self, input: usize) -> usize;
+}
+struct Half;
+impl Width for Half { fn width(&self, input: usize) -> usize { input / 2 } }
+struct Relay<'a> { value: &'a dyn Width }
+impl<'a> Width for Relay<'a> { fn width(&self, input: usize) -> usize { self.value.width(input) } }
+pub fn probe() -> usize { Relay { value: &Half }.width(84) }
