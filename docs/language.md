@@ -1946,6 +1946,8 @@ itself. A trait written for `str` or `[T]` competes with them
 not the declared type of the result.
 `Self::member(..)` [has the signature](../tests/conformance/trait_paths/self_calls.vva) of the
 member it names, in an implementation and in a trait's own body, so a closure around it needs no annotation.
+In `Trait::member(&mut *w)` the type is the one that `w` dereferences to, also
+[through its own `Deref`](../tests/conformance/deref_methods/trait_path.vva).
 
 Const `usize` parameters are supported on structs, enums, free functions,
 inherent functions and implementation blocks whose receiver or trait arguments
