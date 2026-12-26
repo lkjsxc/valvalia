@@ -1,0 +1,8 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false}
+// Also where no method of the implementation is called.
+struct Pair<T>(T, T);
+trait Size { fn size(&self) -> usize; }
+impl<T: 'static> Size for Pair<T> { fn size(&self) -> usize { 2 } }
+fn need<S: Size>(_value: S) -> usize { 1 }
+fn main() -> usize { let value = 5i64; need(Pair(&value, &value)) }

@@ -701,6 +701,7 @@ impl Compiler<'_> {
         self.instance_names = BTreeMap::new();
         self.applications = BTreeMap::new();
         self.argument_spans = BTreeMap::new();
+        self.static_types = BTreeMap::new();
         self.destructors = Vec::new();
         self.dyns = super::dyn_traits::Catalog::default();
         self.contracts = None;

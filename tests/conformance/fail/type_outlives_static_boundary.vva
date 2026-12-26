@@ -1,5 +1,5 @@
 // expect: reject E_UNSUPPORTED
 // witness: {"rustAccept":true}
-trait Kept { fn kept(&self) -> i64; }
-impl<T: 'static> Kept for T { fn kept(&self) -> i64 { 42 } }
+trait Kept: 'static { fn kept(&self) -> i64; }
+impl Kept for u8 { fn kept(&self) -> i64 { 42 } }
 pub fn probe() -> i64 { 1u8.kept() }

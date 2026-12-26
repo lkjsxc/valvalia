@@ -178,8 +178,16 @@ fn repeated(source: &Program, types: &[TypeId], generics: &[GenericParam], aroun
     }
     Ok(())
 }
+fn without_witness(source: &Program, implementation: &Impl) -> bool {
+    let Some(ty) = implementation.trait_ty else { return false; };
+    let Type::Path(path) = &source.types[ty].kind else { return false; };
+    match bound_identity(source, path) {
+        TraitIdentity::Builtin(name) => matches!(name.as_str(), "Drop" | "Copy" | "Send" | "Sync"),
+        _ => false,
+    }
+}
 /// In a header only `T: 'static` is checked: of an implementation wherever a method
-/// is called, of a struct or an enum wherever the type is named.
+/// is called or a trait proved, of a struct or an enum wherever the type is named.
 fn reject_regional(source: &Program, parameters: &[GenericParam], context: &str) -> Result<(), Diagnostic> {
     for parameter in parameters {
         if parameter.lifetime { continue; }
@@ -278,9 +286,9 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
     }
     for definition in &source.impls {
         reject_regional(source, &definition.generics, "implementation headers")?;
-        // A trait's implementation is also chosen without a call of its methods, so
-        // there a type of the header itself must ask for the bound.
-        if definition.trait_ty.is_some() {
+        // Dropping, copying or sending a value selects no witness that could prove
+        // the bound, so there a type of the header itself must ask for it.
+        if without_witness(source, definition) {
             for parameter in &definition.generics {
                 if parameter.lifetime { continue; }
                 let Some(span) = static_bound(source, parameter) else { continue; };

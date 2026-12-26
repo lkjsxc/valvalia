@@ -114,6 +114,7 @@ impl Compiler<'_> {
     /// `struct Hold<T: 'static>`: wherever the type is named, its argument has no views
     /// and an abstract type in it declares the bound. As with phantom arguments, all
     /// types must be complete, for a recursive one is unfinished where it is named first.
+    /// The arguments of the selected implementations follow.
     pub(super) fn check_static_arguments(&self) -> Result<()> {
         for (ty, (name, arguments)) in &self.applications {
             let Some(id) = self.declaration_names.get(name).copied() else { continue; };
@@ -130,14 +131,32 @@ impl Compiler<'_> {
                 at += 1usize;
                 let Some(bound) = crate::generics::type_outlives::static_bound(self.source, parameter) else { continue; };
                 let span = self.argument_spans.get(ty).copied().unwrap_or(bound);
-                self.type_dependencies_outlive(argument, &region(0usize, "'static"), span)?;
-                if self.has_view(argument) {
-                    return Err(err(span, "E_UNSUPPORTED", &format!(
-                        "{name} declares {}: 'static and takes no argument with views: {}", parameter.name, self.display_type(argument))));
-                }
+                self.static_type(argument, &parameter.name, span)?;
             }
         }
+        for ((ty, name), span) in &self.static_types { self.static_type(*ty, name, *span)?; }
         Ok(())
+    }
+
+    fn static_type(&self, ty: usize, name: &str, span: a::Span) -> Result<()> {
+        self.type_dependencies_outlive(ty, &region(0usize, "'static"), span)?;
+        if self.has_view(ty) {
+            return Err(err(span, "E_UNSUPPORTED", &format!(
+                "a type or an implementation that declares {name}: 'static takes no argument with views: {}", self.display_type(ty))));
+        }
+        Ok(())
+    }
+
+    /// A trait's implementation declared `T: 'static` is selected without regard to
+    /// the bound, as in Rust, and its arguments are checked with those of the types.
+    pub(super) fn select_static(&mut self, implementation: usize, substitutions: &BTreeMap<String, usize>) {
+        if self.source.impls[implementation].trait_ty.is_none() { return; }
+        for parameter in &self.source.impls[implementation].generics {
+            if parameter.lifetime || parameter.constant { continue; }
+            let Some(span) = crate::generics::type_outlives::static_bound(self.source, parameter) else { continue; };
+            let Some(ty) = substitutions.get(&parameter.name).copied() else { continue; };
+            self.static_types.insert((ty, parameter.name.clone()), span);
+        }
     }
 
     /// Each abstract type stored in a 'static one is 'static, by the same walk that proves it.
