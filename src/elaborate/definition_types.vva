@@ -686,6 +686,8 @@ struct Infer<'a, 'b> {
     /// another is solved belongs to the same place, which `turn` holds.
     turns: Vec<usize>,
     turn: Option<usize>,
+    /// The next free place.
+    places: usize,
     /// Coercions that no other constraint decides, by place.
     fallback: BTreeSet<(usize, usize)>,
     /// Coercions of an argument to the type's own function, where a trait of the
@@ -1451,7 +1453,9 @@ impl Infer<'_, '_> {
             _ => None,
         };
         self.obligations.push(Some(obligation));
-        self.turns.push(self.turn.unwrap_or(id));
+        let turn = self.turn.unwrap_or(self.places);
+        if self.turn.is_none() { self.places += 1; }
+        self.turns.push(turn);
         self.queued.push(false);
         // Register the dependency when created, before another expression asks
         // whether this result has a producer whose type is still unresolved.
@@ -2489,10 +2493,7 @@ impl Infer<'_, '_> {
             }
             a::Expr::Call { callee, args } => {
                 let callee_scope = self.source.exprs[callee].scope;
-                let mut values = Vec::new();
-                for arg in &args {
-                    values.push(self.argument(*arg)?);
-                }
+                let (values, literals) = self.arguments(&args)?;
                 let first = self.obligations.len();
                 let path = match &self.source.exprs[callee].kind {
                     a::Expr::Path(path) if path.qualification.is_some() || self.bindings.get(&path.name).is_none() => self
@@ -2660,6 +2661,7 @@ impl Infer<'_, '_> {
                     result
                 };
                 self.locate_call_bounds(first, id);
+                self.postpone(&literals);
                 output
             }
             a::Expr::Closure {
@@ -2676,10 +2678,7 @@ impl Infer<'_, '_> {
                 args,
             } => {
                 let receiver = self.expr(receiver)?;
-                let mut arguments = Vec::new();
-                for arg in args {
-                    arguments.push(self.argument(arg)?);
-                }
+                let (arguments, literals) = self.arguments(&args)?;
                 if name == "clone" && types.is_empty() && arguments.is_empty() && self.implementations.clone_trait() {
                     self.check_open_clone(receiver, node.scope, span)?;
                 }
@@ -2694,6 +2693,7 @@ impl Infer<'_, '_> {
                     result,
                     span,
                 });
+                self.postpone(&literals);
                 result
             }
             a::Expr::Field { value, name } => {
@@ -3907,6 +3907,7 @@ pub(super) fn infer(
         fallback: BTreeSet::new(),
         turns: Vec::new(),
         turn: None,
+        places: 0,
         alternatives: BTreeSet::new(),
         settled_tries: BTreeSet::new(),
         ambiguous_operators: BTreeMap::new(),
@@ -4084,6 +4085,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             fallback: BTreeSet::new(),
             turns: Vec::new(),
             turn: None,
+            places: 0,
             alternatives: BTreeSet::new(),
             settled_tries: BTreeSet::new(),
             ambiguous_operators: BTreeMap::new(),
