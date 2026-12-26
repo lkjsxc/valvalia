@@ -131,7 +131,7 @@ fn joined(member: &Member) -> Vec<SourceBound> {
 /// and only this link says that the item is still lent. Parts of one split have
 /// a proven link to the same ended loan, which excuses them from each other.
 fn protects(holder: &Loan, other: &Loan) -> bool {
-    holder.parents.iter().any(|parent| parent.retired.as_ref().is_some_and(|old|
+    holder.parents.iter().any(|parent| !covered_retired(holder, parent) && parent.retired.as_ref().is_some_and(|old|
         other.sources.iter().any(|source| overlaps_bound(source, &old.sources)
             && !(old.instruction.is_some() && other.parents.iter().any(|link| link.same_loan(parent) && link.covers(source))))))
 }

@@ -490,13 +490,14 @@ impl Parent {
         parent
     }
 }
-// The path that includes both. An unproven link names none.
+// The path that includes both. An unproven link names none, and an empty path
+// is none: it tells no two fields apart.
 fn common_path(a: &Parent, b: &Parent) -> Option<Vec<Projection>> {
     let left = a.below.as_ref()?;
     let right = b.below.as_ref()?;
     let mut length = 0usize;
     while length < left.len() && length < right.len() && left[length] == right[length] { length += 1; }
-    Some(left[..length].to_vec())
+    if length == 0usize { None } else { Some(left[..length].to_vec()) }
 }
 // What `place` adds to the referent of `holder`, if the value there holds no
 // reference and nothing shared, and the path passes only fields and boxes. A
@@ -520,7 +521,7 @@ fn owned_path(types: &[Type], function: &Function, holder: &Place, path: &[Proje
         ty = place_step(types, function, ty, step)?;
         if whole { result.push(step.clone()); }
     }
-    if plain_storage(types, ty) { Some(result) } else { None }
+    if !result.is_empty() && plain_storage(types, ty) { Some(result) } else { None }
 }
 // Every kind not listed counts as shared or as a reference.
 fn plain_storage(types: &[Type], ty: usize) -> bool {
@@ -2564,6 +2565,9 @@ fn conflicts_at(loan: &Loan, parents: &[Parent], source: &SourceBound, storage: 
 }
 fn retired_conflicts(loan: &Loan, parents: &[Parent], source: &SourceBound, storage: &SourceBound, write: bool) -> bool {
     for parent in &loan.parents {
+        // A covered link stays only for its path. The loan's own sources
+        // already include all that it protects.
+        if covered_retired(loan, parent) { continue; }
         if let Some(old) = &parent.retired {
             if (write || old.mutable) && overlaps_bound(storage, &old.sources)
                 && !(old.instruction.is_some()
@@ -2871,7 +2875,7 @@ fn check_own_store(state: &State, types: &[Type], function: &Function, place: &P
     let storage = SourceBound { origin: holder_origin(&head), partitions: Vec::new(), exact: true, cut: 0 };
     for parent in &loan.parents {
         let kept = match &parent.retired {
-            Some(old) => old.mutable && overlaps_bound(&storage, &old.sources),
+            Some(old) => old.mutable && !covered_retired(loan, parent) && overlaps_bound(&storage, &old.sources),
             None => state.loans.get(&parent.holder)
                 .is_some_and(|other| other.mutable && overlaps_bound(&storage, &other.sources)),
         };
