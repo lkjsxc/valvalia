@@ -1,5 +1,5 @@
-// expect: reject E_BORROW
-// One round's element may still be kept in the next. rustc knows that elements differ; this check does not.
+// expect: value 7
+// One round's element may still be kept in the next, which borrows another element.
 pub fn probe() -> usize {
     let mut xs = vec![1usize, 2];
     let mut kept: Option<&mut usize> = None;
