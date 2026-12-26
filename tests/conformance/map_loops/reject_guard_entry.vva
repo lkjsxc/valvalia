@@ -1,0 +1,16 @@
+// expect: reject E_BORROW 13
+// witness: {"rustAccept":false}
+// Dropping the cursor leaves the shared key linked to the guard.
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+pub fn probe() -> i32 {
+    let cell = RefCell::new(BTreeMap::from([(2, 40)]));
+    let mut guard = cell.borrow_mut();
+    let mut entries = guard.iter_mut();
+    let (key, value) = entries.next().unwrap();
+    *value += *key;
+    drop(entries);
+    drop(guard);
+    *key
+}
+// diagnostic: 13:10: E_BORROW guard conflicts with shared borrow held by key (created at 10:24)

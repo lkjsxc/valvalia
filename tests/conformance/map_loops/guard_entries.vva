@@ -1,0 +1,15 @@
+// expect: value 42
+// witness: {}
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+pub fn probe() -> i32 {
+    let a = RefCell::new(BTreeMap::from([(2, 16)]));
+    let b = RefCell::new(HashMap::from([(3, 16)]));
+    for (key, value) in a.borrow_mut().iter_mut() { *value += *key; }
+    for (key, value) in b.borrow_mut().iter_mut() { *value += *key; }
+    let mut left = a.borrow_mut();
+    let mut right = b.borrow_mut();
+    for (key, value) in left.iter_mut() { *value += *key; }
+    for (key, value) in right.iter_mut() { *value += *key; }
+    left[&2] + right[&3]
+}

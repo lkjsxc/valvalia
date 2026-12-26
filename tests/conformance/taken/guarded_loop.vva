@@ -1,0 +1,14 @@
+// expect: value 42
+// witness: {}
+// Keep the first item while splitting the rest of one guarded slice.
+use std::cell::RefCell;
+pub fn probe() -> i32 {
+    let cell = RefCell::new(vec![5, 10, 11, 13]);
+    let mut guard = cell.borrow_mut();
+    let mut items = guard.iter_mut();
+    let first = items.next().unwrap();
+    while let Some(value) = items.next() { *value += 1; *first += *value; }
+    assert_eq!(*first, 42);
+    drop(guard);
+    cell.borrow()[0]
+}

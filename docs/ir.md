@@ -1100,7 +1100,11 @@ reference holders join the loop entry as they join after a branch, in four parts
   first other step, as in a container class, so a cursor can walk an owned
   [list](../tests/conformance/loan_ancestry/loop_list_walk.vva) or
   [tree](../tests/conformance/loan_ancestry/loop_tree_walk.vva). There are finitely
-  many such origins. A path through a guard is not widened.
+  many such origins. A path through a guard is not widened. A
+  [guarded cursor](../tests/conformance/taken/guarded_loop.vva) can forget
+  a suffix of its partitions when that restores a known header source with
+  the same origin, cut and exactness. This keeps the guard borrowed
+  [until the item dies](../tests/conformance/taken/reject_guarded_loop.vva).
 - **Links.** Links to live holders, and footprints of copied references, join as
   after a branch. A link to a loan that ended names its instruction, which would
   mean another loan in the next iteration. Only the entry can supply that
