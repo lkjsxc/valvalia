@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {}
+pub fn probe() -> usize {
+    let owners = [String::from("keep")];
+    let view: &[String] = &owners;
+    let moved: [String; 1] = view.try_into().unwrap();
+    moved[0].len()
+}

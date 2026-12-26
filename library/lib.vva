@@ -72,6 +72,7 @@ pub mod vec {
     pub use crate::iter::IntoIter;
 }
 pub mod array {
+    pub use crate::convert::TryFromSliceError;
     pub use crate::sequence::array_from_fn as from_fn;
 }
 
