@@ -257,6 +257,11 @@ admission and execution, and retain refusal controls for diagnostic changes.
 
 ## Scalars, storage and views
 
+- Keep the order of an index or compound assignment in its [choice](../src/elaborate/place_order.vva).
+ In a disposable checkout, run `valvalia check src/main.vva --library-dir library --no-store`,
+ apply [both early evaluations](../tests/fixtures/place-order.patch) with
+ `git apply tests/fixtures/place-order.patch`, then repeat the check. The clean compiler
+ must pass. Each inserted call must give `E_BORROW` on the loan held by `choice.builder`.
 - Preserve independent scalar validation and every bit through literals, casts, shifts,
  aggregate/result ABI and authenticated unit layouts. Select source overflow policy before
  checked IR and compare complete library operations against Rust. See the
