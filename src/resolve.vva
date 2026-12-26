@@ -1052,7 +1052,7 @@ impl<'a> Resolver<'a> {
                 current = module;
                 let owner = &self.program.scopes[current].path;
                 if matches!(owner.as_str(), "$std" | "$std::core" | "$std::alloc"
-                    | "$std::alloc::vec" | "$std::alloc::boxed") {
+                    | "$std::vec" | "$std::boxed" | "$std::alloc::vec" | "$std::alloc::boxed") {
                     if let Some(intrinsic) = library_intrinsic(owner, &join_parts(&parts[at..])) {
                         return Ok(Some(intrinsic));
                     }
@@ -1460,8 +1460,8 @@ impl<'a> Resolver<'a> {
             }
             if let Some(target) = target {
                 let container = match self.program.scopes[target].path.as_str() {
-                    "$std::alloc::vec" => Some("Vec"),
-                    "$std::alloc::boxed" => Some("Box"),
+                    "$std::vec" | "$std::alloc::vec" => Some("Vec"),
+                    "$std::boxed" | "$std::alloc::boxed" => Some("Box"),
                     _ => None,
                 };
                 if let Some(name) = container {

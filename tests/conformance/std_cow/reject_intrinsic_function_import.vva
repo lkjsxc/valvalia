@@ -1,0 +1,9 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":true}
+use std::mem::swap;
+pub fn probe() -> usize {
+    let mut first = 1usize;
+    let mut second = 2usize;
+    swap(&mut first, &mut second);
+    first
+}

@@ -136,8 +136,8 @@ pub(super) fn library_intrinsic(owner: &str, tail: &str) -> Option<Resolved> {
         _ => {
             if (std || alloc) && tail.starts_with("vec::Vec::") { return Some(Resolved::intrinsic(tail[5..].to_string())); }
             if (std || alloc) && tail.starts_with("boxed::Box::") { return Some(Resolved::intrinsic(tail[7..].to_string())); }
-            if owner == "$std::alloc::vec" && (tail == "Vec" || tail.starts_with("Vec::"))
-                || owner == "$std::alloc::boxed" && (tail == "Box" || tail.starts_with("Box::")) {
+            if matches!(owner, "$std::vec" | "$std::alloc::vec") && (tail == "Vec" || tail.starts_with("Vec::"))
+                || matches!(owner, "$std::boxed" | "$std::alloc::boxed") && (tail == "Box" || tail.starts_with("Box::")) {
                 return Some(Resolved { name: tail.to_string(), binding: None,
                     importable_intrinsic: true, intrinsic_source: None });
             }
@@ -145,5 +145,5 @@ pub(super) fn library_intrinsic(owner: &str, tail: &str) -> Option<Resolved> {
         }
     };
     Some(Resolved { name: name.to_string(), binding: None,
-        importable_intrinsic: alloc, intrinsic_source: None })
+        importable_intrinsic: matches!(name, "Vec" | "Box"), intrinsic_source: None })
 }
