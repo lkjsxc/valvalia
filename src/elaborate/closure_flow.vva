@@ -198,8 +198,19 @@ impl Compiler<'_> {
         match contract {
             Some(ir::ReturnSource::Leaves(leaves)) => self.leaves_back(function, leaves, dst, args, local, path, next),
             Some(ir::ReturnSource::Parameter { index, projections }) => {
-                if dst == local { next.push((args[*index], join(projections, path))); }
-                Some(())
+                if dst != local { return Some(()); }
+                // Every view of the result is this one, wherever the result holds it.
+                if !path.contains(&ir::Projection::Deref) {
+                    next.push((args[*index], projections.clone()));
+                    return Some(());
+                }
+                let wanted = crate::check::projected_type(&self.types, function.locals[local].ty, path)?;
+                let same = join(projections, path);
+                if crate::check::projected_type(&self.types, function.locals[args[*index]].ty, &same) == Some(wanted) {
+                    next.push((args[*index], same));
+                    return Some(());
+                }
+                self.views_of_type(function, args[*index], wanted, next)
             }
             Some(ir::ReturnSource::Static) => Some(()),
             None => if dst == local { None } else { Some(()) },

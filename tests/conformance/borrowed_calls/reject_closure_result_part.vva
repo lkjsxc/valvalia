@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The part of the result is the element itself, so the table must stay.
+fn some<'x, 'a>(text: &'x &'a [u8]) -> Option<&'x &'a [u8]> { Some(text) }
+pub fn main() -> usize {
+    let bytes = vec![1u8, 2];
+    let options: Vec<Option<&&[u8]>> = { let table = [&bytes[..]]; table.iter().map(|p| some(p)).collect() };
+    options.len()
+}
