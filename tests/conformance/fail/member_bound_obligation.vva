@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT 5
+// witness: {"rustCode":"E0277"}
+fn bounded<I: Iterator<Item: Into<u64>>>(it: I) -> usize { 1 }
+pub fn probe() -> usize {
+    bounded(vec![String::from("1")].into_iter())
+}

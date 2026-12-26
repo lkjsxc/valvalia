@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT 3
+// witness: {"rustCode":"E0277"}
+fn requirement<I: Iterator<Item = String, Item: Copy>>(_it: I) {}
+pub fn probe() -> usize {
+    requirement(vec![String::from("held")].into_iter());
+    0
+}
