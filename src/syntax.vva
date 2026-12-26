@@ -3867,11 +3867,45 @@ impl Parser {
         if !patterns.is_empty() { self.program.function_patterns.insert(id, patterns); }
         Ok(id)
     }
+    fn field(&mut self, named: bool, staged: bool, position: usize, span: Span) -> Result<Field, Diagnostic> {
+        let public = self.visibility()?;
+        let name = if named {
+            let n = self.ident()?;
+            self.expect(":")?;
+            n
+        } else {
+            format!("{}", position)
+        };
+        let ty = if staged && self.is("type") { self.classifier()? } else { self.ty()? };
+        Ok(Field {
+            name,
+            ty,
+            public,
+            span: self.finish_span(span),
+        })
+    }
     fn fields(&mut self, named: bool, end: &str, staged: bool) -> Result<Vec<Field>, Diagnostic> {
         let mut fields = Vec::new();
         while !self.is(end) {
             let span = self.token().span;
             let attrs = self.attrs(false)?;
+            if !self.enabled(&attrs)? {
+                // Parse even disabled fields. Roll back speculative types, captures
+                // and token splits before numbering the next visible tuple field.
+                let saved = ParserCheckpoint::new(self);
+                let start = saved.at;
+                self.probing = true;
+                let result = self.field(named, staged, fields.len(), span);
+                let problem = self.diagnostics.get(saved.diagnostics).cloned();
+                let cursor = saved.restored_cursor(self);
+                saved.restore(self);
+                result?;
+                if let Some(problem) = problem { return Err(problem); }
+                self.at = cursor.ok_or_else(|| self.err("field must end at a complete token boundary"))?;
+                self.macro_carriers.push((start, self.at));
+                if !self.take(",") { break; }
+                continue;
+            }
             check_seal_placement(&attrs, false, false)?;
             for attr in attrs {
                 if specification_attribute(&attr.name) {
@@ -3881,29 +3915,9 @@ impl Parser {
                 if attr.name == "authority" || attr.name == "drop_authority" {
                     return Err(Diagnostic::new(attr.span, "E_AUTHORITY", "authority requires a function or implementation method"));
                 }
-                if attr.name == "cfg" {
-                    return Err(Diagnostic::new(
-                        attr.span,
-                        "E_UNSUPPORTED",
-                        "conditional fields are not supported; help: put #[cfg(...)] on the whole struct or enum declaration",
-                    ));
-                }
             }
-            let public = self.visibility()?;
-            let name = if named {
-                let n = self.ident()?;
-                self.expect(":")?;
-                n
-            } else {
-                format!("{}", fields.len())
-            };
-            let ty = if staged && self.is("type") { self.classifier()? } else { self.ty()? };
-            fields.push(Field {
-                name,
-                ty,
-                public,
-                span: self.finish_span(span),
-            });
+            let field = self.field(named, staged, fields.len(), span)?;
+            fields.push(field);
             if !self.take(",") {
                 break;
             }
