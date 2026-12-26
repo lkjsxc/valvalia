@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT 4
+// witness: {"rustCode":"E0271"}
+fn back<I: IntoIterator<Item = usize>>(items: I) -> u8
+where I::IntoIter: DoubleEndedIterator<Item = u8> {
+    items.into_iter().next_back().unwrap()
+}
+pub fn probe() -> u8 { back(vec![7usize]) }
