@@ -1,0 +1,8 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":true}
+struct Entry;
+impl<'a> TryFrom<&'a usize> for Entry {
+    type Error = &'a usize;
+    fn try_from(value: &'a usize) -> Result<Self, &'a usize> { Err(value) }
+}
+pub fn probe() -> usize { 42 }
