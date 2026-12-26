@@ -1,0 +1,9 @@
+// expect: reject E_TYPE
+// The holder was made with a &String. A later use does not make it a Hold<&str>.
+struct Hold<T>(T);
+fn read(hold: Hold<&str>) -> usize { hold.0.len() }
+pub fn probe() -> usize {
+    let name = String::from("ab");
+    let hold = Hold(&name);
+    read(hold)
+}
