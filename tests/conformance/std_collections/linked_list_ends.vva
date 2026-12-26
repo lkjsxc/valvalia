@@ -1,0 +1,45 @@
+// expect: value 4021
+use std::collections::LinkedList;
+
+fn mix(total: u64, value: u64) -> u64 { total.wrapping_mul(31).wrapping_add(value) % 10007 }
+fn show(total: u64, value: Option<&u64>) -> u64 {
+    match value { Some(value) => mix(total, *value + 1), None => mix(total, 0) }
+}
+fn take(total: u64, value: Option<u64>) -> u64 {
+    match value { Some(value) => mix(total, value + 1), None => mix(total, 0) }
+}
+
+pub fn probe() -> u64 {
+    let mut list: LinkedList<u64> = LinkedList::new();
+    let mut total = 0u64;
+    total = show(total, list.front());
+    total = show(total, list.back());
+    total = take(total, list.pop_front());
+    total = take(total, list.pop_back());
+    let mut step = 0u64;
+    while step < 400 {
+        let choice = (step * 7 + step / 5) % 11;
+        if choice < 3 { list.push_front(step); }
+        else if choice < 6 { list.push_back(step); }
+        else if choice == 6 || choice == 7 { total = take(total, list.pop_front()); }
+        else if choice == 8 || choice == 9 { total = take(total, list.pop_back()); }
+        else {
+            if let Some(value) = list.front_mut() { *value += 1000; }
+            if let Some(value) = list.back_mut() { *value += 2000; }
+        }
+        total = show(total, list.front());
+        total = show(total, list.back());
+        total = mix(total, list.len() as u64);
+        if list.is_empty() { total = mix(total, 5); }
+        step += 1;
+    }
+    total = mix(total, if list.contains(&399) { 1 } else { 2 });
+    total = mix(total, if list.contains(&100000) { 1 } else { 2 });
+    *list.push_front_mut(7) += 1;
+    *list.push_back_mut(9) += 2;
+    total = show(total, list.front());
+    total = show(total, list.back());
+    while let Some(value) = list.pop_front() { total = mix(total, value); }
+    let empty: LinkedList<u64> = Default::default();
+    mix(total, empty.len() as u64)
+}

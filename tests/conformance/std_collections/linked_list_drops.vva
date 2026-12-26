@@ -1,0 +1,58 @@
+// expect: value 741385
+use std::cell::RefCell;
+use std::collections::LinkedList;
+
+fn mix(total: u64, value: u64) -> u64 { total.wrapping_mul(131).wrapping_add(value) % 1000003 }
+
+struct Noted<'a> { id: u64, log: &'a RefCell<Vec<u64>> }
+impl<'a> Drop for Noted<'a> {
+    fn drop(&mut self) { self.log.borrow_mut().push(self.id); }
+}
+fn fill<'a>(log: &'a RefCell<Vec<u64>>, base: u64) -> LinkedList<Noted<'a>> {
+    let mut list = LinkedList::new();
+    let mut i = 0u64;
+    while i < 4 { list.push_back(Noted { id: base + 10 + i, log }); i += 1; }
+    let mut j = 0u64;
+    while j < 3 { list.push_front(Noted { id: base + j, log }); j += 1; }
+    list
+}
+
+pub fn probe() -> u64 {
+    let log: RefCell<Vec<u64>> = RefCell::new(Vec::new());
+    {
+        let mut list = fill(&log, 100);
+        list.pop_front();
+        list.pop_back();
+        log.borrow_mut().push(1);
+        list.clear();
+        log.borrow_mut().push(2);
+        log.borrow_mut().push(list.len() as u64);
+    }
+    {
+        let _list = fill(&log, 200);
+        log.borrow_mut().push(3);
+    }
+    {
+        let mut owned = fill(&log, 300).into_iter();
+        owned.next();
+        owned.next_back();
+        log.borrow_mut().push(4);
+    }
+    {
+        let mut list = fill(&log, 400);
+        let mut rest = list.split_off(2);
+        log.borrow_mut().push(5);
+        rest.append(&mut list);
+        log.borrow_mut().push(6);
+        drop(list);
+        log.borrow_mut().push(7);
+    }
+    {
+        let mut list = fill(&log, 500);
+        list = fill(&log, 600);
+        log.borrow_mut().push(8);
+    }
+    let mut total = 0u64;
+    for value in log.borrow().iter() { total = mix(total, *value); }
+    total
+}

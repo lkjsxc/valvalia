@@ -1,0 +1,10 @@
+// expect: trap R0004
+use std::collections::LinkedList;
+
+pub fn probe() -> u64 {
+    let mut list: LinkedList<u64> = LinkedList::new();
+    list.push_back(1);
+    list.push_front(2);
+    let rest = list.split_off(3);
+    rest.len() as u64
+}

@@ -1,0 +1,37 @@
+// expect: value 404373
+use std::collections::LinkedList;
+
+fn mix(total: u64, value: u64) -> u64 { total.wrapping_mul(131).wrapping_add(value) % 1000003 }
+fn fold(mut total: u64, list: &LinkedList<u64>) -> u64 {
+    total = mix(total, list.len() as u64 + 7);
+    for value in list { total = mix(total, *value); }
+    total
+}
+
+pub fn probe() -> u64 {
+    let mut total = 0u64;
+    let mut list = LinkedList::from([1u64, 2, 3]);
+    total = fold(total, &list);
+    list.extend([4u64, 5]);
+    total = fold(total, &list);
+    let mut more = Vec::new();
+    more.push(6u64);
+    more.push(7);
+    list.extend(more);
+    total = fold(total, &list);
+    list.extend(LinkedList::from([8u64, 9]));
+    total = fold(total, &list);
+    let empty: [u64; 0] = [];
+    total = fold(total, &LinkedList::from(empty));
+    let converted: LinkedList<u64> = [10u64, 11].into();
+    total = fold(total, &converted);
+    let doubled: LinkedList<u64> = list.iter().map(|value| *value * 2).collect();
+    total = fold(total, &doubled);
+    let copied: LinkedList<u64> = doubled.iter().copied().rev().collect();
+    total = fold(total, &copied);
+    let collected = LinkedList::<u64>::from_iter(copied);
+    total = fold(total, &collected);
+    let back: Vec<u64> = collected.into_iter().collect();
+    total = mix(total, back.len() as u64);
+    total
+}

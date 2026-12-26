@@ -1,0 +1,19 @@
+// expect: value 17
+use std::collections::LinkedList;
+pub fn probe() -> u64 {
+    let x = 5u64;
+    let mut a: LinkedList<&u64> = LinkedList::new();
+    let mut b: LinkedList<&u64> = LinkedList::new();
+    b.push_back(&x);
+    b.push_front(&x);
+    a.append(&mut b);
+    let c = a.split_off(1);
+    let mut d = c.clone();
+    for v in &d { let _ = **v; }
+    for v in &mut d { let _ = **v; }
+    let mut total = 0u64;
+    for v in d.iter() { total += **v; }
+    total += **d.front().unwrap() + **d.pop_back().as_ref().unwrap_or(&&x);
+    d.clear();
+    total + (a.len() + c.len()) as u64
+}

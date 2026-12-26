@@ -49,6 +49,7 @@ pub mod slice;
 pub mod hash;
 mod hash_map;
 mod hash_set;
+mod linked_list;
 mod vec_deque;
 mod binary_heap;
 mod ordered_map;
@@ -86,6 +87,10 @@ pub mod collections {
     }
     pub use crate::vec_deque::VecDeque;
     pub use crate::binary_heap::BinaryHeap;
+    pub use crate::linked_list::LinkedList;
+    pub mod linked_list {
+        pub use crate::linked_list::{IntoIter, Iter, IterMut, LinkedList};
+    }
     pub mod vec_deque {
         pub use crate::vec_deque::{IntoIter, Iter};
     }
@@ -125,7 +130,7 @@ mod alloc {
         pub use crate::string::{FromUtf8Error, String};
     }
     pub mod collections {
-        pub use crate::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque, btree_map, btree_set, vec_deque};
+        pub use crate::collections::{BTreeMap, BTreeSet, BinaryHeap, LinkedList, VecDeque, btree_map, btree_set, linked_list, vec_deque};
     }
 }
 /// Mathematical constants, rounded to the nearest binary64 value as in Rust.

@@ -1,0 +1,340 @@
+//! A doubly ended list in two vectors. parts[0] holds the front part reversed,
+//! so both ends of the list are vector ends, and parts[1] holds the rest in
+//! order. Popping an empty side first moves half of the other side over.
+//! Complexity unlike Rust: push and pop are amortized O(1) and a single one can
+//! be O(n); append is O(other.len()); split_off is O(n), and so is iter_mut.
+//! The two vectors are one array field: with two fields, moving an element that
+//! holds references from one list into another is refused (E_BORROW).
+use crate::prelude::Option;
+use crate::prelude::Option::{None, Some};
+use crate::iter::{Iterator, IntoIterator, DoubleEndedIterator, ExactSizeIterator};
+use crate::fmt::{Debug, Formatter};
+use crate::hash::{Hash, Hasher};
+use crate::cmp::Ordering;
+
+pub struct LinkedList<T> {
+    parts: [Vec<T>; 2],
+}
+
+impl<T> LinkedList<T> {
+    pub fn new() -> Self { Self { parts: [Vec::new(), Vec::new()] } }
+    pub fn len(&self) -> usize { self.parts[0].len() + self.parts[1].len() }
+    pub fn is_empty(&self) -> bool { self.parts[0].is_empty() && self.parts[1].is_empty() }
+
+    pub fn push_front(&mut self, value: T) { self.parts[0].push(value); }
+    pub fn push_back(&mut self, value: T) { self.parts[1].push(value); }
+    pub fn push_front_mut<'a>(&'a mut self, value: T) -> &'a mut T {
+        self.parts[0].push(value);
+        let last = self.parts[0].len() - 1;
+        &mut self.parts[0][last]
+    }
+    pub fn push_back_mut<'a>(&'a mut self, value: T) -> &'a mut T {
+        self.parts[1].push(value);
+        let last = self.parts[1].len() - 1;
+        &mut self.parts[1][last]
+    }
+    pub fn pop_front(&mut self) -> Option<T> {
+        if self.parts[0].is_empty() {
+            let count = self.parts[1].len() - self.parts[1].len() / 2;
+            let rest = self.parts[1].split_off(count);
+            self.parts[0] = std::mem::replace(&mut self.parts[1], rest);
+            self.parts[0].reverse();
+        }
+        self.parts[0].pop()
+    }
+    pub fn pop_back(&mut self) -> Option<T> {
+        if self.parts[1].is_empty() {
+            let count = self.parts[0].len() - self.parts[0].len() / 2;
+            let rest = self.parts[0].split_off(count);
+            self.parts[1] = std::mem::replace(&mut self.parts[0], rest);
+            self.parts[1].reverse();
+        }
+        self.parts[1].pop()
+    }
+    pub fn front<'a>(&'a self) -> Option<&'a T> {
+        if self.parts[0].is_empty() { self.parts[1].first() } else { self.parts[0].last() }
+    }
+    pub fn back<'a>(&'a self) -> Option<&'a T> {
+        if self.parts[1].is_empty() { self.parts[0].first() } else { self.parts[1].last() }
+    }
+    pub fn front_mut<'a>(&'a mut self) -> Option<&'a mut T> {
+        if self.parts[0].is_empty() { self.parts[1].first_mut() } else { self.parts[0].last_mut() }
+    }
+    pub fn back_mut<'a>(&'a mut self) -> Option<&'a mut T> {
+        if self.parts[1].is_empty() { self.parts[0].first_mut() } else { self.parts[1].last_mut() }
+    }
+    /// Drop the elements one at a time from the front.
+    pub fn clear(&mut self) {
+        while let Some(value) = self.pop_front() {}
+    }
+    /// Move all of other to the back of self, leaving other empty.
+    pub fn append(&mut self, other: &mut Self) {
+        other.parts[0].reverse();
+        let mut front = std::mem::replace(&mut other.parts[0], Vec::new());
+        self.parts[1].append(&mut front);
+        let mut back = std::mem::replace(&mut other.parts[1], Vec::new());
+        self.parts[1].append(&mut back);
+    }
+    /// Keep the first at elements and return the others.
+    pub fn split_off(&mut self, at: usize) -> LinkedList<T> {
+        if at > self.len() { panic!("Cannot split off at a nonexistent index"); }
+        let front = self.parts[0].len();
+        if at <= front {
+            let kept = self.parts[0].split_off(front - at);
+            let head = std::mem::replace(&mut self.parts[0], kept);
+            let tail = std::mem::replace(&mut self.parts[1], Vec::new());
+            LinkedList { parts: [head, tail] }
+        } else {
+            let tail = self.parts[1].split_off(at - front);
+            LinkedList { parts: [Vec::new(), tail] }
+        }
+    }
+    pub fn iter<'a>(&'a self) -> Iter<'a, T> {
+        Iter { head: self.parts[0].as_slice(), tail: self.parts[1].as_slice() }
+    }
+    pub fn iter_mut<'a>(&'a mut self) -> IterMut<'a, T> {
+        if !self.parts[0].is_empty() {
+            self.parts[0].reverse();
+            let mut back = std::mem::replace(&mut self.parts[1], Vec::new());
+            self.parts[0].append(&mut back);
+            self.parts[1] = std::mem::replace(&mut self.parts[0], Vec::new());
+        }
+        IterMut { rest: Some(self.parts[1].as_mut_slice()) }
+    }
+}
+
+impl<T: PartialEq> LinkedList<T> {
+    pub fn contains(&self, value: &T) -> bool {
+        for item in self.iter() {
+            if *item == *value { return true; }
+        }
+        false
+    }
+}
+
+impl<T> Drop for LinkedList<T> {
+    fn drop(&mut self) {
+        while let Some(value) = self.pop_front() {}
+    }
+}
+impl<T> crate::prelude::Default for LinkedList<T> {
+    fn default() -> Self { Self::new() }
+}
+impl<T: Clone> Clone for LinkedList<T> {
+    fn clone_from(&mut self, source: &Self) {
+        let mut rest = source.iter();
+        for value in self.iter_mut() {
+            match rest.next() { Some(from) => value.clone_from(from), None => break }
+        }
+        while self.len() > source.len() { self.pop_back(); }
+        for value in rest { self.push_back(value.clone()); }
+    }
+    fn clone(&self) -> Self {
+        let mut result = Self::new();
+        for value in self.iter() { result.push_back(value.clone()); }
+        result
+    }
+}
+impl<T: PartialEq> PartialEq for LinkedList<T> {
+    fn eq(&self, other: &Self) -> bool {
+        if self.len() != other.len() { return false; }
+        let mut left = self.iter();
+        let mut right = other.iter();
+        while let Some(a) = left.next() {
+            if !(*a == *right.next().unwrap()) { return false; }
+        }
+        true
+    }
+}
+impl<T: Eq> Eq for LinkedList<T> {}
+// The language refuses written PartialOrd and Ord implementations, and a derived
+// one would compare the two vectors. These methods give the method calls only.
+impl<T: PartialOrd> LinkedList<T> {
+    pub fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        self.iter().partial_cmp(other.iter())
+    }
+}
+impl<T: Ord> LinkedList<T> {
+    pub fn cmp(&self, other: &Self) -> Ordering {
+        self.iter().cmp(other.iter())
+    }
+}
+impl<T: Hash> Hash for LinkedList<T> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_usize(self.len());
+        for value in self.iter() { value.hash(&mut *state); }
+    }
+}
+impl<T: Debug> Debug for LinkedList<T> {
+    fn fmt(&self, formatter: &mut Formatter) -> crate::fmt::Result {
+        let mut list = formatter.debug_list();
+        for value in self.iter() { list.entry(value); }
+        list.finish()
+    }
+}
+
+impl<T> crate::iter::FromIterator<T> for LinkedList<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
+        let mut result = Self::new();
+        for value in values { result.push_back(value); }
+        result
+    }
+}
+impl<T> crate::iter::Extend<T> for LinkedList<T> {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, values: I) {
+        for value in values { self.push_back(value); }
+    }
+}
+impl<T, const N: usize> crate::convert::From<[T; N]> for LinkedList<T> {
+    fn from(values: [T; N]) -> Self {
+        Self { parts: [Vec::new(), Vec::from_array(values)] }
+    }
+}
+
+/// What is left of the two parts: `head` is still reversed.
+pub struct Iter<'a, T> {
+    head: &'a [T],
+    tail: &'a [T],
+}
+impl<'a, T> Iterator for Iter<'a, T> {
+    type Item = &'a T;
+    fn next(&mut self) -> Option<&'a T> {
+        let head = self.head;
+        if !head.is_empty() {
+            let last = head.len() - 1;
+            self.head = &head[..last];
+            return Some(&head[last]);
+        }
+        let tail = self.tail;
+        if tail.is_empty() { return None; }
+        self.tail = &tail[1..];
+        Some(&tail[0])
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.head.len() + self.tail.len()) }
+}
+impl<'a, T> DoubleEndedIterator for Iter<'a, T> {
+    fn next_back(&mut self) -> Option<&'a T> {
+        let tail = self.tail;
+        if !tail.is_empty() {
+            let last = tail.len() - 1;
+            self.tail = &tail[..last];
+            return Some(&tail[last]);
+        }
+        let head = self.head;
+        if head.is_empty() { return None; }
+        self.head = &head[1..];
+        Some(&head[0])
+    }
+}
+impl<'a, T> ExactSizeIterator for Iter<'a, T> {
+    fn len(&self) -> usize { self.head.len() + self.tail.len() }
+}
+impl<'a, T> Clone for Iter<'a, T> {
+    fn clone(&self) -> Self { Self { head: self.head, tail: self.tail } }
+}
+impl<'a, T> crate::prelude::Default for Iter<'a, T> {
+    fn default() -> Self { Self { head: &[], tail: &[] } }
+}
+
+/// Elements not yet handed out, shown as Rust shows an iterator over a list.
+struct Rest<'a, T> {
+    head: &'a [T],
+    tail: &'a [T],
+}
+impl<'a, T: Debug> Debug for Rest<'a, T> {
+    fn fmt(&self, formatter: &mut Formatter) -> crate::fmt::Result {
+        let mut list = formatter.debug_list();
+        let mut index = self.head.len();
+        while index > 0 { index -= 1; list.entry(&self.head[index]); }
+        for value in self.tail { list.entry(value); }
+        list.finish()
+    }
+}
+impl<'a, T: Debug> Debug for Iter<'a, T> {
+    fn fmt(&self, formatter: &mut Formatter) -> crate::fmt::Result {
+        let rest = Rest { head: self.head, tail: self.tail };
+        let count = self.len();
+        formatter.debug_tuple("Iter").field(&rest).field(&count).finish()
+    }
+}
+
+/// The elements not yet handed out, in one slice; iter_mut joins the parts first.
+/// An iterator over two slices is refused (E_BORROW).
+pub struct IterMut<'a, T> { rest: Option<&'a mut [T]> }
+impl<'a, T> Iterator for IterMut<'a, T> {
+    type Item = &'a mut T;
+    fn next(&mut self) -> Option<&'a mut T> {
+        let rest = self.rest.take()?;
+        if rest.is_empty() { return None; }
+        let (one, others) = rest.split_at_mut(1);
+        self.rest = Some(others);
+        Some(&mut one[0])
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.len()) }
+}
+impl<'a, T> DoubleEndedIterator for IterMut<'a, T> {
+    fn next_back(&mut self) -> Option<&'a mut T> {
+        let rest = self.rest.take()?;
+        let count = rest.len();
+        if count == 0 { return None; }
+        let (others, one) = rest.split_at_mut(count - 1);
+        self.rest = Some(others);
+        Some(&mut one[0])
+    }
+}
+impl<'a, T> ExactSizeIterator for IterMut<'a, T> {
+    fn len(&self) -> usize {
+        match &self.rest { Some(rest) => rest.len(), None => 0 }
+    }
+}
+impl<'a, T> crate::prelude::Default for IterMut<'a, T> {
+    fn default() -> Self { Self { rest: None } }
+}
+impl<'a, T: Debug> Debug for IterMut<'a, T> {
+    fn fmt(&self, formatter: &mut Formatter) -> crate::fmt::Result {
+        let tail: &[T] = match &self.rest { Some(rest) => &rest[..], None => &[] };
+        let rest = Rest { head: &[], tail };
+        let count = self.len();
+        formatter.debug_tuple("IterMut").field(&rest).field(&count).finish()
+    }
+}
+
+pub struct IntoIter<T> { list: LinkedList<T> }
+impl<T> Iterator for IntoIter<T> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> { self.list.pop_front() }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.list.len()) }
+}
+impl<T> DoubleEndedIterator for IntoIter<T> {
+    fn next_back(&mut self) -> Option<T> { self.list.pop_back() }
+}
+impl<T> ExactSizeIterator for IntoIter<T> {
+    fn len(&self) -> usize { self.list.len() }
+}
+impl<T: Clone> Clone for IntoIter<T> {
+    fn clone(&self) -> Self { Self { list: self.list.clone() } }
+}
+impl<T> crate::prelude::Default for IntoIter<T> {
+    fn default() -> Self { Self { list: LinkedList::new() } }
+}
+impl<T: Debug> Debug for IntoIter<T> {
+    fn fmt(&self, formatter: &mut Formatter) -> crate::fmt::Result {
+        formatter.debug_tuple("IntoIter").field(&self.list).finish()
+    }
+}
+
+impl<T> IntoIterator for LinkedList<T> {
+    type Item = T;
+    type IntoIter = IntoIter<T>;
+    fn into_iter(self) -> IntoIter<T> { IntoIter { list: self } }
+}
+impl<'a, T> IntoIterator for &'a LinkedList<T> {
+    type Item = &'a T;
+    type IntoIter = Iter<'a, T>;
+    fn into_iter(self) -> Iter<'a, T> { self.iter() }
+}
+impl<'a, T> IntoIterator for &'a mut LinkedList<T> {
+    type Item = &'a mut T;
+    type IntoIter = IterMut<'a, T>;
+    fn into_iter(self) -> IterMut<'a, T> { self.iter_mut() }
+}
