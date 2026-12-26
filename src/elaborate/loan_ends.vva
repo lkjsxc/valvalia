@@ -612,12 +612,13 @@ impl Placer<'_> {
         if let Op::Assign { place, .. } = op { held.set(place.local, true); }
         if let Some(local) = defined(op) { held.set(local, true); }
     }
-    /// A fork reads the two calls that follow it as one operation.
-    fn forks(&self) -> bool {
-        let count = self.body.len();
-        matches!(self.body[count - 1usize].op, Op::Par)
-            || count > 1usize && matches!(self.body[count - 2usize].op, Op::Par)
-    }
+}
+
+/// A fork and its two direct calls must stay adjacent.
+fn fork_pending(body: &[ir::Instruction]) -> bool {
+    let count = body.len();
+    count > 0usize && matches!(body[count - 1usize].op, Op::Par)
+        || count > 1usize && matches!(body[count - 2usize].op, Op::Par)
 }
 
 fn emptied(body: &[ir::Instruction], kinds: &[u8], ends: &Ends) -> BTreeMap<usize, Vec<usize>> {
@@ -664,7 +665,7 @@ fn place_ends(body: Vec<ir::Instruction>, params: usize, mut placer: Placer<'_>)
         placer.control(at, &instruction.op);
         placer.update(&instruction.op);
         late.extend_from_slice(&ends.after[at]);
-        if placer.forks() { continue; }
+        if fork_pending(&placer.body) { continue; }
         placer.end(&late, &instruction);
         late.clear();
     }
@@ -684,7 +685,10 @@ impl Builder<'_, '_> {
         for instruction in body {
             moved.points.push(self.function.body.len());
             if let Op::Call { dst, function, args } = &instruction.op {
-                let positions = self.compiler.shared_ties.get(function).cloned();
+                // The checker rejects exclusive results in either arm. Leave
+                // the fork intact so it can diagnose the result at the fork.
+                let positions = if fork_pending(&self.function.body) { None }
+                    else { self.compiler.shared_ties.get(function).cloned() };
                 if let Some(positions) = positions {
                     let mut held = Vec::new();
                     for position in positions {

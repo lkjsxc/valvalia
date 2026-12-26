@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 8
+// An exclusive result inside a record is also forbidden in the second arm.
+struct Held<'a> { value: &'a mut i32 }
+fn hold<'a>(n: &'a mut i32, _by: &'a i32) -> Held<'a> { Held { value: n } }
+fn other() -> i32 { 1 }
+pub fn probe() -> i32 {
+    let mut n = 40; let by = 1;
+    let pair = par { other(), hold(&mut n, &by) };
+    pair.0 + *pair.1.value
+}

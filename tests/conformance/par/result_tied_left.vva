@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// A shared lifetime input cannot turn an exclusive result into a legal par result.
+fn same<'a>(n: &'a mut i32, _by: &'a i32) -> &'a mut i32 { n }
+fn other() -> i32 { 1 }
+pub fn probe() -> i32 {
+    let mut n = 40; let by = 1;
+    let pair = par { same(&mut n, &by), other() };
+    *pair.0 + pair.1
+}

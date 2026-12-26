@@ -1,0 +1,10 @@
+// expect: value 42
+// The exclusive result is a direct input when the call runs before the fork.
+fn same<'a>(n: &'a mut i32, _by: &'a i32) -> &'a mut i32 { n }
+fn bump(n: &mut i32) -> i32 { *n += 1; *n }
+fn read(n: &i32) -> i32 { *n }
+pub fn probe() -> i32 {
+    let mut n = 40; let by = 1;
+    let pair = par { bump(same(&mut n, &by)), read(&by) };
+    pair.0 + pair.1
+}
