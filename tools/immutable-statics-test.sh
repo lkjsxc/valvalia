@@ -113,17 +113,39 @@ local "value" 3 let
 @3:1 return 1
 endfn
 IR
-for name in layout write effect; do
+cat "$work/header" - > "$work/enum.vvair" <<'IR'
+type "Choice" enum copy
+variant "None"
+variant "Some" "0" 3
+endtype
+type "shared Choice" ref shared 7
+fn "probe" 0 3
+local "storage" 8 let
+local "value" 3 let
+@1:1 image-ref 0 "data" "01000000000000002a00000000000000"
+@2:1 int 1 42
+@3:1 drop 0
+@4:1 return 1
+endfn
+IR
+for engine in native interpreter; do
+    value=$("$compiler" run "$work/enum.vvair" --engine "$engine" --no-store 2> "$work/error") || fail "direct enum IR $engine"
+    [[ $value == 42 ]] || fail "direct enum IR $engine expected 42"
+done
+# A tag beyond the variants, and a payload that its variant does not have.
+sed 's/"0100000000000000/"0200000000000000/' "$work/enum.vvair" > "$work/tag.vvair"
+sed 's/"0100000000000000/"0000000000000000/' "$work/enum.vvair" > "$work/payload.vvair"
+for name in layout write effect tag payload; do
     status=0
     "$compiler" check "$work/$name.vvair" --no-store > "$work/output" 2> "$work/error" || status=$?
     [[ $status == 1 && ! -s $work/output ]] || fail "forged IR $name admitted"
     case $name in
-        layout) grep -Fq 'E_IMAGE_DATA image initializer does not match its declared type' "$work/error" ;;
+        layout|tag|payload) grep -Fq 'E_IMAGE_DATA image initializer does not match its declared type' "$work/error" ;;
         write) grep -Eq 'E_(BORROW|MUTABILITY).*immutable' "$work/error" ;;
         effect) grep -Fq 'E_IMAGE_DATA type requires storage outside immutable image data' "$work/error" ;;
     esac || fail "forged IR $name exact cause"
 done
-printf 'ok immutable statics: %s source/IR values, %s located refusals, 2 direct IR values, 3 forged IR refusals\n' \
+printf 'ok immutable statics: %s source/IR values, %s located refusals, 4 direct IR values, 5 forged IR refusals\n' \
     "$source_values" "$refusals"
 [[ -z $rustc ]] || printf 'ok Rust 2021 opt0/opt3: %s matching values, %s matching refusals, %s valvalia boundaries\n' \
     "$rust_values" "$rust_refusals" "$rust_boundaries"

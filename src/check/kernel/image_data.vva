@@ -19,6 +19,9 @@ fn allowed(program: &Program, root: usize) -> bool {
             TypeKind::Struct { fields, .. } => {
                 for field in fields { pending.push(field.ty); }
             }
+            TypeKind::Enum { variants, .. } => {
+                for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
+            }
             TypeKind::Array { inner, .. } => pending.push(*inner),
             TypeKind::Ref { inner, mutable: false } => match program.types[*inner].kind {
                 TypeKind::Str => {}
@@ -45,6 +48,16 @@ fn initializer(program: &Program, ty: usize, bytes: &[u8]) -> Option<()> {
             }
             TypeKind::Struct { fields, .. } => {
                 if !crate::ir::image_marker(bytes, &mut at) { return None; }
+                let mut field = fields.len();
+                while field != 0usize {
+                    field -= 1usize;
+                    pending.push((fields[field].ty, 1usize));
+                }
+            }
+            TypeKind::Enum { variants, .. } => {
+                let tag = crate::ir::image_word(bytes, &mut at)?;
+                if tag >= variants.len() as u64 { return None; }
+                let fields = &variants[tag as usize].fields;
                 let mut field = fields.len();
                 while field != 0usize {
                     field -= 1usize;

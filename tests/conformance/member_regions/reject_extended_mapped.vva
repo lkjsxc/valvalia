@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// The closure returns views of the slice itself.
+fn names<'a>(rows: &[String], one: &'a String) -> Vec<&'a String> {
+    let mut all = vec![one]; all.extend(rows.iter().map(|row| row)); all
+}
+pub fn probe() -> usize { let one = String::new(); names(&[], &one).len() }

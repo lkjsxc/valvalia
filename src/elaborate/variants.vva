@@ -1,25 +1,18 @@
 //! Source variant shapes and declaration-ordered enum payload construction.
-use super::{Builder, ExpressionContext, Result, a, err, ir};
+use super::{Builder, Compiler, ExpressionContext, Result, a, err, ir};
 use std::collections::BTreeMap;
 
-impl Builder<'_, '_> {
-    pub(super) fn enum_definition(&self, ty: usize, span: a::Span) -> Result<usize> {
-        let declaration = self.nominal_declaration(ty, span)?;
-        match self.compiler.source.declarations[declaration].item {
-            a::Item::Enum(index) => Ok(index),
-            _ => Err(err(span, "E_TYPE", "variant requires an enum declaration")),
-        }
-    }
-
+impl Compiler<'_> {
+    /// The variant that a path names below its enum.
     pub(super) fn variant_name(&self, path: &a::Path) -> Option<String> {
         let owner = if let Some(declaration) = path.declaration {
             if !matches!(
-                self.compiler.source.declarations[declaration].item,
+                self.source.declarations[declaration].item,
                 a::Item::Enum(_) | a::Item::Alias(_)
             ) {
                 return None;
             }
-            self.compiler.source.declarations[declaration].name.as_str()
+            self.source.declarations[declaration].name.as_str()
         } else if path.name.starts_with("Self::") {
             "Self"
         } else {
@@ -39,6 +32,18 @@ impl Builder<'_, '_> {
             Some(name.to_string())
         }
     }
+}
+
+impl Builder<'_, '_> {
+    pub(super) fn enum_definition(&self, ty: usize, span: a::Span) -> Result<usize> {
+        let declaration = self.nominal_declaration(ty, span)?;
+        match self.compiler.source.declarations[declaration].item {
+            a::Item::Enum(index) => Ok(index),
+            _ => Err(err(span, "E_TYPE", "variant requires an enum declaration")),
+        }
+    }
+
+    pub(super) fn variant_name(&self, path: &a::Path) -> Option<String> { self.compiler.variant_name(path) }
 
     pub(super) fn variant_style(
         &self,

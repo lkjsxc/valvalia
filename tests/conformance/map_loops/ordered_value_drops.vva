@@ -1,0 +1,35 @@
+// expect: value 6
+// witness: {}
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+struct Value { id: usize, log: Rc<RefCell<Vec<usize>>> }
+impl Drop for Value {
+    fn drop(&mut self) { self.log.borrow_mut().push(self.id); }
+}
+
+pub fn probe() -> usize {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut map = BTreeMap::new();
+    for k in [4usize, 2, 1, 5, 3, 6] {
+        map.insert(k, Value { id: k, log: log.clone() });
+    }
+    drop(map.remove(&4));
+    {
+        let mut cursor = map.values_mut();
+        let a = cursor.next().unwrap();
+        let b = cursor.next_back().unwrap();
+        a.id *= 10;
+        b.id *= 10;
+    }
+    assert_eq!(*log.borrow(), vec![4usize]);
+    for k in [1usize, 2, 3, 5, 6] {
+        let expected = if k == 1 || k == 6 { k * 10 } else { k };
+        assert_eq!(map[&k].id, expected);
+    }
+    drop(map);
+    let events = log.borrow();
+    assert_eq!(*events, vec![4usize, 10, 2, 3, 5, 60]);
+    events.len()
+}

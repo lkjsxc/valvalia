@@ -2058,6 +2058,7 @@ impl super::Builder<'_, '_> {
             return Err(err(span, "E_TYPE", "method implementation arguments disagree with its receiver"));
         }
         self.compiler.implementation_bounds(owner, &substitutions)?;
+        if let Some(values) = self.lent_values(expression, index, target, base, span)? { return Ok(values); }
         self.source_method_with_application(
             target,
             base,

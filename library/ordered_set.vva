@@ -33,6 +33,10 @@ impl<T: Ord> BTreeSet<T> {
     pub fn remove<Q: Ord + ?Sized>(&mut self, value: &Q) -> bool where T: Borrow<Q> {
         self.entries.remove(value).is_some()
     }
+    /// Removes the value that equals this one, and returns the stored value.
+    pub fn take<Q: Ord + ?Sized>(&mut self, value: &Q) -> Option<T> where T: Borrow<Q> {
+        match self.entries.remove_entry(value) { Option::Some((stored, _)) => Option::Some(stored), Option::None => Option::None }
+    }
     pub fn clear(&mut self) {
         self.entries.clear();
     }

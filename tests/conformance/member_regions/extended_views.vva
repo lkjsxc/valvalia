@@ -1,0 +1,38 @@
+// expect: value 0
+// `extend` stores the items of an iterator, not the storage that it reads them from.
+use std::collections::{BTreeMap, HashSet, VecDeque};
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Edit<'a> { Keep(&'a str), Add(&'a str) }
+struct Diff<'a> { before: Vec<&'a str>, after: Vec<&'a str> }
+impl<'a> Diff<'a> {
+    fn lines(&self) -> Vec<&'a str> { let mut all = Vec::new(); all.extend(self.before[1..].iter().copied()); all }
+    fn edits(&self) -> Vec<Edit<'a>> {
+        let mut all = Vec::new();
+        all.extend(self.before.iter().map(|line| Edit::Keep(line)));
+        all.extend(self.after.iter().map(|line| Edit::Add(line)));
+        all
+    }
+}
+fn copy<'a>(rows: &[&'a str]) -> Vec<&'a str> { let mut all = Vec::new(); all.extend(rows.iter().copied()); all }
+fn queue<'a>(rows: &[&'a str]) -> VecDeque<&'a str> { let mut all = VecDeque::new(); all.extend(rows.iter().copied()); all }
+fn names<'a>(rows: &[&'a str]) -> HashSet<&'a str> { let mut all = HashSet::new(); all.extend(rows.iter().copied()); all }
+fn sizes<'a>(rows: &[&'a str]) -> BTreeMap<&'a str, usize> {
+    let mut all = BTreeMap::new(); all.extend(rows.iter().map(|row| (*row, row.len()))); all
+}
+fn refs<'a>(rows: &'a [String]) -> Vec<&'a String> { let mut all = Vec::new(); all.extend(rows.iter()); all }
+pub fn probe() -> i32 {
+    let text = String::from("one two");
+    let mut kept: Vec<&str> = Vec::new();
+    // The slice ends before the text that its items view.
+    { let rows: Vec<&str> = text.split(' ').collect(); kept.extend(rows.iter().copied()); }
+    if kept != vec!["one", "two"] { return 1; }
+    let (all, edits) = {
+        let diff = Diff { before: text.split(' ').collect(), after: vec!["three"] };
+        (diff.lines(), diff.edits())
+    };
+    if all != vec!["two"] || edits != vec![Edit::Keep("one"), Edit::Keep("two"), Edit::Add("three")] { return 2; }
+    let (row, line, set, map) = { let rows = kept.clone(); (copy(&rows), queue(&rows), names(&rows), sizes(&rows)) };
+    if row.len() != 2 || line[1] != "two" || !set.contains("one") || map["two"] != 3 { return 3; }
+    if refs(&[text.clone()])[0].len() != 7 { return 4; }
+    0
+}

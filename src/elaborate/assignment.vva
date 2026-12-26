@@ -180,6 +180,7 @@ impl Builder<'_, '_> {
                 written,
                 loops,
                 label: None,
+                lent_call: None,
                 reachable: self.reachable,
             };
             let result = match probe.place_with_mutability(expression, true) {
