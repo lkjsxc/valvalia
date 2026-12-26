@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// One type parameter has one region, so the item keeps both owners lent.
+fn second<I: Iterator>(_a: &mut I, b: &mut I) -> Option<I::Item> { b.next() }
+pub fn probe() -> i32 {
+    let (mut p, mut q) = ([1], [2]);
+    let item = second(&mut p.iter_mut(), &mut q.iter_mut()).unwrap();
+    p[0] = 5; *item += 1; p[0]
+}

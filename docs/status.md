@@ -220,8 +220,10 @@
   also in `for`; iterator
   `size_hint`, `fuse`, `nth_back`, `by_ref`, `is_sorted` and item-by-item comparison.
   [Cases](../tests/conformance/library_slice4/) ·
-  [float witness](../tools/float-functions-witness.sh). Adapters on the mutable map
-  cursors and user iterators as the argument of `zip` or `chain` remain open.
+  [float witness](../tools/float-functions-witness.sh). A borrowed `iter_mut` hands its
+  items on, a BTreeMap's mutable cursors reverse, and `std::iter` has its
+  [constructors](../tests/conformance/library_slice6/). Adapters on the mutable map
+  cursors remain open.
 - [`Rc<T>`](language.md#shared-ownership) shares, compares and counts handles, and lends or
   returns its value while one handle is left. `Weak<T>` observes it without keeping it.
   Both also hold a `dyn Trait`. [Cases](../tests/conformance/rc/)

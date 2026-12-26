@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// Both inputs have the region of the result, so both stay lent, whichever one it is.
+use std::slice::IterMut;
+fn one<'a, 'b>(x: &'a mut IterMut<'b, i32>, _y: &'a mut IterMut<'b, i32>) -> &'a mut IterMut<'b, i32> { x }
+pub fn probe() -> i32 { let (mut p, mut q) = ([1], [2]); let (mut x, mut y) = (p.iter_mut(), q.iter_mut());
+    let lent = one(&mut x, &mut y); y.next(); lent.next(); 0 }

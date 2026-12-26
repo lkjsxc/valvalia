@@ -963,6 +963,61 @@ impl Compiler<'_> {
         }
     }
 
+    /// Whether a body can show that it hands on the whole of one `&mut T`, so that a
+    /// caller still knows what that `T` holds. The signature says only that the result
+    /// is part of it. Every leaf has one exclusive source, so no source is dropped. A
+    /// second input can share a region of the result or of `T` without being a source;
+    /// an exact result would forget that tie.
+    pub(super) fn refinable(&self, source: &a::Function, locals: &[ir::Local], result: usize, leaves: &[ir::ReturnLeaf]) -> bool {
+        let mut whole = false;
+        let mut from: Option<usize> = None;
+        for leaf in leaves {
+            let ir::LeafOrigin::Inputs { inputs, exact: false } = &leaf.origin else { return false; };
+            if inputs.len() != 1usize { return false; }
+            let Some(output) = crate::check::projected_type(&self.types, result, &leaf.projections) else { return false; };
+            if !matches!(self.types[output].kind, ir::TypeKind::Ref { mutable: true, .. }) { return false; }
+            let input = &inputs[0usize];
+            if from.is_some_and(|index| index != input.index) { return false; }
+            from = Some(input.index);
+            if crate::check::projected_type(&self.types, locals[input.index].ty, &input.projections) == Some(output) { whole = true; }
+        }
+        let Some(from) = from else { return false; };
+        if !whole || crate::check::reference_paths(&self.types, locals[from].ty).len() != 1usize { return false; }
+        for index in 0..source.params.len() {
+            if index != from && self.has_view(locals[index].ty) && !self.unrelated(source, index) { return false; }
+        }
+        true
+    }
+
+    /// Whether an input has a type parameter of the function itself as its type, which
+    /// neither the result nor another input mentions, and whose bounds name no lifetime.
+    fn unrelated(&self, source: &a::Function, index: usize) -> bool {
+        let a::Type::Path(path) = &self.source.types[source.params[index].ty].kind else { return false; };
+        let Some(parameter) = source.generics.iter().find(|parameter| !parameter.lifetime && parameter.name == path.name)
+            else { return false; };
+        if parameter.bounds.iter().any(|bound| !self.lifetimes(*bound).is_empty()) { return false; }
+        if !source.predicates.is_empty() || self.mentions(source.result, &path.name) { return false; }
+        for other in 0..source.params.len() {
+            if other != index && self.mentions(source.params[other].ty, &path.name) { return false; }
+        }
+        true
+    }
+    fn mentions(&self, ty: a::TypeId, name: &str) -> bool {
+        let mut pending = vec![ty];
+        while let Some(ty) = pending.pop() {
+            match &self.source.types[ty].kind {
+                a::Type::Ref { inner, .. } | a::Type::Slice(inner) | a::Type::Array { inner, .. } => pending.push(*inner),
+                a::Type::Tuple(types) => pending.extend_from_slice(types),
+                a::Type::Path(path) if path.qualification.is_none() => {
+                    if path.name.as_str().split("::").next() == Some(name) { return true; }
+                    pending.extend_from_slice(&path.args);
+                }
+                _ => return true,
+            }
+        }
+        false
+    }
+
     /// Whether a lifetime applied to the family outlives the named one, or the reverse.
     fn applied_outlives(&self, source_index: usize, family: &str, name: &str, outer: bool) -> bool {
         let applications = crate::generics::trait_lifetimes::applications(self.source, source_index);
@@ -1252,6 +1307,42 @@ impl Compiler<'_> {
         if crate::check::takes(&self.types, locals, source.params.len(), &slot) { Some(slot) } else { None }
     }
 
+    /// The places behind an exclusive input that can hold the exclusive views of a type
+    /// family. The body shows which one a result leaves, or which deeper one: with
+    /// `I = &mut J` the view lies below `I` itself. A callable can make its result from
+    /// any family. A named region has no such place, as its own signature shows it.
+    /// A family that the inputs hold twice has one region for both, so a result keeps
+    /// both lent, whichever one the body uses.
+    fn family_slots(&self, source_index: usize, source: &a::Function, locals: &[ir::Local], result: usize,
+        output: &Leaf, made: bool) -> Vec<ir::InputLeaf> {
+        let mut slots = Vec::new();
+        let output = self.defined_label(source_index, source, result, output);
+        let (Label::Parameter(name, _) | Label::Associated(name, _)) = &output else { return slots; };
+        let mut places: BTreeMap<String, (usize, Vec<ir::Projection>)> = BTreeMap::new();
+        let mut twice: BTreeSet<String> = BTreeSet::new();
+        for (index, parameter) in source.params.iter().enumerate() {
+            for leaf in self.signature_leaf_inventory(source, source_index, parameter.ty, locals[index].ty, LeafPurpose::Regions) {
+                let (Label::Parameter(owner, relative) | Label::Associated(owner, relative)) = &leaf.label else { continue; };
+                let root = owner.as_str().split("::").next().unwrap_or(owner.as_str()).to_string();
+                if relative.len() > leaf.path.len() { twice.insert(root); continue; }
+                let place = (index, leaf.path[..leaf.path.len() - relative.len()].to_vec());
+                let moved = match places.get(&root) { Some(known) => *known != place, None => false };
+                if moved { twice.insert(root); } else { places.insert(root, place); }
+            }
+        }
+        for (index, parameter) in source.params.iter().enumerate() {
+            for leaf in self.signature_leaf_inventory(source, source_index, parameter.ty, locals[index].ty, LeafPurpose::Regions) {
+                if !leaf.borrowed || !leaf.mutable || !leaf.mutable_storage { continue; }
+                let (Label::Parameter(owner, _) | Label::Associated(owner, _)) = &leaf.label else { continue; };
+                if twice.contains(&owner.as_str().split("::").next().unwrap_or(owner.as_str()).to_string()) { continue; }
+                if made || leaf.label == output || name.as_str().starts_with(&format!("{owner}::")) {
+                    slots.push(ir::InputLeaf { index, projections: leaf.path });
+                }
+            }
+        }
+        slots
+    }
+
     /// `Self::Item` stands for the type that the implementation gives it, whose
     /// leaf at the same path names the parameter or lifetime that owns it.
     fn defined_label(&self, source_index: usize, source: &a::Function, result: usize, leaf: &Leaf) -> Label {
@@ -1413,6 +1504,13 @@ impl Compiler<'_> {
                     }
                 }
                 let elided = matches!(leaf.label, Label::Elided { .. });
+                if leaf.mutable {
+                    let made = produced.contains(&leaf.label);
+                    for slot in self.family_slots(source_index, source, locals, result, &leaf, made) {
+                        fallback.push(ir::ReturnLeaf { store: None, separated: false, projections: leaf.path.clone(),
+                            origin: ir::LeafOrigin::Taken(slot) });
+                    }
+                }
                 let slot = if leaf.mutable && matching.is_empty() && !elided {
                     self.taken_slot(source_index, source, locals, result, &leaf)
                 } else { None };

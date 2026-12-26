@@ -1,0 +1,10 @@
+// expect: value 1
+// witness: {}
+// An item lives across the loop that takes the others.
+pub fn probe() -> i32 {
+    let mut items = vec![1, 2, 3];
+    let mut each = items.iter_mut();
+    let first = each.next().unwrap();
+    while let Some(item) = each.next() { *item += 1; }
+    *first
+}
