@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// diagnostic: 8:5: E_BORROW v.*[$]: access conflicts with exclusive borrow retained for 'a (created at 6:5)
+// As kept_named.vva, but the kept item is dead and still lent for 'a.
+fn f<'a>(v: &'a mut Vec<i64>) {
+    let mut m: Option<&'a mut i64> = None;
+    for x in v.iter_mut() { if *x > 4 { m = Some(x); } }
+    if let Some(x) = m { *x = 2; }
+    v[0] = 1;
+}
+pub fn probe() -> i64 { let mut v = vec![4i64, 5]; f(&mut v); v[0] }
