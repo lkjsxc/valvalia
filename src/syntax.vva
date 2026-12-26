@@ -945,6 +945,20 @@ fn cfg_value(args: &[String], span: Span, configuration: BuildConfiguration) -> 
     Ok(value)
 }
 
+/// Only declaration bounds can introduce a projection predicate.
+enum BoundSubject {
+    Parameter(String, Span),
+    Written(TypeId),
+    Other,
+}
+
+struct MemberBound {
+    name: String,
+    site: Span,
+    span: Span,
+    bounds: Vec<TypeId>,
+}
+
 enum TypeFrame {
     Parse,
     QualifiedReceiver { span: Span },
@@ -2582,8 +2596,8 @@ impl Parser {
         if self.take("type") {
             let span = self.tokens[self.at - 1].span;
             let name = self.ident()?;
-            let mut generics = self.generics()?;
-            let predicates = self.where_clause(&mut generics)?;
+            let (mut generics, mut predicates) = self.generics()?;
+            predicates.extend_from_slice(&self.where_clause(&mut generics)?);
             self.expect("=")?;
             let ty = self.ty()?;
             self.expect(";")?;
@@ -2812,6 +2826,11 @@ impl Parser {
         Ok(args)
     }
     fn bounds(&mut self) -> Result<Vec<TypeId>, Diagnostic> {
+        self.bounds_on(BoundSubject::Other, &mut Vec::new())
+    }
+
+    fn bounds_on(&mut self, subject: BoundSubject, predicates: &mut Vec<WherePredicate>)
+        -> Result<Vec<TypeId>, Diagnostic> {
         let mut bounds = Vec::new();
         loop {
             let span = self.token().span;
@@ -2828,7 +2847,37 @@ impl Parser {
                 }), span)
             } else if self.is("for") {
                 self.higher_ranked_bound()?
-            } else { self.ty()? };
+            } else {
+                let mut members = Vec::new();
+                let bound = self.type_with_members(false, !matches!(&subject, BoundSubject::Other), &mut members)?;
+                if !members.is_empty() {
+                    // I: Source<A, Out: P> has a second, ordinary predicate
+                    // <I as Source<A>>::Out: P. Keep the trait application
+                    // so a second bound with its own Out cannot capture it.
+                    let receiver = match &subject {
+                        BoundSubject::Written(target) => *target,
+                        BoundSubject::Parameter(name, site) => self.add_type(Type::Path(Path {
+                            qualification: None, bindings: Vec::new(), declaration: None,
+                            name: name.clone(), args: Vec::new(),
+                        }), *site),
+                        BoundSubject::Other => unreachable!(),
+                    };
+                    let Type::Path(mut owner) = self.program.types[bound].kind.clone() else {
+                        return Err(Diagnostic::new(span, "E_PARSE", "associated bound requires a trait path"));
+                    };
+                    owner.bindings.clear();
+                    let owner_span = self.program.types[bound].span;
+                    for member in members {
+                        let trait_ty = self.add_type(Type::Path(owner.clone()), owner_span);
+                        let target = self.add_type(Type::Path(Path {
+                            qualification: Some(QualifiedPath { receiver, trait_ty: Some(trait_ty), member_span: member.site }),
+                            bindings: Vec::new(), declaration: None, name: member.name, args: Vec::new(),
+                        }), member.span);
+                        predicates.push(WherePredicate { target, bounds: member.bounds, span: member.span });
+                    }
+                }
+                bound
+            };
             if self.macro_type_materialization(bound) {
                 return Err(Diagnostic::new(span, "E_MACRO_EXPANSION", "type captures cannot be used as trait bounds"));
             }
@@ -2841,10 +2890,11 @@ impl Parser {
         }
         Ok(bounds)
     }
-    fn generics(&mut self) -> Result<Vec<GenericParam>, Diagnostic> {
+    fn generics(&mut self) -> Result<(Vec<GenericParam>, Vec<WherePredicate>), Diagnostic> {
         let mut params = Vec::new();
+        let mut predicates = Vec::new();
         if !self.take("<") {
-            return Ok(params);
+            return Ok((params, predicates));
         }
         while !self.at_gt() {
             let span = self.token().span;
@@ -2870,7 +2920,7 @@ impl Parser {
                 self.at += 1usize;
                 Vec::new()
             } else if self.take(":") {
-                self.bounds()?
+                self.bounds_on(BoundSubject::Parameter(name.clone(), span), &mut predicates)?
             } else {
                 Vec::new()
             };
@@ -2892,7 +2942,7 @@ impl Parser {
             }
         }
         self.gt()?;
-        Ok(params)
+        Ok((params, predicates))
     }
     fn where_clause(&mut self, generics: &mut [GenericParam]) -> Result<Vec<WherePredicate>, Diagnostic> {
         let mut outlives = Vec::new();
@@ -2951,7 +3001,7 @@ impl Parser {
                         "a higher-ranked where predicate requires one trait bound"));
                 }
                 vec![bound]
-            } else { self.bounds()? };
+            } else { self.bounds_on(BoundSubject::Written(target), &mut predicates)? };
             let mut found = false;
             let mut i = 0;
             while i < generics.len() {
@@ -3096,6 +3146,11 @@ impl Parser {
     }
 
     fn type_with_storage(&mut self, image_storage: bool) -> Result<TypeId, Diagnostic> {
+        self.type_with_members(image_storage, false, &mut Vec::new())
+    }
+
+    fn type_with_members(&mut self, image_storage: bool, allow_members: bool, members: &mut Vec<MemberBound>)
+        -> Result<TypeId, Diagnostic> {
         let mut frames = vec![TypeFrame::Parse];
         let mut value = 0;
         while let Some(frame) = frames.pop() {
@@ -3509,6 +3564,9 @@ impl Parser {
                         } else {
                             path.args.push(value);
                         }
+                    } else if frames.is_empty() && !members.is_empty()
+                        && (self.token().kind == TokenKind::Lifetime || self.token().kind == TokenKind::Number || self.is("{")) {
+                        return Err(self.err("positional arguments must precede associated type constraints"));
                     } else if self.token().kind == TokenKind::Lifetime {
                         let lifetime_span = self.token().span;
                         let name = self.token().text.clone();
@@ -3539,6 +3597,14 @@ impl Parser {
                         self.program.constant_arguments.insert(argument, text);
                         path.args.push(argument);
                         parsed = true;
+                    } else if allow_members && frames.is_empty()
+                        && self.tokens.get(self.at + 1).is_some_and(|token| token.text == ":") {
+                        let site = self.token().span;
+                        let name = self.ident()?;
+                        self.expect(":")?;
+                        let bounds = self.bounds()?;
+                        members.push(MemberBound { name, site, span: self.finish_span(site), bounds });
+                        parsed = true;
                     } else if !self.at_gt() {
                         let equality = self.tokens.get(self.at + 1)
                             .is_some_and(|token| token.text == "=");
@@ -3548,7 +3614,7 @@ impl Parser {
                             self.expect("=")?;
                             Some((name, binding_span))
                         } else {
-                            if !path.bindings.is_empty() {
+                            if !path.bindings.is_empty() || frames.is_empty() && !members.is_empty() {
                                 return Err(self.err("positional type arguments must precede associated-type equality bindings"));
                             }
                             None
@@ -3613,7 +3679,7 @@ impl Parser {
         let mut comptime = Vec::new();
         for name in self.stage.take().unwrap() { comptime.push((name, false)); }
         self.stage = outer;
-        let mut generics = parsed?;
+        let (mut generics, mut predicates) = parsed?;
         self.expect("(")?;
         let mut params = Vec::new();
         let mut patterns: Vec<(usize, PatternId)> = Vec::new();
@@ -3701,7 +3767,7 @@ impl Parser {
             self.stage_word(site)
         } else if arrow { self.ty()? } else { 1 };
         let mut outlives = Vec::new();
-        let predicates = self.function_where_clause(&mut generics, &mut outlives)?;
+        predicates.extend_from_slice(&self.function_where_clause(&mut generics, &mut outlives)?);
         if !comptime.is_empty() && type_result { return Err(self.unsupported("type results over compile-time type parameters")); }
         let fields = std::mem::replace(&mut self.fields, Vec::new());
         let previous_self = self.self_context;
@@ -3825,8 +3891,8 @@ impl Parser {
         let span = self.token().span;
         self.expect("struct")?;
         let name = self.ident()?;
-        let mut generics = self.generics()?;
-        let mut predicates = self.where_clause(&mut generics)?;
+        let (mut generics, mut predicates) = self.generics()?;
+        predicates.extend_from_slice(&self.where_clause(&mut generics)?);
         let tuple = self.take("(");
         let unit = !tuple && !self.is("{");
         let fields: Vec<Field>;
@@ -3867,8 +3933,8 @@ impl Parser {
         let span = self.token().span;
         self.expect("enum")?;
         let name = self.ident()?;
-        let mut generics = self.generics()?;
-        let predicates = self.where_clause(&mut generics)?;
+        let (mut generics, mut predicates) = self.generics()?;
+        predicates.extend_from_slice(&self.where_clause(&mut generics)?);
         self.expect("{")?;
         let mut variants = Vec::new();
         while !self.is("}") {
@@ -3944,13 +4010,13 @@ impl Parser {
         let span = self.token().span;
         self.expect("type")?;
         let name = self.ident()?;
-        let mut generics = self.generics()?;
+        let (mut generics, mut predicates) = self.generics()?;
         let bounds = if self.take(":") {
             self.bounds()?
         } else {
             Vec::new()
         };
-        let mut predicates = self.where_clause(&mut generics)?;
+        predicates.extend_from_slice(&self.where_clause(&mut generics)?);
         let value = if self.take("=") {
             Some(self.ty()?)
         } else {
@@ -4031,14 +4097,13 @@ impl Parser {
         let span = self.token().span;
         self.expect("trait")?;
         let name = self.ident()?;
-        let mut generics = self.generics()?;
+        let (mut generics, mut predicates) = self.generics()?;
         let mut bounds = if self.take(":") {
             self.bounds()?
         } else {
             Vec::new()
         };
         // `where Self: Parent` declares a supertrait, so it joins the header's bounds.
-        let mut predicates = Vec::new();
         for predicate in self.where_clause(&mut generics)? {
             let own = match &self.program.types[predicate.target].kind {
                 Type::Path(path) => path.qualification.is_none() && path.name == "Self"
@@ -4158,7 +4223,7 @@ impl Parser {
     fn impl_item(&mut self, attrs: &[Attribute]) -> Result<usize, Diagnostic> {
         let span = self.token().span;
         self.expect("impl")?;
-        let mut generics = self.generics()?;
+        let (mut generics, mut predicates) = self.generics()?;
         if self.probing && self.is("!") { return Err(self.unsupported("negative implementation")); }
         let captured_trait = matches!(self.token().kind, TokenKind::Type(_));
         let first = self.ty()?;
@@ -4174,7 +4239,7 @@ impl Parser {
             trait_ty = None;
             target = first;
         }
-        let predicates = self.where_clause(&mut generics)?;
+        predicates.extend_from_slice(&self.where_clause(&mut generics)?);
         self.expect("{")?;
         let header = self.finish_span(attrs.first().map(|attr| attr.span).unwrap_or(span));
         let mut members = ImplementationMembers::default();

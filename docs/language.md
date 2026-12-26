@@ -1837,6 +1837,11 @@ Associated callable inputs can use declared trait evidence regardless of generic
 Projections require checked child witnesses, and pending/cyclic nonstructural goals are not proofs.
 Conflicting, unknown, ambiguous or incompatible member bindings reject at the binding. Equalities on ordinary types or implementation trait headers reject.
 Positional arguments can precede equality bindings, as in `Parser<u8, Output = i64>`; the equality belongs to that exact applied trait. Generic associated types retain their existing limits.
+In a generic parameter bound or a `where` clause, a [member bound](../tests/conformance/pass/member_bounds.vva)
+such as `I: Iterator<Item: Into<u64> + Copy>` means `I: Iterator` and
+`<I as Iterator>::Item: Into<u64> + Copy`. This keeps the declaring trait and
+its arguments in the projection. Each bound adds a requirement, including
+[when an equality fixes the member](../tests/conformance/fail/member_bound_repeated.vva).
 Equalities lower to ordinary concrete types/calls with no new checked-IR operation or checker authority.
 Queries retain binding syntax and resolved member references; checked function changes preserve constraints. [Equality cases](../tests/conformance/pass/associated_equality.vva).
 
