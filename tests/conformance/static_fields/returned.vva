@@ -1,0 +1,10 @@
+// expect: value true
+// witness: {"root":true}
+struct Entries { data: Vec<&'static str> }
+fn lend<'a, 'b>(v: &'a mut Vec<&'b str>) -> &'a mut Vec<&'b str> { v }
+fn probe() -> bool {
+    let mut e = Entries { data: vec!["old"] };
+    let r = lend(&mut e.data);
+    r.push("new");
+    e.data[1] == "new"
+}

@@ -1,0 +1,13 @@
+// expect: value true
+// witness: {"root":true}
+struct Error { reason: &'static str }
+fn parse(text: &str) -> Result<usize, &'static str> {
+    if text.is_empty() { Err("bad") } else { Ok(text.len()) }
+}
+fn optional() -> Option<&'static str> { Some("bad") }
+fn probe() -> bool {
+    let a = match parse("") { Ok(_) => false, Err(reason) => Error { reason }.reason.len() == 3 };
+    let b = match optional() { Some(reason) => Error { reason }.reason.len() == 3, None => false };
+    let (message, _) = ("bad", 1usize);
+    a && b && Error { reason: message }.reason.len() == 3
+}

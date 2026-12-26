@@ -1,0 +1,20 @@
+// expect: value 10
+// witness: {}
+struct Record {
+    title: Option<&'static str>,
+    notes: [&'static str; 2],
+    size: Result<usize, &'static str>,
+}
+fn make(value: &str) -> Record {
+    Record {
+        title: Some("abc"),
+        notes: ["de"; 2],
+        size: if value.is_empty() { Err("bad") } else { Ok(value.len()) },
+    }
+}
+fn bytes(values: Vec<&'static str>) -> usize { values[0].len() + values[1].len() }
+pub fn probe() -> usize {
+    let item = make("");
+    let n = bytes(vec![item.notes[0], item.notes[1]]);
+    n + item.title.unwrap().len() + item.size.unwrap_err().len()
+}

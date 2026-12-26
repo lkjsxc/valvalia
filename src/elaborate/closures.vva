@@ -443,15 +443,8 @@ impl Compiler<'_> {
         }
         for (index, parameter) in declaration.params.iter().enumerate() {
             for leaf in self.region_leaves(source, parameter.ty, arguments[index]) {
-                // A nominal field promises the same lifetime in every value
-                // of its type. It imposes no extra demand on the caller.
-                if leaf.label == Label::Static {
-                    if let Some(field) = leaf.path.last() {
-                        let path = &leaf.path[..leaf.path.len() - 1usize];
-                        if let Some(owner) = crate::check::projected_type(&self.types, arguments[index], path) {
-                            if self.static_field(owner, field) { continue; }
-                        }
-                    }
+                if leaf.label == Label::Static && self.intrinsic_static_field(arguments[index], &leaf.path)? {
+                    continue;
                 }
                 if matches!(leaf.label, Label::Static | Label::Lifetime(_)) {
                     return Err(err(span, "E_BORROW", "named function item has a fixed input region"));
@@ -1618,7 +1611,7 @@ impl Builder<'_, '_> {
                 return_annotated: declared_result.is_some(),
                 scoped_body: super::scoped_locals::Body::default(),
                 typed_bindings: Vec::new(),
-                static_values: Vec::new(), promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
+                promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
                 sub: entry.substitutions.clone(),
                 bindings,
                 guard_aliases: BTreeMap::new(),
@@ -1675,7 +1668,6 @@ impl Builder<'_, '_> {
                 builder.cleanup(0, Some(result.0), span.line);
                 builder.emit(ir::Op::Return { src: result.0 }, span.line);
             }
-            builder.check_static_values(false)?;
             builder.end_loans()?;
             scoped_body = std::mem::replace(
                 &mut builder.scoped_body,

@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+struct E { data: [&'static str; 2] }
+fn unused(s: &str) {
+    let _ = E { data: ["a", s] };
+}
+fn probe() -> bool { true }

@@ -597,7 +597,9 @@ pub fn resume<F: FnMut(&str)>(source: &a::Program, fingerprint: &Fingerprint, da
     let (scopes, problems) = c.scoped_definitions(&roots, &c.signature_roots());
     if !problems.is_empty() { return None; }
     let inherited_returns = if count == 0 { BTreeSet::new() } else { super::spec_discharge::inherited_returns(&c) };
+    let promises = c.static_promises();
     let program = ir::Program { sources: super::source_paths(source), types: c.types, functions: c.functions, destructors: c.destructors, dyn_witnesses: c.dyns.witnesses };
+    if !super::static_values::problems(&program, promises).is_empty() { return None; }
     if !super::closures::check_callable_returns(&program, &c.closures).is_empty() { return None; }
     if !crate::check::scoped::check_definitions(&program, &scopes).is_empty() { return None; }
     mark("build_ir");

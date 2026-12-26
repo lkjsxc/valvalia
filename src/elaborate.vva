@@ -187,8 +187,6 @@ struct Compiler<'a> {
     opaque: opaque::Catalog,
     suspend: suspend::Catalog,
     scoped_bodies: BTreeMap<usize, scoped_locals::Body>,
-    /// Functions whose declared result is a whole `&'static T`.
-    static_results: BTreeSet<usize>,
     trait_proofs: Option<trait_proofs::Session>,
     return_inference: BTreeSet<usize>,
     /// Wider origins for an inferred result whose signature excludes inputs.
@@ -953,6 +951,7 @@ fn elaborate_definitions(
     *structural = semantic::finish(&mut c);
     let inherited = spec_discharge::inherited_returns(&c);
     c.propagate_stores();
+    let promises = c.static_promises();
     problems.extend_from_slice(&c.exchanged_moves());
     problems.extend_from_slice(&c.hidden_moves());
     let mut program = ir::Program {
@@ -964,6 +963,7 @@ fn elaborate_definitions(
     for problem in crate::check::refine_return_contracts(&mut program, &refinement, &c.return_fallbacks, &c.return_named) {
         problems.push(problem);
     }
+    problems.extend_from_slice(&static_values::problems(&program, promises));
     problems.extend_from_slice(&closures::check_callable_returns(&program, &c.closures));
     for problem in crate::check::scoped::check_definitions(&program, &scopes) {
         problems.push(problem);
@@ -1052,7 +1052,6 @@ impl<'a> Compiler<'a> {
             opaque: opaque::Catalog::default(),
             suspend: suspend::Catalog::default(),
             scoped_bodies: BTreeMap::new(),
-            static_results: BTreeSet::new(),
             trait_proofs: None,
             return_inference: BTreeSet::new(),
             return_fallbacks: BTreeMap::new(),
@@ -1852,7 +1851,7 @@ impl Compiler<'_> {
             return_annotated: true,
             scoped_body: scoped_locals::Body::default(),
             typed_bindings: Vec::new(),
-            static_values: Vec::new(), promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
+            promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
             sub: instance.substitutions.clone(),
             bindings,
             guard_aliases: BTreeMap::new(),
@@ -1909,7 +1908,6 @@ impl Compiler<'_> {
             builder.cleanup(0, Some(result.0), source.span.line);
             builder.emit(ir::Op::Return { src: result.0 }, source.span.line);
         }
-        builder.check_static_values(true)?;
         builder.end_loans()?;
         let mut body = std::mem::replace(&mut builder.scoped_body, scoped_locals::Body::default());
         let const_calls = std::mem::replace(&mut builder.const_calls, BTreeMap::new());
@@ -2049,7 +2047,6 @@ struct Builder<'a, 'b> {
     return_annotated: bool,
     scoped_body: scoped_locals::Body,
     typed_bindings: Vec<crate::check::scoped::Annotation>,
-    static_values: Vec<(usize, a::Span)>,
     /// Constants behind `&` whose reference can leave its statement.
     promoted: BTreeSet<a::ExprId>,
     /// Of the let statement being lowered: the expressions whose temporaries
@@ -5440,7 +5437,6 @@ impl Builder<'_, '_> {
             let parameter = self.compiler.resolve(declared, &sub).ok();
             let argument_span = self.compiler.source.exprs[args[i]].span;
             let value = self.coerce_value(value, parameter, argument_span)?;
-            self.require_static(declared, value.0, argument_span);
             values.push(value.0);
         }
         if let Some(inferred) = context.inferred {
@@ -5453,7 +5449,6 @@ impl Builder<'_, '_> {
             .compiler
             .instantiate_call(index, sub.clone())
             .map_err(|problem| at_use_site(problem, span))?;
-        if static_values::declared(self.compiler.source, target.result) { self.compiler.static_results.insert(function); }
         let mut regional: Option<(usize, crate::generics::trait_regions::Argument)> = None;
         if associated.is_some() {
             if let Some(generic_check::MethodSelection {

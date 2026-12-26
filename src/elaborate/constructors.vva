@@ -59,8 +59,6 @@ impl Builder<'_, '_> {
         if super::static_values::declared(self.compiler.source, declared) { self.note_constants(expression); }
         let value = self.expr_with_inference(expression, expected, hint)?;
         self.infer_argument(expression, declared, value.1, context)?;
-        let span = self.compiler.source.exprs[expression].span;
-        self.require_static(declared, value.0, span);
         Ok(value)
     }
 

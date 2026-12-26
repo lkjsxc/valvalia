@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"root":true,"rustCode":"E0521"}
+struct E { data: Vec<&'static str> }
+fn push<'a>(v: &mut Vec<&'a str>, text: &'a str) { v.push(text); }
+fn unused(s: &str) {
+    let mut e = E { data: vec![] }; push(&mut e.data, s);
+}
+fn probe() -> bool { true }

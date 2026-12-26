@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"root":true,"rustCode":"E0521"}
+struct Entries { data: Vec<&'static str> }
+fn lend<'a, 'b>(v: &'a mut Vec<&'b str>) -> &'a mut Vec<&'b str> { v }
+fn unused(s: &str) {
+    let mut e = Entries { data: vec!["old"] };
+    let r = lend(&mut e.data);
+    r.push(s);
+}
+fn probe() -> bool { true }
