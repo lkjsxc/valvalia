@@ -1791,7 +1791,8 @@ method cannot strengthen a declared relaxed parameter to require `Sized`.
 Executable parameters, results and locals require sized storage. Array and slice
 elements, tuple fields and nominal fields also require a proven `Sized` type,
 including in unused nominal declarations, abstract signature components and
-implementation definitions. An abstract trait signature may name `Self` by
+implementation definitions. So do the inputs of a callable bound: `F: FnMut(Self)`
+needs `Self: Sized` on [the method or the trait](../tests/conformance/trait_resolution/sized_callable_inputs.vva). An abstract trait signature may name `Self` by
 value; an executable body must establish the storage requirement. Associated
 equalities retain their ordinary contract meaning: they do not fabricate a
 concrete implementation or grant a named relaxed right-hand parameter an

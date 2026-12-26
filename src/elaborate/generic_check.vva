@@ -783,7 +783,8 @@ impl Compiler<'_> {
         substitutions: &mut BTreeMap<String, usize>,
     ) -> Result<()> {
         self.introduce_parameters(parameters, substitutions)?;
-        self.assume_parameter_contract(parameters, predicates, substitutions)
+        self.assume_parameter_contract(parameters, predicates, substitutions)?;
+        self.require_sized_callable_inputs(parameters, predicates, substitutions)
     }
 
     pub(super) fn assume_parameter_bounds(
