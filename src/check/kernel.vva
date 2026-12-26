@@ -1646,11 +1646,23 @@ fn tag_at(state: &State, targets: &[Origin], witness: &Place) -> Option<usize> {
 // No run takes a branch on a variant that the known tag excludes. Its views have
 // no loan to check there. A loop entry often proves such a tag for its first
 // iteration only; the replay with a backedge's loan then checks the branch.
+// The test may read the enum through a reference. Each place that it may name must
+// then be one exact local path, and the known tag of each must exclude the variant.
 fn absent_variant(state: &State, tested: &Tag) -> bool {
-    tag_at(state, &tested.target, &tested.witness).is_some_and(|known| known != tested.variant)
-        && state.absent_references.iter().any(|holder| within(holder, &tested.witness)
-            && matches!(holder.projections.get(tested.witness.projections.len()),
-                Some(Projection::VariantField(variant, _)) if *variant == tested.variant)
+    if excluded_variant(state, &tested.target, &tested.witness, tested.variant) { return true; }
+    let named = resolve_origin(state, &tested.witness);
+    !named.absent && !named.sources.is_empty() && named.sources.iter().all(|source| {
+        let Root::Local(local) = source.origin.root else { return false; };
+        if !source.exact || source.cut != 0 || indexed(&source.origin.projections) { return false; }
+        let owner = Place { local, projections: source.origin.projections.clone() };
+        excluded_variant(state, &origin(state, &owner).0, &owner, tested.variant)
+    })
+}
+fn excluded_variant(state: &State, target: &[Origin], owner: &Place, tested: usize) -> bool {
+    tag_at(state, target, owner).is_some_and(|known| known != tested)
+        && state.absent_references.iter().any(|holder| within(holder, owner)
+            && matches!(holder.projections.get(owner.projections.len()),
+                Some(Projection::VariantField(variant, _)) if *variant == tested)
             && state.loans.get(holder).is_none())
 }
 fn set_tag(state: &mut State, tag: Tag) {

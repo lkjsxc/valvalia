@@ -1092,7 +1092,9 @@ Whenever the entry changes, the checker discards the loop's previous exits and
 rechecks the body, including accesses before the assignment. This applies to
 fallthrough and to every continue edge, including a targeted outer loop.
 A branch on a variant that the known tag excludes, and whose views are proven
-absent, is unreachable in that pass. A loop entry often proves this for the first
+absent, is unreachable in that pass. A test [through a reference](../tests/conformance/loan_ancestry/absent_arm_reference.vva)
+has this effect if every place that the reference may name is one exact local path
+whose known tag excludes the variant. A loop entry often proves this for the first
 iteration only; the recheck then covers the branch.
 An ended holder's footprint that the descendant's own sources already cover,
 at the same or stronger mutability, adds no restriction and is not kept, so a
