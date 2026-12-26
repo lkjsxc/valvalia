@@ -659,6 +659,12 @@ struct Infer<'a, 'b> {
     projection_bindings: BTreeMap<Variable, a::Span>,
     /// By type, the obligations whose associated type it is.
     projected_by: Vec<Vec<usize>>,
+    /// By open type, the coercions that can still decide it, also while they
+    /// are queued and so not in `waiting`. See `Infer::coerced_into`.
+    coerced_by: Vec<Vec<usize>>,
+    /// By open type, the method calls on a value that it is a part of. The
+    /// arguments of an unfinished one can still decide it.
+    called_by: Vec<BTreeSet<usize>>,
     trait_headers: Vec<(Variable, a::DeclarationId, Vec<Variable>, BTreeMap<String, Variable>)>,
     /// Bounds of selected implementations that were read to type a literal.
     literal_bounds_read: Vec<(usize, Variable, Vec<Variable>)>,
@@ -758,6 +764,8 @@ impl Infer<'_, '_> {
         self.projections.push(BTreeMap::new());
         self.projection_headers.push(BTreeSet::new());
         self.projected_by.push(Vec::new());
+        self.coerced_by.push(Vec::new());
+        self.called_by.push(BTreeSet::new());
         id
     }
     fn unknown(&mut self) -> Variable {
@@ -969,6 +977,15 @@ impl Infer<'_, '_> {
         }
         let projected = std::mem::replace(&mut self.projected_by[b], Vec::new());
         self.projected_by[a].extend_from_slice(&projected);
+        let mut coerced = std::mem::replace(&mut self.coerced_by[a], Vec::new());
+        coerced.extend(std::mem::replace(&mut self.coerced_by[b], Vec::new()));
+        if !coerced.is_empty() {
+            let open = self.coerced_into(a);
+            self.coerced_by[open].extend(coerced);
+        }
+        let mut called = std::mem::replace(&mut self.called_by[a], BTreeSet::new());
+        called.extend(std::mem::replace(&mut self.called_by[b], BTreeSet::new()));
+        for id in called { self.called_on(a, id); }
         let mut equations = Vec::new();
         for (key, value) in std::mem::replace(&mut self.projections[b], BTreeMap::new()) {
             let key = self.projection_key(a, key.0, &key.1, &key.2);
@@ -980,6 +997,28 @@ impl Infer<'_, '_> {
             self.projection_headers[a].insert(key);
         }
         equations
+    }
+    /// List a method call with every open part of its receiver.
+    fn called_on(&mut self, receiver: Variable, id: usize) {
+        if self.obligations[id].is_none() { return; }
+        let mut pending = vec![receiver];
+        let mut seen = BTreeSet::<Variable>::new();
+        while let Some(value) = pending.pop() {
+            let root = self.definition.root(value);
+            if !seen.insert(root) { continue; }
+            match self.shape(root) {
+                Some(shape) => pending.extend(shape.children()),
+                None => { self.called_by[root].insert(id); }
+            }
+        }
+    }
+    /// The type that a coercion into this one decides: T for `T`, `&T` and `Box<T>`.
+    fn coerced_into(&self, target: Variable) -> Variable {
+        let mut root = self.definition.root(target);
+        while let Some(Shape::Ref(_, inner) | Shape::Box(inner)) = self.shape(root) {
+            root = self.definition.root(inner);
+        }
+        root
     }
     fn unify(&mut self, left: Variable, right: Variable, span: a::Span) -> Result<()> {
         let mut pending = vec![(left, right)];
@@ -1283,14 +1322,14 @@ impl Infer<'_, '_> {
         }
         false
     }
-    fn coercion_pending(&self, from: Variable, to: Variable) -> bool {
+    fn coercion_pending(&self, from: Variable, to: Variable, place: (usize, usize)) -> bool {
         // A known scalar target fixes the type even when its producer is still
         // awaiting a method/projection contract. No reference coercion can
         // change that choice; propagate it before numeric fallback.
         if matches!(self.shape(to), Some(Shape::Atom(_))) {
             return false;
         }
-        if self.coercion_operation_pending(from, to) {
+        if self.coercion_operation_pending(from, to) || self.awaited_part(from, to, place).is_some() {
             return true;
         }
         match (self.shape(from), self.shape(to)) {
@@ -1315,7 +1354,8 @@ impl Infer<'_, '_> {
         }
     }
     fn coerce(&mut self, from: Variable, to: Variable, span: a::Span) -> Result<()> {
-        if self.coercion_pending(from, to) {
+        // Every coercion so far comes before this one.
+        if self.coercion_pending(from, to, (usize::MAX, usize::MAX)) {
             self.obligation(Obligation::Coercion {
                 source: from,
                 target: to,
@@ -1486,7 +1526,12 @@ impl Infer<'_, '_> {
             let root = self.root(*result);
             self.projected_by[root].push(id);
         }
+        let receiver = match &obligation {
+            Obligation::Method { receiver, .. } => Some(*receiver),
+            _ => None,
+        };
         self.obligations.push(Some(obligation));
+        if let Some(receiver) = receiver { self.called_on(receiver, id); }
         let turn = self.turn.unwrap_or(self.places);
         if self.turn.is_none() { self.places += 1; }
         self.turns.push(turn);
@@ -1494,6 +1539,8 @@ impl Infer<'_, '_> {
         // Register the dependency when created, before another expression asks
         // whether this result has a producer whose type is still unresolved.
         if let Some(mut target) = target {
+            let open = self.coerced_into(target);
+            self.coerced_by[open].push(id);
             loop {
                 self.watch(target, id);
                 match self.shape(target) {
@@ -3104,7 +3151,9 @@ impl Infer<'_, '_> {
                 target,
                 span,
             } => {
-                if self.coercion_pending(source, target) {
+                let place = (self.turns[id], id);
+                if self.coercion_pending(source, target, place) {
+                    if let Some(part) = self.awaited_part(source, target, place) { self.watch(part, id); }
                     for index in 0..2usize {
                         let mut variable = if index == 0 { source } else { target };
                         loop {
@@ -3116,13 +3165,14 @@ impl Infer<'_, '_> {
                         }
                     }
                     if !self.coercion_operation_pending(source, target) {
-                        self.fallback.insert((self.turns[id], id));
+                        self.fallback.insert(place);
                     }
                     return Ok(false);
                 }
                 // `String::from(c)` with a char: the trait's function takes it.
                 if self.alternatives.contains(&id)
                     && self.shape(source).is_some_and(|shape| !matches!(shape, Shape::Ref(..))) { return Ok(true); }
+                self.obligations[id] = None;
                 self.coerce_known(source, target, span)?;
             }
             Obligation::Try {
@@ -3778,29 +3828,62 @@ impl Infer<'_, '_> {
     /// later use must not stand in for it.
     fn earlier_undecided(&self, value: Variable, place: (usize, usize)) -> bool {
         if !self.named_open(value) { return false; }
-        let root = self.definition.root(value);
-        for id in &self.waiting[root] {
-            let Some(Obligation::Coercion { target, .. }) = &self.obligations[*id] else { continue; };
-            if self.definition.root(*target) == root && (self.turns[*id], *id) < place { return true; }
+        for id in &self.coerced_by[self.definition.root(value)] {
+            if self.obligations[*id].is_some() && (self.turns[*id], *id) < place { return true; }
         }
         false
+    }
+    /// Whether an earlier method call on a value with this open part is still
+    /// unfinished: `list.push(&name); read(list)`. One on the open part itself
+    /// waits for its type and tells nothing.
+    fn earlier_call(&self, part: Variable, place: (usize, usize)) -> bool {
+        if !self.named_open(part) { return false; }
+        for id in &self.called_by[self.definition.root(part)] {
+            let Some(Obligation::Method { receiver, .. }) = &self.obligations[*id] else { continue; };
+            if (self.turns[*id], *id) < place && self.shape(self.coerced_into(*receiver)).is_some() { return true; }
+        }
+        false
+    }
+    /// An open part of a named value inside one of two known types, for which an
+    /// earlier coercion or call is still undecided. The types would be equated part
+    /// by part, so this use would decide it: `let x = (&name, 1); read(x)`.
+    fn awaited_part(&self, from: Variable, to: Variable, place: (usize, usize)) -> Option<Variable> {
+        if self.shape(from).is_none() || self.shape(to).is_none() || self.definition.root(from) == self.definition.root(to) {
+            return None;
+        }
+        let mut pending = vec![from, to];
+        let mut seen = BTreeSet::<Variable>::new();
+        while let Some(value) = pending.pop() {
+            let root = self.definition.root(value);
+            if !seen.insert(root) { continue; }
+            if self.earlier_undecided(root, place) || self.earlier_call(root, place) { return Some(root); }
+            if let Some(shape) = &self.definition.nodes[root].shape { pending.extend(shape.children()); }
+        }
+        None
     }
     /// The first value in source order fixes an unknown type and later ones
     /// coerce to it: `names.map(|name| name.as_str()).unwrap_or(&text)`.
     fn first_coercion(&mut self) -> Option<usize> {
         let mut decided = Vec::new();
         let mut first = None;
+        // An operation can keep the earlier coercion open for good. A use that
+        // waits for it then goes ahead, if nothing else can.
+        let mut waits = None;
         for place in &self.fallback {
             let Some(Obligation::Coercion { source, target, .. }) = &self.obligations[place.1] else {
                 decided.push(*place);
                 continue;
             };
             if self.coercion_operation_pending(*source, *target) || self.earlier_undecided(*source, *place) { continue; }
+            if self.awaited_part(*source, *target, *place).is_some() {
+                if waits.is_none() { waits = Some(*place); }
+                continue;
+            }
             first = Some(*place);
             break;
         }
         for place in decided { self.fallback.remove(&place); }
-        let place = first?;
+        let place = first.or(waits)?;
         self.fallback.remove(&place);
         Some(place.1)
     }
@@ -3922,7 +4005,7 @@ pub(super) fn infer(
         projections: Vec::new(),
         projection_headers: Vec::new(),
         projection_bindings: BTreeMap::new(),
-        projected_by: Vec::new(),
+        projected_by: Vec::new(), coerced_by: Vec::new(), called_by: Vec::new(),
         trait_headers: Vec::new(), literal_bounds_read: Vec::new(),
         declared_bounds: Vec::new(),
         cloned_parameters: Vec::new(),
@@ -4099,7 +4182,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             projections: Vec::new(),
             projection_headers: Vec::new(),
             projection_bindings: BTreeMap::new(),
-            projected_by: Vec::new(),
+            projected_by: Vec::new(), coerced_by: Vec::new(), called_by: Vec::new(),
             trait_headers: Vec::new(), literal_bounds_read: Vec::new(),
             declared_bounds: Vec::new(),
             cloned_parameters: Vec::new(),
