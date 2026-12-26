@@ -2732,7 +2732,8 @@ caller executes both arms in order.
 ### Heap and stable key ordering
 
 `std::collections::BinaryHeap<T>` provides `new`, `len`, `is_empty`, `peek`,
-`clear`, `into_vec`, `Default` and conditional `Clone`. With `T: Ord`,
+`clear`, `iter`, `into_vec`, `Default` and conditional `Clone`. `for` walks a heap
+and a shared borrow of one [in unspecified order](../tests/conformance/collection_ordering/heap_walk.vva). With `T: Ord`,
 `push`, `pop` and `retain` maintain a max-heap. Empty `peek`/`pop` return `None`;
 `peek` borrows the actual owner. Equal elements have no stable pop order.
 `into_vec` transfers every value in unspecified heap order. Ordinary owning

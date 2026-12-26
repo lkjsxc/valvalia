@@ -1,0 +1,21 @@
+// expect: value 0
+// A heap is walked by value, by shared borrow and with iter(), each value once in any order.
+use std::collections::BinaryHeap;
+
+pub fn probe() -> i64 {
+    let heap = BinaryHeap::from([1usize, 3, 2]);
+    let mut sum = 0;
+    for value in &heap { sum += *value; }
+    if sum != 6 || heap.iter().count() != 3 || heap.iter().max() != Some(&3) { return 1; }
+    let mut words = BinaryHeap::from([String::from("a"), String::from("bc")]);
+    words.push(String::from("def"));
+    let mut length = 0;
+    for word in words { length += word.len(); }
+    if length != 6 { return 2; }
+    let mut left: Vec<usize> = heap.into_iter().collect();
+    left.sort();
+    if left != vec![1, 2, 3] { return 3; }
+    let empty: BinaryHeap<u8> = BinaryHeap::new();
+    for _ in &empty { return 4; }
+    0
+}

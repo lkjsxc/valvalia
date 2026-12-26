@@ -11,6 +11,8 @@ impl<T> BinaryHeap<T> {
     pub fn len(&self) -> usize { self.values.len() }
     pub fn is_empty(&self) -> bool { self.values.is_empty() }
     pub fn peek<'a>(&'a self) -> Option<&'a T> { self.values.first() }
+    /// Lend every value once in unspecified order.
+    pub fn iter<'a>(&'a self) -> crate::iter::Iter<'a, T> { self.values.iter() }
     pub fn clear(&mut self) { self.values.clear(); }
     /// Return the owned storage in unspecified heap order.
     pub fn into_vec(self) -> Vec<T> { self.values }
@@ -101,4 +103,15 @@ fn pop_by<T, F: FnMut(&T, &T) -> bool>(values: &mut Vec<T>, mut less: F) -> Opti
         position = child;
     }
     Option::Some(removed)
+}
+
+impl<T> crate::iter::IntoIterator for BinaryHeap<T> {
+    type Item = T;
+    type IntoIter = crate::iter::IntoIter<T>;
+    fn into_iter(self) -> crate::iter::IntoIter<T> { crate::iter::owned(self.values) }
+}
+impl<'a, T> crate::iter::IntoIterator for &'a BinaryHeap<T> {
+    type Item = &'a T;
+    type IntoIter = crate::iter::Iter<'a, T>;
+    fn into_iter(self) -> crate::iter::Iter<'a, T> { self.values.iter() }
 }
