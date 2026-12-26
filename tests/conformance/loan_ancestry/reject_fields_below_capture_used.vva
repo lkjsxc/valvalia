@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0506"}
+struct Row { left: usize, right: usize }
+fn select(row: &mut Row) -> &mut Row { row }
+pub fn probe() -> usize {
+    let mut row = Row { left: 1, right: 2 };
+    let p = select(&mut row);
+    let a = &mut p.left;
+    let b = &mut p.right;
+    let mut edit = || { *a += 1; *b += 2; };
+    p.left = 4;
+    edit();
+    row.left
+}
