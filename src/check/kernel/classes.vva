@@ -622,7 +622,7 @@ fn continued(returned: &[Loan], loan: &Loan) -> Option<Parent> {
     for result in returned {
         if result.mutable && !result.holder.projections.iter().any(|step| matches!(step, Projection::VariantField(_, _)))
             && loan.sources.iter().all(|inner| result.sources.iter().any(|outer| bound_covers(outer, inner))) {
-            return Some(Parent { holder: result.holder.clone(), retired: None, definite: true, only: Vec::new() });
+            return Some(Parent { holder: result.holder.clone(), retired: None, definite: true, only: Vec::new(), below: None });
         }
     }
     None
