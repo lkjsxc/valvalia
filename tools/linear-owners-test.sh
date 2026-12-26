@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Forged must-consume IR against the checker and, with the checker off, the
-# interpreter. Each program differs from owner_loan.vvair by one edit. The two
+# interpreter. The checker and interpreter
 # share no code, so a hole in the checker still faults when the program runs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,6 +26,8 @@ payload_revive|assignment replaces or restores the payload of a must-consume own
 loan_exchange|a loan moved a must-consume owner or its payload
 loan_exchange_owner|a loan moved a must-consume owner or its payload
 loan_move|a loan moved a must-consume owner or its payload
+branch_third|drop of a must-consume owner that still holds its payload
+branch_stale|drop of a must-consume owner that still holds its payload
 CASES
 [[ $forged == $(find "$cases" -name 'forged_*.vvair' | wc -l) ]]
 [[ $("$compiler" run "$cases/owner_loan.vvair" --unchecked-ir --engine interpreter --no-store) == 42 ]]

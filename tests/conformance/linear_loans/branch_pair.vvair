@@ -1,0 +1,38 @@
+valvalia-ir 1
+# expect: value 7
+# A false Live test excludes the only payload at the join.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Ticket" struct consume "n" 3
+seal-members 7 0
+type "Slot" enum move
+variant "Empty"
+variant "Live" "0" 7
+endtype
+fn "main" 0 3
+local "$" 3 let
+local "$" 7 let
+local "slot" 8 mut
+local "is_live" 1 let
+local "$" 7 let
+local "$" 3 let
+local "$" 3 let
+@1 int 0 7
+@2 struct 1 0
+@3 variant 2 1 1
+@4 tag-test-place 3 1 2
+@5 if 3
+@6 read 4 move 2 variant 1 0
+@7 read 5 move 4 field 0
+@8 drop 4
+@9 drop 5
+@10 end
+@11 drop 2
+@12 int 6 7
+@13 return 6
+endfn

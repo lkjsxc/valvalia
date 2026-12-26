@@ -2355,3 +2355,10 @@ impl<A, E, V: FromIterator<A>> FromIterator<Result<A, E>> for Result<V, E> {
 // The unit collection counts nothing and keeps nothing.
 impl Extend<()> for () { fn extend<I: IntoIterator<Item = ()>>(&mut self, values: I) { for _ in values {} } }
 impl FromIterator<()> for () { fn from_iter<I: IntoIterator<Item = ()>>(values: I) { for _ in values {} } }
+
+/// Move each owner once into a stack for a source-order consuming loop.
+pub fn __valvalia_reverse<T: ?Drop>(mut input: Vec<T>) -> Vec<T> {
+    let mut output = Vec::new();
+    while let Some(item) = input.pop() { output.push(item); }
+    output
+}
