@@ -103,6 +103,17 @@ impl Builder<'_, '_> {
         self.map_value_type(ty).is_some()
     }
 
+    fn fresh_map_receiver(&self, iterable: usize) -> Option<(usize, usize)> {
+        let a::Expr::Method { receiver, name, args, .. } = &self.compiler.source.exprs[iterable].kind else {
+            return None;
+        };
+        if name != "values_mut" || !args.is_empty() { return None; }
+        let application = self.inferred.method_applications.get(&iterable)?;
+        if !super::library_definition(self.compiler.source, application.method)
+            || self.compiler.source.impls[application.implementation].trait_ty.is_some() { return None; }
+        Some((*receiver, application.method))
+    }
+
     /// Once a call has erased the path to a slice, a reference-bearing
     /// assignment cannot identify which collection receives the new loan.
     /// For a fresh library cursor, borrow the map's actual storage instead.
@@ -111,15 +122,7 @@ impl Builder<'_, '_> {
         let Some(cursor) = self.known_type(iterable) else { return Ok(None); };
         let Some(element) = self.map_value_type(cursor) else { return Ok(None); };
         if !self.compiler.has_view(element) { return Ok(None); }
-        let a::Expr::Method { receiver, name, args, .. } = &self.compiler.source.exprs[iterable].kind else {
-            return Ok(None);
-        };
-        if name != "values_mut" || !args.is_empty() { return Ok(None); }
-        let receiver = *receiver;
-        let Some(application) = self.inferred.method_applications.get(&iterable) else { return Ok(None); };
-        let method = application.method;
-        if !super::library_definition(self.compiler.source, method)
-            || self.compiler.source.impls[application.implementation].trait_ty.is_some() { return Ok(None); }
+        let Some((receiver, method)) = self.fresh_map_receiver(iterable) else { return Ok(None); };
         let Some(mut owner) = self.known_type(receiver) else { return Ok(None); };
         while let Some(inner) = self.compiler.pointee(owner) { owner = inner; }
         let Some((module, Role::Map)) = self.compiler.map_role(owner) else { return Ok(None); };
