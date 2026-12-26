@@ -1,0 +1,107 @@
+//! Rust gives the operand of `&` static storage when it is a constant. The image
+//! holds such a value where a reference to it can leave its statement. Elsewhere
+//! an ordinary temporary lives long enough and stays visible to the optimizer.
+use super::{Builder, Compiler, Result, a, ir};
+use std::collections::BTreeSet;
+
+impl Builder<'_, '_> {
+    /// Note the constants behind `&` that the value of an expression may refer to.
+    pub(super) fn note_constants(&mut self, value: a::ExprId) {
+        let source = self.compiler.source;
+        let mut todo = vec![value];
+        while let Some(id) = todo.pop() {
+            if let Some(ty) = self.inferred.expressions.get(&id).copied() {
+                if !self.compiler.has_view(ty) { continue; }
+            }
+            match &source.exprs[id].kind {
+                a::Expr::Borrow { mutable: false, value } => {
+                    if self.closed_constant(*value) { self.promoted.insert(*value); } else { todo.push(*value); }
+                }
+                a::Expr::Tuple(items) | a::Expr::Array(items) => todo.extend_from_slice(items),
+                a::Expr::Struct { fields, .. } => { for (_, value) in fields { todo.push(*value); } }
+                a::Expr::Call { args, .. } => todo.extend_from_slice(args),
+                a::Expr::Method { receiver, args, .. } => { todo.push(*receiver); todo.extend_from_slice(args); }
+                a::Expr::Cast { value, .. } | a::Expr::Try(value) => todo.push(*value),
+                _ => {}
+            }
+        }
+    }
+
+    /// A call whose own result is dropped may still store an argument.
+    pub(super) fn note_stored_constants(&mut self, statement: a::ExprId) {
+        let source = self.compiler.source;
+        match &source.exprs[statement].kind {
+            a::Expr::Call { args, .. } => { for value in args { self.note_constants(*value); } }
+            a::Expr::Method { receiver, args, .. } => {
+                self.note_constants(*receiver);
+                for value in args { self.note_constants(*value); }
+            }
+            _ => {}
+        }
+    }
+
+    /// The forms that Rust promotes and the image can hold. A call is no constant,
+    /// and neither is a static, which Rust does not read during promotion.
+    fn closed_constant(&self, value: a::ExprId) -> bool {
+        let source = self.compiler.source;
+        let mut pending = vec![value];
+        while let Some(id) = pending.pop() {
+            let node = &source.exprs[id];
+            match &node.kind {
+                a::Expr::Int(_) | a::Expr::Float(_) | a::Expr::Bool(_) | a::Expr::Char(_) => {}
+                a::Expr::Unary { op, value } if op == "-" || op == "!" => pending.push(*value),
+                a::Expr::Binary { op, left, right }
+                    if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^") => {
+                    pending.push(*left);
+                    pending.push(*right);
+                }
+                a::Expr::Tuple(items) | a::Expr::Array(items) => pending.extend_from_slice(items),
+                a::Expr::Repeat { value, .. } => pending.push(*value),
+                a::Expr::Struct { fields, base: None, .. } => { for (_, value) in fields { pending.push(*value); } }
+                a::Expr::Call { callee, args } if self.extending_constructor(*callee) => pending.extend_from_slice(args),
+                a::Expr::Path(path) => {
+                    // A local hides a constant of the same name.
+                    if self.capture_aliases.contains_key(&id) || self.binding(&path.name).is_some()
+                        || self.guard_binding(&path.name).is_some() { return false; }
+                    let Ok(path) = self.compiler.names.value_path(node.scope, path, node.span) else { return false; };
+                    match self.compiler.declaration_item(&path) {
+                        Some(a::Item::Constant(index)) if source.constants[index].image_storage => return false,
+                        Some(a::Item::Constant(_) | a::Item::Struct(_)) => {}
+                        _ => return false,
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// The static storage of a noted constant. None leaves it in its temporary: its
+    /// type or its form has no image, or its evaluation traps.
+    pub(super) fn promoted_place(&mut self, value: a::ExprId, ty: usize, line: usize) -> Option<ir::Place> {
+        if !self.promoted.contains(&value) || !self.closed_constant(value) { return None; }
+        let bytes = self.compiler.promoted_bytes(value, ty)?;
+        // Every instance of a function has its own name, and so has each constant in it.
+        let name = format!("{}::{{constant#{}}}", self.function.name, self.function.locals.len());
+        let reference = self.compiler.reference(ty, false);
+        let dst = self.temp(reference);
+        self.emit(ir::Op::ImageRef { dst, name, bytes }, line);
+        let mut place = ir::Place::local(dst);
+        place.projections.push(ir::Projection::Deref);
+        Some(place)
+    }
+}
+
+impl Compiler<'_> {
+    fn promoted_bytes(&mut self, value: a::ExprId, ty: usize) -> Option<Vec<u8>> {
+        // A separately compiled unit cannot relocate a reference inside its image.
+        if self.has_view(ty) { return None; }
+        let span = self.source.exprs[value].span;
+        if self.check_image_type(ty, span).is_err() { return None; }
+        let mut data = Vec::new();
+        match self.image_expression(value, ty, &mut BTreeSet::new(), &mut data) {
+            Ok(()) => Some(data),
+            Err(_) => None,
+        }
+    }
+}

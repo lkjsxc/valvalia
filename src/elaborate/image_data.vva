@@ -24,7 +24,7 @@ impl Compiler<'_> {
         Ok(())
     }
 
-    fn check_image_type(&mut self, ty: usize, span: a::Span) -> Result<()> {
+    pub(super) fn check_image_type(&mut self, ty: usize, span: a::Span) -> Result<()> {
         if !self.const_drop_trivial(ty) {
             return Err(err(span, "E_UNSUPPORTED", "static type requires storage outside immutable image data"));
         }
@@ -67,7 +67,7 @@ impl Compiler<'_> {
         Ok((ty, data))
     }
 
-    fn image_expression(&mut self, id: a::ExprId, ty: usize, pending: &mut BTreeSet<usize>,
+    pub(super) fn image_expression(&mut self, id: a::ExprId, ty: usize, pending: &mut BTreeSet<usize>,
         data: &mut Vec<u8>) -> Result<()> {
         let node = self.source.exprs[id].clone();
         let span = node.span;

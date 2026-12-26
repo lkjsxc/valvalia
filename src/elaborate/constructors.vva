@@ -56,6 +56,7 @@ impl Builder<'_, '_> {
         if expected.is_none() && self.declared_reference_shape(declared, context) {
             expected = hint;
         }
+        if super::static_values::declared(self.compiler.source, declared) { self.note_constants(expression); }
         let value = self.expr_with_inference(expression, expected, hint)?;
         self.infer_argument(expression, declared, value.1, context)?;
         let span = self.compiler.source.exprs[expression].span;

@@ -159,7 +159,7 @@ impl Builder<'_, '_> {
                 return_annotated: self.return_annotated,
                 scoped_body: super::scoped_locals::Body::default(),
                 typed_bindings: Vec::new(),
-                static_values: Vec::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
+                static_values: Vec::new(), promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
                 sub: self.sub.clone(),
                 bindings,
                 guard_aliases,
@@ -241,7 +241,7 @@ impl Builder<'_, '_> {
             self.primitive_value(operand, span)?
         } else if scalar_shift { self.primitive_operand(value, None, span)? }
             else if compound { self.primitive_operand(value, Some(ty), span)? }
-            else { self.expr(value, Some(ty))? };
+            else { self.note_constants(value); self.expr(value, Some(ty))? };
         let incoming = if scalar_shift { (self.shift_amount(ty, incoming.0, incoming.1, span)?, ty) } else { incoming };
         if incoming.1 != ty {
             return Err(err(span, "E_TYPE", "assignment type differs"));

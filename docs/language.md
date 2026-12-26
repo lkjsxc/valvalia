@@ -1065,13 +1065,23 @@ new binding still refers to it, as in `let v: Vec<&dyn Fn(i32) -> i32> = vec![&|
 Constants are literals, tuples and arrays of them, named constants of a `Copy`
 type, function names and closures without captures. Rust gives them static storage.
 
+Where a reference can leave its statement (the tail of a block, an arm, `return`,
+`break`, an assignment, a `let` initializer, a stored argument or a `&'static T`
+parameter or field), a constant behind `&` is image data and the reference may be returned, as in
+`fn first(v: &[i64]) -> &i64 { v.first().unwrap_or(&0) }`. Such a constant is built
+from scalar literals, operators, tuples, arrays, plain structs and named constants
+([cases](../tests/conformance/let_temporaries/constant_leaves.vva)). An enum value such as
+`&None`, a constant that holds a reference and an associated constant still end with
+their block, which Rust does not require.
+
 In a `let`, the operand of a `&` that the initializer returns directly or inside a
-tuple, array, struct or constructor call such as `Some(&x())`, and a value bound by
+tuple, array, struct, block tail or constructor call such as `Some(&x())`, and a value bound by
 `ref`, last for the block, with the storage below a borrowed field, element or
 dereference. Every other temporary ends with the statement, as in Rust: `let (a, _) =
 (&x(), y());` drops the result of `y` there. One exception keeps programs accepted:
 beside such a borrow, or in a let else, a temporary whose destruction runs no code and
 releases no guard or authority keeps its memory until the block ends.
+The tail of an `if` or `match` arm does not extend yet.
 [Cases](../tests/conformance/let_temporaries/).
 
 `let a;` takes its type from the first assignment
