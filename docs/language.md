@@ -4430,6 +4430,15 @@ fn consume(call: &fn[stdout_write](&mut Stdout) -> i64, out: &mut Stdout) -> i64
 }
 ```
 
+A bare `fn(A) -> B` cannot be stored by value in a
+[field](../tests/conformance/closure_values/reject_callback_field.vva) or passed to a
+[function](../tests/conformance/closure_values/reject_callback_argument.vva) or
+[trait method](../tests/conformance/closure_values/reject_callback_method.vva).
+For a shared callback, [borrow `&dyn Fn(A) -> B` and pass `&f`](../tests/conformance/closure_values/borrowed_callback.vva).
+In a struct, name the borrow's lifetime, as in `f: &'a dyn Fn(A) -> B`.
+A parameter can also take a named function or closure directly with `impl Fn(A) -> B`.
+For an explicit operation list use a borrowed function type as in `consume` above.
+
 The operation list attaches to the function type. `&fn(Args) -> Result` and
 `&fn[](Args) -> Result` both promise no host operations; names canonicalize
 with the same vocabulary as function attributes. The target's effective contract
