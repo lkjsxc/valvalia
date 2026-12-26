@@ -3333,8 +3333,9 @@ impl Infer<'_, '_, '_> {
                     }
                     Shape::Atom(name) => {
                         if !range {
+                            let early = self.early(receiver);
                             return self.solve_operator(id, super::numeric_operators::Operator::Index,
-                                receiver, index, receiver, index, result, &self.early(receiver), span);
+                                receiver, index, receiver, index, result, &early, span);
                         }
                         if name != "str" { return Ok(false); }
                         let text = self.atom("str");
@@ -3348,8 +3349,11 @@ impl Infer<'_, '_, '_> {
                         let text = self.atom("str");
                         self.unify(result, text, span)?;
                     }
-                    _ if !range => return self.solve_operator(id, super::numeric_operators::Operator::Index,
-                        receiver, index, receiver, index, result, &self.early(receiver), span),
+                    _ if !range => {
+                        let early = self.early(receiver);
+                        return self.solve_operator(id, super::numeric_operators::Operator::Index,
+                            receiver, index, receiver, index, result, &early, span);
+                    }
                     _ => return Ok(false),
                 }
             }
