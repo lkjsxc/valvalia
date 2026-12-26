@@ -11,18 +11,18 @@ use std::collections::BTreeMap;
 
 /// What a declaration of a map module means to a loop.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Role { Map, Entries, Range, Values }
+pub(super) enum Role { Map, Entries, Range, ValueIterator }
 
 /// The map module and role of a library declaration. Source text cannot spell `$std`.
 pub(super) fn role(source: &a::Program, declaration: a::DeclarationId) -> Option<(&'static str, Role)> {
     match source.declarations[declaration].name.as_str() {
         "$std::hash_map::HashMap" => Some(("hash_map", Role::Map)),
         "$std::hash_map::IterMut" => Some(("hash_map", Role::Entries)),
-        "$std::hash_map::ValuesMut" => Some(("hash_map", Role::Values)),
+        "$std::hash_map::ValuesMut" => Some(("hash_map", Role::ValueIterator)),
         "$std::ordered_map::BTreeMap" => Some(("ordered_map", Role::Map)),
         "$std::ordered_map::IterMut" => Some(("ordered_map", Role::Entries)),
         "$std::ordered_map::RangeMut" => Some(("ordered_map", Role::Range)),
-        "$std::ordered_map::ValuesMut" => Some(("ordered_map", Role::Values)),
+        "$std::ordered_map::ValuesMut" => Some(("ordered_map", Role::ValueIterator)),
         _ => None,
     }
 }
@@ -57,7 +57,7 @@ impl Builder<'_, '_> {
             return Ok(Some(self.map_call(module, "__valvalia_entries", inner, map.0, span)?));
         }
         match self.compiler.map_role(ty) {
-            Some((_, Role::Entries | Role::Range | Role::Values)) => Ok(Some(self.expr(args[0usize], None)?)),
+            Some((_, Role::Entries | Role::Range | Role::ValueIterator)) => Ok(Some(self.expr(args[0usize], None)?)),
             _ => Ok(None),
         }
     }
@@ -161,13 +161,20 @@ impl Builder<'_, '_> {
         let Some(ty) = self.known_type(iterator) else { return Ok(None); };
         let Some((module, role)) = self.compiler.map_role(ty) else { return Ok(None); };
         if role == Role::Map { return Ok(None); }
+        if role == Role::ValueIterator {
+            // Retain the loop's short loan even for an iterator that can
+            // separately yield disjoint values to adapters.
+            let cursor = self.project_addressable(iterator, true, true)?;
+            let receiver = self.borrow(cursor, true, span.line)?.0;
+            return Ok(Some(self.map_call(module, "__valvalia_next_value", ty, receiver, span)?));
+        }
         let Some(option) = self.known_type(expression) else { return Ok(None); };
         let ir::TypeKind::Enum { variants, .. } = self.compiler.types[option].kind.clone() else { return Ok(None); };
         let some = variants.iter().position(|variant: &ir::Variant| variant.name == "Some").unwrap();
         let item = variants[some].fields[0usize].ty;
         let line = span.line;
         let mut cursor = self.project_addressable(iterator, true, true)?;
-        if role != Role::Entries { self.map_field(&mut cursor, "inner", span)?; }
+        if role == Role::Range { self.map_field(&mut cursor, "inner", span)?; }
         let entries = place_type(&self.compiler.types, self.function, &cursor)
             .ok_or_else(|| err(span, "E_TYPE", "invalid map iterator"))?;
         let receiver = self.borrow(cursor.clone(), true, line)?.0;
@@ -200,15 +207,12 @@ impl Builder<'_, '_> {
         pair.projections.push(ir::Projection::VariantField(some, 0usize));
         let mut value = pair.clone();
         self.map_field(&mut value, "value", span)?;
-        let payload = if role == Role::Values { self.borrow(value, true, line)?.0 } else {
-            self.map_field(&mut pair, "key", span)?;
-            let key = self.borrow(pair, false, line)?.0;
-            self.function.locals[key].name = "$for:key".to_string();
-            let value = self.borrow(value, true, line)?.0;
-            let both = self.temp(item);
-            self.emit(ir::Op::Struct { dst: both, fields: vec![key, value] }, line);
-            both
-        };
+        self.map_field(&mut pair, "key", span)?;
+        let key = self.borrow(pair, false, line)?.0;
+        self.function.locals[key].name = "$for:key".to_string();
+        let value = self.borrow(value, true, line)?.0;
+        let payload = self.temp(item);
+        self.emit(ir::Op::Struct { dst: payload, fields: vec![key, value] }, line);
         self.finish_entry(option, some, vec![payload], result, first, line);
         let found = self.snapshot();
         self.emit(ir::Op::Else, line);
