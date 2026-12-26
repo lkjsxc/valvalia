@@ -58,6 +58,18 @@ impl<T: Copy + PartialEq> PartialEq for Cell<T> {
     fn eq(&self, other: &Cell<T>) -> bool { self.get() == other.get() }
 }
 impl<T: Copy + Eq> Eq for Cell<T> {}
+impl<T: Copy + PartialOrd> PartialOrd for Cell<T> {
+    fn partial_cmp(&self, other: &Cell<T>) -> Option<crate::cmp::Ordering> {
+        let (left, right) = (self.get(), other.get());
+        crate::cmp::__valvalia_partial_cmp(&left, &right)
+    }
+}
+impl<T: Copy + Ord> Ord for Cell<T> {
+    fn cmp(&self, other: &Cell<T>) -> crate::cmp::Ordering {
+        let (left, right) = (self.get(), other.get());
+        crate::cmp::__valvalia_total_cmp(&left, &right)
+    }
+}
 
 impl<T> RefCell<T> {
     pub fn new(value: T) -> RefCell<T> { __valvalia_refcell_new(value) }
@@ -120,6 +132,20 @@ impl<T: PartialEq> PartialEq for RefCell<T> {
     }
 }
 impl<T: Eq> Eq for RefCell<T> {}
+impl<T: PartialOrd> PartialOrd for RefCell<T> {
+    fn partial_cmp(&self, other: &RefCell<T>) -> Option<crate::cmp::Ordering> {
+        let left = self.borrow();
+        let right = other.borrow();
+        crate::cmp::__valvalia_partial_cmp(&*left, &*right)
+    }
+}
+impl<T: Ord> Ord for RefCell<T> {
+    fn cmp(&self, other: &RefCell<T>) -> crate::cmp::Ordering {
+        let left = self.borrow();
+        let right = other.borrow();
+        crate::cmp::__valvalia_total_cmp(&*left, &*right)
+    }
+}
 
 impl<'b, T> crate::ops::Deref for Ref<'b, T> {
     type Target = T;
