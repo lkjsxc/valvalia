@@ -7,14 +7,29 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) type Dependencies = BTreeMap<usize, BTreeSet<usize>>;
 
 /// Where a value that an operation stores can take its references from.
+#[derive(Clone)]
 pub(super) enum Source {
-    Storage(ir::Place),
+    Storage { place: ir::Place, exclusive: bool },
     /// An exclusive loan into a sealed value behind the reference in this local.
     /// The checker names the value through that reference until the loan ends.
     Part(ir::Place),
     Value(ir::Place),
 }
+#[derive(Clone)]
 pub(super) struct Flow { target: ir::Place, sources: Vec<Source> }
+
+/// The flows without what they borrow shared.
+pub(super) fn exclusive_part(flows: &[Flow]) -> Vec<Flow> {
+    let mut part = Vec::new();
+    for flow in flows {
+        let mut sources = Vec::new();
+        for source in &flow.sources {
+            if !matches!(source, Source::Storage { exclusive: false, .. }) { sources.push(source.clone()); }
+        }
+        if !sources.is_empty() { part.push(Flow { target: flow.target.clone(), sources }); }
+    }
+    part
+}
 
 impl Builder<'_, '_> {
     /// What a local can point into here, where the walk over the finished body
@@ -33,14 +48,18 @@ impl Builder<'_, '_> {
             .is_some_and(|ty| matches!(self.compiler.types[ty].kind, ir::TypeKind::Box { .. }))
     }
 
-    fn storage_dependencies(&self, place: &ir::Place) -> BTreeSet<usize> {
+    fn storage_dependencies(&self, place: &ir::Place) -> BTreeSet<usize> { self.storage_in(place, None) }
+
+    /// The last storage of a path, by the given dependencies or by what is known here.
+    fn storage_in(&self, place: &ir::Place, given: Option<&Dependencies>) -> BTreeSet<usize> {
         let mut storage = BTreeSet::new();
         storage.insert(place.local);
         for at in 0..place.projections.len() {
             if self.leaves_storage(place, at) {
                 let mut next = BTreeSet::new();
                 for local in storage {
-                    if let Some(parents) = self.carried(local) {
+                    let parents = match given { Some(given) => given.get(&local), None => self.carried(local) };
+                    if let Some(parents) = parents {
                         for parent in parents {
                             next.insert(*parent);
                         }
@@ -209,7 +228,7 @@ impl Builder<'_, '_> {
             ir::Op::Borrow { dst, place, mutable } | ir::Op::SliceBorrow { dst, place, mutable, .. }
                 | ir::Op::ViewRange { dst, place, mutable, .. } => {
                 sources.push(if *mutable && self.inside_sealed(place) { Source::Part(place.clone()) }
-                    else { Source::Storage(place.clone()) });
+                    else { Source::Storage { place: place.clone(), exclusive: *mutable } });
                 ir::Place::local(*dst)
             }
             ir::Op::Read { dst, place, .. } => {
@@ -260,7 +279,7 @@ impl Builder<'_, '_> {
         let mut found = BTreeSet::new();
         for source in &flow.sources {
             let part = match source {
-                Source::Storage(place) => self.borrow_dependencies(place),
+                Source::Storage { place, .. } => self.borrow_dependencies(place),
                 Source::Part(place) => {
                     let mut storage = self.borrow_dependencies(place);
                     storage.insert(place.local);
@@ -270,7 +289,18 @@ impl Builder<'_, '_> {
             };
             for local in part { found.insert(local); }
         }
-        (self.storage_dependencies(&flow.target), found)
+        (self.targets(&flow.target), found)
+    }
+
+    /// The storage that a flow writes. A value can hold an exclusive reference
+    /// beside shared ones, as the entry of a map with borrowed keys does. No cell
+    /// holds a view, so a write behind such a value follows only the exclusive ones.
+    fn targets(&self, target: &ir::Place) -> BTreeSet<usize> {
+        let storage = self.storage_dependencies(target);
+        match &self.exclusive {
+            Some(exclusive) => super::loan_ends::shared(&storage, &self.storage_in(target, Some(exclusive))),
+            None => storage,
+        }
     }
 
     /// Storage that some flow writes through a path, over the whole body.
@@ -278,7 +308,7 @@ impl Builder<'_, '_> {
         let mut written = BTreeSet::new();
         for flow in flows {
             if flow.target.projections.is_empty() { continue; }
-            for local in self.storage_dependencies(&flow.target) { written.insert(local); }
+            for local in self.targets(&flow.target) { written.insert(local); }
         }
         written
     }
@@ -313,7 +343,7 @@ impl Builder<'_, '_> {
         let mut common: Option<BTreeSet<usize>> = None;
         for source in &flow.sources {
             let (place, storage) = match source {
-                Source::Storage(place) | Source::Part(place) => (place, true),
+                Source::Storage { place, .. } | Source::Part(place) => (place, true),
                 Source::Value(place) => (place, false),
             };
             let reborrows = storage && place.projections.contains(&ir::Projection::Deref);

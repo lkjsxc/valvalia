@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+// The list is declared after the container, so it is gone when the destructors
+// of the container read it.
+struct Mark<'a>(&'a &'a usize);
+impl Drop for Mark<'_> { fn drop(&mut self) { let _ = **self.0; } }
+pub fn probe() -> usize {
+    let a = 1usize;
+    let mut m: Vec<Mark<'_>> = Vec::new();
+    let refs = [&a];
+    for r in &refs { m.push(Mark(r)); }
+    m.len()
+}
