@@ -1004,6 +1004,23 @@ fn loop_view(
     if !finite && classes::guarded(types, function, loan) { return None; }
     Some(view)
 }
+// A view also took over the links that its live exclusive parent keeps only for
+// their paths. The parent's sources cover them, and the view stays linked to the
+// parent, so a backedge drops them: no other header could name them. The view
+// then restricts what it did before, and is excused less.
+fn without_path_links(state: &State, loan: &Loan) -> Loan {
+    let mut view = loan.clone();
+    view.parents = Vec::new();
+    for link in &loan.parents {
+        let covered = link.retired.is_some() && loan.parents.iter().any(|parent| {
+            if parent.retired.is_some() || !parent.definite || !parent.only.is_empty() { return false; }
+            let Some(outer) = state.loans.get(&parent.holder) else { return false; };
+            outer.mutable && links_to(outer, link) && covered_retired(outer, link)
+        });
+        if !covered { view.parents.push(link.clone()); }
+    }
+    view
+}
 fn links_to(loan: &Loan, link: &Parent) -> bool {
     loan.parents.iter().any(|known| known.same_loan(link))
 }
@@ -1082,7 +1099,8 @@ fn widen_loop(types: &[Type], function: &Function, control: &mut Control, back: 
             continue;
         };
         if loan == other || loan.mutable != other.mutable { continue; }
-        let Some(other) = &loop_view(types, function, Some(loan), other, &parts) else { continue; };
+        let other = without_path_links(back, other);
+        let Some(other) = &loop_view(types, function, Some(loan), &other, &parts) else { continue; };
         let mut joined = loan.clone();
         joined.effects = scoped::join_permissions(&entry.effects, &back.effects, Some(loan), other);
         if !joined.parents.is_empty() || !other.parents.is_empty() {
@@ -1106,7 +1124,8 @@ fn widen_loop(types: &[Type], function: &Function, control: &mut Control, back: 
     for (holder, loan) in &back.loans.values {
         if !classes::grouped(&holder.projections) && entry.loans.get(holder).is_none()
             && entry.absent_references.contains(holder) {
-            if let Some(view) = loop_view(types, function, None, loan, &parts) { widened.push(view); }
+            let loan = without_path_links(back, loan);
+            if let Some(view) = loop_view(types, function, None, &loan, &parts) { widened.push(view); }
         }
     }
     changed |= !widened.is_empty();
