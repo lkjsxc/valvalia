@@ -2378,12 +2378,24 @@ Such implementations serve direct calls, generic bounds, supertraits and
 The [trades program](../examples/programs/trades.vva) reads one.
 
 Lifetimes never choose an implementation. Two that differ only in lifetimes
-overlap, as do `&T` and `&str`, or `T` and any reference. An implementation must
-accept every input its trait accepts and may not ask for a lifetime of its own.
-A type may omit its lifetimes on either side, so `&mut fmt::Formatter<'_>` implements
-a trait that writes `&mut Formatter` ([formatter](../tests/conformance/trait_resolution/anonymous_formatter.vva),
-[other positions](../tests/conformance/trait_resolution/anonymous_argument.vva)). A named lifetime
-there is still a different signature ([refusal](../tests/conformance/trait_resolution/reject_formatter_header.vva)).
+overlap, as do `&T` and `&str`, or `T` and any reference.
+
+The signatures of a method in a trait and in its implementation are compared for
+what they promise, after omitted lifetimes are filled in. `fn put(&mut self, s: &str)`
+implements `fn put<'a>(&mut self, s: &'a str)`, and the reverse
+([cases](../tests/conformance/trait_resolution/elided_method.vva)). The implementation
+must accept every input that the trait accepts, and its result must live at least as
+long as the trait says. One choice of its own lifetimes has to fit all of that at once
+([valid](../tests/conformance/trait_resolution/elided_choice.vva),
+[a longer input](../tests/conformance/trait_resolution/reject_elided_static.vva),
+[another input returned](../tests/conformance/trait_resolution/reject_elided_order.vva),
+[a formatter tied to the implementation](../tests/conformance/trait_resolution/reject_formatter_header.vva)).
+A type such as `&'a &'b str` also says that `'b` outlives `'a`. The implementation may
+use that only where the trait's signature says it too
+([valid](../tests/conformance/trait_resolution/elided_implied.vva),
+[refusal](../tests/conformance/trait_resolution/reject_elided_implied.vva)).
+The number of lifetime parameters matters only where a bound mentions one or only
+the result does, as in Rust ([refusal](../tests/conformance/trait_resolution/reject_elided_bound.vva)).
 
 In a generic body `T: Cell<'a>` means that a `T` built through the bound may
 borrow for `'a`. A call through the bound therefore needs an argument that

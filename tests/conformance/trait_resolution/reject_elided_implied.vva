@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The type of `rest` says that 'b outlives 'a here, and the trait never does.
+trait Pick { fn pick<'b, 'c, 'd>(&self, text: &'b str, rest: &'c &'d str) -> &'c str; }
+struct First;
+impl Pick for First {
+    fn pick<'a, 'b>(&self, text: &'b str, rest: &'a &'b str) -> &'a str { if rest.len() > 9 { *rest } else { text } }
+}
+pub fn probe() -> i64 { let rest = "zz"; let text = String::from("abc"); First.pick(&text, &rest).len() as i64 }
+// exact: $SOURCE:7:5: E_TRAIT implementation method needs a lifetime relation that its trait does not promise
+// diagnostics: 2

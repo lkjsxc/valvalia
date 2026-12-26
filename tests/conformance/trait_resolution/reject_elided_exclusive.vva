@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The text would stay in the list, longer than the trait lets it live.
+trait Fill { fn fill(&self, list: &mut Vec<&str>, text: &str); }
+struct Number;
+impl Fill for Number { fn fill<'a>(&self, list: &mut Vec<&'a str>, text: &'a str) { list.push(text); } }
+pub fn probe() -> i64 { let mut list = vec!["a"]; Number.fill(&mut list, "ab"); list.len() as i64 }
+// exact: $SOURCE:6:68: E_TRAIT implementation method input lifetime differs from trait signature
+// diagnostics: 2

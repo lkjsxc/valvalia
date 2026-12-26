@@ -1,0 +1,32 @@
+// expect: value 42
+// witness: {}
+// A lifetime may be named in the trait and left out in the implementation, or
+// the other way round. Only what the signatures promise is compared.
+trait Text {
+    fn put<'a>(&mut self, text: &'a str);
+    fn add(&mut self, text: &str);
+    fn all<'a>(&'a self) -> &'a str;
+    fn part(&self) -> &str;
+    fn pick<'a, T: Clone>(&self, from: &'a [T]) -> Option<&'a T>;
+}
+struct Note(String);
+impl Text for Note {
+    fn put(&mut self, text: &str) { self.0.push_str(text); }
+    fn add<'b>(&mut self, text: &'b str) { self.0.push_str(text); }
+    fn all(&self) -> &str { self.0.as_str() }
+    fn part<'s>(&'s self) -> &'s str { &self.0[1..] }
+    fn pick<'x, U: Clone>(&self, from: &'x [U]) -> Option<&'x U> { from.first() }
+}
+fn read<T: Text>(value: &mut T) -> usize {
+    let text = String::from("four");
+    value.put(&text);
+    value.add("123");
+    value.all().len() + value.part().len()
+}
+pub fn probe() -> i64 {
+    let mut note = Note(String::new());
+    let size = read(&mut note);
+    let kept;
+    { let short = Note(String::new()); kept = short.pick(&[29i64]).copied(); }
+    size as i64 + kept.unwrap()
+}

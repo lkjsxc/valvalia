@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// Left out, the result borrows the receiver; the trait promises the argument.
+trait Read { fn read<'a>(&self, text: &'a str) -> &'a str; }
+struct Number(String);
+impl Read for Number { fn read(&self, text: &str) -> &str { if text.is_empty() { "" } else { &self.0 } } }
+pub fn probe() -> i64 { Number(String::from("a")).read("ab").len() as i64 }
+// exact: $SOURCE:6:24: E_TRAIT implementation method result lifetime differs from trait signature
+// diagnostics: 2

@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The trait gives any lifetime, the implementation asks for the longest.
+trait Read { fn read<'a>(&self, text: &'a str) -> usize; }
+struct Number;
+impl Read for Number { fn read(&self, text: &'static str) -> usize { text.len() } }
+pub fn probe() -> i64 { Number.read("ab") as i64 }
+// exact: $SOURCE:6:39: E_TRAIT implementation method input lifetime differs from trait signature
+// diagnostics: 2
