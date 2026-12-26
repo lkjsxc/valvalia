@@ -122,6 +122,30 @@ impl Infer<'_, '_, '_> {
         self.term(variable, &mut holes)
     }
 
+    /// The left operand as Rust knows it when it reads the operator. The steps to a
+    /// referent, a field or an element that this operand (from `first` on) left
+    /// waiting are taken now: they only equate types. A method call still waits.
+    pub(super) fn receiver(&mut self, left: Variable, first: usize) -> Result<Term> {
+        if self.shape(left).is_none() {
+            for id in first..self.obligations.len() {
+                let Some(step) = self.obligations[id].clone() else { continue; };
+                let result = match &step {
+                    Obligation::Deref { result, .. } | Obligation::Field { result, .. } => *result,
+                    Obligation::Index { source, result, .. } if self.holds_elements(*source) => *result,
+                    _ => continue,
+                };
+                if self.solve_obligation(id, step)? { self.obligations[id] = None; self.finish_operation(result); }
+            }
+        }
+        Ok(self.early(left))
+    }
+
+    /// Whether indexing reads an element of a built-in sequence.
+    fn holds_elements(&self, mut source: Variable) -> bool {
+        while let Some(Shape::Ref(_, inner) | Shape::Box(inner)) = self.shape(source) { source = inner; }
+        matches!(self.shape(source), Some(Shape::Vec(_) | Shape::Slice(_) | Shape::Array(_, _)))
+    }
+
     fn site(&self, operation: Operator, left: Variable, right: Variable, early: &Term) -> Site {
         let mut holes = Vec::new();
         let receiver = self.term(left, &mut holes);

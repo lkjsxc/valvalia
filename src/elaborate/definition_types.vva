@@ -2457,8 +2457,9 @@ impl Infer<'_, '_, '_> {
                 }
             }
             a::Expr::Binary { op, left, right } => {
+                let first = self.obligations.len();
                 let left = self.expr(left)?;
-                let early = self.early(left);
+                let early = self.receiver(left, first)?;
                 let right = self.expr(right)?;
                 if op == "&&" || op == "||" {
                     let boolean = self.atom("bool");
@@ -2504,8 +2505,9 @@ impl Infer<'_, '_, '_> {
                 }
             }
             a::Expr::Assign { op, place, value } => {
+                let first = self.obligations.len();
                 let place = self.expr(place)?;
-                let early = self.early(place);
+                let early = self.receiver(place, first)?;
                 let value = self.expr(value)?;
                 if let Some(operation) = super::numeric_operators::Operator::parse(&op) {
                     let result = self.operation_type();
