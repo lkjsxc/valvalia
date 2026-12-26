@@ -373,7 +373,7 @@ fn exposed_targets(facts: &TypeFacts, types: &[Type], function: &Function, state
 }
 
 // A borrower may change, replace or remove parts of a payload. The payload
-// itself stays, and no alias of it or of a part outlives the borrower.
+// itself stays, and no alias that could change it or a part outlives the borrower.
 fn record(body: &mut Body, target: Target, mut kind: Kind, line: usize) -> Result<(), Diagnostic> {
     let refused = match kind {
         Kind::Write | Kind::Remove => false,
@@ -427,6 +427,33 @@ fn descriptor_effect(body: &mut Body, facts: &TypeFacts, types: &[Type], functio
         let loan = state.loans.get(&holder).unwrap();
         for target in exposed_targets(facts, types, function, state, loan) {
             record(body, target, kind, line)?;
+        }
+    }
+    Ok(())
+}
+
+// A returned shared loan of plain data is a read. Nothing can be written, taken or
+// settled through it, and its loan keeps the owner from being settled while it lives.
+// A referent that reaches an owner or another reference can lend more than it shows,
+// and an erased one shows nothing. A slice lends its elements.
+fn read_only(facts: &TypeFacts, types: &[Type], function: &Function, loan: &Loan) -> bool {
+    let Some(ty) = projected_type(types, function.locals[loan.holder.local].ty, &loan.holder.projections) else { return false; };
+    let TypeKind::Ref { inner, mutable: false } = types[ty].kind else { return false; };
+    let stored = match types[inner].kind {
+        TypeKind::Slice { inner: element, mutable: false } => element,
+        TypeKind::Slice { .. } | TypeKind::Dyn { .. } | TypeKind::Function { .. } => return false,
+        _ => inner,
+    };
+    !loan.mutable && !facts.linear_access.at(stored) && !facts.opaque_linear.at(stored) && !facts.views.at(stored)
+}
+
+fn returned_effect(body: &mut Body, facts: &TypeFacts, types: &[Type], function: &Function, state: &State,
+    value: usize, line: usize) -> Result<(), Diagnostic> {
+    for holder in state.loans.for_holder(value) {
+        let loan = state.loans.get(&holder).unwrap();
+        if read_only(facts, types, function, loan) { continue; }
+        for target in exposed_targets(facts, types, function, state, loan) {
+            record(body, target, Kind::Escape, line)?;
         }
     }
     Ok(())
@@ -515,7 +542,7 @@ pub(super) fn observe(body: &mut Body, program: &Program, facts: &TypeFacts, fun
                 }
             }
         }
-        Op::Return { src } => descriptor_effect(body, facts, types, function, state, *src, Kind::Escape, line)?,
+        Op::Return { src } => returned_effect(body, facts, types, function, state, *src, line)?,
         Op::Bind { environment, .. } | Op::DynBind { source: environment, .. } =>
             opaque_use(body, facts, types, function, state, *environment, line)?,
         Op::Invoke { callee, args, .. } | Op::DynCall { callee, args, .. } => {

@@ -1,0 +1,6 @@
+// expect: reject E_OBLIGATION
+// A view whose referent holds owners is still a loan of them.
+linear struct Token { count: Box<i64> }
+impl Token { fn end(self) -> i64 { let c = self.count; *c } }
+fn all(tokens: &Vec<Token>) -> &[Token] { tokens.as_slice() }
+pub fn probe() -> i64 { let mut v: Vec<Token> = Vec::new(); v.push(Token { count: Box::new(2i64) }); let n = all(&v).len() as i64; let mut s = n; while let Some(t) = v.pop() { s += t.end(); } s }

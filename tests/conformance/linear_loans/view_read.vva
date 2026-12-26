@@ -1,0 +1,36 @@
+// expect: value 1190
+// A shared view of a payload or a part of it may be returned: it only reads.
+linear struct Sheet { title: String }
+impl Sheet { fn new() -> Self { Self { title: String::from("abcde") } } fn name(&self) -> &str { self.title.as_str() } fn whole(&self) -> &String { &self.title } fn close(self) -> usize { let title = self.title; title.len() } }
+struct State { name: String, words: Vec<usize>, n: usize }
+linear struct Change { state: State }
+impl Change {
+    fn new() -> Self { Self { state: State { name: String::from("abc"), words: vec![4usize, 5usize], n: 6usize } } }
+    fn close(self) -> usize { let state = self.state; state.name.len() + state.words.len() + state.n }
+    fn name(&self) -> &String { &self.state.name }
+    fn text(&self) -> &str { self.state.name.as_str() }
+    fn state(&self) -> &State { &self.state }
+    fn count(&self) -> &usize { &self.state.n }
+    fn first(&self) -> Option<&usize> { self.state.words.first() }
+    fn words(&self) -> &[usize] { self.state.words.as_slice() }
+    fn sum(&self) -> usize { let mut sum = 0usize; for word in self.state.words.iter() { sum += *word; } sum }
+    fn copy(&self) -> usize { let copy = self.state.name.clone(); copy.len() }
+    fn letters(&self) -> usize { self.state.name.chars().count() }
+    fn shown(&self) -> usize { format!("{}!", self.state.name).len() }
+    fn same(&self) -> bool { self.state.name == "abc" }
+    fn seen_then_changed(&mut self) -> usize { let before = self.text().len(); self.state.name.push('d'); before * 10usize + self.text().len() }
+}
+pub fn probe() -> i64 {
+    let sheet = Sheet::new();
+    let sheets = sheet.name().len() + sheet.whole().len();
+    assert_eq!(sheets, 10usize);
+    let mut change = Change::new();
+    assert!(change.same());
+    let reads = change.name().len() + change.text().len() + change.state().words.len() + *change.count()
+        + *change.first().unwrap() + change.sum() + change.copy() + change.letters() + change.shown();
+    assert_eq!(reads, 37usize);
+    assert_eq!(change.words()[1usize], 5usize);
+    let changed = change.seen_then_changed();
+    assert_eq!(changed, 34usize);
+    (sheet.close() * 200usize + sheets + reads * 3usize + changed + change.close() + 23usize) as i64
+}

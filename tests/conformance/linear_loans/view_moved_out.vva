@@ -1,0 +1,10 @@
+// expect: reject E_OBLIGATION
+// Nothing can be moved out through a returned view.
+struct State { name: String, words: Vec<usize>, n: usize }
+linear struct Change { state: State }
+impl Change {
+    fn new() -> Self { Self { state: State { name: String::from("abc"), words: vec![4usize, 5usize], n: 6usize } } }
+    fn close(self) -> usize { let state = self.state; state.name.len() + state.words.len() + state.n }
+    fn state(&self) -> &State { &self.state }
+}
+pub fn probe() -> i64 { let change = Change::new(); let state = *change.state(); (change.close() + state.n) as i64 }
