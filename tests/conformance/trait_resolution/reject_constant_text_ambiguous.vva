@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0034"}
+trait First { const TEXT: &'static str; }
+trait Second { const TEXT: &'static str; }
+struct Key;
+impl First for Key { const TEXT: &'static str = "ab"; }
+impl Second for Key { const TEXT: &'static str = "c"; }
+pub fn probe() -> usize { Key::TEXT.len() }
