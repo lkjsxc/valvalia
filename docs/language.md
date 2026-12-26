@@ -3978,7 +3978,7 @@ a concrete implementation that inherits a trait postcondition. A generated
 [trait object method](../tests/conformance/library_contracts/object_forward.vva)
 only forwards to that declaration’s slot. The concrete method still has to
 [prove the result](../tests/conformance/library_contracts/reject_object_result.vva),
-and dynamic calls retain the [runtime guard](../tests/conformance/library_contracts/object_result_trap.vva).
+and dynamic calls retain the runtime guard.
 A failed proof reports
 `E_CONTRACT` at the call or return and identifies the declaration and comparison.
 In a source unit, both locations use the physical files selected by the manifest.
