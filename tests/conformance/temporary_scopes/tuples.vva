@@ -1,0 +1,73 @@
+// expect: value 0
+// A reference in a tuple ends with its last use, although another field is dropped later.
+// N(d, l) appends the digit d to the log when it is dropped, t(l, d) at once. The logs are
+// those of rustc 1.101, edition 2024. The value is the first line that differs.
+use std::cell::Cell;
+struct N<'b>(u64,&'b Cell<u64>);
+impl Drop for N<'_>{fn drop(&mut self){self.1.set(self.1.get()*10+self.0);}}
+impl<'b> N<'b>{fn c(&self)->u64{self.0} fn u(&self){} fn q(&self)->Option<u64>{Some(self.0)} fn z(&self)->Option<u64>{None} fn r(&self)->std::ops::Range<u64>{0..2} fn n(&self,d:u64)->N<'b>{N(d,self.1)}}
+fn t(l:&Cell<u64>,d:u64)->u64{l.set(l.get()*10+d);0}
+fn v_tuple(l: &Cell<u64>) { let mut v=1u64;let a=(match (&mut v,N(1,l)){_=>t(l,6)})+v; t(l,8); }
+fn v_tuple_used(l: &Cell<u64>) { let mut v=1u64;let a=(match (&mut v,N(1,l)){(r,n)=>{*r+=1;t(l,6)}})+{v+=1;t(l,v)}; t(l,8); }
+fn v_first(l: &Cell<u64>) { let mut v=vec![1u64];let a=(match (v.first(),N(1,l)){(Some(x),_)=>*x,_=>0})+{v.push(1);t(l,v.len() as u64)}; t(l,8); }
+fn v_named(l: &Cell<u64>) { let mut v=1u64;let p=(&mut v,N(1,l));*p.0=3;v+=1;t(l,v); }
+fn v_three(l: &Cell<u64>) { let mut v=1u64;let w=2u64;let a=(match (&w,N(1,l),&mut v){(x,_,r)=>{*r=*x;t(l,6)}})+{v+=1;t(l,v)}; t(l,8); }
+fn w_loop(l: &Cell<u64>) { let mut v=1u64;for i in 0u64..3{let p=(&mut v,N(i+1,l));*p.0+=1;v+=1;t(l,v);} }
+fn w_loop_break(l: &Cell<u64>) { let mut v=1u64;loop{let p=(&mut v,N(1,l));*p.0+=1;if v>2{t(l,v);break;}t(l,7);}t(l,v); }
+fn w_assign(l: &Cell<u64>) { let mut v=1u64;let mut w=2u64;let mut p=(&mut v,N(1,l));*p.0=3;p=(&mut w,N(2,l));*p.0=4;v+=1;w+=1;t(l,v);t(l,w); }
+fn w_field_assign(l: &Cell<u64>) { let v=1u64;let w=2u64;let mut p=(&v,N(1,l));t(l,*p.0);p.0=&w;t(l,*p.0);t(l,8); }
+fn w_moved_owner(l: &Cell<u64>) { let mut v=1u64;let p=(&mut v,N(1,l));*p.0=3;let q=p.1;v+=1;t(l,v);drop(q);t(l,8); }
+fn w_moved_ref(l: &Cell<u64>) { let mut v=1u64;let p=(&mut v,N(1,l));let r=p.0;*r=3;v+=1;t(l,v); }
+fn w_branch(l: &Cell<u64>) { let mut v=1u64;let c=l.get()==0;let p=(&mut v,N(1,l));if c{*p.0=3;}else{t(l,9);}v+=1;t(l,v); }
+fn w_cond_move(l: &Cell<u64>) { let mut v=1u64;let c=l.get()==0;let p=(&mut v,N(1,l));*p.0=3;if c{drop(p);}v+=1;t(l,v); }
+fn w_cond_move_not(l: &Cell<u64>) { let mut v=1u64;let c=l.get()==1;let p=(&mut v,N(1,l));*p.0=3;if c{drop(p);}v+=1;t(l,v); }
+fn w_nested(l: &Cell<u64>) { let mut v=1u64;let p=((&mut v,N(1,l)),N(2,l));*p.0.0=3;t(l,6); }
+fn w_two(l: &Cell<u64>) { let mut v=1u64;let mut w=1u64;let p=(&mut v,N(1,l),&mut w,N(2,l));*p.0=3;*p.2=4;v+=1;w+=1;t(l,v);t(l,w); }
+fn w_view_of(l: &Cell<u64>) { let v=vec![1u64,2];let p=(v.as_slice(),N(1,l));let x=&p.0[1];t(l,*x);drop(v);t(l,8); }
+fn w_field_ref(l: &Cell<u64>) { let v=5u64;let p=(&v,N(1,l));let x=&p.0;let y=&p.1;t(l,**x);t(l,y.0); }
+fn w_vec_owned(l: &Cell<u64>) { let v=vec![1u64];let p=(v.iter(),N(1,l));for x in p.0{t(l,*x);}drop(v);t(l,8); }
+fn w_return(l: &Cell<u64>) { fn f(l:&Cell<u64>)->u64{let mut v=1u64;let p=(&mut v,N(1,l));*p.0=3;if v==3{return v;}4} t(l,f(l));t(l,8); }
+fn w_call(l: &Cell<u64>) { fn f(p:(&mut u64,N<'_>),l:&Cell<u64>){*p.0+=1;t(l,6);} let mut v=1u64;f((&mut v,N(1,l)),l);v+=1;t(l,v); }
+fn w_ret_tuple(l: &Cell<u64>) { fn f<'a,'b>(v:&'a mut u64,l:&'b Cell<u64>)->(&'a mut u64,N<'b>){(v,N(1,l))} let mut v=1u64;let p=f(&mut v,l);*p.0+=1;v+=1;t(l,v); }
+fn w_closure(l: &Cell<u64>) { let mut v=1u64;let p=(&mut v,N(1,l));{let mut c=||{*p.0+=1;};c();c();}v+=1;t(l,v); }
+fn w_shared_twice(l: &Cell<u64>) { let mut v=1u64;let p=(&v,N(1,l),&v);t(l,*p.0+*p.2);v+=1;t(l,v); }
+fn w_option(l: &Cell<u64>) { let mut v=vec![1u64];let p=(v.first(),N(1,l));if let Some(x)=p.0{t(l,*x);}v.push(2);t(l,v.len() as u64); }
+fn w_box(l: &Cell<u64>) { let mut v=1u64;let p=(&mut v,Box::new(N(1,l)));*p.0+=1;v+=1;t(l,v); }
+fn w_cell(l: &Cell<u64>) { let c=std::cell::RefCell::new(1u64);let v=2u64;let p=(&v,c.borrow_mut());t(l,*p.0+*p.1); }
+fn w_match_loop(l: &Cell<u64>) { let mut v=vec![1u64,2,3];while match (v.last(),N(1,l)){(Some(x),_)=>*x>1,_=>false}{v.pop();t(l,v.len() as u64);} }
+fn w_while_let(l: &Cell<u64>) { let mut v=vec![1u64,2];while let (Some(x),_)=(v.pop(),N(1,l)){t(l,x+4);} }
+fn w_continue(l: &Cell<u64>) { let mut v=0u64;for i in 0u64..3{let p=(&mut v,N(1,l));*p.0+=1;if i==1{continue;}v+=1;t(l,v);} }
+pub fn probe() -> u64 {
+    let l = Cell::new(0u64);
+    l.set(0); v_tuple(&l); if l.get() != 618 { return 1; }
+    l.set(0); v_tuple_used(&l); if l.get() != 6138 { return 2; }
+    l.set(0); v_first(&l); if l.get() != 218 { return 3; }
+    l.set(0); v_named(&l); if l.get() != 41 { return 4; }
+    l.set(0); v_three(&l); if l.get() != 6318 { return 5; }
+    l.set(0); w_loop(&l); if l.get() != 315273 { return 6; }
+    l.set(0); w_loop_break(&l); if l.get() != 71313 { return 7; }
+    l.set(0); w_assign(&l); if l.get() != 1452 { return 8; }
+    l.set(0); w_field_assign(&l); if l.get() != 1281 { return 9; }
+    l.set(0); w_moved_owner(&l); if l.get() != 418 { return 10; }
+    l.set(0); w_moved_ref(&l); if l.get() != 41 { return 11; }
+    l.set(0); w_branch(&l); if l.get() != 41 { return 12; }
+    l.set(0); w_cond_move(&l); if l.get() != 14 { return 13; }
+    l.set(0); w_cond_move_not(&l); if l.get() != 41 { return 14; }
+    l.set(0); w_nested(&l); if l.get() != 612 { return 15; }
+    l.set(0); w_two(&l); if l.get() != 4512 { return 16; }
+    l.set(0); w_view_of(&l); if l.get() != 281 { return 17; }
+    l.set(0); w_field_ref(&l); if l.get() != 511 { return 18; }
+    l.set(0); w_vec_owned(&l); if l.get() != 181 { return 19; }
+    l.set(0); w_return(&l); if l.get() != 138 { return 20; }
+    l.set(0); w_call(&l); if l.get() != 613 { return 21; }
+    l.set(0); w_ret_tuple(&l); if l.get() != 31 { return 22; }
+    l.set(0); w_closure(&l); if l.get() != 41 { return 23; }
+    l.set(0); w_shared_twice(&l); if l.get() != 221 { return 24; }
+    l.set(0); w_option(&l); if l.get() != 121 { return 25; }
+    l.set(0); w_box(&l); if l.get() != 31 { return 26; }
+    l.set(0); w_cell(&l); if l.get() != 3 { return 27; }
+    l.set(0); w_match_loop(&l); if l.get() != 12111 { return 28; }
+    l.set(0); w_while_let(&l); if l.get() != 61511 { return 29; }
+    l.set(0); w_continue(&l); if l.get() != 21151 { return 30; }
+    0
+}

@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 9
+// witness: {"rustAccept":false,"rustCode":"E0503"}
+// The reference in the tuple is still used after the write, so it cannot end before it.
+struct Noisy;
+impl Drop for Noisy { fn drop(&mut self) {} }
+pub fn probe() -> u64 {
+    let mut v = 1u64;
+    let p = (&mut v, Noisy);
+    v += 1;
+    *p.0
+}
