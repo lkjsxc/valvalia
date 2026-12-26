@@ -277,6 +277,25 @@ impl Expansion<'_> {
     }
 }
 
+/// `for x in IntoIterator::into_iter(value)` is `for x in value`: the loop itself
+/// converts its operand by that method, and converting an iterator again gives
+/// the same iterator. A map lends its entries only to a loop that sees the map.
+fn converted(program: &Program, resolver: &Resolver<'_>, iterable: ExprId) -> ExprId {
+    let mut value = iterable;
+    while let Expr::Call { callee, args } = &program.exprs[value].kind {
+        let target = &program.exprs[*callee];
+        let Expr::Path(path) = &target.kind else { break; };
+        if args.len() != 1usize || path.qualification.is_some() || !path.args.is_empty() { break; }
+        let Some(at) = path.name.rfind("::") else { break; };
+        if &path.name.as_str()[at + 2usize..] != "into_iter" { break; }
+        let owner = &path.name.as_str()[..at];
+        let Ok(Some(found)) = resolver.path(target.scope, owner, Namespace::Type, target.span, true) else { break; };
+        if found.name != "$std::iter::IntoIterator" { break; }
+        value = args[0usize];
+    }
+    value
+}
+
 pub(super) fn expand(program: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
     range_values(program, resolver)?;
     let mut helpers = None;
@@ -297,6 +316,7 @@ pub(super) fn expand(program: &mut Program, resolver: &Resolver<'_>) -> Result<(
         else {
             continue;
         };
+        let iterator = converted(program, resolver, iterator);
         program.for_patterns.insert(body, pattern);
         let range = matches!(program.exprs[iterator].kind, Expr::Range { .. });
         let mut expansion = Expansion {

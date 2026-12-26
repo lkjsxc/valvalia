@@ -1,0 +1,15 @@
+// expect: value 42
+// witness: {}
+// A loop converts its operand itself, so writing the conversion changes nothing.
+use std::collections::{BTreeMap, HashMap};
+pub fn probe() -> i64 {
+    let mut tree = BTreeMap::from([(1i64, 10i64), (2, 20)]);
+    for (key, value) in IntoIterator::into_iter(&mut tree) { *value += *key; }
+    let mut table = HashMap::new();
+    table.insert(1i64, 4i64);
+    for (_, value) in IntoIterator::into_iter(&mut table) { *value *= 2; }
+    let mut total = table[&1];
+    for (_, value) in IntoIterator::into_iter(IntoIterator::into_iter(&tree)) { total += *value; }
+    for value in IntoIterator::into_iter(vec![1i64]) { total += value; }
+    total
+}
