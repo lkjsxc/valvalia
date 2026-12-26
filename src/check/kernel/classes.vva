@@ -215,6 +215,9 @@ pub(super) fn crosses(types: &[Type], mut ty: usize, path: &[Projection]) -> boo
 
 // Split at the last reference descriptor. An exact descriptor selects its
 // class directly. For a bound, include every compatible class below it.
+// The walk to that descriptor needs the types: a reference stored in a Vec or
+// an array has its loan at the class of the elements, not at one index. Without
+// that loan the class below looks empty, and the view read there absent.
 pub(super) fn addresses(
     state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
 ) -> Result<Vec<Origin>, Diagnostic> {
@@ -226,7 +229,7 @@ pub(super) fn addresses(
             .ok_or_else(|| error(line, "E_BORROW", "invalid stored view path"))?;
     }
     let prefix = Place { local: place.local, projections: place.projections[..through].to_vec() };
-    let resolved = resolve_origin(state, &prefix);
+    let resolved = resolve_place(state, types, function, &prefix);
     let mut results = Vec::new();
     for bound in resolved.sources {
         let mut owner = bound.origin;
@@ -273,7 +276,7 @@ pub(super) fn stored_below(state: &State, types: &[Type], function: &Function, p
     }
     let prefix = Place { local: place.local, projections: place.projections[..through].to_vec() };
     let mut found = false;
-    for bound in resolve_origin(state, &prefix).sources {
+    for bound in resolve_place(state, types, function, &prefix).sources {
         if bound.exact { continue; }
         let Some(mut storage) = base(types, function, &bound.origin.root) else { continue; };
         for step in &bound.origin.projections {
@@ -352,7 +355,7 @@ pub(super) fn passed_bounds(
     }
     if through == 0usize { return Ok(result); }
     let prefix = Place { local: place.local, projections: place.projections[..through].to_vec() };
-    for bound in resolve_origin(state, &prefix).sources {
+    for bound in resolve_place(state, types, function, &prefix).sources {
         if bound.exact { continue; }
         let Some(mut storage) = base(types, function, &bound.origin.root) else { continue; };
         for step in &bound.origin.projections {
