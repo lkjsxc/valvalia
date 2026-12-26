@@ -2562,7 +2562,12 @@ of its callable signature or of its interface and selected slot. This includes
 bindings outside the entry's direct calls, since arguments are already supplied.
 The report follows the bodies from the invocation, including when a different
 function made the binding. An owning binding can also reach the concrete
-payload's cleanup. A borrowed binding carries no cleanup edge. Executable entries
+payload's cleanup. A borrowed binding carries no cleanup edge.
+When the entry drops a supplied erased owner such as `Box<dyn Score>`, the
+report can miss traps in the payload's destructor or owned fields if the
+binding lies outside the entry's call graph.
+
+Executable entries
 start after grant acquisition, before the first user instruction. Grant failures,
 including an explicitly granted native profiling prefix, belong to a separate
 pre-entry execution phase. They are not synthetic IR sites.
