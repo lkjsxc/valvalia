@@ -54,10 +54,16 @@ including writing cached data on the first call.
 
 ```sh
 python3 bench/live-query-catalog.py target/base target/candidate
+python3 bench/live-query-catalog.py --modes target/candidate
 bash tools/query-live-test.sh target/candidate
 bash tools/query-live-test.sh target/candidate --warm
 bash tools/query-live-test.sh target/candidate --no-store
 ```
+
+The separate `--modes` comparison gives each question a fresh cache. It
+times the first invocation, repeats the same question with that cache, then
+uses `--no-store` with the populated cache still present. It compares both
+streams and exit status across all three invocations of each question.
 
 ## Devmain measurement, 2026-12-26
 
