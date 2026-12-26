@@ -184,6 +184,21 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// These shared loans accompany the result until its last use. They
+    /// affect the release order alone. The return contract still supplies
+    /// every actual origin of the value.
+    pub(super) fn lifetime_flows(&self, operation: &ir::Op, ties: &BTreeMap<usize, Vec<usize>>) -> Vec<Flow> {
+        let mut flows = self.flows(operation);
+        if let ir::Op::Call { dst, .. } = operation {
+            if let Some(held) = ties.get(dst) {
+                let mut sources = Vec::new();
+                for local in held { sources.push(Source::Storage(ir::Place::local(*local))); }
+                flows.push(Flow { target: ir::Place::local(*dst), sources });
+            }
+        }
+        flows
+    }
+
     /// Every reference that an operation copies into other storage.
     pub(super) fn flows(&self, operation: &ir::Op) -> Vec<Flow> {
         let mut flows = Vec::new();

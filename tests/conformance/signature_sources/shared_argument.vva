@@ -1,0 +1,24 @@
+// expect: value 42
+// witness: {}
+// The shared borrow ends after the result's last use. A different
+// lifetime on the second argument lets it end even earlier.
+struct Held<'a> { value: &'a mut i32 }
+fn same<'a>(value: &'a mut i32, _by: &'a i32) -> Held<'a> { Held { value } }
+fn other<'a, 'b>(value: &'a mut i32, _by: &'b i32) -> Held<'a> { Held { value } }
+pub fn probe() -> i32 {
+    let mut n = 32;
+    let mut by = 2;
+    let first = same(&mut n, &by);
+    let moved = first;
+    *moved.value += 1;
+    by += 1;
+    let second = other(&mut n, &by);
+    by += 1;
+    *second.value += by;
+    for _i in 0..1 {
+        let third = same(&mut n, &by);
+        *third.value += 1;
+        by += 1;
+    }
+    n + by - 1
+}

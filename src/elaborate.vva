@@ -197,6 +197,8 @@ struct Compiler<'a> {
     return_fallbacks: BTreeMap<usize, Vec<ir::ReturnLeaf>>,
     /// Inputs that share a region with an inferred result. Its body cannot drop them.
     return_named: BTreeMap<usize, Vec<ir::ReturnLeaf>>,
+    /// Shared arguments kept by the result's lifetime even though they cannot supply it.
+    shared_ties: BTreeMap<usize, Vec<usize>>,
     associated_queries: associated_types::Queries,
     diagnostic_functions: Option<&'a BTreeSet<usize>>,
 }
@@ -1061,6 +1063,7 @@ impl<'a> Compiler<'a> {
             return_inference: BTreeSet::new(),
             return_fallbacks: BTreeMap::new(),
             return_named: BTreeMap::new(),
+            shared_ties: BTreeMap::new(),
             associated_queries: associated_types::Queries::default(),
             diagnostic_functions: None,
         };
@@ -1718,6 +1721,7 @@ impl Compiler<'_> {
         } else { self.instance_specification(index, &source, &locals, result)? };
         let id = self.functions.len();
         self.infer_returns(id, infer_return);
+        self.record_shared_ties(id, index, &locals, result);
         self.instance_names.insert(key, id);
         self.pending_functions.push((
             id,

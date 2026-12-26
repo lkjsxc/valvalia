@@ -2391,9 +2391,14 @@ A [local or closure parameter](../tests/conformance/signature_sources/member_loc
 can name that lifetime on the item. This [does not extend another borrow](../tests/conformance/signature_sources/reject_member_local.vva).
 A [different lifetime](../tests/conformance/signature_sources/reject_member_lifetime.vva)
 still needs its own source.
-This does not reach every signature yet. An exclusive result does not keep a shared argument of its region borrowed, and a
-member taken from behind `&mut I`, as in `fn one<I: Iterator>(a: &mut I, b: &mut I) -> Option<I::Item>`, still borrows from what
-the body returns. Rust refuses more callers there.
+When a direct call returns an exclusive reference, or a value whose references include an exclusive one
+and all name one lifetime, it [keeps a shared argument](../tests/conformance/signature_sources/reject_shared_argument.vva)
+of that lifetime borrowed through the result's [last use](../tests/conformance/signature_sources/shared_argument.vva).
+The shared argument cannot supply the writable reference. A copy of the shared borrow stays live beside the result.
+This rule covers shared reference parameters. It does not cover a shared argument nested in a record,
+a result with several regions or a call through a function value.
+A member taken from behind `&mut I`, as in `fn one<I: Iterator>(a: &mut I, b: &mut I) -> Option<I::Item>`, still borrows from
+what the body returns. Rust refuses more callers there.
 
 A recursive type can give the next node its lifetimes [in the other order](../tests/conformance/exchanged_regions/values.vva).
 The checker does not tell its nodes apart. A function that keeps the two lifetimes separate can read
