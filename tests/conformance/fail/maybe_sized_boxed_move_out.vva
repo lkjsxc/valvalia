@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+trait Named { fn name(&self) -> i64; }
+fn rejected<T: Named + ?Sized>(value: Box<T>) -> i64 { let inner = *value; inner.name() }
+pub fn probe() -> i64 { 42i64 }

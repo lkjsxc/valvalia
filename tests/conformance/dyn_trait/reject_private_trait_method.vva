@@ -1,0 +1,9 @@
+// expect: reject E_PRIVACY
+// witness: {"rustAccept":false,"rustCode":"E0624"}
+mod inner {
+    trait Hidden { fn hidden(&self) -> i64 { 8 } }
+    pub struct Square;
+    impl Hidden for Square {}
+    pub fn make() -> Box<dyn Hidden> { Box::new(Square) }
+}
+fn rejected() -> i64 { inner::make().hidden() }

@@ -8,6 +8,14 @@ impl Compiler<'_> {
         }
         Ok(())
     }
+    /// A box may also hold an object. As for Rc, a box of a ?Sized parameter is a
+    /// box of what the instance names, where text, slices and functions stay refused.
+    pub(super) fn check_boxed_element(&self, ty: usize, span: super::a::Span) -> super::Result<()> {
+        if matches!(self.types[ty].kind, ir::TypeKind::Dyn { .. }) { return Ok(()); }
+        let parameter = self.contracts.as_ref().is_some_and(|contracts| contracts.rigid.contains_key(&ty));
+        if parameter && !self.source_sized(ty) { return Ok(()); }
+        self.check_owned_element(ty, span)
+    }
     pub(super) fn display_type(&self, ty: usize) -> String {
         if let Some(value) = crate::generics::const_arguments::value(&self.types, ty) {
             if let crate::generics::const_arguments::Value::Known(value) = value { return format!("{value}"); }

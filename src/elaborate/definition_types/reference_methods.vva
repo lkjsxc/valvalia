@@ -173,8 +173,8 @@ impl Infer<'_, '_> {
     fn never_cloned(&mut self, value: Variable, scope: a::ModuleId, span: a::Span) -> Result<bool> {
         if !self.lacks_clone(value)? { return Ok(false); }
         if let Some(Shape::Dyn(owner)) = self.shape(value) {
-            for method in &self.source.traits[owner].methods {
-                if self.source.functions[*method].name == "clone" { return Ok(false); }
+            for (_, method) in crate::generics::dyn_traits::slots(self.source, owner) {
+                if self.source.functions[method].name == "clone" { return Ok(false); }
             }
         }
         let head = self.shape_head(value);
@@ -342,6 +342,70 @@ impl Infer<'_, '_> {
         Ok(Some(true))
     }
 
+    /// The earliest form of a method that the traits of an object or the bounds of
+    /// a type parameter name. It counts as the type's own.
+    fn named_form(&mut self, base: Variable, shape: &Shape, name: &str) -> Option<Receiver> {
+        if let Shape::Dyn(owner) = shape {
+            return crate::generics::dyn_traits::form(self.source, *owner, name)
+                .map(|mutable| if mutable { Receiver::Mutable } else { Receiver::Shared });
+        }
+        if !matches!(shape, Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _)) { return None; }
+        let mut earliest: Option<(usize, Receiver)> = None;
+        for (target, declaration, _, _) in self.trait_headers.clone() {
+            if self.definition.root(target) != self.definition.root(base) { continue; }
+            let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
+            for method in self.source.traits[owner].methods.clone() {
+                if self.source.functions[method].name != name { continue; }
+                let mut own = BTreeMap::new();
+                own.insert("Self".to_string(), base);
+                let Some(form) = self.receiver_form(method, base, &own) else { continue; };
+                let Some(rank) = adapted_rank(&[false; 0], 0usize, None, form) else { continue; };
+                if earliest.as_ref().is_none_or(|(previous, _)| rank < *previous) { earliest = Some((rank, form)); }
+            }
+        }
+        earliest.map(|(_, form)| form)
+    }
+
+    /// Whether an implementation applies to this receiver, as far as headers tell.
+    /// None where a bound needs the selector.
+    fn header_applies(&mut self, index: usize, owner: Variable) -> Result<Option<bool>> {
+        let implementation = self.source.impls[index].clone();
+        let Some(position) = crate::generics::blanket_parameter(self.source, &implementation) else {
+            let mut plain = implementation.predicates.is_empty();
+            for parameter in &implementation.generics { plain = plain && (parameter.lifetime || parameter.bounds.is_empty()); }
+            return Ok(if plain { Some(true) } else { None });
+        };
+        let parameter = implementation.generics[position].clone();
+        let object = match self.shape(owner) { Some(Shape::Dyn(object)) => Some(object), _ => None };
+        if object.is_some() && crate::generics::parameter_requires_sized(self.source, &parameter) { return Ok(Some(false)); }
+        let mut certain = implementation.predicates.is_empty();
+        for bound in &parameter.bounds {
+            if self.source.relaxed_bounds.contains(bound) { continue; }
+            let a::Type::Path(path) = self.source.types[*bound].kind.clone() else { certain = false; continue; };
+            let Some(declaration) = path.declaration else { certain = false; continue; };
+            let a::Item::Trait(required) = self.source.declarations[declaration].item else { certain = false; continue; };
+            if !path.args.is_empty() || !path.bindings.is_empty() { certain = false; }
+            let mut known = match object {
+                Some(object) => crate::generics::dyn_traits::closure(self.source, object).contains(&required),
+                None => false,
+            };
+            for (target, header, _, _) in self.trait_headers.clone() {
+                if known || self.definition.root(target) != self.definition.root(owner) { continue; }
+                let a::Item::Trait(declared) = self.source.declarations[header].item else { continue; };
+                known = crate::generics::dyn_traits::closure(self.source, declared).contains(&required);
+            }
+            if known { continue; }
+            certain = false;
+            let mut possible = false;
+            for candidate in self.implementations.trait_candidates_by_head(required, None) {
+                if possible { break; }
+                possible = !matches!(self.implementation_environment(candidate, owner)?, projection_equations::Match::No);
+            }
+            if !possible { return Ok(Some(false)); }
+        }
+        Ok(if certain { Some(true) } else { None })
+    }
+
     /// `before` is the rank of the `clone` that the compiler supplies; only a
     /// trait's method in an earlier form is then of interest.
     pub(super) fn reference_method_header(&mut self, receiver: Variable, name: &str, before: Option<usize>, types: &[a::TypeId],
@@ -363,7 +427,9 @@ impl Infer<'_, '_> {
             return Ok(Some(false));
         };
         let builtin = supplied(shape.primitive(), name);
-        if before.is_none() && builtin == Supplied::Always { return self.builtin_header(base, &references, name, arguments, result, (id, scope, span)); }
+        let named = if before.is_none() { self.named_form(base, &shape, name) } else { None };
+        let slot = named.is_some() && matches!(shape, Shape::Dyn(_));
+        if before.is_none() && builtin == Supplied::Always && !slot { return self.builtin_header(base, &references, name, arguments, result, (id, scope, span)); }
         let head = self.shape_head(base);
         let implementations = candidates(self.source, self.implementations, head.as_ref().map(|head| head.as_str()), name);
         // The rank of the type's own method when a trait's method of the same
@@ -389,6 +455,9 @@ impl Infer<'_, '_> {
             }
             // Between traits alone the bounds decide, which only the selector proves.
             if traits { own = inherent; }
+        }
+        if let Some(form) = named {
+            if !implementations.is_empty() { own = adapted_rank(&references, references.len(), None, form); }
         }
         let contested = own.is_some() || before.is_some();
         if !contested && !written { return Ok(None); }
@@ -434,6 +503,15 @@ impl Infer<'_, '_> {
                 let Some(form) = self.receiver_form(method, owner, &environment) else { continue; };
                 let Some(rank) = adapted_rank(&references, depth, autoref, form) else { continue; };
                 if before.is_some_and(|before| before <= rank) { continue; }
+                if named.is_some() && own.is_some() {
+                    if own.is_some_and(|own| own <= rank) { continue; }
+                    // Only the selector proves what the header leaves open.
+                    match self.header_applies(candidate, owner)? {
+                        Some(true) => {}
+                        Some(false) => continue,
+                        None => { uncertain = true; continue; }
+                    }
+                }
                 let previous = match &selected { Some((previous, _, _, _)) => Some(*previous), None => None };
                 match previous {
                     Some(_) if selected_fallback && !fallback => {

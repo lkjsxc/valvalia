@@ -1,6 +1,7 @@
 //! Borrowed existential construction is an ordinary coercion with an immutable
 //! implementation witness. Only declared interface slots choose dynamic calls.
 use super::{Builder, Compiler, Result, a, err, ir, place_type};
+use super::primitive_methods::Receiver;
 use crate::generics::TraitIdentity;
 use std::collections::BTreeMap;
 
@@ -42,8 +43,13 @@ impl Compiler<'_> {
         let mut substitution = BTreeMap::new();
         substitution.insert("Self".to_string(), interface);
         let mut slots = Vec::new();
-        for method in &declaration.methods {
+        for (member, method) in &crate::generics::dyn_traits::slots(self.source, owner) {
             let function = self.source.functions[*method].clone();
+            // Two traits of the closure may use one method name, as Debug and Display do.
+            let name = if *member == owner { function.name.clone() } else {
+                let inherited = &self.source.traits[*member];
+                format!("{}::{}", crate::names::qualified(&inherited.module, &inherited.name), function.name)
+            };
             let a::Type::Ref { mutable, .. } = self.source.types[function.params[0].ty].kind else {
                 return Err(err(span, "E_UNSUPPORTED", "dyn methods require &self or &mut self receivers"));
             };
@@ -64,7 +70,7 @@ impl Compiler<'_> {
             let (mut requires, mut ensures) = super::spec_contracts::lower(&function, &self.types, &locals, result)?;
             for at in 0usize..requires.len() { requires[at].file = 0; requires[at].line = 1; requires[at].column = 1; }
             for at in 0usize..ensures.len() { ensures[at].file = 0; ensures[at].line = 1; ensures[at].column = 1; }
-            slots.push(ir::DynSlot { requires, ensures, authority, name: function.name, mutable, params, result, return_source });
+            slots.push(ir::DynSlot { requires, ensures, authority, name, mutable, params, result, return_source });
         }
         self.types[interface].kind = ir::TypeKind::Dyn { slots, drop_authority: declaration.drop_authority };
         Ok(interface)
@@ -77,6 +83,25 @@ impl Compiler<'_> {
         self.record_witness(interface, payload, owned, vec![method])
     }
 
+    /// Whether an object has a method of this name through one of its traits.
+    pub(super) fn object_names(&self, interface: usize, name: &str) -> bool {
+        let Some(owner) = self.dyns.owners.get(&interface) else { return false; };
+        crate::generics::dyn_traits::slots(self.source, *owner).iter()
+            .any(|(_, method)| self.source.functions[*method].name == name)
+    }
+
+    /// The earliest receiver form of the methods of this name that an object has.
+    pub(super) fn object_form(&self, interface: usize, name: &str) -> Option<Receiver> {
+        let owner = *self.dyns.owners.get(&interface)?;
+        crate::generics::dyn_traits::form(self.source, owner, name)
+            .map(|mutable| if mutable { Receiver::Mutable } else { Receiver::Shared })
+    }
+
+    /// Whether this is the object of a trait none of whose methods has this name.
+    pub(super) fn object_lacks(&self, interface: usize, name: &str) -> bool {
+        self.dyns.owners.contains_key(&interface) && !self.object_names(interface, name)
+    }
+
     pub(super) fn dyn_witness(&mut self, interface: usize, payload: usize, owned: bool, span: a::Span) -> Result<usize> {
         if self.object_signature(interface).is_some() {
             return self.closure_witness(interface, payload, payload, owned, span);
@@ -87,10 +112,22 @@ impl Compiler<'_> {
         }
         let owner = *self.dyns.owners.get(&interface)
             .ok_or_else(|| err(span, "E_TYPE", "dyn interface has no resolved trait owner"))?;
+        // The implementation of the object's own trait establishes its supertraits,
+        // but each slot takes its method from the evidence for its own trait.
         let identity = TraitIdentity::Declared(owner);
         if !self.satisfies_identity(payload, &identity) {
             return Err(err(span, "E_TRAIT", "dyn payload does not implement its declared trait"));
         }
+        let mut methods = Vec::new();
+        for member in crate::generics::dyn_traits::closure(self.source, owner) {
+            self.member_methods(payload, member, &mut methods, span)?;
+        }
+        self.record_witness(interface, payload, owned, methods)
+    }
+
+    /// The payload's methods for one trait of an object's closure.
+    fn member_methods(&mut self, payload: usize, owner: usize, methods: &mut Vec<usize>, span: a::Span) -> Result<()> {
+        let identity = TraitIdentity::Declared(owner);
         let abstract_receiver = self.contracts.as_ref()
             .is_some_and(|contracts| contracts.has_trait_assumption(payload, &identity));
         let implementation = if abstract_receiver { None } else { self.implementation_witness(payload, &identity) };
@@ -98,7 +135,6 @@ impl Compiler<'_> {
             return Err(err(span, "E_TRAIT", "dyn payload has no concrete implementation witness"));
         }
         let declaration = self.source.traits[owner].clone();
-        let mut methods = Vec::new();
         for method in &declaration.methods {
             let name = self.source.functions[*method].name.clone();
             let mut selected = None;
@@ -128,7 +164,7 @@ impl Compiler<'_> {
             }
             methods.push(called);
         }
-        self.record_witness(interface, payload, owned, methods)
+        Ok(())
     }
 
     /// The witness that owners of this payload were erased with.
@@ -228,14 +264,22 @@ impl Builder<'_, '_> {
         }
         let kind = self.compiler.types[base].kind.clone();
         let ir::TypeKind::Dyn { slots, .. } = kind else { return Ok(None); };
-        let mut selected: Option<(usize, ir::DynSlot)> = None;
-        for (index, slot) in slots.iter().enumerate() { if slot.name == name { selected = Some((index, slot.clone())); break; } }
-        let (slot, signature) = selected.ok_or_else(|| err(span, "E_TRAIT", "method is not declared by the dyn interface"))?;
+        // A closure object has no trait; its one slot keeps its own name.
+        let owner = self.compiler.dyns.owners.get(&base).copied();
+        let selected = match owner {
+            Some(owner) => crate::generics::dyn_traits::slot(self.compiler.source, owner, name, span)?,
+            None => slots.iter().position(|slot: &ir::DynSlot| slot.name == name),
+        };
+        // Another trait may be implemented for the object.
+        let Some(slot) = selected else { return Ok(None); };
+        let signature = slots[slot].clone();
         if !types.is_empty() || args.len() != signature.params.len() {
             return Err(err(span, "E_TYPE", "dyn method arguments differ from its declared slot"));
         }
-        let owner = self.compiler.dyns.owners.get(&base).copied();
         if let Some(owner) = owner {
+            let (owner, method) = crate::generics::dyn_traits::slots(self.compiler.source, owner)[slot];
+            // An object's own implementation names its slot by position, in any module.
+            if !name.starts_with(crate::generics::dyn_traits::SLOT) { self.compiler.method_access(method, self.scope, span)?; }
             if let Some(evidence) = self.compiler.semantic_evidence.as_mut() {
                 evidence.methods.insert(expression, super::semantic::MethodTarget::Trait(owner));
             }

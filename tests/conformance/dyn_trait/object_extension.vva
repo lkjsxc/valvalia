@@ -1,0 +1,18 @@
+// expect: value 42
+// witness: {}
+// Two ways to give objects a method without an implementation for `dyn Shape`.
+trait Shape { fn area(&self) -> i64; }
+struct Seen<'a> { side: &'a i64 }
+impl<'a> Shape for Seen<'a> { fn area(&self) -> i64 { *self.side } }
+struct Square { side: i64 }
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+trait Extended { fn twice(&self) -> i64; }
+impl<T: Shape + ?Sized> Extended for T { fn twice(&self) -> i64 { self.area() * 2 } }
+trait Owned { fn thrice(&self) -> i64; }
+impl Owned for Box<dyn Shape> { fn thrice(&self) -> i64 { self.area() * 3 } }
+fn lent(shape: &dyn Shape) -> i64 { shape.twice() }
+pub fn probe() -> i64 {
+    let side = 5;
+    let owned: Box<dyn Shape> = Box::new(Square { side: 2 });
+    lent(&Seen { side: &side }) + owned.twice() + owned.thrice() + 12
+}

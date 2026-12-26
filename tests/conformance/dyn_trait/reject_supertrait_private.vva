@@ -1,0 +1,12 @@
+// expect: reject E_PRIVACY
+// witness: {"rustAccept":false,"rustCode":"E0624"}
+mod inner {
+    trait Hidden { fn hidden(&self) -> i64 { 8 } }
+    pub trait Shape: Hidden { fn area(&self) -> i64 { self.hidden() } }
+    pub struct Square;
+    impl Hidden for Square {}
+    impl Shape for Square {}
+    pub fn make() -> Box<dyn Shape> { Box::new(Square) }
+}
+use inner::Shape;
+fn rejected() -> i64 { let shape = inner::make(); shape.area() + shape.hidden() }

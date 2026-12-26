@@ -1,0 +1,26 @@
+// expect: value 42
+// witness: {}
+// Rust tries &self before &mut self at each step of the receiver. An object's own
+// methods win only within one form.
+trait Shape { fn poke(&mut self) -> i64; fn look(&self) -> i64; }
+struct Square { side: i64 }
+impl Shape for Square {
+    fn poke(&mut self) -> i64 { self.side += 1; self.side }
+    fn look(&self) -> i64 { 50 }
+}
+trait Other { fn poke(&self) -> String; fn look(&mut self) -> i64; }
+impl<T: Shape + ?Sized> Other for T {
+    fn poke(&self) -> String { String::from("other") }
+    fn look(&mut self) -> i64 { -2 }
+}
+trait Borrowed { fn look(self) -> i64; }
+impl Borrowed for &dyn Shape { fn look(self) -> i64 { -3 } }
+pub fn probe() -> i64 {
+    let mut owned: Box<dyn Shape> = Box::new(Square { side: 1 });
+    let poked = owned.poke();
+    let owns = poked.len() == 5 && owned.look() == 50;
+    let exclusive: &mut dyn Shape = &mut *owned;
+    let lent = exclusive.look() == -2 && Shape::poke(exclusive) == 2;
+    let shared: &dyn Shape = &*owned;
+    if owns && lent && shared.look() == 50 { 42 } else { 0 }
+}

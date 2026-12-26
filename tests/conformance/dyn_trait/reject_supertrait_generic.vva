@@ -1,0 +1,6 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":true}
+trait Parent<T> { fn parent(&self) -> T; }
+trait Value: Parent<i64> { fn value(&self) -> i64; }
+fn rejected(value: &dyn Value) {}
+// exact: $SOURCE:5:21: E_UNSUPPORTED dyn traits with generic supertraits are not implemented yet

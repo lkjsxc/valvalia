@@ -591,11 +591,13 @@ fn fold(program: &mut a::Program, demand: constants::Demand) -> Result<()> {
 }
 
 /// Resolve names, then evaluate the named constants that lengths and const
-/// arguments use. The compiler reads only programs resolved this way.
+/// arguments use, and declare what each object type implements. The compiler
+/// reads only programs resolved this way.
 pub fn resolve(source: &a::Program) -> Result<a::Program> {
     if source.resolved { return Ok(source.clone()); }
     let (mut program, demand) = crate::resolve::resolve_demand(source)?;
     fold(&mut program, demand)?;
+    super::object_impls::declare(&mut program);
     Ok(program)
 }
 

@@ -85,8 +85,10 @@ impl Builder<'_, '_> {
         let (steps, base) = self.stripped(original);
         let declared = self.compiler.applications.contains_key(&base);
         if !declared {
-            if let ir::TypeKind::Dyn { slots, .. } = &self.compiler.types[base].kind {
-                return Ok(slots.iter().any(|slot| slot.name == name));
+            if matches!(self.compiler.types[base].kind, ir::TypeKind::Dyn { .. }) {
+                if self.compiler.object_names(base, name) { return Ok(true); }
+                // A trait object may have other implementations; a closure object has only its call.
+                if !self.compiler.object_lacks(base, name) { return Ok(false); }
             }
             if matches!(self.compiler.types[base].kind, ir::TypeKind::Box { .. }) && box_methods::view(name).is_some() { return Ok(true); }
         }

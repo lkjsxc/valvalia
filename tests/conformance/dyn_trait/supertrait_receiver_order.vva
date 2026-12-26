@@ -1,0 +1,21 @@
+// expect: value 42
+// witness: {}
+trait Base { fn poke(&mut self) -> i64; fn name(&self) -> i64; }
+trait Shape: Base { fn area(&self) -> i64; }
+struct Square { side: i64 }
+impl Base for Square {
+    fn poke(&mut self) -> i64 { self.side += 1; self.side }
+    fn name(&self) -> i64 { 1 }
+}
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+trait Other { fn poke(&self) -> i64 { -1 } fn name(&mut self) -> i64 { -2 } }
+impl<T: Base + ?Sized> Other for T {}
+fn named(shape: &mut dyn Shape) -> i64 { shape.name() }
+fn both<T: Base>(mut value: T) -> i64 { value.poke() * 10 + value.name() }
+fn lent<T: Base + ?Sized>(value: &mut T) -> i64 { value.poke() * 10 + value.name() }
+pub fn probe() -> i64 {
+    let mut owned: Box<dyn Shape> = Box::new(Square { side: 2 });
+    let first = owned.poke() == -1 && owned.name() == 1 && owned.area() == 4;
+    let second = named(&mut *owned) == -2 && lent(&mut *owned) == 28 && owned.area() == 9;
+    if first && second && both(Square { side: 5 }) == -9 { 42 } else { 0 }
+}

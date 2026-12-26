@@ -889,6 +889,13 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
         operator_domains::validate(source, implementation, &identity)?;
         let environment = variables(source, &implementation.generics, &mut terms, &mut next);
         let a = signature_type(source, implementation.target, &environment, &mut terms)?;
+        // In Rust this is an implementation for `dyn Shape + 'static` alone. Object
+        // types carry no lifetime here, so a shorter object would be accepted too.
+        // The term sees through an alias.
+        if matches!(&terms[a], Term::Named(name, _) if name == "$dyn") && !dyn_traits::own_implementation(source, implementation) {
+            return Err(Diagnostic::new(implementation.span, "E_UNSUPPORTED",
+                "implementations for a trait object are not implemented yet; implement the trait for every T: Trait + ?Sized, or for Box<dyn Trait>"));
+        }
         let at = bound_type(source, trait_ty, a, &environment, &mut terms)?;
         let at = operator_domains::coherence_bound(source, &identity, at, &mut terms);
         let mut sized = Vec::new();
@@ -930,6 +937,11 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
                 let mut required = sized.clone();
                 required.extend_from_slice(&sized_parameters[j]);
                 if unify(source, &terms, vec![(a, b), (at, bt)], &required) {
+                    // An object's own implementations come last, after every written one.
+                    if dyn_traits::own_implementation(source, implementation) {
+                        return Err(Diagnostic::new(previous.span, "E0371",
+                            &format!("the object type {} already implements this trait", dyn_traits::object_name(source, implementation.target))));
+                    }
                     return Err(Diagnostic::new(
                         implementation.span,
                         "E_TRAIT",
@@ -2415,7 +2427,7 @@ impl ImplementationIndex {
         let head = match &terms[target] {
             Term::Named(name, _)
                 if !matches!(name.as_str(), "&" | "&mut" | "[]" | "tuple" | "fn" | "!")
-                    && name != "$array" =>
+                    && name != "$array" && name != "$dyn" =>
             {
                 term_head(&terms, target)
             }
@@ -2861,6 +2873,7 @@ fn trait_requirements(
         let mut structural = true;
         match &ty.kind {
             TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. } => {}
+            TypeKind::Dyn { .. } if automatic && dyn_traits::named_marker(source, &ty.name, bound) => {}
             TypeKind::Function { .. } | TypeKind::Dyn { .. } => return None,
             TypeKind::Str => {
                 if !automatic && !comparison {
@@ -3067,10 +3080,13 @@ fn trait_requirements(
                 }
             }
         }
-        where_predicates = where_predicates || !source.traits[index].predicates.is_empty();
-        for constraint in &source.traits[index].bounds {
-            if !add_bound(source, *constraint, goal.ty, &mut children) {
-                parameterized.push((*constraint, goal.ty, Some(declared.clone())));
+        // The payload of an object established its supertraits.
+        if !dyn_traits::own_implementation(source, implementation) {
+            where_predicates = where_predicates || !source.traits[index].predicates.is_empty();
+            for constraint in &source.traits[index].bounds {
+                if !add_bound(source, *constraint, goal.ty, &mut children) {
+                    parameterized.push((*constraint, goal.ty, Some(declared.clone())));
+                }
             }
         }
     }
@@ -3637,6 +3653,10 @@ fn builtin_children(
         "$array" if children.len() == 2usize => {
             pending.push((children[0], bound));
         }
+        "$dyn" if children.len() == 1usize => {
+            let Term::DeclaredTrait(owner, _) = &terms[children[0]] else { return None; };
+            if !dyn_traits::marker(source, *owner, &name) { return None; }
+        }
         _ => {
             let declared = declared_name(source, &type_name)?;
             if name == "Send" || name == "Sync" {
@@ -3928,7 +3948,9 @@ fn signatures(source: &Program) -> Result<(), Diagnostic> {
             let mut waiting: Vec<TypeId> = Vec::new();
             for bound in parents {
                 let constraint = signature_type(source, bound, &expected_env, &mut terms)?;
-                if !signature_bounds::prove(source, &implementations, &mut terms, target, constraint, &known)? {
+                // The payload of an object established its supertraits.
+                if !signature_bounds::prove(source, &implementations, &mut terms, target, constraint, &known)?
+                    && !dyn_traits::own_implementation(source, implementation) {
                     waiting.push(bound);
                     continue;
                 }

@@ -671,9 +671,8 @@ impl Compiler<'_> {
             if args.len() != 1 {
                 return Err(err(span, "E_TYPE", "collection requires one type argument"));
             }
-            if path.name != "Box" || !matches!(self.types[args[0]].kind, ir::TypeKind::Dyn { .. }) {
-                self.check_owned_element(args[0], span)?;
-            }
+            if path.name == "Box" { self.check_boxed_element(args[0], span)?; }
+            else { self.check_owned_element(args[0], span)?; }
             let kind = if path.name == "Vec" {
                 ir::TypeKind::Vec { inner: args[0] }
             } else {

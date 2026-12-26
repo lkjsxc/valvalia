@@ -1,0 +1,19 @@
+// expect: value 42
+// witness: {}
+fn supertrait() -> i64 {
+    trait Named { fn name(&self) -> i64; }
+    trait Shape: Named { fn area(&self) -> i64; }
+    struct Square;
+    impl Named for Square { fn name(&self) -> i64 { 3 } }
+    impl Shape for Square { fn area(&self) -> i64 { 4 } }
+    let shape: &dyn Shape = &Square;
+    shape.name() * 10 + shape.area()
+}
+fn generic<T: Copy>(value: T) -> T {
+    trait Named { fn name(&self) -> i64 { 8 } }
+    struct Square;
+    impl Named for Square {}
+    let shape: Box<dyn Named> = Box::new(Square);
+    if shape.name() == 8 { value } else { loop {} }
+}
+pub fn probe() -> i64 { supertrait() + generic(8) }

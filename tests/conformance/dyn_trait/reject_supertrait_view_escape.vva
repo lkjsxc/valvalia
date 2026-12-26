@@ -1,0 +1,17 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+trait Text { fn text(&self) -> &str; }
+trait Document: Text { fn size(&self) -> usize; }
+struct Page { text: String }
+impl Text for Page { fn text(&self) -> &str { self.text.as_str() } }
+impl Document for Page { fn size(&self) -> usize { self.text.len() } }
+fn text<T: Text + ?Sized>(value: &T) -> &str { value.text() }
+fn rejected() -> usize {
+    let view;
+    {
+        let owned: Box<dyn Document> = Box::new(Page { text: String::from("abc") });
+        view = text(&*owned);
+    }
+    view.len()
+}
+// exact: $SOURCE:11:5: E_BORROW owned conflicts with shared borrow held by view (created at 13:16)

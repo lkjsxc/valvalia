@@ -1,0 +1,17 @@
+// expect: value 42
+// witness: {}
+trait Named { fn name(&self) -> i64; }
+trait Shape: Named { fn area(&self) -> i64; }
+struct Square { side: i64 }
+struct Circle { radius: i64 }
+impl Named for Square { fn name(&self) -> i64 { 3 } }
+impl Named for Circle { fn name(&self) -> i64 { 5 } }
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+impl Shape for Circle { fn area(&self) -> i64 { 3 * self.radius * self.radius } }
+trait Extended { fn twice(&self) -> i64; }
+impl<T: Shape + ?Sized> Extended for T { fn twice(&self) -> i64 { self.name() * 2 + self.area() } }
+pub fn probe() -> i64 {
+    let owned: Box<dyn Shape> = Box::new(Circle { radius: 1 });
+    let shape: &dyn Shape = &Square { side: 2 };
+    if owned.twice() == 13 && shape.twice() == 10 { 42 } else { 0 }
+}

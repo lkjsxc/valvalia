@@ -1,0 +1,21 @@
+// expect: value 42
+// witness: {}
+use std::fmt::{Debug, Display, Formatter};
+trait Failure: Debug + Display { fn code(&self) -> i64; }
+#[derive(Debug)]
+struct Missing { code: i64 }
+impl Display for Missing {
+    fn fmt(&self, formatter: &mut Formatter) -> std::fmt::Result { write!(formatter, "missing {}", self.code) }
+}
+impl Failure for Missing { fn code(&self) -> i64 { self.code } }
+#[derive(Debug)]
+struct Holder { failure: Box<dyn Failure>, count: i64 }
+pub fn probe() -> i64 {
+    let owned: Box<dyn Failure> = Box::new(Missing { code: 4 });
+    let failure: &dyn Failure = &Missing { code: 5 };
+    let texts = owned.to_string() == "missing 4" && failure.to_string() == "missing 5" && format!("{owned}") == "missing 4";
+    let holder = Holder { failure: owned, count: 1 };
+    if texts && format!("{failure}/{failure:?}/{holder:?}")
+        == "missing 5/Missing { code: 5 }/Holder { failure: Missing { code: 4 }, count: 1 }"
+        && holder.failure.code() + holder.count == 5 { 42 } else { 0 }
+}

@@ -42,6 +42,7 @@ mod receivers;
 mod reference_methods;
 pub(crate) mod numeric_operators;
 mod operators;
+mod object_impls;
 mod opaque;
 mod suspend;
 mod const_arguments;
@@ -5826,6 +5827,7 @@ impl Builder<'_, '_> {
             if selection.is_none() {
                 selection = self.reference_method_selection(base, name, expression, span)?;
             }
+            if selection.is_none() { selection = self.boxed_object_selection(base, name, expression, span)?; }
             if let Some(selected) = &mut selection { selected.dereferences += dereferences; }
             if let Some(selected) = &selection { self.record_selection(expression, selected); }
         }

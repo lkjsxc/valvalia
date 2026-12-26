@@ -1,0 +1,35 @@
+// expect: value 42
+// witness: {}
+mod left { pub trait Named { fn name(&self) -> i64; fn twice(&self) -> i64 { self.name() * 2 } } }
+mod right { pub trait Named { fn tag(&self) -> i64; } }
+trait Base { fn base(&self) -> i64; fn bump(&mut self); }
+trait Middle: Base { fn middle(&self) -> i64 { self.base() + 1 } }
+trait Other where Self: Base { fn other(&self) -> i64; }
+trait Shape: Middle + Other + left::Named + right::Named { fn area(&self) -> i64; }
+struct Square { side: i64 }
+struct Circle { radius: i64 }
+impl left::Named for Square { fn name(&self) -> i64 { 3 } }
+impl left::Named for Circle { fn name(&self) -> i64 { 5 } fn twice(&self) -> i64 { 100 } }
+impl right::Named for Square { fn tag(&self) -> i64 { 7 } }
+impl right::Named for Circle { fn tag(&self) -> i64 { 11 } }
+impl Base for Square { fn base(&self) -> i64 { self.side } fn bump(&mut self) { self.side += 1; } }
+impl Base for Circle { fn base(&self) -> i64 { self.radius * 10 } fn bump(&mut self) { self.radius += 1; } }
+impl Middle for Square {}
+impl Middle for Circle { fn middle(&self) -> i64 { 1000 } }
+impl Other for Square { fn other(&self) -> i64 { 13 } }
+impl Other for Circle { fn other(&self) -> i64 { 17 } }
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+impl Shape for Circle { fn area(&self) -> i64 { 3 * self.radius * self.radius } }
+fn sum(shape: &dyn Shape) -> i64 {
+    shape.area() + shape.middle() + shape.base() + shape.other() + shape.name() + shape.twice() + shape.tag()
+}
+fn grow(shape: &mut dyn Shape) { shape.bump(); }
+pub fn probe() -> i64 {
+    let mut square = Square { side: 2 };
+    let mut circle = Circle { radius: 1 };
+    grow(&mut square);
+    grow(&mut circle);
+    let owned: Box<dyn Shape> = Box::new(Square { side: 4 });
+    if sum(&square) == 45 && sum(&circle) == 1165
+        && owned.middle() == 5 && owned.twice() == 6 && Base::base(&*owned) == 4 { 42 } else { 0 }
+}

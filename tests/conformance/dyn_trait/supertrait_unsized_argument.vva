@@ -1,0 +1,21 @@
+// expect: value 42
+// witness: {}
+trait Named { fn name(&self) -> i64; }
+trait Shape: Named { fn area(&self) -> i64; }
+struct Square { side: i64 }
+struct Circle { radius: i64 }
+impl Named for Square { fn name(&self) -> i64 { 3 } }
+impl Named for Circle { fn name(&self) -> i64 { 5 } }
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+impl Shape for Circle { fn area(&self) -> i64 { 3 * self.radius * self.radius } }
+fn both<T: Shape + ?Sized>(shape: &T) -> i64 { shape.name() * 100 + shape.area() }
+fn only<T: Named + ?Sized>(named: &T) -> i64 { named.name() }
+fn keep<T: Named + ?Sized>(owned: Box<T>) -> Box<T> { owned }
+fn take<T: Named + ?Sized>(owned: Box<T>) -> i64 { owned.name() }
+pub fn probe() -> i64 {
+    let owned: Box<dyn Shape> = Box::new(Circle { radius: 2 });
+    let shape: &dyn Shape = &Square { side: 4 };
+    let borrowed = both(shape) == 316 && only(shape) == 3 && both(&*owned) == 512 && only(&*owned) == 5;
+    let kept = keep(owned);
+    if borrowed && kept.area() == 12 && take(kept) == 5 && take(Box::new(Square { side: 1 })) == 3 { 42 } else { 0 }
+}

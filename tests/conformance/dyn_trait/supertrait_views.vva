@@ -1,0 +1,22 @@
+// expect: value 42
+// witness: {}
+trait Text {
+    fn text(&self) -> &str;
+    fn slot(&mut self) -> &mut i64;
+}
+trait Document: Text { fn size(&self) -> usize { self.text().len() } }
+struct Page { text: String, number: i64 }
+impl Text for Page {
+    fn text(&self) -> &str { self.text.as_str() }
+    fn slot(&mut self) -> &mut i64 { &mut self.number }
+}
+impl Document for Page {}
+fn text<T: Text + ?Sized>(value: &T) -> &str { value.text() }
+fn slot<T: Text + ?Sized>(value: &mut T) -> &mut i64 { value.slot() }
+pub fn probe() -> i64 {
+    let mut owned: Box<dyn Document> = Box::new(Page { text: String::from("abc"), number: 1 });
+    *slot(&mut *owned) += 4;
+    *owned.slot() += 2;
+    let view = text(&*owned);
+    if view == "abc" && owned.size() == 3 && *owned.slot() == 7 { 42 } else { 0 }
+}

@@ -287,7 +287,7 @@ impl Write for Formatter<'_> {
         crate::Result::Ok(())
     }
 }
-impl<T: Display> Display for Box<T> {
+impl<T: Display + ?Sized> Display for Box<T> {
     fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) }
 }
 impl Display for String {
@@ -804,7 +804,7 @@ impl<T: Debug + ?Sized> Debug for &T {
 impl<T: Debug + ?Sized> Debug for &mut T {
     fn fmt(&self, formatter: &mut Formatter) -> Result { __valvalia_debug(formatter, &**self) }
 }
-impl<T: Debug> Debug for Box<T> {
+impl<T: Debug + ?Sized> Debug for Box<T> {
     fn fmt(&self, formatter: &mut Formatter) -> Result { __valvalia_debug(formatter, &**self) }
 }
 

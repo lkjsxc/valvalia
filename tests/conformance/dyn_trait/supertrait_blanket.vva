@@ -1,0 +1,23 @@
+// expect: value 42
+// witness: {}
+// A blanket implementation covers an object of its own trait, and of one that has it as a supertrait.
+use std::fmt::Debug;
+trait Shape { fn area(&self) -> i64; }
+trait Tag { fn tag(&self) -> i64; }
+trait Full: Shape + Tag { fn full(&self) -> i64; }
+trait Greet { fn greet(&self) -> String; }
+struct Square { side: i64 }
+impl Shape for Square { fn area(&self) -> i64 { self.side * self.side } }
+impl Full for Square { fn full(&self) -> i64 { self.side } }
+impl<T: Shape + ?Sized> Tag for T { fn tag(&self) -> i64 { self.area() + 1 } }
+impl<T: Debug + ?Sized> Greet for T { fn greet(&self) -> String { format!("hi {self:?}") } }
+fn read(value: &dyn Full) -> i64 { value.tag() * 10 + value.full() }
+fn tagged<T: Tag + ?Sized>(value: &T) -> i64 { value.tag() }
+fn alone(value: &dyn Tag) -> i64 { value.tag() }
+pub fn probe() -> i64 {
+    let owned: Box<dyn Full> = Box::new(Square { side: 2 });
+    let lent: &dyn Greet = &5i64;
+    let greeted: Box<dyn Greet> = Box::new(true);
+    let objects = read(&*owned) == 52 && tagged(&*owned) == 5 && alone(&Square { side: 3 }) == 10;
+    if objects && lent.greet() == "hi 5" && greeted.greet() == "hi true" { 42 } else { 0 }
+}

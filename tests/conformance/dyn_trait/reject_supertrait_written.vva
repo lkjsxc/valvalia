@@ -1,0 +1,6 @@
+// expect: reject E0371
+// witness: {"rustAccept":false,"rustCode":"E0371"}
+trait Parent { fn parent(&self) -> i64; }
+trait Value: Parent { fn value(&self) -> i64; }
+impl Parent for dyn Value { fn parent(&self) -> i64 { 9 } }
+// exact: $SOURCE:5:1: E0371 the object type dyn Value already implements this trait

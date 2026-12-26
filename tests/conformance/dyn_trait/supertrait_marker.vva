@@ -1,0 +1,21 @@
+// expect: value 42
+// witness: {}
+trait Marked {}
+trait Coded: Marked + Send + Sync { fn code(&self) -> i64; }
+trait Deep: Coded { fn deep(&self) -> i64; }
+struct Value;
+impl Marked for Value {}
+impl Coded for Value { fn code(&self) -> i64 { 37 } }
+impl Deep for Value { fn deep(&self) -> i64 { 1 } }
+struct Holder { coded: Box<dyn Coded> }
+trait Moved: Send { fn moved(&self) -> i64; }
+impl Moved for Holder { fn moved(&self) -> i64 { self.coded.code() } }
+fn marked<T: Marked + ?Sized>(_value: &T) -> i64 { 1 }
+fn sent<T: Send + ?Sized>(_value: &T) -> i64 { 1 }
+fn shared<T: Sync>(_value: T) -> i64 { 1 }
+pub fn probe() -> i64 {
+    let coded: &dyn Coded = &Value;
+    let deep: &dyn Deep = &Value;
+    let holder = Holder { coded: Box::new(Value) };
+    marked(coded) + sent(coded) + shared(coded) + sent(deep) + deep.deep() + holder.moved()
+}

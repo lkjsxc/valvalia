@@ -1,0 +1,7 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false,"rustCode":"E0521"}
+trait Shape { fn area(&self) -> i64; }
+trait Extended { fn twice(&self) -> i64; }
+type Object = dyn Shape;
+impl Extended for Object { fn twice(&self) -> i64 { self.area() * 2 } }
+fn rejected(shape: &dyn Shape) -> i64 { shape.twice() }

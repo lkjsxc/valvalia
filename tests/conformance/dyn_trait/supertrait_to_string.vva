@@ -1,0 +1,13 @@
+// expect: value 42
+// witness: {}
+use std::fmt::{Display, Formatter};
+trait Failure: ToString { fn code(&self) -> i64; }
+struct Missing { code: i64 }
+impl Display for Missing {
+    fn fmt(&self, formatter: &mut Formatter) -> std::fmt::Result { write!(formatter, "missing {}", self.code) }
+}
+impl Failure for Missing { fn code(&self) -> i64 { self.code } }
+pub fn probe() -> i64 {
+    let failure: &dyn Failure = &Missing { code: 5 };
+    if failure.to_string() == "missing 5" && failure.code() == 5 { 42 } else { 0 }
+}
