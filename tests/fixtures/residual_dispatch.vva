@@ -1,0 +1,21 @@
+trait Score {
+    fn unused(&self, n: usize) -> usize;
+    fn score(&self, n: usize) -> usize;
+}
+struct Rule;
+fn relay(f: &dyn Fn(usize) -> usize, n: usize) -> usize { f(n) }
+impl Score for Rule {
+    fn unused(&self, n: usize) -> usize { n + 31 }
+    fn score(&self, n: usize) -> usize {
+        let one = 1usize;
+        relay(&|x| x - one, n)
+    }
+}
+pub fn probe() -> usize {
+    let rule: &dyn Score = &Rule;
+    rule.score(0)
+}
+pub fn bound_only() -> usize {
+    let rule: &dyn Score = &Rule;
+    42
+}
