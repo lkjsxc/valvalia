@@ -1,0 +1,18 @@
+// expect: value 47
+// witness: {}
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+struct Row { a: Box<Cell<usize>>, b: RefCell<usize>, items: Vec<Rc<usize>> }
+pub fn probe() -> usize {
+    let mut rows = vec![Row { a: Box::new(Cell::new(1)), b: RefCell::new(2), items: Vec::new() }];
+    for p in rows.iter_mut() {
+        let a = &mut p.a;
+        let b = &mut p.b;
+        let items = &mut p.items;
+        a.set(a.get() + 3);
+        *b.borrow_mut() += 5;
+        let total = a.get() * 10 + *b.borrow();
+        items.push(Rc::new(total));
+    }
+    *rows[0].items[0]
+}
