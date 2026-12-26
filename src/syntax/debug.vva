@@ -64,7 +64,7 @@ impl Parser {
         let mut requested = 0usize;
         for attr in &attrs {
             if attr.name == "derive" {
-                for name in &attr.args { if name == "Debug" { requested += 1usize; } }
+                for name in &attr.args { if name == "Debug" || name.ends_with("::Debug") { requested += 1usize; } }
             }
         }
         if requested == 0usize { return Ok(()); }

@@ -1731,7 +1731,44 @@ impl Resolver<'_> {
     }
 }
 
+// Syntax can generate a candidate implementation from a final component.
+// Authenticate each written derive path before recording its short name.
+fn resolve_derives(resolver: &Resolver<'_>, scope: ModuleId, attrs: &mut [Attribute]) -> Result<()> {
+    for entry in 0usize..attrs.len() {
+        let attr = &mut attrs[entry];
+        if attr.name != "derive" { continue; }
+        for index in 0usize..attr.args.len() {
+            let path = &attr.args[index];
+            let Some(at) = path.rfind("::") else { continue; };
+            let name = path[at + 2usize..].to_string();
+            let written = semantic_type_path(resolver, scope, path, attr.span)?;
+            let valid = match name.as_str() {
+                "Default" | "Debug" | "Hash" => {
+                    let module = match name.as_str() { "Default" => "prelude", "Debug" => "fmt", _ => "hash" };
+                    let standard = resolver.library_type(module, &name, attr.span)?;
+                    written.declaration.is_some() && written.declaration == standard.declaration
+                }
+                "Copy" | "Clone" | "PartialEq" | "Eq" | "PartialOrd" | "Ord" =>
+                    written.declaration.is_none() && written.name == name,
+                _ => false,
+            };
+            if !valid {
+                return Err(Diagnostic::new(attr.span, "E_TRAIT", &format!("derive {path} requires the standard {name} trait")));
+            }
+            attr.args[index] = name;
+        }
+    }
+    Ok(())
+}
+
 fn resolve_nodes(result: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
+    for declaration in &resolver.declarations {
+        match declaration.item {
+            Item::Struct(index) => resolve_derives(resolver, declaration.scope, &mut result.structs[index].attrs)?,
+            Item::Enum(index) => resolve_derives(resolver, declaration.scope, &mut result.enums[index].attrs)?,
+            _ => {}
+        }
+    }
     // Validate the written owner before paths are flattened or any constructor
     // bypasses ordinary call selection. Modules never own generic arguments.
     for (argument, (owner, terminal)) in &result.value_argument_lists {
