@@ -1,4 +1,4 @@
-// expect: trap R0003
+// expect: trap R0003 4
 // witness: {}
 // An earlier index is checked before the next one can leave the function.
 fn at(a: &Vec<Vec<i64>>, k: Option<usize>) -> Option<i64> { Some(a[1][k?]) }
