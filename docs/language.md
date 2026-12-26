@@ -2726,6 +2726,9 @@ iterator's only if a supertrait makes it one. The bounds of a type parameter are
 They count as the parameter's own methods. The bounds of an opaque result or of an associated
 type do not: another trait's method [in the same form](../tests/conformance/method_forms/reject_opaque_tie.vva)
 makes the call ambiguous, and [an earlier form](../tests/conformance/method_forms/opaque_forms.vva) is taken.
+The methods of `Ord` and `PartialOrd` follow [the same rule](../tests/conformance/method_forms/order_forms.vva):
+they are a parameter's own where a bound gives them, and on any other type a tie with another trait's `cmp`
+[is refused](../tests/conformance/method_forms/reject_order_tie.vva).
 [Cases](../tests/conformance/method_forms).
 
 A `Box<T>` is one such dereference: a method that the box does not have itself

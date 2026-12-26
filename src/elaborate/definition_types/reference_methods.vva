@@ -346,13 +346,16 @@ impl Infer<'_, '_, '_> {
 
     /// The earliest form of a method that the traits of an object or the bounds of
     /// an abstract type name.
-    fn named_form(&mut self, base: Variable, shape: &Shape, name: &str, scope: a::ModuleId, span: a::Span) -> Option<Receiver> {
+    fn named_form(&mut self, base: Variable, shape: &Shape, referenced: bool, name: &str, scope: a::ModuleId, span: a::Span) -> Option<Receiver> {
         if let Shape::Dyn(owner) = shape {
             return crate::generics::dyn_traits::form(self.source, *owner, name)
                 .map(|mutable| if mutable { Receiver::Mutable } else { Receiver::Shared });
         }
         if !matches!(shape, Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _)) { return None; }
         let mut earliest: Option<(usize, Receiver)> = None;
+        if let Some((form, _, _)) = self.ordered_method(base, referenced, name) {
+            earliest = adapted_rank(&[false; 0], 0usize, None, form).map(|rank| (rank, form));
+        }
         for Recorded { receiver: target, declaration, .. } in self.trait_headers.clone() {
             if self.definition.root(target) != self.definition.root(base)
                 || !matches!(shape, Shape::Rigid(_)) && !self.names.trait_in_scope(scope, declaration, span) { continue; }
@@ -385,7 +388,11 @@ impl Infer<'_, '_, '_> {
         for bound in &parameter.bounds {
             if self.source.relaxed_bounds.contains(bound) { continue; }
             let a::Type::Path(path) = self.source.types[*bound].kind.clone() else { certain = false; continue; };
-            let Some(declaration) = path.declaration else { certain = false; continue; };
+            let Some(declaration) = path.declaration else {
+                if matches!(self.shape(owner), Some(Shape::Rigid(_))) && self.lacks(owner, &path.name) { return Ok(Some(false)); }
+                certain &= matches!(path.name.as_str(), "Ord" | "PartialOrd") && self.declared_order(owner, &path.name);
+                continue;
+            };
             let a::Item::Trait(required) = self.source.declarations[declaration].item else { certain = false; continue; };
             if !path.args.is_empty() || !path.bindings.is_empty() { certain = false; }
             let mut known = match object {
@@ -430,7 +437,7 @@ impl Infer<'_, '_, '_> {
             return Ok(Some(false));
         };
         let builtin = supplied(shape.primitive(), name);
-        let named = if before.is_none() { self.named_form(base, &shape, name, scope, span) } else { None };
+        let named = if before.is_none() { self.named_form(base, &shape, referenced, name, scope, span) } else { None };
         let slot = named.is_some() && matches!(shape, Shape::Dyn(_));
         if before.is_none() && builtin == Supplied::Always && !slot {
             if comparison(name) && references.first() == Some(&true) && written {

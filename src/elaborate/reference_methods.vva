@@ -14,7 +14,9 @@
 //! What the traits of an object or the bounds of a type parameter name counts as
 //! the type's own: another trait's method is taken only in an earlier form. The
 //! bounds of an opaque result or an associated type give a trait's methods like
-//! any other, which tie with another trait's in one form.
+//! any other, which tie with another trait's in one form. The library's `cmp`
+//! stands for that of Ord: it is the own method of a parameter with that bound,
+//! and a trait's method like any other elsewhere.
 use super::{Builder, Result, a, box_methods, err, ir, methods};
 use super::generic_check::{BuiltinMethod, MethodSelection, MethodTarget, MethodWitness};
 use super::primitive_methods::{Receiver, adapted_rank, candidates};
@@ -355,6 +357,7 @@ impl Builder<'_, '_> {
         for witness in self.bound_methods(base, name, span)? {
             if let Some(form) = self.receiver_form(witness.method, base, &witness.substitutions) { forms.push(form); }
         }
+        if let Some((form, _)) = self.ordered_method(base, references, name) { forms.push(form); }
         let mut earliest: Option<usize> = None;
         for form in forms {
             if let Some(rank) = adapted_rank(references, references.len(), None, form) {
@@ -362,6 +365,57 @@ impl Builder<'_, '_> {
             }
         }
         Ok(earliest)
+    }
+
+    /// The method of Ord or PartialOrd that a bound gives a type parameter: its
+    /// form, and the library method that stands for it. A reference taken by value
+    /// has an order of its own.
+    fn ordered_method(&mut self, base: usize, references: &[bool], name: &str) -> Option<(Receiver, usize)> {
+        if !self.type_parameter(base) { return None; }
+        for index in candidates(self.compiler.source, &self.compiler.implementations, None, name) {
+            let Some(bound) = methods::standing_order(self.compiler.source, index, name) else { continue; };
+            let method = crate::generics::implementation_method(self.compiler.source, index, name)?;
+            let value = crate::generics::takes_self(self.compiler.source, method);
+            if value && !references.is_empty() || !self.compiler.satisfies_bound(base, bound) { return None; }
+            return Some((if value { Receiver::Value } else { Receiver::Shared }, method));
+        }
+        None
+    }
+
+    /// Whether a comparison of the parameter's own, as `eq` of PartialEq, comes
+    /// before every other trait's method of the name: none of them takes self by
+    /// value where the call has no reference yet.
+    pub(super) fn own_comparison(&mut self, start: usize, base: usize, method: BuiltinMethod, expression: a::ExprId,
+        span: a::Span) -> Result<bool> {
+        if !self.type_parameter(base) || builtin_form(method) != Receiver::Shared { return Ok(false); }
+        if start != base {
+            return Ok(matches!(self.compiler.types[start].kind, ir::TypeKind::Ref { inner, mutable: false } if inner == base));
+        }
+        for other in self.referent_methods(base, method.name(), expression, span)? {
+            if other.form == Receiver::Value { return Ok(false); }
+        }
+        Ok(true)
+    }
+
+    /// The parameter's own method where the bound that gives it is Ord or
+    /// PartialOrd and another trait has the name too. None leaves ordinary lookup.
+    fn ordered_selection(&mut self, base: usize, references: &[bool], name: &str, span: a::Span) -> Result<Option<MethodSelection>> {
+        let Some((form, method)) = self.ordered_method(base, references, name) else { return Ok(None); };
+        let implementations = self.compiler.implementations.receiver_method_candidates(self.compiler.source,
+            &self.compiler.types, &self.compiler.applications, base, name);
+        let bounds = self.bound_methods(base, name, span)?;
+        if bounds.is_empty() && !implementations.iter().any(|index: &usize|
+            methods::standing_order(self.compiler.source, *index, name).is_none()) { return Ok(None); }
+        let own = adapted_rank(references, references.len(), None, form).unwrap_or(!0usize);
+        for witness in bounds {
+            let Some(other) = self.receiver_form(witness.method, base, &witness.substitutions) else { continue; };
+            let rank = adapted_rank(references, references.len(), None, other).unwrap_or(!0usize);
+            if rank == own {
+                return Err(err(span, "E_TRAIT", &format!("method {name} is ambiguous between two bounds of the type parameter")));
+            }
+            if rank < own { return Ok(None); }
+        }
+        Ok(Some(MethodSelection { autoref: None, dereferences: references.len(), target: MethodTarget::Source(method) }))
     }
 
     /// The same choice for an object that a box owns, once the box itself lacks
@@ -492,14 +546,14 @@ impl Builder<'_, '_> {
         }
         if let Some(own) = own {
             // The type's own method wins within one form, unless it stands for a trait's.
-            if own < rank { return Ok(None); }
+            if own < rank { return self.ordered_selection(base, &references, name, span); }
             if own == rank {
                 if self.tied_bound(&owners, &references, own, blanket, name, expression, span)? {
                     return Err(err(span, "E_TRAIT", &format!("method {name} is ambiguous between a bound of the receiver's type and another trait")));
                 }
                 let string = self.library_string(base, span);
                 let trait_too = methods::stands_for_trait(string, builtin != Supplied::Never, name);
-                if !(problem.is_some() && trait_too) { return Ok(None); }
+                if !(problem.is_some() && trait_too) { return self.ordered_selection(base, &references, name, span); }
             }
         } else {
             if let Supplied::Inherent(form) = builtin {

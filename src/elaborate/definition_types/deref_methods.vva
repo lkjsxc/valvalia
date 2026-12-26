@@ -65,6 +65,7 @@ impl Infer<'_, '_, '_> {
             Some(Shape::Tuple(members)) => members.iter().any(|member| self.lacks(*member, required)),
             Some(Shape::Ref(mutable, inner)) => if required == "Clone" { mutable } else { self.lacks(inner, required) },
             Some(Shape::Rigid(name)) => self.parameter_lacks(&name, required),
+            Some(Shape::Atom(name)) => matches!(name.as_str(), "f32" | "f64") && matches!(required, "Eq" | "Ord"),
             _ => false,
         }
     }

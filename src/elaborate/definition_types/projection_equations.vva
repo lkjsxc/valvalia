@@ -329,6 +329,9 @@ impl Infer<'_, '_, '_> {
             if rigid && path.declaration.is_none() && matches!(path.name.as_str(), "Clone" | "Copy") {
                 self.cloned_parameters.push(receiver);
             }
+            if rigid && path.declaration.is_none() && matches!(path.name.as_str(), "Ord" | "PartialOrd") {
+                self.ordered_types.push((receiver, path.name == "Ord"));
+            }
             let Some((declaration, arguments, mut declared)) = self.trait_application(receiver, &path, &outer)? else { continue; };
             if seen.iter().any(|(owner, previous)| *owner == declaration && self.same_trait_arguments(previous, &arguments)) { continue; }
             seen.push((declaration, arguments.clone()));
