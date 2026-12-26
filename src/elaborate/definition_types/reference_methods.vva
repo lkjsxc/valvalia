@@ -210,7 +210,7 @@ impl Infer<'_, '_> {
                 return Ok(!crate::generics::parameter_requires_sized(self.source, parameter)),
             Shape::Ref(mutable, _) => *mutable,
             Shape::Rigid(_) => {
-                let cloned = self.cloned_parameters.iter().any(|known| self.definition.root(*known) == self.definition.root(owner));
+                let cloned = self.declared_clone(owner);
                 return Ok(cloned || !parameter.bounds.iter().any(|bound: &a::TypeId| self.clone_bound(*bound)));
             }
             _ => return Ok(!parameter.bounds.iter().any(|bound: &a::TypeId| self.clone_bound(*bound)) || !self.lacks_clone(owner)?),

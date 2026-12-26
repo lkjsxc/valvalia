@@ -1,0 +1,28 @@
+// expect: value 77
+// Clone and Copy are bounds like any other: `clone` through a type parameter
+// has the parameter's type, so an operand takes the type that a bound declares.
+use std::ops::{Add, Mul};
+trait Part: Clone {}
+impl Part for usize {}
+mod far { pub trait Make { fn make() -> Self; } impl Make for usize { fn make() -> usize { 3 } } }
+trait Source { type Item: Clone + Add<u16, Output = u16>; fn one(&self) -> Self::Item; }
+struct Seven;
+impl Source for Seven { type Item = u16; fn one(&self) -> u16 { 7 } }
+struct Holder<T>(T);
+impl<T> Holder<T> where T: Clone + Mul<u64, Output = T> {
+    fn tripled(&self) -> T { let value = self.0.clone(); value * 3 }
+}
+#[derive(Clone)]
+struct Price(usize);
+impl Add<usize> for Price { type Output = Price; fn add(self, more: usize) -> Price { Price(self.0 + more) } }
+fn cloned<T: Clone + Add<usize, Output = T>>(value: &T) -> T { value.clone() + 2 }
+fn copied<T: Copy + Add<usize, Output = T>>(value: &T) -> T { value.clone() + 2 }
+fn parent<T: Part + Add<usize, Output = T>>(value: T, more: usize) -> T { let kept = value.clone(); kept + more }
+fn behind<T: Clone + Add<usize, Output = T>>(value: &&T) -> T { let kept = (*value).clone(); kept + 2 }
+fn item<S: Source>(source: &S) -> u16 { let one = source.one(); one.clone() + 2 }
+fn made<T: far::Make + Add<usize, Output = usize>>() -> usize { T::make() + 2 }
+pub fn probe() -> usize {
+    let start = 3usize;
+    cloned(&start) + cloned(&Price(20)).0 + copied(&start) + parent(start, 2) + behind(&&start)
+        + Holder(6u64).tripled() as usize + item(&Seven) as usize + made::<usize>() + 3
+}

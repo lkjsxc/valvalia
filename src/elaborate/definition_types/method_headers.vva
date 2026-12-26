@@ -50,18 +50,11 @@ impl Infer<'_, '_> {
         type_args: &[a::TypeId], arguments: &[Variable], result: Variable,
         location: (a::ModuleId, a::Span)) -> Result<bool> {
         let opaque = match self.shape(receiver) {
-            Some(Shape::Opaque(ty, _, _)) => Some(ty),
-            Some(Shape::Rigid(_) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _)) => None,
+            Some(Shape::Opaque(..)) => true,
+            Some(Shape::Rigid(_) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _)) => false,
             _ => return Ok(false),
         };
         let (scope, span) = location;
-        let mut clone = false;
-        if let Some(ty) = opaque {
-            for bound in &self.source.impl_traits.get(&ty).unwrap().bounds {
-                if matches!(&self.source.types[*bound].kind, a::Type::Path(path)
-                    if path.declaration.is_none() && matches!(path.name.as_str(), "Clone" | "Copy")) { clone = true; }
-            }
-        }
         let mut seen: Vec<(a::DeclarationId, Vec<Variable>)> = Vec::new();
         let mut method: Option<(usize, BTreeMap<String, Variable>)> = None;
         for (target, declaration, trait_arguments, environment) in self.trait_headers.clone() {
@@ -70,11 +63,7 @@ impl Infer<'_, '_> {
             seen.push((declaration, trait_arguments));
             let a::Item::Trait(index) = self.source.declarations[declaration].item else { continue; };
             let definition = self.source.traits[index].clone();
-            for parent in &definition.bounds {
-                if matches!(&self.source.types[*parent].kind, a::Type::Path(path)
-                    if path.declaration.is_none() && matches!(path.name.as_str(), "Clone" | "Copy")) { clone = true; }
-            }
-            if opaque.is_some() && !self.names.trait_in_scope(scope, declaration, span) { continue; }
+            if opaque && !self.names.trait_in_scope(scope, declaration, span) { continue; }
             for candidate in &definition.methods {
                 let function = &self.source.functions[*candidate];
                 if function.name != name { continue; }
@@ -92,11 +81,17 @@ impl Infer<'_, '_> {
             self.unify(result, output, span)?;
             return Ok(true);
         }
-        if clone && name == "clone" && arguments.is_empty() && type_args.is_empty() {
+        // Clone and Copy are bounds like any other, also as a supertrait of one.
+        if name == "clone" && arguments.is_empty() && type_args.is_empty() && self.declared_clone(receiver) {
             self.unify(result, receiver, span)?;
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Whether a declared bound says that this abstract type has Clone.
+    pub(super) fn declared_clone(&self, receiver: Variable) -> bool {
+        self.cloned_parameters.iter().any(|known| self.definition.root(*known) == self.definition.root(receiver))
     }
 
     pub(super) fn inherent_header(

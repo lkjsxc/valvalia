@@ -1,0 +1,6 @@
+// expect: reject E_TYPE 5
+// witness: {"rustCode":"E0369"}
+use std::ops::Add;
+// Without a Clone bound the clone is a copy of the reference, which has no `+`.
+fn adjust<T: Add<usize, Output = T>>(value: &T) -> T { value.clone() + 2 }
+pub fn probe() -> usize { adjust(&3usize) }
