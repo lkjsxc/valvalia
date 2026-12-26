@@ -1,0 +1,18 @@
+// expect: value 334
+// witness: {}
+struct Rec<'a> { label: &'a str }
+impl<'a> From<&'a str> for Rec<'a> {
+    fn from(t: &'a str) -> Self { Rec { label: t } }
+}
+fn select<'a, U>(t: &'a str, _u: U) -> Rec<'a> { t.into() }
+trait Make<T> { fn make(input: T) -> Self; }
+struct Part<'a> { value: &'a usize }
+impl<'a> Make<&'a usize> for Part<'a> {
+    fn make(input: &'a usize) -> Self { Part { value: input } }
+}
+pub fn probe() -> usize {
+    let s = String::from("abc");
+    let r: Rec = s.as_str().into();
+    let n = 4usize;
+    r.label.len() * 100 + select(s.as_str(), 1usize).label.len() * 10 + *Part::make(&n).value
+}

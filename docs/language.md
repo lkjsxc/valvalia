@@ -2396,11 +2396,18 @@ left out: `<Size as From<&str>>::from(text)`
 ([case](../tests/conformance/trait_regions/qualified_open_reference.vva)). It selects
 no implementation that needs a static argument.
 
+A [constructor](../tests/conformance/trait_regions/borrowed_constructor.vva)
+such as `impl<'a> From<&'a str> for Rec<'a>` can tie its single reference
+input to the one lifetime of its struct or enum result. Each required method
+takes that input alone and returns `Self`. The result keeps its source
+borrowed, including through `into()`. A fixed `Rec<'a>` cannot thereby
+[accept every input lifetime](../tests/conformance/trait_regions/constructor_not_fresh.vva).
+
 Supported regional arguments occur at most once as a direct input in each
 required, nongeneric method. The standard `Add` contract permits an associated `Output`
 with a checked return origin; `AddAssign` returns unit. Other regional contracts refuse region-dependent
 results and associated members. Supertraits, implementation prerequisites
-requiring region substitution, tied receiver regions, nested or shared binders,
+requiring region substitution, other tied receiver regions, nested or shared binders,
 and higher-ranked outlives predicates remain located refusals.
 [Regional trait cases](../tests/conformance/trait_regions).
 
@@ -2521,13 +2528,14 @@ now chooses another although its text and the type of its receiver are the same.
 The record belongs to one compiler: the first build after a compiler update
 reports nothing.
 
-These forms are refused with their location: `'static` as a trait argument,
-bounds between trait lifetimes, `for<'x> T: Cell<'x>`, two applications of one
-trait to one parameter, `dyn` and returned `impl Trait` with a trait lifetime,
-and results that depend on a borrowed trait argument, as in
-`impl<'a> From<&'a str> for Word<'a>`. A result that holds no view of the argument
-works, so [text converts by `into`](../tests/conformance/trait_paths/text_into.vva):
-`String` from `&str`, `&String` and `char`, and `Vec<u8>` from `&str` and `String`.
+Located refusals include `'static` as a trait lifetime argument, bounds between
+trait lifetimes, `for<'x> T: Cell<'x>`, two applications of one trait to one
+parameter, and `dyn` and returned `impl Trait` with a trait lifetime.
+
+A [borrowed conversion](../tests/conformance/trait_regions/borrowed_constructor.vva)
+can keep the input's lifetime in the result. For owned results,
+[text converts by `into`](../tests/conformance/trait_paths/text_into.vva)
+to `String` from `&str`, `&String` and `char`, and to `Vec<u8>` from `&str` and `String`.
 A by-value method of a trait that every type implements, such as `into`,
 [takes a reference itself](../tests/conformance/trait_paths/into_receiver.vva) and
 [not what it points to](../tests/conformance/trait_paths/reject_into_reference.vva).
@@ -2773,9 +2781,10 @@ Assignment through unary `*` on a source `DerefMut` remains outside this surface
 `Cow::from(&value)` uses the inherent borrowed constructor. Ordinary
 `From<String>` and `From<Vec<T>>` implementations support owned
 `Cow::from(value)`, qualified `From::from` and owned `into()`.
-A borrowed `From<&B>` trait implementation or borrowed `into()` needs a
-region-dependent result and a regional nominal receiver. The inherent
-constructor carries its ordinary input/result loan. Cow values that contain shared views obey the ordinary container loan rules.
+The library still provides no general `From<&B>` implementation for `Cow`.
+Its `B: ToOwned` prerequisite lies outside the supported constructor rule.
+The inherent constructor retains the input loan. Cow values that contain
+shared views obey the ordinary container loan rules.
 
 `std::vec::IntoIter` reexports the existing owning iterator. `std::iter::Rev`
 and `DoubleEndedIterator::next_back` reverse owning and shared slice iteration

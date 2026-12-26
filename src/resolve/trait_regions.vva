@@ -121,6 +121,44 @@ fn check_trait(source: &Program, owner: usize, position: usize, span: Span) -> R
     Ok(())
 }
 
+/// A constructor can bind the one lifetime of its nominal result to
+/// the reference it takes. The ordinary Self result contract then names
+/// that input. This is not evidence for a fresh input at a fixed Self.
+pub(crate) fn tied_result(source: &Program, index: usize, lifetime: &str) -> bool {
+    let implementation = &source.impls[index];
+    if !named(&implementation.generics, lifetime) { return false; }
+    let Type::Path(path) = &source.types[implementation.target].kind else { return false; };
+    let Some(declaration) = path.declaration else { return false; };
+    let parameters = match source.declarations[declaration].item {
+        Item::Struct(owner) => &source.structs[owner].generics,
+        Item::Enum(owner) => &source.enums[owner].generics,
+        _ => return false,
+    };
+    if parameters.iter().filter(|parameter| parameter.lifetime).count() != 1usize { return false; }
+    let mut tied = false;
+    for argument in &path.args {
+        if matches!(&source.types[*argument].kind, Type::Path(name) if name.name == lifetime) {
+            if tied { return false; }
+            tied = true;
+        } else if trait_argument_regions(source, *argument) != (false, false) { return false; }
+    }
+    tied
+}
+
+fn constructors(source: &Program, owner: usize, position: usize) -> bool {
+    let declaration = &source.traits[owner];
+    if declaration.methods.is_empty() { return false; }
+    for method in &declaration.methods {
+        let function = &source.functions[*method];
+        if function.params.len() != 1usize || method_input(source, owner, *method, position) != Some(0usize)
+            || !matches!(&source.types[function.result].kind, Type::Path(path)
+                if path.name == "Self" && path.qualification.is_none() && path.args.is_empty()) {
+            return false;
+        }
+    }
+    true
+}
+
 fn check_impl(source: &Program, index: usize, owner: usize, position: usize,
     lifetime: &str, span: Span, annotations: &mut Vec<(TypeId, TraitRegion)>) -> Result<(), Diagnostic> {
     let implementation = &source.impls[index];
@@ -133,7 +171,8 @@ fn check_impl(source: &Program, index: usize, owner: usize, position: usize,
         }
         *inner
     } else { target };
-    if trait_argument_regions(source, referent) != (false, false) {
+    if trait_argument_regions(source, referent) != (false, false)
+        && !(tied_result(source, index, lifetime) && constructors(source, owner, position)) {
         return Err(Diagnostic::new(source.types[target].span, "E_UNSUPPORTED",
             "regional trait implementations require a receiver with no nested regions"));
     }
