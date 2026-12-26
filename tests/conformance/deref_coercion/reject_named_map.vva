@@ -1,0 +1,10 @@
+// expect: reject E_TYPE
+// The insertion decided the map's value type before the later declaration.
+use std::collections::BTreeMap;
+pub fn probe() -> usize {
+    let name = String::from("ab");
+    let mut map = BTreeMap::new();
+    map.insert(1u8, &name);
+    let read: &BTreeMap<u8, &str> = &map;
+    read.len()
+}
