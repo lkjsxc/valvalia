@@ -270,7 +270,7 @@ impl Trace<'_> {
 
     fn check(&mut self) -> Result<()> {
         let body = self.function;
-        for instruction in &body.body {
+        for (index, instruction) in body.body.iter().enumerate() {
             let span = a::Span { file: instruction.file.unwrap_or(self.function.file), line: instruction.line,
                 column: instruction.column, ..a::Span::default() };
             match &instruction.op {
@@ -305,6 +305,15 @@ impl Trace<'_> {
                 | Op::ViewRange { place, mutable: true, .. } => {
                     let slot = self.place(place);
                     if self.promised(slot.0, &slot.1) {
+                        // Assignment through a loan keeps the old slot initialized.
+                        // Replace consumes its temporary address and the write
+                        // below checks the new value against the original place.
+                        if let Op::Borrow { dst, .. } = &instruction.op {
+                            if let Some(next) = body.body.get(index + 1usize) {
+                                if matches!(&next.op, Op::Intrinsic { name: IntrinsicOp::Replace, args, .. }
+                                    if args[0] == *dst) { continue; }
+                            }
+                        }
                         return Err(err(span, "E_UNSUPPORTED", "assign a static reference directly instead of borrowing its slot mutably"));
                     }
                 }
