@@ -292,7 +292,7 @@ impl Relocation {
             }
             Expr::Repeat { value, count } => { self.exprs.id(value)?; self.exprs.id(count)?; }
             Expr::Unary { value, .. } | Expr::Borrow { value, .. } | Expr::Field { value, .. }
-            | Expr::Try(value) | Expr::Diverge(value) | Expr::Labeled { value, .. } => self.exprs.id(value)?,
+            | Expr::Try(value) | Expr::Otherwise { value, .. } | Expr::Labeled { value, .. } => self.exprs.id(value)?,
             Expr::Binary { left, right, .. } => { self.exprs.id(left)?; self.exprs.id(right)?; }
             Expr::Assign { place, value, .. } => { self.exprs.id(place)?; self.exprs.id(value)?; }
             Expr::Cast { value, ty } => { self.exprs.id(value)?; self.ty(ty)?; }

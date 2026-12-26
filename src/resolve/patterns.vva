@@ -129,7 +129,7 @@ pub(super) fn resolve(program: &mut Program, resolver: &Resolver<'_>) -> Result<
 // Both the ordinary and the deferred macro projection predate value lookup.
 fn projection(program: &Program, pattern: usize, value: usize) -> Option<(usize, Vec<usize>, Vec<usize>)> {
     let Expr::Match { arms, .. } = &program.exprs[value].kind else { return None; };
-    if arms.len() != 2usize || !matches!(program.exprs[arms[1].value].kind, Expr::Diverge(_)) { return None; }
+    if arms.len() != 2usize || !matches!(program.exprs[arms[1].value].kind, Expr::Otherwise { diverges: true, .. }) { return None; }
     let output = arms[0].value;
     let Pattern::Tuple(fields) = &program.patterns[pattern].kind else { return None; };
     let Expr::Tuple(values) = &program.exprs[output].kind else { return None; };
