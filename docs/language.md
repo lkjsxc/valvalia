@@ -3656,6 +3656,9 @@ itself; [one that is](../tests/conformance/library_slice4/reference_conversion_o
 `rposition`, `std::iter::once` and `std::iter::repeat` follow Rust. `step_by(0)`
 traps. [Cases](../tests/conformance/library_slice3/adapters.vva)
 
+The shared iterator of a slice, an array or a Vec gives [what is left](../tests/conformance/library_slice6/iter_as_slice.vva)
+with `as_slice`. An owning iterator does not store its items as one slice and has no such method.
+
 `Iterator::size_hint` is a provided method that returns `(0, None)`. Library
 iterators and adapters give Rust's bounds, and a program's own `size_hint` passes
 through adapters. `flatten` and `flat_map` [know](../tests/conformance/library_slice6/flatten_hints.vva)
