@@ -1,0 +1,26 @@
+// expect: value 15
+// witness: {}
+use std::cmp::Ordering;
+#[derive(Clone, Copy)]
+struct Odd<T> { value: T, mark: u8 }
+impl<T: PartialEq> PartialEq for Odd<T> { fn eq(&self, other: &Self) -> bool { self.value == other.value } }
+impl<T: Eq> Eq for Odd<T> {}
+impl<T: Ord> PartialOrd for Odd<T> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) }
+    fn lt(&self, _other: &Self) -> bool { true }
+}
+impl<T: Ord> Ord for Odd<T> {
+    fn cmp(&self, other: &Self) -> Ordering { self.value.cmp(&other.value) }
+    fn max(self, _other: Self) -> Self { self }
+}
+pub fn probe() -> u64 {
+    let one = Odd { value: 1u32, mark: 1 };
+    let two = Odd { value: 2u32, mark: 2 };
+    let mut bits = 0u64;
+    if two < one && two > one { bits += 1; }
+    if one.max(two).mark == 1 && std::cmp::max(one, two).mark == 1 { bits += 2; }
+    // The provided min asks `other < self`, which the written lt answers.
+    if one.min(two).mark == 2 { bits += 4; }
+    if Ord::cmp(&one, &two) == Ordering::Less && PartialOrd::partial_cmp(&two, &one) == Some(Ordering::Greater) { bits += 8; }
+    bits
+}

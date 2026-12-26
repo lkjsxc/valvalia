@@ -1,0 +1,22 @@
+// expect: value 63
+// witness: {}
+use std::cmp::Ordering;
+struct Key { w: i32 }
+impl PartialEq for Key { fn eq(&self, o: &Self) -> bool { self.w == o.w } }
+impl Eq for Key {}
+impl PartialOrd for Key { fn partial_cmp(&self, o: &Self) -> Option<Ordering> { Some(self.cmp(o)) } }
+impl Ord for Key { fn cmp(&self, o: &Self) -> Ordering { o.w.cmp(&self.w) } }
+fn largest<T: Ord>(a: T, b: T) -> T { if a.cmp(&b) == Ordering::Less { b } else { a } }
+pub fn probe() -> u64 {
+    let mut v = vec![Key { w: 1 }, Key { w: 3 }, Key { w: 2 }];
+    v.sort();
+    let mut bits = 0u64;
+    if v[0].w == 3 && v[1].w == 2 && v[2].w == 1 { bits += 1; }
+    let key = |w: i32| Key { w };
+    if key(3) < key(1) && !(key(3) >= key(1)) { bits += 2; }
+    if largest(key(5), key(4)).w == 4 { bits += 4; }
+    if key(5).max(key(4)).w == 4 && std::cmp::min(key(5), key(4)).w == 5 { bits += 8; }
+    if (key(2), 1u8) < (key(1), 0u8) && vec![key(2)] < vec![key(1)] { bits += 16; }
+    if Some(key(2)).cmp(&Some(key(1))) == Ordering::Less && [key(2)] < [key(1)] { bits += 32; }
+    bits
+}

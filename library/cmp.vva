@@ -1,6 +1,60 @@
 //! Ordering selection uses the existing checked comparison contracts.
-pub fn min<T: Ord>(left: T, right: T) -> T { if left <= right { left } else { right } }
-pub fn max<T: Ord>(left: T, right: T) -> T { if left > right { left } else { right } }
+use crate::integer::{ScalarOrder, ScalarPartialOrder};
+use crate::prelude::Option;
+
+pub fn min<T: Ord>(left: T, right: T) -> T { left.min(right) }
+pub fn max<T: Ord>(left: T, right: T) -> T { left.max(right) }
+
+// The private codes of an order: -1, 0, 1, and 2 for values without one. The
+// compiler calls these for a type that contains a written order. It replaces
+// the body of the first two by the order of such a type.
+pub fn __valvalia_partial_code<T: ?Sized + PartialOrd>(left: &T, right: &T) -> i32 {
+    if *left < *right { -1i32 } else if *left > *right { 1i32 } else if *left <= *right { 0i32 } else { 2i32 }
+}
+pub fn __valvalia_total_code<T: ?Sized + Ord>(left: &T, right: &T) -> i32 {
+    if *left < *right { -1i32 } else if *left > *right { 1i32 } else { 0i32 }
+}
+pub fn __valvalia_written_partial<T: PartialOrd>(left: &T, right: &T) -> i32 {
+    match left.partial_cmp(right) {
+        Option::Some(order) => __valvalia_order_code(order),
+        Option::None => 2i32,
+    }
+}
+pub fn __valvalia_written_total<T: Ord>(left: &T, right: &T) -> i32 { __valvalia_order_code(left.cmp(right)) }
+fn __valvalia_order_code(order: Ordering) -> i32 {
+    match order { Ordering::Less => -1i32, Ordering::Equal => 0i32, Ordering::Greater => 1i32 }
+}
+pub fn __valvalia_partial_cmp<T: ?Sized + PartialOrd>(left: &T, right: &T) -> Option<Ordering> {
+    let code = __valvalia_partial_code(left, right);
+    if code == 2i32 { Option::None } else { Option::Some(__valvalia_code_order(code)) }
+}
+pub fn __valvalia_total_cmp<T: ?Sized + Ord>(left: &T, right: &T) -> Ordering {
+    __valvalia_code_order(__valvalia_total_code(left, right))
+}
+fn __valvalia_code_order(code: i32) -> Ordering {
+    if code < 0i32 { Ordering::Less } else if code > 0i32 { Ordering::Greater } else { Ordering::Equal }
+}
+/// Each pair is compared once, as in Rust.
+pub fn __valvalia_slice_partial<T: PartialOrd>(left: &[T], right: &[T]) -> i32 {
+    let mut index = 0usize;
+    while index < left.len() && index < right.len() {
+        let code = __valvalia_partial_code(&left[index], &right[index]);
+        if code != 0i32 { return code; }
+        index += 1;
+    }
+    if left.len() < right.len() { -1i32 } else if left.len() > right.len() { 1i32 } else { 0i32 }
+}
+pub fn __valvalia_slice_total<T: Ord>(left: &[T], right: &[T]) -> i32 {
+    let mut index = 0usize;
+    while index < left.len() && index < right.len() {
+        let code = __valvalia_total_code(&left[index], &right[index]);
+        if code != 0i32 { return code; }
+        index += 1;
+    }
+    if left.len() < right.len() { -1i32 } else if left.len() > right.len() { 1i32 } else { 0i32 }
+}
+pub fn __valvalia_vec_partial<T: PartialOrd>(left: &Vec<T>, right: &Vec<T>) -> i32 { __valvalia_slice_partial(&left[..], &right[..]) }
+pub fn __valvalia_vec_total<T: Ord>(left: &Vec<T>, right: &Vec<T>) -> i32 { __valvalia_slice_total(&left[..], &right[..]) }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Ordering { Less, Equal, Greater }

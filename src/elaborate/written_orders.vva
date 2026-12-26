@@ -1,0 +1,162 @@
+//! Written implementations of PartialOrd and Ord.
+//!
+//! The library's `cmp`, `partial_cmp` and its order codes are ordinary functions
+//! over the comparison operators. For a type that contains a written order they
+//! are replaced here, when an instance is demanded, so every other type keeps
+//! its derived comparison. PartialOrd serves the operators and `partial_cmp`,
+//! Ord serves `cmp`: as in Rust, two orders that differ stay apart.
+use super::generic_check::BuiltinMethod;
+use super::{Compiler, Result, a, ir};
+use crate::generics::TraitIdentity;
+use std::collections::{BTreeMap, BTreeSet};
+
+impl Compiler<'_> {
+    /// Whether comparing two values of this type can reach a written order.
+    pub(super) fn written_order(&mut self, ty: usize) -> bool {
+        if !self.implementations.orders() { return false; }
+        if let Some(known) = self.written_orders.get(&ty) { return *known; }
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        let mut pending = vec![ty];
+        let mut written = false;
+        while let Some(current) = pending.pop() {
+            if !seen.insert(current) { continue; }
+            match self.types[current].kind.clone() {
+                ir::TypeKind::Struct { fields, .. } => {
+                    if self.orders_itself(current) { written = true; break; }
+                    for field in &fields { pending.push(field.ty); }
+                }
+                ir::TypeKind::Enum { variants, .. } => {
+                    if self.orders_itself(current) { written = true; break; }
+                    for variant in &variants { for field in &variant.fields { pending.push(field.ty); } }
+                }
+                ir::TypeKind::Ref { inner, .. } | ir::TypeKind::Box { inner } | ir::TypeKind::Vec { inner }
+                | ir::TypeKind::Slice { inner, .. } | ir::TypeKind::Array { inner, .. } => pending.push(inner),
+                // The library writes the orders of a counted value and of the cells.
+                ir::TypeKind::Rc { .. } | ir::TypeKind::Cell { .. } | ir::TypeKind::RefCell { .. } =>
+                    if self.orders_itself(current) { written = true; break; },
+                _ => {}
+            }
+        }
+        self.written_orders.insert(ty, written);
+        written
+    }
+
+    /// Rust derives PartialOrd from a derived Ord that the same or an earlier
+    /// attribute names, unless the type has type parameters.
+    fn derives_from_total(&self, ty: usize) -> bool {
+        let Some(declaration) = self.nominal_declaration(ty) else { return false; };
+        let (parameters, attributes) = match self.source.declarations[declaration].item {
+            a::Item::Struct(index) => (&self.source.structs[index].generics, &self.source.structs[index].attrs),
+            a::Item::Enum(index) => (&self.source.enums[index].generics, &self.source.enums[index].attrs),
+            _ => return false,
+        };
+        if parameters.iter().any(|parameter| !parameter.lifetime && !parameter.constant) { return false; }
+        let mut total = false;
+        for attribute in attributes {
+            if attribute.name != "derive" { continue; }
+            total |= attribute.args.iter().any(|name: &String| -> bool { name.as_str() == "Ord" });
+            if attribute.args.iter().any(|name: &String| -> bool { name.as_str() == "PartialOrd" }) { return total; }
+        }
+        false
+    }
+
+    fn orders_itself(&mut self, ty: usize) -> bool {
+        self.implementation_witness(ty, &TraitIdentity::Builtin("PartialOrd".to_string())).is_some()
+            || self.implementation_witness(ty, &TraitIdentity::Builtin("Ord".to_string())).is_some()
+    }
+
+    /// The function a written implementation of this order gives the method.
+    fn written_member(&mut self, ty: usize, bound: &str, name: &str) -> Result<Option<usize>> {
+        let Some(witness) = self.implementation_witness(ty, &TraitIdentity::Builtin(bound.to_string())) else { return Ok(None); };
+        let mut selected = None;
+        for index in &self.source.impls[witness.implementation].methods {
+            if self.source.functions[*index].name == name { selected = Some(*index); break; }
+        }
+        let Some(source) = selected else { return Ok(None); };
+        let mut substitutions = witness.substitutions;
+        substitutions.insert("Self".to_string(), ty);
+        let parameters = self.source.impls[witness.implementation].generics.clone();
+        self.bounds(&parameters, &substitutions)?;
+        Ok(Some(self.instantiate(source, substitutions)?))
+    }
+
+    fn order_helper(&mut self, module: &str, name: &str, ty: usize, stored: Option<usize>, span: a::Span) -> Result<usize> {
+        let source = self.names.library_function(module, name, span)?;
+        let mut substitutions = BTreeMap::new();
+        substitutions.insert("T".to_string(), ty);
+        if let Some(stored) = stored { substitutions.insert("S".to_string(), stored); }
+        self.instantiate(source, substitutions)
+    }
+
+    /// The order code of a type that contains a written order. None leaves the
+    /// derived comparison of its parts.
+    pub(super) fn written_order_code(&mut self, ty: usize, method: BuiltinMethod, span: a::Span) -> Result<Option<usize>> {
+        let total = method == BuiltinMethod::Total;
+        let (name, inner) = match self.types[ty].kind.clone() {
+            ir::TypeKind::Vec { inner } => (if total { "__valvalia_vec_total" } else { "__valvalia_vec_partial" }, inner),
+            ir::TypeKind::Slice { inner, .. } => (if total { "__valvalia_slice_total" } else { "__valvalia_slice_partial" }, inner),
+            ir::TypeKind::Struct { .. } | ir::TypeKind::Enum { .. } | ir::TypeKind::Rc { .. }
+            | ir::TypeKind::Cell { .. } | ir::TypeKind::RefCell { .. } => {
+                let identity = TraitIdentity::Builtin(method.required().to_string());
+                if self.implementation_witness(ty, &identity).is_none() {
+                    if !total && self.derives_from_total(ty) {
+                        return Ok(Some(self.builtin_operation(ty, BuiltinMethod::Total, span)?));
+                    }
+                    return Ok(None);
+                }
+                (if total { "__valvalia_written_total" } else { "__valvalia_written_partial" }, ty)
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(self.order_helper("cmp", name, inner, None, span)?))
+    }
+
+    /// The function that takes the place of a library comparison for a type
+    /// with a written order.
+    pub(super) fn replaced_order(&mut self, index: usize, sub: &BTreeMap<String, usize>) -> Result<Option<usize>> {
+        if !self.implementations.orders() { return Ok(None); }
+        let function = &self.source.functions[index];
+        let (module, name, span) = (function.module.clone(), function.name.clone(), function.span);
+        let Some(ty) = sub.get(&"T".to_string()).copied() else { return Ok(None); };
+        let implemented = matches!(self.source.function_owner(a::FunctionId { index }), a::FunctionOwner::Implementation(_));
+        match (module.as_str(), name.as_str()) {
+            ("$std::integer", "cmp" | "min" | "max" | "clamp" | "partial_cmp") if implemented => {}
+            ("$std::cmp", "__valvalia_partial_code" | "__valvalia_total_code") => {}
+            ("$std::borrow", "order_borrowed") => {}
+            _ => return Ok(None),
+        }
+        if !self.written_order(ty) { return Ok(None); }
+        let bound = if name == "partial_cmp" { "PartialOrd" } else { "Ord" };
+        match name.as_str() {
+            "cmp" | "partial_cmp" => {
+                if let Some(function) = self.written_member(ty, bound, &name)? { return Ok(Some(function)); }
+                let helper = if name == "cmp" { "__valvalia_total_cmp" } else { "__valvalia_partial_cmp" };
+                Ok(Some(self.order_helper("cmp", helper, ty, None, span)?))
+            }
+            "min" | "max" | "clamp" => self.written_member(ty, bound, &name),
+            "__valvalia_partial_code" => Ok(Some(self.builtin_operation(ty, BuiltinMethod::Order, span)?)),
+            "order_borrowed" if !implemented => {
+                let Some(stored) = sub.get(&"Self".to_string()).copied() else { return Ok(None); };
+                Ok(Some(self.order_helper("borrow", "__valvalia_borrowed_code", ty, Some(stored), span)?))
+            }
+            _ => Ok(Some(self.builtin_operation(ty, BuiltinMethod::Total, span)?)),
+        }
+    }
+
+    /// The parameters and the result that a method of the two orders must have.
+    pub(super) fn order_contract(&mut self, bound: &str, name: &str, receiver: usize, span: a::Span) -> Result<Option<(Vec<usize>, usize)>> {
+        let shared = self.reference(receiver, false);
+        let source = match (bound, name) {
+            ("PartialOrd", "lt" | "le" | "gt" | "ge") => return Ok(Some((vec![shared, shared], ir::BOOL))),
+            ("Ord", "min" | "max") => return Ok(Some((vec![receiver, receiver], receiver))),
+            ("Ord", "clamp") => return Ok(Some((vec![receiver, receiver, receiver], receiver))),
+            ("PartialOrd", "partial_cmp") => "__valvalia_partial_cmp",
+            ("Ord", "cmp") => "__valvalia_total_cmp",
+            _ => return Ok(None),
+        };
+        let function = self.names.library_function("cmp", source, span)?;
+        let result = self.source.functions[function].result;
+        let result = self.resolve(result, &BTreeMap::new())?;
+        Ok(Some((vec![shared, shared], result)))
+    }
+}
