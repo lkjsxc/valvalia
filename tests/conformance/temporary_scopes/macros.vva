@@ -1,0 +1,27 @@
+// expect: value 0
+// Assertions and format! are scopes, matches!, vec! and write! are not. N(d, l) appends the digit d to the log when it is dropped,
+// t(l, d) at once. The logs are those of rustc 1.101, edition 2024. The value is the first line that differs.
+use std::cell::Cell;
+struct N<'b>(u64,&'b Cell<u64>);
+impl Drop for N<'_>{fn drop(&mut self){self.1.set(self.1.get()*10+self.0);}}
+impl<'b> N<'b>{fn c(&self)->u64{self.0} fn u(&self){} fn q(&self)->Option<u64>{Some(self.0)} fn z(&self)->Option<u64>{None} fn r(&self)->std::ops::Range<u64>{0..2} fn n(&self,d:u64)->N<'b>{N(d,self.1)}}
+fn t(l:&Cell<u64>,d:u64)->u64{l.set(l.get()*10+d);0}
+fn o<'a>(n:N<'a>)->Option<N<'a>>{Some(n)}
+fn x_format(l: &Cell<u64>) { let a=(format!("{}",N(1,l).c()),t(l,6)); t(l,8); }
+fn x_write(l: &Cell<u64>) { use std::fmt::Write; let mut s=String::new(); let a=(write!(s,"{}",N(1,l).c()).is_ok(),t(l,6)); t(l,8); }
+fn x_assert_eq(l: &Cell<u64>) { let a=(assert_eq!(N(1,l).c(),1),t(l,6)); t(l,8); }
+fn x_assert(l: &Cell<u64>) { let a=(assert!(N(1,l).c()==1),t(l,6)); t(l,8); }
+fn x_matches(l: &Cell<u64>) { let a=(matches!(N(1,l),_),t(l,6)); t(l,8); }
+fn x_matches_some(l: &Cell<u64>) { let a=(matches!(o(N(1,l)),Some(_)),t(l,6)); t(l,8); }
+fn x_vec(l: &Cell<u64>) { let a=(vec![N(1,l).c()],t(l,6)); t(l,8); }
+fn log(row: fn(&Cell<u64>)) -> u64 { let l = Cell::new(0u64); row(&l); l.get() }
+pub fn probe() -> u64 {
+    if log(x_format) != 168 { return 1; }
+    if log(x_write) != 618 { return 2; }
+    if log(x_assert_eq) != 168 { return 3; }
+    if log(x_assert) != 168 { return 4; }
+    if log(x_matches) != 618 { return 5; }
+    if log(x_matches_some) != 618 { return 6; }
+    if log(x_vec) != 618 { return 7; }
+    0
+}

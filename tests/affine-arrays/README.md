@@ -55,7 +55,10 @@ iteration differs from the standard array sequence.
 
 Affine fixed-array patterns emit literal slots; Copy arrays and dynamic slices
 retain their previous pattern lowering. Unnamed elements in a named array live
-until its scope ends. Unnamed elements in a temporary end at the statement.
+until its scope ends. Unnamed elements in a temporary end with the
+[scope of the temporary](../../docs/language.md#temporary-scopes). When one arm of a match
+takes such an array whole and another only a part, the whole is moved slot by slot, so the
+cleanup after the match finds the same owner on every path. Arrays above 64 elements refuse.
 Separate patterns can consume different slots of the same local array.
 
 This implementation emits conversion and partial-cleanup code proportional to
