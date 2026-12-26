@@ -1,0 +1,53 @@
+valvalia-ir 1
+# expect: reject E_MOVE 36
+# The owner has no destructor, but the type of its field has one, which reads the part that is gone.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "&mut i64" ref mut 3
+type "Holder" struct move "value" 7
+type "Outer" struct move "holder" 8 "count" 3
+type "&mut Holder" ref mut 8
+destructor 8 1
+fn "probe" 0 3
+local "value" 3 mut
+local "other" 3 mut
+local "reference" 7 let
+local "holder" 8 let
+local "count" 3 let
+local "outer" 9 mut
+local "fresh" 7 let
+local "left" 3 let
+local "right" 3 let
+local "result" 3 let
+@1 int 0 42
+@2 int 1 5
+@3 borrow 2 mut 0
+@4 struct 3 2
+@5 int 4 1
+@6 struct 5 3 4
+@7 borrow 6 mut 1
+@8 drop 6
+@9 drop 5 field 0 field 0
+@10 drop 5
+@11 read 7 copy 0
+@12 read 8 copy 1
+@13 binary 9 "+" 7 8
+@14 drop 0
+@15 drop 1
+@16 return 9
+endfn
+fn "drop_holder" 1 0
+local "self" 10 let
+local "zero" 3 let
+local "result" 0 let
+@20 int 1 0
+@21 assign 1 0 deref field 0 deref
+@22 drop 0
+@23 unit 2
+@24 return 2
+endfn
