@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0502"}
+use std::collections::BTreeMap;
+pub fn probe() -> i32 {
+    let mut key = String::from("b");
+    let mut map: BTreeMap<&str, i32> = BTreeMap::new();
+    map.insert(key.as_str(), 19);
+    map.insert("a", 2);
+    for v in map.values_mut() { *v *= 2; }
+    key.push('c');
+    map["a"] + map["b"]
+}
