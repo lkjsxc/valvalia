@@ -446,7 +446,8 @@ fn holds_reference(storage: &SourceBound, referent: &SourceBound) -> bool {
 // link is named by the leaf and the footprint alone. It only restricts:
 // `conflicts` never takes it as an excuse. Two borrows that share the name
 // therefore share nothing but the restriction it states, whichever loan the
-// leaf held when each of them read it.
+// leaf held when each of them read it. At a loop header a shared part can
+// likewise keep its exclusive predecessor as a restriction alone (loop_view).
 #[derive(Clone, PartialEq, Eq)]
 struct RetiredLoan {
     instruction: Option<usize>,
@@ -970,7 +971,8 @@ fn widen_exact(entry: &mut State, back: &State) -> bool {
 // A link follows a live holder or states the footprint of a copied reference.
 // A link to a loan that ended keeps the instruction that ended it, which would
 // name another loan in the next iteration. Only the entry may supply one. Any
-// other must be covered by the sources of the joined loan (`prune_covered`). An
+// other must be covered by the sources of the joined loan (`prune_covered`)
+// or lose its identity and keep its entire restriction on a header part. An
 // exclusive view reached through a loan that ended is named by that loan's
 // storage, so a cursor may replace the loan it moves on through.
 fn loop_view(
@@ -999,9 +1001,22 @@ fn loop_view(
         let mut parent: Parent = parent.clone();
         if parent.retired.as_ref().is_some_and(|old| old.instruction.is_some()) {
             if covered_retired(&joined, &parent) { continue; }
-            if !links_to(entry?, &parent) { return None; }
+            if !entry.is_some_and(|first| links_to(first, &parent)) {
+                // The shared side of a split can replace a previous one. Both
+                // edges renamed its whole exclusive footprint with it. Keep
+                // that restriction but no path or permission, even for two
+                // views from the same instruction on different iterations.
+                let old = parent.retired.as_mut()?;
+                if loan.mutable || !old.mutable || parent.below.is_some()
+                    || old.sources.is_empty() || old.sources != loan.sources
+                    || !old.sources.iter().all(|source| parts.contains(source)) { return None; }
+                old.instruction = None;
+                parent.definite = false;
+                parent.only = Vec::new();
+            }
         } else if let Some(old) = parent.retired.as_mut() {
-            finite &= loop_bounds(&mut old.sources, &none, &none);
+            if old.mutable { finite &= loop_bounds(&mut old.sources, &none, known); }
+            else { finite &= loop_bounds(&mut old.sources, &none, &none); }
         }
         if parent.definite && !parent.only.is_empty() {
             // Name the proven sources as the view does.

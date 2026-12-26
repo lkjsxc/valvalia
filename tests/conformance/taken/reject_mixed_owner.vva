@@ -1,0 +1,21 @@
+// expect: reject E_BORROW 13
+// witness: {"rustAccept":false,"rustCode":"E0503"}
+struct Row { key: usize, value: usize }
+fn parts(row: &mut Row) -> (&usize, &mut usize) { (&row.key, &mut row.value) }
+struct Rows<'a> { rest: std::slice::IterMut<'a, Row> }
+impl<'a> Iterator for Rows<'a> {
+    type Item = (&'a usize, &'a mut usize);
+    fn next(&mut self) -> Option<(&'a usize, &'a mut usize)> { Some(parts(self.rest.next()?)) }
+}
+fn table() -> [Row; 3] { [Row { key: 2, value: 30 }, Row { key: 12, value: 31 }, Row { key: 3, value: 8 }] }
+pub fn probe() -> usize {
+    let mut d = table(); let mut held: Option<&usize> = None; let mut s = 0;
+    for i in 0..3 {
+        d[0].key += 1;
+        if let Some(h) = held { s += *h; }
+        held = None;
+        let (k, v) = parts(&mut d[i]); *v += 1; if *v > 5 { held = Some(k); }
+    }
+    s
+}
+// diagnostic: 13:5: E_BORROW loop backedge changes the reference holders or origins required at loop entry

@@ -1,0 +1,13 @@
+// expect: value 42
+// witness: {}
+struct Row { key: usize, value: usize }
+fn parts(row: &mut Row) -> (&usize, &mut usize) { (&row.key, &mut row.value) }
+struct Rows<'a> { rest: std::slice::IterMut<'a, Row> }
+impl<'a> Iterator for Rows<'a> { type Item = (&'a usize, &'a mut usize);
+    fn next(&mut self) -> Option<(&'a usize, &'a mut usize)> { Some(parts(self.rest.next()?)) } }
+fn data3() -> [Row; 3] { [Row { key: 2, value: 30 }, Row { key: 12, value: 31 }, Row { key: 3, value: 8 }] }
+fn show(k: &usize) -> usize { *k }
+pub fn probe() -> usize { let mut data = data3(); let mut rows = Rows { rest: data.iter_mut() };
+    let mut best = rows.next().unwrap();
+    while let Some(cur) = rows.next() { if *cur.1 >= *best.1 { best = cur; } }
+    drop(rows); let n = *best.0; *best.1 += n; *best.1 - 1 }

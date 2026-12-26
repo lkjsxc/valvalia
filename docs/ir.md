@@ -1103,8 +1103,11 @@ reference holders join the loop entry as they join after a branch, in four parts
   many such origins. A path through a guard is not widened.
 - **Links.** Links to live holders, and footprints of copied references, join as
   after a branch. A link to a loan that ended names its instruction, which would
-  mean another loan in the next iteration. It must already be in the entry loan, or
-  the joined origins must cover its footprint, which makes the link redundant.
+  mean another loan in the next iteration. Only the entry can supply that
+  identity. The joined origins can make the link redundant by covering its
+  footprint at least as strongly. A [shared part](#taken-views) can retain a
+  stronger exclusive footprint without a path or identity on the same header
+  part. Such a link restricts access and grants none.
   An exclusive view reached through a loan that ended takes that loan's origins
   where they cover its own. An [exclusive cursor](../tests/conformance/loan_ancestry/cursor_update.vva)
   therefore replaces the loan it moves on through and claims the same storage:
@@ -1845,7 +1848,13 @@ this is the referent named by the slot, with the cut after its last dereference.
   the caller. The holder's loan is divided at the call's instruction position.
   The holder keeps side zero, and each taken leaf gets a side of its own. For
   a shared leaf the checker retires the exclusive loan of that side and gives
-  the caller only shared access. Copies keep the retired loan. The split
+  the caller only shared access. Copies keep the retired loan. If a loop
+  [keeps one such item](../tests/conformance/taken/mixed_best.vva) and both
+  edges rename the shared side and its entire exclusive footprint to the same
+  header part, the checker may keep the footprint without identifying the
+  retiring call. It grants no access through that link, even on a later
+  iteration of the same call. A link that names a path cannot lose its
+  identity this way. The split
   happens before any other leaf of the contract is resolved. A holder that names a
   whole view and an earlier part of it, as after a loop, first drops the part: what
   overlaps the part overlaps the whole.
