@@ -1,0 +1,4 @@
+// expect: reject E_TRAIT
+// Rust orders tuples of at most twelve parts.
+fn largest<T: Ord>(a: T, b: T) -> T { if a > b { a } else { b } }
+pub fn probe() -> u8 { largest((1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8), (1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8)).0 }

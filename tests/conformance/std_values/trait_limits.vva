@@ -1,0 +1,31 @@
+// expect: value 0
+// The longest tuples and arrays that Rust gives these traits. Copies have no limit.
+use std::hash::Hash;
+use std::ops::Bound;
+fn hashed<T: Hash>(_: T) -> i32 { 1 }
+fn number(text: &str) -> Result<i32, std::num::ParseIntError> {
+    let value: i32 = text.parse()?;
+    Ok(value)
+}
+pub fn probe() -> i32 {
+    let twelve = (1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8);
+    assert!(twelve == twelve && !(twelve < twelve));
+    assert_eq!(twelve.max(twelve).11, 1);
+    let nothing: (u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8) = Default::default();
+    assert_eq!(nothing.11, 0);
+    let thirteen = (1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8);
+    let copy = thirteen;
+    assert_eq!(copy.12 + thirteen.0, 2);
+    let bytes: [u8; 32] = Default::default();
+    assert_eq!(bytes.len(), 32);
+    let texts: [String; 2] = Default::default();
+    assert!(texts[1].is_empty());
+    let empty: [Bound<u8>; 0] = Default::default();
+    assert_eq!(empty.len(), 0);
+    assert_eq!(hashed(Bound::Included(1u8)), 1);
+    let error = number("x").unwrap_err();
+    assert_eq!(hashed(*error.kind()), 1);
+    let again = error.clone();
+    assert!(again == error);
+    number("0").unwrap()
+}

@@ -1,0 +1,3 @@
+// expect: reject E_TRAIT
+// Rust gives Bound no order: a bound does not say which end it is.
+pub fn probe() -> bool { std::ops::Bound::Included(1u8) < std::ops::Bound::Unbounded }
