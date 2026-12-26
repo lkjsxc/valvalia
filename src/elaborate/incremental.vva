@@ -428,7 +428,8 @@ fn restore(c: &mut Compiler<'_>, data: &[u8]) -> Option<()> {
     }
     for _ in 0..input.count()? {
         let receiver = input.word()?; let name = input.text()?;
-        let method = if name == "$order" { generic_check::BuiltinMethod::Order } else { generic_check::BuiltinMethod::named(&name)? };
+        let method = if name == "$order" { generic_check::BuiltinMethod::Order }
+            else if name == "$total" { generic_check::BuiltinMethod::Total } else { generic_check::BuiltinMethod::named(&name)? };
         let id = input.word()?; c.derived_functions.insert((receiver, method), id);
     }
     for _ in 0..input.count()? { c.return_inference.insert(input.word()?); }

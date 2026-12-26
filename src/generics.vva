@@ -2443,6 +2443,14 @@ impl ImplementationIndex {
                 } else { candidates.insert(head.clone(), id); }
             }
         }
+        // A call reaches a written order through the library's `cmp` and `partial_cmp`.
+        if let Some(trait_type) = implementation.trait_ty {
+            if let Type::Path(path) = &source.types[trait_type].kind {
+                if let TraitIdentity::Builtin(name) = bound_identity(source, path) {
+                    if name == "Ord" || name == "PartialOrd" { return Ok(()); }
+                }
+            }
+        }
         let mut methods: BTreeSet<String> = BTreeSet::new();
         for method in &implementation.methods {
             let name = &source.functions[*method].name;
@@ -2506,6 +2514,11 @@ impl ImplementationIndex {
         }
     }
     /// Whether some written implementation of a builtin trait may cover this head.
+    /// Whether the program or its library writes an implementation of an order.
+    pub(crate) fn orders(&self) -> bool {
+        self.by_trait.contains_key(&TraitIdentity::Builtin("PartialOrd".to_string()))
+            || self.by_trait.contains_key(&TraitIdentity::Builtin("Ord".to_string()))
+    }
     pub(crate) fn implements_builtin(&self, bound: &str, head: &str) -> bool {
         match self.by_trait.get(&TraitIdentity::Builtin(bound.to_string())) {
             Some(candidates) => !candidates.matching(Some(head)).is_empty(),

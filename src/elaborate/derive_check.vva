@@ -207,10 +207,10 @@ fn implementation_contracts(compiler: &mut Compiler<'_>) -> Result<()> {
             super::copy_impls::contract(compiler, implementation_index)?;
             continue;
         }
-        if !matches!(bound.as_str(), "Clone" | "PartialEq" | "Eq") {
+        if !matches!(bound.as_str(), "Clone" | "PartialEq" | "Eq" | "PartialOrd" | "Ord") {
             if matches!(
                 bound.as_str(),
-                "Copy" | "Ord" | "PartialOrd" | "Data" | "Send" | "Sync"
+                "Copy" | "Data" | "Send" | "Sync"
             ) {
                 return Err(err(
                     implementation.span,
@@ -263,13 +263,10 @@ fn implementation_contracts(compiler: &mut Compiler<'_>) -> Result<()> {
                 ("Clone", "clone") => (vec![shared], receiver),
                 ("Clone", "clone_from") => (vec![exclusive, shared], super::ir::UNIT),
                 ("PartialEq", "eq" | "ne") => (vec![shared, shared], super::ir::BOOL),
-                _ => {
-                    return Err(err(
-                        function.span,
-                        "E_TRAIT",
-                        "method is not declared by builtin trait",
-                    ));
-                }
+                _ => match compiler.order_contract(&bound, &function.name, receiver, function.span)? {
+                    Some(contract) => contract,
+                    None => return Err(err(function.span, "E_TRAIT", "method is not declared by builtin trait")),
+                },
             };
             let mut generic = false;
             for parameter in &function.generics {
@@ -304,6 +301,8 @@ fn implementation_contracts(compiler: &mut Compiler<'_>) -> Result<()> {
         let required = match bound.as_str() {
             "Clone" => Some("clone"),
             "PartialEq" => Some("eq"),
+            "PartialOrd" => Some("partial_cmp"),
+            "Ord" => Some("cmp"),
             _ => None,
         };
         if required.is_some_and(|name| !methods.contains(&name.to_string())) {

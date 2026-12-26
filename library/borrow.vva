@@ -8,6 +8,10 @@ pub trait Borrow<T: ?Sized> {
         if *stored < *key { -1i32 } else if *stored > *key { 1i32 } else { 0i32 }
     }
 }
+/// The default order above for a key with a written order.
+pub fn __valvalia_borrowed_code<S: ?Sized + Borrow<T>, T: ?Sized + Ord>(stored: &S, key: &T) -> i32 {
+    crate::cmp::__valvalia_total_code(<S as Borrow<T>>::borrow(stored), key)
+}
 pub trait BorrowMut<T: ?Sized> { fn borrow_mut(&mut self) -> &mut T; }
 impl<T: ?Sized> Borrow<T> for T {
     fn borrow(&self) -> &T { self }

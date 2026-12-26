@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+use std::cmp::Ordering;
+#[derive(PartialEq)]
+struct Key(f64);
+impl PartialOrd for Key { fn partial_cmp(&self, other: &Self) -> Option<Ordering> { self.0.partial_cmp(&other.0) } }
+pub fn probe() -> u64 {
+    let mut keys = vec![Key(1.0), Key(2.0)];
+    keys.sort();
+    0
+}

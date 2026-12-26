@@ -74,6 +74,7 @@ mod type_display;
 mod type_resolve;
 mod sized_bounds;
 mod variants;
+mod written_orders;
 
 use crate::ast as a;
 use crate::check::{borrowed_projection, is_copy, place_type};
@@ -169,6 +170,8 @@ struct Compiler<'a> {
     image_values: BTreeMap<usize, (usize, Vec<u8>)>,
     pending_functions: Vec<(usize, PendingFunction)>,
     derived_functions: BTreeMap<(usize, generic_check::BuiltinMethod), usize>,
+    /// Types compared so far, and whether a written order takes part.
+    written_orders: BTreeMap<usize, bool>,
     instance_names: BTreeMap<(usize, Vec<(String, usize)>), usize>,
     // Source methods observed by definition verification, across demand batches.
     verification_targets: BTreeSet<usize>,
@@ -1035,6 +1038,7 @@ impl<'a> Compiler<'a> {
             image_values: BTreeMap::new(),
             pending_functions: Vec::new(),
             derived_functions: BTreeMap::new(),
+            written_orders: BTreeMap::new(),
             instance_names: BTreeMap::new(),
             verification_targets: BTreeSet::new(),
             applications: BTreeMap::new(),
@@ -1605,6 +1609,9 @@ impl Compiler<'_> {
             ));
         }
         self.prepare_associated(index, &mut sub)?;
+        if self.contracts.is_none() {
+            if let Some(function) = self.replaced_order(index, &sub)? { return Ok(function); }
+        }
         let source = self.source.functions[index].clone();
         let mut substitutions = Vec::new();
         for (name, ty) in &sub {

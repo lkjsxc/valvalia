@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+use std::cmp::Ordering;
+#[derive(PartialEq, Eq)]
+struct Key(u8);
+impl Ord for Key { fn cmp(&self, other: &Self) -> Ordering { self.0.cmp(&other.0) } }
+pub fn probe() -> u64 { if Key(1).cmp(&Key(2)) == Ordering::Less { 1 } else { 0 } }

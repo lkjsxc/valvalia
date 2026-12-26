@@ -672,10 +672,10 @@ impl<I: Iterator> IteratorExt<I> for I {
         find_map(self, function)
     }
     fn min(self) -> Option<I::Item> where I::Item: Ord {
-        extreme_by(self, |a: &I::Item, b: &I::Item| a.cmp(b), false)
+        extreme_by(self, |a: &I::Item, b: &I::Item| later_below(a, b), false)
     }
     fn max(self) -> Option<I::Item> where I::Item: Ord {
-        extreme_by(self, |a: &I::Item, b: &I::Item| a.cmp(b), true)
+        extreme_by(self, |a: &I::Item, b: &I::Item| later_below(a, b), true)
     }
     fn min_by<F: FnMut(&I::Item, &I::Item) -> Ordering>(self, compare: F) -> Option<I::Item> {
         extreme_by(self, compare, false)
@@ -1378,6 +1378,10 @@ pub fn find_map<I: Iterator, B, F: FnMut(I::Item) -> Option<B>>(
 fn replace_extreme(order: Ordering, maximum: bool) -> bool {
     if maximum { order.is_le() } else { order.is_gt() }
 }
+/// As Rust, the extrema only ask whether the later value is below the best one.
+fn later_below<T: PartialOrd>(best: &T, value: &T) -> Ordering {
+    if *value < *best { Ordering::Greater } else { Ordering::Equal }
+}
 fn extreme_by<I: Iterator, F: FnMut(&I::Item, &I::Item) -> Ordering>(
     mut iterator: I,
     mut compare: F,
@@ -1401,7 +1405,7 @@ fn extreme_by_key<I: Iterator, K: Ord, F: FnMut(&I::Item) -> K>(
     let mut best_key = key(&best);
     while let Some(value) = iterator.next() {
         let candidate = key(&value);
-        if replace_extreme(best_key.cmp(&candidate), maximum) {
+        if replace_extreme(later_below(&best_key, &candidate), maximum) {
             best_key = candidate;
             best = value;
         }

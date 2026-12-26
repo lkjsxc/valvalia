@@ -1,0 +1,28 @@
+// expect: value 127
+// witness: {}
+use std::cell::Cell;
+use std::cmp::Ordering;
+struct Reading<'a> { value: f64, calls: &'a Cell<u32> }
+impl<'a> PartialEq for Reading<'a> { fn eq(&self, other: &Self) -> bool { self.value == other.value } }
+impl<'a> PartialOrd for Reading<'a> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        self.calls.set(self.calls.get() + 1);
+        self.value.partial_cmp(&other.value)
+    }
+}
+#[derive(PartialEq, PartialOrd)]
+enum Entry<'a> { Empty, Full(Reading<'a>, u8) }
+pub fn probe() -> u64 {
+    let calls = Cell::new(0u32);
+    let at = |value: f64| Reading { value, calls: &calls };
+    let nan = 0.0f64 / 0.0f64;
+    let mut bits = 0u64;
+    if !(at(nan) < at(1.0)) && !(at(nan) >= at(1.0)) && at(nan).partial_cmp(&at(1.0)).is_none() { bits += 1; }
+    if calls.get() == 3 { bits += 2; }
+    if at(1.0) <= at(1.0) && at(2.0) > at(1.0) { bits += 4; }
+    if calls.get() == 5 { bits += 8; }
+    if Entry::Empty < Entry::Full(at(1.0), 1) && Entry::Full(at(1.0), 1) < Entry::Full(at(1.0), 2) { bits += 16; }
+    if calls.get() == 6 { bits += 32; }
+    if vec![at(1.0), at(nan)].partial_cmp(&vec![at(1.0), at(2.0)]).is_none() && calls.get() == 8 { bits += 64; }
+    bits
+}

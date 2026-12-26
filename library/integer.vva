@@ -415,10 +415,10 @@ impl<T: ?Sized + Ord> ScalarOrder for T {
         }
     }
     fn min(self, other: T) -> T where Self: Sized {
-        if self <= other { self } else { other }
+        if other < self { other } else { self }
     }
     fn max(self, other: T) -> T where Self: Sized {
-        if self > other { self } else { other }
+        if other < self { self } else { other }
     }
     fn clamp(self, low: T, high: T) -> T where Self: Sized {
         assert!(low <= high);
