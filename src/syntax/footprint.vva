@@ -649,7 +649,7 @@ impl Parser {
             Expr::Repeat { value, count } => self.footprint_expression(value, locals)
                 && self.footprint_expression(count, locals),
             Expr::Unary { value, .. } | Expr::Borrow { value, .. } | Expr::Field { value, .. }
-                | Expr::Try(value) | Expr::Diverge(value) | Expr::Labeled { value, .. } => self.footprint_expression(value, locals),
+                | Expr::Try(value) | Expr::Otherwise { value, .. } | Expr::Labeled { value, .. } => self.footprint_expression(value, locals),
             Expr::Cast { value, ty } => self.footprint_type(ty) && self.footprint_expression(value, locals),
             Expr::Binary { left, right, .. } => self.footprint_expression(left, locals)
                 && self.footprint_expression(right, locals),

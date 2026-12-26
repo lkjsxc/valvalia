@@ -58,7 +58,7 @@ fn nodes(program: &a::Program) -> Result<(BTreeSet<usize>, BTreeSet<usize>, BTre
                 }
                 a::Expr::Repeat { value, count } => { pending.push((0usize, *value)); pending.push((0usize, *count)); }
                 a::Expr::Unary { value, .. } | a::Expr::Borrow { value, .. } | a::Expr::Cast { value, .. }
-                | a::Expr::Field { value, .. } | a::Expr::Try(value) | a::Expr::Diverge(value)
+                | a::Expr::Field { value, .. } | a::Expr::Try(value) | a::Expr::Otherwise { value, .. }
                 | a::Expr::Labeled { value, .. } => pending.push((0usize, *value)),
                 a::Expr::Binary { left, right, .. } => { pending.push((0usize, *left)); pending.push((0usize, *right)); }
                 a::Expr::Assign { place, value, .. } => { pending.push((0usize, *place)); pending.push((0usize, *value)); }

@@ -1453,7 +1453,7 @@ impl Analysis<'_> {
                         | Expr::Cast { value, .. }
                         | Expr::Field { value, .. }
                         | Expr::Try(value)
-                        | Expr::Diverge(value)
+                        | Expr::Otherwise { value, .. }
                         | Expr::Labeled { value, .. } => kids.push(*value),
                         Expr::Binary { left, right, .. } => {
                             kids.push(*left);
@@ -1624,7 +1624,8 @@ impl Analysis<'_> {
                             }
                             _ => 0,
                         },
-                        Expr::Diverge(_) => self.term(Term::Named("!".to_string(), Vec::new())),
+                        Expr::Otherwise { value, diverges: false } => *exprs.get(value).unwrap(),
+                        Expr::Otherwise { .. } => self.term(Term::Named("!".to_string(), Vec::new())),
                         Expr::Tuple(items) | Expr::Par(items) => {
                             let mut ts = Vec::new();
                             for e in items {

@@ -1070,7 +1070,7 @@ impl Expansion<'_> {
             Expr::Break(value) => Expr::Break(self.maybe(value, env)),
             Expr::Macro { name, args, separator } => Expr::Macro { name, args: self.exprs(&args, env), separator },
             Expr::Try(value) => Expr::Try(self.expr(value, env)),
-            Expr::Diverge(value) => Expr::Diverge(self.expr(value, env)),
+            Expr::Otherwise { value, diverges } => Expr::Otherwise { value: self.expr(value, env), diverges },
             Expr::Range { start, end, inclusive } => {
                 let start = self.maybe(start, env);
                 Expr::Range { start, end: self.maybe(end, env), inclusive }

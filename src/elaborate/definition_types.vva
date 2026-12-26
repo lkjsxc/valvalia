@@ -2954,8 +2954,9 @@ impl Infer<'_, '_> {
                 });
                 result
             }
-            a::Expr::Diverge(value) => {
+            a::Expr::Otherwise { value, diverges } => {
                 let value = self.expr(value)?;
+                if !diverges { return Ok(value); }
                 if self.shape(value).is_some() && !self.never(value) {
                     return Err(err(span, "E_TYPE", "let-else branch must diverge"));
                 }

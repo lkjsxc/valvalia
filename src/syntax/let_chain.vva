@@ -2,10 +2,33 @@
 //! way to fail. Test the parts from the outside in and leave a labeled block
 //! with the value from the innermost place. A while chain is the same nest in
 //! a loop. Both are ordinary syntax for every later phase.
-use super::{Arm, Block, BlockId, Diagnostic, Expr, ExprId, Parser, Pattern, PatternId, Span, Stmt, TokenKind};
+use super::{Arm, Block, BlockId, Diagnostic, Expr, ExprId, Parser, Pattern, PatternId, Program, Span, Stmt, TokenKind};
 
 /// Starts the label of a block that only a let chain has.
 pub(crate) const CHAIN: &str = "'$chain:";
+
+/// The value that the innermost place of the `if` chain in `value` leaves with.
+pub(crate) fn chosen(program: &Program, label: &str, value: ExprId) -> Option<ExprId> {
+    if !label.starts_with(CHAIN) { return None; }
+    let Expr::Block(block) = program.exprs[value].kind else { return None; };
+    let mut block = block;
+    loop {
+        let Some(Stmt::Expr { value: inner, .. }) = program.blocks[block].statements.first() else { return None; };
+        let body = match &program.exprs[*inner].kind {
+            Expr::If { then_block, .. } => *then_block,
+            Expr::Match { arms, .. } => {
+                let Expr::Block(body) = program.exprs[arms[0usize].value].kind else { return None; };
+                body
+            }
+            Expr::Labeled { value: leave, .. } => {
+                let Expr::Break(chosen) = program.exprs[*leave].kind else { return None; };
+                return chosen;
+            }
+            _ => return None,
+        };
+        block = body;
+    }
+}
 
 pub(super) type Link = (Option<PatternId>, ExprId);
 

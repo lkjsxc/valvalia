@@ -523,8 +523,9 @@ pub enum Expr {
         separator: String,
     },
     Try(ExprId),
-    /// A source obligation introduced by let-else expansion.
-    Diverge(ExprId),
+    /// The else of an `if let` or a let-else. The temporaries of the tested
+    /// value end before it runs. The else of a let-else must diverge.
+    Otherwise { value: ExprId, diverges: bool },
     /// `label` names the loop or block `value`, or is the target of the break
     /// or continue `value`. It keeps the syntax context of its written token.
     Labeled {

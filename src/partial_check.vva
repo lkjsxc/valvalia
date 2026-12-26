@@ -619,7 +619,7 @@ impl<'a> Inspector<'a> {
                 if op == "*" { plan.structural = true; }
                 self.expression(*value, locals, plan)
             }
-            a::Expr::Diverge(value) | a::Expr::Labeled { value, .. } => self.expression(*value, locals, plan),
+            a::Expr::Otherwise { value, .. } | a::Expr::Labeled { value, .. } => self.expression(*value, locals, plan),
             a::Expr::Borrow { value, .. } => { plan.structural = true; self.expression(*value, locals, plan) },
             a::Expr::Cast { value, ty } => {
                 self.expression(*value, locals, plan)?; self.ty(*ty, plan)

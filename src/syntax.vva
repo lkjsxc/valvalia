@@ -4525,7 +4525,7 @@ impl Parser {
                 let block = self.block()?;
                 let block_span = self.program.blocks[block].span;
                 let otherwise = self.add_expr(Expr::Block(block), block_span);
-                let otherwise = self.add_expr(Expr::Diverge(otherwise), block_span);
+                let otherwise = self.add_expr(Expr::Otherwise { value: otherwise, diverges: true }, block_span);
                 // A match produces exactly the bindings exported by the pattern.
                 // Generated tuple bindings do not repeat ref binding modes.
                 let deferred = self.macro_pattern_pending(pattern);
@@ -5169,6 +5169,8 @@ impl Parser {
                     let body = self.add_expr(Expr::Block(then_block), then_span);
                     let fallback =
                         otherwise.unwrap_or_else(|| self.add_expr(Expr::Tuple(Vec::new()), span));
+                    let fallback_span = self.program.exprs[fallback].span;
+                    let fallback = self.add_expr(Expr::Otherwise { value: fallback, diverges: false }, fallback_span);
                     let wild = self.add_pattern(Pattern::Wild, span);
                     Expr::Match {
                         value: condition,
