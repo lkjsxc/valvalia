@@ -653,7 +653,7 @@ impl Compiler<'_> {
             selected = Some(identity);
         }
         let Some(identity) = selected else { return Ok(None); };
-        Ok(Some(self.associated_family_for_identity(receiver, &identity, &member, &[], span)?))
+        Ok(Some(self.associated_family_for_identity(receiver, &identity, &member, &[0usize; 0], span)?))
     }
 
     fn apply_named_type(
