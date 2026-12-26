@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// witness: {"rustAccept":false,"rustCode":"E0505"}
+pub fn probe() -> usize {
+    let text = String::from("ab");
+    let source = [text.as_str()];
+    let views: Vec<&str> = Vec::from(&source[..]);
+    drop(text);
+    views[0].len()
+}
