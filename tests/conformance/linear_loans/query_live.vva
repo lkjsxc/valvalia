@@ -1,0 +1,8 @@
+// expect: reject E_OBLIGATION
+linear struct Ticket { n: usize }
+impl Ticket { fn new(n: usize) -> Self { Self { n } } }
+pub fn probe() -> bool {
+    let mut queue = Vec::new();
+    queue.push(Ticket::new(7));
+    queue.is_empty()
+}

@@ -1,5 +1,5 @@
 // expect: reject E_OBLIGATION
-// reason: must-consume type cannot be nested or borrowed through this storage
+// reason: cannot drop $std::prelude::Option<
 // run: --grant out
 // rust: accept (Vec::truncate drops the tail; no Rust type can forbid it)
 linear struct Job { pages: i64 }
