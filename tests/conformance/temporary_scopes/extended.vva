@@ -1,0 +1,64 @@
+// expect: value 0
+// A let extends &temporary through blocks, branches and arms. N(d, l) appends the digit d to the log when it is dropped,
+// t(l, d) at once. The logs are those of rustc 1.101, edition 2024. The value is the first line that differs.
+use std::cell::Cell;
+struct N<'b>(u64,&'b Cell<u64>);
+impl Drop for N<'_>{fn drop(&mut self){self.1.set(self.1.get()*10+self.0);}}
+impl<'b> N<'b>{fn c(&self)->u64{self.0} fn u(&self){} fn q(&self)->Option<u64>{Some(self.0)} fn z(&self)->Option<u64>{None} fn r(&self)->std::ops::Range<u64>{0..2} fn n(&self,d:u64)->N<'b>{N(d,self.1)}}
+fn t(l:&Cell<u64>,d:u64)->u64{l.set(l.get()*10+d);0}
+fn o<'a>(n:N<'a>)->Option<N<'a>>{Some(n)}
+fn by(n:&N<'_>)->u64{n.0}
+fn m_let_ref_arm(l: &Cell<u64>) { let a=match 0{_=>&N(1,l)}; t(l,7); }
+fn l_ref(l: &Cell<u64>) { let a=&N(1,l); t(l,8); }
+fn l_ref_call(l: &Cell<u64>) { let a=(&N(1,l),by(&N(2,l))); t(l,8); }
+fn l_ref_block(l: &Cell<u64>) { let a={&N(1,l)}; t(l,8); }
+fn l_ref_block_part(l: &Cell<u64>) { let a={let z=N(2,l);&N(1,l)}; t(l,8); }
+fn l_ref_if(l: &Cell<u64>) { let a=if l.get()==0{&N(1,l)}else{&N(2,l)}; t(l,8); }
+fn l_ref_some(l: &Cell<u64>) { let a=Some(&N(1,l)); t(l,8); }
+fn l_ref_array(l: &Cell<u64>) { let a=[&N(1,l),&N(2,l)]; t(l,8); }
+fn l_ref_field(l: &Cell<u64>) { let a=&(N(1,l),N(2,l)).0; t(l,8); }
+fn l_refpat(l: &Cell<u64>) { let ref a=N(1,l); t(l,8); }
+fn l_wild_ref(l: &Cell<u64>) { let _=&N(1,l); t(l,8); }
+fn x_if_let_ref(l: &Cell<u64>) { let a=if let Some(_)=o(N(1,l)){&N(2,l)}else{&N(3,l)}; t(l,8); }
+fn x_if_let_ref_else(l: &Cell<u64>) { let a=if let None=o(N(1,l)){&N(2,l)}else{&N(3,l)}; t(l,8); }
+fn i_chain_ref(l: &Cell<u64>) { let a=if let Some(_)=o(N(1,l)) && l.get()==0{&N(2,l)}else{&N(3,l)}; t(l,8); }
+fn x_arm_ref(l: &Cell<u64>) { let a=match N(1,l){_=>&N(2,l)}; t(l,8); }
+fn x_arms_ref(l: &Cell<u64>) { let a=match l.get(){0=>&N(2,l),_=>&N(3,l)}; t(l,8); }
+fn x_nest_ref(l: &Cell<u64>) { let a=Some({let z=N(3,l);if z.c()==3{&N(2,l)}else{&N(1,l)}}); t(l,8); }
+fn x_label_ref(l: &Cell<u64>) { let a='x:{&N(1,l)}; t(l,8); }
+fn x_loop_let(l: &Cell<u64>) { let mut i=0;while i<2{i+=1;let a={&N(i,l)};t(l,6);} t(l,8); }
+fn x_ref_return(l: &Cell<u64>) { let a=(&N(1,l),{if l.get()==0{t(l,6);return;}2}); t(l,8); }
+fn x_ref_break(l: &Cell<u64>) { loop{let a={(&N(1,l),{if l.get()==0{t(l,6);break;}2})};} t(l,8); }
+fn x_ref_inner(l: &Cell<u64>) { let a={let b=&N(1,l);t(l,6);&N(2,l)}; t(l,8); }
+fn x_ref_two(l: &Cell<u64>) { let a={let b=&N(1,l);t(l,6);b.c()}; t(l,8); }
+fn x_ref_call_tail(l: &Cell<u64>) { let a={by(&N(1,l))}; t(l,8); }
+fn x_refpat_block(l: &Cell<u64>) { let ref a={N(1,l)}; t(l,8); }
+fn log(row: fn(&Cell<u64>)) -> u64 { let l = Cell::new(0u64); row(&l); l.get() }
+pub fn probe() -> u64 {
+    if log(m_let_ref_arm) != 71 { return 1; }
+    if log(l_ref) != 81 { return 2; }
+    if log(l_ref_call) != 281 { return 3; }
+    if log(l_ref_block) != 81 { return 4; }
+    if log(l_ref_block_part) != 281 { return 5; }
+    if log(l_ref_if) != 81 { return 6; }
+    if log(l_ref_some) != 81 { return 7; }
+    if log(l_ref_array) != 821 { return 8; }
+    if log(l_ref_field) != 812 { return 9; }
+    if log(l_refpat) != 81 { return 10; }
+    if log(l_wild_ref) != 81 { return 11; }
+    if log(x_if_let_ref) != 182 { return 12; }
+    if log(x_if_let_ref_else) != 183 { return 13; }
+    if log(i_chain_ref) != 182 { return 14; }
+    if log(x_arm_ref) != 182 { return 15; }
+    if log(x_arms_ref) != 82 { return 16; }
+    if log(x_nest_ref) != 382 { return 17; }
+    if log(x_label_ref) != 81 { return 18; }
+    if log(x_loop_let) != 61628 { return 19; }
+    if log(x_ref_return) != 61 { return 20; }
+    if log(x_ref_break) != 618 { return 21; }
+    if log(x_ref_inner) != 6182 { return 22; }
+    if log(x_ref_two) != 618 { return 23; }
+    if log(x_ref_call_tail) != 18 { return 24; }
+    if log(x_refpat_block) != 81 { return 25; }
+    0
+}
