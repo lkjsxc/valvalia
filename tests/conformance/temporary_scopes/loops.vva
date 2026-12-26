@@ -1,0 +1,40 @@
+// expect: value 0
+// Temporaries of while, while let and for. N(d, l) appends the digit d to the log when it is dropped,
+// t(l, d) at once. The logs are those of rustc 1.101, edition 2024. The value is the first line that differs.
+use std::cell::Cell;
+struct N<'b>(u64,&'b Cell<u64>);
+impl Drop for N<'_>{fn drop(&mut self){self.1.set(self.1.get()*10+self.0);}}
+impl<'b> N<'b>{fn c(&self)->u64{self.0} fn u(&self){} fn q(&self)->Option<u64>{Some(self.0)} fn z(&self)->Option<u64>{None} fn r(&self)->std::ops::Range<u64>{0..2} fn n(&self,d:u64)->N<'b>{N(d,self.1)}}
+fn t(l:&Cell<u64>,d:u64)->u64{l.set(l.get()*10+d);0}
+fn u(x:u64){}
+fn o<'a>(n:N<'a>)->Option<N<'a>>{Some(n)}
+fn w_let(l: &Cell<u64>) { let mut i=0;while let Some(_)=(if i<2{o(N(1,l))}else{None}){i+=1;t(l,6);} t(l,8); }
+fn w_let_inner(l: &Cell<u64>) { let mut i=0;while let 0|1=N(1,l).c()+i-1{i+=1;t(l,6);} t(l,8); }
+fn w_let_move(l: &Cell<u64>) { let mut i=0;while let Some(n)=(if i<2{o(N(1,l))}else{None}){i+=1;t(l,6);} t(l,8); }
+fn w_let_break(l: &Cell<u64>) { while let Some(_)=o(N(1,l)){t(l,6);break;} t(l,8); }
+fn w_let_continue(l: &Cell<u64>) { let mut i=0;while let 0|1=N(1,l).c()+i-1{i+=1;if i==1{continue;}t(l,6);} t(l,8); }
+fn w_cond(l: &Cell<u64>) { let mut i=0;while N(1,l).c()+i<3{i+=1;t(l,6);} t(l,8); }
+fn f_iter(l: &Cell<u64>) { for i in N(1,l).r(){t(l,6);} t(l,7); }
+fn f_tail(l: &Cell<u64>) { let a={let z=N(2,l);for i in N(1,l).r(){t(l,6);} t(l,7)}+t(l,9); t(l,8); }
+fn f_match(l: &Cell<u64>) { for i in 0..(match N(1,l){_=>2u64}){t(l,6);} t(l,7); }
+fn f_body_tail(l: &Cell<u64>) { for i in 0..2{let z=N(2,l);N(1,l).u()} t(l,7); }
+fn x_for(l: &Cell<u64>) { let a=(for i in N(1,l).r(){t(l,7);},t(l,6)); t(l,8); }
+fn x_for_vec(l: &Cell<u64>) { let a=(for i in vec![N(1,l),N(2,l)].iter(){t(l,7);},t(l,6)); t(l,8); }
+fn x_for_ref(l: &Cell<u64>) { for i in &vec![N(1,l),N(2,l)]{t(l,7);} t(l,8); }
+fn log(row: fn(&Cell<u64>)) -> u64 { let l = Cell::new(0u64); row(&l); l.get() }
+pub fn probe() -> u64 {
+    if log(w_let) != 61618 { return 1; }
+    if log(w_let_inner) != 616118 { return 2; }
+    if log(w_let_move) != 61618 { return 3; }
+    if log(w_let_break) != 618 { return 4; }
+    if log(w_let_continue) != 16118 { return 5; }
+    if log(w_cond) != 161618 { return 6; }
+    if log(f_iter) != 6617 { return 7; }
+    if log(f_tail) != 6617298 { return 8; }
+    if log(f_match) != 6617 { return 9; }
+    if log(f_body_tail) != 12127 { return 10; }
+    if log(x_for) != 77168 { return 11; }
+    if log(x_for_vec) != 771268 { return 12; }
+    if log(x_for_ref) != 77128 { return 13; }
+    0
+}

@@ -1,0 +1,32 @@
+// expect: value 0
+// A let ends the temporaries it does not extend. N(d, l) appends the digit d to the log when it is dropped,
+// t(l, d) at once. The logs are those of rustc 1.101, edition 2024. The value is the first line that differs.
+use std::cell::Cell;
+struct N<'b>(u64,&'b Cell<u64>);
+impl Drop for N<'_>{fn drop(&mut self){self.1.set(self.1.get()*10+self.0);}}
+impl<'b> N<'b>{fn c(&self)->u64{self.0} fn u(&self){} fn q(&self)->Option<u64>{Some(self.0)} fn z(&self)->Option<u64>{None} fn r(&self)->std::ops::Range<u64>{0..2} fn n(&self,d:u64)->N<'b>{N(d,self.1)}}
+fn t(l:&Cell<u64>,d:u64)->u64{l.set(l.get()*10+d);0}
+fn o<'a>(n:N<'a>)->Option<N<'a>>{Some(n)}
+fn by(n:&N<'_>)->u64{n.0}
+fn l_plain(l: &Cell<u64>) { let a=N(1,l).c(); t(l,8); }
+fn l_call(l: &Cell<u64>) { let a=by(&N(1,l)); t(l,8); }
+fn l_wild(l: &Cell<u64>) { let _=N(1,l); t(l,8); }
+fn l_wild_part(l: &Cell<u64>) { let (a,_)=(N(1,l),N(2,l)); t(l,8); }
+fn l_else(l: &Cell<u64>) { let Some(a)=o(N(1,l)) else {return;}; t(l,8); }
+fn l_else_wild(l: &Cell<u64>) { let Some(_)=o(N(1,l)) else {return;}; t(l,8); }
+fn l_else_fail(l: &Cell<u64>) { let None=o(N(1,l)) else {t(l,6);return;}; t(l,8); }
+fn l_else_inner(l: &Cell<u64>) { let 1=N(1,l).c() else {return;}; t(l,8); }
+fn l_else_match(l: &Cell<u64>) { let 0=(match N(1,l){_=>t(l,6)}) else {return;}; t(l,8); }
+fn log(row: fn(&Cell<u64>)) -> u64 { let l = Cell::new(0u64); row(&l); l.get() }
+pub fn probe() -> u64 {
+    if log(l_plain) != 18 { return 1; }
+    if log(l_call) != 18 { return 2; }
+    if log(l_wild) != 18 { return 3; }
+    if log(l_wild_part) != 281 { return 4; }
+    if log(l_else) != 81 { return 5; }
+    if log(l_else_wild) != 18 { return 6; }
+    if log(l_else_fail) != 16 { return 7; }
+    if log(l_else_inner) != 18 { return 8; }
+    if log(l_else_match) != 618 { return 9; }
+    0
+}
