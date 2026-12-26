@@ -12,6 +12,9 @@ type Slot = (usize, Path);
 pub(super) struct Promises {
     // Each parameter index is relative to the selected function instance.
     inputs: BTreeMap<usize, Vec<Slot>>,
+    // A local constrains writes in this body only. It is neither a
+    // requirement on a caller nor an independent source of static data.
+    locals: BTreeMap<usize, Vec<Slot>>,
     // A field promise belongs to its nominal owner, including through borrows.
     fields: BTreeMap<usize, Vec<Path>>,
 }
@@ -90,6 +93,16 @@ impl Compiler<'_> {
             }
             if !inputs.is_empty() { promises.inputs.insert(id, inputs); }
         }
+        for (id, body) in &self.scoped_bodies {
+            let mut locals = Vec::new();
+            for annotation in &body.annotations.bindings {
+                if !annotation.region.is_static() { continue; }
+                let place = &annotation.place;
+                let path = store_flow::selector(&self.types, &self.functions[*id], place);
+                locals.push((place.local, path));
+            }
+            if !locals.is_empty() { promises.locals.insert(*id, locals); }
+        }
         for (ty, _) in &self.applications {
             let paths = self.static_field_paths(*ty)?;
             if !paths.is_empty() { promises.fields.insert(*ty, paths); }
@@ -106,7 +119,7 @@ pub(super) fn problems(program: &ir::Program, promises: Result<Promises>) -> Vec
         Err(problem) => return vec![problem],
     };
     let mut problems = Vec::new();
-    if promises.inputs.is_empty() && promises.fields.is_empty() { return problems; }
+    if promises.inputs.is_empty() && promises.fields.is_empty() && promises.locals.is_empty() { return problems; }
     for (id, function) in program.functions.iter().enumerate() {
         if function.body.is_empty() { continue; }
         let mut trace = Trace {
@@ -238,7 +251,13 @@ impl Trace<'_> {
 
     fn write(&mut self, target: Slot, source: Slot, span: a::Span) {
         for (local, path) in self.destinations(target) {
-            for suffix in self.required(local, &path) {
+            let mut requirements = self.required(local, &path);
+            if let Some(locals) = self.promises.locals.get(&self.id) {
+                for (at, target) in locals {
+                    if *at == local && target.starts_with(&path) { requirements.push(target[path.len()..].to_vec()); }
+                }
+            }
+            for suffix in requirements {
                 let mut origin = source.1.clone();
                 origin.extend_from_slice(&suffix);
                 self.needed.push(((source.0, origin), span));

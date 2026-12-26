@@ -1389,7 +1389,7 @@ implementations such a [mixed result](../tests/conformance/static_fields/reject_
 and so is one with a static view [behind a borrowed one](../tests/conformance/static_fields/reject_result_parts_behind.vva),
 `Vec<&'a &'static str>`.
 
-A field or a parameter may be declared `&'static T`:
+Fields, parameters and local bindings can require `&'static T`.
 
 ```rust
 enum Fault { Expected(&'static str), Number }
@@ -1415,8 +1415,9 @@ The analysis considers all writers of a collection even after a removal.
 [Assignment through a mutable owner](../tests/conformance/static_fields/assignment_through_owner.vva)
 checks the incoming reference. A separate mutable borrow of the slot
 is still unsupported.
-Static local annotations, aliases, bounds and promises behind another reference
-remain unsupported. `&[]` of bytes is static data, as `b""` is.
+A [local annotation](../tests/conformance/static_fields/locals.vva) checks the
+initializer and every later write, including a [call through a mutable alias](../tests/conformance/static_fields/reject_local_alias.vva).
+Static aliases, bounds and promises behind another reference remain unsupported. `&[]` of bytes is static data, as `b""` is.
 [Static fields and calls](../tests/conformance/static_fields/).
 Direct IR can express mixed per-leaf maps. [Static view](../tests/reference/static_view.vva).
 

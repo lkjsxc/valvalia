@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+fn append<'a>(values: &mut Vec<&'a str>, value: &'a str) { values.push(value); }
+pub fn probe() -> usize {
+    let short = String::from("short");
+    let mut pages: Vec<&'static str> = vec!["first"];
+    let alias = &mut pages;
+    append(alias, &short);
+    pages.len()
+}
