@@ -427,6 +427,25 @@ impl Infer<'_, '_> {
         self.implementation_application_environment(index, receiver, None)
     }
 
+    /// Whether no implementation gives a known type this trait with the written
+    /// arguments, as `Borrow<str>` for `i32`. An open argument excludes nothing.
+    pub(super) fn application_excluded(&mut self, bound: a::TypeId, argument: Variable, environment: &BTreeMap<String, Variable>)
+        -> Result<bool> {
+        let a::Type::Path(path) = self.source.types[bound].kind.clone() else { return Ok(false); };
+        if path.args.is_empty() || !matches!(self.shape(argument), Some(Shape::Nominal(_, _) | Shape::Vec(_) | Shape::Slice(_)
+            | Shape::Array(_, _) | Shape::Atom(_) | Shape::Box(_))) { return Ok(false); }
+        let Some((declaration, arguments, _)) = self.trait_application(argument, &path, environment)? else { return Ok(false); };
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(false); };
+        let head = self.shape_head(argument);
+        let head = match &head { Some(head) => Some(head.as_str()), None => return Ok(false) };
+        for candidate in self.implementations.trait_candidates_by_head(owner, head) {
+            if !matches!(self.implementation_application_environment(candidate, argument, Some(arguments.as_slice()))?, Match::No) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     fn implementation_application_environment(&mut self, index: usize, receiver: Variable,
         arguments: Option<&[Variable]>) -> Result<Match> {
         let implementation = self.source.impls[index].clone();
