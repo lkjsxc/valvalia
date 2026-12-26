@@ -410,6 +410,46 @@ impl Compiler<'_> {
         environment
     }
 
+    /// A call of a trait's method owes what the trait declares, also where the
+    /// implementation that it reaches asks for less.
+    pub(super) fn promised_bounds(&mut self, source: usize, substitutions: &BTreeMap<String, usize>) -> Result<()> {
+        let a::FunctionOwner::Implementation(owner) = self.source.function_owner(a::FunctionId { index: source }) else { return Ok(()); };
+        let Some(method) = self.trait_authority_source(source) else { return Ok(()); };
+        let declared = self.source.functions[method].clone();
+        let mut expected: Vec<a::GenericParam> = Vec::new();
+        for parameter in &declared.generics { if !parameter.lifetime { expected.push(parameter.clone()); } }
+        if expected.is_empty() && declared.predicates.is_empty() { return Ok(()); }
+        let implementation = self.source.impls[owner.index].clone();
+        let mut written = substitutions.clone();
+        self.prepare_associated(source, &mut written)?;
+        let receiver = match written.get(&"Self".to_string()) {
+            Some(receiver) => *receiver,
+            None => self.resolve(implementation.target, &written)?,
+        };
+        written.insert("Self".to_string(), receiver);
+        let a::Type::Path(path) = self.source.types[implementation.trait_ty.unwrap()].kind.clone() else { unreachable!(); };
+        let identity = self.trait_identity(receiver, &path, &written, implementation.span)?;
+        let mut environment = self.trait_environment(receiver, &identity);
+        for item in &self.source.traits[identity.declaration().unwrap()].associated {
+            let name = format!("Self::{}", item.name);
+            if let Some(ty) = written.get(&name) { environment.insert(name, *ty); }
+        }
+        // Parameters correspond by position: an implementation can rename them.
+        let mut position = 0usize;
+        for parameter in &self.source.functions[source].generics {
+            if parameter.lifetime { continue; }
+            environment.insert(expected[position].name.clone(), *written.get(&parameter.name).unwrap());
+            position += 1usize;
+        }
+        // A bound can name a member of a parameter of the trait too: F: FnMut(I::Item).
+        let mut scope = self.source.traits[identity.declaration().unwrap()].generics.clone();
+        scope.extend_from_slice(&expected);
+        self.prepare_callable_arguments(&scope, &mut environment)?;
+        self.prepare_parameter_associated(&scope, &mut environment)?;
+        self.bounds(&expected, &environment)?;
+        self.check_where_predicates(&declared.predicates, &environment)
+    }
+
     pub(super) fn trait_argument_contract(&mut self, receiver: usize, identity: &TraitIdentity, span: a::Span) -> Result<()> {
         let Some(owner) = identity.declaration() else { return Ok(()); };
         let parameters = self.source.traits[owner].generics.clone();

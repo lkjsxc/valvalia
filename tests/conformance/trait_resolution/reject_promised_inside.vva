@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The body of the implementation has no Tag for T, so it cannot call itself.
+trait Tag { fn tag(&self) -> u64; }
+impl Tag for u8 { fn tag(&self) -> u64 { 3 } }
+struct Plain;
+trait Sink { fn sink<T: Tag>(&self, value: T) -> u64; }
+impl Sink for Plain { fn sink<T>(&self, value: T) -> u64 { if false { self.sink(value) } else { 1 } } }
+pub fn probe() -> u64 { Plain.sink(5u8) }

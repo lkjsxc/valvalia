@@ -358,13 +358,13 @@ impl<T> crate::ops::Index<usize> for VecDeque<T> {
     }
 }
 impl<T> crate::iter::Extend<T> for VecDeque<T> {
-    fn extend<I: IntoIterator>(&mut self, values: I) where I::IntoIter: Iterator<Item = T> {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, values: I) {
         let mut incoming = values.into_iter();
         while let Some(value) = crate::iter::__valvalia_next(&mut incoming) { self.push_back(value); }
     }
 }
 impl<T> crate::iter::FromIterator<T> for VecDeque<T> {
-    fn from_iter<I: IntoIterator>(values: I) -> Self where I::IntoIter: Iterator<Item = T> {
+    fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
         let mut result = Self::new();
         <Self as crate::iter::Extend<T>>::extend(&mut result, values);
         result

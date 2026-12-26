@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The item of the iterator does not give the item that the trait asks for.
+struct Queue { sum: usize }
+impl Extend<usize> for Queue {
+    fn extend<I: IntoIterator>(&mut self, values: I) where I::IntoIter: Iterator<Item = usize> {
+        for value in values.into_iter() { self.sum += value; }
+    }
+}
+fn fill<I: IntoIterator>(queue: &mut Queue, values: I) where I::IntoIter: Iterator<Item = usize> { queue.extend(values); }
+pub fn probe() -> usize { let mut queue = Queue { sum: 0 }; fill(&mut queue, [1usize, 2]); queue.sum }

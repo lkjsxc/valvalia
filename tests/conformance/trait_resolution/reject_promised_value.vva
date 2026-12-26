@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// So does the method as a value.
+trait Tag { fn tag(&self) -> u64; }
+impl Tag for u8 { fn tag(&self) -> u64 { 3 } }
+struct Plain;
+trait Sink { fn sink<T: Tag>(value: T) -> u64; }
+impl Sink for Plain { fn sink<T>(_value: T) -> u64 { 1 } }
+fn apply<F: Fn(u64) -> u64>(call: F) -> u64 { call(5) }
+pub fn probe() -> u64 { apply(Plain::sink) }

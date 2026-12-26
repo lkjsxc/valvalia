@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// A predicate on Self is owed by the call, not by the implementation.
+trait Tag { fn tag(&self) -> u64; }
+impl Tag for u8 { fn tag(&self) -> u64 { 3 } }
+struct Plain;
+trait Sink { fn sink(&self) -> u64 where Self: Tag; }
+impl Sink for Plain { fn sink(&self) -> u64 { 1 } }
+pub fn probe() -> u64 { Plain.sink() }

@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The bound names a type that the implementation chooses.
+struct Plain;
+trait Sink { type Kept; fn sink<T: Into<Self::Kept>>(&self, value: T) -> u64; }
+impl Sink for Plain { type Kept = u64; fn sink<T>(&self, _value: T) -> u64 { 1 } }
+pub fn probe() -> u64 { Plain.sink("abc") }

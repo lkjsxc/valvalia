@@ -2059,7 +2059,7 @@ pub trait Extend<A> {
 
 // A pair of collections takes a sequence of pairs, so `unzip` nests.
 impl<A, B, L: Extend<A>, M: Extend<B>> Extend<(A, B)> for (L, M) {
-    fn extend<I: IntoIterator>(&mut self, values: I) where I::IntoIter: Iterator<Item = (A, B)> {
+    fn extend<I: IntoIterator<Item = (A, B)>>(&mut self, values: I) {
         for (a, b) in values {
             self.0.extend(Some(a));
             self.1.extend(Some(b));

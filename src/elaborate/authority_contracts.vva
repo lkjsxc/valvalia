@@ -82,7 +82,8 @@ impl Compiler<'_> {
     }
 
     pub(super) fn instantiate_call(&mut self, source: usize, substitutions: BTreeMap<String, usize>) -> Result<usize> {
-        let target = self.instantiate(source, substitutions)?;
+        let target = self.instantiate(source, substitutions.clone())?;
+        self.promised_bounds(source, &substitutions)?;
         self.trait_authority_adapter(source, target)
     }
 
@@ -124,7 +125,9 @@ impl Compiler<'_> {
             substitutions.insert("Self".to_string(), receiver);
             self.implementation_bounds(owner, &substitutions)?;
             for method in selected {
-                let function = self.instantiate_call(method, substitutions.clone())?;
+                // No call: a predicate of the trait on this type can be false.
+                let target = self.instantiate(method, substitutions.clone())?;
+                let function = self.trait_authority_adapter(method, target)?;
                 if defining_derive { derive_exports.push(function); }
             }
             if !inherited.is_empty() {

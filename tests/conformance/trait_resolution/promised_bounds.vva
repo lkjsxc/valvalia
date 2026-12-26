@@ -1,0 +1,36 @@
+// expect: value 127
+// witness: {"rustAccept":true}
+// A call owes the bounds that the trait declares, where the implementation leaves them out.
+trait Tag { fn tag(&self) -> u64; }
+impl Tag for u8 { fn tag(&self) -> u64 { 3 } }
+trait Kind { type Part; }
+impl Kind for u8 { type Part = bool; }
+struct Plain;
+struct Pair<T> { first: T }
+trait Sink<A> {
+    type Kept;
+    fn tagged<T: Tag>(&self, value: T) -> u64;
+    fn whole<T: Into<A>>(&self, value: T) -> u64;
+    fn kept<T: Into<Self::Kept>>(&self, value: T) -> u64;
+    fn call<F: Fn(u64) -> u64>(&self, call: F) -> u64;
+    fn items<T: Iterator<Item = u8>>(&self, items: T) -> u64;
+    fn part<T: Kind>(&self, value: T) -> u64 where T::Part: Copy;
+    fn never(&self) -> u64 where Self: Tag;
+}
+impl Sink<i64> for Plain {
+    type Kept = u64;
+    fn tagged<U>(&self, _value: U) -> u64 { 1 }
+    fn whole<T>(&self, _value: T) -> u64 { 2 }
+    fn kept<T>(&self, _value: T) -> u64 { 4 }
+    fn call<F>(&self, _call: F) -> u64 { 8 }
+    fn items<T: Iterator>(&self, items: T) -> u64 { 16 * items.count() as u64 }
+    fn part<T>(&self, _value: T) -> u64 { 32 }
+    fn never(&self) -> u64 { 0 }
+}
+trait Mark { fn mark<U: Tag>(&self, value: U) -> u64; }
+impl<T> Mark for Pair<T> { fn mark<U>(&self, _value: U) -> u64 { 64 } }
+fn marked<T, V: Tag>(pair: Pair<T>, value: V) -> u64 { pair.mark(value) }
+pub fn probe() -> u64 {
+    Plain.tagged(5u8) + Plain.whole(5i32) + Plain.kept(5u8) + Plain.call(|x: u64| x + 1)
+        + Plain.items(vec![1u8].into_iter()) + Plain.part(5u8) + marked(Pair { first: true }, 3u8)
+}

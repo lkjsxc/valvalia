@@ -1,0 +1,7 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+// T has a known size in the trait, whatever the implementation takes.
+struct Plain;
+trait Sink { fn sink<T>(&self, value: &T) -> u64; }
+impl Sink for Plain { fn sink<T: ?Sized>(&self, _value: &T) -> u64 { 1 } }
+pub fn probe() -> u64 { Plain.sink("abc") }

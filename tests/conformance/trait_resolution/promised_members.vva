@@ -1,0 +1,28 @@
+// expect: value 63
+// witness: {"rustAccept":true}
+// The bound of a method can name a member of a parameter of the trait.
+trait Ext {}
+impl Ext for u8 {}
+trait Kind { type Part; }
+trait Upper: Kind {}
+struct Key;
+impl Kind for Key { type Part = u8; }
+impl Upper for Key {}
+struct Plain;
+trait Inline<A: Kind> { fn inline<U: Into<A::Part>>(&self, value: U) -> u64; }
+impl Inline<Key> for Plain { fn inline<U>(&self, _value: U) -> u64 { 1 } }
+trait Written<A> where A: Kind { fn written<U: Into<A::Part>>(&self, value: U) -> u64; }
+impl Written<Key> for Plain { fn written<U>(&self, _value: U) -> u64 { 2 } }
+trait Parent<A: Upper> { fn parent<U: Into<A::Part>>(&self, value: U) -> u64; }
+impl Parent<Key> for Plain { fn parent<U>(&self, _value: U) -> u64 { 4 } }
+trait Where<A: Kind> { fn whole(&self, value: A) -> u64 where A::Part: Ext; }
+impl<B: Kind> Where<B> for Plain { fn whole(&self, _value: B) -> u64 { 8 } }
+trait Same<A: Kind = Key> { fn same<U: Into<A::Part>, W: Kind<Part = A::Part>>(&self, value: U, other: W) -> u64; }
+impl Same for Plain { fn same<V, Z>(&self, _value: V, _other: Z) -> u64 { 16 } }
+trait Open<A: Kind> { fn open<U: Into<A::Part>>(&self, value: U) -> u64; }
+impl<A: Kind> Open<A> for Plain { fn open<U>(&self, _value: U) -> u64 { 32 } }
+fn opened<B: Kind, W: Into<B::Part>>(value: W) -> u64 { <Plain as Open<B>>::open(&Plain, value) }
+pub fn probe() -> u64 {
+    if ![1u8, 2].iter().any(|value| *value == 2) { return 0; }
+    Plain.inline(1u8) + Plain.written(1u8) + Plain.parent(1u8) + Plain.whole(Key) + Plain.same(1u8, Key) + opened::<Key, u8>(1)
+}

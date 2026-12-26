@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The member that the bound names belongs to a parameter of the trait.
+trait Kind { type Part; }
+struct Key;
+impl Kind for Key { type Part = u8; }
+struct Plain;
+trait Sink<A: Kind> { fn sink<U: Into<A::Part>>(&self, value: U) -> u64; }
+impl Sink<Key> for Plain { fn sink<U>(&self, _value: U) -> u64 { 1 } }
+pub fn probe() -> u64 { Plain.sink("abc") }
