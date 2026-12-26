@@ -2994,7 +2994,9 @@ A generic definition decides how many steps lead to the declared type, and every
 [takes as many](../tests/conformance/deref_coercion/generic_steps.vva), also where it
 is its own target. A later use never decides what a named value was made as: after
 `let x = id(&w); read(x)` the value is still `&W`, and [each use](../tests/conformance/deref_coercion/later_use.vva)
-makes [its own calls](../tests/conformance/deref_coercion/later_calls.vva). [Coercion cases](../tests/conformance/deref_coercion/).
+makes [its own calls](../tests/conformance/deref_coercion/later_calls.vva). The same holds for
+[each part](../tests/conformance/deref_coercion/named_parts.vva) of a named value: after `let x = Some(&text)`
+an `Option<&str>` [is refused](../tests/conformance/deref_coercion/reject_named_holder.vva). [Coercion cases](../tests/conformance/deref_coercion/).
 The operand of a constructor coerces to what the context asks for: `Some(&text)` is an
 `Option<&str>` [where one is declared](../tests/conformance/deref_coercion/constructor_context.vva).
 Vec, Box, String and Cow implement `Deref`. `DerefMut` adds `deref_mut`, implemented for

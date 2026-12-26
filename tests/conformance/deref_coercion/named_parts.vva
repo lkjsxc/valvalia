@@ -1,0 +1,40 @@
+// expect: value 1111111
+// witness: {}
+// What a statement put into a value decides the value's parts before a later use
+// does. Each part still converts where it is used alone or its place declares it.
+trait Kind { fn kind(&self) -> u64; }
+impl Kind for &str { fn kind(&self) -> u64 { 1 } }
+impl Kind for &String { fn kind(&self) -> u64 { 2 } }
+struct Hold<T>(T);
+struct Row<T> { value: T, count: usize }
+
+fn text(value: &str) -> usize { value.len() }
+fn held(hold: Hold<&str>) -> usize { hold.0.len() }
+fn owned(list: Vec<&String>) -> usize { list[0].len() }
+fn views(list: Vec<&str>) -> usize { list.len() }
+fn first<T>(list: Vec<T>, other: T) -> T { let mut list = list; list.push(other); list.swap_remove(0) }
+fn small(value: Option<&u8>) -> u8 { *value.unwrap() }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let name = String::from("ab");
+    let hold = Hold(&name);
+    if text(hold.0) == 2 && hold.0.kind() == 2 { score += 1; }
+    let row = Row { value: &name, count: 1 };
+    if text(row.value) + row.count == 3 && row.value.kind() == 2 { score += 10; }
+    let declared: Hold<&str> = Hold(&name);
+    if declared.0.kind() == 1 && held(Hold(&name)) == 2 { score += 100; }
+    let mut list = Vec::new();
+    list.push(&name);
+    if list[0].kind() == 2 && owned(list) == 2 { score += 1000; }
+    let mut open = Vec::new();
+    if open.is_empty() { open.push("a"); }
+    open.push(&name);
+    if open[1].kind() == 1 && views(open) == 2 { score += 10000; }
+    let mut same = Vec::new();
+    same.push(&name);
+    if first(same, &name).kind() == 2 { score += 100000; }
+    let number = Some(&7);
+    if small(number) == 7 { score += 1000000; }
+    score
+}
