@@ -2696,7 +2696,7 @@ owned payload. An already owned payload is reused. `into_owned` materializes
 a borrowed value and moves an owned value. Cloning a borrowed Cow preserves the
 view; cloning an owned Cow uses the referent's `ToOwned` implementation.
 Ordinary enum cleanup drops each owned payload exactly once. `Borrow`, `AsRef`,
-`PartialEq`, `Eq`, `Debug` and `Display` delegate to the declared referent
+`PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`, `Debug` and `Display` delegate to the declared referent
 contracts. Owned payloads that contain views retain those external origins.
 `AsRef<str>` and `AsRef<[u8]>` cover String and str, `AsRef<[T]>` covers Vec, slices
 and arrays, and references forward to what they view, so `fn f<S: AsRef<str>>(s: S)`
