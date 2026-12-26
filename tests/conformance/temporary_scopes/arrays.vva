@@ -22,22 +22,22 @@ fn a_stmt(l: &Cell<u64>) { let mut i=0;while i<2{match [N(1,l),N(2,l)]{[a,_] if 
 fn a_nested(l: &Cell<u64>) { let mut i=0;while i<2{let a=(match [[N(1,l),N(2,l)],[N(3,l),N(4,l)]]{[[a,_],_] if i==0=>{t(l,6);a.c()},[w,_]=>{t(l,5);0}})+t(l,7);i+=1;} t(l,8); }
 fn a_let(l: &Cell<u64>) { let mut i=0;while i<2{let x=match [N(1,l),N(2,l)]{[a,_] if i==0=>{t(l,6);a},w=>{t(l,5);N(3,l)}};t(l,7);i+=1;} t(l,8); }
 fn a_moved_out(l: &Cell<u64>) { let mut i=0;while i<2{let a=(match [N(1,l),N(2,l)]{[a,_] if i==0=>{t(l,6);own(a)},w=>{t(l,5);0}})+t(l,7);i+=1;} t(l,8); }
-fn log(row: fn(&Cell<u64>)) -> u64 { let l = Cell::new(0u64); row(&l); l.get() }
 pub fn probe() -> u64 {
-    if log(x_array_scrut) != 61728 { return 1; }
-    if log(x_array_arms) != 617251278 { return 2; }
-    if log(a_whole_part) != 62731512378 { return 3; }
-    if log(a_part_part) != 61732537218 { return 4; }
-    if log(a_whole_none) != 612757128 { return 5; }
-    if log(a_part_none) != 617257218 { return 6; }
-    if log(a_three) != 6172512747218 { return 7; }
-    if log(a_tuple) != 61723512738 { return 8; }
-    if log(a_tuple_all) != 61723512378 { return 9; }
-    if log(a_some) != 617251278 { return 10; }
-    if log(a_iflet) != 612712578 { return 11; }
-    if log(a_stmt) != 612751278 { return 12; }
-    if log(a_nested) != 6173425127348 { return 13; }
-    if log(a_let) != 6271512738 { return 14; }
-    if log(a_moved_out) != 617251278 { return 15; }
+    let l = Cell::new(0u64);
+    l.set(0); x_array_scrut(&l); if l.get() != 61728 { return 1; }
+    l.set(0); x_array_arms(&l); if l.get() != 617251278 { return 2; }
+    l.set(0); a_whole_part(&l); if l.get() != 62731512378 { return 3; }
+    l.set(0); a_part_part(&l); if l.get() != 61732537218 { return 4; }
+    l.set(0); a_whole_none(&l); if l.get() != 612757128 { return 5; }
+    l.set(0); a_part_none(&l); if l.get() != 617257218 { return 6; }
+    l.set(0); a_three(&l); if l.get() != 6172512747218 { return 7; }
+    l.set(0); a_tuple(&l); if l.get() != 61723512738 { return 8; }
+    l.set(0); a_tuple_all(&l); if l.get() != 61723512378 { return 9; }
+    l.set(0); a_some(&l); if l.get() != 617251278 { return 10; }
+    l.set(0); a_iflet(&l); if l.get() != 612712578 { return 11; }
+    l.set(0); a_stmt(&l); if l.get() != 612751278 { return 12; }
+    l.set(0); a_nested(&l); if l.get() != 6173425127348 { return 13; }
+    l.set(0); a_let(&l); if l.get() != 6271512738 { return 14; }
+    l.set(0); a_moved_out(&l); if l.get() != 617251278 { return 15; }
     0
 }

@@ -31,30 +31,30 @@ fn x_nested_iflet(l: &Cell<u64>) { let a=(if let Some(_)=o(N(1,l)){if let None=o
 fn x_iflet_break(l: &Cell<u64>) { loop{if let None=o(N(1,l)){}else{t(l,6);break;}} t(l,8); }
 fn x_iflet_owned(l: &Cell<u64>) { let a=(if let Some(_)=o(N(1,l)){N(2,l)}else{N(3,l)}).c()+t(l,7); t(l,8); }
 fn x_iflet_cond(l: &Cell<u64>) { if (if let Some(_)=o(N(1,l)){true}else{false})&&t(l,6)==0{t(l,7);} t(l,8); }
-fn log(row: fn(&Cell<u64>)) -> u64 { let l = Cell::new(0u64); row(&l); l.get() }
 pub fn probe() -> u64 {
-    if log(i_then) != 6178 { return 1; }
-    if log(i_else) != 1678 { return 2; }
-    if log(i_inner_then) != 6178 { return 3; }
-    if log(i_inner_else) != 1678 { return 4; }
-    if log(i_move) != 6178 { return 5; }
-    if log(i_chain) != 62178 { return 6; }
-    if log(i_chain_else) != 21578 { return 7; }
-    if log(i_chain_bool) != 26178 { return 8; }
-    if log(i_chain_bool_no) != 21578 { return 9; }
-    if log(i_else_if) != 16278 { return 10; }
-    if log(i_stmt) != 617 { return 11; }
-    if log(i_no_else) != 17 { return 12; }
-    if log(i_let) != 617 { return 13; }
-    if log(i_tail) != 61278 { return 14; }
-    if log(i_arg) != 6178 { return 15; }
-    if log(i_return) != 61 { return 16; }
-    if log(i_match_in) != 67198 { return 17; }
-    if log(i_match_else) != 61798 { return 18; }
-    if log(x_guard_iflet) != 78 { return 19; }
-    if log(x_nested_iflet) != 26178 { return 20; }
-    if log(x_iflet_break) != 168 { return 21; }
-    if log(x_iflet_owned) != 1728 { return 22; }
-    if log(x_iflet_cond) != 1678 { return 23; }
+    let l = Cell::new(0u64);
+    l.set(0); i_then(&l); if l.get() != 6178 { return 1; }
+    l.set(0); i_else(&l); if l.get() != 1678 { return 2; }
+    l.set(0); i_inner_then(&l); if l.get() != 6178 { return 3; }
+    l.set(0); i_inner_else(&l); if l.get() != 1678 { return 4; }
+    l.set(0); i_move(&l); if l.get() != 6178 { return 5; }
+    l.set(0); i_chain(&l); if l.get() != 62178 { return 6; }
+    l.set(0); i_chain_else(&l); if l.get() != 21578 { return 7; }
+    l.set(0); i_chain_bool(&l); if l.get() != 26178 { return 8; }
+    l.set(0); i_chain_bool_no(&l); if l.get() != 21578 { return 9; }
+    l.set(0); i_else_if(&l); if l.get() != 16278 { return 10; }
+    l.set(0); i_stmt(&l); if l.get() != 617 { return 11; }
+    l.set(0); i_no_else(&l); if l.get() != 17 { return 12; }
+    l.set(0); i_let(&l); if l.get() != 617 { return 13; }
+    l.set(0); i_tail(&l); if l.get() != 61278 { return 14; }
+    l.set(0); i_arg(&l); if l.get() != 6178 { return 15; }
+    l.set(0); i_return(&l); if l.get() != 61 { return 16; }
+    l.set(0); i_match_in(&l); if l.get() != 67198 { return 17; }
+    l.set(0); i_match_else(&l); if l.get() != 61798 { return 18; }
+    l.set(0); x_guard_iflet(&l); if l.get() != 78 { return 19; }
+    l.set(0); x_nested_iflet(&l); if l.get() != 26178 { return 20; }
+    l.set(0); x_iflet_break(&l); if l.get() != 168 { return 21; }
+    l.set(0); x_iflet_owned(&l); if l.get() != 1728 { return 22; }
+    l.set(0); x_iflet_cond(&l); if l.get() != 1678 { return 23; }
     0
 }

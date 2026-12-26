@@ -21,20 +21,20 @@ fn f_body_tail(l: &Cell<u64>) { for i in 0..2{let z=N(2,l);N(1,l).u()} t(l,7); }
 fn x_for(l: &Cell<u64>) { let a=(for i in N(1,l).r(){t(l,7);},t(l,6)); t(l,8); }
 fn x_for_vec(l: &Cell<u64>) { let a=(for i in vec![N(1,l),N(2,l)].iter(){t(l,7);},t(l,6)); t(l,8); }
 fn x_for_ref(l: &Cell<u64>) { for i in &vec![N(1,l),N(2,l)]{t(l,7);} t(l,8); }
-fn log(row: fn(&Cell<u64>)) -> u64 { let l = Cell::new(0u64); row(&l); l.get() }
 pub fn probe() -> u64 {
-    if log(w_let) != 61618 { return 1; }
-    if log(w_let_inner) != 616118 { return 2; }
-    if log(w_let_move) != 61618 { return 3; }
-    if log(w_let_break) != 618 { return 4; }
-    if log(w_let_continue) != 16118 { return 5; }
-    if log(w_cond) != 161618 { return 6; }
-    if log(f_iter) != 6617 { return 7; }
-    if log(f_tail) != 6617298 { return 8; }
-    if log(f_match) != 6617 { return 9; }
-    if log(f_body_tail) != 12127 { return 10; }
-    if log(x_for) != 77168 { return 11; }
-    if log(x_for_vec) != 771268 { return 12; }
-    if log(x_for_ref) != 77128 { return 13; }
+    let l = Cell::new(0u64);
+    l.set(0); w_let(&l); if l.get() != 61618 { return 1; }
+    l.set(0); w_let_inner(&l); if l.get() != 616118 { return 2; }
+    l.set(0); w_let_move(&l); if l.get() != 61618 { return 3; }
+    l.set(0); w_let_break(&l); if l.get() != 618 { return 4; }
+    l.set(0); w_let_continue(&l); if l.get() != 16118 { return 5; }
+    l.set(0); w_cond(&l); if l.get() != 161618 { return 6; }
+    l.set(0); f_iter(&l); if l.get() != 6617 { return 7; }
+    l.set(0); f_tail(&l); if l.get() != 6617298 { return 8; }
+    l.set(0); f_match(&l); if l.get() != 6617 { return 9; }
+    l.set(0); f_body_tail(&l); if l.get() != 12127 { return 10; }
+    l.set(0); x_for(&l); if l.get() != 77168 { return 11; }
+    l.set(0); x_for_vec(&l); if l.get() != 771268 { return 12; }
+    l.set(0); x_for_ref(&l); if l.get() != 77128 { return 13; }
     0
 }
