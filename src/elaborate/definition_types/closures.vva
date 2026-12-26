@@ -20,6 +20,10 @@ pub(super) struct Frame {
     pub(super) captures: BTreeMap<usize, Capture>,
 }
 
+/// The places in source order that the body of a closure literal took, and the
+/// first obligation that can have one of them.
+pub(super) struct Literal { obligation: usize, first: usize, end: usize }
+
 impl Infer<'_, '_> {
     pub(super) fn function_item(&mut self, index: usize, path: &a::Path, span: a::Span) -> Result<Variable> {
         let function = self.source.functions[index].clone();
@@ -167,6 +171,36 @@ impl Infer<'_, '_> {
         self.definition.nodes[argument].parent = root;
         self.closure_arguments.insert(argument, literal);
         Ok(argument)
+    }
+
+    /// The arguments of a call, and the closure literals among them.
+    pub(super) fn arguments(&mut self, expressions: &[a::ExprId]) -> Result<(Vec<Variable>, Vec<Literal>)> {
+        let mut values = Vec::new();
+        let mut literals = Vec::new();
+        for expression in expressions {
+            let obligation = self.obligations.len();
+            let first = self.places;
+            values.push(self.argument(*expression)?);
+            if matches!(&self.source.exprs[*expression].kind, a::Expr::Closure { .. }) {
+                literals.push(Literal { obligation, first, end: self.places });
+            }
+        }
+        Ok((values, literals))
+    }
+
+    /// The other arguments of a call decide its types before the body of a
+    /// closure literal does, wherever the literal stands: `f(|x| read(x), &w)`.
+    pub(super) fn postpone(&mut self, literals: &[Literal]) {
+        for literal in literals {
+            let later = self.places - literal.first;
+            for id in literal.obligation..self.turns.len() {
+                let place = self.turns[id];
+                if place < literal.first || place >= literal.end { continue; }
+                self.turns[id] = place + later;
+                if self.fallback.remove(&(place, id)) { self.fallback.insert((place + later, id)); }
+            }
+            self.places += literal.end - literal.first;
+        }
     }
 
     /// A literal that meets an `FnOnce` bound directly is an `FnOnce` closure,
