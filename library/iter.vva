@@ -158,6 +158,10 @@ pub fn __valvalia_next<I: Iterator>(iterator: &mut I) -> Option<I::Item> {
     iterator.next()
 }
 
+impl<'a, T> Iter<'a, T> {
+    /// The items that are left.
+    pub fn as_slice(&self) -> &'a [T] { &self.items[self.index..self.end] }
+}
 // A cursor copies its position; the elements stay shared.
 impl<'a, T> Clone for Iter<'a, T> {
     fn clone(&self) -> Self { Iter { items: self.items, index: self.index, end: self.end } }
