@@ -1913,7 +1913,7 @@ named as one that Rust gives `Vec` and the library lacks, such as `capacity`,
 [for String](../tests/conformance/trait_paths/reject_missing_string_member.vva). The methods that Rust
 gives `str` and `[T]`, such as `trim`, `repeat`, `first` and `sort`, come after
 [every trait's method](../tests/conformance/method_forms/view_methods.vva) on String, Vec or an array
-itself. A trait written for `str` or `[T]` competes with them
+itself, also in [a path such as `String::repeat`](../tests/conformance/trait_paths/view_paths.vva). A trait written for `str` or `[T]` competes with them
 [by receiver form](../tests/conformance/method_forms/view_trait_forms.vva).
 `<[T]>::len` and `<Name>::new` name a member
 [of the type in the brackets](../tests/conformance/trait_paths/type_owner.vva). In
