@@ -1,0 +1,16 @@
+// expect: value 42
+// `take` returns the stored value, here an owner found by a borrowed key.
+use std::collections::BTreeSet;
+pub fn probe() -> usize {
+    let mut names: BTreeSet<String> = ["ab", "def"].iter().map(|name| name.to_string()).collect();
+    names.insert("c".to_string());
+    if names.take("x").is_some() { return 1; }
+    if names.take("c") != Some("c".to_string()) || names.take("c").is_some() { return 7; }
+    if names.iter().map(|name| name.len()).sum::<usize>() != 5 { return 3; }
+    let mut views: BTreeSet<&str> = BTreeSet::new(); views.insert("one"); views.insert("two");
+    if views.take("one") != Some("one") || views.len() != 1 { return 4; }
+    let mut numbers: BTreeSet<u32> = (0..50).collect();
+    for number in 0..25 { if numbers.take(&(number * 2)) != Some(number * 2) { return 5; } }
+    if numbers.len() != 25 || numbers.iter().any(|number| number % 2 == 0) { return 6; }
+    42
+}

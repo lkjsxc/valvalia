@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+use std::collections::BTreeSet;
+pub fn probe() -> usize {
+    let mut names: BTreeSet<String> = BTreeSet::new(); names.insert("ab".to_string());
+    let first = names.iter().next().unwrap();
+    let taken = names.take("ab");
+    first.len() + taken.unwrap().len()
+}
