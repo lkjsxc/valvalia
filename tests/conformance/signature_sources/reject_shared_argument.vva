@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0506"}
+// The second input bounds the lifetime of the moved result.
+struct Held<'a> { value: &'a mut i32 }
+fn same<'a>(value: &'a mut i32, _by: &'a i32) -> Held<'a> { Held { value } }
+pub fn probe() -> i32 {
+    let mut n = 32;
+    let mut by = 2;
+    let first = same(&mut n, &by);
+    let moved = first;
+    by += 1;
+    *moved.value += by;
+    n
+}

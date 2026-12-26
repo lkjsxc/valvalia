@@ -447,7 +447,8 @@ impl Finder<'_> {
 }
 
 fn find_ends(body: &[ir::Instruction], kinds: &[u8], tracked: &Facts,
-    parents: &BTreeMap<usize, Vec<usize>>, meets: &Meets, checks: &BTreeMap<usize, Vec<usize>>) -> Ends {
+    parents: &BTreeMap<usize, Vec<usize>>, meets: &Meets, checks: &BTreeMap<usize, Vec<usize>>,
+    ties: &BTreeMap<usize, Vec<usize>>) -> Ends {
     let needs = Needs { parents, live: Facts::new(kinds.len()), needed: Facts::new(kinds.len()), count: vec![0usize; kinds.len()] };
     let ends = Ends { after: vec![Vec::new(); body.len()], before: vec![Vec::new(); body.len()], heads: BTreeMap::new() };
     let mut finder = Finder { body, kinds, tracked, pairs: pairs(body), needs, meets, edges: BTreeMap::new(), quiet: BTreeSet::new(), regions: Vec::new(), ends, traps: false };
@@ -460,6 +461,12 @@ fn find_ends(body: &[ir::Instruction], kinds: &[u8], tracked: &Facts,
             continue;
         }
         let mut dying = finder.control(at);
+        // The call uses its silent copies too. Count that use while the
+        // result still keeps its parents live. Otherwise removing the result
+        // definition in the backward walk would end a copy before the call.
+        if let Op::Call { dst, .. } = &body[at].op {
+            if let Some(held) = ties.get(dst) { finder.add(held, &mut dying); }
+        }
         finder.operation(at, &mut dying);
         if !matches!(body[at].op, Op::End | Op::Else) { finder.ends.after[at] = dying; }
         // A lifetime annotation is a use: a loan that ended before its check
@@ -605,12 +612,13 @@ impl Placer<'_> {
         if let Op::Assign { place, .. } = op { held.set(place.local, true); }
         if let Some(local) = defined(op) { held.set(local, true); }
     }
-    /// A fork reads the two calls that follow it as one operation.
-    fn forks(&self) -> bool {
-        let count = self.body.len();
-        matches!(self.body[count - 1usize].op, Op::Par)
-            || count > 1usize && matches!(self.body[count - 2usize].op, Op::Par)
-    }
+}
+
+/// A fork and its two direct calls must stay adjacent.
+fn fork_pending(body: &[ir::Instruction]) -> bool {
+    let count = body.len();
+    count > 0usize && matches!(body[count - 1usize].op, Op::Par)
+        || count > 1usize && matches!(body[count - 2usize].op, Op::Par)
 }
 
 fn emptied(body: &[ir::Instruction], kinds: &[u8], ends: &Ends) -> BTreeMap<usize, Vec<usize>> {
@@ -657,7 +665,7 @@ fn place_ends(body: Vec<ir::Instruction>, params: usize, mut placer: Placer<'_>)
         placer.control(at, &instruction.op);
         placer.update(&instruction.op);
         late.extend_from_slice(&ends.after[at]);
-        if placer.forks() { continue; }
+        if fork_pending(&placer.body) { continue; }
         placer.end(&late, &instruction);
         late.clear();
     }
@@ -665,9 +673,47 @@ fn place_ends(body: Vec<ir::Instruction>, params: usize, mut placer: Placer<'_>)
 }
 
 impl Builder<'_, '_> {
+    /// Calls consume their arguments. Copy each shared argument whose
+    /// declared region must stay live into a silent holder first. The usual
+    /// flow through moves, reborrows and joins determines its last use.
+    fn hold_shared_arguments(&mut self) -> BTreeMap<usize, Vec<usize>> {
+        let mut ties = BTreeMap::new();
+        if !self.function.body.iter().any(|instruction| matches!(instruction.op,
+            Op::Call { function, .. } if self.compiler.shared_ties.contains_key(&function))) { return ties; }
+        let mut moved = Moved { points: Vec::new(), operations: Vec::new() };
+        let body = std::mem::replace(&mut self.function.body, Vec::new());
+        for instruction in body {
+            moved.points.push(self.function.body.len());
+            if let Op::Call { dst, function, args } = &instruction.op {
+                // The checker rejects exclusive results in either arm. Leave
+                // the fork intact so it can diagnose the result at the fork.
+                let positions = if fork_pending(&self.function.body) { None }
+                    else { self.compiler.shared_ties.get(function).cloned() };
+                if let Some(positions) = positions {
+                    let mut held = Vec::new();
+                    for position in positions {
+                        let argument = args[position];
+                        let ty = self.ty(argument);
+                        let local = self.temp(ty);
+                        let mut copy = instruction.clone();
+                        copy.op = Op::Read { dst: local, place: ir::Place::local(argument), moving: false };
+                        self.function.body.push(copy);
+                        held.push(local);
+                    }
+                    ties.insert(*dst, held);
+                }
+            }
+            moved.operations.push(self.function.body.len());
+            self.function.body.push(instruction);
+        }
+        self.scoped_body.move_positions(&moved, &self.function.body);
+        ties
+    }
+
     /// Finish a lowered body: decide where each silent holder ends.
     pub(super) fn end_loans(&mut self) -> Result<()> {
         array_drop_order::refuse_optional_drop(&self.compiler.types, self.function)?;
+        let ties = self.hold_shared_arguments();
         let count = self.function.locals.len();
         let mut assigned = Facts::new(count);
         for instruction in &self.function.body {
@@ -697,15 +743,15 @@ impl Builder<'_, '_> {
             kinds[local] = kind;
         }
         if !any { return Ok(()); }
-        let (parents, written) = self.storage_parents(&kinds);
+        let (parents, written) = self.storage_parents(&kinds, &ties);
         let mut tracked = Facts::new(count);
         for local in 0usize..count {
             if kinds[local] != 0u8 || parents.contains_key(&local) { tracked.set(local, true); }
         }
         let checks = self.scoped_body.checked_locals();
         let body = std::mem::replace(&mut self.function.body, Vec::new());
-        let meets = self.meets(&body, &kinds, &written);
-        let ends = find_ends(&body, &kinds, &tracked, &parents, &meets, &checks);
+        let meets = self.meets(&body, &kinds, &written, &ties);
+        let ends = find_ends(&body, &kinds, &tracked, &parents, &meets, &checks, &ties);
         let placer = Placer { kinds: &kinds, parents: &parents, captures: &captures, ends: &ends,
             emptied: BTreeMap::new(), state: None, frames: Vec::new(), body: Vec::new() };
         let (body, moved) = place_ends(body, self.function.params, placer);
@@ -719,7 +765,8 @@ impl Builder<'_, '_> {
     /// view is kept across the start or the end of a loop, so one may be missed
     /// there. A missed view only ends its reference early. What a loop writes
     /// can point into all that the whole body gives it, at both its ends.
-    fn meets(&mut self, body: &[ir::Instruction], kinds: &[u8], written: &BTreeSet<usize>) -> Meets {
+    fn meets(&mut self, body: &[ir::Instruction], kinds: &[u8], written: &BTreeSet<usize>,
+        ties: &BTreeMap<usize, Vec<usize>>) -> Meets {
         let mut meets = Meets { joins: BTreeMap::new(), narrowed: BTreeMap::new() };
         let writes = loop_writes(body);
         let mut views: Option<Views> = Some(BTreeMap::new());
@@ -759,7 +806,7 @@ impl Builder<'_, '_> {
             }
             if matches!(op, Op::Loop | Op::End) && !self.narrowed.is_empty() { meets.narrowed.insert(at, self.narrowed.clone()); }
             let Some(known) = &mut views else { continue; };
-            let flows = self.flows(op);
+            let flows = self.lifetime_flows(op, ties);
             let mut made = Vec::new();
             for flow in &flows { if let Some(view) = self.through(flow, known) { made.push(view); } }
             let mut gone = Vec::new();
@@ -787,11 +834,12 @@ impl Builder<'_, '_> {
     /// Which silent locals each local can point into, over the whole body. An
     /// order-free union can only keep a loan longer than one path needs. Also the
     /// locals that some operation writes through a path.
-    fn storage_parents(&mut self, kinds: &[u8]) -> (BTreeMap<usize, Vec<usize>>, BTreeSet<usize>) {
+    fn storage_parents(&mut self, kinds: &[u8], ties: &BTreeMap<usize, Vec<usize>>)
+        -> (BTreeMap<usize, Vec<usize>>, BTreeSet<usize>) {
         self.carriers = BTreeMap::new();
         self.dependents = BTreeMap::new();
         let mut flows = Vec::new();
-        for instruction in &self.function.body { flows.append(&mut self.flows(&instruction.op)); }
+        for instruction in &self.function.body { flows.append(&mut self.lifetime_flows(&instruction.op, ties)); }
         let mut changed = true;
         while changed {
             changed = false;
