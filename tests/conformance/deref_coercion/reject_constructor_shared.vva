@@ -1,0 +1,9 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0596"}
+// Without DerefMut the operand of a constructor gives no exclusive target.
+use std::ops::Deref;
+struct Core(u64);
+struct Wrap(Core);
+impl Deref for Wrap { type Target = Core; fn deref(&self) -> &Core { &self.0 } }
+fn part(wrap: &mut Wrap) -> Option<&mut Core> { Some(wrap) }
+pub fn probe() -> u64 { let mut wrap = Wrap(Core(1)); part(&mut wrap).unwrap().0 }
