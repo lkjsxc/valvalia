@@ -30,7 +30,7 @@ fn expanded() -> bool { flag!() }
 }
 fn parsed(inputs: &[(String, Vec<u8>)], enabled: bool) -> ast::Program {
     let providers: Vec<ast::macros::MacroProviderInput> = Vec::new();
-    let configuration = ast::BuildConfiguration { debug_assertions: enabled, doctest: false, doc: false };
+    let configuration = ast::BuildConfiguration { debug_assertions: enabled, doctest: false, doc: false, test: false };
     let program = source::load_report_with_providers("main.vva", None, &providers, configuration, &mut |path: &str| {
         Ok(inputs.iter().find(|(name, _)| name == path).map(|(_, bytes)| bytes.clone()))
     }).into_result().unwrap();

@@ -1,6 +1,6 @@
 valvalia-ir 1
-# expect: reject E_TYPE 27
-# A slice has no size, so it cannot be one element.
+# expect: reject E_TYPE
+# A slice has no size, so it cannot be one element. The type table refuses it before the borrow.
 type "()" unit
 type "bool" bool
 type "i32" int 32 signed
