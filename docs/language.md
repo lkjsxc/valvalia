@@ -337,6 +337,10 @@ Binary operator calls evaluate their left operand before the right operand.
 A [scalar value](../tests/conformance/compound_borrowed/binary_left.vva) is copied then.
 A shared reference remains live through the right operand, so `&x + &{ x = 10; 1 }`
 is [refused](../tests/conformance/compound_borrowed/reject_binary_left.vva).
+An equality or ordering comparison of references borrows the left operand
+itself. The right operand may change [a copied scalar](../tests/conformance/compound_borrowed/comparison_left.vva).
+It may neither replace [the reference](../tests/conformance/compound_borrowed/reject_equal_path.vva)
+nor write [its referent](../tests/conformance/compound_borrowed/reject_less_left.vva).
 `String` implements `+` and `+=` for `&str` and `&String`; every binary and
 compound operator may take a borrowed RHS. Source-trait compound assignment evaluates the destination expression before
 the RHS and retains its ordinary exclusive receiver borrow, including when a

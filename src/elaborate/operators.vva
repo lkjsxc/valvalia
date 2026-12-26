@@ -6,8 +6,25 @@ use super::sequences::Sequence;
 use super::{Builder, Result, a, err, ir, place_type};
 
 impl Builder<'_, '_> {
-    /// Relations borrow aggregates and read scalar operands exactly once, before
-    /// evaluating the right expression. Derived operations are ordinary checked IR.
+    /// A scalar comparison takes a value or a reference on the left. Read
+    /// the value at once. When the operands are references, keep the left
+    /// operand borrowed until the right one has been evaluated as well.
+    fn scalar_comparison_inputs(&mut self, place: ir::Place, ty: usize, right: usize,
+                                span: a::Span, message: &str) -> Result<(usize, usize)> {
+        let by_ref = matches!(self.compiler.types[ty].kind, ir::TypeKind::Ref { .. });
+        let left = if by_ref { self.borrow(place, false, span.line)?.0 }
+            else { self.read(place, span.line)?.0 };
+        let (right_place, right_type) = self.equality_operand(right, Some(ty), span)?;
+        if right_type != ty { return Err(err(span, "E_TYPE", message)); }
+        let left = if by_ref {
+            let (value, _) = self.equality_referent(ir::Place::local(left), self.ty(left));
+            self.read(value, span.line)?.0
+        } else { left };
+        let (value, _) = self.equality_referent(right_place, right_type);
+        Ok((left, self.read(value, span.line)?.0))
+    }
+
+    /// Derived relations are ordinary checked IR.
     pub(super) fn ordering_expr(
         &mut self,
         operation: &str,
@@ -37,7 +54,8 @@ impl Builder<'_, '_> {
             let right = self.borrow(right_place, false, span.line)?.0;
             self.equality_call(function, false, left, right, span)
         } else {
-            let (left_place, target) = self.equality_referent(left_place, operand_type);
+            let raw_left = left_place;
+            let (left_place, target) = self.equality_referent(raw_left.clone(), operand_type);
             if matches!(
                 self.compiler.types[target].kind,
                 ir::TypeKind::Bool
@@ -45,14 +63,8 @@ impl Builder<'_, '_> {
                     | ir::TypeKind::Int { .. }
                     | ir::TypeKind::F32 | ir::TypeKind::F64
             ) {
-                let left = self.read(left_place, span.line)?.0;
-                let (right_place, right_type) =
-                    self.equality_operand(right, Some(operand_type), span)?;
-                if right_type != operand_type {
-                    return Err(err(span, "E_TYPE", "comparison operand types differ"));
-                }
-                let (right_place, _) = self.equality_referent(right_place, right_type);
-                let right = self.read(right_place, span.line)?.0;
+                let (left, right) = self.scalar_comparison_inputs(raw_left, operand_type, right,
+                    span, "comparison operand types differ")?;
                 let result = self.temp(ir::BOOL);
                 if target == ir::BOOL {
                     let negated = self.temp(ir::BOOL);
@@ -526,7 +538,8 @@ impl Builder<'_, '_> {
             let right = self.borrow(right_place, false, span.line)?.0;
             self.equality_call(function, false, left, right, span)
         } else {
-            let (left_place, target) = self.equality_referent(left_place, operand_type);
+            let raw_left = left_place;
+            let (left_place, target) = self.equality_referent(raw_left.clone(), operand_type);
             if matches!(self.compiler.types[target].kind, ir::TypeKind::Str)
                 || self.owns_text(target, span)
             {
@@ -586,16 +599,8 @@ impl Builder<'_, '_> {
                     | ir::TypeKind::Char
                     | ir::TypeKind::Int { .. }
                     | ir::TypeKind::F32 | ir::TypeKind::F64 => {
-                        // Read scalars before evaluating the right expression. A
-                        // later assignment must not change the left operand value.
-                        let left = self.read(left_place, span.line)?.0;
-                        let (right_place, right_type) =
-                            self.equality_operand(right, Some(operand_type), span)?;
-                        if right_type != operand_type {
-                            return Err(err(span, "E_TYPE", "equality operand types differ"));
-                        }
-                        let (right_place, _) = self.equality_referent(right_place, right_type);
-                        let right = self.read(right_place, span.line)?.0;
+                        let (left, right) = self.scalar_comparison_inputs(raw_left, operand_type, right,
+                            span, "equality operand types differ")?;
                         let dst = self.temp(ir::BOOL);
                         self.emit(
                             ir::Op::Binary {

@@ -1,0 +1,10 @@
+// expect: value 0
+// witness: {}
+pub fn probe() -> i32 {
+    let mut x = 1i64;
+    assert!(x == { x = 10; 1i64 });
+    assert!(x < { x = 20; 11i64 });
+    assert!(&x == &{ x });
+    assert!(&x < &{ x + 1 });
+    0
+}
