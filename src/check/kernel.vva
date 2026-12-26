@@ -5907,30 +5907,54 @@ pub(crate) fn invalid_obligation_payload(types: &[Type]) -> Option<(usize, &'sta
 // program first makes a value of it, in its own source if possible.
 fn check_types(program: &Program) -> Result<(), Diagnostic> {
     let mut at = None;
-    type_rules(&program.types, &mut at).map_err(|problem| match at {
+    let mut checked = type_rules(&program.types, &mut at);
+    if checked.is_ok() {
+        // Engines and unit claims lay out every type, also one that is only referred to.
+        checked = units::type_extents(&program.types, &mut at);
+    }
+    checked.map_err(|problem| match at {
         Some(ty) => locate_type(program, ty, problem),
         None => problem,
     })
 }
 fn locate_type(program: &Program, ty: usize, mut problem: Diagnostic) -> Diagnostic {
-    let mut best = 4usize;
-    for function in &program.functions {
-        let signature = function.result == ty
-            || function.locals.iter().take(function.params).any(|local| local.ty == ty);
-        for (index, instruction) in function.body.iter().enumerate() {
-            let made = instruction.op.destination()
-                .is_some_and(|local| function.locals.get(local).is_some_and(|local| local.ty == ty));
-            if !made && !(signature && index == 0) { continue; }
-            let file = instruction.file.unwrap_or(function.file);
-            let library = program.sources.get(file).is_some_and(|path| path.starts_with("library/"));
-            let rank = if library { 2usize } else { 0usize } + if made { 0usize } else { 1usize };
-            if rank < best {
-                best = rank;
-                place_at(&mut problem, instruction, file);
+    // Without a value of the type itself, take one that contains or refers to it.
+    let mut wanted = vec![false; program.types.len()];
+    wanted[ty] = true;
+    let mut best = 8usize;
+    locate_types(program, &wanted, 0usize, &mut best, &mut problem);
+    if best < 8usize { return problem; }
+    let mut grown = true;
+    while grown {
+        grown = false;
+        for (index, ty) in program.types.iter().enumerate() {
+            if !wanted[index] && declared_children(&ty.kind).iter().any(|child| wanted[*child]) {
+                wanted[index] = true;
+                grown = true;
             }
         }
     }
+    locate_types(program, &wanted, 4usize, &mut best, &mut problem);
     problem
+}
+fn locate_types(program: &Program, wanted: &[bool], base: usize, best: &mut usize, problem: &mut Diagnostic) {
+    let named = |ty: usize| wanted.get(ty).is_some_and(|wanted| *wanted);
+    for function in &program.functions {
+        let signature = named(function.result)
+            || function.locals.iter().take(function.params).any(|local| named(local.ty));
+        for (index, instruction) in function.body.iter().enumerate() {
+            let made = instruction.op.destination()
+                .is_some_and(|local| function.locals.get(local).is_some_and(|local| named(local.ty)));
+            if !made && !(signature && index == 0) { continue; }
+            let file = instruction.file.unwrap_or(function.file);
+            let library = program.sources.get(file).is_some_and(|path| path.starts_with("library/"));
+            let rank = base + if library { 2usize } else { 0usize } + if made { 0usize } else { 1usize };
+            if rank < *best {
+                *best = rank;
+                place_at(problem, instruction, file);
+            }
+        }
+    }
 }
 /// A generic library body can be refused because of the types that a program gives
 /// it. Report that at the nearest call in the program's own source, if there is one.

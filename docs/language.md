@@ -4090,6 +4090,18 @@ The independent interpreter uses its own typed heap, initialization/loan identit
 and call/control/drop stacks, checking actual references/tags independently.
 M_* indicates interpreter safety failure; R* indicates a program trap.
 
+### Size limits
+
+`check` refuses a type whose size does not fit the 64-bit address space (E_TYPE), also
+when the program only refers to the type. Two smaller limits belong to the native
+backend, so `check` and the interpreter accept the program and `build` refuses it with a
+located E_EMIT: the frame of one function, and the offset of a field that an instruction
+addresses, must stay below 2 GiB. Keep such data in a `Vec`.
+
+The interpreter keeps one cell for each element of an array or `Vec`, also for elements
+without size. `[(); 1099511627776]` costs nothing in native code. The interpreter fills
+memory with its cells until the host refuses more, and then traps with R0006.
+
 ### Stack ceiling
 
 A call that would take a stack past 256 MiB (268435456 bytes) traps with R0008 at

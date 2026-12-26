@@ -275,6 +275,9 @@ impl CheckedUnit {
         else { Binding { unit: self.interface.name.clone(), interface_identity: self.interface.identity.clone(), name: self.program.functions[function].name.clone() } }
     }
 }
+pub(crate) fn type_extents(types: &[ir::Type], at: &mut Option<usize>) -> Result<(), Diagnostic> {
+    layout::extents(types, &vec![false; types.len()], at).map(|_| ())
+}
 pub(crate) fn review_layouts(program: &ir::Program) -> Result<Vec<Layout>, Diagnostic> { layout::derive(program) }
 fn problem(message: &str) -> Diagnostic { super::error(1, "E_UNIT", message) }
 fn mapped(mapping: &[Option<usize>], index: usize) -> Result<usize, Diagnostic> {
