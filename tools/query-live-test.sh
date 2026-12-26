@@ -534,7 +534,7 @@ if [[ $mode != all ]]; then
     exit 0
 fi
 echo "ok query-live cases=$cases; expected=$expected complete (--cold)"
-expected=45
+expected=46
 
 # Comparing two questions with identical argv also checks command text, logical
 # page counts and the live cursor. No home or cache root forces a fresh read.
@@ -711,6 +711,23 @@ rm "$tree/side/mod.vva"
 catalog 0 "${project[@]}" --kind problems
 has 'current-check=passed'
 fresh_match "${project[@]}" --kind problems
+
+# A directory that does not exist is refused as without the cache, with what to correct.
+begin catalog-no-directory
+no_directory() {
+    local status=0
+    "$compiler" query "$@" --kind files > "$fixture/out" 2> "$fixture/error" || status=$?
+    [[ $status == 1 && ! -s "$fixture/out" ]] || fail "a missing directory was answered: query $*"
+    has 'E_QUERY_SOURCE' error
+    has 'fix: ' error
+    status=0
+    "$compiler" query "$@" --kind files --no-store > "$fixture/next.out" 2> "$fixture/next.error" || status=$?
+    [[ $status == 1 && ! -s "$fixture/next.out" ]] || fail "a missing directory was answered: query $* --no-store"
+    cmp "$fixture/error" "$fixture/next.error" || fail "refusals differ: query $*"
+}
+no_directory "$fixture/nowhere/main.vva" --library-dir "$lib"
+no_directory main.vva --source-dir "$fixture/nowhere" --library-dir "$lib"
+no_directory main.vva --source-dir "$tree" --library-dir "$fixture/nowhere"
 
 [[ $cases == "$expected" ]] || { echo "query-live ran $cases cases, expected $expected" >&2; exit 1; }
 echo "ok query-live cases=$cases; expected=$expected complete"

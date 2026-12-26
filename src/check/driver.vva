@@ -2688,17 +2688,22 @@ fn query_live(world: &mut World, options: &Options, stats: &mut Stats, memo: &mu
     if access.cache.is_some() {
         // A miss can already have read a prefix of the source. Keep those
         // bytes pinned through compilation under one transaction guard.
-        let stamps = structure::consistency::capture(world, options)?;
-        stats.mark("live_catalog_open")?;
-        if let Some(answer) = live_catalog::load(world, options, stats, memo, &mut access, &request) {
-            structure::consistency::verify(world, &stamps)?;
-            stats.count("live_catalog_reused", 1usize);
-            let output = answer?;
-            world.stdout().write(output.as_bytes());
-            stats.mark("semantic_query")?;
-            return Ok(0u8);
+        match structure::consistency::capture(world, options) {
+            Ok(stamps) => {
+                stats.mark("live_catalog_open")?;
+                if let Some(answer) = live_catalog::load(world, options, stats, memo, &mut access, &request) {
+                    structure::consistency::verify(world, &stamps)?;
+                    stats.count("live_catalog_reused", 1usize);
+                    let output = answer?;
+                    world.stdout().write(output.as_bytes());
+                    stats.mark("semantic_query")?;
+                    return Ok(0u8);
+                }
+                guard = Some(stamps);
+            }
+            // The compilation below meets the same problem and refuses with what to correct.
+            Err(_) => access.cache = None,
         }
-        guard = Some(stamps);
     }
     stats.count("live_catalog_reused", 0usize);
     let mut first_inputs = None;
