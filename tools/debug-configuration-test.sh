@@ -38,12 +38,21 @@ cat > "$work/source/configured.vva" <<'VVA'
 #[cfg(debug_assertions)] fn debug_only() {}
 #[cfg(not(debug_assertions))] fn release_only() {}
 configured_item!(generated);
+struct SelectedField {
+    #[cfg(debug_assertions)] debug: i64,
+    #[cfg(not(debug_assertions))] release: i64,
+}
+#[cfg(debug_assertions)]
+fn selected_field() -> i64 { SelectedField { debug: 29i64 }.debug }
+#[cfg(not(debug_assertions))]
+fn selected_field() -> i64 { SelectedField { release: 12i64 }.release }
 const CONFIGURATION: bool = cfg!(debug_assertions);
 macro_rules! forward_config { ($($tokens:tt)*) => { cfg!($($tokens)*) }; }
 pub fn probe() -> i64 {
     let debug_assertions = 99i64;
     let cfg = 0i64;
     assert_eq!(debug_assertions, 99i64);
+    assert_eq!(selected_field(), selected());
     assert_eq!(cfg, 0i64);
     assert_eq!(CONFIGURATION, cfg!(debug_assertions));
     assert!(cfg!(all()));
