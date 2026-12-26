@@ -2,7 +2,7 @@
 use super::*;
 use super::super::generic_check::BuiltinMethod;
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     pub(super) fn qualified_projection(
         &mut self, receiver: Variable, declaration: a::DeclarationId, arguments: &[Variable], member: &str, span: a::Span,
     ) -> Variable {
@@ -261,7 +261,7 @@ impl Infer<'_, '_> {
             let headers = self.trait_headers.clone();
             let mut seen: Vec<(a::DeclarationId, Vec<Variable>)> = Vec::new();
             let mut selected: Option<(usize, BTreeMap<String, Variable>)> = None;
-            for (target, declaration, trait_arguments, environment) in headers {
+            for Recorded { receiver: target, declaration, arguments: trait_arguments, environment } in headers {
                 if self.root(target) != root { continue; }
                 // The bound of a type parameter names its trait. It needs no import.
                 if !matches!(shape, Shape::Rigid(_)) && !self.names.trait_in_scope(scope, declaration, span) { continue; }

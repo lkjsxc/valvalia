@@ -5,7 +5,7 @@ use super::super::primitive_methods::{Receiver, adapted_rank, candidates};
 use super::super::generic_check::BuiltinMethod;
 use super::super::reference_methods::{Supplied, implemented_trait, authored, blanket_by_value, builtin_form, builtin_trait, competing, supplied, view_rank, universal_by_value};
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     /// The trait that several implementations of this method for the receiver
     /// share, if nothing else gives it the method. An own method, another trait
     /// or a match that is still undecided leaves the ordinary headers.
@@ -465,7 +465,7 @@ impl Infer<'_, '_> {
         if own.is_some_and(|own| own <= rank) { return Ok(None); }
         let mut found = Vec::new();
         if let Supplied::Inherent(form) = builtin { found.push(form); }
-        for (target, declaration, _, _) in self.trait_headers.clone() {
+        for Recorded { receiver: target, declaration, .. } in self.trait_headers.clone() {
             if self.definition.root(target) != self.definition.root(base) { continue; }
             let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
             for method in self.source.traits[owner].methods.clone() {

@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     pub(super) fn pattern_test_pending(&self, mut subject: Variable) -> bool {
         loop {
             match self.shape(subject) {

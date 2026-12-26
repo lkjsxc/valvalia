@@ -21,7 +21,7 @@ fn bare_name(source: &a::Program, ty: a::TypeId) -> Option<String> {
     }
 }
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     // Equal receiver structure shares its projection result. This comparison
     // creates no equations: different unknowns and opaque projections remain
     // different, and equality of outputs never constrains their receivers.
@@ -350,7 +350,7 @@ impl Infer<'_, '_> {
                 });
             }
             if rigid { self.declared_bounds.push((receiver, declaration, arguments.clone())); }
-            self.trait_headers.push((receiver, declaration, arguments, declared.clone()));
+            self.trait_headers.push(Recorded { receiver, declaration, arguments, environment: declared.clone() });
             for parent in &definition.bounds { pending.push((*parent, declared.clone())); }
         }
         Ok(())
@@ -389,7 +389,7 @@ impl Infer<'_, '_> {
             declared.insert(format!("Self::{}", associated.name), value);
         }
         self.declared_bounds.push((receiver, declaration, arguments.clone()));
-        self.trait_headers.push((receiver, declaration, arguments, declared.clone()));
+        self.trait_headers.push(Recorded { receiver, declaration, arguments, environment: declared.clone() });
         for parent in &definition.bounds {
             let mut names = declared.clone();
             self.trait_equations(receiver, "Self", *parent, &mut names, true)?;

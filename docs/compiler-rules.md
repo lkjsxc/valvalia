@@ -68,6 +68,18 @@ records project decisions.
  nominal/primitive heads are disjoint in coherence and concrete selection; symbolic
  heads cannot be classified by intrinsic spelling. For Self-RHS primitive inference,
  connect both operands/result when either input is known; do not default a literal chain across a still-unresolved method result.
+- Operand selection reads declarations only. At an operator or index site inference asks
+ `Declared::select` in `src/elaborate/selector.vva` and types the operand from the answer,
+ which depends on the item's headers, the program's declarations and the two operand types.
+ Headers recorded for calls and earlier uses stay out of reach: the view is sealed, made
+ once by `checked_item` before the body is visited, and holds no cell, and `Recorded` is
+ private to `definition_types`. Run `tools/selector-test.py COMPILER` after a change there. It
+ compares every way to make or use the sealed types with `tests/selector/doors.txt`, so
+ review a new line before adding it. That `select` reaches no host operation is checked only
+ there, in a copy that puts `#[authority()]` on it: the stored seed refuses library code below
+ that ceiling. Trusted without a check: the body of `select`, and
+ that `definition_types::header` types headers and never a body. Method, associated-type
+ and iteration lookups still read the recorded headers directly.
 - Library producer: partial declaration replay reparses authored impl spans. Keep
  replayed library impls as ordinary declarations until that replay reconstructs
  macro expansions explicitly.

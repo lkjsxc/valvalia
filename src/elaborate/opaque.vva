@@ -175,7 +175,7 @@ impl Compiler<'_> {
         // lowering prepares the returned closure's callable entry.
         let definition = match self.definition_types.remove(&index) {
             Some(definition) => definition,
-            None => super::definition_types::infer(self.source, &self.names,
+            None => super::selector::checked_item(self.source, &self.names,
                 &self.implementations, index, self.capture_references)?,
         };
         let mut definitions = BTreeMap::new(); definitions.insert(index, definition);
@@ -212,7 +212,7 @@ impl Compiler<'_> {
         self.prepare_associated(index, &mut substitutions)?;
         let definition = match self.definition_types.remove(&index) {
             Some(definition) => definition,
-            None => super::definition_types::infer(self.source, &self.names,
+            None => super::selector::checked_item(self.source, &self.names,
                 &self.implementations, index, self.capture_references)?,
         };
         let result = definition.result_type(self, &substitutions, span);

@@ -1,5 +1,5 @@
 //! Error recovery at the isolated, source-identity type-constraint boundary.
-use super::{a, definition_types};
+use super::{a, definition_types, selector};
 use std::collections::BTreeMap;
 
 pub(super) struct Report {
@@ -21,7 +21,7 @@ pub(super) fn infer_selected(
         if source.functions[index].body.is_none() {
             continue;
         }
-        match definition_types::infer(source, names, implementations, index, capture_references) {
+        match selector::checked_item(source, names, implementations, index, capture_references) {
             Ok(definition) => {
                 definitions.insert(index, definition);
             }

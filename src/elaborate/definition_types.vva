@@ -18,7 +18,9 @@ mod projection_equations;
 mod qualified_types;
 mod type_families;
 mod source_types;
+mod selection;
 mod semantic;
+pub(super) use source_types::builtin_atom;
 
 type Variable = usize;
 fn context(mut problem: a::Diagnostic, message: &str) -> a::Diagnostic {
@@ -115,7 +117,7 @@ impl Shape {
         matches!(self, Self::Atom(name) if integer_name(name))
     }
 }
-fn integer_name(name: &str) -> bool {
+pub(super) fn integer_name(name: &str) -> bool {
     matches!(
         name,
         "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "u128" | "i128" | "isize" | "usize"
@@ -645,7 +647,19 @@ enum Obligation {
         span: a::Span,
     },
 }
-struct Infer<'a, 'b> {
+/// A trait that a type has: a bound of the item, or what a call or another use
+/// needed. The type stays private, so the selector cannot take one.
+#[derive(Clone)]
+struct Recorded {
+    receiver: Variable,
+    declaration: a::DeclarationId,
+    arguments: Vec<Variable>,
+    /// What the parameters and associated types of the trait mean here.
+    environment: BTreeMap<String, Variable>,
+}
+struct Infer<'a, 'b, 'd> {
+    /// Chooses operands from declarations alone. The header pass has none yet.
+    declared: Option<&'d super::selector::Declared<'d>>,
     source_function: usize,
     capture_references: bool,
     capture_frames: Vec<closures::Frame>,
@@ -659,7 +673,7 @@ struct Infer<'a, 'b> {
     projection_bindings: BTreeMap<Variable, a::Span>,
     /// By type, the obligations whose associated type it is.
     projected_by: Vec<Vec<usize>>,
-    trait_headers: Vec<(Variable, a::DeclarationId, Vec<Variable>, BTreeMap<String, Variable>)>,
+    trait_headers: Vec<Recorded>,
     /// Bounds of selected implementations that were read to type a literal.
     literal_bounds_read: Vec<(usize, Variable, Vec<Variable>)>,
     /// Bounds the checked item states itself, not those a callee requires.
@@ -706,7 +720,7 @@ struct JumpTarget {
     condition: bool,
     has_break: bool,
 }
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     fn enter(&mut self, label: Option<String>, result: Variable, takes_value: bool, block: bool) {
         self.loops.push(JumpTarget { label, result, takes_value, block, condition: false, has_break: false });
     }
@@ -1699,7 +1713,7 @@ impl Infer<'_, '_> {
                 }
                 return Ok(false);
             }
-            for (target, declaration, _, _) in &self.trait_headers {
+            for Recorded { receiver: target, declaration, .. } in &self.trait_headers {
                 if *declaration == owner && self.definition.root(*target) == self.definition.root(receiver) {
                     return Ok(true);
                 }
@@ -3854,15 +3868,47 @@ impl Infer<'_, '_> {
     }
 }
 
-pub(super) fn infer(
-    source: &a::Program,
-    names: &crate::resolve::Resolver<'_>,
-    implementations: &crate::generics::ImplementationIndex,
-    index: usize,
-    capture_references: bool,
-) -> Result<DefinitionTypes> {
+fn plain(generics: &[a::GenericParam], predicates: &[a::WherePredicate]) -> bool {
+    for parameter in generics { if !parameter.bounds.is_empty() { return false; } }
+    predicates.is_empty()
+}
+/// Whether no header of this item writes a bound.
+fn unbounded(source: &a::Program, index: usize) -> bool {
+    let function = &source.functions[index];
+    if !plain(&function.generics, &function.predicates) { return false; }
+    match source.function_owner(a::FunctionId { index }) {
+        a::FunctionOwner::Implementation(owner) => {
+            let implementation = &source.impls[owner.index];
+            implementation.trait_ty.is_none() && plain(&implementation.generics, &implementation.predicates)
+        }
+        // Self has the trait itself and its supertraits.
+        a::FunctionOwner::Trait(_) => false,
+        a::FunctionOwner::Free => true,
+    }
+}
+
+/// What the headers of one item state. This pass never sees its body.
+pub(super) fn header(source: &a::Program, names: &crate::resolve::Resolver<'_>,
+    implementations: &crate::generics::ImplementationIndex, index: usize) -> Result<super::selector::Header> {
+    if unbounded(source, index) { return Ok(super::selector::Header::empty()); }
+    let (header, _) = item(source, names, implementations, index, false, None)?;
+    Ok(header)
+}
+
+/// Type a body. Only `selector::checked_item` calls this, with the view it made.
+pub(super) fn infer(source: &a::Program, names: &crate::resolve::Resolver<'_>,
+    implementations: &crate::generics::ImplementationIndex, index: usize, capture_references: bool,
+    declared: &super::selector::Declared<'_>) -> Result<DefinitionTypes> {
+    let (_, definition) = item(source, names, implementations, index, capture_references, Some(declared))?;
+    Ok(definition.expect("a body pass types its item"))
+}
+
+fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
+    implementations: &crate::generics::ImplementationIndex, index: usize, capture_references: bool,
+    declared: Option<&super::selector::Declared<'_>>) -> Result<(super::selector::Header, Option<DefinitionTypes>)> {
     let function = source.functions[index].clone();
     let mut inference = Infer {
+        declared,
         source_function: index,
         capture_references,
         capture_frames: Vec::new(),
@@ -3979,6 +4025,10 @@ pub(super) fn infer(
     inference.predicate_equations(&function.predicates, &mut environment, true)?;
     inference.waiting_member_bounds()?;
     inference.environment = environment.clone();
+    if declared.is_none() {
+        inference.solve()?;
+        return Ok((inference.stated(), None));
+    }
     inference.result = if let Some(form) = source.impl_traits.get(&function.result) {
         if form.result == Some(index) {
             let result = inference.unknown();
@@ -4006,7 +4056,7 @@ pub(super) fn infer(
             .coerce(body, result, function.span)
             .map_err(|problem| context(problem, "function result type differs"))?;
     }
-    inference.finish()
+    Ok((super::selector::Header::empty(), Some(inference.finish()?)))
 }
 
 pub(super) fn assert_reference_capture_recording(
@@ -4037,6 +4087,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
         .unwrap();
     for capture_references in vec![false, true] {
         let mut inference = Infer {
+            declared: None,
             source_function: index,
             capture_references,
             capture_frames: Vec::new(),

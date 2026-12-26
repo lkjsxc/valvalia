@@ -20,7 +20,7 @@ pub(super) struct Frame {
     pub(super) captures: BTreeMap<usize, Capture>,
 }
 
-impl Infer<'_, '_> {
+impl Infer<'_, '_, '_> {
     pub(super) fn function_item(&mut self, index: usize, path: &a::Path, span: a::Span) -> Result<Variable> {
         let function = self.source.functions[index].clone();
         if !path.bindings.is_empty() {

@@ -23,7 +23,16 @@ enum Work {
     Function(usize, a::CallableForm),
 }
 
-impl Infer<'_, '_> {
+/// A name without a declaration that is a type by itself.
+pub(in super::super) fn builtin_atom(name: &str) -> bool {
+    integer_name(name) || matches!(name,
+        "bool" | "char" | "f32" | "f64" | "str" | "World" | "Arguments" | "Environment" | "ExitStatus" | "Stdout" |
+        "Stdin" | "Stderr" | "Directory" | "ReadDirectory" | "ReadFile" | "Image" | "Channel" | "Worker" |
+        "ReadRegion" | "ForeignCommand" | "ForeignSession" | "NullDevice" | "File" | "Process" | "Clock" | "Child" |
+        "Listener" | "Connector" | "TcpPort" | "TemporaryFiles" | "Readiness" | "Threads" | "Entropy" | "Stop")
+}
+
+impl Infer<'_, '_, '_> {
     pub(super) fn dimension_call(&mut self, call: &crate::dimension_syntax::Call,
         bindings: &BTreeMap<String, Variable>, scope: a::ModuleId, span: a::Span) -> Result<Variable> {
         self.staged_call(call, bindings, scope, span, false)
@@ -178,34 +187,7 @@ impl Infer<'_, '_> {
                                 values.push(if hidden_constant { self.blocked() } else { value });
                                 continue;
                             }
-                            if integer_name(&path.name)
-                                || matches!(
-                                    path.name.as_str(),
-                                    "bool"
-                                        | "char"
-                                        | "f32" | "f64"
-                                        | "str"
-                                        | "World"
-                                        | "Arguments"
-                                        | "Environment"
-                                        | "ExitStatus"
-                                        | "Stdout"
-                                        | "Stdin"
-                                        | "Stderr"
-                                        | "Directory" | "ReadDirectory" | "ReadFile" | "Image" | "Channel" | "Worker" | "ReadRegion" | "ForeignCommand" | "ForeignSession" | "NullDevice"
-                                        | "File"
-                                        | "Process"
-                                        | "Clock"
-                                        | "Child"
-                                        | "Listener"
-                                        | "Connector"
-                                        | "TcpPort"
-                                        | "TemporaryFiles"
-                                        | "Readiness"
-                                        | "Threads" | "Entropy"
-                                        | "Stop"
-                                )
-                            {
+                            if builtin_atom(&path.name) {
                                 values.push(self.atom(&path.name));
                                 continue;
                             }
