@@ -1,0 +1,5 @@
+// expect: reject E_IMPORT
+// witness: {"rustAccept":false,"rustCode":"E0603"}
+extern crate std as hosted;
+use hosted::vec::Box;
+pub fn probe() -> usize { 1 }
