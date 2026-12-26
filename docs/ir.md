@@ -1822,7 +1822,17 @@ this is the referent named by the slot, with the cut after its last dereference.
 - **Call.** The input must resolve to one exact holder: a local leaf or a slot of
   the caller. The holder's loan is divided at the call's instruction position.
   The holder keeps side zero, and each taken leaf gets a side of its own. This
-  happens before any other leaf of the contract is resolved.
+  happens before any other leaf of the contract is resolved. A holder that names a
+  whole view and an earlier part of it, as after a loop, first drops the part: what
+  overlaps the part overlaps the whole.
+
+A signature can leave the slot open. The view of `Option<I::Item>` lies below `I`
+itself when `I = &mut J`, and a pair of iterators has two slots. Contract refinement
+then names the slot that the body takes from, only among the places of the type family
+that the signature shows: a leaf with a
+[named region](../tests/conformance/taken/reject_wrong_slot.vva) keeps its declared
+slot. The refined contract is a claim like any other. Refinement also makes the contract
+of `&mut T -> &mut T` exact when the body returns the whole view.
 
 A destructor may advance a slot behind a reference of its value. It declares
 nothing: what the slot keeps is part of what it held, which the caller's record

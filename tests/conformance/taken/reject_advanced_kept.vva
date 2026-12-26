@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// The item still lives where the vector grows. rustc gives E0499.
+pub fn probe() -> i32 {
+    let mut items = vec![1, 2, 3];
+    let mut each = items.iter_mut();
+    let first = each.next().unwrap();
+    while let Some(item) = each.next() { *item += 1; }
+    items.push(4);
+    *first
+}

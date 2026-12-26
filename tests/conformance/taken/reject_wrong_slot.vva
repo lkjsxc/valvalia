@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// The signature gives the item one region. The body takes it from the other one.
+struct Two<'a, 'b> { a: std::slice::IterMut<'a, i32>, b: std::slice::IterMut<'b, i32> }
+impl<'a, 'b> Two<'a, 'b> { fn step(&mut self) -> Option<&'a mut i32> { self.b.next() } }
+pub fn probe() -> i32 { let (mut x, mut y) = ([1], [2]); let mut two = Two { a: x.iter_mut(), b: y.iter_mut() }; *two.step().unwrap() }

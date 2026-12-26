@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// The item has the region of the outer reference, so the iterator behind it stays lent.
+use std::slice::IterMut;
+struct Lent<'a, 'b> { inner: &'a mut IterMut<'b, i32> }
+impl<'a, 'b> Iterator for Lent<'a, 'b> { type Item = &'a mut i32; fn next(&mut self) -> Option<&'a mut i32> { self.inner.next() } }
+pub fn probe() -> i32 { let mut v = vec![1, 2]; let mut each = v.iter_mut();
+    let item = Lent { inner: &mut each }.next().unwrap(); each.next(); *item }
