@@ -1620,7 +1620,11 @@ impl Compiler<'_> {
                             }
                             if !leaf.mutable && candidate.mutable && families.withholds(label) { continue; }
                             let (supplied, ties) = match &members {
-                                Some(members) => (members.supplies(label, &leaf.label), members.ties(label, &leaf.label)),
+                                Some(members) => {
+                                    let apart = !leaf.mutable && matches!(label, Label::Parameter(_, _) | Label::Associated(_, _))
+                                        && self.names_views(locals[candidate.input.index].ty, &candidate.input, &inventory);
+                                    (members.supplies(label, &leaf.label, apart), members.ties(label, &leaf.label))
+                                }
                                 None => (true, false),
                             };
                             let apart = !leaf.mutable && !supplied;
