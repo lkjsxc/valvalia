@@ -239,12 +239,36 @@ impl Compiler<'_> {
     }
 }
 
+pub(super) enum ParameterConstant {
+    Defined(usize),
+    Bound(usize, TraitIdentity, String, usize),
+}
+
 impl Builder<'_, '_> {
     /// `<A as Trait>::NAME` with a type-parameter or Self receiver: a rigid
     /// receiver reads the bound's declared value, and a concrete instance uses
     /// its implementation's constant with the ordinary inert initializer.
     pub(super) fn parameter_trait_constant(&mut self, path: &a::Path, span: a::Span)
         -> Result<Option<(usize, usize)>> {
+        match self.parameter_constant_source(path, span)? {
+            None => Ok(None),
+            Some(ParameterConstant::Defined(index)) => Ok(Some(self.associated_constant(index)?)),
+            Some(ParameterConstant::Bound(receiver, identity, name, ty)) =>
+                Ok(Some(self.read_constant_contract(receiver, &identity, &name, ty, false, span))),
+        }
+    }
+
+    pub(super) fn read_constant_contract(&mut self, receiver: usize, identity: &TraitIdentity,
+        name: &str, ty: usize, address: bool, span: a::Span) -> (usize, usize) {
+        let result = if address { self.compiler.reference(ty, false) } else { ty };
+        let function = self.compiler.constant_contract(receiver, identity, name, result, address, span);
+        let dst = self.temp(result);
+        self.emit(ir::Op::Call { dst, function, args: Vec::new() }, span.line);
+        (dst, result)
+    }
+
+    pub(super) fn parameter_constant_source(&mut self, path: &a::Path, span: a::Span)
+        -> Result<Option<ParameterConstant>> {
         let Some(qualification) = path.qualification.clone() else { return Ok(None); };
         if qualification.trait_ty.is_none() || path.declaration.is_some() { return Ok(None); }
         let name = match path.name.rfind("::") { Some(at) => path.name[at + 2usize..].to_string(), None => path.name.clone() };
@@ -263,10 +287,7 @@ impl Builder<'_, '_> {
             let mut environment = BTreeMap::new();
             environment.insert("Self".to_string(), receiver);
             let ty = self.compiler.resolve(declared, &environment)?;
-            let function = self.compiler.constant_contract(receiver, &identity, &name, ty, span);
-            let dst = self.temp(ty);
-            self.emit(ir::Op::Call { dst, function, args: Vec::new() }, span.line);
-            return Ok(Some((dst, ty)));
+            return Ok(Some(ParameterConstant::Bound(receiver, identity, name, ty)));
         }
         if !self.compiler.satisfies_identity(receiver, &identity) {
             return Err(err(span, "E_TRAIT", "trait constant receiver lacks its declared trait bound"));
@@ -279,7 +300,7 @@ impl Builder<'_, '_> {
         }
         let selected = selected.ok_or_else(||
             err(span, "E_TRAIT", "no exact implementation supplies this required trait constant"))?;
-        Ok(Some(self.associated_constant(selected)?))
+        Ok(Some(ParameterConstant::Defined(selected)))
     }
 
     pub(super) fn associated_constant(&mut self, index: usize) -> Result<(usize, usize)> {
