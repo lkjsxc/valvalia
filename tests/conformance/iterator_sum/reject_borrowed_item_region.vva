@@ -1,0 +1,13 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0308"}
+use std::iter::Sum;
+struct Row(usize);
+struct Total(usize);
+impl<'a> Sum<&'a Row> for Total {
+    fn sum<I: Iterator<Item = &'static Row>>(rows: I) -> Self {
+        let mut n = 0;
+        for row in rows { n += row.0; }
+        Total(n)
+    }
+}
+pub fn probe() -> usize { 0 }
