@@ -1,5 +1,6 @@
-// expect: reject E_PARSE
-// witness: {"rustAccept":true}
+// expect: value 42
+// witness: {}
+// The inherent function goes before the trait of the program, as in Rust.
 trait Shadow {
     fn rotate_left(value: u32, count: u32) -> i64;
 }
