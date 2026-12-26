@@ -1321,6 +1321,9 @@ impl Infer<'_, '_> {
         }
         match (self.shape(from), self.shape(to)) {
             (Some(Shape::Ref(_, _) | Shape::Box(_)), None) => true,
+            // An enclosing annotation or an earlier argument may supply the
+            // interface for Box<T>. Leave T open until those equations run.
+            (Some(Shape::Box(_)), Some(Shape::Box(target))) => self.shape(target).is_none(),
             // In `v.iter().filter(|p| test(p))` the adaptor passes `&&T` to a
             // function of `&T`. Its signature decides before this argument does.
             // A use of a named value converts it at that use. It never tells
