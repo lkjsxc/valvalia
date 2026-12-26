@@ -1,0 +1,8 @@
+// expect: reject E_TYPE
+// Only a tuple expression coerces by its parts, not a tuple that is already made.
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    let made = (&text, 1);
+    let wanted: (&str, i32) = made;
+    wanted.0.len()
+}
