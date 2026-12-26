@@ -1,5 +1,6 @@
 // expect: value 0
 // A reference in a tuple ends with its last use, although another field is dropped later.
+// What a view in that other field points into stays until then (x_).
 // N(d, l) appends the digit d to the log when it is dropped, t(l, d) at once. The logs are
 // those of rustc 1.101, edition 2024. The value is the first line that differs.
 use std::cell::Cell;
@@ -37,6 +38,21 @@ fn w_cell(l: &Cell<u64>) { let c=std::cell::RefCell::new(1u64);let v=2u64;let p=
 fn w_match_loop(l: &Cell<u64>) { let mut v=vec![1u64,2,3];while match (v.last(),N(1,l)){(Some(x),_)=>*x>1,_=>false}{v.pop();t(l,v.len() as u64);} }
 fn w_while_let(l: &Cell<u64>) { let mut v=vec![1u64,2];while let (Some(x),_)=(v.pop(),N(1,l)){t(l,x+4);} }
 fn w_continue(l: &Cell<u64>) { let mut v=0u64;for i in 0u64..3{let p=(&mut v,N(1,l));*p.0+=1;if i==1{continue;}v+=1;t(l,v);} }
+struct Q<'a>(&'a &'a u64,&'a Cell<u64>);
+impl Drop for Q<'_>{fn drop(&mut self){t(self.1,**self.0);}}
+struct T(u64);
+impl T{fn go(&self,l:&Cell<u64>){let me=self;let p=((N(1,l),&me),&self.0);t(l,*p.1);}}
+fn x_nested(l: &Cell<u64>) { let k=3u64;let v=&k;let p=((N(1,l),&v),&k);t(l,*p.1); }
+fn x_reads(l: &Cell<u64>) { let k=3u64;let v=&k;let p=(Q(&v,l),&k);t(l,*p.1); }
+fn x_match(l: &Cell<u64>) { let k=3u64;let v=&k;match (Q(&v,l),&k){(_,r)=>t(l,*r)};t(l,8); }
+fn x_for(l: &Cell<u64>) { for x in [1u64,2].iter(){let p=((N(1,l),&x),x);t(l,*p.1);} }
+fn x_guard(l: &Cell<u64>) { let c=std::cell::RefCell::new(3u64);let h=(&c,1u64);let m=4u64;let p=((h.0.borrow_mut(),&h),&m);t(l,*p.1); }
+fn x_moved(l: &Cell<u64>) { let k=3u64;let v=&k;let p=((N(1,l),&v),&k);drop(p);t(l,5); }
+fn x_mut(l: &Cell<u64>) { let mut k=3u64;let m=4u64;let mut v=&mut k;let p=((N(1,l),&mut v),&m);t(l,*p.1); }
+fn x_vec(l: &Cell<u64>) { let k=3u64;let v=vec![&k];let p=((N(1,l),&v),&k);t(l,*p.1); }
+fn x_self(l: &Cell<u64>) { T(4).go(l); }
+fn x_owner(l: &Cell<u64>) { let k=3u64;let v=(N(2,l),&k);let p=((N(1,l),&v),&k);t(l,*p.1); }
+fn x_both(l: &Cell<u64>) { let k=3u64;let v=&k;let mut m=4u64;let p=(Q(&v,l),&mut m);*p.1=5;m+=1;t(l,m); }
 pub fn probe() -> u64 {
     let l = Cell::new(0u64);
     l.set(0); v_tuple(&l); if l.get() != 618 { return 1; }
@@ -69,5 +85,16 @@ pub fn probe() -> u64 {
     l.set(0); w_match_loop(&l); if l.get() != 12111 { return 28; }
     l.set(0); w_while_let(&l); if l.get() != 61511 { return 29; }
     l.set(0); w_continue(&l); if l.get() != 21151 { return 30; }
+    l.set(0); x_nested(&l); if l.get() != 31 { return 31; }
+    l.set(0); x_reads(&l); if l.get() != 33 { return 32; }
+    l.set(0); x_match(&l); if l.get() != 338 { return 33; }
+    l.set(0); x_for(&l); if l.get() != 1121 { return 34; }
+    l.set(0); x_guard(&l); if l.get() != 4 { return 35; }
+    l.set(0); x_moved(&l); if l.get() != 15 { return 36; }
+    l.set(0); x_mut(&l); if l.get() != 41 { return 37; }
+    l.set(0); x_vec(&l); if l.get() != 31 { return 38; }
+    l.set(0); x_self(&l); if l.get() != 41 { return 39; }
+    l.set(0); x_owner(&l); if l.get() != 312 { return 40; }
+    l.set(0); x_both(&l); if l.get() != 63 { return 41; }
     0
 }

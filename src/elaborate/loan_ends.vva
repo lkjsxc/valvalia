@@ -258,6 +258,8 @@ fn depth(op: &Op) -> usize {
 struct Finder<'a> {
     body: &'a [ir::Instruction],
     kinds: &'a [u8],
+    /// Values whose references end early while another field keeps a view.
+    keepers: &'a BTreeSet<usize>,
     tracked: &'a Facts,
     pairs: Vec<usize>,
     needs: Needs<'a>,
@@ -432,11 +434,17 @@ impl Finder<'_> {
             _ => false,
         };
         // The scope's own drop of a silent local is optional, so it is no use.
-        if !whole_drop(op).is_some_and(|local| self.kinds[local] != 0u8) {
-            let mut uses = Vec::new();
-            mentions(op, &mut uses);
-            self.add(&uses, dying);
+        // That of a keeper drops the view it kept, so what it points into is used.
+        let mut uses = Vec::new();
+        match whole_drop(op) {
+            Some(local) if self.kinds[local] != 0u8 => {
+                if self.keepers.contains(&local) {
+                    if let Some(parents) = self.needs.parents.get(&local) { uses.extend_from_slice(parents); }
+                }
+            }
+            _ => mentions(op, &mut uses),
         }
+        self.add(&uses, dying);
         if let Some(local) = defined(op) {
             if self.tracked.at(local) {
                 if self.needs.count[local] == 0usize { dying.push(local); }
@@ -446,11 +454,11 @@ impl Finder<'_> {
     }
 }
 
-fn find_ends(body: &[ir::Instruction], kinds: &[u8], tracked: &Facts,
+fn find_ends(body: &[ir::Instruction], kinds: &[u8], keepers: &BTreeSet<usize>, tracked: &Facts,
     parents: &BTreeMap<usize, Vec<usize>>, meets: &Meets, checks: &BTreeMap<usize, Vec<usize>>) -> Ends {
     let needs = Needs { parents, live: Facts::new(kinds.len()), needed: Facts::new(kinds.len()), count: vec![0usize; kinds.len()] };
     let ends = Ends { after: vec![Vec::new(); body.len()], before: vec![Vec::new(); body.len()], heads: BTreeMap::new() };
-    let mut finder = Finder { body, kinds, tracked, pairs: pairs(body), needs, meets, edges: BTreeMap::new(), quiet: BTreeSet::new(), regions: Vec::new(), ends, traps: false };
+    let mut finder = Finder { body, kinds, keepers, tracked, pairs: pairs(body), needs, meets, edges: BTreeMap::new(), quiet: BTreeSet::new(), regions: Vec::new(), ends, traps: false };
     let mut next = body.len();
     while next > 0usize {
         let at = next - 1usize;
@@ -680,6 +688,14 @@ impl Builder<'_, '_> {
         }
         references
     }
+    /// Whether a field beside these references holds a view as well.
+    fn keeps_view(&self, ty: usize, references: &[usize]) -> bool {
+        let ir::TypeKind::Struct { fields, .. } = &self.compiler.types[ty].kind else { return false; };
+        for (index, field) in fields.iter().enumerate() {
+            if !references.contains(&index) && self.compiler.has_view(field.ty) { return true; }
+        }
+        false
+    }
     /// Finish a lowered body: decide where each silent holder ends.
     pub(super) fn end_loans(&mut self) -> Result<()> {
         array_drop_order::refuse_optional_drop(&self.compiler.types, self.function)?;
@@ -691,6 +707,7 @@ impl Builder<'_, '_> {
         let mut known: BTreeMap<usize, u8> = BTreeMap::new();
         let mut kinds = vec![0u8; count];
         let mut captures: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut keepers = BTreeSet::new();
         let mut any = false;
         for local in 0usize..count {
             // A parameter's own referent has no other name here, so its loan
@@ -707,7 +724,11 @@ impl Builder<'_, '_> {
                     kind
                 }
             };
-            if kind == CAPTURES { captures.insert(local, self.reference_fields(ty)); }
+            if kind == CAPTURES {
+                let fields = self.reference_fields(ty);
+                if self.keeps_view(ty, &fields) { keepers.insert(local); }
+                captures.insert(local, fields);
+            }
             any |= kind != 0u8;
             kinds[local] = kind;
         }
@@ -720,7 +741,7 @@ impl Builder<'_, '_> {
         let checks = self.scoped_body.checked_locals();
         let body = std::mem::replace(&mut self.function.body, Vec::new());
         let meets = self.meets(&body, &kinds, &written);
-        let ends = find_ends(&body, &kinds, &tracked, &parents, &meets, &checks);
+        let ends = find_ends(&body, &kinds, &keepers, &tracked, &parents, &meets, &checks);
         let placer = Placer { kinds: &kinds, parents: &parents, captures: &captures, ends: &ends,
             emptied: BTreeMap::new(), state: None, frames: Vec::new(), body: Vec::new() };
         let (body, moved) = place_ends(body, self.function.params, placer);
