@@ -1508,7 +1508,14 @@ leaves the token live, as does an ordinary scalar field read. Dropping a live to
 replacing its attached payload raises `E_OBLIGATION`. An extracted shell can
 be destroyed.
 
-Sealed structs, tuples and affine enums can carry linear owners. `Vec<T>`
+Sealed structs, tuples, fixed arrays and affine enums can carry linear owners.
+A by-value [loop over an array or vector](../tests/conformance/linear_loans/ordered_loop.vva)
+transfers each element in source order. Each path through the body must
+settle or transfer that element. An early exit such as
+[`break`](../tests/conformance/linear_loans/unfinished_loop.vva) cannot discard
+the remaining elements. The loop builds a reversed vector and pops from it
+until it sees `None`. This may allocate storage for the whole sequence.
+`Vec<T>`
 transfers them with `push` and `pop`. A vector can be dropped after `Vec::new()`
 or after control flow observes `None` from a pop of that exact local vector,
 as in `while let Some(ticket) = queue.pop() { settle(ticket); }`.

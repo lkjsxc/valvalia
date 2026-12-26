@@ -2127,3 +2127,10 @@ impl<A, E, V: FromIterator<A>> FromIterator<Result<A, E>> for Result<V, E> {
         Result::Ok(<V as FromIterator<A>>::from_iter(Items(owned(items))))
     }
 }
+
+/// Move each owner once into a stack for a source-order consuming loop.
+pub fn __valvalia_reverse<T: ?Drop>(mut input: Vec<T>) -> Vec<T> {
+    let mut output = Vec::new();
+    while let Some(item) = input.pop() { output.push(item); }
+    output
+}

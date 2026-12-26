@@ -1334,6 +1334,10 @@ impl Compiler<'_> {
         self.intern(String::new(), ir::TypeKind::Ref { inner, mutable })
     }
     fn has_view(&self, ty: usize) -> bool {
+        self.contains_owner_or_view(ty, false)
+    }
+    // Follow owned fields only. A reference to an owner never transfers it.
+    fn contains_owner_or_view(&self, ty: usize, owner: bool) -> bool {
         let mut todo = vec![ty];
         let mut seen = BTreeSet::new();
         while let Some(t) = todo.pop() {
@@ -1341,9 +1345,9 @@ impl Compiler<'_> {
                 continue;
             }
             match &self.types[t].kind {
-                ir::TypeKind::Ref { .. } | ir::TypeKind::Slice { .. } | ir::TypeKind::Guard { .. } => {
-                    return true
-                }
+                ir::TypeKind::Ref { .. } | ir::TypeKind::Slice { .. } | ir::TypeKind::Guard { .. }
+                    if !owner => return true,
+                ir::TypeKind::Struct { must_consume: true, .. } if owner => return true,
                 ir::TypeKind::Struct { fields, .. } => {
                     for f in fields {
                         todo.push(f.ty);
@@ -4570,7 +4574,10 @@ impl Builder<'_, '_> {
             exits: Vec::new(),
         });
         self.emit(ir::Op::Loop, line);
-        if let Some(condition) = condition {
+        // The collection expansion supplies a literal true condition. A
+        // synthetic exit here would bypass the proof of exhaustion by pop.
+        // Preserve every exit from the body, including an early break.
+        if let Some(condition) = condition.filter(|id| !self.inferred.draining.contains(id)) {
             let (c, _) = self.expr(condition, Some(ir::BOOL))?;
             // Condition temporaries finish on both edges, before the body or
             // exit. In particular, index locals and owned method receivers
@@ -4932,6 +4939,52 @@ impl Builder<'_, '_> {
         }
         Ok(())
     }
+    fn vector_from_array(&mut self, value: (usize, usize), reverse: bool, span: a::Span) -> Result<(usize, usize)> {
+        let line = span.line;
+        let (inner, len) = match self.compiler.types[value.1].kind {
+            ir::TypeKind::Array { inner, len } => (inner, len),
+            _ => return Err(err(span, "E_TYPE", "Vec::from_array requires one fixed array")),
+        };
+        let ty = self.compiler.intern(String::new(), ir::TypeKind::Vec { inner });
+        let dst = self.local(ty, "$array_items", true);
+        self.emit(ir::Op::Intrinsic { dst, name: ir::IntrinsicOp::VecNew, args: Vec::new() }, line);
+        // This producer expansion carries no ownership authority. Every
+        // slot transfer and the final shell cleanup is checked as ordinary IR.
+        for offset in 0..len {
+            let index = if reverse { len - offset - 1usize } else { offset };
+            let item = self.read(ir::Place { local: value.0,
+                projections: vec![ir::Projection::Field(index)] }, line)?.0;
+            let receiver = self.borrow(ir::Place::local(dst), true, line)?.0;
+            let unit = self.temp(ir::UNIT);
+            self.emit(ir::Op::Intrinsic { dst: unit, name: ir::IntrinsicOp::VecPush,
+                args: vec![receiver, item] }, line);
+            self.emit(ir::Op::Drop { place: ir::Place::local(unit) }, line);
+        }
+        self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, line);
+        Ok((dst, ty))
+    }
+    /// The generated loop owns a reversed vector. A pop from this exact local
+    /// gives the checker its normal emptiness proof only on the None edge.
+    fn drain_sequence(&mut self, expression: usize, argument: usize, span: a::Span) -> Result<(usize, usize)> {
+        let value = self.expr(argument, None)?;
+        match self.compiler.types[value.1].kind {
+            ir::TypeKind::Array { .. } => self.vector_from_array(value, true, span),
+            ir::TypeKind::Vec { inner } => {
+                let mut substitutions = BTreeMap::new();
+                substitutions.insert("T".to_string(), inner);
+                self.source_library_call("iter", "__valvalia_reverse", substitutions, vec![value.0], span)
+            }
+            ir::TypeKind::Ref { mutable: true, .. } => {
+                let Some(&ty) = self.inferred.expressions.get(&expression) else {
+                    return Err(err(span, "E_TYPE", "cannot infer loop item"));
+                };
+                let dst = self.temp(ty);
+                self.emit(ir::Op::Intrinsic { dst, name: ir::IntrinsicOp::VecPop, args: vec![value.0] }, span.line);
+                Ok((dst, ty))
+            }
+            _ => Err(err(span, "E_TYPE", "expected an owned sequence or its cursor")),
+        }
+    }
     fn call(
         &mut self,
         expression: a::ExprId,
@@ -5122,26 +5175,7 @@ impl Builder<'_, '_> {
                 return Err(err(span, "E_TYPE", "Vec::from_array requires one fixed array"));
             }
             let value = self.expr(args[0], None)?;
-            let (inner, len) = match self.compiler.types[value.1].kind {
-                ir::TypeKind::Array { inner, len } => (inner, len),
-                _ => return Err(err(span, "E_TYPE", "Vec::from_array requires one fixed array")),
-            };
-            let ty = self.compiler.intern(String::new(), ir::TypeKind::Vec { inner });
-            let dst = self.local(ty, "$array_items", true);
-            self.emit(ir::Op::Intrinsic { dst, name: ir::IntrinsicOp::VecNew, args: Vec::new() }, line);
-            // This producer expansion carries no ownership authority. Every
-            // slot transfer and the final shell cleanup is checked as ordinary IR.
-            for index in 0..len {
-                let item = self.read(ir::Place { local: value.0,
-                    projections: vec![ir::Projection::Field(index)] }, line)?.0;
-                let receiver = self.borrow(ir::Place::local(dst), true, line)?.0;
-                let unit = self.temp(ir::UNIT);
-                self.emit(ir::Op::Intrinsic { dst: unit, name: ir::IntrinsicOp::VecPush,
-                    args: vec![receiver, item] }, line);
-                self.emit(ir::Op::Drop { place: ir::Place::local(unit) }, line);
-            }
-            self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, line);
-            return Ok((dst, ty));
+            return self.vector_from_array(value, false, span);
         }
         // The source library's slice::from_ref and from_mut view one value.
         if path.declaration.is_none() && path.name == "Vec::__valvalia_one_element" {
@@ -5423,6 +5457,9 @@ impl Builder<'_, '_> {
                 }
             }
         };
+        if self.inferred.draining.contains(&expression) {
+            return self.drain_sequence(expression, args[0], span);
+        }
         if self.inferred.direct_iterators.contains(&expression) {
             // Retain the definition's choice across monomorphization. The
             // surrounding match owns this value for the lifetime of the loop.
