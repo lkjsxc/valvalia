@@ -1,0 +1,3 @@
+// expect: reject E_BORROW
+fn leaves() -> &'static mut i64 { &mut 7 }
+pub fn probe() -> i64 { *leaves() }

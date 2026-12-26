@@ -1072,7 +1072,8 @@ parameter or field), a constant behind `&` is image data and the reference may b
 from scalar literals, operators, tuples, arrays, plain structs and named constants
 ([cases](../tests/conformance/let_temporaries/constant_leaves.vva)). An enum value such as
 `&None`, a constant that holds a reference and an associated constant still end with
-their block, which Rust does not require.
+their block, which Rust does not require. So does a constant that a method call borrows
+without a written `&`, as in `[1, 2].get(0)`.
 
 In a `let`, the operand of a `&` that the initializer returns directly or inside a
 tuple, array, struct, block tail or constructor call such as `Some(&x())`, and a value bound by

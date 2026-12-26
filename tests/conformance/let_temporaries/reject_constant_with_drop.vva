@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+struct Noisy { x: i64 }
+impl Drop for Noisy { fn drop(&mut self) {} }
+fn leaves() -> &'static Noisy { &Noisy { x: 1 } }
+pub fn probe() -> i64 { leaves().x }
