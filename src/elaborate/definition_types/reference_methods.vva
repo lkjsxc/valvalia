@@ -430,7 +430,8 @@ impl Infer<'_, '_, '_> {
         while let Some(Shape::Ref(mutable, inner)) = self.shape(base) {
             references.push(mutable); owners.push(inner); base = inner;
         }
-        let written = before.is_some() || blanket || covering || self.implementations.reference_method(name);
+        let ordered = referenced && super::super::methods::taken_order(name);
+        let written = before.is_some() || blanket || covering || ordered || self.implementations.reference_method(name);
         let Some(shape) = self.shape(base) else {
             if !written { return Ok(None); }
             self.watch(base, id);
@@ -503,7 +504,10 @@ impl Infer<'_, '_, '_> {
                 if !contested && !covers && !authored(self.source, candidate) && !(blanket && autoref.is_none()
                     && depth < references.len() && (universal_by_value(self.source, candidate, name)
                         || references[depth] && blanket_by_value(self.source, candidate, name)
-                            && self.blanket_covers_reference(candidate, owner, owners[depth + 1])?)) { continue; }
+                            && self.blanket_covers_reference(candidate, owner, owners[depth + 1])?))
+                    && !(ordered && autoref.is_none() && depth < references.len()
+                        && super::super::methods::standing_order(self.source, candidate, name).is_some()
+                        && self.surely_ordered(owners[depth + 1])) { continue; }
                 if contested && (self.blanket_excluded(candidate, owner)? || self.boxed_excluded(candidate, owner)?) { continue; }
                 // A library fallback only stands in when no other trait applies.
                 let fallback = contested && super::super::methods::library_fallback(self.source, candidate, name);
@@ -668,6 +672,24 @@ impl Infer<'_, '_, '_> {
         };
         if same { self.unify(left, right, span)?; }
         Ok(())
+    }
+
+    /// Whether the headers show that this type has Ord. The selector proves it.
+    fn surely_ordered(&self, value: Variable) -> bool {
+        if self.lacks(value, "Ord") { return false; }
+        match self.shape(value) {
+            Some(Shape::Atom(_)) => true,
+            Some(Shape::Ref(_, inner) | Shape::Vec(inner) | Shape::Box(inner) | Shape::Slice(inner) | Shape::Array(inner, _)) =>
+                self.surely_ordered(inner),
+            Some(Shape::Tuple(members)) => members.iter().all(|member| self.surely_ordered(*member)),
+            Some(Shape::Nominal(declaration, _)) => {
+                let head = &self.source.declarations[declaration].name;
+                self.implementations.derives(head, "Ord") || self.implementations.implements_builtin("Ord", head)
+            }
+            Some(Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _)) =>
+                self.declared_order(value, "Ord"),
+            _ => false,
+        }
     }
 
     pub(super) fn visible_trait(&self, implementation: usize, scope: a::ModuleId, span: a::Span) -> bool {

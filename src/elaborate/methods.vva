@@ -217,6 +217,10 @@ pub(super) fn standing_order(source: &a::Program, implementation: usize, name: &
     }
 }
 
+/// The methods of Ord that take self by value. A reference has an order of its
+/// own: `a.max(b)` on two `&T` gives a `&T`, and never reads through them first.
+pub(super) fn taken_order(name: &str) -> bool { matches!(name, "min" | "max" | "clamp") }
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Receiver {
     Integer,

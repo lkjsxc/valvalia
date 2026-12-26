@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0308"}
+// The other value is a reference too.
+pub fn probe() -> i64 { let value = &3i64; value.max(5i64) }

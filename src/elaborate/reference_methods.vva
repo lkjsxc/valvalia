@@ -11,6 +11,7 @@
 //! A method that takes self by value is different: `iterator.by_ref().take(2)`
 //! consumes the exclusive reference, not the iterator behind it. A trait that
 //! every type implements, as Into, takes any reference itself: `"abc".into()`.
+//! So do `min`, `max` and `clamp` where what the reference points to has Ord.
 //! What the traits of an object or the bounds of a type parameter name counts as
 //! the type's own: another trait's method is taken only in an earlier form. The
 //! bounds of an opaque result or an associated type give a trait's methods like
@@ -531,7 +532,8 @@ impl Builder<'_, '_> {
             }
         }
         let own = self.contested(base, &references, builtin, name, expression, span)?;
-        if own.is_none() && !blanket && !covering && !self.compiler.implementations.reference_method(name) { return Ok(None); }
+        let ordered = referenced && methods::taken_order(name);
+        if own.is_none() && !blanket && !covering && !ordered && !self.compiler.implementations.reference_method(name) { return Ok(None); }
         let selected = self.earliest_method(&owners, &references, &[0usize; 0], own.is_some(), blanket, false, name, expression, span)?;
         let selected = if selected.is_none() && own.is_some() {
             self.earliest_method(&owners, &references, &[0usize; 0], true, blanket, true, name, expression, span)?
@@ -726,6 +728,8 @@ impl Builder<'_, '_> {
                         && !(!references.is_empty()
                             && crate::generics::covers_references(self.compiler.source, &self.compiler.source.impls[index]))
                         && !(by_value && references[depth] && blanket_by_value(self.compiler.source, index, name))
+                        && !(autoref.is_none() && depth < references.len() && methods::taken_order(name)
+                            && methods::standing_order(self.compiler.source, index, name).is_some())
                     || contested && methods::library_fallback(self.compiler.source, index, name) != fallback { continue; }
                 if let Some(found) = implemented_trait(self.compiler.source, index).and_then(|found| found.declaration()) {
                     if without.contains(&found) { continue; }

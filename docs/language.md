@@ -1680,8 +1680,9 @@ An empty `vec![]`, `Vec::new()` or `Vec::with_capacity(n)` also takes a
 [reference element](../tests/conformance/late_vectors/) from a later use.
 A later [`Some` assignment](../tests/diagnostics/option_constructor_inference.vva)
 can do the same for `None`.
-`min`, `max` and `clamp` on a number type a
-[closure result](../tests/conformance/scalar_order/); on a reference they do not yet.
+`min`, `max` and `clamp` type a [closure result](../tests/conformance/scalar_order/). On a reference to a value
+with `Ord` they [give a reference](../tests/conformance/scalar_order/reference_order.vva) and
+[take one](../tests/conformance/scalar_order/reject_reference_argument.vva), as in Rust: `(*a).max(5)` compares the value.
 Complete Rust inference is not promised. [Inference case](../tests/reference/inference.vva).
 
 A solved type is not a coercion site: Some(r), inferred generic fields and identity(r) move unconstrained mutable r; reuse is E_MOVE.
