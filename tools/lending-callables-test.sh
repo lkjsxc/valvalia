@@ -45,7 +45,7 @@ local|4:28: E_BORROW local conflicts with shared borrow held by $ (created at 4:
 once_result|2:12: E_UNSUPPORTED higher-ranked callable lifetime must occur once on a direct input reference
 outlives_binder|2:18: E_UNSUPPORTED unsupported construct: outlives bounds on higher-ranked lifetime parameters
 static_closure|3:9: E_UNSUPPORTED static return origins are unsupported for lending callables
-static_result|2:35: E_UNSUPPORTED static lifetime constraints are implemented only for wholly static function outputs
+static_result|2:35: E_UNSUPPORTED static lifetime constraint has no supported stored reference or result position
 struct_result|3:12: E_UNSUPPORTED higher-ranked callable lifetime must occur on one direct input and optionally its direct result
 tied_inputs|2:12: E_UNSUPPORTED higher-ranked callable lifetime must occur on one direct input and optionally its direct result
 tuple_result|2:12: E_UNSUPPORTED higher-ranked callable lifetime must occur on one direct input and optionally its direct result
