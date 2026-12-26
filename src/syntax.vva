@@ -3712,6 +3712,13 @@ impl Parser {
             if require_body {
                 return Err(Diagnostic::new(span, "E_PARSE", "a block function requires a body"));
             }
+            for parameter in &params {
+                // A parameter with a pattern has a hidden name; its pattern is looked at below.
+                if parameter.mutable && !parameter.name.starts_with("$parameter") {
+                    return Err(Diagnostic::new(parameter.span, "E_PARSE",
+                        "a parameter of a function without a body cannot be mut; help: write mut in the implementation"));
+                }
+            }
             for (_, pattern) in &patterns {
                 if !self.macro_pattern_pending(*pattern) && !matches!(self.program.patterns[*pattern].kind,
                     Pattern::Wild | Pattern::Bind { mutable: false, by_ref: false, .. }) {

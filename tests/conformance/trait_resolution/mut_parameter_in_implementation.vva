@@ -1,0 +1,13 @@
+// expect: value 129
+// An implementation and a method with a body may bind a parameter as mut.
+trait Step {
+    fn step(&self, by: i64) -> i64;
+    fn twice(&self, mut by: i64) -> i64 { by = self.step(by); self.step(by) }
+    fn finish(self) -> i64;
+}
+struct One(i64);
+impl Step for One {
+    fn step(&self, mut by: i64) -> i64 { by += self.0; by }
+    fn finish(mut self) -> i64 { self.0 += 1; self.0 }
+}
+pub fn probe() -> i64 { let one = One(1); one.step(41) + one.twice(83) + one.finish() }

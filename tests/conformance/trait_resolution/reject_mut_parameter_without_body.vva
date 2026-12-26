@@ -1,0 +1,6 @@
+// expect: reject E_PARSE
+// witness: {"rustCode":""}
+trait Step { fn step(&self, mut by: i64) -> i64; }
+struct One;
+impl Step for One { fn step(&self, mut by: i64) -> i64 { by += 1; by } }
+pub fn probe() -> i64 { One.step(41) }
