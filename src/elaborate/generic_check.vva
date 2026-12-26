@@ -1618,12 +1618,15 @@ impl Compiler<'_> {
         let index = self.functions.len();
         // Two traits may each declare this name.
         let ordinal = self.contracts.as_ref().unwrap().constants.len();
+        // A constant may itself contain a reference, even when its address
+        // is not taken. Its inert initializer can only borrow static storage.
+        let return_source = if self.has_view(ty) { Some(ir::ReturnSource::Static) } else { None };
         self.functions.push(ir::Function { requires: Vec::new(), ensures: Vec::new(), authority: None,
             file: span.file,
             name: format!("$contract:constant:{name}:{receiver}:{ordinal}"),
             params: 0,
             result: ty,
-            return_source: if address { Some(ir::ReturnSource::Static) } else { None },
+            return_source,
             locals: Vec::new(),
             body: Vec::new(),
             test: false,
