@@ -308,6 +308,8 @@ impl Infer<'_, '_> {
             Some(Shape::Nominal(_, _)) => true,
             Some(Shape::Vec(_) | Shape::Slice(_) | Shape::Array(_, _) | Shape::Atom(_) | Shape::Box(_)) => false,
             Some(Shape::Ref(..)) => return self.reference_lacks(index, parameter, receiver),
+            // An untyped literal is a number: it meets a bound that some number meets.
+            None if self.open_literal(receiver) => return self.reference_lacks(index, parameter, receiver),
             _ => return Ok(false),
         };
         let head = self.shape_head(receiver);

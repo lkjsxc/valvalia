@@ -56,6 +56,10 @@ so `value.clone() + 2` takes the operand type that `T` declares ([case](../tests
 `calc(3)` with `fn calc<A: Number>(value: A)` the number takes the one number type that
 implements the program's trait `Number`; if several fit, it stays an i32
 ([cases](../tests/conformance/literal_bounds/)).
+A method is looked up while the literal in its receiver is open: with `impl S for W<usize>` alone,
+`W(1).score()` calls the method of `S` with a `usize`
+([case](../tests/conformance/open_literals/method_receiver.vva)). The receiver form decides first, and two
+implementations of one trait [leave the default](../tests/conformance/open_literals/method_receiver_default.vva).
 Inside generic code the one bound that a parameter declares for a trait types the literal:
 `V: FromIterator<u64>` makes the items collected into `V` u64
 ([case](../tests/conformance/open_literals/declared_bound.vva)); two bounds that

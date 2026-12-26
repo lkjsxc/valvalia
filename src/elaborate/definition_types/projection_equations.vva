@@ -594,9 +594,10 @@ impl Infer<'_, '_> {
         }
         let literal = self.open_literal(receiver);
         // A trait of the program without parameters only tells the type of a
-        // number: `calc(3)` when usize alone implements the bound.
+        // number: `calc(3)` when usize alone implements the bound, or
+        // `calc(W(3))` when `W<usize>` alone does.
         if arguments.is_empty() && self.source.traits[owner].associated.is_empty()
-            && !self.implementations.accepts_callables(owner) && !literal { return Ok(true); }
+            && !self.implementations.accepts_callables(owner) && !self.holds_open_literal(receiver) { return Ok(true); }
         let head = self.shape_head(receiver);
         let head_view = match &head { Some(name) => Some(name.as_str()), None => None };
         // An implementation for every callable applies to callable values and
@@ -837,7 +838,7 @@ impl Infer<'_, '_> {
     }
 
     /// A number, or a reference to one, whose type nothing has fixed yet.
-    fn open_literal(&self, value: Variable) -> bool {
+    pub(super) fn open_literal(&self, value: Variable) -> bool {
         let mut value = value;
         while let Some(Shape::Ref(_, inner)) = self.shape(value) { value = inner; }
         let node = &self.definition.nodes[self.definition.root(value)];
