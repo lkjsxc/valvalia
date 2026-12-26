@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+// Add takes a Self on the right here, and nothing makes its size known.
+use std::ops::Add;
+trait Number: Add<Output = Self> {}
+pub fn probe() -> u64 { 1 }

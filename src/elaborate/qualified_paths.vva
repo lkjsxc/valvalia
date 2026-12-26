@@ -158,12 +158,19 @@ impl Compiler<'_> {
         for index in 0..self.source.traits.len() {
             let declaration = self.source.traits[index].clone();
             self.validate_trait_families(index)?;
-            if !declaration.predicates.is_empty() || !declaration.constants.is_empty() {
-                let environment = self.trait_parameters(index)?;
-                let self_type = environment.get(&"Self".to_string()).copied();
-                for member in &declaration.constants {
-                    let ty = self.resolve(member.ty, &environment)?;
-                    if Some(ty) != self_type { self.require_source_sized(ty, member.span)?; }
+            // The bounds of a header are obligations also where no member asks for
+            // them. A bound without a representation yet waits for such a member.
+            match self.trait_parameters(index) {
+                Ok(environment) => {
+                    let self_type = environment.get(&"Self".to_string()).copied();
+                    for member in &declaration.constants {
+                        let ty = self.resolve(member.ty, &environment)?;
+                        if Some(ty) != self_type { self.require_source_sized(ty, member.span)?; }
+                    }
+                }
+                Err(problem) => {
+                    if problem.code != "E_UNSUPPORTED" || !declaration.predicates.is_empty()
+                        || !declaration.constants.is_empty() { return Err(problem); }
                 }
             }
             for method in &declaration.methods {

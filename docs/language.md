@@ -1811,7 +1811,9 @@ These filters inspect types without evaluating arguments or adding reborrows.
 builtin `Sized` bound by default. `T: ?Sized` removes that default; the equivalent
 `where T: ?Sized` form and additional ordinary bounds are supported. A parameter
 can still establish sizedness through an explicit `Sized`, `Clone` or `Copy`
-bound. Trait `Self` does not have an implicit `Sized` requirement. Plain associated
+bound. Trait `Self` does not have an implicit `Sized` requirement, so `trait Step: Near {}` is refused
+where `Near<Other = Self>` needs a sized argument, [also in a trait without members](../tests/conformance/trait_resolution/reject_empty_trait_default.vva);
+write `trait Step: Sized + Near {}`. `Add` and the other operator traits are no exception. Plain associated
 types retain theirs unless declared with `type Target: ?Sized`; that declaration
 also permits a borrowed projection without inventing a sized result.
 

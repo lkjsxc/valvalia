@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+// The bound of an associated type names Self as an argument.
+trait Near<Other> { fn near(&self) -> u64; }
+trait Step { type By: Near<Self>; }
+pub fn probe() -> u64 { 1 }

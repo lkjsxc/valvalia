@@ -1812,11 +1812,11 @@ impl<I: FusedIterator, U: IntoIterator, F: FnMut(I::Item) -> U, J: Iterator> Fus
     where U: IntoIterator<IntoIter = J> {}
 
 /// `std::iter::Sum`: build a value from every item of an iterator.
-pub trait Sum<A = Self> {
+pub trait Sum<A = Self>: Sized {
     fn sum<I: Iterator<Item = A>>(values: I) -> Self;
 }
 /// `std::iter::Product`: multiply every item of an iterator into a value.
-pub trait Product<A = Self> {
+pub trait Product<A = Self>: Sized {
     fn product<I: Iterator<Item = A>>(values: I) -> Self;
 }
 

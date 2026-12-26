@@ -1,0 +1,45 @@
+// expect: value 111111
+// witness: {}
+// A trait without a member of its own still has a header to check: an argument
+// that defaults to Self asks for a Self with a known size.
+use std::iter::Sum;
+use std::ops::{Add, AddAssign, Mul};
+
+trait Near<Other = Self> { fn near(&self, by: u64) -> u64; }
+trait Loose<Other: ?Sized = Self> { fn loose(&self) -> u64; }
+trait Step: Sized + Near {}
+trait Written where Self: Near<Self> + Clone {}
+trait Open: Loose {}
+trait Number: Copy + Add<Output = Self> + Mul<Output = Self> {}
+trait Shift: Add<u64, Output = u64> {}
+trait Total: Sum + AddAssign {}
+
+#[derive(Clone)]
+struct Row(u64);
+impl Near for Row { fn near(&self, by: u64) -> u64 { self.0 + by } }
+impl Loose for Row { fn loose(&self) -> u64 { self.0 } }
+impl Add<u64> for Row { type Output = u64; fn add(self, by: u64) -> u64 { self.0 + by } }
+impl Step for Row {}
+impl Written for Row {}
+impl Open for Row {}
+impl Shift for Row {}
+impl Number for u64 {}
+impl Total for u64 {}
+
+fn step<T: Step>(value: &T) -> u64 { value.near(1) }
+fn written<T: Written>(value: &T) -> u64 { value.clone().near(2) }
+fn open<T: Open>(value: &T) -> u64 { value.loose() }
+fn square<T: Number>(value: T) -> T { value * value + value }
+fn shift<T: Shift>(value: T) -> u64 { value + 4 }
+fn total<T: Total>(values: Vec<T>, more: T) -> T { let mut sum: T = values.into_iter().sum(); sum += more; sum }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    if step(&Row(1)) == 2 { score += 1; }
+    if written(&Row(1)) == 3 { score += 10; }
+    if open(&Row(5)) == 5 { score += 100; }
+    if square(3u64) == 12 { score += 1000; }
+    if shift(Row(3)) == 7 { score += 10000; }
+    if total(vec![1u64, 2], 3) == 6 { score += 100000; }
+    score
+}

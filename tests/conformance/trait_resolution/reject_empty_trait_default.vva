@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+// The left out argument is Self, whose size a trait does not know.
+trait Near<Other = Self> { fn near(&self) -> u64; }
+trait Step: Near {}
+pub fn probe() -> u64 { 1 }

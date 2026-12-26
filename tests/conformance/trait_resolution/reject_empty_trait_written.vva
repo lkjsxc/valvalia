@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+trait Near<Other> { fn near(&self) -> u64; }
+trait Step where Self: Near<Option<Self>> {}
+pub fn probe() -> u64 { 1 }
