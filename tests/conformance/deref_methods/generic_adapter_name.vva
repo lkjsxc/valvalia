@@ -1,0 +1,39 @@
+// expect: value 1111111
+// witness: {}
+// A method of the target may have the name of an iterator's. The type parameter
+// is no iterator, so the call reaches the target.
+use std::ops::{Deref, DerefMut};
+
+struct Card(usize);
+impl Card {
+    fn last(&self) -> usize { self.0 }
+    fn map(&self, by: usize) -> usize { self.0 * by }
+    fn take(&mut self, count: usize) -> usize { self.0 -= count; self.0 }
+}
+trait Turn { fn rev(&self) -> usize; }
+impl Turn for Card { fn rev(&self) -> usize { self.0 + 1 } }
+struct Wrap<T>(T);
+impl<T> Deref for Wrap<T> { type Target = T; fn deref(&self) -> &T { &self.0 } }
+impl<T> DerefMut for Wrap<T> { fn deref_mut(&mut self) -> &mut T { &mut self.0 } }
+
+fn last<T: Deref<Target = Card>>(value: &T) -> usize { value.last() }
+fn mapped<T: Deref<Target = Card>>(value: &T) -> usize { value.map(3) }
+fn turned<T: Deref<Target = Card>>(value: &T) -> usize { value.rev() }
+fn taken<T: DerefMut<Target = Card>>(value: &mut T) -> usize { value.take(2) }
+fn twice<U: Deref<Target = Card>, T: Deref<Target = U>>(value: &T) -> usize { value.last() }
+fn matched<T: Deref<Target = Card>>(value: &T) -> usize { match Some(value.last()) { Some(found) => found, None => 0 } }
+trait View: Deref<Target = Card> { fn seen(&self) -> usize { self.last() } }
+impl View for Wrap<Card> {}
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let mut wrap = Wrap(Card(7));
+    if last(&wrap) == 7 { score += 1; }
+    if mapped(&wrap) == 21 { score += 10; }
+    if turned(&wrap) == 8 { score += 100; }
+    if matched(&wrap) == 7 { score += 1000; }
+    if wrap.seen() == 7 { score += 10000; }
+    if taken(&mut wrap) == 5 && wrap.0.0 == 5 { score += 100000; }
+    if twice(&Wrap(Wrap(Card(4)))) == 4 { score += 1000000; }
+    score
+}

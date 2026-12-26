@@ -1,0 +1,8 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+// The type parameter is an iterator itself, so its `last` is the nearest.
+use std::ops::Deref;
+struct Card(usize);
+impl Card { fn last(&self) -> usize { self.0 } }
+fn last<T: Iterator<Item = u8> + Deref<Target = Card>>(value: T) -> usize { value.last() }
+pub fn probe() -> usize { 0 }

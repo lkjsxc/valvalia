@@ -440,6 +440,7 @@ impl Infer<'_, '_, '_> {
             Some(Shape::Nominal(_, _)) => true,
             Some(Shape::Vec(_) | Shape::Slice(_) | Shape::Array(_, _) | Shape::Atom(_) | Shape::Box(_)) => false,
             Some(Shape::Ref(..)) => return self.reference_lacks(index, parameter, receiver),
+            Some(Shape::Rigid(_)) => return self.rigid_lacks(index, parameter, receiver),
             // An untyped literal is a number: it meets a bound that some number meets.
             None if self.open_literal(receiver) => return self.reference_lacks(index, parameter, receiver),
             _ => return Ok(false),
@@ -499,6 +500,38 @@ impl Infer<'_, '_, '_> {
             for candidate in self.implementations.trait_candidates_by_head(owner, None) {
                 if possible { break; }
                 possible = !matches!(self.implementation_environment(candidate, reference)?, projection_equations::Match::No);
+            }
+            if !possible { return Ok(true); }
+        }
+        Ok(false)
+    }
+
+    /// Whether a type parameter surely fails a bound. It has a declared trait only
+    /// by its own bounds, their supertraits or an implementation for every type.
+    fn rigid_lacks(&mut self, index: usize, parameter: &str, rigid: Variable) -> Result<bool> {
+        for bound in self.written_bounds(index, parameter) {
+            let a::Type::Path(path) = &self.source.types[bound].kind else { continue; };
+            let Some(declaration) = path.declaration else {
+                if self.lacks(rigid, &path.name) { return Ok(true); }
+                continue;
+            };
+            let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
+            // Rust gives every type TryFrom of whatever converts into it. The library
+            // cannot declare that one, so its absence says nothing.
+            if self.implementations.accepts_callables(owner)
+                || self.source.declarations[declaration].name == "$std::convert::TryFrom" { continue; }
+            let mut possible = false;
+            for Recorded { receiver: target, declaration: header, .. } in &self.trait_headers {
+                if self.definition.root(*target) != self.definition.root(rigid) { continue; }
+                // A supertrait written as a predicate on Self has no header here.
+                possible |= *header == declaration || match self.source.declarations[*header].item {
+                    a::Item::Trait(declared) => !self.source.traits[declared].predicates.is_empty(),
+                    _ => true,
+                };
+            }
+            for candidate in self.implementations.trait_candidates_by_head(owner, None) {
+                if possible { break; }
+                possible = !matches!(self.implementation_environment(candidate, rigid)?, projection_equations::Match::No);
             }
             if !possible { return Ok(true); }
         }

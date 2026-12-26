@@ -1,0 +1,48 @@
+// expect: value 11111111
+// witness: {}
+// A type parameter has the methods of an iterator only if its bounds say so.
+// Otherwise the call goes on to the target of its `Deref`.
+use std::ops::{Deref, DerefMut};
+
+#[derive(Copy, Clone)]
+struct Down(usize);
+impl Iterator for Down {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> { if self.0 == 0 { return None; } self.0 -= 1; Some(self.0) }
+}
+struct Wrap<I>(I);
+impl<I> Deref for Wrap<I> { type Target = I; fn deref(&self) -> &I { &self.0 } }
+impl<I> DerefMut for Wrap<I> { fn deref_mut(&mut self) -> &mut I { &mut self.0 } }
+
+fn count<T: Deref<Target = Down>>(value: &T) -> usize { value.count() }
+fn mapped<T: Deref<Target = Down>>(value: &T) -> usize { value.map(|x| x + 1).fold(0, |sum, x| sum + x) }
+fn last<I: Iterator<Item = usize> + Copy, T: Deref<Target = I>>(value: &T) -> Option<usize> { value.last() }
+fn any<T: DerefMut<Target = Down>>(value: &mut T) -> bool { value.any(|x| x == 1) }
+trait View: Deref<Target = Down> { fn seen(&self) -> usize { self.count() } }
+impl View for Wrap<Down> {}
+
+// The nearest type wins: here T is an iterator itself.
+struct Both(usize, Down);
+impl Deref for Both { type Target = Down; fn deref(&self) -> &Down { &self.1 } }
+impl Iterator for Both {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> { if self.0 == 0 { return None; } self.0 -= 1; Some(7) }
+}
+fn nearest<T: Iterator<Item = usize> + Deref<Target = Down>>(value: T) -> usize { value.count() }
+trait Walk: Iterator<Item = usize> {}
+impl Walk for Both {}
+fn inherited<T: Walk + Deref<Target = Down>>(value: T) -> usize { value.count() }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let mut wrap = Wrap(Down(3));
+    if count(&wrap) == 3 { score += 1; }
+    if mapped(&wrap) == 6 { score += 10; }
+    if last(&wrap) == Some(0) { score += 100; }
+    if wrap.seen() == 3 { score += 1000; }
+    if any(&mut wrap) && wrap.0.0 == 1 { score += 10000; }
+    if nearest(Both(5, Down(2))) == 5 { score += 100000; }
+    if inherited(Both(4, Down(2))) == 4 { score += 1000000; }
+    if count(&Box::new(Down(2))) == 2 { score += 10000000; }
+    score
+}
