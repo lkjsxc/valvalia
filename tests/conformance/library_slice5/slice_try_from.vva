@@ -1,0 +1,16 @@
+// expect: value 42
+// witness: {}
+use std::array::TryFromSliceError;
+pub fn probe() -> usize {
+    let mut rows = [6usize, 7, 8];
+    let input: &[usize] = &rows[..2];
+    let fixed: [usize; 2] = input.try_into().unwrap();
+    let wrong: Result<[usize; 3], TryFromSliceError> = input.try_into();
+    let error = wrong.unwrap_err();
+    assert_eq!(format!("{:?}", error), "TryFromSliceError(())");
+    assert_eq!(error.to_string(), "could not convert slice to array");
+    let tail: &mut [usize] = &mut rows[1..];
+    let copied: [usize; 2] = tail.try_into().unwrap();
+    rows[1] = 10;
+    fixed[0] * copied[0]
+}

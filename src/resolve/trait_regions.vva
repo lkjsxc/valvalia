@@ -126,16 +126,34 @@ fn sized(source: &Program, bound: TypeId) -> bool {
     matches!(&source.types[bound].kind, Type::Path(path) if path.name == "Sized" && path.declaration.is_none())
 }
 
-fn check_trait(source: &Program, owner: usize, position: usize, span: Span) -> Result<(), Diagnostic> {
+/// An associated type fixed by the implementation, such as a conversion
+/// error, needs no input region in its witness. Require plain declarations
+/// and explicit definitions with neither views nor unresolved projections.
+fn fixed_associated(source: &Program, owner: usize, header: Option<usize>) -> bool {
+    let declaration = &source.traits[owner];
+    if declaration.associated.is_empty() { return true; }
+    let Some(index) = header else { return false; };
+    let implementation = &source.impls[index];
+    declaration.associated.iter().all(|member: &AssociatedType| {
+        member.generics.is_empty() && member.predicates.is_empty() && member.bounds.is_empty()
+            && member.value.is_none()
+    }) && declaration.associated.len() == implementation.associated.len()
+        && implementation.associated.iter().all(|member: &AssociatedType| {
+            member.generics.is_empty() && member.predicates.is_empty() && member.bounds.is_empty()
+                && member.value.is_some_and(|ty| trait_argument_regions(source, ty) == (false, false))
+        })
+}
+
+fn check_trait(source: &Program, owner: usize, position: usize, span: Span, header: Option<usize>) -> Result<(), Diagnostic> {
     let declaration = &source.traits[owner];
     let name = declaration.generics[position].name.as_str();
     let consumer = iterator_consumer(source, owner);
     if !standard_operator(source, owner, position)
-        && (!declaration.associated.is_empty() || !declaration.constants.is_empty()
+        && (!fixed_associated(source, owner, header) || !declaration.constants.is_empty()
             || !declaration.bounds.iter().all(|bound| sized(source, *bound)) || !declaration.predicates.is_empty()
             || (!consumer && declaration.generics.iter().any(|p: &GenericParam| !p.bounds.is_empty() || p.default.is_some()))) {
         return Err(Diagnostic::new(span, "E_UNSUPPORTED",
-            "regional trait arguments require independent trait parameters and no associated members or supertraits"));
+            "regional trait arguments require independent trait parameters and no region-dependent members or supertraits"));
     }
     for method in &declaration.methods {
         let function = &source.functions[*method];
@@ -215,7 +233,9 @@ fn check_impl(source: &Program, index: usize, owner: usize, position: usize,
     }
     if !implementation.predicates.is_empty()
         || implementation.generics.iter().any(|parameter: &GenericParam| {
-            parameter.bounds.iter().any(|bound| !source.relaxed_bounds.contains(bound))
+            // Builtin Copy is a property of the element type alone.
+            parameter.bounds.iter().any(|bound| !source.relaxed_bounds.contains(bound)
+                && !plain_parameter(source, *bound, "Copy"))
         }) {
         return Err(Diagnostic::new(span, "E_UNSUPPORTED",
             "regional implementation prerequisites require region substitution"));
@@ -349,7 +369,7 @@ pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
             if let Some(index) = headers.get(&id).copied() {
                 if !direct && position < source.traits[owner].generics.len()
                     && holds_for_every(source, &source.impls[index], id, *ty) {
-                    check_trait(source, owner, position, node.span)?;
+                    check_trait(source, owner, position, node.span, Some(index))?;
                     check_impl(source, index, owner, position, "", argument.span, &mut annotations)?;
                     annotations.push((*ty, TraitRegion::Every));
                     continue;
@@ -409,7 +429,7 @@ pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
                 return Err(Diagnostic::new(argument.span, "E_UNSUPPORTED",
                     "an iterator consumer needs an independently named implementation lifetime"));
             }
-            check_trait(source, owner, position, node.span)?;
+            check_trait(source, owner, position, node.span, header)?;
             if let Some(index) = header {
                 check_impl(source, index, owner, position, lifetime, argument.span, &mut annotations)?;
             }
