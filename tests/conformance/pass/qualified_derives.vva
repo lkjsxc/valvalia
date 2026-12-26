@@ -1,0 +1,8 @@
+// expect: value 5
+// witness: {}
+#[derive(std::default::Default, core::cmp::PartialEq, ::core::clone::Clone)]
+struct Entry { count: usize }
+pub fn probe() -> usize {
+    let entry = Entry::default();
+    if entry == entry.clone() { entry.count + 5 } else { 0 }
+}
