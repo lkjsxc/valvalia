@@ -1,0 +1,16 @@
+// expect: value 42
+// witness: {}
+struct Item { n: usize }
+impl PartialEq for Item {
+    fn eq(&self, other: &Self) -> bool { assert!(self.n < 10); self.n % 10 == other.n % 10 }
+    fn ne(&self, other: &Self) -> bool { self.n % 10 != other.n % 10 }
+}
+pub fn probe() -> usize {
+    let mut first = Item { n: 2 };
+    let second = Item { n: 13 };
+    let a = &mut first;
+    assert!(a == &Item { n: 12 });
+    assert!(&second != a);
+    a.n += 40;
+    a.n
+}
