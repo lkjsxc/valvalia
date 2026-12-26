@@ -2570,8 +2570,23 @@ takes that input alone and returns `Self`. The result keeps its source
 borrowed, including through `into()`. A fixed `Rec<'a>` cannot thereby
 [accept every input lifetime](../tests/conformance/trait_regions/constructor_not_fresh.vva).
 
-Supported regional arguments occur at most once as a direct input in each
-required, nongeneric method. The standard `Add` contract permits an associated `Output`
+A required, nongeneric method can use a regional argument once as a direct
+input. A [collection method](../tests/conformance/iterator_sum/collect_borrowed.vva)
+can instead take a generic iterator or iterable by value, with the argument as
+its sole `Item` equality. It either returns `Self` or takes `&mut self` and returns
+unit. The implementation quantifies the item lifetime separately from the
+receiver and [uses it in the equality](../tests/conformance/iterator_sum/reject_extend_borrowed_region.vva).
+A [function bound](../tests/conformance/iterator_sum/collect_borrowed_bound.vva)
+can fix the item to a named input region or to `'static`. Loans carried into
+the iterable must [outlive that region](../tests/conformance/iterator_sum/reject_collect_borrowed_short.vva).
+An [extension through a mutable parameter](../tests/conformance/iterator_sum/extend_borrowed_bound.vva)
+may keep those loans. The caller must [retain their sources](../tests/conformance/iterator_sum/reject_extend_borrowed_escape.vva).
+For a generic helper with an unnamed item region, this check covers every input.
+An [abstract iterator](../tests/conformance/iterator_sum/collect_borrowed_iter.vva)
+must name the [same region](../tests/conformance/iterator_sum/reject_collect_borrowed_iter.vva)
+in its `Item` equality.
+
+The standard `Add` contract permits an associated `Output`
 with a checked return origin; `AddAssign` returns unit. An implementation may fix a plain
 associated type to a type independent of the input region, as in the error
 of a slice conversion. A [borrowed error](../tests/conformance/trait_regions/reject_region_error.vva)

@@ -462,12 +462,83 @@ impl Compiler<'_> {
         }
         Ok(())
     }
+    pub(super) fn remember_item_region(&mut self, receiver: usize, owner: usize, ty: a::TypeId) {
+        if !crate::resolve::trait_regions::iterable(self.source, owner) { return; }
+        let a::Type::Ref { lifetime, .. } = &self.source.types[ty].kind else { return; };
+        let contracts = self.contracts.as_mut().unwrap();
+        if !contracts.rigid.contains_key(&receiver) { return; }
+        let source = region(contracts.active_scope, lifetime);
+        let regions = &mut contracts.iterable_regions;
+        if !regions.contains_key(&receiver) { regions.insert(receiver, BTreeSet::new()); }
+        regions.get_mut(&receiver).unwrap().insert(source);
+    }
+
+    pub(super) fn item_requirement(&self, argument: usize, ty: usize, required: &Region, span: a::Span)
+        -> Result<Requirement> {
+        // A rigid iterator carries its promise in a type equality. Its
+        // empty verifier layout alone would prove every region vacuously.
+        if self.depends_on_rigid(ty) {
+            let Some(known) = self.contracts.as_ref().unwrap().iterable_regions.get(&ty) else {
+                return Err(err(span, "E_UNSUPPORTED", "a generic iterable needs a named item region"));
+            };
+            if known.len() != 1usize || !known.contains(required) {
+                return Err(err(span, "E_BORROW", "iterator item lifetime differs from the fixed item bound"));
+            }
+        }
+        Ok(Requirement {
+            argument, projections: Vec::new(), region: required.clone(), preserve: false, mutable_storage: false,
+        })
+    }
+
+    /// A helper can use a caller's fixed item bound through an ordinary
+    /// type parameter. Preserve the obligation even when the helper itself
+    /// does not spell a reference, as in `B: FromIterator<Element>`.
+    fn bind_item_regions(&self, instance: &Instance, function: &ir::Function,
+        bindings: &mut RegionBindings, requirements: &mut Vec<Requirement>) -> Result<()> {
+        let Some(contracts) = &self.contracts else { return Ok(()); };
+        if contracts.item_regions.is_empty() { return Ok(()); }
+        let source = &self.source.functions[instance.source];
+        let mut bounds = Vec::new();
+        for parameter in &source.generics {
+            let Some(ty) = instance.substitutions.get(&parameter.name) else { continue; };
+            for bound in &parameter.bounds { bounds.push((*ty, *bound)); }
+        }
+        for predicate in &source.predicates {
+            let a::Type::Path(path) = &self.source.types[predicate.target].kind else { continue; };
+            if path.qualification.is_some() || path.declaration.is_some() || !path.args.is_empty() { continue; }
+            let Some(ty) = instance.substitutions.get(&path.name) else { continue; };
+            for bound in &predicate.bounds { bounds.push((*ty, *bound)); }
+        }
+        for (ty, bound) in bounds {
+            let node = &self.source.types[bound];
+            let a::Type::Path(path) = &node.kind else { continue; };
+            let Some(owner) = crate::generics::bound_identity(self.source, path).declaration() else { continue; };
+            let Some(required) = contracts.item_regions.get(&(ty, owner)) else { continue; };
+            if let Some(fixed) = self.fixed_item_region(owner, path) {
+                if fixed.name != "'static" {
+                    insert_region(bindings, Label::Lifetime(fixed.name), required.clone());
+                } else if required.name != "'static" {
+                    return Err(err(node.span, "E_TRAIT", "the item bound does not establish a static application"));
+                }
+                continue;
+            }
+            // Without a named input lifetime the helper may draw its items
+            // from any input. Check every loan carried into it.
+            for argument in 0usize..function.params {
+                requirements.push(self.item_requirement(argument, function.locals[argument].ty, required, node.span)?);
+            }
+        }
+        Ok(())
+    }
+
     fn source_requirements(
         &self,
         instance: &Instance,
         function: &ir::Function,
     ) -> Result<Vec<Requirement>> {
         let mut bindings = RegionBindings::new();
+        let mut requirements = Vec::new();
+        self.bind_item_regions(instance, function, &mut bindings, &mut requirements)?;
         self.bind_callable_regions(instance, &mut bindings)?;
         // The caller's own `T: Trait<'x>` proves this function's bound, so the
         // lifetime this bound names is the caller's 'x.
@@ -518,7 +589,6 @@ impl Compiler<'_> {
                 type_regions.get_mut(&name).unwrap().insert(region);
             }
         }
-        let mut requirements = Vec::new();
         for (argument, parameter) in self.source.functions[instance.source]
             .params
             .iter()

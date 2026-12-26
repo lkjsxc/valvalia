@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+fn gather<'a, 'b, I: Iterator<Item = &'b str>, V: FromIterator<&'a str>>(input: I) -> V {
+    input.collect()
+}
+pub fn probe() -> usize { 0 }
