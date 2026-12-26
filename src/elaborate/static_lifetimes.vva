@@ -85,6 +85,11 @@ pub(super) fn annotations(source: &a::Program) -> Result<()> {
         for variant in &item.variants { for field in &variant.fields { stored(source, field.ty, &mut outputs); } }
     }
     for function in &source.functions { for parameter in &function.params { stored(source, parameter.ty, &mut outputs); } }
+    for expression in &source.exprs {
+        if let a::Expr::Closure { result: Some(ty), .. } = &expression.kind {
+            if super::static_values::declared(source, *ty) { outputs[*ty] = true; }
+        }
+    }
     for (id, node) in source.types.iter().enumerate() {
         if explicit_static(&node.kind) && !outputs[id]
             && !matches!(node.trait_region, Some(a::TraitRegion::Static)) {
@@ -327,6 +332,14 @@ fn only_static(source: &a::Program, result: usize, mut environments: Vec<Environ
 }
 
 pub(super) fn outputs(source: &a::Program) -> Result<()> {
+    for expression in &source.exprs {
+        if let a::Expr::Closure { result: Some(ty), .. } = &expression.kind {
+            if super::static_values::declared(source, *ty)
+                && !only_static(source, *ty, vec![Environment::default(), Environment::default()]) {
+                return Err(mixed(source.types[*ty].span));
+            }
+        }
+    }
     for (index, function) in source.functions.iter().enumerate() {
         let compared = match source.function_owner(a::FunctionId { index }) {
             a::FunctionOwner::Free => false,

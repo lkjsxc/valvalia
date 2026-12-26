@@ -2875,6 +2875,9 @@ Ambiguous/incomplete domains supply none; structural patterns wait for reference
 
 Shared/mutable calls never lend owned environment storage. Results come from
 captured reference origins, arguments or static storage, with per-leaf contracts.
+A closure with a [written shared static result](../tests/conformance/closure_values/static_result.vva)
+must return a view of static storage on every path, including when the caller
+uses the result immediately.
 Checked body observations may narrow candidate origins, followed by full independent
 IR checking; they grant no authority. Disjoint mutable outputs stay disjoint, and
 shared results may outlive reference-only environments while owners live.
