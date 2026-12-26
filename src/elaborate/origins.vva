@@ -1054,24 +1054,23 @@ impl Compiler<'_> {
         Some(leaves)
     }
 
-    /// Exclusive result leaves that can exist together and have one
-    /// lifetime-selected input state the relational claim already. Only
-    /// independent body checking proves it.
+    /// The signature can promise disjoint parts of one exclusive input,
+    /// including through a trait slot. Two shared leaves could alias, so
+    /// do not promise their separation. Each body must prove the claim.
     pub(super) fn disjoint_return_contract(
         &self, source_index: usize, source: &a::Function, locals: &[ir::Local], result: usize,
     ) -> Result<Option<Vec<ir::ReturnLeaf>>> {
-        let supported = match self.source.function_owner(a::FunctionId { index: source_index }) {
-            a::FunctionOwner::Free => true,
-            a::FunctionOwner::Implementation(owner) => self.source.impls[owner.index].trait_ty.is_none(),
-            a::FunctionOwner::Trait(_) => false,
-        };
-        if !supported { return Ok(None); }
         let outputs = self.signature_leaves(source, source_index, source.result, result, false);
         if outputs.len() < 2usize || outputs.len() != crate::check::reference_paths(&self.types, result).len()
-            || outputs.iter().any(|output| !output.mutable || output.path.iter().any(|projection|
+            || outputs.iter().any(|output| output.path.iter().any(|projection|
                 !matches!(projection, ir::Projection::Field(_) | ir::Projection::VariantField(_, _)))) { return Ok(None); }
+        let mut shared = false;
         let mut together = false;
         for right in 0usize..outputs.len() {
+            if !outputs[right].mutable {
+                if shared { return Ok(None); }
+                shared = true;
+            }
             for left in 0usize..right { together |= !crate::check::exclusive_paths(&outputs[left].path, &outputs[right].path); }
         }
         if !together { return Ok(None); }
@@ -1091,7 +1090,7 @@ impl Compiler<'_> {
             for index in 0usize..source.params.len() {
                 for input in self.signature_leaves(source, source_index,
                     source.params[index].ty, locals[index].ty, true) {
-                    if input.mutable && (!exact || input.transport)
+                    if (!output.mutable || input.mutable) && (!exact || input.transport)
                         && self.return_label_matches(source_index, &input.label, label) {
                         count += 1usize;
                         if input.path.is_empty() && matches!(self.types[locals[index].ty].kind,

@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0499"}
+struct Row { a: usize, b: usize }
+trait Desk { fn parts(&mut self) -> (&mut usize, &mut usize); }
+impl Desk for Row {
+    fn parts(&mut self) -> (&mut usize, &mut usize) { (&mut self.a, &mut self.a) }
+}
+pub fn probe() -> usize {
+    let mut row = Row { a: 2, b: 4 };
+    let (a, b) = row.parts();
+    *a + *b
+}

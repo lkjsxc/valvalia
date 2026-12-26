@@ -1,0 +1,23 @@
+// expect: value 65
+// witness: {}
+struct Row { a: usize, b: usize }
+struct Reverse { row: Row }
+trait Desk { fn parts<'a>(&'a mut self) -> (&'a usize, &'a mut usize); }
+impl Desk for Row {
+    fn parts(&mut self) -> (&usize, &mut usize) { (&self.a, &mut self.b) }
+}
+impl Desk for Reverse {
+    fn parts(&mut self) -> (&usize, &mut usize) { (&self.row.b, &mut self.row.a) }
+}
+fn edit(x: &mut dyn Desk) {
+    let (source, target) = x.parts();
+    *target += *source;
+    assert!(*target > *source);
+}
+pub fn probe() -> usize {
+    let mut x = Row { a: 2, b: 4 };
+    let mut y = Reverse { row: Row { a: 2, b: 3 } };
+    edit(&mut x);
+    edit(&mut y);
+    x.b * 10 + y.row.a
+}

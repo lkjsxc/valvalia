@@ -2274,7 +2274,7 @@ fn mapped_call_provenance(
         unreachable!()
     };
     let mut result = taken;
-    for leaf in leaves {
+    for (side, leaf) in leaves.iter().enumerate() {
         if leaf.store.is_some() || matches!(leaf.origin, LeafOrigin::Taken(_)) { continue; }
         let ty = projected_type(types, callee.result, &leaf.projections).unwrap();
         let TypeKind::Ref { mutable, .. } = types[ty].kind else {
@@ -2303,6 +2303,7 @@ fn mapped_call_provenance(
                 let value = carried_provenance(state, types, function, &input, &holder, line)?;
                 absent |= !value.absent.is_empty();
                 for mut loan in value.loans {
+                    if leaf.separated { separation::instantiate(&mut loan, instruction, side); }
                     if !mutable { retire_exclusive(&mut loan, &input, instruction); }
                     selected.push(loan);
                 }
@@ -2391,7 +2392,6 @@ fn mapped_call_provenance(
             });
         }
     }
-    separation::instantiate(callee, &mut result, instruction);
     validate_view(&result.loans, line)?;
     Ok(result)
 }
@@ -6424,7 +6424,7 @@ fn check_structure(program: &Program) -> Result<(), Diagnostic> {
         }
         if let Some(ReturnSource::Leaves(leaves)) = &function.return_source {
             if !separation::valid(&program.types, function, leaves) {
-                return Err(error(1, "E_SEPARATION", "invalid disjoint return contract: expected mutable leaves that can exist together, from one exclusive input"));
+                return Err(error(1, "E_SEPARATION", "invalid disjoint return contract: expected simultaneous leaves from one exclusive input, at most one shared"));
             }
         }
         if let Some(source) = &function.return_source {

@@ -1,0 +1,24 @@
+valvalia-ir 1
+# expect: reject E_SEPARATION
+# Two shared leaves need no pairwise exclusion and cannot declare this group.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "&mut usize" ref mut 4
+type "&usize" ref shared 4
+type "Pair" struct copy "a" 8 "b" 8
+fn "parts" 1 9
+return-leaf 0 field 0 disjoint 0
+return-leaf 0 field 1 disjoint 0
+local "input" 7 let
+@1 trap "no result"
+endfn
+fn "probe" 0 4
+local "out" 4 let
+@1 int 0 42
+@2 return 0
+endfn

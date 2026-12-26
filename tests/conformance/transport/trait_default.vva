@@ -1,0 +1,19 @@
+// expect: value 42
+// witness: {}
+struct Row { a: usize, b: usize }
+trait Desk {
+    fn row(&mut self) -> &mut Row;
+    fn parts(&mut self) -> (&mut usize, &mut usize) {
+        let row = self.row();
+        (&mut row.a, &mut row.b)
+    }
+}
+impl Desk for Row {
+    fn row(&mut self) -> &mut Row { self }
+}
+pub fn probe() -> usize {
+    let mut row = Row { a: 20, b: 21 };
+    let (a, b) = row.parts();
+    *a += 1;
+    *a + *b
+}

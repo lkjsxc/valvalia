@@ -1,0 +1,22 @@
+valvalia-ir 1
+# expect: reject E_DYN
+# A partial group is invalid even with no implementation or call.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "&mut usize" ref mut 4
+type "Pair" struct move "a" 7 "b" 7
+type "Desk" dyn
+slot "parts" mut 8
+slot-return-leaf 0 field 0 disjoint 0
+slot-return-leaf 0 field 1 bound 0
+endtype
+fn "probe" 0 4
+local "out" 4 let
+@1 int 0 42
+@2 return 0
+endfn

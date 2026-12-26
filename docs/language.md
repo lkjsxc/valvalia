@@ -1207,13 +1207,20 @@ fn split_pair_mut<'a>(values: &'a mut [i64], i: usize, j: usize)
 }
 ```
 
-Two unconditional mutable result leaves, either tuple fields or fields of a view
-struct, can select one exclusive input through their ordinary signature lifetime.
-Elided lifetimes follow the usual unique-input or receiver rule. Free functions,
-inherent methods and their type-generic instances support this relation,
-including across authenticated source units. No extra source annotation or
-parameter-name binding is needed. Both results are bounded descendants; their
-relation does not manufacture exact storage identity.
+Two or more result references in tuple fields, struct fields or enum payloads
+can select one exclusive input through their ordinary signature lifetimes.
+At most one may be shared. Elided lifetimes follow the usual unique-input or
+receiver rule. Free functions, inherent methods and
+[trait methods](../tests/conformance/transport/trait_pair.vva) use the same
+rule, including generic instances, [provided bodies](../tests/conformance/transport/trait_default.vva)
+and authenticated source units. Each result is bounded by the input, without
+claiming exact storage identity.
+
+For example, a method with `fn parts(&mut self) -> (&usize, &mut usize)`
+can return a shared field and a mutable sibling. The caller can read one to
+update the other, even [through a trait object](../tests/conformance/transport/trait_mixed.vva).
+The [shared result alone](../tests/conformance/transport/reject_trait_mixed_owner.vva)
+still keeps the exclusive receiver borrow alive.
 
 The independent checker proves the common owner and actual separation at every
 normal return, using distinct field provenance or checked sibling partitions.
@@ -1224,10 +1231,9 @@ result or a descendant is live. Forwarding, swapping the results, and separately
 proved early returns preserve the guarantee. Joined alternatives remain
 conservative when their correlation is unavailable.
 
-This fragment has exactly one unconditional pair. Multiple matching input
-lifetimes remain conservative; give the intended input its own lifetime in the
-signature. Enum/Option/Result results, trait/dyn promises, N-way and range
-separation contracts remain separate work. Equal or out-of-bounds indices still
+The relation covers every reference leaf in one group, with at least two
+that can occur together. If several inputs match, give the intended input
+its own lifetime in the signature. Equal or out-of-bounds indices still
 trap R0003 in the underlying operation on both engines. Element moves require
 replacement with another owner; borrowing never creates an uninitialized slot.
 

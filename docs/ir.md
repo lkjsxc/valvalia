@@ -1844,12 +1844,12 @@ return-leaf 0 variant 1 0 field 0 disjoint 0
 return-leaf 0 variant 1 0 field 1 disjoint 0
 ```
 
-The group covers every leaf of the result. Each output must be a mutable
-reference leaf, reached only through struct fields and enum payloads. At least
+The group covers every reference leaf of the result. At most one may be shared.
+The paths go only through struct fields and enum payloads. At least
 two of them must be able to exist together: leaves of different variants of one
 enum place cannot. All must select the same single exclusive input reference
-leaf. The mode is bounded, not exact. Duplicate/missing leaves, mixed modes,
-shared inputs or outputs and incompatible owners refuse `E_SEPARATION` or the
+leaf. Each origin is a bound. Duplicate or missing leaves, mixed modes,
+shared inputs, multiple shared outputs and incompatible owners refuse `E_SEPARATION` or the
 ordinary origin/type diagnostic.
 
 `ReturnLeaf.separated` is untrusted interface data. At each reachable `return`,
@@ -1864,10 +1864,12 @@ same selected input. The checker does not infer this relation from a union of ob
 across returns. Missing branch correlation can therefore cause a conservative
 refusal, while distinct return instructions are checked separately.
 
-At a direct call, mapped input provenance keeps its existing partition prefixes,
-owner, parent loans and scoped permissions. Only then does the checker append
-one edge per leaf at the caller's instruction position, before validating the output
-view. That position cannot be reused while a live loan or retained source-region
+At a direct or dynamic call, mapped input provenance keeps its existing partition
+prefixes, owner, parent loans and scoped permissions. The checker appends one
+edge per leaf at the caller's instruction position. A shared leaf retains the
+exclusive footprint of its own part. This excludes access through the original
+owner while permitting access through a sibling from that call.
+That position cannot be reused while a live loan or retained source-region
 effect still contains it. Whole-input exclusivity and loop-state checks remain
 mandatory. Recursive calls cannot refresh an owner borrowed by an earlier pair.
 
@@ -1876,8 +1878,11 @@ the separation bit without changing existing unmarked encodings. Checked unit
 headers, canonical interface identity and reuse equality include the complete
 return-source value. An imported header must match the authenticated current
 interface. An implementation edit may reuse a caller only if the checked relation
-is unchanged; a changed body must prove its advertised contract again. Dynamic
-slots carrying this mode currently refuse `E_SEPARATION`.
+is unchanged. A changed body must prove its advertised contract again. A
+dynamic slot must declare a [complete group](../tests/conformance/transport/raw_slot_partial.vvair)
+on the erased signature. Every witness must provide the promised separation
+at the same result paths. A [weaker witness](../tests/conformance/transport/raw_slot_unproved.vvair)
+refuses `E_DYN` even if its body reads distinct fields.
 
 This adds a static checker rule and no new execution operation. The independent
 interpreter continues to enforce actual cells and loan ancestry; native code
