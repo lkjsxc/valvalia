@@ -1,0 +1,10 @@
+// expect: value 42
+// witness: {"root":true}
+#![no_std]
+extern crate std;
+fn probe() -> usize {
+    let mut items = [17usize, 23];
+    for item in items.iter_mut() { *item += 1; }
+    let borrowed: &[usize] = &items;
+    borrowed.iter().map(|item| *item).sum()
+}
