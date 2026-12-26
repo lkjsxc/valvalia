@@ -2782,6 +2782,11 @@ impl Builder<'_, '_> {
                         return Err(err(node.span, "E_TYPE", &format!("{} has no applicable std::ops::Index implementation",
                             self.compiler.display_type(ty))));
                     }
+                    if let Some((output, _)) = self.regional_index(id, &place, ty, index, node.span)? {
+                        let mut place = ir::Place::local(output);
+                        place.projections.push(ir::Projection::Deref);
+                        return Ok(place);
+                    }
                     // Reserve the shared receiver before evaluating the key, just
                     // as for an ordinary call. IndexMut is not implied by Index.
                     let input = self.borrow(place, false, node.span.line)?.0;

@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {}
+use std::ops::Index;
+fn named<'k, T: Index<&'k usize, Output = usize>>(shelf: &T, key: &'k usize) -> usize { let own = *key; shelf[&own] }
+pub fn probe() -> usize { 0usize }
