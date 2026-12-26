@@ -953,6 +953,23 @@ impl Infer<'_, '_> {
         }
         equations
     }
+    /// A constraint may arrive at the use of a binding far from the
+    /// literal. Report a number in this inference class, never a nearby
+    /// number in a different field or argument.
+    fn integer_conflict(&self, left: Variable, right: Variable, span: a::Span) -> a::Diagnostic {
+        for (expression, variable) in &self.definition.expressions {
+            let root = self.definition.root(*variable);
+            if root != left && root != right { continue; }
+            let node = &self.source.exprs[*expression];
+            let a::Expr::Int(text) = &node.kind else { continue; };
+            if integer_suffix(text).is_some() { continue; }
+            let target = if root == left { right } else { left };
+            return err(node.span, "E_TYPE", &format!(
+                "integer literal {text} cannot have type {}", self.display_variable(target)));
+        }
+        err(span, "E_TYPE", "integer inference requires an integer type")
+    }
+
     fn unify(&mut self, left: Variable, right: Variable, span: a::Span) -> Result<()> {
         let mut pending = vec![(left, right)];
         while let Some((left, right)) = pending.pop() {
@@ -996,11 +1013,7 @@ impl Infer<'_, '_> {
                 ) {
                     continue;
                 }
-                return Err(err(
-                    span,
-                    "E_TYPE",
-                    "integer inference requires an integer type",
-                ));
+                return Err(self.integer_conflict(a, b, span));
             }
             let float = self.definition.nodes[a].float || self.definition.nodes[b].float;
             if float && !computed && (numeric || sa.as_ref().or(sb.as_ref()).is_some_and(|shape|
@@ -1513,19 +1526,32 @@ impl Infer<'_, '_> {
             _ => None,
         }
     }
+    /// A field is declared under its owner's bounds. Supply their
+    /// associated types before inferring constructor arguments, pattern
+    /// bindings or field reads, while literals and closure results are open.
     fn nominal_environment(
-        &self,
+        &mut self,
         declaration: a::DeclarationId,
         args: &[Variable],
-    ) -> BTreeMap<String, Variable> {
-        let parameters = parameters(self.source, declaration);
+    ) -> Result<BTreeMap<String, Variable>> {
         let mut environment = BTreeMap::new();
-        let mut index = 0;
-        while index < parameters.len() && index < args.len() {
-            environment.insert(parameters[index].clone(), args[index]);
-            index += 1;
+        if args.is_empty() { return Ok(environment); }
+        let generics = crate::generics::defaults::parameters(self.source, declaration);
+        let mut index = 0usize;
+        for parameter in &generics {
+            if parameter.lifetime { continue; }
+            let Some(argument) = args.get(index) else { return Ok(environment); };
+            environment.insert(parameter.name.clone(), *argument);
+            index += 1usize;
         }
-        environment
+        self.parameter_equations(&generics, &mut environment, false)?;
+        let predicates = match self.source.declarations[declaration].item {
+            a::Item::Struct(i) => self.source.structs[i].predicates.clone(),
+            a::Item::Enum(i) => self.source.enums[i].predicates.clone(),
+            _ => Vec::new(),
+        };
+        self.predicate_equations(&predicates, &mut environment, false)?;
+        Ok(environment)
     }
     fn struct_field_type(
         &mut self,
@@ -1637,7 +1663,7 @@ impl Infer<'_, '_> {
         let Some(Shape::Nominal(declaration, arguments)) = self.shape(nominal) else {
             return Ok(None);
         };
-        let environment = self.nominal_environment(declaration, &arguments);
+        let environment = self.nominal_environment(declaration, &arguments)?;
         let declared = match self.source.declarations[declaration].item {
             a::Item::Struct(index) => {
                 let whole = if receiver { path.name == "Self" }
@@ -2135,7 +2161,7 @@ impl Infer<'_, '_> {
         let Some(Shape::Nominal(declaration, arguments)) = self.shape(nominal) else {
             return Ok(());
         };
-        let environment = self.nominal_environment(declaration, &arguments);
+        let environment = self.nominal_environment(declaration, &arguments)?;
         let mut variant = None;
         if matches!(self.source.declarations[declaration].item, a::Item::Enum(_)) {
             if let Some(separator) = path.name.rfind("::") {
@@ -3354,7 +3380,7 @@ impl Infer<'_, '_> {
                         let Some(field_type) = self.struct_field_type(declaration, &name) else {
                             return Ok(false);
                         };
-                        let environment = self.nominal_environment(declaration, &args);
+                        let environment = self.nominal_environment(declaration, &args)?;
                         let ty = self.source_type(field_type, &environment)?;
                         self.unify(result, ty, span)?;
                     }

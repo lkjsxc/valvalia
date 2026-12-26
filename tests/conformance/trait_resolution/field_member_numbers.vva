@@ -1,0 +1,18 @@
+// expect: value 42
+// witness: {}
+trait Count { type N; }
+struct Size;
+impl Count for Size { type N = usize; }
+struct Row<T: Count> { values: Vec<T::N>, last: T::N }
+enum Entry<T> where T: Count { New(T::N) }
+pub fn probe() -> usize {
+    let mut row: Row<Size> = Row { values: vec![], last: 0 };
+    for i in 0..3 {
+        row.values.push(i + 1);
+        row.last = i;
+    }
+    let next = 37;
+    let entry: Entry<Size> = Entry::New(next);
+    let Entry::New(n) = entry;
+    n + row.last + row.values[2]
+}

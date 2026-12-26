@@ -1,0 +1,13 @@
+// expect: value 42
+// witness: {}
+trait Shelf { type Item: Clone; }
+struct Text;
+impl Shelf for Text { type Item = String; }
+struct Row<T: Shelf> { item: T::Item }
+type Book = Row<Text>;
+pub fn probe() -> usize {
+    let book = Book { item: String::from("abc") };
+    let copy = |b: &Book| b.item.clone();
+    let count = || book.item.len() + 1;
+    copy(&book).len() * count() + 30
+}
