@@ -1,0 +1,13 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The path does not follow a Deref by itself: `&w` is a `&Wrap`, and Wrap has no Stamp.
+use std::ops::Deref;
+struct Core(u64);
+struct Wrap(Core);
+impl Deref for Wrap { type Target = Core; fn deref(&self) -> &Core { &self.0 } }
+trait Stamp { fn read(&self) -> u64; }
+impl Stamp for Core { fn read(&self) -> u64 { self.0 } }
+pub fn probe() -> u64 {
+    let wrap = Wrap(Core(3));
+    Stamp::read(&wrap)
+}
