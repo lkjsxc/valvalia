@@ -446,7 +446,7 @@ impl super::Builder<'_, '_> {
                 return Err(error);
             }
         }
-        let fixed: Option<usize> = if explicit_receiver && self.compiler.contracts.is_none() {
+        let fixed: Option<usize> = if self.compiler.contracts.is_none() {
             match self.compiler.method_selections.get(&expression) {
                 Some(MethodSelection { target: MethodTarget::Source(source), .. }) => Some(*source),
                 _ => None,
@@ -479,7 +479,7 @@ impl super::Builder<'_, '_> {
                 a::Type::Path(path) => path.declaration, _ => None,
             });
             let canonical = provider.is_some() && declaration == provider
-                || super::methods::vector_member(self.compiler.source, index, name);
+                || super::methods::supplied_member(self.compiler.source, index, name);
             let mut methods = Vec::new();
             if let Some(candidate) = crate::generics::implementation_method(self.compiler.source, index, name) {
                 // `Owner::method(value)` passes the receiver as an ordinary first
@@ -500,11 +500,12 @@ impl super::Builder<'_, '_> {
                 inferred.push(index);
             }
             if let Err(problem) = self.compiler.implementation_bounds(index, &substitutions) {
+                if super::methods::keeps_name(self.compiler.source, index, name) { return Err(problem); }
                 prerequisite_problem.get_or_insert(problem);
                 continue;
             }
             for candidate in methods {
-                if implementation.trait_ty.is_none() {
+                if implementation.trait_ty.is_none() && !super::methods::view_member(self.compiler.source, index, name) {
                     // Keep inherent priority for every compatible or unknown
                     // input. An owned argument cannot satisfy a written &T
                     // parameter without an explicit borrow, so that proven
@@ -532,9 +533,10 @@ impl super::Builder<'_, '_> {
                 else { candidates.push((index, candidate, substitutions.clone())); }
             }
         }
+        let string = self.library_string(receiver, span);
         // What a generic body chose from its bounds stays.
-        if fixed.is_none() && !candidates.is_empty() && super::methods::missing_vector_member(&self.compiler.types, receiver, name) {
-            return Err(super::methods::missing_vector_problem(name, span));
+        if fixed.is_none() && !candidates.is_empty() && super::methods::missing_member(&self.compiler.types, receiver, string, name) {
+            return Err(super::methods::missing_problem(string, name, span));
         }
         if !inherent.is_empty() { candidates = inherent; }
         else if !provided.is_empty() { candidates = provided; }
@@ -547,16 +549,13 @@ impl super::Builder<'_, '_> {
         }
 
         if candidates.len() > 1usize {
-            // The library gives `String` the text methods through helper traits that
-            // Rust does not have. Where a trait of the program has the same name,
-            // `String::parse(text)` means the program's.
+            // Rust finds no method of `str` under `String::`. The library allows it
+            // while no trait has the name: `String::parse(text)` means the program's.
             let mut own = Vec::new();
             for (implementation, source, substitutions) in &candidates {
-                let library = super::library_file(self.compiler.source,
-                    self.compiler.source.impls[*implementation].span.file);
-                let method = self.compiler.source.functions[*source].params.first()
-                    .is_some_and(|parameter| parameter.name == "self");
-                if !library || !method { own.push((*implementation, *source, substitutions.clone())); }
+                if !super::methods::view_member(self.compiler.source, *implementation, name) {
+                    own.push((*implementation, *source, substitutions.clone()));
+                }
             }
             if !own.is_empty() { candidates = own; }
         }
@@ -631,7 +630,8 @@ impl super::Builder<'_, '_> {
                 let instance = self.compiler.declared_associated_method(receiver, &identity, name, expression, span, span, &self.sub)?;
                 return Ok(Some(instance));
             }
-            if explicit_receiver && self.compiler.contracts.is_some() {
+            // An instance may meet a bound that the generic body does not know.
+            if (explicit_receiver || prerequisite_problem.is_some()) && self.compiler.contracts.is_some() {
                 self.compiler.method_selections.insert(expression, MethodSelection {
                     autoref: None,
                     dereferences: 0, target: MethodTarget::Source(source),

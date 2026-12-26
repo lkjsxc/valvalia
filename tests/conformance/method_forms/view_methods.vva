@@ -1,0 +1,47 @@
+// expect: value 11111111
+// witness: {}
+// Rust finds trim, contains and repeat on str and first, sort and len on the slice, so a
+// trait's method on String, Vec or an array of any receiver form comes before them.
+trait Label {
+    fn make_ascii_uppercase(&mut self);
+    fn trim(&self) -> usize;
+    fn contains(&self, text: &str) -> bool;
+    fn repeat(self, count: usize) -> String;
+    fn find(&self) -> usize { 8 }
+}
+impl Label for String {
+    fn make_ascii_uppercase(&mut self) { self.push('!'); }
+    fn trim(&self) -> usize { 7 }
+    fn contains(&self, _text: &str) -> bool { false }
+    fn repeat(self, count: usize) -> String { self.as_str().repeat(count + 1) }
+}
+trait Row { fn first(&self) -> usize; fn sort(&mut self) -> usize; }
+impl<T> Row for Vec<T> {
+    fn first(&self) -> usize { self.len() + 70 }
+    fn sort(&mut self) -> usize { self.clear(); 5 }
+}
+impl Row for [u8; 2] { fn first(&self) -> usize { 9 } fn sort(&mut self) -> usize { self[0] = 4; 6 } }
+trait Count { fn len(&mut self) -> usize; }
+impl Count for [u8; 2] { fn len(&mut self) -> usize { 40 } }
+trait Lent { fn lines(self) -> usize; }
+impl Lent for &String { fn lines(self) -> usize { self.len() } }
+fn first<T>(row: &Vec<T>) -> usize { row.first() }
+struct Named { name: String }
+fn digit(holds: bool, place: usize) -> usize { if holds { place } else { 0 } }
+pub fn probe() -> usize {
+    let mut text = String::from("ab");
+    text.make_ascii_uppercase();
+    String::make_ascii_uppercase(&mut text);
+    let mut total = digit(text == "ab!!" && (&text).trim() == 7 && !text.contains("a"), 1);
+    total += digit(text.find() == 8 && text.lines() == 4, 10);
+    let named = Named { name: text };
+    total += digit(named.name.trim() == 7 && !Box::new(named.name.clone()).contains("a"), 100);
+    // The view itself keeps its own methods.
+    total += digit(named.name.as_str().contains("a") && named.name.repeat(1) == "ab!!ab!!", 1000);
+    let mut row = vec![3usize, 1];
+    total += digit(first(&row) == 72 && row.first() == 72 && row[..].first() == Some(&3), 10000);
+    total += digit(row.sort() == 5 && row.is_empty(), 100000);
+    let mut pair = [2u8, 1];
+    total += digit(pair.first() == 9 && pair.sort() == 6 && pair == [4, 1], 1000000);
+    total + digit(pair.len() == 40 && pair[..].len() == 2, 10000000)
+}
