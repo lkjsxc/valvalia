@@ -2065,6 +2065,18 @@ impl<I: Iterator> IntoIterator for Items<I> {
 impl<T, const N: usize> crate::convert::From<[T; N]> for Vec<T> {
     fn from(values: [T; N]) -> Vec<T> { Vec::from_array(values) }
 }
+impl<T: Clone> crate::convert::From<&[T]> for Vec<T> {
+    fn from(values: &[T]) -> Vec<T> { values.to_vec() }
+}
+impl<T: Clone> crate::convert::From<&mut [T]> for Vec<T> {
+    fn from(values: &mut [T]) -> Vec<T> { values.to_vec() }
+}
+impl<T: Clone, const N: usize> crate::convert::From<&[T; N]> for Vec<T> {
+    fn from(values: &[T; N]) -> Vec<T> { values.to_vec() }
+}
+impl<T: Clone, const N: usize> crate::convert::From<&mut [T; N]> for Vec<T> {
+    fn from(values: &mut [T; N]) -> Vec<T> { values.to_vec() }
+}
 impl<T> FromIterator<T> for Vec<T> {
     fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
         collect(values.into_iter())
