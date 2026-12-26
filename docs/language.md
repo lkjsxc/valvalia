@@ -2292,7 +2292,11 @@ type aliases preserve that identity. Separate declarations or applications
 have distinct types even when their callable signatures coincide.
 Specialization uses an ordinary checked call with the selected instance's
 authority and return-origin contracts. Elided reference inputs support
-lending results.
+lending results. An input record or enum may have a field declared
+`&'static T`. The field holds that promise for every caller, so a function
+that takes `&Record` can be passed to `map`. A function that demands
+`&'static Record` still requires a static borrow of the record itself
+([case](../tests/conformance/static_fields/named_item.vva)).
 
 A free function item can also name the lifetime of its only input. For
 example, given `fn lend<'x, T>(v: &'x T) -> &'x T { v }`, the value

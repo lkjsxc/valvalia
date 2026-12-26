@@ -1,0 +1,8 @@
+// expect: value 4
+// witness: {}
+struct Text { value: &'static str }
+fn score(t: &Text) -> usize { t.value.len() }
+pub fn probe() -> usize {
+    let items = [Text { value: "abc" }, Text { value: "d" }];
+    items.iter().map(score).sum::<usize>()
+}
