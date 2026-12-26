@@ -51,8 +51,8 @@ pub(super) fn method_owner(source: &a::Program, implementation: usize, name: &st
 fn vector_member(name: &str) -> bool {
     matches!(name, "append" | "as_mut_slice" | "as_slice" | "clear" | "dedup" | "dedup_by" | "dedup_by_key" | "drain"
         | "extend_from_slice" | "extend_from_within" | "extract_if" | "insert" | "is_empty" | "len" | "pop" | "pop_if"
-        | "push" | "remove" | "reserve" | "reserve_exact" | "resize" | "resize_with" | "retain" | "retain_mut" | "splice"
-        | "split_off" | "swap_remove" | "truncate")
+        | "push" | "remove" | "reserve" | "reserve_exact" | "resize" | "resize_with" | "retain" | "retain_mut"
+        | "shrink_to_fit" | "splice" | "split_off" | "swap_remove" | "truncate")
 }
 
 /// The same for String. `to_string` is a trait's in Rust.
@@ -116,7 +116,7 @@ pub(super) fn missing_member(types: &[ir::Type], owner: usize, string: bool, nam
     match name {
         "allocator" | "as_mut_ptr" | "as_ptr" | "capacity" | "from_fn" | "from_parts" | "from_raw_parts" | "insert_mut"
             | "into_boxed_slice" | "into_parts" | "into_raw_parts" | "leak" | "push_mut"
-            | "set_len" | "shrink_to" | "shrink_to_fit" | "spare_capacity_mut" | "try_remove" | "try_reserve"
+            | "set_len" | "shrink_to" | "spare_capacity_mut" | "try_remove" | "try_reserve"
             | "try_reserve_exact" => true,
         "into_flattened" => matches!(types[inner].kind, ir::TypeKind::Array { .. }),
         _ => false,
