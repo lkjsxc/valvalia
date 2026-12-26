@@ -280,20 +280,37 @@ impl Expansion<'_> {
 /// `for x in IntoIterator::into_iter(value)` is `for x in value`: the loop itself
 /// converts its operand by that method, and converting an iterator again gives
 /// the same iterator. A map lends its entries only to a loop that sees the map.
-fn converted(program: &Program, resolver: &Resolver<'_>, iterable: ExprId) -> ExprId {
+/// `<&mut T as IntoIterator>::into_iter(value)` also states the type of the
+/// operand. A library identity keeps that type and the operand's temporaries.
+fn converted(program: &mut Program, resolver: &Resolver<'_>, iterable: ExprId) -> Result<ExprId> {
     let mut value = iterable;
     while let Expr::Call { callee, args } = &program.exprs[value].kind {
         let target = &program.exprs[*callee];
         let Expr::Path(path) = &target.kind else { break; };
-        if args.len() != 1usize || path.qualification.is_some() || !path.args.is_empty() { break; }
+        if args.len() != 1usize || !path.args.is_empty() { break; }
+        let operand = args[0usize];
+        if let Some(qualification) = &path.qualification {
+            // Every other type has an implementation, which the ordinary call takes.
+            if !matches!(program.types[qualification.receiver].kind, Type::Ref { mutable: true, .. }) { break; }
+            let Some(stated) = qualification.trait_ty else { break; };
+            let Type::Path(owner) = &program.types[stated].kind else { break; };
+            if path.name != "into_iter" || !owner.args.is_empty() || !owner.bindings.is_empty()
+                || !iteration_trait(resolver, target.scope, &owner.name, target.span) { break; }
+            let (scope, span, receiver) = (target.scope, target.span, qualification.receiver);
+            let mut identity = library_function_path(resolver, "iter", "__valvalia_operand", span)?;
+            identity.args.push(receiver);
+            let mut expansion = Expansion { program, scope, span };
+            return Ok(expansion.call(&identity, vec![operand]));
+        }
         let Some(at) = path.name.rfind("::") else { break; };
-        if &path.name.as_str()[at + 2usize..] != "into_iter" { break; }
-        let owner = &path.name.as_str()[..at];
-        let Ok(Some(found)) = resolver.path(target.scope, owner, Namespace::Type, target.span, true) else { break; };
-        if found.name != "$std::iter::IntoIterator" { break; }
-        value = args[0usize];
+        if &path.name.as_str()[at + 2usize..] != "into_iter"
+            || !iteration_trait(resolver, target.scope, &path.name.as_str()[..at], target.span) { break; }
+        value = operand;
     }
-    value
+    Ok(value)
+}
+fn iteration_trait(resolver: &Resolver<'_>, scope: ModuleId, name: &str, span: Span) -> bool {
+    matches!(resolver.path(scope, name, Namespace::Type, span, true), Ok(Some(found)) if found.name == "$std::iter::IntoIterator")
 }
 
 pub(super) fn expand(program: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
@@ -316,7 +333,7 @@ pub(super) fn expand(program: &mut Program, resolver: &Resolver<'_>) -> Result<(
         else {
             continue;
         };
-        let iterator = converted(program, resolver, iterator);
+        let iterator = converted(program, resolver, iterator)?;
         program.for_patterns.insert(body, pattern);
         let range = matches!(program.exprs[iterator].kind, Expr::Range { .. });
         let mut expansion = Expansion {
