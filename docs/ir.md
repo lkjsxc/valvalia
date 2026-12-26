@@ -1358,7 +1358,11 @@ through sealed structs, tuples, fixed arrays, affine enums and vectors,
 including direct function parameters and results. An array of such values
 can be dropped only after every whole slot has left the array on every
 incoming path. Only distinct, constant field projections count as evidence.
-An empty array needs no moves. The checker refuses unsupported storage edges,
+An empty array needs no moves. The type table may describe an
+[unused slice](../tests/conformance/linear_loans/unused_slice.vvair) of such
+elements. No other type may name that slice, even in a
+[reference](../tests/conformance/linear_loans/borrow_slice.vvair). Unsized
+types cannot be locals or direct results. The checker refuses unsupported storage edges,
 dynamic erasure, custom Drop and intrinsics other than the checked vector
 transfer operations. Indirect signatures and captured environments also
 exclude loans that provide access to a linear owner. A reference
