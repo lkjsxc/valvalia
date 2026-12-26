@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0308"}
+pub fn probe() -> usize {
+    let word = String::from("岸");
+    if PartialEq::<String>::eq(&word, "岸") { 1 } else { 0 }
+}

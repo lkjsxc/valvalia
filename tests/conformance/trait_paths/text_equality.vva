@@ -1,0 +1,11 @@
+// expect: value 4
+// witness: {}
+pub fn probe() -> usize {
+    let word = String::from("岸");
+    let mut count = 0;
+    if PartialEq::eq(&word, "岸") { count += 1; }
+    if PartialEq::ne(&word, "ab") { count += 1; }
+    if PartialEq::<str>::eq(&word, "岸") { count += 1; }
+    if <String as PartialEq<str>>::eq(&word, "岸") { count += 1; }
+    count
+}
