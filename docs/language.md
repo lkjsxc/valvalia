@@ -3198,6 +3198,8 @@ that Rust takes are refused with E_BORROW:
 
 A loop converts its operand itself, so `for .. in IntoIterator::into_iter(&mut map)` is
 the same loop ([case](../tests/conformance/map_loops/converted.vva)).
+The full path `<&mut BTreeMap<u16, u8> as IntoIterator>::into_iter(&mut map)` is too, and
+states the type of the operand ([case](../tests/conformance/map_loops/qualified.vva)).
 These cursors do not implement `Iterator` or `IntoIterator`, so a function that takes
 an `IntoIterator` refuses `&mut map`, and adapters such as
 `enumerate` refuse them: use `for`, `while let` or their consuming `for_each`

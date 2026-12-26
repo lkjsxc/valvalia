@@ -154,6 +154,8 @@ impl<I: ExactSizeIterator> ExactSizeIterator for Box<I> {
 pub fn __valvalia_into_iter<I: IntoIterator>(value: I) -> I::IntoIter {
     value.into_iter()
 }
+/// The operand of a loop whose conversion states the operand's type.
+pub fn __valvalia_operand<T>(value: T) -> T { value }
 pub fn __valvalia_next<I: Iterator>(iterator: &mut I) -> Option<I::Item> {
     iterator.next()
 }

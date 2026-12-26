@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// Only the library's trait is the loop's own conversion.
+use std::collections::BTreeMap;
+trait IntoIterator { fn into_iter(self) -> usize; }
+impl IntoIterator for &mut BTreeMap<i64, i64> { fn into_iter(self) -> usize { self.len() } }
+pub fn probe() -> i64 {
+    let mut tree = BTreeMap::from([(1i64, 41i64)]);
+    for value in <&mut BTreeMap<i64, i64> as IntoIterator>::into_iter(&mut tree) { return value as i64; }
+    0
+}
