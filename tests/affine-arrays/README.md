@@ -58,7 +58,9 @@ retain their previous pattern lowering. Unnamed elements in a named array live
 until its scope ends. Unnamed elements in a temporary end with the
 [scope of the temporary](../../docs/language.md#temporary-scopes). When one arm of a match
 takes such an array whole and another only a part, the whole is moved slot by slot, so the
-cleanup after the match finds the same owner on every path. Arrays above 64 elements refuse.
+cleanup after the match finds the same owner on every path. Arrays above 64
+slots, nested ones counted, refuse where dropping an element runs code. An array whose drop
+nobody can see ends with its arm instead and has no such limit.
 Separate patterns can consume different slots of the same local array.
 
 This implementation emits conversion and partial-cleanup code proportional to
