@@ -1,0 +1,6 @@
+// expect: value 6
+struct N { v: i64, next: Option<Box<N>> }
+pub fn probe() -> i64 {
+    let mut l = N { v: 1, next: Some(Box::new(N { v: 5, next: None })) };
+    let mut s = 0;
+    let mut c = &mut l; loop { let N { v, next } = c; s += *v; *v = 0; match next { Some(n) => c = n, None => break } } s + l.v }
