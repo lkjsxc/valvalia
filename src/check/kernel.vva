@@ -463,6 +463,11 @@ struct Parent {
     retired: Option<RetiredLoan>,
     definite: bool,
     only: Vec<SourceBound>,
+    // Where a call's bound names the holder's referent, a field of it has no
+    // source of its own. This path from that referent then includes all that
+    // the carrier reaches for the sources the link is proven for. It is known
+    // only for plain owned storage (`owned_path`) below an exclusive holder.
+    below: Option<Vec<Projection>>,
 }
 impl Parent {
     fn live(&self, holder: &Place) -> bool {
@@ -481,14 +486,95 @@ impl Parent {
         let mut parent = self.clone();
         parent.definite = self.covers(source);
         parent.only = Vec::new();
+        if !parent.definite { parent.below = None; }
         parent
     }
+}
+// The path that includes both. An unproven link names none.
+fn common_path(a: &Parent, b: &Parent) -> Option<Vec<Projection>> {
+    let left = a.below.as_ref()?;
+    let right = b.below.as_ref()?;
+    let mut length = 0usize;
+    while length < left.len() && length < right.len() && left[length] == right[length] { length += 1; }
+    Some(left[..length].to_vec())
+}
+// What `place` adds to the referent of `holder`, if the value there holds no
+// reference and nothing shared, and the path passes only fields and boxes. A
+// stored reference may view a sibling of its own slot, so a path through one
+// says nothing about where its referent lies. An index ends the path early: the
+// storage before it includes the element.
+fn owned_path(types: &[Type], function: &Function, holder: &Place, path: &[Projection]) -> Option<Vec<Projection>> {
+    if holder.projections.iter().any(|step| !matches!(step, Projection::Field(_) | Projection::VariantField(_, _))) { return None; }
+    let reference = projected_type(types, function.locals[holder.local].ty, &holder.projections)?;
+    let TypeKind::Ref { inner, mutable: true } = types[reference].kind else { return None; };
+    let mut ty = inner;
+    let mut result: Vec<Projection> = Vec::new();
+    let mut whole = true;
+    for step in path {
+        match step {
+            Projection::Field(_) | Projection::VariantField(_, _) => {}
+            Projection::Deref if matches!(types[ty].kind, TypeKind::Box { .. }) => {}
+            Projection::Index(_) => whole = false,
+            _ => return None,
+        }
+        ty = place_step(types, function, ty, step)?;
+        if whole { result.push(step.clone()); }
+    }
+    if plain_storage(types, ty) { Some(result) } else { None }
+}
+// Every kind not listed counts as shared or as a reference.
+fn plain_storage(types: &[Type], ty: usize) -> bool {
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    let mut pending = vec![ty];
+    while let Some(ty) = pending.pop() {
+        if !seen.insert(ty) { continue; }
+        match &types[ty].kind {
+            TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64
+                | TypeKind::Text => {}
+            TypeKind::Struct { .. } | TypeKind::Enum { .. } | TypeKind::Array { .. } =>
+                pending.extend_from_slice(&direct_children(&types[ty].kind)),
+            TypeKind::Vec { inner } | TypeKind::Box { inner } => pending.push(*inner),
+            _ => return false,
+        }
+    }
+    true
+}
+// Whether `source`, reached with the links `parents`, and all that `loan`
+// reaches descend from one exclusive loan through different fields of its
+// referent. Both name that loan, live or ended, so both paths start at the
+// same value of its holder.
+fn apart(parents: &[Parent], source: &SourceBound, loan: &Loan) -> bool {
+    parents.iter().any(|link| {
+        let Some(path) = &link.below else { return false; };
+        link.covers(source) && loan.parents.iter().any(|other| other.same_loan(link)
+            && apart_from(path, &other.below)
+            && loan.sources.iter().all(|held| other.covers(held)))
+    })
+}
+fn apart_from(path: &[Projection], held: &Option<Vec<Projection>>) -> bool {
+    match held { Some(held) => different_fields(path, held), None => false }
+}
+fn different_fields(a: &[Projection], b: &[Projection]) -> bool {
+    for index in 0..a.len().min(b.len()) {
+        if a[index] == b[index] { continue; }
+        return match (&a[index], &b[index]) {
+            (Projection::Field(a), Projection::Field(b)) => a != b,
+            (Projection::VariantField(tag, a), Projection::VariantField(other, b)) => tag == other && a != b,
+            _ => false,
+        };
+    }
+    false
 }
 // Along one path any proven link grants access.
 fn inherit_parent(parents: &mut Vec<Parent>, parent: &Parent) {
     for index in 0..parents.len() {
         if parents[index].same_loan(parent) {
             let mut joined = parents[index].clone();
+            if !joined.definite {
+                joined.below = parent.below.clone();
+            } else if parent.definite {
+                joined.below = common_path(&joined, parent);
+            }
             if !joined.definite || (parent.definite && parent.only.is_empty()) {
                 joined.only = parent.only.clone();
             } else if parent.definite && !joined.only.is_empty() {
@@ -547,6 +633,16 @@ fn join_parent(
         joined.only = exclusive_bounds(&proven, &other_unproven);
         extend_bounds(&mut joined.only, &exclusive_bounds(&other_proven, &unproven));
         joined.definite = !joined.only.is_empty();
+    }
+    // An alternative without the proof adds none of the sources that `only` names.
+    joined.below = None;
+    if joined.definite {
+        match (left, right) {
+            (Some(left), Some(right)) if left.definite && right.definite => joined.below = common_path(left, right),
+            (Some(left), _) if left.definite => joined.below = left.below.clone(),
+            (_, Some(right)) if right.definite => joined.below = right.below.clone(),
+            _ => {}
+        }
     }
     joined
 }
@@ -651,7 +747,7 @@ fn retire_exclusive(loan: &mut Loan, from: &Place, instruction: usize) {
         retired: Some(RetiredLoan {
             instruction: Some(instruction), sources: loan.sources.clone(), mutable: true,
         }),
-        definite: true, only: Vec::new(),
+        definite: true, only: Vec::new(), below: None,
     };
     inherit_parent(&mut loan.parents, &ended);
 }
@@ -774,7 +870,8 @@ fn remove_index<Key: Ord>(map: &mut BTreeMap<Key, BTreeSet<Place>>, key: &Key, p
 // the carrier's excuse. A loop that advances a view then restores its entry
 // loan instead of gaining one retired link per iteration. Storage that holds
 // a stored shared reference does not cover its referent
-// (`SourceBound::cut`): an accessor of the referent does not meet it.
+// (`SourceBound::cut`): an accessor of the referent does not meet it. A link
+// that names a path stays: it keeps two fields apart after the holder ended.
 fn bound_covers(outer: &SourceBound, inner: &SourceBound) -> bool {
     outer.origin.root == inner.origin.root
         && outer.cut == inner.cut
@@ -789,10 +886,39 @@ fn covered_retired(loan: &Loan, parent: &Parent) -> bool {
         None => false,
     }
 }
+fn forget_paths(loan: &mut Loan) {
+    for index in 0..loan.parents.len() { loan.parents[index].below = None; }
+}
+// The paths of links that both edges of a loop have become the common ones
+// first. They only shorten, and no edge then differs from the entry in a path
+// alone.
+fn level_paths(entry: &mut State, back: &mut State) -> bool {
+    let mut shorter = Vec::new();
+    let mut lifted = Vec::new();
+    for (holder, loan) in &entry.loans.values {
+        let Some(other) = back.loans.get(holder) else { continue; };
+        let mut first = loan.clone();
+        let mut second = other.clone();
+        for index in 0..first.parents.len() {
+            for at in 0..second.parents.len() {
+                if !first.parents[index].same_loan(&second.parents[at]) { continue; }
+                let path = common_path(&first.parents[index], &second.parents[at]);
+                first.parents[index].below = path.clone();
+                second.parents[at].below = path;
+            }
+        }
+        if first != *loan { shorter.push(first); }
+        if second != *other { lifted.push(second); }
+    }
+    let changed = !shorter.is_empty();
+    entry.loans.extend(shorter);
+    back.loans.extend(lifted);
+    changed
+}
 fn prune_covered(loan: &mut Loan) {
     let original: Vec<Parent> = std::mem::replace(&mut loan.parents, Vec::new());
     for parent in original {
-        if !covered_retired(loan, &parent) {
+        if parent.below.is_some() || !covered_retired(loan, &parent) {
             loan.parents.push(parent);
         }
     }
@@ -934,6 +1060,7 @@ fn loop_source(source: &SourceBound) -> bool {
 fn widen_loop(types: &[Type], function: &Function, control: &mut Control, back: &mut State) -> bool {
     if !control.entry.reachable || !back.reachable { return false; }
     control.passes += 1;
+    let shorter = level_paths(&mut control.entry, back);
     let mut parts: Vec<SourceBound> = Vec::new();
     let mut renamed = false;
     if control.passes <= 64 {
@@ -943,7 +1070,7 @@ fn widen_loop(types: &[Type], function: &Function, control: &mut Control, back: 
     }
     let entry = &mut control.entry;
     if widen_exact(entry, back) { return true; }
-    let mut changed = classes::widen(entry, back) || renamed;
+    let mut changed = classes::widen(entry, back) || renamed || shorter;
     changed |= slots::widen(types, function, entry, back, &parts);
     let mut widened = Vec::new();
     let mut covered = Vec::new();
@@ -1003,6 +1130,8 @@ fn widen_loop(types: &[Type], function: &Function, control: &mut Control, back: 
 impl Loans {
     fn push(&mut self, loan: Loan) {
         let mut loan = loan;
+        // A class holds many references, so its links name no single path.
+        if classes::grouped(&loan.holder.projections) { forget_paths(&mut loan); }
         prune_covered(&mut loan);
         let holder = loan.holder.clone();
         self.remove(&holder);
@@ -1516,15 +1645,20 @@ fn walk_origin(
                     retired: Some(RetiredLoan {
                         instruction: None, sources: loan.sources.clone(), mutable: false,
                     }),
-                    definite: true, only: Vec::new(),
+                    definite: true, only: Vec::new(), below: None,
                 }];
                 effects = BTreeSet::new();
             } else {
                 if borrow.is_some() && !loan.mutable && uncopied.is_none() {
                     uncopied = Some(loan.clone());
                 }
+                let below = match typed {
+                    Some((types, function)) if loan.mutable && loan.sources.iter().any(|bound| !bound.exact) =>
+                        owned_path(types, function, &loan.holder, &source.origin.projections[index + 1..]),
+                    _ => None,
+                };
                 inherit_parent(&mut visited, &Parent {
-                    holder: loan.holder.clone(), retired: None, definite: true, only: Vec::new(),
+                    holder: loan.holder.clone(), retired: None, definite: true, only: Vec::new(), below,
                 });
             }
             if borrow.is_some() {
@@ -2412,20 +2546,23 @@ fn loan_active(state: &State, loan: &Loan) -> bool {
             )
     })
 }
-// `sources` excludes those already excused by a live link to `loan`. A
+// Two different fields of one ended or live holder's referent share its bound
+// and do not meet (`apart`). `sources` excludes those already excused by a live link to `loan`. A
 // retired footprint is excused per source by a proven link to that loan.
 // The footprint of a copied shared reference names no ended loan and
 // excuses nothing.
 fn conflicts(loan: &Loan, parents: &[Parent], sources: &[SourceBound], write: bool) -> bool {
-    sources.iter().any(|source| conflicts_at(loan, parents, source, source, write))
+    sources.iter().any(|source| (write || loan.mutable) && overlaps_bound(source, &loan.sources) && !apart(parents, source, loan)
+        || retired_conflicts(loan, parents, source, source, write))
 }
 // `storage` is what the access touches for `source`: the source itself, or
 // the storage of a reference it was read through. The links of `source`
 // excuse both.
 fn conflicts_at(loan: &Loan, parents: &[Parent], source: &SourceBound, storage: &SourceBound, write: bool) -> bool {
-    if (write || loan.mutable) && overlaps_bound(storage, &loan.sources) {
-        return true;
-    }
+    (write || loan.mutable) && overlaps_bound(storage, &loan.sources)
+        || retired_conflicts(loan, parents, source, storage, write)
+}
+fn retired_conflicts(loan: &Loan, parents: &[Parent], source: &SourceBound, storage: &SourceBound, write: bool) -> bool {
     for parent in &loan.parents {
         if let Some(old) = &parent.retired {
             if (write || old.mutable) && overlaps_bound(storage, &old.sources)
@@ -2676,7 +2813,7 @@ fn access(
             let storage = SourceBound {
                 origin: holder_origin(&parent.holder), partitions: Vec::new(), exact: true, cut: 0,
             };
-            if conflicts(loan, &parents, &[storage], write) {
+            if conflicts_at(loan, &parents, &storage, &storage, write) {
                 return Err(error(
                     line,
                     "E_BORROW",
@@ -4264,7 +4401,7 @@ fn follow(
     loan_use(state, types, function, &reached, mutable, line)?;
     for source in &loan.sources {
         let mut path = links.to_vec();
-        inherit_parent(&mut path, &Parent { holder: loan.holder.clone(), retired: None, definite: true, only: Vec::new() });
+        inherit_parent(&mut path, &Parent { holder: loan.holder.clone(), retired: None, definite: true, only: Vec::new(), below: None });
         for parent in &loan.parents { inherit_parent(&mut path, &parent.along(source)); }
         pending.push((source.origin.clone(), mutable, path));
     }

@@ -120,7 +120,7 @@ fn content(state: &State, address: &Origin) -> Content {
 /// The map omits a slot that holds its entry view, so equal states compare equal.
 fn record(state: &mut State, address: Origin, content: Content) {
     let mut content = content;
-    if let Some(loan) = &mut content.loan { prune_covered(loan); }
+    if let Some(loan) = &mut content.loan { forget_paths(loan); prune_covered(loan); }
     if content == original(&address) {
         state.slots.remove(&address);
     } else {
