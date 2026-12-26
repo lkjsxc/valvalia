@@ -58,7 +58,12 @@ pub(super) fn annotations(source: &a::Program) -> Result<()> {
         pending.push(function.result);
     }
     for constant in &source.constants {
-        if constant.image_storage { pending.push(constant.ty); }
+        // Associated initializers consist of inert data. Their only text
+        // references come from literals or other such constants.
+        if constant.image_storage || constant.owner.is_some() { pending.push(constant.ty); }
+    }
+    for declaration in &source.traits {
+        for member in &declaration.constants { pending.push(member.ty); }
     }
     while let Some(id) = pending.pop() {
         if outputs[id] {
