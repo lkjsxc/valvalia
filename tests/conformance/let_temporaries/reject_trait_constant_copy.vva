@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0515"}
+trait A { const VALUE: usize; }
+struct Key;
+impl A for Key { const VALUE: usize = 2; }
+fn pick<T: A>() -> &'static usize {
+    let copy = <T as A>::VALUE;
+    &copy
+}
+pub fn probe() -> usize { *pick::<Key>() }

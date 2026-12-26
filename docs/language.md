@@ -1093,10 +1093,13 @@ Where a reference can leave its statement (the tail of a block, an arm, `return`
 parameter or field), a constant behind `&` is image data and the reference may be returned, as in
 `fn first(v: &[i64]) -> &i64 { v.first().unwrap_or(&0) }`. Such a constant is built
 from scalar literals, operators, tuples, arrays, plain structs and named constants
-([cases](../tests/conformance/let_temporaries/constant_leaves.vva)). An enum value such as
-`&None`, a constant that holds a reference and an associated constant still end with
-their block, which Rust does not require. So does a constant that a method call borrows
-without a written `&`, as in `[1, 2].get(0)`.
+([cases](../tests/conformance/let_temporaries/constant_leaves.vva)).
+Returning a [reference stored in a constant](../tests/conformance/let_temporaries/constant_reference_result.vva)
+uses the image of its referent. For a [borrow of an associated constant](../tests/conformance/let_temporaries/trait_constant_reference.vva)
+such as `&<T as Flag>::VALUE`, each instance uses the selected implementation's
+initializer. A local copy still ends with the block. Borrowing an enum such as
+`&None`, a value with embedded references or a receiver without a written `&`
+as in `[1, 2].get(0)` still does not let that borrow leave the block.
 
 In a `let`, the operand of a `&` that the initializer returns directly or inside a
 tuple, array, struct, block tail or constructor call such as `Some(&x())`, and a value bound by

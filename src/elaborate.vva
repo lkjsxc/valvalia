@@ -3780,11 +3780,11 @@ impl Builder<'_, '_> {
                         let place = self.load_image_place(index, false, node.span)?;
                         return self.read(place, line);
                     }
+                    if self.promoted.contains(&id) { self.note_constants(constant.value); }
                     if constant.owner.is_some() || self.compiler.names.scope(&constant.module) >= self.compiler.source.scopes.len() {
                         return self.associated_constant(index);
                     }
                     let t = self.compiler.resolve(constant.ty, &self.sub)?;
-                    if self.promoted.contains(&id) { self.note_constants(constant.value); }
                     return self.expr(constant.value, Some(t));
                 }
                 if let Some(a::Item::Function(source)) = self.compiler.declaration_item(&path) {
