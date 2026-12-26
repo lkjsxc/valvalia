@@ -413,7 +413,7 @@ pub(super) fn widen(
         if before == after { continue; }
         let mut view = after.clone();
         if let Some(loan) = &after.loan {
-            let Some(wide) = loop_view(types, function, before.loan.as_ref(), loan, parts) else { continue; };
+            let Some(wide) = loop_view(types, function, before.loan.as_ref(), &without_path_links(back, loan), parts) else { continue; };
             view.loan = Some(wide);
         }
         let mut header = joined(&before, &view);

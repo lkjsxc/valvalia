@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// The same view, and a write to its referent in a later turn.
+struct Q { f: usize, g: usize }
+struct P { q: Q, n: usize }
+fn at(v: &mut Vec<P>, i: usize) -> &mut P { &mut v[i] }
+pub fn probe() -> usize {
+    let mut v = vec![P { q: Q { f: 5, g: 2 }, n: 0 }];
+    let p = at(&mut v, 0);
+    let a = &mut p.q;
+    let b = &mut *a;
+    let mut kept: Option<&usize> = None;
+    for i in 0..3 { if i == 1 { kept = Some(&b.f); } b.f += 1; }
+    *kept.unwrap() + v.len()
+}
