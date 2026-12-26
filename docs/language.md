@@ -3310,18 +3310,12 @@ works in `for`, and `values_mut` has `next_back`
 of giving `std::iter::Rev`.
 The map may be in a variable, a field, an element, a box, or behind a RefCell guard
 ([cases](../tests/conformance/map_loops/holders.vva)). As over `&mut` Vec,
-`for .. in map` moves a variable `map: &mut HashMap`; `&mut *map` keeps it. Two forms
-that Rust takes are refused with E_BORROW:
-
-- An entry loop over a map whose `&mut` is only a part of what a call was given, as
-  from `get_mut` or an outer `iter_mut`: use `&mut maps` for the outer loop, or
-  `values_mut` or `while let` for the inner one
-  ([case](../tests/conformance/map_loops/reject_map_from_call.vva)). An `iter_mut` in
-  a variable or from a function that borrows the whole map is
-  [accepted](../tests/conformance/map_loops/bound_iterator.vva).
-- Reading through a key that is itself a reference, such as `&str`, while the value
-  is still used: copy the key first, as in `for (&key, value) in &mut map`
-  ([case](../tests/conformance/map_loops/reject_reference_key.vva)).
+`for .. in map` moves a variable `map: &mut HashMap`; `&mut *map` keeps it.
+An entry loop also accepts a cursor [returned from a function](../tests/conformance/map_loops/bound_iterator.vva)
+or [a map borrowed through a call](../tests/conformance/map_loops/map_from_call.vva) when the key
+and value occupy separate fields below an exclusive reference.
+A key that is itself a reference, such as `&str`, can still [conflict with the value](../tests/conformance/map_loops/reject_reference_key.vva)
+when read through the key. Copy it first with `for (&key, value) in &mut map`.
 
 A loop converts its operand itself, so `for .. in IntoIterator::into_iter(&mut map)` is
 the same loop ([case](../tests/conformance/map_loops/converted.vva)).
