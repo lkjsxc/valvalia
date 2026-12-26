@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// Leaving the lifetime out does not make a short text last.
+struct Name(&'static str);
+impl From<&'static str> for Name { fn from(text: &'static str) -> Self { Name(text) } }
+pub fn probe() -> i64 {
+    let text = String::from("ab");
+    <Name as From<&str>>::from(text.as_str()).0.len() as i64
+}

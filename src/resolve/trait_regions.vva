@@ -175,6 +175,30 @@ fn anonymous(lifetime: &str) -> bool {
     lifetime.is_empty() || lifetime == "'_"
 }
 
+/// The written lifetimes of a type, the omitted ones as `'_`. None where a part
+/// of it is not a plain type: an alias, a projection, a callable or an object
+/// can hold lifetimes of its own.
+fn written(source: &Program, first: TypeId) -> Option<Vec<String>> {
+    let mut found = Vec::new();
+    let mut pending = vec![first];
+    while let Some(ty) = pending.pop() {
+        match &source.types[ty].kind {
+            Type::Ref { lifetime, .. } => found.push(if anonymous(lifetime) { "'_".to_string() } else { lifetime.clone() }),
+            Type::Path(path) if path.name.starts_with('\'') => found.push(path.name.clone()),
+            Type::Path(path) => {
+                if path.qualification.is_some() || path.declaration.is_none() && path.name.contains("::") { return None; }
+                if let Some(declaration) = path.declaration {
+                    if matches!(source.declarations[declaration].item, Item::Alias(_)) { return None; }
+                }
+            }
+            Type::Dyn(_) | Type::Function { .. } => return None,
+            _ => {}
+        }
+        pending.extend_from_slice(&type_children(source, ty));
+    }
+    Some(found)
+}
+
 pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
     let mut function_bounds = BTreeMap::new();
     for (index, function) in source.functions.iter().enumerate() {
@@ -185,6 +209,15 @@ pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
     for (index, implementation) in source.impls.iter().enumerate() {
         if let Some(trait_ty) = implementation.trait_ty { headers.insert(trait_ty, index); }
         insert_bounds(&mut implementation_bounds, index, &implementation.generics, &implementation.predicates);
+    }
+    // The trait of a qualified call, `<T as Trait<&str>>::f`.
+    let mut calls: BTreeSet<TypeId> = BTreeSet::new();
+    for node in &source.exprs {
+        if let Expr::Path(path) = &node.kind {
+            if let Some(qualification) = &path.qualification {
+                if let Some(trait_ty) = qualification.trait_ty { calls.insert(trait_ty); }
+            }
+        }
     }
     let mut annotations = Vec::new();
     for id in 0usize..source.types.len() {
@@ -207,6 +240,10 @@ pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
         for (position, ty) in path.args.iter().enumerate() {
             if !trait_argument_regions(source, *ty).0 { continue; }
             let argument = &source.types[*ty];
+            if calls.contains(&id) && written(source, *ty).is_some_and(|names| names.iter().all(|name| name == "'_")) {
+                annotations.push((*ty, TraitRegion::Every));
+                continue;
+            }
             let Type::Ref { lifetime, inner, .. } = &argument.kind else {
                 return Err(Diagnostic::new(argument.span, "E_UNSUPPORTED",
                     "regional trait arguments require a direct positional reference"));

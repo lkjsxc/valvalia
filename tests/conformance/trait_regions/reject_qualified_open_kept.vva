@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+trait Same<T> { fn same(&self, value: T) -> T; }
+struct Reader;
+impl<T> Same<T> for Reader { fn same(&self, value: T) -> T { value } }
+pub fn probe() -> i64 {
+    let kept;
+    { let text = String::from("ab"); kept = <Reader as Same<&str>>::same(&Reader, text.as_str()); }
+    kept.len() as i64
+}

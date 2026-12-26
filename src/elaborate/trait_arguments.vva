@@ -73,7 +73,7 @@ impl super::Builder<'_, '_> {
         let region = match &regional.region {
             a::TraitRegion::Static => crate::check::scoped::Region { scope: 0, name: "'static".to_string() },
             a::TraitRegion::Function(scope, name) => crate::check::scoped::Region { scope: *scope, name: name.clone() },
-            a::TraitRegion::Fresh | a::TraitRegion::Implementation(_, _) => return,
+            a::TraitRegion::Fresh | a::TraitRegion::Implementation(_, _) | a::TraitRegion::Every => return,
         };
         for index in &self.compiler.source.traits[owner].methods {
             if self.compiler.source.functions[*index].name.as_str() != method { continue; }

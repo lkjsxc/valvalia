@@ -77,6 +77,7 @@ if [[ -n $rustc ]]; then
                         fixed_call_with_local) reason='error[E0597]' ;;
                         named_different|reject_header_lifetime|reject_header_record) reason='lifetime may not live long enough' ;;
                         wrong_impl_method_region) reason='error[E0308]' ;;
+                        reject_qualified_open_*) reason='error[E0597]' ;;
                         higher_ranked_outlives) reason='expected type, found lifetime' ;;
                         *) cat "$work/error" >&2; exit 1 ;;
                     esac
