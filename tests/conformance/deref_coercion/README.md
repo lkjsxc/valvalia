@@ -6,6 +6,7 @@ calls; rustc prints the same value. `exclusive_target.vva` does so with `&mut` t
 `deref_mut`, and `generic_steps.vva` keeps the steps of a generic definition.
 `later_use.vva` and `later_calls.vva` use a named value after a call, loop, match or
 closure made it: it keeps its type, and each use makes its own calls in order.
+`named_parts.vva` does so for the parts of a named value.
 `callable_result.vva` converts the reference that a callable returns. `closure_literals.vva` lets a
 call's plain arguments decide its types before the body of a closure literal does. Another
 target, an exclusive target without `DerefMut`, an array behind a call where a slice is
