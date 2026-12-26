@@ -1194,15 +1194,20 @@ impl Builder<'_, '_> {
     }
 
     /// `Clone::clone(value)`: the receiver is an ordinary first argument.
-    pub(super) fn builtin_member_call(&mut self, receiver: usize, method: BuiltinMethod, arguments: &[a::ExprId],
+    pub(super) fn builtin_member_call(&mut self, receiver: usize, method: BuiltinMethod, rhs: Option<usize>, arguments: &[a::ExprId],
         span: a::Span) -> Result<(usize, usize)> {
         if arguments.len() != method.arguments() + 1usize {
             return Err(err(span, "E_TYPE", "builtin trait method argument count differs from its contract"));
         }
-        let function = self.compiler.builtin_operation(receiver, method, span)?;
+        let rhs = rhs.unwrap_or(receiver);
+        if rhs != receiver && (!matches!(method, BuiltinMethod::Eq | BuiltinMethod::Ne)
+            || !self.types_compare(receiver, rhs, span)) {
+            return Err(err(span, "E_TRAIT", "the receiver does not implement PartialEq for this right-hand type"));
+        }
         let mut values = Vec::new();
         for (index, argument) in arguments.iter().enumerate() {
-            let formal = self.compiler.reference(receiver, index == 0usize && method == BuiltinMethod::CloneFrom);
+            let ty = if index == 0usize { receiver } else { rhs };
+            let formal = self.compiler.reference(ty, index == 0usize && method == BuiltinMethod::CloneFrom);
             let value = self.expr(*argument, Some(formal))?;
             if value.1 != formal {
                 return Err(err(self.compiler.source.exprs[*argument].span, "E_TYPE", &format!(
@@ -1210,6 +1215,16 @@ impl Builder<'_, '_> {
             }
             values.push(value.0);
         }
+        if rhs != receiver {
+            let left = ir::Place { local: values[0], projections: vec![ir::Projection::Deref] };
+            let right = ir::Place { local: values[1], projections: vec![ir::Projection::Deref] };
+            let equal = self.places_equal(left, receiver, right, rhs, span)?;
+            if method == BuiltinMethod::Eq { return Ok((equal, ir::BOOL)); }
+            let dst = self.temp(ir::BOOL);
+            self.emit(ir::Op::Unary { dst, op: ir::UnaryOp::Not, src: equal }, span.line);
+            return Ok((dst, ir::BOOL));
+        }
+        let function = self.compiler.builtin_operation(receiver, method, span)?;
         if method == BuiltinMethod::Clone && clone_is_read(&self.compiler.types[receiver].kind) {
             return self.read(ir::Place { local: values[0], projections: vec![ir::Projection::Deref] }, span.line);
         }

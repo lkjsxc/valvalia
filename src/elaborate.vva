@@ -5354,7 +5354,8 @@ impl Builder<'_, '_> {
                 _ => self.inferred.owner_calls.get(&callee).map(|call| call.receiver),
             };
             let receiver = receiver.ok_or_else(|| err(span, "E_TYPE", "the implementing type of this trait path needs an annotation"))?;
-            return self.builtin_member_call(receiver, method, args, span);
+            let rhs = self.inferred.owner_calls.get(&callee).and_then(|call| call.arguments.first().copied());
+            return self.builtin_member_call(receiver, method, rhs, args, span);
         }
         let mut initial_sub = BTreeMap::new();
         let mut associated = None;
@@ -5445,7 +5446,7 @@ impl Builder<'_, '_> {
                 } else if let Some(method) = generic_check::BuiltinMethod::named(method) { provided = Some((t, method)); }
             }
         }
-        if let Some((receiver, method)) = provided { return self.builtin_member_call(receiver, method, args, span); }
+        if let Some((receiver, method)) = provided { return self.builtin_member_call(receiver, method, None, args, span); }
         let index = if let Some(index) = associated {
             index
         } else {
