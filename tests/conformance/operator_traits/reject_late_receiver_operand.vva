@@ -1,0 +1,10 @@
+// expect: reject E_TYPE 9
+// witness: {"rustAccept":true}
+// Rust reads `m + text` before it knows m, so the bound converts nothing there
+// and the other implementation answers. Neither is taken here.
+use std::ops::Add;
+struct W<T>(T);
+impl<'a, T> Add<&'a str> for W<T> { type Output = usize; fn add(self, _: &'a str) -> usize { 10 } }
+impl<'a, T> Add<&'a String> for W<T> { type Output = usize; fn add(self, _: &'a String) -> usize { 3 } }
+fn sum<'a, T>(w: W<T>, text: &'a String) -> usize where W<T>: Add<&'a str, Output = usize> { let add = |m| m + text; add(w) }
+pub fn probe() -> usize { sum(W(1u8), &String::new()) }

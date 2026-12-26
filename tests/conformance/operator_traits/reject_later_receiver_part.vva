@@ -1,0 +1,10 @@
+// expect: reject E_TYPE 9
+// witness: {"rustAccept":false}
+// The bound has fixed the literal to u8 before a later line asks for i32.
+use std::ops::Add;
+struct P<A, B>(A, B);
+impl<A, B> Add<u64> for P<A, B> { type Output = usize; fn add(self, _: u64) -> usize { 10 } }
+impl<A, B> Add<i32> for P<A, B> { type Output = usize; fn add(self, _: i32) -> usize { 3 } }
+fn sum<T>(value: T) -> usize where P<T, u8>: Add<u64, Output = usize> {
+    let part = 1; let total = P(value, part) + 1; let _kept: i32 = part; total }
+pub fn probe() -> usize { sum('a') }

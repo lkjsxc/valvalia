@@ -2,7 +2,7 @@
 //! implementation or invert an associated output to choose an input type.
 use super::*;
 use super::super::numeric_operators::{self as contracts, Operator};
-use super::super::selector::Site;
+use super::super::selector::{Literal, Site, Term};
 
 impl Infer<'_, '_, '_> {
     fn numeric_scalar(&self, variable: Variable) -> bool {
@@ -14,6 +14,10 @@ impl Infer<'_, '_, '_> {
             }
             _ => false,
         }
+    }
+
+    fn scalar_bound(&self, operation: Operator, left: Variable, right: Variable, early: &Term) -> bool {
+        match self.declared { Some(declared) => declared.scalar_bound(&self.site(operation, left, right, early)), None => false }
     }
 
     /// Whether two argument lists are equal or can still become equal.
@@ -72,9 +76,10 @@ impl Infer<'_, '_, '_> {
     pub(super) fn settle_scalar_operands(&mut self) -> Result<bool> {
         let mut changed = false;
         for id in 0..self.obligations.len() {
-            let Some(Obligation::Operator { operation, right, left_value, right_value, span, .. }) = self.obligations[id].clone()
+            let Some(Obligation::Operator { operation, left, right, left_value, right_value, early, span, .. }) = self.obligations[id].clone()
                 else { continue; };
             if !operation.regional_rhs() || operation.shift() { continue; }
+            if self.scalar_bound(operation, left, right, &early) { continue; }
             if operation.compound() {
                 // The destination never takes its type from the operand.
                 if self.numeric_scalar(left_value) && self.shape(right).is_none() && !self.numeric_scalar(right) {
@@ -98,12 +103,12 @@ impl Infer<'_, '_, '_> {
     /// `2.0 * v`: a known nominal right operand selects the scalar type of an
     /// untyped literal through the one implementation that accepts both.
     fn select_literal_receiver(&mut self, id: usize, operation: Operator, left: Variable,
-        right: Variable, span: a::Span) -> Result<bool> {
+        right: Variable, early: &Term, span: a::Span) -> Result<bool> {
         let mut operand = right;
         while let Some(Shape::Ref(_, inner)) = self.shape(operand) { operand = inner; }
         if self.shape(operand).is_none() || self.numeric_scalar(operand) { return Ok(false); }
         let Some(declared) = self.declared else { return Ok(false); };
-        let choice = declared.select(&self.site(operation, left, right));
+        let choice = declared.select(&self.site(operation, left, right, early));
         if choice.ambiguous() { self.ambiguous_operators.insert(id, span); }
         let Some(name) = choice.scalar() else { return Ok(false); };
         let receiver = self.atom(&name);
@@ -111,20 +116,27 @@ impl Infer<'_, '_, '_> {
         Ok(true)
     }
 
-    fn site(&self, operation: Operator, left: Variable, right: Variable) -> Site {
+    /// A type as it is known where an operator is read.
+    pub(super) fn early(&self, variable: Variable) -> Term {
+        let mut holes = Vec::new();
+        self.term(variable, &mut holes)
+    }
+
+    fn site(&self, operation: Operator, left: Variable, right: Variable, early: &Term) -> Site {
         let mut holes = Vec::new();
         let receiver = self.term(left, &mut holes);
-        Site::at(operation, receiver, self.term(right, &mut holes))
+        Site::at(operation, receiver, self.term(right, &mut holes), early.clone())
     }
 
     pub(super) fn solve_operator(&mut self, id: usize, operation: Operator,
         left: Variable, right: Variable, left_value: Variable, right_value: Variable,
-        result: Variable, span: a::Span) -> Result<bool> {
+        result: Variable, early: &Term, span: a::Span) -> Result<bool> {
         if operation.regional_rhs() { self.ambiguous_operators.remove(&id); }
         let primitive_left = self.numeric_scalar(left_value);
         let primitive_right = self.numeric_scalar(right_value);
         let right_open = self.shape(right_value).is_none();
-        if operation != Operator::Index && primitive_left && primitive_right {
+        if operation != Operator::Index && primitive_left && primitive_right
+            && (operation.unary() || !self.scalar_bound(operation, left, right, early)) {
             if !operation.shift() {
                 self.unify(left_value, right_value, span)?;
             }
@@ -139,7 +151,7 @@ impl Infer<'_, '_, '_> {
         self.watch_shape(left, id); self.watch_shape(right, id);
         self.watch_shape(left_value, id); self.watch_shape(right_value, id);
         if self.shape(left).is_none() && primitive_left && !operation.unary() && !operation.compound()
-            && !self.select_literal_receiver(id, operation, left, right, span)? { return Ok(false); }
+            && !self.select_literal_receiver(id, operation, left, right, early, span)? { return Ok(false); }
         // The other operand of a scalar may still resolve to a reference, to a
         // user-defined RHS or, for a shift, to any integer. Wait for it before
         // considering the library's own scalar implementations.
@@ -148,10 +160,17 @@ impl Infer<'_, '_, '_> {
         }
         let Ok((declaration, _)) = contracts::declaration(self.source, self.names, operation, span) else { return Ok(false); };
         let Some(declared) = self.declared else { return Ok(false); };
-        let choice = declared.select(&self.site(operation, left, right));
+        let choice = declared.select(&self.site(operation, left, right, early));
         if choice.ambiguous() && operation.regional_rhs() { self.ambiguous_operators.insert(id, span); }
         let mut selected = None;
-        if let Some(terms) = choice.stated() {
+        // Rust converts an operand only if it knows the receiver when it reads the operator.
+        let mut late = false;
+        if let Some((receiver, terms)) = choice.stated() {
+            late = matches!(early, Term::Hole(Literal::None, _));
+            if let Some(receiver) = receiver {
+                let receiver = self.stated_type(&receiver);
+                self.unify(left, receiver, span)?;
+            }
             let mut arguments = Vec::new();
             for term in &terms { arguments.push(self.stated_type(term)); }
             selected = Some(arguments);
@@ -170,12 +189,12 @@ impl Infer<'_, '_, '_> {
         let Some(arguments) = selected else { return Ok(false); };
         if operation.compound() {
             let expected = if operation.rhs_parameter() { arguments[0usize] } else { left };
-            self.coerce(right, expected, span)?;
+            if late { self.unify(right, expected, span)?; } else { self.coerce(right, expected, span)?; }
             let unit = self.atom("()"); self.unify(result, unit, span)?;
         } else {
             if !operation.unary() {
                 let expected = if operation.rhs_parameter() { arguments[0usize] } else { left };
-                self.coerce(right, expected, span)?;
+                if late { self.unify(right, expected, span)?; } else { self.coerce(right, expected, span)?; }
             }
             let output = self.qualified_projection(left, declaration, &arguments, "Output", span);
             self.unify(result, output, span)?;

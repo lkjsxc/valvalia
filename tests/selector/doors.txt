@@ -1,9 +1,14 @@
 Declared
 fn elaborate::selector::Declared::of(source: &'d elaborate::a::Program, names: &'d resolve::Resolver<'d>, implementations: &'d generics::ImplementationIndex, header: elaborate::selector::Header) -> elaborate::selector::Declared<'d>
 fn elaborate::selector::Declared::select(self: &elaborate::selector::Declared, site: &elaborate::selector::Site) -> elaborate::selector::Choice
+fn elaborate::selector::Declared::receives(self: &elaborate::selector::Declared, site: &elaborate::selector::Site, target: &elaborate::selector::Term) -> bool
+fn elaborate::selector::Declared::passed(self: &elaborate::selector::Declared, site: &elaborate::selector::Site, target: &elaborate::selector::Term) -> bool
+fn elaborate::selector::Declared::scalar_bound(self: &elaborate::selector::Declared, site: &elaborate::selector::Site) -> bool
 fn elaborate::selector::Declared::taken(self: &elaborate::selector::Declared, bound: &elaborate::selector::Stated, receiver: &elaborate::selector::Term) -> elaborate::selector::Choice
 fn elaborate::selector::Declared::agrees(self: &elaborate::selector::Declared, choice: &elaborate::selector::Choice, bound: &elaborate::selector::Stated, site: &elaborate::selector::Site) -> bool
 fn elaborate::selector::Declared::weight(self: &elaborate::selector::Declared, declaration: elaborate::a::DeclarationId, receiver: &elaborate::selector::Term, arguments: &[elaborate::selector::Term]) -> elaborate::selector::Weight
+fn elaborate::selector::Declared::regional(self: &elaborate::selector::Declared, declaration: elaborate::a::DeclarationId, receiver: &elaborate::selector::Term, arguments: &[elaborate::selector::Term]) -> bool
+fn elaborate::selector::Declared::regional_type(self: &elaborate::selector::Declared, ty: elaborate::a::DeclarationId) -> bool
 fn elaborate::selector::Declared::implemented(self: &elaborate::selector::Declared, site: &elaborate::selector::Site, owner: usize) -> elaborate::selector::Choice
 fn elaborate::selector::Declared::scalar(self: &elaborate::selector::Declared, site: &elaborate::selector::Site, owner: usize, kind: elaborate::selector::Literal) -> elaborate::selector::Choice
 fn elaborate::selector::Declared::fails(self: &elaborate::selector::Declared, index: usize, receiver: &elaborate::selector::Term, operands: &[elaborate::selector::Term], depth: usize) -> bool
@@ -21,12 +26,16 @@ fn elaborate::selector::Declared::all_written(self: &elaborate::selector::Declar
 fn elaborate::selector::Declared::named(self: &elaborate::selector::Declared, id: elaborate::a::TypeId, path: &elaborate::a::Path, environment: &std::ordered_map::BTreeMap<std::string::String, elaborate::selector::Term>) -> elaborate::selector::Term
 fn elaborate::selector::listed<comptime T: type>() -> std::string::String
 Site
-fn elaborate::selector::Site::at(operation: elaborate::numeric_operators::Operator, receiver: elaborate::selector::Term, operand: elaborate::selector::Term) -> elaborate::selector::Site
+fn elaborate::selector::Site::at(operation: elaborate::numeric_operators::Operator, receiver: elaborate::selector::Term, operand: elaborate::selector::Term, early: elaborate::selector::Term) -> elaborate::selector::Site
 fn elaborate::selector::Site::operation(self: &elaborate::selector::Site) -> elaborate::numeric_operators::Operator
 fn elaborate::selector::Site::receiver(self: &elaborate::selector::Site) -> &elaborate::selector::Term
 fn elaborate::selector::Site::operand(self: &elaborate::selector::Site) -> &elaborate::selector::Term
+fn elaborate::selector::Site::early(self: &elaborate::selector::Site) -> &elaborate::selector::Term
 fn elaborate::selector::operands(site: &elaborate::selector::Site) -> Vec<elaborate::selector::Term>
 fn elaborate::selector::Declared<'d>::select(self: &elaborate::selector::Declared<'d>, site: &elaborate::selector::Site) -> elaborate::selector::Choice
+fn elaborate::selector::Declared<'d>::receives(self: &elaborate::selector::Declared<'d>, site: &elaborate::selector::Site, target: &elaborate::selector::Term) -> bool
+fn elaborate::selector::Declared<'d>::passed(self: &elaborate::selector::Declared<'d>, site: &elaborate::selector::Site, target: &elaborate::selector::Term) -> bool
+fn elaborate::selector::Declared<'d>::scalar_bound(self: &elaborate::selector::Declared<'d>, site: &elaborate::selector::Site) -> bool
 fn elaborate::selector::Declared<'d>::agrees(self: &elaborate::selector::Declared<'d>, choice: &elaborate::selector::Choice, bound: &elaborate::selector::Stated, site: &elaborate::selector::Site) -> bool
 fn elaborate::selector::Declared<'d>::implemented(self: &elaborate::selector::Declared<'d>, site: &elaborate::selector::Site, owner: usize) -> elaborate::selector::Choice
 fn elaborate::selector::Declared<'d>::scalar(self: &elaborate::selector::Declared<'d>, site: &elaborate::selector::Site, owner: usize, kind: elaborate::selector::Literal) -> elaborate::selector::Choice
@@ -34,7 +43,7 @@ fn elaborate::selector::listed<comptime T: type>() -> std::string::String
 Choice
 fn elaborate::selector::Choice::nothing(self: &elaborate::selector::Choice) -> bool
 fn elaborate::selector::Choice::ambiguous(self: &elaborate::selector::Choice) -> bool
-fn elaborate::selector::Choice::stated(self: &elaborate::selector::Choice) -> std::prelude::Option<Vec<elaborate::selector::Term>>
+fn elaborate::selector::Choice::stated(self: &elaborate::selector::Choice) -> std::prelude::Option<(std::prelude::Option<elaborate::selector::Term>, Vec<elaborate::selector::Term>)>
 fn elaborate::selector::Choice::implementation(self: &elaborate::selector::Choice) -> std::prelude::Option<usize>
 fn elaborate::selector::Choice::scalar(self: &elaborate::selector::Choice) -> std::prelude::Option<std::string::String>
 fn elaborate::selector::Declared<'d>::select(self: &elaborate::selector::Declared<'d>, site: &elaborate::selector::Site) -> elaborate::selector::Choice

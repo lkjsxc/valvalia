@@ -602,6 +602,8 @@ enum Obligation {
         left_value: Variable,
         right_value: Variable,
         result: Variable,
+        // The left operand as it was known when the operator was read.
+        early: super::selector::Term,
         span: a::Span,
     },
     Deref {
@@ -2429,8 +2431,9 @@ impl Infer<'_, '_, '_> {
                     let input = self.operation_type();
                     self.obligation(Obligation::Unary { source: value, result: input, span });
                     let result = self.operation_type();
+                    let early = self.early(value);
                     self.obligation(Obligation::Operator { operation, left: value, right: value,
-                        left_value: input, right_value: input, result, span });
+                        left_value: input, right_value: input, result, early, span });
                     result
                 } else {
                     let result = self.operation_type();
@@ -2444,6 +2447,7 @@ impl Infer<'_, '_, '_> {
             }
             a::Expr::Binary { op, left, right } => {
                 let left = self.expr(left)?;
+                let early = self.early(left);
                 let right = self.expr(right)?;
                 if op == "&&" || op == "||" {
                     let boolean = self.atom("bool");
@@ -2463,7 +2467,7 @@ impl Infer<'_, '_, '_> {
                     self.obligation(Obligation::Unary { source: right, result: right_value, span });
                     let result = self.operation_type();
                     self.obligation(Obligation::Operator { operation, left, right,
-                        left_value, right_value, result, span });
+                        left_value, right_value, result, early, span });
                     result
                 } else {
                     // Primitive operators forward one shared reference layer.
@@ -2490,13 +2494,14 @@ impl Infer<'_, '_, '_> {
             }
             a::Expr::Assign { op, place, value } => {
                 let place = self.expr(place)?;
+                let early = self.early(place);
                 let value = self.expr(value)?;
                 if let Some(operation) = super::numeric_operators::Operator::parse(&op) {
                     let result = self.operation_type();
                     let right_value = self.operation_type();
                     self.obligation(Obligation::Unary { source: value, result: right_value, span });
                     self.obligation(Obligation::Operator { operation, left: place, right: value,
-                        left_value: place, right_value, result, span });
+                        left_value: place, right_value, result, early, span });
                     result
                 } else {
                     self.coerce(value, place, span)?;
@@ -3275,8 +3280,8 @@ impl Infer<'_, '_, '_> {
                 }
                 _ => self.unify(result, source, span)?,
             },
-            Obligation::Operator { operation, left, right, left_value, right_value, result, span } => {
-                return self.solve_operator(id, operation, left, right, left_value, right_value, result, span);
+            Obligation::Operator { operation, left, right, left_value, right_value, result, early, span } => {
+                return self.solve_operator(id, operation, left, right, left_value, right_value, result, &early, span);
             }
             Obligation::Deref {
                 source,
@@ -3329,7 +3334,7 @@ impl Infer<'_, '_, '_> {
                     Shape::Atom(name) => {
                         if !range {
                             return self.solve_operator(id, super::numeric_operators::Operator::Index,
-                                receiver, index, receiver, index, result, span);
+                                receiver, index, receiver, index, result, &self.early(receiver), span);
                         }
                         if name != "str" { return Ok(false); }
                         let text = self.atom("str");
@@ -3344,7 +3349,7 @@ impl Infer<'_, '_, '_> {
                         self.unify(result, text, span)?;
                     }
                     _ if !range => return self.solve_operator(id, super::numeric_operators::Operator::Index,
-                        receiver, index, receiver, index, result, span),
+                        receiver, index, receiver, index, result, &self.early(receiver), span),
                     _ => return Ok(false),
                 }
             }

@@ -28,7 +28,7 @@ CEILING = (SELECTOR, SELECT, "    #[authority()]\n" + SELECT)
 MAKER = "    fn of(source: &'d a::Program, names: &'d Resolver<'d>, implementations: &'d ImplementationIndex, header: Header) -> Declared<'d> {\n"
 LITERAL = "        Declared { source, names, implementations, header }\n"
 FIELD = "    header: Header,\n}\n"
-SITE = "    fn site(&self, operation: Operator, left: Variable, right: Variable) -> Site {\n"
+SITE = "    fn site(&self, operation: Operator, left: Variable, right: Variable, early: &Term) -> Site {\n"
 STATED = "        for (target, stated, arguments) in &self.header.bounds {\n            if *stated != declaration { continue; }\n"
 
 # One new door each: (what, old text, new text).
@@ -65,7 +65,7 @@ ALLOWED = [
     (SELECTOR, STATED, "        for back in 1usize..self.header.bounds.len() + 1usize {\n            let (target, stated, arguments) = &self.header.bounds[self.header.bounds.len() - back];\n"
      "            if *stated != declaration { continue; }\n"),
     (SOLVER, SITE, "    fn elsewhere(&self, left: Variable, right: Variable) -> bool {\n        match self.declared {\n"
-     "            Some(declared) => declared.select(&self.site(Operator::Index, left, right)).ambiguous(),\n            None => false,\n        }\n    }\n" + SITE),
+     "            Some(declared) => declared.select(&self.site(Operator::Index, left, right, &self.early(left))).ambiguous(),\n            None => false,\n        }\n    }\n" + SITE),
     (SOLVER, "        if operation.regional_rhs() { self.ambiguous_operators.remove(&id); }\n",
      "        if operation.regional_rhs() { self.ambiguous_operators.remove(&id); }\n        let _asked = self.elsewhere(left, right);\n"),
 ]

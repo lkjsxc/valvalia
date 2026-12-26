@@ -61,12 +61,15 @@ impl Header {
     pub(super) fn empty() -> Header { Header { bounds: Vec::new(), equalities: Vec::new() } }
 }
 
-pub(super) sealed struct Site { operation: Operator, receiver: Term, operand: Term }
+/// One operator. `early` is the receiver as it was known when the operator was
+/// read: Rust applies a bound of the item at that moment, inference may do so later.
+pub(super) sealed struct Site { operation: Operator, receiver: Term, operand: Term, early: Term }
 impl Site {
-    pub(super) fn at(operation: Operator, receiver: Term, operand: Term) -> Site { Site { operation, receiver, operand } }
+    pub(super) fn at(operation: Operator, receiver: Term, operand: Term, early: Term) -> Site { Site { operation, receiver, operand, early } }
     fn operation(&self) -> Operator { self.operation }
     fn receiver(&self) -> &Term { &self.receiver }
     fn operand(&self) -> &Term { &self.operand }
+    fn early(&self) -> &Term { &self.early }
 }
 
 pub(super) sealed(Declared) enum Choice {
@@ -74,8 +77,9 @@ pub(super) sealed(Declared) enum Choice {
     /// The answer depends on a type that is still open.
     Wait,
     Ambiguous,
-    /// A bound of the item, with the arguments of its trait.
-    Stated(Vec<Term>),
+    /// A bound of the item: what it says of a receiver with open parts, and the
+    /// arguments of its trait.
+    Stated(Option<Term>, Vec<Term>),
     Implementation(usize),
     /// The scalar type of a literal receiver, such as f64 for `2.0 * v`.
     Scalar(String),
@@ -83,7 +87,9 @@ pub(super) sealed(Declared) enum Choice {
 impl Choice {
     fn nothing(&self) -> bool { matches!(self, Self::Nothing) }
     pub(super) fn ambiguous(&self) -> bool { matches!(self, Self::Ambiguous) }
-    pub(super) fn stated(&self) -> Option<Vec<Term>> { if let Self::Stated(arguments) = self { Some(arguments.clone()) } else { None } }
+    pub(super) fn stated(&self) -> Option<(Option<Term>, Vec<Term>)> {
+        if let Self::Stated(receiver, arguments) = self { Some((receiver.clone(), arguments.clone())) } else { None }
+    }
     pub(super) fn implementation(&self) -> Option<usize> { if let Self::Implementation(index) = self { Some(*index) } else { None } }
     pub(super) fn scalar(&self) -> Option<String> { if let Self::Scalar(name) = self { Some(name.clone()) } else { None } }
 }
@@ -183,10 +189,26 @@ fn operands(site: &Site) -> Vec<Term> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Weight { Own, Global, Unclear }
 struct Stated { receiver: Term, arguments: Vec<Term>, weight: Weight }
-fn distinct(bounds: &mut Vec<Stated>, bound: Stated) {
-    if !bounds.iter().any(|previous| same(&previous.receiver, &bound.receiver) && all_same(&previous.arguments, &bound.arguments)) {
+/// Bounds that look the same may still differ in a lifetime. Then both stay.
+fn distinct(bounds: &mut Vec<Stated>, bound: Stated, regional: bool) {
+    if regional || !bounds.iter().any(|previous| same(&previous.receiver, &bound.receiver) && all_same(&previous.arguments, &bound.arguments)) {
         bounds.push(bound);
     }
+}
+/// Whether a part is one that only inference can work out.
+fn pending(term: &Term) -> bool {
+    match term { Term::Of(_, parts) => parts.iter().any(pending), Term::Hole(_, _) => false, _ => true }
+}
+/// Whether a type could have become the other one while its literals were open.
+fn literals_apart(left: &Term, right: &Term) -> bool {
+    let (Term::Of(first, before), Term::Of(second, after)) = (left, right) else { return false; };
+    if first != second {
+        return literal_fits(Literal::Integer, first) && literal_fits(Literal::Integer, second)
+            || literal_fits(Literal::Float, first) && literal_fits(Literal::Float, second);
+    }
+    if before.len() != after.len() { return false; }
+    for index in 0..before.len() { if !literals_apart(&before[index], &after[index]) { return false; } }
+    true
 }
 /// Whether no part of a type is open.
 fn known(term: &Term) -> bool {
@@ -212,14 +234,17 @@ impl<'d> Declared<'d> {
         for (target, stated, arguments) in &self.header.bounds {
             if *stated != declaration { continue; }
             let bound = Stated { receiver: target.clone(), arguments: arguments.clone(), weight: self.weight(declaration, target, arguments) };
-            let applies = match (site.receiver(), target) {
-                (Term::Hole(kind, _), Term::Of(head, _)) => literal_fits(*kind, head),
-                _ => same(target, site.receiver()),
-            };
-            if applies { distinct(&mut written, bound); continue; }
-            // An open part of the receiver may still become what the bound names.
-            if bound.weight == Weight::Own && known(target) && !known(site.receiver())
-                && !matches!(site.receiver(), Term::Hole(_, _)) && operand_fits(target, site.receiver()) { return Choice::Wait; }
+            if self.receives(site, target) { distinct(&mut written, bound, self.regional(declaration, target, arguments)); continue; }
+            if bound.weight == Weight::Global || !known(target) { continue; }
+            // The bound fixes the open parts of the receiver, as `P<T, u8>: Add<u64>`
+            // does for `P(t, 1) + 1`.
+            if !known(site.receiver()) && operand_fits(target, site.receiver()) {
+                if pending(site.receiver()) { return Choice::Wait; }
+                distinct(&mut written, bound, true);
+                continue;
+            }
+            // Rust would have fixed them too, before this type was known.
+            if self.passed(site, target) { return Choice::Ambiguous; }
         }
         // Rust takes the only bound before it looks at the operand, which then
         // has to become the bound's argument. Among several the operand decides.
@@ -239,7 +264,7 @@ impl<'d> Declared<'d> {
         let mut fitting: Vec<Vec<Term>> = Vec::new();
         for arguments in promised { if only || arguments_fit(operation, site.operand(), &arguments) { fitting.push(arguments); } }
         if fitting.len() > 1usize { return Choice::Ambiguous; }
-        if let Some(arguments) = fitting.pop() { return Choice::Stated(arguments); }
+        if let Some(arguments) = fitting.pop() { return Choice::Stated(None, arguments); }
         let choice = if let Term::Hole(kind, _) = site.receiver() { self.scalar(site, owner, *kind) } else { self.implemented(site, owner) };
         if other.is_empty() { return choice; }
         let unclear = other.iter().any(|bound| bound.weight == Weight::Unclear);
@@ -252,11 +277,39 @@ impl<'d> Declared<'d> {
         if other.len() == 1usize && self.agrees(&choice, &other[0usize], site) { choice } else { Choice::Wait }
     }
 
+    /// Whether a bound with this target is one for the receiver.
+    fn receives(&self, site: &Site, target: &Term) -> bool {
+        match (site.receiver(), target) {
+            (Term::Hole(kind, _), Term::Of(head, _)) => literal_fits(*kind, head),
+            _ => same(target, site.receiver()),
+        }
+    }
+    /// Whether the bound could have applied when the operator was read, and does not now.
+    fn passed(&self, site: &Site, target: &Term) -> bool {
+        match site.early() {
+            Term::Hole(Literal::None, _) => literals_apart(target, site.receiver()),
+            early => !known(early) && operand_fits(target, early),
+        }
+    }
+    /// Whether a bound of the item reaches an operator on two scalars. With
+    /// `f64: Mul<W<T>>` stated, Rust refuses `x * 2.0`.
+    pub(super) fn scalar_bound(&self, site: &Site) -> bool {
+        if self.header.bounds.is_empty() { return false; }
+        let Ok((declaration, _)) = contracts::declaration(self.source, self.names, site.operation(), a::Span::default())
+            else { return false; };
+        for (target, stated, arguments) in &self.header.bounds {
+            if *stated == declaration && (self.receives(site, target) || self.passed(site, target))
+                && self.weight(declaration, target, arguments) != Weight::Global { return true; }
+        }
+        false
+    }
+
     /// A literal receiver takes the scalar type that the bound names.
     fn taken(&self, bound: &Stated, receiver: &Term) -> Choice {
         match (receiver, &bound.receiver) {
             (Term::Hole(_, _), Term::Of(Head::Atom(name), _)) => Choice::Scalar(name.clone()),
-            _ => Choice::Stated(bound.arguments.clone()),
+            _ if known(receiver) => Choice::Stated(None, bound.arguments.clone()),
+            _ => Choice::Stated(Some(bound.receiver.clone()), bound.arguments.clone()),
         }
     }
 
@@ -280,19 +333,38 @@ impl<'d> Declared<'d> {
             match head {
                 Head::Rigid(_) | Head::ConstantRigid(_) | Head::Projection(_, _) => return Weight::Own,
                 Head::Atom(_) | Head::Constant(_) | Head::Vec | Head::Box | Head::Slice | Head::Array | Head::Tuple | Head::Never => {}
-                Head::Nominal(ty) => {
-                    let regional = match self.source.declarations[ty].item {
-                        a::Item::Struct(index) => self.source.structs[index].generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime),
-                        a::Item::Enum(index) => self.source.enums[index].generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime),
-                        _ => true,
-                    };
-                    unclear = unclear || regional;
-                }
+                Head::Nominal(ty) => unclear = unclear || self.regional_type(ty),
                 _ => unclear = true,
             }
             for part in parts { pending.push(part); }
         }
         if unclear { Weight::Unclear } else { Weight::Global }
+    }
+
+    /// Whether a bound has a place for a lifetime, which its terms do not show.
+    fn regional(&self, declaration: a::DeclarationId, receiver: &Term, arguments: &[Term]) -> bool {
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return true; };
+        if self.source.traits[owner].generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime) { return true; }
+        let mut pending: Vec<Term> = arguments.to_vec();
+        pending.push(receiver.clone());
+        while let Some(term) = pending.pop() {
+            let Term::Of(head, parts) = term else { return true; };
+            match head {
+                Head::Rigid(_) | Head::ConstantRigid(_) | Head::Projection(_, _) | Head::Atom(_) | Head::Constant(_)
+                    | Head::Vec | Head::Box | Head::Slice | Head::Array | Head::Tuple | Head::Never => {}
+                Head::Nominal(ty) => if self.regional_type(ty) { return true; },
+                _ => return true,
+            }
+            for part in parts { pending.push(part); }
+        }
+        false
+    }
+    fn regional_type(&self, ty: a::DeclarationId) -> bool {
+        match self.source.declarations[ty].item {
+            a::Item::Struct(index) => self.source.structs[index].generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime),
+            a::Item::Enum(index) => self.source.enums[index].generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime),
+            _ => true,
+        }
     }
 
     /// The one implementation left after both operands and the bounds.
@@ -559,6 +631,11 @@ impl<'d> Declared<'d> {
                     meaning.insert(item.generics[index].name.clone(), parts[1usize + count + index].clone());
                 }
                 for bound in &item.bounds { pending.push((*bound, meaning.clone())); }
+                // `trait Has where Self::Part: Add<i32>` promises that as well.
+                for predicate in &definition.predicates {
+                    if !same(&self.written(predicate.target, &meaning), receiver) { continue; }
+                    for bound in &predicate.bounds { pending.push((*bound, meaning.clone())); }
+                }
             }
             Head::Opaque(ty, names) => {
                 let Some(form) = self.source.impl_traits.get(ty) else { return found; };
