@@ -252,6 +252,7 @@ pub(crate) fn cleanup(
     seen_functions: &mut [bool],
     functions: &mut Vec<(usize, bool)>,
     operations: &mut Vec<Operation>,
+    dropped_interfaces: &mut Vec<usize>,
     line: usize,
     column: usize,
 ) {
@@ -287,6 +288,7 @@ pub(crate) fn cleanup(
             TypeKind::Vec { inner } | TypeKind::Box { inner } | TypeKind::Rc { inner }
             | TypeKind::Cell { inner } | TypeKind::RefCell { inner } => pending.push(*inner),
             TypeKind::Dyn { drop_authority, .. } => {
+                dropped_interfaces.push(ty);
                 for name in drop_authority { operation(operations, name, line, column, true); }
             }
             TypeKind::File | TypeKind::ReadFile => operation(operations, "file_close", line, column, true),
@@ -389,6 +391,9 @@ pub(crate) fn reachable(function: &Function) -> Vec<bool> {
 
 /** Direct checked relations. Shared marker tables avoid an all-pairs closure. */
 pub struct Relations {
+    // A residual query can follow the owning witnesses separately. Direct
+    // calls and the authority ceiling continue to use the declared interface.
+    pub(crate) dropped_interfaces: Vec<usize>,
     pub calls: Vec<(usize, bool)>,
     pub operations: Vec<Operation>,
 }
@@ -400,6 +405,7 @@ pub fn relations(checked: &CheckedProgram) -> Vec<Relations> {
     for (index, function) in program.functions.iter().enumerate() {
         let live = reachable(function);
         let mut calls: Vec<(usize, bool)> = Vec::new();
+        let mut dropped_interfaces = Vec::new();
         let mut operations = Vec::new();
         for (position, instruction) in function.body.iter().enumerate() {
             if !live[position] { continue; }
@@ -423,14 +429,14 @@ pub fn relations(checked: &CheckedProgram) -> Vec<Relations> {
                     operation(&mut operations, name.as_str(), instruction.line, instruction.column, false),
                 Op::Drop { place } | Op::DropIf { place } => cleanup(
                     program, place_type(program, function, place), index + 1usize,
-                    &mut visited_types, &mut seen, &mut calls, &mut operations,
+                    &mut visited_types, &mut seen, &mut calls, &mut operations, &mut dropped_interfaces,
                     instruction.line, instruction.column,
                 ),
                 _ => {}
             }
         }
         for (function, _) in &calls { seen[*function] = false; }
-        result.push(Relations { calls, operations });
+        result.push(Relations { calls, operations, dropped_interfaces });
     }
     result
 }
@@ -484,6 +490,7 @@ pub fn analyze(checked: &CheckedProgram, entry: usize) -> Result<Report, String>
                     &mut seen,
                     &mut pending,
                     &mut operations,
+                    &mut Vec::new(),
                     instruction.line,
                     instruction.column,
                 ),

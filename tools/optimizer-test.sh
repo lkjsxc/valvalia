@@ -216,6 +216,30 @@ awk -F '\t' '
 awk -F '\t' '$1=="site" { exit 1 }' "$test_directory/dispatch-bound_only.report" ||
     fail "binding an unused borrowed object executed a method"
 
+# A supplied owner has no binding in the entry. Compile all the bindings
+# together so the same checked witnesses are present for every query.
+"$compiler" ir tests/fixtures/residual_owned_argument.vva --entry both --no-store \
+    -o "$test_directory/owned-argument.vvair"
+for entry in supplied nested borrowed different forward probe; do
+    "$compiler" residual "$test_directory/owned-argument.vvair" --entry "$entry" \
+        --no-store -o "$test_directory/owned-$entry.report"
+    awk -F '\t' -v entry="$entry" '
+        $1=="site" {
+            sites++
+            if ($4=="checked-arithmetic" && $5=="residual") {
+                mark+=($7==3)
+                bonus+=($7==7)
+                rank+=($7==11)
+            }
+        }
+        END {
+            if (entry=="borrowed" || entry=="forward") exit sites!=0
+            if (entry=="different") exit !(sites==1 && rank==1)
+            exit !(sites==2 && mark==1 && bonus==1)
+        }
+    ' "$test_directory/owned-$entry.report" || fail "$entry has the wrong erased cleanup sites"
+done
+
 # Test the ordinary residual report on admitted numeric instructions. A literal
 # may exclude a branch even in a loop, while an unknown condition cannot.
 cat > "$source_directory/branches.vva" <<'SOURCE'

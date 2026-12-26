@@ -207,11 +207,12 @@ fn propagate(reverse: &[Vec<usize>], mut nonempty: Vec<bool>) -> Vec<bool> {
 // Index an indirect edge by the checked callable signature or by the exact
 // interface and slot. One intermediate node per key avoids a product of the
 // number of call sites and the number of potential implementations.
+// A slot selects a callable. None names structural cleanup of that type.
 fn dispatch_node(
-    nodes: &mut std::collections::BTreeMap<(usize, usize), usize>,
+    nodes: &mut std::collections::BTreeMap<(usize, Option<usize>), usize>,
     edges: &mut Vec<Vec<usize>>,
     ty: usize,
-    slot: usize,
+    slot: Option<usize>,
 ) -> usize {
     if let Some(node) = nodes.get(&(ty, slot)) { return *node; }
     let index = edges.len();
@@ -226,15 +227,38 @@ fn dispatch_node(
 fn call_graph(checked: &CheckedProgram) -> Vec<Vec<usize>> {
     let program = checked.program();
     let mut edges: Vec<Vec<usize>> = Vec::new();
-    for relation in crate::authority::relations(checked) {
-        let mut row = Vec::new();
-        for (callee, _) in relation.calls { row.push(callee); }
-        edges.push(row);
-    }
+    for _ in 0usize..program.functions.len() { edges.push(Vec::new()); }
     let mut nodes = std::collections::BTreeMap::new();
-    let mut seen = vec![false; program.dyn_witnesses.len()];
+    for (caller, relation) in crate::authority::relations(checked).into_iter().enumerate() {
+        for (callee, _) in &relation.calls { edges[caller].push(*callee); }
+        for interface in &relation.dropped_interfaces {
+            let node = dispatch_node(&mut nodes, &mut edges, *interface, None);
+            edges[caller].push(node);
+        }
+    }
+    // A supplied owner can be dropped without a binding in this function.
+    // Each interface leads to all its owned witnesses. Each sized payload
+    // needs one structural walk, even if it implements several interfaces.
     let mut visited = vec![0usize; program.types.len()];
     let mut marked = vec![false; program.functions.len()];
+    for record in &program.dyn_witnesses {
+        if !record.owned { continue; }
+        let interface = dispatch_node(&mut nodes, &mut edges, record.interface, None);
+        let fresh = !nodes.contains_key(&(record.payload, None));
+        let payload = dispatch_node(&mut nodes, &mut edges, record.payload, None);
+        edges[interface].push(payload);
+        if !fresh { continue; }
+        let mut drops = Vec::new();
+        let mut nested = Vec::new();
+        crate::authority::cleanup(program, record.payload, record.payload + 1usize,
+            &mut visited, &mut marked, &mut drops, &mut Vec::new(), &mut nested, 0, 0);
+        for (drop, _) in drops { marked[drop] = false; edges[payload].push(drop); }
+        for inner in nested {
+            let node = dispatch_node(&mut nodes, &mut edges, inner, None);
+            edges[payload].push(node);
+        }
+    }
+    let mut seen = vec![false; program.dyn_witnesses.len()];
     for (caller, owner) in program.functions.iter().enumerate() {
         if !owner.body.iter().any(|i| matches!(i.op, Op::Bind { .. } | Op::Invoke { .. }
             | Op::DynBind { .. } | Op::DynCall { .. })) { continue; }
@@ -244,7 +268,7 @@ fn call_graph(checked: &CheckedProgram) -> Vec<Vec<usize>> {
             match instruction.op {
                 Op::Bind { dst, function, .. } => {
                     let TypeKind::Ref { inner, .. } = program.types[owner.locals[dst].ty].kind else { unreachable!() };
-                    let node = dispatch_node(&mut nodes, &mut edges, inner, 0);
+                    let node = dispatch_node(&mut nodes, &mut edges, inner, Some(0));
                     edges[node].push(function);
                 }
                 Op::DynBind { witness, .. } => {
@@ -252,23 +276,20 @@ fn call_graph(checked: &CheckedProgram) -> Vec<Vec<usize>> {
                     if !seen[witness] {
                         seen[witness] = true;
                         for (slot, method) in record.methods.iter().enumerate() {
-                            let node = dispatch_node(&mut nodes, &mut edges, record.interface, slot);
+                            let node = dispatch_node(&mut nodes, &mut edges, record.interface, Some(slot));
                             edges[node].push(*method);
                         }
                     }
-                    // Erasure transfers owned storage. Its eventual cleanup
-                    // can run destructors below the concrete payload too.
+                    // At the binding itself the concrete payload is known.
                     if record.owned {
-                        let mut drops = Vec::new();
-                        crate::authority::cleanup(program, record.payload, caller + 1usize,
-                            &mut visited, &mut marked, &mut drops, &mut Vec::new(), instruction.line, instruction.column);
-                        for (drop, _) in drops { marked[drop] = false; edges[caller].push(drop); }
+                        let node = dispatch_node(&mut nodes, &mut edges, record.payload, None);
+                        edges[caller].push(node);
                     }
                 }
                 Op::Invoke { callee, .. } | Op::DynCall { callee, .. } => {
                     let TypeKind::Ref { inner, .. } = program.types[owner.locals[callee].ty].kind else { unreachable!() };
                     let slot = match instruction.op { Op::DynCall { slot, .. } => slot, _ => 0 };
-                    let node = dispatch_node(&mut nodes, &mut edges, inner, slot);
+                    let node = dispatch_node(&mut nodes, &mut edges, inner, Some(slot));
                     edges[caller].push(node);
                 }
                 _ => {}

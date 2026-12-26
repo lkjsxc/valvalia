@@ -2562,7 +2562,12 @@ of its callable signature or of its interface and selected slot. This includes
 bindings outside the entry's direct calls, since arguments are already supplied.
 The report follows the bodies from the invocation, including when a different
 function made the binding. An owning binding can also reach the concrete
-payload's cleanup. A borrowed binding carries no cleanup edge. Executable entries
+payload's cleanup. Dropping an erased owner, including one supplied as an
+argument or held in a container, reaches every checked owning witness for
+its interface. The report follows each payload's destructor and owned fields.
+A borrowed binding carries no cleanup edge. See the
+[argument and forwarding cases](../tests/fixtures/residual_owned_argument.vva).
+Executable entries
 start after grant acquisition, before the first user instruction. Grant failures,
 including an explicitly granted native profiling prefix, belong to a separate
 pre-entry execution phase. They are not synthetic IR sites.

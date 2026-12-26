@@ -1,0 +1,35 @@
+trait Score { fn score(&self) -> usize; }
+struct Mark { n: usize }
+impl Drop for Mark { fn drop(&mut self) { self.n = self.n - 1; } }
+struct Rule { mark: Mark }
+impl Score for Rule { fn score(&self) -> usize { self.mark.n + 3 } }
+struct Bonus { n: usize }
+impl Drop for Bonus { fn drop(&mut self) { self.n = self.n - 2; } }
+impl Score for Bonus { fn score(&self) -> usize { self.n } }
+trait Other { fn rank(&self) -> usize; }
+struct Rank { n: usize }
+impl Drop for Rank { fn drop(&mut self) { self.n = self.n - 3; } }
+impl Other for Rank { fn rank(&self) -> usize { self.n } }
+struct Unowned { n: usize }
+impl Drop for Unowned { fn drop(&mut self) { self.n = self.n - 4; } }
+impl Score for Unowned { fn score(&self) -> usize { self.n } }
+
+pub fn supplied(_rule: Box<dyn Score>) -> usize { 42 }
+pub fn nested(_rules: Option<Box<dyn Score>>) -> usize { 42 }
+pub fn borrowed(_rule: &dyn Score) -> usize { 42 }
+pub fn different(_rule: Box<dyn Other>) -> usize { 42 }
+pub fn forward(rule: Box<dyn Score>) -> Box<dyn Score> { rule }
+pub fn probe() -> usize {
+    let rule: Box<dyn Score> = Box::new(Rule { mark: Mark { n: 0 } });
+    supplied(rule)
+}
+pub fn other_bindings() -> usize {
+    let bonus: Box<dyn Score> = Box::new(Bonus { n: 2 });
+    let rank: Box<dyn Other> = Box::new(Rank { n: 3 });
+    let r = Unowned { n: 4 };
+    let view: &dyn Score = &r;
+    borrowed(view) + different(rank) + nested(Some(forward(bonus)))
+}
+pub fn both(flag: bool) -> usize {
+    if flag { probe() } else { other_bindings() }
+}
