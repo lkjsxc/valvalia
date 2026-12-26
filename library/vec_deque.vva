@@ -322,6 +322,7 @@ impl<'a, T> crate::iter::ExactSizeIterator for IterMut<'a, T> {
     fn len(&self) -> usize { self.cells.len() }
 }
 impl<'a, T> IntoIterator for &'a mut VecDeque<T> {
+    type Item = &'a mut T;
     type IntoIter = IterMut<'a, T>;
     fn into_iter(self) -> IterMut<'a, T> { self.iter_mut() }
 }
