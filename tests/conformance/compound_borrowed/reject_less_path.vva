@@ -1,0 +1,3 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0506"}
+pub fn probe() -> bool { let x = 1i64; let y = 2i64; let mut p = &x; p < { p = &y; &x } }
