@@ -121,7 +121,7 @@ impl Builder<'_, '_> {
         let ir::TypeKind::Ref { inner, .. } = self.compiler.types[reference].kind else {
             return Err(err(span, "E_TYPE", "invalid map entry reference"));
         };
-        let ir::TypeKind::Enum { variants, .. } = &self.compiler.types[inner].kind else {
+        let ir::TypeKind::Enum { variants, .. } = self.compiler.types[inner].kind.clone() else {
             return Err(err(span, "E_TYPE", "invalid map entry"));
         };
         let some = variants.iter().position(|variant: &ir::Variant| variant.name == "Some")
