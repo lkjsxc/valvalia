@@ -1905,7 +1905,8 @@ Members that the compiler provides
 So do [the methods of `Vec`](../tests/conformance/trait_paths/vector_members.vva), in a call
 [within one receiver form](../tests/conformance/method_forms/vector_trait_forms.vva), unless the elements
 [fail a bound of the method](../tests/conformance/method_forms/vector_unmet_bounds.vva). On a slice
-such a bound [is an error](../tests/conformance/method_forms/reject_slice_unmet_bound.vva). A trait's method
+such a bound [is an error](../tests/conformance/method_forms/reject_slice_unmet_bound.vva), except that of
+`join` and `concat`, [whose result it decides](../tests/conformance/method_forms/slice_result_bounds.vva). A trait's method
 named as one that Rust gives `Vec` and the library lacks, such as `capacity`,
 [is refused](../tests/conformance/trait_paths/reject_missing_vector_member.vva), unless its receiver form
 [comes earlier](../tests/conformance/method_forms/vector_trait_forms.vva). The same holds
