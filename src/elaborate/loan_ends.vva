@@ -447,7 +447,8 @@ impl Finder<'_> {
 }
 
 fn find_ends(body: &[ir::Instruction], kinds: &[u8], tracked: &Facts,
-    parents: &BTreeMap<usize, Vec<usize>>, meets: &Meets, checks: &BTreeMap<usize, Vec<usize>>) -> Ends {
+    parents: &BTreeMap<usize, Vec<usize>>, meets: &Meets, checks: &BTreeMap<usize, Vec<usize>>,
+    ties: &BTreeMap<usize, Vec<usize>>) -> Ends {
     let needs = Needs { parents, live: Facts::new(kinds.len()), needed: Facts::new(kinds.len()), count: vec![0usize; kinds.len()] };
     let ends = Ends { after: vec![Vec::new(); body.len()], before: vec![Vec::new(); body.len()], heads: BTreeMap::new() };
     let mut finder = Finder { body, kinds, tracked, pairs: pairs(body), needs, meets, edges: BTreeMap::new(), quiet: BTreeSet::new(), regions: Vec::new(), ends, traps: false };
@@ -460,6 +461,12 @@ fn find_ends(body: &[ir::Instruction], kinds: &[u8], tracked: &Facts,
             continue;
         }
         let mut dying = finder.control(at);
+        // The call uses its silent copies too. Count that use while the
+        // result still keeps its parents live. Otherwise removing the result
+        // definition in the backward walk would end a copy before the call.
+        if let Op::Call { dst, .. } = &body[at].op {
+            if let Some(held) = ties.get(dst) { finder.add(held, &mut dying); }
+        }
         finder.operation(at, &mut dying);
         if !matches!(body[at].op, Op::End | Op::Else) { finder.ends.after[at] = dying; }
         // A lifetime annotation is a use: a loan that ended before its check
@@ -740,7 +747,7 @@ impl Builder<'_, '_> {
         let checks = self.scoped_body.checked_locals();
         let body = std::mem::replace(&mut self.function.body, Vec::new());
         let meets = self.meets(&body, &kinds, &written, &ties);
-        let ends = find_ends(&body, &kinds, &tracked, &parents, &meets, &checks);
+        let ends = find_ends(&body, &kinds, &tracked, &parents, &meets, &checks, &ties);
         let placer = Placer { kinds: &kinds, parents: &parents, captures: &captures, ends: &ends,
             emptied: BTreeMap::new(), state: None, frames: Vec::new(), body: Vec::new() };
         let (body, moved) = place_ends(body, self.function.params, placer);
