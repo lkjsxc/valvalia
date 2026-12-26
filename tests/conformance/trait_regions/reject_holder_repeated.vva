@@ -1,0 +1,13 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false}
+// The implementation holds only where both lifetimes are one.
+trait Take<T> { fn take(&self, value: T); }
+struct Reader;
+impl<'a, 'b> Take<(&'a mut Vec<&'b str>, &'b str)> for Reader {
+    fn take(&self, value: (&'a mut Vec<&'b str>, &'b str)) { value.0.push(value.1); }
+}
+pub fn probe() -> i64 {
+    let mut list = vec!["a"];
+    { let text = String::from("ab"); Reader.take((&mut list, text.as_str())); }
+    list[1].len() as i64
+}

@@ -1,0 +1,9 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false}
+// The method asks for more than the application gives.
+struct Line<'a> { text: &'a str }
+struct Size(usize);
+impl<'a> From<Line<'a>> for Size { fn from(line: Line<'static>) -> Self { Size(line.text.len()) } }
+pub fn probe() -> i64 { Size::from(Line { text: "ab" }).0 as i64 }
+// exact: $SOURCE:6:55: E_UNSUPPORTED static lifetime constraints are implemented only for wholly static function outputs
+// diagnostics: 2
