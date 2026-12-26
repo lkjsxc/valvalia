@@ -223,16 +223,16 @@ fn holds(loan: Option<&Loan>, id: &scoped::EffectId) -> bool {
 }
 /// Names that stay overlap each side of a new division. The division is worth
 /// nothing if a holder would then meet one that its plain names keep apart.
-fn meets_kept(state: &State, member: &Member, bound: &Bound, part: &SourceBound) -> bool {
+fn meets_kept(state: &State, member: &Member, bound: &Bound, part: &SourceBound, moves: bool) -> bool {
     let plain = joined(member);
     let fresh = |kept: &[SourceBound]| kept.iter().any(|name| overlaps_bound(name, &[part.clone()]) && !overlaps_bound(name, &plain));
     if member.mutable && fresh(&state.lent) { return true; }
     if matches!(member.key, Key::Retained(_)) { return false; }
     let own = |id: &scoped::EffectId| holds(member.left.as_ref(), id) && holds(member.right.as_ref(), id);
-    // The names of a retained loan below the bound change with the others.
+    // With `moves`, a retained loan's names below the bound change with the others.
     state.effects.any_other(own, member.mutable, |sources| {
         let mut kept: Vec<SourceBound> = Vec::new();
-        for name in sources { if !bound.above(name) { kept.push(name.clone()); } }
+        for name in sources { if !moves || !bound.above(name) { kept.push(name.clone()); } }
         fresh(&kept)
     })
 }
@@ -303,13 +303,17 @@ fn unlinked(all: &[Member], group: &[Option<usize>], member: usize, lender: usiz
 /// gets `None`. `None` for all where the division would not keep `first` and
 /// `second` apart, or would join two holders that the plain join keeps apart.
 /// With `keep`, a holder that lends to another keeps its names, which overlap
-/// every side, and so does not bring its reborrows together.
-fn sides(all: &[Member], bound: &Bound, first: usize, second: usize, site: usize, keep: bool) -> Option<Vec<Option<usize>>> {
+/// every side, and so does not bring its reborrows together. Without `moves`, so does
+/// a retained loan, which holders may have in turn.
+fn sides(all: &[Member], bound: &Bound, first: usize, second: usize, site: usize, keep: bool, moves: bool) -> Option<Vec<Option<usize>>> {
     let mut group: Vec<Option<usize>> = Vec::new();
     let mut kept: Vec<bool> = Vec::new();
     for index in 0..all.len() {
         let below = all[index].names.iter().any(|name| bound.above(name));
-        let stays = keep && below && lends(all, index);
+        let stays = below && match &all[index].key {
+            Key::Retained(_) => !moves,
+            _ => keep && lends(all, index),
+        };
         group.push(if below && !stays { Some(index) } else { None });
         kept.push(stays);
     }
@@ -428,15 +432,19 @@ pub(super) fn join(left: &mut State, right: &mut State, site: usize) -> (Vec<Sou
         // Each pair is tried once for each storage that both may name, so this
         // ends: a division names no new storage.
         tried.push((all[first].key.clone(), all[second].key.clone(), bound.origin.clone(), bound.cut));
-        let mut divided = sides(&all, &bound, first, second, site, false);
-        if divided.is_none() { divided = sides(&all, &bound, first, second, site, true); }
+        let mut divided: Option<Vec<Option<usize>>> = None;
+        for attempt in 0..4 {
+            if divided.is_some() { continue; }
+            let moves = attempt >= 2;
+            let Some(group) = sides(&all, &bound, first, second, site, attempt % 2 == 1, moves) else { continue; };
+            if stale(left, &all, &group, &bound, site) || stale(right, &all, &group, &bound, site) { continue; }
+            let kept = (0..all.len()).any(|index| group[index].is_some_and(|side| {
+                let part = bound.part(site, side);
+                meets_kept(left, &all[index], &bound, &part, moves) || meets_kept(right, &all[index], &bound, &part, moves)
+            }));
+            if !kept { divided = Some(group); }
+        }
         let Some(group) = divided else { continue; };
-        if stale(left, &all, &group, &bound, site) || stale(right, &all, &group, &bound, site) { continue; }
-        let kept = (0..all.len()).any(|index| group[index].is_some_and(|side| {
-            let part = bound.part(site, side);
-            meets_kept(left, &all[index], &bound, &part) || meets_kept(right, &all[index], &bound, &part)
-        }));
-        if kept { continue; }
         changed |= apply(left, &all, &group, &bound, site);
         let _ = apply(right, &all, &group, &bound, site);
         for side in group {
