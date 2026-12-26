@@ -1539,7 +1539,8 @@ also works when its fields only bind or ignore values. A pattern like
 does not prove emptiness or discharge a skipped ticket. Mutation
 invalidates the emptiness evidence, and a join requires evidence on every
 incoming edge. The supported vector operations are construction, length,
-push and pop. Owning indirection such as `Box`, custom `Drop`, and dynamic
+[`is_empty`](../tests/conformance/linear_loans/query_empty.vva), push and pop.
+Inspecting the length [cannot discharge a live element](../tests/conformance/linear_loans/query_live.vva). Owning indirection such as `Box`, custom `Drop`, and dynamic
 erasure lie outside this fragment.
 
 `?Drop` on a named type parameter admits an actual with a linear obligation.
