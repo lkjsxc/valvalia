@@ -1420,9 +1420,14 @@ impl Compiler<'_> {
                     taken = true;
                     ir::LeafOrigin::Taken(slot)
                 } else if !matching.is_empty() && !produced.contains(&leaf.label) && !derived && !elided {
+                    // A class of views, as the elements of a container, names no
+                    // single referent.
+                    let single = !leaf.path.iter().any(|step| matches!(step, ir::Projection::Each | ir::Projection::Knot(_) | ir::Projection::Deref))
+                        && !matching.iter().any(|input: &ir::InputLeaf| input.projections.iter()
+                            .any(|step| matches!(step, ir::Projection::Each | ir::Projection::Knot(_))));
                     ir::LeafOrigin::Inputs {
                         inputs: matching,
-                        exact: family,
+                        exact: family && single,
                     }
                 } else if family {
                     widened = true;

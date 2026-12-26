@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The struct holds views of the text, through the iterator and beside it.
+struct Ahead<I: Iterator> { from: I, held: Option<I::Item> }
+fn new<I: Iterator>(mut from: I) -> Ahead<I> { let held = from.next(); Ahead { from, held } }
+pub fn probe() -> usize {
+    let ahead = { let text = String::from("a"); new(vec![text.as_str()].into_iter()) };
+    ahead.held.unwrap().len()
+}

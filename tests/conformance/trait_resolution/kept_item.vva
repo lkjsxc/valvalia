@@ -1,0 +1,18 @@
+// expect: value 29
+// witness: {}
+// A constructor stores an iterator beside its first item. The views inside
+// `vec::IntoIter<&str>` are one class, so the contract names no single one.
+struct Ahead<I: Iterator> { from: I, held: Option<I::Item> }
+impl<I: Iterator> Ahead<I> {
+    fn new(mut from: I) -> Self { let held = from.next(); Ahead { from, held } }
+    fn step(&mut self) -> Option<I::Item> { let next = self.from.next(); std::mem::replace(&mut self.held, next) }
+}
+fn split<I: Iterator>(mut from: I) -> (I, Option<I::Item>) { let first = from.next(); (from, first) }
+pub fn probe() -> usize {
+    let mut ahead = Ahead::new(vec!["a", "bcd"].into_iter());
+    let first = ahead.step().unwrap();
+    let second = ahead.step().unwrap();
+    let (rest, start) = split(vec!["ab", "c", "d"].into_iter());
+    if ahead.step().is_some() { return 0; }
+    first.len() + second.len() * 2 + start.unwrap().len() * 10 + rest.count()
+}
