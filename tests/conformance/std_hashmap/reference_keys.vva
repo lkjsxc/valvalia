@@ -1,0 +1,22 @@
+// expect: value 0
+// A key may be a reference to a reference, and is found by its value.
+use std::collections::{HashMap, HashSet};
+
+pub fn probe() -> i64 {
+    let first = "a";
+    let again = String::from("a");
+    let same = again.as_str();
+    let mut map: HashMap<&&str, usize> = HashMap::new();
+    map.insert(&first, 7);
+    if map.get(&&same) != Some(&7) || map.contains_key(&&"b") { return 1; }
+    if map.insert(&same, 8) != Some(7) || map.len() != 1 { return 2; }
+    if map.remove(&&first) != Some(8) || !map.is_empty() { return 3; }
+    let number = 3usize;
+    let lent = &number;
+    let mut set: HashSet<&&usize> = HashSet::new();
+    if !set.insert(&lent) || set.insert(&lent) || !set.contains(&&3) || set.contains(&&4) { return 4; }
+    let mut owned: HashMap<String, usize> = HashMap::new();
+    owned.insert(again.clone(), 4);
+    if owned.get("a") != Some(&4) || owned.contains_key("z") { return 5; }
+    0
+}

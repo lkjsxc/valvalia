@@ -1,0 +1,22 @@
+// expect: value 0
+// `std::array::IntoIter<T, N>` names the iterator of an array, with its length.
+struct Pair(std::array::IntoIter<usize, 2>);
+
+fn rest<const N: usize>(mut items: std::array::IntoIter<String, N>) -> usize {
+    items.next();
+    items.len()
+}
+
+pub fn probe() -> i64 {
+    let mut pair = Pair([1usize, 2].into_iter());
+    if pair.0.next() != Some(1) || pair.0.len() != 1 { return 1; }
+    let copy = pair.0.clone();
+    if pair.0.next_back() != Some(2) || pair.0.next() != None || copy.sum::<usize>() != 2 { return 2; }
+    if rest([String::from("a"), String::from("b"), String::from("c")].into_iter()) != 2 { return 3; }
+    let mut number = 0;
+    for digit in [1usize, 2, 3].into_iter().rev() { number = number * 10 + digit; }
+    if number != 321 || [1usize, 2].into_iter().size_hint() != (2, Some(2)) { return 4; }
+    let words: Vec<String> = [String::from("a"), String::from("b")].into_iter().collect();
+    if words.len() != 2 { return 5; }
+    0
+}

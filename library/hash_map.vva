@@ -195,8 +195,7 @@ impl<K: Eq + Hash, V, S: BuildHasher> HashMap<K, V, S> {
             let slot = &self.slots[current - 1];
             if slot.hash == hash {
                 let entry = slot.entry.as_ref().unwrap();
-                let borrowed: &Q = entry.key.borrow();
-                if borrowed == key { return current; }
+                if <K as Borrow<Q>>::equals_borrowed(&entry.key, key) { return current; }
             }
             current = slot.next;
         }

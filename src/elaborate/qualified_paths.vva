@@ -454,7 +454,6 @@ impl super::Builder<'_, '_> {
         } else { None };
         let provider_name = match (self.compiler.primitive_name(receiver), &self.compiler.types[receiver].kind) {
             (Some(primitive), _) => super::primitive_methods::path_provider(primitive, name),
-            (None, super::ir::TypeKind::Str) => super::primitive_methods::path_provider("str", name),
             (None, super::ir::TypeKind::Vec { .. }) => super::primitive_methods::path_provider("Vec", name),
             (None, super::ir::TypeKind::Slice { .. }) => super::primitive_methods::path_provider("[]", name),
             _ => None,
@@ -533,10 +532,9 @@ impl super::Builder<'_, '_> {
                 else { candidates.push((index, candidate, substitutions.clone())); }
             }
         }
-        let string = self.library_string(receiver, span);
         // What a generic body chose from its bounds stays.
-        if fixed.is_none() && !candidates.is_empty() && super::methods::missing_member(&self.compiler.types, receiver, string, name) {
-            return Err(super::methods::missing_problem(string, name, span));
+        if fixed.is_none() && !candidates.is_empty() {
+            if let Some(missing) = self.missing_member(receiver, name, span) { return Err(missing.problem(name, span)); }
         }
         if !inherent.is_empty() { candidates = inherent; }
         else if !provided.is_empty() { candidates = provided; }

@@ -1,0 +1,5 @@
+// expect: reject E_UNSUPPORTED
+// In Rust this is the escape_debug of str, which the library lacks, and not the trait's method.
+trait Count { fn escape_debug(&self) -> usize; }
+impl Count for str { fn escape_debug(&self) -> usize { 0 } }
+pub fn probe() -> usize { "abc".escape_debug() }

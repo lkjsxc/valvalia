@@ -1,0 +1,17 @@
+// expect: value 0
+// The searches of `str` by their path, with each kind of pattern and as a value.
+pub fn probe() -> i64 {
+    let text = "a-b-c";
+    if str::replace(text, "-", "+") != "a+b+c" || str::replace(text, '-', "") != "abc" { return 1; }
+    if !str::starts_with(text, "a-") || str::starts_with(text, 'b') { return 2; }
+    if !str::ends_with(text, "c") || str::ends_with(text, "-") { return 3; }
+    if !str::contains(text, "b-") || str::contains(text, |letter: char| letter == 'z') { return 4; }
+    if str::find(text, "-") != Some(1) || str::rfind(text, "-") != Some(3) || str::find(text, 'z') != None { return 5; }
+    let owned = String::from("x=1");
+    if str::find(&owned, '=') != Some(1) || str::replace(owned.as_str(), "x", "y") != "y=1" { return 6; }
+    let words = ["ab", "b", "ac"];
+    if words.iter().filter(|word| str::starts_with(**word, "a")).count() != 2 { return 7; }
+    // The iterator's own find is another method.
+    if words.iter().find(|word| word.len() == 1) != Some(&"b") { return 8; }
+    0
+}

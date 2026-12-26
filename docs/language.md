@@ -1987,7 +1987,8 @@ closure that calls the path. A path on `str` types its call too,
 sees [no private one](../tests/conformance/trait_paths/reject_value_private.vva), and its result
 [borrows from its argument](../tests/conformance/trait_paths/reject_value_view.vva) as in the call.
 Members that the compiler provides
-[have paths too](../tests/conformance/trait_paths/provided_members.vva): `str::len`,
+[have paths too](../tests/conformance/trait_paths/provided_members.vva), with
+[the searches of `str`](../tests/conformance/trait_paths/text_searches.vva): `str::replace`, `str::len`,
 `char::is_alphabetic`, `Vec::len`. They take
 [only their own type](../tests/conformance/trait_paths/reject_provided_owner.vva), and a view
 [keeps the loan](../tests/conformance/trait_paths/reject_provided_loan.vva). They come
@@ -2000,8 +2001,10 @@ such a bound [is an error](../tests/conformance/method_forms/reject_slice_unmet_
 named as one that Rust gives `Vec` and the library lacks, such as `capacity`,
 [is refused](../tests/conformance/trait_paths/reject_missing_vector_member.vva), unless its receiver form
 [comes earlier](../tests/conformance/method_forms/vector_trait_forms.vva). The same holds
-[for String](../tests/conformance/trait_paths/reject_missing_string_member.vva). The methods that Rust
-gives `str` and `[T]`, such as `trim`, `repeat`, `first` and `sort`, come after
+[for String](../tests/conformance/trait_paths/reject_missing_string_member.vva),
+[`str`](../tests/conformance/method_forms/reject_missing_str_member.vva), `[T]` and arrays. One
+[table](../src/resolve/library_owners.vva), taken from Rust 1.101's documentation, says which type owns
+each method, not the place where the library writes it. The methods that Rust gives `str` and `[T]`, such as `trim`, `repeat`, `first` and `sort`, come after
 [every trait's method](../tests/conformance/method_forms/view_methods.vva) on String, Vec or an array
 itself, also in [a path such as `String::repeat`](../tests/conformance/trait_paths/view_paths.vva). A trait written for `str` or `[T]` competes with them
 [by receiver form](../tests/conformance/method_forms/view_trait_forms.vva).
@@ -2518,7 +2521,9 @@ borrowed, including through `into()`. A fixed `Rec<'a>` cannot thereby
 
 Supported regional arguments occur at most once as a direct input in each
 required, nongeneric method. The standard `Add` contract permits an associated `Output`
-with a checked return origin; `AddAssign` returns unit. Other regional contracts refuse region-dependent
+with a checked return origin; `AddAssign` returns unit. `Index` can take a
+reference too, as in `impl Index<&Key> for Shelf`: the view it returns borrows the
+receiver, not the key ([case](../tests/conformance/operator_traits/index_reference_argument.vva)). Other regional contracts refuse region-dependent
 results and associated members. Supertraits, implementation prerequisites
 requiring region substitution, other tied receiver regions, nested or shared binders,
 and higher-ranked outlives predicates remain located refusals.
@@ -2855,7 +2860,8 @@ caller executes both arms in order.
 ### Heap and stable key ordering
 
 `std::collections::BinaryHeap<T>` provides `new`, `len`, `is_empty`, `peek`,
-`clear`, `into_vec`, `Default` and conditional `Clone`. With `T: Ord`,
+`clear`, `iter`, `into_vec`, `Default` and conditional `Clone`. `for` walks a heap
+and a shared borrow of one [in unspecified order](../tests/conformance/collection_ordering/heap_walk.vva). With `T: Ord`,
 `push`, `pop` and `retain` maintain a max-heap. Empty `peek`/`pop` return `None`;
 `peek` borrows the actual owner. Equal elements have no stable pop order.
 `into_vec` transfers every value in unspecified heap order. Ordinary owning
@@ -3247,7 +3253,7 @@ comparison bounds; key operations require `Eq + Hash` and a `BuildHasher`.
 | --- | --- |
 | Construction and capacity | `new`, `with_capacity`, custom-builder constructors, `default`, `len`, `is_empty`, `capacity`, `reserve`, [`try_reserve`, `shrink_to`, `shrink_to_fit`](../tests/conformance/std_hashmap/capacity_control.vva), `hasher`, `clear`. `try_reserve` returns an error for a size that no address space holds; an allocation the host refuses still traps R0006. Capacity and reservation describe the bucket load threshold; entry storage grows separately. |
 | Map lookup and mutation | `insert`, `get`, `get_mut`, `get_key_value`, `contains_key`, `remove`, `remove_entry`, `retain`, [`extract_if`](../tests/conformance/std_hashmap/extract_if.vva). Insertion returns the replaced value and preserves an equal stored key. |
-| Borrowed lookup | `K: Borrow<Q>` with `Q: ?Sized + Hash + Eq` permits str lookup in a String-keyed map and slice lookup in a Vec-keyed map. |
+| Borrowed lookup | `K: Borrow<Q>` with `Q: ?Sized + Hash + Eq` permits str lookup in a String-keyed map and slice lookup in a map keyed by [Vec or by an array](../tests/conformance/map_index_keys/array_by_slice.vva). |
 | Entry | `entry`, `key`, `or_insert`, `or_insert_with`, `or_insert_with_key`, `insert_entry`, `or_default`, `and_modify`, and occupied/vacant access, insertion and removal. Vacant insertion moves the key once; lazy defaults run only for a vacant entry. `insert_entry` drops a replaced value and returns the [occupied entry](../tests/conformance/std_hashmap/entry_keyed.vva). |
 | Shared and owned iteration | Map `iter`, `keys`, `values`, owned `into_iter`, `into_keys` and `into_values`, shared `IntoIterator`, and `drain`; sets provide corresponding key iterators. Shared, owned and drain iterators expose their remaining length through `ExactSizeIterator`. Dropping a drain or owning iterator drops its remaining entries. |
 | Collection traits | `FromIterator`, `Extend`, `Clone`, `PartialEq`, `Eq`, and `Debug`. Equality compares membership and values independently of insertion order. Both types accept `collect` and `from_iter`. |

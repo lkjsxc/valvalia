@@ -138,7 +138,7 @@ impl Builder<'_, '_> {
         right: usize, span: a::Span) -> Result<TraitIdentity> {
         let arguments = vec![right];
         let ordinary = TraitIdentity::application(owner, arguments.clone());
-        if !operation.regional_rhs() || !self.operator_arguments_have_regions(&arguments) {
+        if operation.unary() || !self.operator_arguments_have_regions(&arguments) {
             return Ok(ordinary);
         }
         let mut selected = None;
@@ -161,6 +161,29 @@ impl Builder<'_, '_> {
         let fixed = TraitIdentity::Applied(owner, arguments, Some(region));
         if self.compiler.satisfies_identity(receiver, &fixed) { return Ok(fixed); }
         Ok(identity)
+    }
+
+    /// The view that `value[key]` calls for where only a contract for certain
+    /// lifetimes of the key applies: a bound such as `T: Index<&'k K>`, or an
+    /// implementation for `&'static K`. None leaves the ordinary shared call.
+    pub(super) fn regional_index(&mut self, expression: a::ExprId, place: &ir::Place, receiver: usize,
+        index: a::ExprId, span: a::Span) -> Result<Option<(usize, usize)>> {
+        let key = self.inferred.expressions.get(&index).copied();
+        let Some(key) = key else { return Ok(None); };
+        if !matches!(self.compiler.types[key].kind, ir::TypeKind::Ref { .. }) { return Ok(None); }
+        let (_, owner) = declaration(self.compiler.source, &self.compiler.names, Operator::Index, span)?;
+        let identity = self.operator_identity(owner, Operator::Index, receiver, key, span)?;
+        if identity.region().is_none() || !self.compiler.satisfies_identity(receiver, &identity) { return Ok(None); }
+        self.compiler.check_regional_arguments(&identity.arguments(), identity.region(), span)?;
+        // The path to the receiver is saved under this expression for every
+        // instance. Naming the method must not replace it.
+        let saved = self.compiler.method_selections.get(&expression).cloned();
+        let instance = self.compiler.declared_associated_method(receiver, &identity, Operator::Index.method_name(),
+            expression, span, span, &self.sub);
+        if let Some(saved) = saved { self.compiler.method_selections.insert(expression, saved); }
+        let value = self.source_method(place, receiver, instance?, &[0usize; 0], &[index], span, identity.region().cloned())?;
+        self.record_trait_input_region(owner, identity.region(), Operator::Index.method_name());
+        Ok(Some(value))
     }
 
     pub(super) fn numeric_scalar(&self, ty: usize) -> bool {

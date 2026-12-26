@@ -1,0 +1,5 @@
+// expect: reject E_UNSUPPORTED
+// split_off_first takes the reference to the slice exclusively, which comes before a borrow of the slice.
+trait Rest { fn split_off_first(&mut self) -> usize; }
+impl Rest for [usize] { fn split_off_first(&mut self) -> usize { 0 } }
+pub fn probe() -> usize { let row = [1usize, 2]; let mut view: &[usize] = &row; view.split_off_first() }

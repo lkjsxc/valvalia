@@ -1324,12 +1324,22 @@ impl<T> Iterator for IntoIter<T> {
 }
 impl<T, const N: usize> IntoIterator for [T; N] {
     type Item = T;
-    type IntoIter = IntoIter<T>;
-    fn into_iter(self) -> IntoIter<T> {
-        owned(Vec::from_array(self))
-    }
+    type IntoIter = ArrayIntoIter<T, N>;
+    fn into_iter(self) -> ArrayIntoIter<T, N> { ArrayIntoIter { items: owned(Vec::from_array(self)) } }
     fn __valvalia_sizes() -> (usize, Option<usize>) { exact(N) }
 }
+/// `std::array::IntoIter`: the length of the array stays in the type.
+#[derive(Clone)]
+pub struct ArrayIntoIter<T, const N: usize> { items: IntoIter<T> }
+impl<T, const N: usize> Iterator for ArrayIntoIter<T, N> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> { self.items.next() }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.items.size_hint() }
+}
+impl<T, const N: usize> DoubleEndedIterator for ArrayIntoIter<T, N> {
+    fn next_back(&mut self) -> Option<T> { self.items.next_back() }
+}
+impl<T, const N: usize> ExactSizeIterator for ArrayIntoIter<T, N> { fn len(&self) -> usize { self.items.len() } }
 impl<T> IntoIterator for Vec<T> {
     type Item = T;
     type IntoIter = IntoIter<T>;

@@ -46,13 +46,13 @@ def repair:
     (.operation_sites | [(map(.added|length)|add), (map(.removed|length)|add)]) as $sites |
     ((.impact.affected.instances - $local)|sort) as $callers |
     (if $root=="main" then
-        $definitions == [165,6,3,2] and $contracts == [8,5,5,5,10] and $types == [9,9,0] and
-        $partition == [11,163,0] and $sites == [18,6] and
+        $definitions == [166,6,3,2] and $contracts == [8,5,5,5,10] and $types == [9,9,0] and
+        $partition == [11,164,0] and $sites == [18,6] and
         $callers == ["ir:cut","ir:main"] and
         (.impact.unaffected.instances | index("ir:history_write::settle") != null)
     else
-        $definitions == [788,15,7,2] and $contracts == [18,9,9,9,16] and $types == [13,13,0] and
-        $partition == [29,781,0] and $sites == [57,21] and
+        $definitions == [791,15,7,2] and $contracts == [18,9,9,9,16] and $types == [13,13,0] and
+        $partition == [29,784,0] and $sites == [57,21] and
         any(.operation_sites[]; .identity=="ir:verify_records" and
             .removed==[] and .added==["reply(_, _)"]) and
         $callers == ["ir:birth::put","ir:cut_birth_v1","ir:join","ir:join_guarded_v1",

@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {}
+use std::ops::Index;
+struct Shelf(Vec<usize>);
+impl Index<&'static usize> for Shelf {
+    type Output = usize;
+    fn index(&self, key: &'static usize) -> &usize { &self.0[*key] }
+}
+pub fn probe() -> usize { let shelf = Shelf(vec![4usize]); let key = shelf.0.len() - 1usize; shelf[&key] }

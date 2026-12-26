@@ -1,0 +1,27 @@
+// expect: value 5459
+// A bound names Index with a reference, for one lifetime, for all or for 'static.
+use std::ops::Index;
+struct Key(usize);
+struct Shelf(Vec<usize>);
+impl Index<&Key> for Shelf {
+    type Output = usize;
+    fn index(&self, key: &Key) -> &usize { &self.0[key.0] }
+}
+struct Fixed(Vec<usize>);
+impl Index<&'static str> for Fixed {
+    type Output = usize;
+    fn index(&self, key: &'static str) -> &usize { &self.0[key.len()] }
+}
+struct Offset(usize);
+impl Index<&Key> for Offset {
+    type Output = usize;
+    fn index(&self, _: &Key) -> &usize { &self.0 }
+}
+fn named<'k, T: Index<&'k Key, Output = usize>>(shelf: &T, key: &'k Key) -> usize { shelf[key] }
+fn every<T: for<'k> Index<&'k Key, Output = usize>>(shelf: &T) -> usize { let key = Key(0usize); shelf[&key] }
+pub fn probe() -> usize {
+    let shelf = Shelf(vec![4usize, 5usize]);
+    let fixed = Fixed(vec![4usize, 5usize]);
+    let two = (named(&shelf, &Key(1usize)) * 10usize + every(&shelf)) * 10usize + fixed["a"];
+    two * 10usize + named(&Offset(4usize), &Key(1usize)) + every(&Offset(5usize))
+}

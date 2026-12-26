@@ -1,0 +1,28 @@
+// expect: value 5455
+// Index takes a reference as its index type, beside one that takes the value.
+use std::ops::Index;
+struct Key(usize);
+struct Shelf<T>(Vec<T>);
+impl<T> Index<Key> for Shelf<T> {
+    type Output = T;
+    fn index(&self, key: Key) -> &T { &self.0[key.0] }
+}
+impl<'a, T> Index<&'a Key> for Shelf<T> {
+    type Output = T;
+    fn index(&self, key: &'a Key) -> &T { &self.0[key.0] }
+}
+struct Names(Vec<usize>);
+impl Index<&str> for Names {
+    type Output = usize;
+    fn index(&self, name: &str) -> &usize { &self.0[name.len()] }
+}
+pub fn probe() -> usize {
+    let shelf = Shelf(vec![4usize, 5usize]);
+    let names = Names(vec![4usize, 5usize]);
+    // The result borrows the shelf, so it outlives the key.
+    let kept;
+    { let key = Key(1usize); kept = &shelf[&key]; }
+    let text;
+    { let name = "a".to_string(); text = &names[name.as_str()]; }
+    ((*kept * 10usize + shelf[Key(0usize)]) * 10usize + *text) * 10usize + names["a"]
+}

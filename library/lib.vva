@@ -72,6 +72,7 @@ pub mod vec {
 }
 pub mod array {
     pub use crate::sequence::array_from_fn as from_fn;
+    pub use crate::iter::ArrayIntoIter as IntoIter;
 }
 
 pub mod collections {

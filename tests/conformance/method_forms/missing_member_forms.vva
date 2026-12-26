@@ -1,0 +1,25 @@
+// expect: value 11111
+// witness: {}
+// Rust gives str and [T] these methods and the library lacks them. A trait's method runs only where
+// Rust takes it too: on String itself, in an earlier receiver form, or where Rust's needs other elements.
+trait Count { fn escape_debug(&self) -> usize; }
+impl Count for String { fn escape_debug(&self) -> usize { 11 } }
+trait Plain { fn is_ascii(&self) -> usize; }
+impl Plain for [u32] { fn is_ascii(&self) -> usize { 12 } }
+trait Rest { fn split_off_first(&self) -> usize; }
+impl Rest for [usize] { fn split_off_first(&self) -> usize { 13 } }
+trait Whole { fn as_flattened(&self) -> usize; }
+impl Whole for Vec<usize> { fn as_flattened(&self) -> usize { 14 } }
+fn digit(holds: bool, place: usize) -> usize { if holds { place } else { 0 } }
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    let mut total = digit(text.escape_debug() == 11 && (&text).escape_debug() == 11, 1);
+    let numbers = [1u32, 2];
+    let view: &[u32] = &numbers;
+    total += digit(view.is_ascii() == 12, 10);
+    let row = vec![1usize, 2];
+    let lent: &[usize] = row.as_slice();
+    total += digit(lent.split_off_first() == 13, 100);
+    total += digit(row.as_flattened() == 14, 1000);
+    total + digit(row.len() == 2, 10000)
+}

@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+struct Triple(std::array::IntoIter<usize, 3>);
+pub fn probe() -> i64 {
+    let mut triple = Triple([1usize, 2].into_iter());
+    triple.0.next().unwrap() as i64
+}

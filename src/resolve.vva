@@ -2,6 +2,7 @@
 mod associated_constants;
 mod block_items;
 pub(crate) mod constants;
+pub(crate) mod library_owners;
 mod higher_ranked;
 mod trait_lifetimes;
 pub(crate) mod trait_regions;
@@ -1633,6 +1634,30 @@ impl Resolver<'_> {
             let mut span = implementation.span;
             if let Some(syntax) = &implementation.authored { span.end = syntax.header.end; }
             self.check_inherent_target(implementation.target, owner, span)?;
+            if implementation.module.starts_with("$std::") { self.check_library_owner(implementation)?; }
+        }
+        Ok(())
+    }
+
+    /// A public method in an `impl String` of the library claims to be String's own.
+    /// The table decides that, so a body for a method of `str` stands in a trait.
+    fn check_library_owner(&self, implementation: &Impl) -> Result<()> {
+        let program = self.program;
+        let Type::Path(target) = &program.types[implementation.target].kind else { return Ok(()); };
+        let mut path = target.clone();
+        self.resolve_path(program.types[implementation.target].scope, &mut path, Namespace::Type, implementation.span)?;
+        if !path.declaration.is_some_and(|id| self.declarations[id].name == "$std::string::String") { return Ok(()); }
+        for method in &implementation.methods {
+            let function = &program.functions[*method];
+            // Rust has these in From, FromStr, ToString and fmt::Write. The library
+            // also writes them here, so that a call finds them without the trait.
+            let conversion = matches!(function.name.as_str(), "from" | "from_str" | "to_string" | "write_fmt");
+            if function.public == Visibility::Public && !conversion
+                && library_owners::member(library_owners::Owner::String, &function.name).is_none() {
+                return Err(Diagnostic::new(function.span, "E_TRAIT", &format!(
+                    "{} is not a method of String itself: Rust's documentation declares it elsewhere, so its body belongs in a library trait",
+                    function.name)));
+            }
         }
         Ok(())
     }
