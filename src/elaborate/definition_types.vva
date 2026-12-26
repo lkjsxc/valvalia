@@ -2319,16 +2319,16 @@ impl Infer<'_, '_> {
                 let mut values = Vec::new();
                 for item in items {
                     let value = self.expr(item)?;
-                    // Only these fields can be erased to a dyn type. The rest
-                    // keep their direct equation with the tuple's context.
-                    let erasable = match self.shape(value) {
+                    // Only these fields can convert to what the context declares.
+                    // The rest keep their direct equation with it.
+                    let converts = match self.shape(value) {
                         Some(Shape::Box(_)) => true,
                         Some(Shape::Nominal(owner, _)) => self.shared_owner(owner),
-                        Some(Shape::Ref(_, inner)) => matches!(self.shape(inner), Some(Shape::Closure(_, _))),
+                        Some(Shape::Ref(..)) => true,
                         None => self.named_open(value),
                         _ => false,
                     };
-                    if erasable {
+                    if converts {
                         let field = self.unknown();
                         self.coerce(value, field, span)?;
                         values.push(field);
