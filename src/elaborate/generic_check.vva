@@ -2026,6 +2026,7 @@ impl super::Builder<'_, '_> {
         args: &[usize],
         result_hint: Option<usize>,
         span: a::Span,
+        lend_values: bool,
     ) -> Result<(usize, usize)> {
         let owner = match self.compiler.source.function_owner(a::FunctionId { index }) {
             a::FunctionOwner::Implementation(owner) => Some(owner.index),
@@ -2071,6 +2072,7 @@ impl super::Builder<'_, '_> {
             substitutions,
             result_hint,
             None,
+            lend_values,
         )
     }
 
@@ -2164,7 +2166,7 @@ impl super::Builder<'_, '_> {
         span: a::Span,
         region: Option<crate::generics::trait_regions::Argument>,
     ) -> Result<(usize, usize)> {
-        self.source_method_with_application(target, base, instance, types, args, span, BTreeMap::new(), None, region)
+        self.source_method_with_application(target, base, instance, types, args, span, BTreeMap::new(), None, region, false)
     }
 
     /// Evaluate one written argument. As in a function call, a declared reference
@@ -2221,6 +2223,7 @@ impl super::Builder<'_, '_> {
         application: BTreeMap<String, usize>,
         result_hint: Option<usize>,
         region: Option<crate::generics::trait_regions::Argument>,
+        lend_values: bool,
     ) -> Result<(usize, usize)> {
         let index = instance.source;
         let mut substitutions = instance.substitutions;
@@ -2297,6 +2300,11 @@ impl super::Builder<'_, '_> {
             .map_err(|problem| super::at_use_site(problem, span))?;
         self.compiler.record_static_contract(called, index, substitutions, region);
         let result = self.compiler.functions[called].result;
+        if lend_values && values.len() == 1usize {
+            if let Some(slots) = self.selected_map_slots(index, base, values[0], result, span)? {
+                return Ok(slots);
+            }
+        }
         let dst = self.temp(result);
         self.emit(
             ir::Op::Call {

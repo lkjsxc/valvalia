@@ -3996,7 +3996,7 @@ impl Builder<'_, '_> {
                 name,
                 types,
                 args,
-            } => match self.method(id, receiver, &name, &types, &args, context.ty(), node.span) {
+            } => match self.method(id, receiver, &name, &types, &args, context.ty(), node.span, false) {
                 Ok(value) if name == "clone" => self.settled_clone(id, receiver, value, node.span),
                 Ok(value) => Ok(value),
                 Err(problem) => Err(self.method_context_diagnostic(id, problem)),
@@ -5808,6 +5808,7 @@ impl Builder<'_, '_> {
         args: &[usize],
         result_hint: Option<usize>,
         span: a::Span,
+        lend_values: bool,
     ) -> Result<(usize, usize)> {
         if let Some(value) = self.literal_expect(expression, receiver, name, _types, args, span)? {
             return Ok(value);
@@ -5909,7 +5910,7 @@ impl Builder<'_, '_> {
                     return self.witnessed_method(&target, base, &identity, expression, _types, args);
                 }
                 generic_check::MethodTarget::Source(index) => {
-                    return self.fixed_source_method(&target, base, expression, *index, _types, args, result_hint, span);
+                    return self.fixed_source_method(&target, base, expression, *index, _types, args, result_hint, span, lend_values);
                 }
                 generic_check::MethodTarget::Builtin => {}
             }
@@ -6356,6 +6357,7 @@ impl Builder<'_, '_> {
                     application,
                     result_hint,
                     None,
+                    lend_values,
                 )
             }
         }
