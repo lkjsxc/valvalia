@@ -1023,8 +1023,8 @@ pub enum LeafOrigin {
 pub struct ReturnLeaf {
     /// None selects the result. Some selects storage behind a parameter.
     pub store: Option<usize>,
-    /// An untrusted pair claim, independently proved from body loan ancestry.
-    /// Exactly two unconditional mutable leaves select one exclusive input.
+    /// An untrusted group claim, independently proved from body loan ancestry.
+    /// All leaves select one exclusive input. At most one may be shared.
     pub separated: bool,
     pub projections: Vec<Projection>,
     pub origin: LeafOrigin,

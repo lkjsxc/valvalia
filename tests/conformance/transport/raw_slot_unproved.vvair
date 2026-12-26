@@ -1,0 +1,39 @@
+valvalia-ir 1
+# expect: reject E_DYN
+# The body uses distinct fields, but its published bounds do not promise that.
+type "()" unit
+type "bool" bool
+type "i32" int 32 signed
+type "i64" int 64 signed
+type "usize" int 64 unsigned
+type "u8" int 8 unsigned
+type "f64" f64
+type "Row" struct move "a" 4 "b" 4
+type "&mut Row" ref mut 7
+type "&mut usize" ref mut 4
+type "&usize" ref shared 4
+type "Pair" struct move "a" 9 "b" 10
+type "Desk" dyn
+slot "parts" mut 11
+slot-return-leaf 0 field 0 disjoint 0
+slot-return-leaf 0 field 1 disjoint 0
+endtype
+witness borrowed 12 7 none 0
+fn "parts" 1 11
+return-leaf 0 field 0 bound 0
+return-leaf 0 field 1 bound 0
+local "self" 8 let
+local "a" 9 let
+local "b" 10 let
+local "pair" 11 let
+@1 borrow 1 mut 0 deref field 0
+@2 borrow 2 shared 0 deref field 1
+@3 struct 3 1 2
+@4 drop 0
+@5 return 3
+endfn
+fn "probe" 0 4
+local "out" 4 let
+@1 int 0 42
+@2 return 0
+endfn
