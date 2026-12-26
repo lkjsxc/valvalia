@@ -1985,7 +1985,7 @@ impl Compiler<'_> {
         let const_calls = std::mem::replace(&mut builder.const_calls, BTreeMap::new());
         let const_constructors = std::mem::replace(&mut builder.const_constructors, BTreeSet::new());
         drop(builder);
-        let moved = array_drop_order::lower(&self.types, &mut function);
+        let moved = array_drop_order::lower(self, &mut function);
         body.move_positions(&moved, &function.body);
         if let Some(problem) = unsized_local_problem(&self.types, &function, source.span) {
             return Err(problem);

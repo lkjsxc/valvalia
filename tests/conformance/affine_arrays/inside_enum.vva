@@ -1,0 +1,77 @@
+// expect: value 0
+// What is left of an array in an enum variant drops from right to left once an
+// element in its middle has left, as for a local array.
+use std::cell::RefCell;
+type Log = RefCell<Vec<i64>>;
+struct Note<'a>(i64, &'a Log);
+impl Drop for Note<'_> { fn drop(&mut self) { self.1.borrow_mut().push(self.0); } }
+fn three(log: &Log, from: i64) -> [Note<'_>; 3] { [Note(from, log), Note(from + 1, log), Note(from + 2, log)] }
+fn read(log: &Log) -> i64 { let all = log.borrow().iter().fold(0, |sum, one| sum * 10 + *one); log.borrow_mut().clear(); all }
+enum Shape<'a> { Row(i64, [Note<'a>; 3], Note<'a>), Empty }
+struct Held<'a> { first: Note<'a>, row: Option<[Note<'a>; 3]>, last: Note<'a> }
+
+fn if_let(log: &Log) {
+    let row = Some(three(log, 1));
+    if let Some([_, middle, _]) = row { log.borrow_mut().push(7); drop(middle); }
+    log.borrow_mut().push(9);
+}
+fn let_else(log: &Log, given: bool) {
+    let row = if given { Some(three(log, 1)) } else { None };
+    let Some([_, _middle, _]) = row else { log.borrow_mut().push(8); return; };
+    log.borrow_mut().push(9);
+}
+fn shape(log: &Log, row: bool) {
+    let shape = if row { Shape::Row(0, three(log, 1), Note(4, log)) } else { Shape::Empty };
+    match shape {
+        Shape::Row(_, [_, middle, _], _) => drop(middle),
+        Shape::Empty => log.borrow_mut().push(8),
+    }
+    log.borrow_mut().push(9);
+}
+fn parameter(log: &Log, row: Option<[Note<'_>; 3]>, early: bool) -> i64 {
+    if let Some([_, middle, _]) = row { if early { return middle.0; } }
+    log.borrow_mut().push(9);
+    0
+}
+fn field(log: &Log) {
+    let held = Held { first: Note(4, log), row: Some(three(log, 1)), last: Note(5, log) };
+    if let Some([_, middle, _]) = held.row { drop(middle); }
+    log.borrow_mut().push(9);
+}
+fn turns(log: &Log) {
+    for turn in 0..2 {
+        let row = if turn == 0 { Some(three(log, 1)) } else { Some(three(log, 4)) };
+        if let Some([_, middle, _]) = row { if turn == 1 { continue; } drop(middle); }
+        log.borrow_mut().push(9);
+    }
+}
+fn boxed(log: &Log) {
+    let row = Ok::<Box<[Note<'_>; 3]>, i64>(Box::new(three(log, 1)));
+    if let Ok(all) = row { let [_, middle, _] = *all; drop(middle); }
+    log.borrow_mut().push(9);
+}
+
+pub fn probe() -> i64 {
+    let log = RefCell::new(Vec::new());
+    if_let(&log);
+    if read(&log) != 72931 { return 1; }
+    let_else(&log, true);
+    if read(&log) != 9231 { return 2; }
+    let_else(&log, false);
+    if read(&log) != 8 { return 3; }
+    shape(&log, true);
+    if read(&log) != 29314 { return 4; }
+    shape(&log, false);
+    if read(&log) != 89 { return 5; }
+    parameter(&log, Some(three(&log, 1)), false);
+    if read(&log) != 2931 { return 6; }
+    parameter(&log, Some(three(&log, 1)), true);
+    if read(&log) != 231 { return 7; }
+    field(&log);
+    if read(&log) != 294315 { return 8; }
+    turns(&log);
+    if read(&log) != 2931564 { return 9; }
+    boxed(&log);
+    if read(&log) != 2319 { return 10; }
+    0
+}
