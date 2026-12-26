@@ -1,7 +1,7 @@
 //! Rust gives the operand of `&` static storage when it is a constant. The image
 //! holds such a value where a reference to it can leave its statement. Elsewhere
 //! an ordinary temporary lives long enough and stays visible to the optimizer.
-use super::{Builder, Compiler, Result, a, ir};
+use super::{Builder, Compiler, Result, a, const_functions::ParameterConstant, ir};
 use std::collections::BTreeSet;
 
 impl Builder<'_, '_> {
@@ -15,8 +15,12 @@ impl Builder<'_, '_> {
             }
             match &source.exprs[id].kind {
                 a::Expr::Borrow { mutable: false, value } => {
-                    if self.closed_constant(*value) { self.promoted.insert(*value); } else { todo.push(*value); }
+                    self.promoted.insert(*value);
+                    if !self.closed_constant(*value) { todo.push(*value); }
                 }
+                // A path can itself denote a reference. Follow the initializer
+                // only once lookup has selected a constant, never a local.
+                a::Expr::Path(_) => { self.promoted.insert(id); }
                 a::Expr::Tuple(items) | a::Expr::Array(items) => todo.extend_from_slice(items),
                 a::Expr::Struct { fields, .. } => { for (_, value) in fields { todo.push(*value); } }
                 a::Expr::Call { args, .. } => todo.extend_from_slice(args),
@@ -100,10 +104,33 @@ impl Builder<'_, '_> {
     /// The static storage of a noted constant. None leaves it in its temporary: its
     /// type or its form has no image, or its evaluation traps.
     pub(super) fn promoted_place(&mut self, value: a::ExprId, ty: usize, line: usize) -> Option<ir::Place> {
-        if !self.promoted.contains(&value) || !self.closed_constant(value) { return None; }
+        if !self.promoted.contains(&value) { return None; }
         // A separately compiled unit cannot relocate a reference inside its image.
         if self.compiler.has_view(ty) { return None; }
-        let bytes = self.compiler.constant_bytes(value, ty)?;
+        let node = self.compiler.source.exprs[value].clone();
+        let mut initializer = value;
+        if let a::Expr::Path(path) = &node.kind {
+            if self.names_place(value) { return None; }
+            let path = self.compiler.names.value_path(node.scope, path, node.span).ok()?;
+            if let Some(a::Item::Constant(index)) = self.compiler.declaration_item(&path) {
+                if self.compiler.source.constants[index].image_storage { return None; }
+                initializer = self.compiler.source.constants[index].value;
+            } else if let Some(source) = self.parameter_constant_source(&path, node.span).ok()? {
+                match source {
+                    ParameterConstant::Defined(index) => initializer = self.compiler.source.constants[index].value,
+                    ParameterConstant::Bound(receiver, identity, name, declared) => {
+                        // No bytes are known during definition checking. Check
+                        // the same image restrictions as a concrete read.
+                        if declared != ty || self.compiler.check_image_type(ty, node.span).is_err() { return None; }
+                        let (dst, _) = self.read_constant_contract(receiver, &identity, &name, ty, true, node.span);
+                        let mut place = ir::Place::local(dst);
+                        place.projections.push(ir::Projection::Deref);
+                        return Some(place);
+                    }
+                }
+            } else if !self.closed_constant(value) { return None; }
+        } else if !self.closed_constant(value) { return None; }
+        let bytes = self.compiler.constant_bytes(initializer, ty)?;
         // Every instance of a function has its own name, and so has each constant in it.
         let name = format!("{}::{{constant#{}}}", self.function.name, self.function.locals.len());
         let reference = self.compiler.reference(ty, false);

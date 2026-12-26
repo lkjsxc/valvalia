@@ -1,0 +1,9 @@
+// expect: value 20
+// witness: {}
+const N: &i64 = &9;
+fn from_item() -> &'static i64 { N }
+fn from_block() -> &'static i64 {
+    const OTHER: &i64 = &11;
+    OTHER
+}
+pub fn probe() -> i64 { *from_item() + *from_block() }

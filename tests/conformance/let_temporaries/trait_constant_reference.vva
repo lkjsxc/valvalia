@@ -1,0 +1,13 @@
+// expect: value 11
+// witness: {}
+trait A { const VALUE: usize; }
+trait B { const VALUE: usize; }
+struct Key;
+impl A for Key { const VALUE: usize = 2; }
+impl B for Key { const VALUE: usize = 7; }
+fn one() -> &'static usize { &<Key as A>::VALUE }
+fn pick<T: A + B>(b: bool) -> &'static usize {
+    let _copy = <T as A>::VALUE;
+    if b { &<T as A>::VALUE } else { &<T as B>::VALUE }
+}
+pub fn probe() -> usize { *one() + *pick::<Key>(true) + *pick::<Key>(false) }

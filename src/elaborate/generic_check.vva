@@ -127,7 +127,7 @@ pub(super) struct Contracts {
     comparisons: BTreeMap<(usize, String), usize>,
     builtin_methods: BTreeMap<(usize, BuiltinMethod), usize>,
     // (rigid receiver, declared trait, constant) -> declared value placeholder.
-    constants: BTreeMap<(usize, TraitIdentity, String), usize>,
+    constants: BTreeMap<(usize, TraitIdentity, String, bool), usize>,
     pub(super) families: BTreeMap<(usize, TraitIdentity, String, Vec<usize>), usize>,
     pub(super) active_families: Vec<(usize, TraitIdentity, String, Vec<usize>)>,
 }
@@ -1577,8 +1577,8 @@ impl Compiler<'_> {
     /// A required trait constant read through a rigid receiver is the bound's
     /// declared value; each concrete instance selects its implementation's constant.
     pub(super) fn constant_contract(&mut self, receiver: usize, identity: &TraitIdentity,
-        name: &str, ty: usize, span: a::Span) -> usize {
-        let key = (receiver, identity.clone(), name.to_string());
+        name: &str, ty: usize, address: bool, span: a::Span) -> usize {
+        let key = (receiver, identity.clone(), name.to_string(), address);
         if let Some(index) = self.contracts.as_ref().unwrap().constants.get(&key) {
             return *index;
         }
@@ -1590,7 +1590,7 @@ impl Compiler<'_> {
             name: format!("$contract:constant:{name}:{receiver}:{ordinal}"),
             params: 0,
             result: ty,
-            return_source: None,
+            return_source: if address { Some(ir::ReturnSource::Static) } else { None },
             locals: Vec::new(),
             body: Vec::new(),
             test: false,
