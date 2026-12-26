@@ -1,7 +1,6 @@
 //! Durable filesystem leaves; each effect requires the borrowed owned handle.
 use super::platform::Platform;
-use super::{epilogue, prologue};
-use crate::diagnostic::Span;
+use super::{epilogue, helper_frame};
 use crate::x86::*;
 
 fn syscall(a: &mut Assembler, number: u64) {
@@ -65,7 +64,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     read_files(a, p);
     let invalid = a.label();
     a.bind(p.file_storage_open);
-    prologue(a, p, 32, Span::default());
+    helper_frame(a, p, 32);
     reject_closed(a);
     a.store(BP, -24, C);
     a.store(BP, -16, R8); // Caller selects ordinary 0666 or atomic private 0600.
@@ -82,19 +81,19 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     epilogue(a);
 
     a.bind(p.file_sync);
-    prologue(a, p, 0, Span::default());
+    helper_frame(a, p, 0);
     reject_closed(a);
     syscall(a, 74);
     epilogue(a);
 
     a.bind(p.file_truncate);
-    prologue(a, p, 0, Span::default());
+    helper_frame(a, p, 0);
     reject_closed(a);
     syscall(a, 77); // A usize outside signed off_t returns EINVAL.
     epilogue(a);
 
     a.bind(p.file_lock_exclusive);
-    prologue(a, p, 0, Span::default());
+    helper_frame(a, p, 0);
     reject_closed(a);
     a.immediate(SI, 6); // LOCK_EX | LOCK_NB; lifetime follows the open description.
     syscall(a, 73);
@@ -102,7 +101,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
 
     if p.blocking_lock {
         a.bind(p.file_lock_wait);
-        prologue(a, p, 0, Span::default());
+        helper_frame(a, p, 0);
         reject_closed(a);
         a.immediate(SI, 2); // LOCK_EX, waiting across processes; syscall retries EINTR.
         syscall(a, 73);
@@ -112,7 +111,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     let dot = a.label();
     let synced = a.label();
     a.bind(p.directory_sync);
-    prologue(a, p, 32, Span::default());
+    helper_frame(a, p, 32);
     reject_closed(a);
     a.immediate(A, 0x90000); // O_DIRECTORY | O_CLOEXEC, readable instead of O_PATH.
     a.store(BP, -24, A);
@@ -145,7 +144,7 @@ fn read_files(a: &mut Assembler, p: Platform) {
     let stat = a.label();
     let stat_done = a.label();
     a.bind(stat);
-    prologue(a, p, 144, Span::default());
+    helper_frame(a, p, 144);
     reject_closed(a);
     a.lea(SI, BP, -144);
     syscall(a, 5); // fstat: inspect the already acquired inode.
@@ -170,7 +169,7 @@ fn read_files(a: &mut Assembler, p: Platform) {
     let regular_opened = a.label();
     let invalid_basename = a.label();
     a.bind(p.directory_open_regular);
-    prologue(a, p, 16, Span::default());
+    helper_frame(a, p, 16);
     super::process::path(a, invalid_basename, true);
     a.immediate(D, 0x2a0000); // O_PATH | O_NOFOLLOW | O_CLOEXEC.
     a.immediate(R10, 0);
@@ -182,7 +181,7 @@ fn read_files(a: &mut Assembler, p: Platform) {
     epilogue(a);
 
     a.bind(p.file_open_regular);
-    prologue(a, p, 16, Span::default());
+    helper_frame(a, p, 16);
     // O_PATH identifies even a FIFO/device without opening it for data access.
     a.immediate(C, 0x280000); // O_PATH | O_CLOEXEC, beneath the acquired root.
     a.immediate(R8, 0);
@@ -208,7 +207,7 @@ fn read_files(a: &mut Assembler, p: Platform) {
     epilogue(a);
 
     a.bind(p.file_seek);
-    prologue(a, p, 0, Span::default());
+    helper_frame(a, p, 0);
     reject_closed(a);
     let bad_origin = a.label();
     let seek_done = a.label();
@@ -227,7 +226,7 @@ fn read_files(a: &mut Assembler, p: Platform) {
     epilogue(a);
 
     a.bind(p.file_modified_nanoseconds);
-    prologue(a, p, 0, Span::default());
+    helper_frame(a, p, 0);
     a.call(stat);
     let time_done = a.label();
     let overflow = a.label();
@@ -258,7 +257,7 @@ fn read_files(a: &mut Assembler, p: Platform) {
 // Each step retains an owned directory fd; no fallback component follows links.
 pub(super) fn beneath(a: &mut Assembler, p: Platform) {
     a.bind(p.open_beneath);
-    prologue(a, p, 256, Span::default());
+    helper_frame(a, p, 256);
     a.store(BP, -8, DI);
     a.store(BP, -16, SI);
     a.store(BP, -88, D);

@@ -1,8 +1,7 @@
 //! A Connector waits for kernel writability under one absolute monotonic deadline.
 //! The owned socket is unpublished until SO_ERROR succeeds and blocking mode returns.
 use super::platform::Platform;
-use super::{epilogue, prologue};
-use crate::diagnostic::Span;
+use super::{epilogue, helper_frame};
 use crate::x86::*;
 
 fn syscall(a: &mut Assembler, number: u64) {
@@ -41,7 +40,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     let invalid_socket = a.label();
     let invalid_reply = a.label();
     a.bind(p.connector_connect_deadline);
-    prologue(a, p, 96, Span::default());
+    helper_frame(a, p, 96);
     a.store(BP, -24, SI);
     a.mov(A, DI);
     a.shift(A, 4, 16);

@@ -980,7 +980,7 @@ fn io(a: &mut Assembler, p: Platform) {
     a.mov(D, SI);
     a.mov(SI, DI);
     path(a, invalid);
-    super::prologue(a, p, ROOT_PATH_BYTES as u64, crate::diagnostic::Span::default());
+    super::helper_frame(a, p, ROOT_PATH_BYTES as u64);
     a.mov(R9, SP);
     super::diagnostics::operation(a, 257);
     open_directory_grant(a);

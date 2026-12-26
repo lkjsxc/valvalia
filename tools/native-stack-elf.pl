@@ -3,9 +3,13 @@
 # another complete executable (the authenticated child).
 use strict;
 use warnings;
-my @names = qw(file_open open_directory image_open image_drop image_spawn ready
+my @names = qw(open_beneath grant_open file_open file_readonly open_directory
+    rename rename_new identity child_wait child_drop process_spawn listen accept address
+    image_open image_drop image_spawn ready
     send receive send_file receive_file terminate worker_drop wait map_readonly region_drop buffer);
-my @frames = (undef, undef, 96, 16, 352, 64, 160, 160, 192, 192, 32, 16, 32, 208, 16, 64);
+my @frames = (256, 4096, undef, 160, undef,
+    48, 40, 160, 32, 16, 144, 16, 0, 32,
+    96, 16, 352, 64, 160, 160, 192, 192, 32, 16, 32, 208, 16, 64);
 
 for my $path (@ARGV) {
     open my $fh, '<:raw', $path or die "$path: $!";
@@ -70,7 +74,7 @@ for my $path (@ARGV) {
         if (defined $n) {
             die "$names[$i] charge" unless $charge == $n+16;
             $frames{$ready} = 1;
-            $expect->($ready, '554889e5b8'.unpack('H*', pack('V',$n)).'4829c4');
+            $expect->($ready, '554889e5'.($n ? 'b8'.unpack('H*', pack('V',$n)).'4829c4' : ''));
         } else {
             die "wrapper charge" unless $charge == 8;
             $expect->($ready, 'e8');

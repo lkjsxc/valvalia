@@ -1,7 +1,6 @@
 //! Linux readiness over existing descriptors; watches do not duplicate ownership.
 use super::platform::Platform;
-use super::{epilogue, prologue};
-use crate::diagnostic::Span;
+use super::{epilogue, helper_frame};
 use crate::x86::*;
 
 fn syscall(a: &mut Assembler, number: u64) {
@@ -31,7 +30,7 @@ pub(super) fn emit_nonblocking(a: &mut Assembler, p: Platform) {
     let clear = a.label();
     let set = a.label();
     a.bind(p.handle_nonblocking);
-    prologue(a, p, 16, Span::default());
+    helper_frame(a, p, 16);
     reject_closed(a, DI);
     a.store(BP, -8, DI);
     a.store(BP, -16, SI);
@@ -61,7 +60,7 @@ pub(super) fn emit_nonblocking(a: &mut Assembler, p: Platform) {
 pub(super) fn emit(a: &mut Assembler, p: Platform) {
     let created = a.label();
     a.bind(p.world_readiness);
-    prologue(a, p, 16, Span::default());
+    helper_frame(a, p, 16);
     a.immediate(DI, 0x80000); // EPOLL_CLOEXEC
     syscall(a, 291); // epoll_create1
     a.immediate(C, 3);
@@ -83,7 +82,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     let invalid = a.label();
     let watched = a.label();
     a.bind(p.readiness_watch);
-    prologue(a, p, 48, Span::default());
+    helper_frame(a, p, 48);
     a.store(BP, -8, DI);
     a.store(BP, -16, SI);
     a.store(BP, -28, D); // Packed epoll_event.data follows its four-byte mask.
@@ -121,7 +120,7 @@ pub(super) fn emit(a: &mut Assembler, p: Platform) {
     epilogue(a);
 
     a.bind(p.readiness_unwatch);
-    prologue(a, p, 0, Span::default());
+    helper_frame(a, p, 0);
     reject_closed(a, SI);
     a.mov(D, SI);
     a.immediate(SI, 2); // EPOLL_CTL_DEL
@@ -142,7 +141,7 @@ fn emit_wait(a: &mut Assembler, p: Platform) {
     let done = a.label();
     a.bind(p.readiness_wait);
     // 64 packed kernel events (12 bytes each), clock/timeout pairs, and locals.
-    prologue(a, p, 848, Span::default());
+    helper_frame(a, p, 848);
     a.store(BP, -8, DI);
     a.store(BP, -16, SI);
     a.store(BP, -24, D);
