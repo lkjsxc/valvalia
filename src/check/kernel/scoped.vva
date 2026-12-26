@@ -147,6 +147,18 @@ impl Effects {
         self.values.iter().any(|(id, effect)| (mutable || effect.mutable)
             && !own(id) && test(&effect.sources))
     }
+    /// The sources of each retained loan, and whether it is exclusive.
+    pub(super) fn retained(&self) -> Vec<(EffectId, Vec<SourceBound>, bool)> {
+        self.values.iter().map(|(id, effect)| (*id, effect.sources.clone(), effect.mutable)).collect()
+    }
+    /// Returns whether the effect changed. The new names stay in the same storage,
+    /// so the index by root stays true.
+    pub(super) fn rename<F: Fn(&mut Vec<SourceBound>)>(&mut self, id: &EffectId, change: F) -> bool {
+        let Some(effect) = self.values.get_mut(id) else { return false; };
+        let before = effect.sources.clone();
+        change(&mut effect.sources);
+        effect.sources != before
+    }
     fn insert(&mut self, id: EffectId, mut effect: Effect) {
         if let Some(previous) = self.values.get(&id) {
             effect.sources.extend_from_slice(&previous.sources);
