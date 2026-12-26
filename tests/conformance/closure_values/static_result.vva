@@ -1,0 +1,13 @@
+// expect: value 42
+// witness: {}
+fn label() -> &'static str {
+    let g = || -> &'static str { "ab" };
+    g()
+}
+fn choose(key: &str) -> &'static usize {
+    let pick = |k: &str| -> &'static usize {
+        if k.is_empty() { &1 } else { &40 }
+    };
+    pick(key)
+}
+pub fn probe() -> usize { label().len() + *choose("key") }
