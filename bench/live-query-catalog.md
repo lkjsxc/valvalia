@@ -58,3 +58,56 @@ bash tools/query-live-test.sh target/candidate
 bash tools/query-live-test.sh target/candidate --warm
 bash tools/query-live-test.sh target/candidate --no-store
 ```
+
+## Devmain measurement, 2026-12-26
+
+Compared `4fe2afefdc78851189162cfcb72ffec24dc7615a` with
+`a0ef6669ca26ed699d048ef23e35b3fe29e56706` on CPU 0 with its SMT sibling
+16 reserved. One ordered run per binary, each starting with an empty
+application cache. There was no attempt to clear the host file cache.
+Use the first generation from the same stored seed in each checkout.
+The seed parses the compiler against its own embedded library. The resulting
+compiler embeds the checkout's library. The two revisions have identical
+library and seed bytes.
+
+```bash
+mkdir -p target
+gzip -dc seed/valvalia.gz > target/seed
+chmod +x target/seed
+stack=()
+case $(target/seed 2>&1 || true) in *--stack-bytes*) stack=(--stack-bytes 4294967296) ;; esac
+target/seed build src/main.vva --runtime-source library/runtime.vva \
+    --inline-limit 64 "${stack[@]}" --no-store -o target/candidate
+```
+
+Keep the baseline binary as `target/base` in the candidate checkout. Run the
+comparison above from there. Times include all work through process exit.
+
+| Question | Before, wall s | After, wall s | stdout bytes |
+| --- | ---: | ---: | ---: |
+| find Vec | 35.903720 | 31.618768 | 8,591 |
+| file-outline examples/hello.vva | 34.438024 | 1.129117 | 765 |
+| problems | 28.652040 | 1.273429 | 548 |
+
+All three stdout streams matched byte for byte. Every stderr was empty and
+all six statuses were zero. The second question met the two-second target.
+These observations do not establish a cold-start improvement.
+
+| Binary or stdout | SHA-256 |
+| --- | --- |
+| Before, 88,547,266 bytes | `dcde3acfc3d5242c606cb83974c97b54e6c4b8e11e99b3998586e0ea326d1128` |
+| After, 88,645,780 bytes | `51f3472a0f90e953e84e514cef2ccc371c81210463aa2aaeeb573cf36c68de9e` |
+| find | `0405e94709afd171253057473420ffaf657b8b442c994506b2748d9cddfcfab0` |
+| file-outline | `2d613c174e0a67cb54ae9294ce7e6a39ba55aae7143cbda1f3785f38c456e757` |
+| problems | `a91fbb8703ecd7f92dc73681b52eecaf72c155e1304a61f6ed86a2d817a4b846` |
+
+Separate `--stats` runs with another empty cache reported 35.429 s in catalog
+construction and 7.044 s in publication on the first question. That process
+took 45.15 s with 406,396 KiB peak RSS. Both later processes reported
+`live_catalog_reused=1`, one check attempt, four rechecked bodies, zero
+reused checks and 13,412 KiB peak RSS each. The uncached baseline
+`problems` profile used 372,432 KiB. On the second question 1.135 of
+1.139 s went to opening the catalog, which includes reading the executable
+to establish its identity. The first question still pays for the complete
+catalog. A tree whose catalog cannot be retained still needs a published
+index for repeated fast answers.

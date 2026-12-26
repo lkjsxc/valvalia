@@ -150,15 +150,15 @@
   (its claims are `UNDECIDED`) or excluded with the reason. `writers` is advice: a shadowed update
   is published with a `REFUTED` row that names its writes. The row counts writes and compares no
   values, and attacks found lost updates it reads as `PROVEN`.
-- `valvalia query SOURCE` with no store [asks the source as it is](structure.md#asking-the-source-as-it-is):
-  it compiles in the run and also answers for a program the compiler refuses, with each refusal
-  placed in its declaration and no checked fact. `find`, `files` and `problems` need no identity,
-  and a refusal ends with the next command to type, or with what to correct when no command can
-  answer. [The live test](../tools/query-live-test.sh) runs 33 cases and every next command they
-  print. Each question compiles and catalogs the whole program again: on a small program that uses
-  the library a question takes 8 to 14 CPU seconds where a check takes under 4, and on the
-  compiler's own source one question took seven minutes and 7.9 GB, so a large program still
-  needs a published index.
+- `valvalia query SOURCE` with no store [asks the source as it is](structure.md#asking-the-source-as-it-is).
+  It can answer for a refused program from resolved declarations and diagnostics.
+  When a library is in use, later questions can reuse a private catalog after checking
+  the inputs by content. The compiler rechecks the original valvalia IR before answering
+  for a checked program. On devmain the [second question](../bench/live-query-catalog.md#devmain-measurement-2026-12-26)
+  on `examples/hello.vva` took 1.129 s instead of 34.438 s. All three answers matched.
+  A first question still builds the full catalog. The earlier compiler-source query took
+  seven minutes and 7.9 GB, so use a published index for a large program.
+  [The live test](../tools/query-live-test.sh) includes cache, edit and refusal controls.
 - [Certificate policy](structure.md#certificate-output-and-policy) checks
   candidate ⇒ baseline separately for `requires` and `ensures` in whole programs
   and units. The [paired controls](../tools/certificate-implication-test.sh)
