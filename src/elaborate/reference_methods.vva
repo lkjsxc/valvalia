@@ -76,6 +76,7 @@ pub(super) fn supplied(kind: methods::Receiver, name: &str) -> Supplied {
         Some(methods::Direct::Slice) if name == "as_slice" => Supplied::Inherent(Receiver::Shared),
         Some(methods::Direct::Slice | methods::Direct::Push | methods::Direct::Pop
             | methods::Direct::SplitAtMut | methods::Direct::Disjoint) => Supplied::Inherent(Receiver::Mutable),
+        Some(methods::Direct::Character) if name == "to_string" => Supplied::Inherent(Receiver::Shared),
         _ => Supplied::Always,
     }
 }
@@ -448,8 +449,10 @@ impl Builder<'_, '_> {
             }
         }
         if let Some(own) = own {
-            // The type's own method wins within one form.
-            if own <= rank { return Ok(None); }
+            // The type's own method wins within one form, unless it stands for a trait's.
+            let string = self.library_string(base, span);
+            let trait_too = methods::stands_for_trait(string, builtin != Supplied::Never, name);
+            if own < rank || own == rank && !(ambiguous && trait_too) { return Ok(None); }
         } else {
             if let Supplied::Inherent(form) = builtin {
                 if adapted_rank(&references, references.len(), None, form).is_some_and(|earlier| earlier <= rank) { return Ok(None); }

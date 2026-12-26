@@ -1,0 +1,29 @@
+// expect: value 11111
+// witness: {}
+// Rust declares to_string in ToString alone. A trait of the program comes first
+// only in an earlier form, and one that is not imported does not count.
+trait Taken { fn to_string(self) -> String; }
+impl Taken for String { fn to_string(self) -> String { String::from("taken") } }
+mod late {
+    pub trait Late { fn to_string(&mut self) -> String; }
+    impl Late for u8 { fn to_string(&mut self) -> String { String::from("late") } }
+    pub fn lent(value: &mut u8) -> String { value.to_string() }
+    pub fn owned(mut value: u8) -> String { value = value + 1; value.to_string() }
+}
+mod other {
+    pub trait Other { fn to_string(&self) -> String; }
+    impl Other for char { fn to_string(&self) -> String { String::from("other") } }
+}
+struct Plain;
+impl other::Other for Plain { fn to_string(&self) -> String { String::from("plain") } }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let text = String::from("a");
+    if (&text).len() == 1 && text.to_string() == "taken" { score += 1; }
+    if late::lent(&mut 7) == "late" && late::owned(7) == "8" { score += 10; }
+    if 'c'.to_string() == "c" { score += 100; }
+    if other::Other::to_string(&'c') == "other" && ToString::to_string(&'c') == "c" { score += 1000; }
+    if other::Other::to_string(&Plain) == "plain" { score += 10000; }
+    score
+}

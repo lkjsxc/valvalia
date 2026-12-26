@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// ToString gives String the method in the same form.
+trait Own { fn to_string(&self) -> String; }
+impl Own for String { fn to_string(&self) -> String { String::from("own") } }
+pub fn probe() -> usize { let text = String::from("a"); String::to_string(&text).len() }

@@ -63,6 +63,13 @@ pub(super) fn method_owner(source: &a::Program, implementation: usize, name: &st
     if library_owners::member(owned, name).is_some() { Owner::Type } else { Owner::View }
 }
 
+/// Whether the method that text, characters and String have here stands for a
+/// trait's: Rust declares `to_string` only in ToString. It does not come before
+/// another trait's method in the same form.
+pub(super) fn stands_for_trait(string: bool, supplied: bool, name: &str) -> bool {
+    name == "to_string" && (string || supplied)
+}
+
 /// Whether this implementation gives the type the method itself, not through a trait.
 pub(super) fn own_member(source: &a::Program, implementation: usize, name: &str) -> bool {
     method_owner(source, implementation, name) == Owner::Type

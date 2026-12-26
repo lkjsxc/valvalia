@@ -3,7 +3,7 @@
 use super::{Compiler, Instance, Result, a, err};
 use super::generic_check::{BuiltinMethod, MethodSelection, MethodTarget};
 use crate::generics::TraitIdentity;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The declared trait and member that a resolved `Trait::member` path names.
 pub(super) fn trait_path(source: &a::Program, path: &a::Path) -> Option<(a::DeclarationId, usize, String)> {
@@ -543,7 +543,16 @@ impl super::Builder<'_, '_> {
         if fixed.is_none() && !candidates.is_empty() {
             if let Some(missing) = self.missing_member(receiver, name, span) { return Err(missing.problem(name, span)); }
         }
-        if !inherent.is_empty() { candidates = inherent; }
+        if !inherent.is_empty() {
+            if super::methods::stands_for_trait(self.library_string(receiver, span), false, name) {
+                let mut traits = BTreeSet::new();
+                for (implementation, _, _) in &candidates {
+                    traits.insert(super::reference_methods::implemented_trait(self.compiler.source, *implementation));
+                }
+                if traits.len() > 1usize { return Err(err(span, "E_TRAIT", "ambiguous associated function")); }
+            }
+            candidates = inherent;
+        }
         else if !provided.is_empty() { candidates = provided; }
         else if fixed.is_none() && (!candidates.is_empty() || incompatible_inherent.is_empty()) {
             if let Some(primitive) = self.compiler.primitive_name(receiver) {

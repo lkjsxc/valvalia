@@ -2063,6 +2063,8 @@ each method, not the place where the library writes it. The methods that Rust gi
 [every trait's method](../tests/conformance/method_forms/view_methods.vva) on String, Vec or an array
 itself, also in [a path such as `String::repeat`](../tests/conformance/trait_paths/view_paths.vva). A trait written for `str` or `[T]` competes with them
 [by receiver form](../tests/conformance/method_forms/view_trait_forms.vva).
+`to_string` belongs to `ToString` for every type, so on text, characters and String [another trait's method in the same form](../tests/conformance/method_forms/reject_string_to_string.vva)
+makes the call ambiguous, and one [in an earlier form](../tests/conformance/method_forms/to_string_forms.vva) is taken.
 `<[T]>::len` and `<Name>::new` name a member
 [of the type in the brackets](../tests/conformance/trait_paths/type_owner.vva). In
 `Option::as_mut(&mut value)` the
