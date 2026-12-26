@@ -1,0 +1,18 @@
+// expect: value 48
+// witness: {}
+use std::collections::HashMap;
+fn exact<T: ExactSizeIterator + std::iter::FusedIterator>(values: &T) -> usize { values.len() }
+pub fn probe() -> usize {
+    let mut map = HashMap::new();
+    map.insert(1usize, 10usize);
+    map.insert(2, 15);
+    map.insert(3, 20);
+    map.insert(4, 12);
+    map.remove(&2);
+    let mut values = map.values_mut();
+    assert_eq!(exact(&values), 3);
+    *values.next().unwrap() += 2;
+    assert_eq!(exact(&values), 2);
+    values.for_each(|value| *value += 2);
+    map.values_mut().map(|v| *v).sum::<usize>()
+}
