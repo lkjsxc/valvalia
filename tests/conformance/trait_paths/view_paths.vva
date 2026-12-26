@@ -1,0 +1,38 @@
+// expect: value 0
+// `String::repeat` names a method of `str` in Rust, which has no such path, so a
+// trait's method of that name takes the call, whatever its signature.
+trait Own {
+    fn repeat(&self, count: usize) -> usize;
+    fn replace(&self, from: usize, to: usize) -> usize;
+    fn to_ascii_uppercase(&self) -> String;
+    fn as_str(&self) -> usize;
+}
+impl Own for String {
+    fn repeat(&self, count: usize) -> usize { count + 5 }
+    fn replace(&self, from: usize, to: usize) -> usize { from * 10 + to }
+    fn to_ascii_uppercase(&self) -> String { String::from("own") }
+    fn as_str(&self) -> usize { 9 }
+}
+
+// `as_slice` and `as_mut_slice` belong to the array itself and come first.
+trait Row {
+    fn as_slice(&self) -> usize;
+    fn as_mut_slice(&mut self) -> usize;
+}
+impl Row for [i32; 3] {
+    fn as_slice(&self) -> usize { 77 }
+    fn as_mut_slice(&mut self) -> usize { 78 }
+}
+
+pub fn probe() -> i32 {
+    let text = String::from("a");
+    if String::repeat(&text, 2) != 7 { return 1; }
+    if String::replace(&text, 1, 2) != 12 { return 2; }
+    let upper: String = String::to_ascii_uppercase(&text);
+    if upper != "own" { return 3; }
+    if String::as_str(&text) != "a" { return 4; }
+    let mut row = [3i32, 1, 2];
+    <[i32; 3]>::as_mut_slice(&mut row)[0] = 9;
+    if <[i32; 3]>::as_slice(&row).len() != 3 || row[0] != 9 { return 5; }
+    0
+}

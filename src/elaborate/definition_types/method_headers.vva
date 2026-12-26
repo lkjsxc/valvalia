@@ -661,6 +661,8 @@ impl Infer<'_, '_> {
             return Ok(None);
         }
         let (implementation, method) = candidates[0];
+        if super::super::methods::view_member(self.source, implementation, name)
+            && self.trait_before_view(declaration, owner, name, scope, span)? { return Ok(None); }
         // An explicit reference parameter cannot accept an owned expression
         // without an authored borrow. Defer its equations only if an ordinary
         // trait constructor could supply that distinct input form. Otherwise
@@ -726,6 +728,25 @@ impl Infer<'_, '_> {
         Ok(Some(output))
     }
 
+    /// Whether a trait's method on String comes before the library's copy of one
+    /// that Rust declares on `str`, as for `String::repeat(&text, 2)`.
+    fn trait_before_view(&mut self, declaration: a::DeclarationId, owner: &str, name: &str, scope: a::ModuleId, span: a::Span)
+        -> Result<bool> {
+        let receiver = self.shaped(Shape::Nominal(declaration, Vec::new()));
+        for index in self.implementations.associated_method_candidates_by_head(self.source, Some(owner), name) {
+            if self.source.impls[index].trait_ty.is_none() || super::super::methods::view_member(self.source, index, name)
+                || !self.visible_trait(index, scope, span) { continue; }
+            match self.implementation_environment(index, receiver)? {
+                projection_equations::Match::No => continue,
+                projection_equations::Match::Deferred => return Ok(true),
+                projection_equations::Match::Yes(environment) => {
+                    if !self.unmet(index, name, &environment)? { return Ok(true); }
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// `u64::from(x)`, `Vec::from(x)` or `Name::from(x)` without an inherent
     /// method of that name: the traits of the owner can type the call, and
     /// its arguments can determine omitted owner arguments. The result stays
@@ -761,9 +782,10 @@ impl Infer<'_, '_> {
                     return Ok(result);
                 }
                 for index in self.implementations.method_candidates_by_head(Some(owner), name) {
-                    let implementation = &self.source.impls[index];
-                    if implementation.trait_ty.is_none()
-                        && crate::generics::implementation_method(self.source, index, name).is_some() {
+                    if self.source.impls[index].trait_ty.is_none()
+                        && crate::generics::implementation_method(self.source, index, name).is_some()
+                        && !(super::super::methods::view_member(self.source, index, name)
+                            && self.trait_before_view(declaration, owner, name, scope, span)?) {
                         return Ok(result);
                     }
                 }
