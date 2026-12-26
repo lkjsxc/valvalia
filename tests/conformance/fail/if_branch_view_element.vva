@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// witness: {}
+fn view<'a>(items: &'a Vec<i64>, bytes: &'a Vec<u8>, first: bool) -> &'a [i64] {
+    if first { &items[1..] } else { bytes }
+}
+pub fn probe() -> usize { view(&vec![1i64], &vec![1u8], false).len() }

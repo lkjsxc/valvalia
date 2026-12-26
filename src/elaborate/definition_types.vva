@@ -1231,16 +1231,34 @@ impl Infer<'_, '_> {
         }
         false
     }
-    /// Whether `view` refers to str or a slice and `owner` to another known type.
+    /// Whether `view` refers to str or a slice and `owner` to another type, or
+    /// `owner` to a Box of what `view` refers to. A range index is a view before
+    /// its receiver is known, and a field or call result can still be an owner.
     fn owner_beside_view(&self, owner: Variable, view: Variable) -> bool {
         let (Some(Shape::Ref(_, owner)), Some(Shape::Ref(_, view))) = (self.shape(owner), self.shape(view))
             else { return false; };
-        match (self.shape(owner), self.shape(view)) {
-            (Some(owner), Some(Shape::Slice(_))) => !matches!(owner, Shape::Slice(_)),
-            (Some(Shape::Atom(owner)), Some(Shape::Atom(view))) => view == "str" && owner != "str",
-            (Some(_), Some(Shape::Atom(view))) => view == "str",
-            _ => false,
+        let shape = self.shape(owner);
+        let text = match self.shape(view) {
+            Some(Shape::Slice(_)) => false,
+            Some(Shape::Atom(name)) if name == "str" => true,
+            None if self.open_range(view) => false,
+            None | Some(Shape::Ref(..) | Shape::Box(_)) => return false,
+            Some(_) => return matches!(shape, Some(Shape::Box(_))),
+        };
+        match shape {
+            Some(Shape::Slice(_)) => false,
+            Some(Shape::Atom(name)) => !text || name != "str",
+            Some(_) => true,
+            None => self.pending_operation(owner),
         }
+    }
+    /// Whether this is the str or slice of a range index not yet solved.
+    fn open_range(&self, variable: Variable) -> bool {
+        let root = self.definition.root(variable);
+        self.definition.nodes[root].producers != 0 && self.obligations.iter().any(|obligation| {
+            matches!(obligation, Some(Obligation::Index { result, range: true, .. })
+                if self.definition.root(*result) == root)
+        })
     }
     fn coercion_operation_pending(&self, from: Variable, to: Variable) -> bool {
         if self.pending_operation(from) || self.pending_operation(to) { return true; }
