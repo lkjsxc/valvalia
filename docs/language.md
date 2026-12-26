@@ -2290,6 +2290,11 @@ selection. Exclusive borrows can be shortened to shared borrows. Calling a
 method reborrows the object with the method's receiver mode, so a shared method
 can precede later mutation through the same exclusive object.
 
+When a local or return type names a trait object, [each branch of an `if`](../tests/conformance/dyn_trait/if_objects.vva)
+can supply a different concrete implementation. This also works for a boxed
+trait object. [Both branches must implement the trait](../tests/conformance/dyn_trait/reject_if_object.vva),
+even if a caller selects only one.
+
 `trait Value { fn value(&self) -> i64; }` defines an interface whose
 `fn read(value: &dyn Value) -> i64 { value.value() }` can receive different
 concrete implementations at runtime. Default methods use the same checked
