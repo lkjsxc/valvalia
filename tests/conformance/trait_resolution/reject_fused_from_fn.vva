@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT 7
+// witness: {"rustCode":"E0277"}
+use std::iter::FusedIterator;
+fn needs_end<I: FusedIterator>(mut it: I) -> usize { it.next().is_some() as usize }
+pub fn probe() -> usize {
+    let mut ready = true;
+    needs_end(std::iter::from_fn(|| {
+        ready = !ready;
+        if ready { Some(7usize) } else { None }
+    }))
+}

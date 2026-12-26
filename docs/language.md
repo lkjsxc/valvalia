@@ -2910,7 +2910,9 @@ drop the remaining payloads in forward order.
 is an ordinary marker trait extending `Iterator`. It promises that after `next`
 returns `None`, later calls return `None` too. The library implements it for
 Vec and array iterators, slice iterators, integer ranges, Option and Result
-iterators and adapters that preserve exhaustion. For instance, `map` requires
+iterators, [text iterators, empty, once_with and repeat_with](../tests/conformance/trait_resolution/fused_text_sources.vva),
+and adapters that preserve exhaustion. [`from_fn`](../tests/conformance/trait_resolution/reject_fused_from_fn.vva)
+can resume after returning `None`. The `map` adapter requires
 a [fused source](../tests/conformance/trait_resolution/reject_unfused_iterator.vva).
 `fuse()` remembers exhaustion even if the source can resume.
 
