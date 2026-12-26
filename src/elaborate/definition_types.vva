@@ -232,6 +232,7 @@ pub(super) struct Types {
     pub(super) call_applications: BTreeMap<a::ExprId, CallApplication>,
     pub(super) owner_calls: BTreeMap<a::ExprId, OwnerCall>,
     pub(super) direct_iterators: BTreeSet<a::ExprId>,
+    pub(super) draining: BTreeSet<a::ExprId>,
     pub(super) defaulted_indices: BTreeSet<a::ExprId>,
     /// Closure literals whose declared bound is `FnOnce` alone.
     pub(super) once_closures: BTreeSet<a::ExprId>,
@@ -268,6 +269,27 @@ impl DefinitionTypes {
             }
         }
         let mut result = Types::default();
+        // An owned linear sequence must never acquire an IntoIter destructor.
+        // Only the expansion's private cursor changes representation. The item
+        // and the authored pattern keep the ordinary inferred associated type.
+        for expression in self.expressions.keys() {
+            let Some(authored) = crate::resolve::iteration::collection_loop(compiler.source, *expression) else { continue; };
+            let Some(&input) = self.expressions.get(&authored.iterable) else { continue; };
+            let Some(&cursor) = self.expressions.get(&authored.conversion) else { continue; };
+            if !matches!(self.shape(input), Some(Shape::Vec(_) | Shape::Array(..) | Shape::Rigid(_))) { continue; }
+            let span = compiler.source.exprs[authored.iterable].span;
+            let Some(sequence) = self.materialize(input, compiler, substitutions, &mut known, span)? else { continue; };
+            let inner = match compiler.types[sequence].kind {
+                ir::TypeKind::Vec { inner } | ir::TypeKind::Array { inner, .. } => inner,
+                _ => continue,
+            };
+            if !compiler.contains_owner_or_view(inner, true) { continue; }
+            let storage = compiler.intern(String::new(), ir::TypeKind::Vec { inner });
+            known.insert(self.root(cursor), Some(storage));
+            result.draining.insert(authored.conversion);
+            result.draining.insert(authored.step);
+            result.draining.insert(authored.condition);
+        }
         result.direct_iterators = self.direct_iterators.clone();
         result.defaulted_indices = self.defaulted_indices.clone();
         result.once_closures = self.once_closures.clone();
