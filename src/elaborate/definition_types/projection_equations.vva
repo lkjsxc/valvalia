@@ -725,8 +725,10 @@ impl Infer<'_, '_, '_> {
                 || !self.same_projection_receiver(*target, receiver) || !self.may_equal_arguments(arguments, stated) { continue; }
             let mut parts = vec![*target];
             parts.extend_from_slice(stated);
-            if !self.lifetime_bounds.contains(&position) && !self.names_parameter(parts) || found.iter().any(|known| self.same_trait_arguments(known, stated)) { continue; }
-            found.push(stated.clone());
+            if !self.lifetime_bounds.contains(&position) && !self.names_parameter(parts) { continue; }
+            let mut known = false;
+            for earlier in &found { if self.same_trait_arguments(earlier, stated) { known = true; } }
+            if !known { found.push(stated.clone()); }
         }
         found
     }
