@@ -1,0 +1,13 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0308"}
+trait Count { type N; }
+struct Flag;
+impl Count for Flag { type N = bool; }
+struct Row<T: Count> { values: Vec<T::N> }
+pub fn probe() -> usize {
+    let mut row: Row<Flag> = Row { values: vec![] };
+    let value = 17;
+    row.values.push(value);
+    row.values.len()
+}
+// exact: $SOURCE:9:17: E_TYPE integer literal 17 cannot have type bool

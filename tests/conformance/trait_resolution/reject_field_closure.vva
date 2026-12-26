@@ -1,0 +1,12 @@
+// expect: reject E_TYPE
+// witness: {"rustCode":"E0308"}
+trait Shelf { type Item: Clone; }
+struct Text;
+impl Shelf for Text { type Item = String; }
+struct Row<T: Shelf> { item: T::Item }
+pub fn probe() -> usize {
+    let book = Row::<Text> { item: String::from("abc") };
+    let copy = |b: &Row<Text>| b.item.clone();
+    let number: usize = copy(&book);
+    number
+}
