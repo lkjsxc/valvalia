@@ -1,5 +1,5 @@
-// expect: reject E_TRAIT
-// Rust accepts this: only `for` takes these iterators, not an adapter.
+// expect: value 2
+// `values_mut` is an Iterator, so an adapter takes it.
 use std::collections::BTreeMap;
 pub fn probe() -> i32 {
     let mut map: BTreeMap<i32, i32> = BTreeMap::new(); map.insert(1, 2);

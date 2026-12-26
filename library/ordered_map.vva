@@ -182,6 +182,31 @@ impl<IR, V> BTreeMap<IR, V> {
             index
         }
     }
+    // Node indices stay fixed through rebalancing rotations.
+    fn attach(&mut self, key: IR, value: V, parent: usize, left: bool) -> usize {
+        let index = self.allocate(key, value, parent);
+        if parent == 0 {
+            self.root = index;
+        } else if left {
+            self.nodes[parent].left = index;
+        } else {
+            self.nodes[parent].right = index;
+        }
+        self.count = self.count + 1usize;
+        self.balance(parent);
+        index
+    }
+    /// Puts the nodes in key order. An iterator over exclusive values divides the
+    /// slice of nodes, so it can only go through them in the order they lie in.
+    fn order_nodes(&mut self) {
+        let mut last = 0usize;
+        let mut index = self.first_node(self.root);
+        while index > last { last = index; index = self.successor(index); }
+        if index == 0 { return; }
+        let entries = std::mem::replace(self, BTreeMap::new());
+        last = 0;
+        for (key, value) in entries { last = self.attach(key, value, last, false); }
+    }
     /// Takes a node out of the tree. Every other entry stays in its node, so a
     /// cursor on another node stays valid.
     fn remove_node(&mut self, index: usize) -> Pair<IR, V> {
@@ -363,20 +388,6 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
         }
         self.attach(key, value, parent, left);
         Option::None
-    }
-    // Node indices stay fixed through rebalancing rotations.
-    fn attach(&mut self, key: IR, value: V, parent: usize, left: bool) -> usize {
-        let index = self.allocate(key, value, parent);
-        if parent == 0 {
-            self.root = index;
-        } else if left {
-            self.nodes[parent].left = index;
-        } else {
-            self.nodes[parent].right = index;
-        }
-        self.count = self.count + 1usize;
-        self.balance(parent);
-        index
     }
     // The caller has established that the key is absent.
     fn insert_absent(&mut self, key: IR, value: V) -> usize {
@@ -951,10 +962,14 @@ impl<IR, V> BTreeMap<IR, V> {
 
 /// Lending views in key order, like HashMap's: each step borrows the iterator.
 pub struct IterMut<'a, IR, V> { map: &'a mut BTreeMap<IR, V>, next: usize }
-pub struct ValuesMut<'a, IR, V> { inner: IterMut<'a, IR, V> }
+/// The exclusive values in key order.
+pub struct ValuesMut<'a, IR, V> { rest: Option<&'a mut [Node<IR, V>]>, start: usize, end: usize, remaining: usize }
 impl<IR, V> BTreeMap<IR, V> {
     pub fn iter_mut<'a>(&'a mut self) -> IterMut<'a, IR, V> { let next = self.first_node(self.root); IterMut { map: self, next } }
-    pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, IR, V> { ValuesMut { inner: self.iter_mut() } }
+    pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, IR, V> {
+        let remaining = __valvalia_order_values(self);
+        ValuesMut { rest: Option::Some(&mut self.nodes[..]), start: 0, end: 0, remaining }
+    }
 }
 impl<'a, IR, V> IterMut<'a, IR, V> {
     pub fn for_each<F: FnMut((&IR, &mut V))>(mut self, mut function: F) {
@@ -973,14 +988,44 @@ pub fn __valvalia_step<'a, IR, V>(entries: &mut IterMut<'a, IR, V>) -> usize {
     entries.next = entries.map.successor(index);
     index
 }
-impl<'a, IR, V> ValuesMut<'a, IR, V> {
-    pub fn next(&mut self) -> Option<&mut V> {
-        let index = self.inner.next;
-        if index == 0 { return Option::None; }
-        self.inner.next = self.inner.map.successor(index);
-        Option::Some(self.inner.map.value_mut(index))
+fn occupied<IR, V>(rest: &[Node<IR, V>], mut index: usize) -> usize {
+    while index < rest.len() && rest[index].entry.is_none() { index += 1; }
+    index
+}
+/// Readies the nodes for `ValuesMut` and counts the values, as in HashMap.
+pub fn __valvalia_order_values<IR, V>(map: &mut BTreeMap<IR, V>) -> usize { map.order_nodes(); map.count }
+/// Whether a direct `for` has another value: the loop borrows `rest[start]` itself.
+pub fn __valvalia_next_value<'a, IR, V>(values: &mut ValuesMut<'a, IR, V>) -> bool {
+    let Option::Some(rest) = &values.rest else { return false; };
+    let index = occupied(rest, values.end);
+    if index == rest.len() { return false; }
+    values.start = index;
+    values.end = index + 1;
+    true
+}
+impl<'a, IR, V> crate::iter::Iterator for ValuesMut<'a, IR, V> {
+    type Item = &'a mut V;
+    fn next(&mut self) -> Option<&'a mut V> {
+        let rest = self.rest.take()?;
+        let index = occupied(rest, 0);
+        if index == rest.len() { return Option::None; }
+        let (seen, tail) = rest.split_at_mut(index + 1);
+        self.rest = Option::Some(tail);
+        self.remaining -= 1;
+        match &mut seen[index].entry { Option::Some(entry) => Option::Some(&mut entry.value), Option::None => Option::None }
     }
-    pub fn for_each<F: FnMut(&mut V)>(mut self, mut function: F) {
-        while let Option::Some(value) = self.next() { function(value); }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.remaining) }
+}
+impl<'a, IR, V> crate::iter::DoubleEndedIterator for ValuesMut<'a, IR, V> {
+    fn next_back(&mut self) -> Option<&'a mut V> {
+        let rest = self.rest.take()?;
+        let mut end = rest.len();
+        while end != 0 && rest[end - 1].entry.is_none() { end -= 1; }
+        if end == 0 { return Option::None; }
+        let (head, last) = rest.split_at_mut(end - 1);
+        self.rest = Option::Some(head);
+        self.remaining -= 1;
+        match &mut last[0].entry { Option::Some(entry) => Option::Some(&mut entry.value), Option::None => Option::None }
     }
 }
+impl<'a, IR, V> crate::iter::ExactSizeIterator for ValuesMut<'a, IR, V> { fn len(&self) -> usize { self.remaining } }

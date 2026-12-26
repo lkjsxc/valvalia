@@ -457,7 +457,10 @@ impl<'a, K, V> ValueMut<'a, K, V> {
 }
 impl<K, V, S> HashMap<K, V, S> {
     pub fn iter_mut<'a>(&'a mut self) -> IterMut<'a, K, V, S> { IterMut { map: self, index: 0 } }
-    pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, K, V, S> { ValuesMut { inner: self.iter_mut() } }
+    pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, K, V> {
+        let remaining = __valvalia_order_values(self);
+        ValuesMut { rest: Some(&mut self.slots[..]), start: 0, end: 0, remaining }
+    }
 }
 impl<'a, K, V, S> IterMut<'a, K, V, S> {
     pub fn next(&mut self) -> Option<ValueMut<K, V>> {
@@ -474,17 +477,38 @@ impl<'a, K, V, S> IterMut<'a, K, V, S> {
         }
     }
 }
-pub struct ValuesMut<'a, K, V, S> { inner: IterMut<'a, K, V, S> }
-impl<'a, K, V, S> ValuesMut<'a, K, V, S> {
-    pub fn next(&mut self) -> Option<&mut V> {
-        let index = __valvalia_step(&mut self.inner);
-        if index == self.inner.map.slots.len() { return None; }
-        Some(&mut self.inner.map.pair_mut(index).value)
-    }
-    pub fn for_each<F: FnMut(&mut V)>(mut self, mut function: F) {
-        while let Some(value) = self.next() { function(value); }
-    }
+/// The exclusive values in the order of `iter`.
+pub struct ValuesMut<'a, K, V> { rest: Option<&'a mut [Slot<K, V>]>, start: usize, end: usize, remaining: usize }
+fn occupied<K, V>(rest: &[Slot<K, V>], mut index: usize) -> usize {
+    while index < rest.len() && rest[index].entry.is_none() { index += 1; }
+    index
 }
+/// Readies the slots for `ValuesMut` and counts the values. A direct `for` over
+/// `values_mut` builds the iterator itself.
+pub fn __valvalia_order_values<K, V, S>(map: &mut HashMap<K, V, S>) -> usize { map.length }
+/// Whether a direct `for` has another value: the loop borrows `rest[start]` itself.
+pub fn __valvalia_next_value<'a, K, V>(values: &mut ValuesMut<'a, K, V>) -> bool {
+    let Some(rest) = &values.rest else { return false; };
+    let index = occupied(rest, values.end);
+    if index == rest.len() { return false; }
+    values.start = index;
+    values.end = index + 1;
+    true
+}
+impl<'a, K, V> Iterator for ValuesMut<'a, K, V> {
+    type Item = &'a mut V;
+    fn next(&mut self) -> Option<&'a mut V> {
+        let rest = self.rest.take()?;
+        let index = occupied(rest, 0);
+        if index == rest.len() { return None; }
+        let (seen, tail) = rest.split_at_mut(index + 1);
+        self.rest = Some(tail);
+        self.remaining -= 1;
+        match &mut seen[index].entry { Some(entry) => Some(&mut entry.value), None => None }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) { crate::iter::exact(self.remaining) }
+}
+impl<'a, K, V> crate::iter::ExactSizeIterator for ValuesMut<'a, K, V> { fn len(&self) -> usize { self.remaining } }
 
 /// A `for` over `&mut map`, `iter_mut` or `values_mut` takes these: the position where
 /// an iterator starts, and the slot of its next entry or the slot count. The loop

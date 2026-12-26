@@ -1,0 +1,10 @@
+// expect: value true
+// A direct loop may replace a value that is itself a reference.
+use std::collections::{BTreeMap, HashMap};
+pub fn probe() -> bool {
+    let mut tree: BTreeMap<&str, &str> = BTreeMap::new(); tree.insert("z", "1"); tree.insert("a", "22");
+    for value in tree.values_mut() { if value.len() == 1 { *value = "x"; } }
+    let mut table: HashMap<u8, &str> = HashMap::new(); table.insert(1, "1"); table.insert(2, "22");
+    for value in table.values_mut() { if value.len() == 1 { *value = "x"; } }
+    tree["z"] == "x" && tree["a"] == "22" && table[&1] == "x" && table[&2] == "22"
+}

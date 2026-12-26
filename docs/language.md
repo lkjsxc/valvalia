@@ -3138,10 +3138,11 @@ retained entry slots by the live population, so a complete iteration is linear
 in that population, independently of reserved bucket capacity. Growth initializes
 the new bucket array; clear and drain setup also visit the retained bucket array.
 
-`iter_mut` and `values_mut` are lending cursors. `IterMut::next` returns one
-`ValueMut` with `key`, `get` and `get_mut`; `ValuesMut::next` returns one
-mutable value view. A result cannot remain live across the next mutable cursor
-call. `for (key, value) in map.iter_mut()`, `for (key, value) in &mut map` and
+`values_mut` is an ordinary `Iterator`, with adapters and `len`; BTreeMap's also goes
+from the back ([case](../tests/conformance/map_loops/values_iterator.vva)). BTreeMap
+first puts its nodes in key order if they are not. `iter_mut` is a lending cursor:
+`IterMut::next` returns one `ValueMut` with `key`, `get` and `get_mut`, which cannot
+remain live across the next call. `for (key, value) in map.iter_mut()`, `for (key, value) in &mut map` and
 `for value in map.values_mut()` work on HashMap and BTreeMap, also with `?`,
 `break` and `return` in the body. The key is shared and the value exclusive. An
 entry cannot outlive its round, and the map stays borrowed until the loop ends.
@@ -3160,12 +3161,12 @@ that Rust takes are refused with E_BORROW:
 
 A loop converts its operand itself, so `for .. in IntoIterator::into_iter(&mut map)` is
 the same loop ([case](../tests/conformance/map_loops/converted.vva)).
-These cursors do not implement `Iterator` or `IntoIterator`, so a function that takes
+`IterMut` does not implement `Iterator` or `IntoIterator`, so a function that takes
 an `IntoIterator` refuses `&mut map`, and adapters such as
-`enumerate` refuse them: use `for`, `while let` or their consuming `for_each`
-methods. HashMap's `for_each` takes separate key and value arguments.
+`enumerate` refuse `iter_mut`: use `for`, `while let` or their consuming `for_each`
+method. HashMap's `for_each` takes separate key and value arguments.
 [Cases](../tests/conformance/map_loops/). Explicit
-entry, drain and mutable-cursor type annotations include the builder parameter;
+entry, drain and `IterMut` type annotations include the builder parameter;
 the existing lifetime-bearing default-type-parameter boundary remains.
 A trait of the program may have a method `into_iter` for `&mut HashMap` or
 `&mut BTreeMap`. Rust prefers its own conversion there, so the method call is

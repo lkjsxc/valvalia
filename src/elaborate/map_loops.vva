@@ -6,7 +6,7 @@
 //! borrows that entry's key and value here, as ordinary checked places.
 //! Slice groups are Iterators, but an item that `next` split off keeps the whole
 //! slice lent. A direct loop borrows each group in place, so such loops nest.
-use super::{Builder, Compiler, Result, a, err, ir, place_type};
+use super::{Builder, Compiler, Result, Snapshot, a, err, ir, place_type};
 use std::collections::BTreeMap;
 
 /// What a declaration of a map module means to a loop.
@@ -25,6 +25,9 @@ pub(super) fn role(source: &a::Program, declaration: a::DeclarationId) -> Option
         _ => None,
     }
 }
+
+/// The field of a map that holds the Vec of its entries.
+fn map_slots(module: &str) -> &'static str { if module == "hash_map" { "slots" } else { "nodes" } }
 
 impl Compiler<'_> {
     fn map_role(&self, ty: usize) -> Option<(&'static str, Role)> {
@@ -68,8 +71,9 @@ impl Builder<'_, '_> {
 
     /// `map.iter_mut()` or `map.values_mut()` as the iterable of a loop, once method
     /// lookup has selected the library's own method. A call would only bound the map
-    /// in its result, and then the key and the value of one entry could not be lent
-    /// side by side. The loop builds the same cursor itself.
+    /// in its result: the key and the value of one entry could not be lent side by
+    /// side, nor a value that is a reference replaced. The loop builds the same
+    /// cursor itself.
     pub(super) fn lent_cursor(&mut self, expression: usize, method: usize, target: &ir::Place, base: usize,
         span: a::Span) -> Result<Option<(usize, usize)>> {
         if self.lent_call != Some(expression) { return Ok(None); }
@@ -86,11 +90,26 @@ impl Builder<'_, '_> {
         let Some(cursor) = self.known_type(expression) else { return Ok(None); };
         if self.compiler.map_role(cursor) != Some((module, wanted)) { return Ok(None); }
         let map = self.borrow(target.clone(), true, span.line)?;
-        Ok(Some(self.map_cursor(module, map, cursor, span)?))
+        Ok(Some(if wanted == Role::Values { self.value_cursor(module, map, cursor, span)? }
+            else { self.map_cursor(module, map, cursor, span)? }))
     }
 
-    /// The library's `IterMut` or `ValuesMut` over a borrowed map, built in place.
+    /// The library's `IterMut` over a borrowed map, built in place.
     fn map_cursor(&mut self, module: &str, map: (usize, usize), cursor: usize, span: a::Span) -> Result<(usize, usize)> {
+        let line = span.line;
+        let ir::TypeKind::Ref { inner: owner, .. } = self.compiler.types[map.1].kind else {
+            return Err(err(span, "E_TYPE", "map loop requires a borrowed map"));
+        };
+        let shared = self.borrow(ir::Place { local: map.0, projections: vec![ir::Projection::Deref] }, false, line)?.0;
+        let first = self.map_call(module, "__valvalia_first", owner, shared, span)?.0;
+        // Both cursors declare the map before the position of the next entry.
+        let dst = self.temp(cursor);
+        self.emit(ir::Op::Struct { dst, fields: vec![map.0, first] }, line);
+        Ok((dst, cursor))
+    }
+
+    /// The library's `ValuesMut` over a borrowed map: the slice of all its slots.
+    fn value_cursor(&mut self, module: &str, map: (usize, usize), cursor: usize, span: a::Span) -> Result<(usize, usize)> {
         let line = span.line;
         let ir::TypeKind::Ref { inner: owner, .. } = self.compiler.types[map.1].kind else {
             return Err(err(span, "E_TYPE", "map loop requires a borrowed map"));
@@ -98,17 +117,27 @@ impl Builder<'_, '_> {
         let ir::TypeKind::Struct { fields, .. } = self.compiler.types[cursor].kind.clone() else {
             return Err(err(span, "E_TYPE", "map loop differs from the library's map"));
         };
-        if matches!(self.compiler.map_role(cursor), Some((_, Role::Values))) {
-            let entries = self.map_cursor(module, map, fields[0usize].ty, span)?;
-            let dst = self.temp(cursor);
-            self.emit(ir::Op::Struct { dst, fields: vec![entries.0] }, line);
-            return Ok((dst, cursor));
-        }
-        let shared = self.borrow(ir::Place { local: map.0, projections: vec![ir::Projection::Deref] }, false, line)?.0;
-        let first = self.map_call(module, "__valvalia_first", owner, shared, span)?.0;
-        // Both cursors declare the map before the position of the next entry.
+        let holder = fields[0usize].ty;
+        let some = self.occupied_variant(holder, span)?;
+        let ir::TypeKind::Enum { variants, .. } = self.compiler.types[holder].kind.clone() else {
+            return Err(err(span, "E_TYPE", "map loop differs from the library's map"));
+        };
+        let whole = ir::Place { local: map.0, projections: vec![ir::Projection::Deref] };
+        let receiver = self.borrow(whole.clone(), true, line)?.0;
+        let remaining = self.map_call(module, "__valvalia_order_values", owner, receiver, span)?.0;
+        let mut slots = whole;
+        self.map_field(&mut slots, map_slots(module), span)?;
+        let view = self.temp(variants[some].fields[0usize].ty);
+        self.emit(ir::Op::SliceBorrow { dst: view, place: slots, mutable: true }, line);
+        let rest = self.temp(holder);
+        self.emit(ir::Op::Variant { dst: rest, variant: some, fields: vec![view] }, line);
+        let start = self.temp(ir::U64);
+        self.emit(ir::Op::Int { dst: start, value: 0i64 }, line);
+        let end = self.temp(ir::U64);
+        self.emit(ir::Op::Int { dst: end, value: 0i64 }, line);
+        // Both cursors declare `rest`, `start`, `end` and `remaining` in this order.
         let dst = self.temp(cursor);
-        self.emit(ir::Op::Struct { dst, fields: vec![map.0, first] }, line);
+        self.emit(ir::Op::Struct { dst, fields: vec![rest, start, end, remaining] }, line);
         Ok((dst, cursor))
     }
 
@@ -211,13 +240,13 @@ impl Builder<'_, '_> {
         let Some(ty) = self.known_type(iterator) else { return Ok(None); };
         let Some((module, role)) = self.compiler.map_role(ty) else { return Ok(None); };
         if role == Role::Map { return Ok(None); }
+        if role == Role::Values { return self.next_value(module, expression, iterator, ty, span); }
         let Some(option) = self.known_type(expression) else { return Ok(None); };
         let ir::TypeKind::Enum { variants, .. } = self.compiler.types[option].kind.clone() else { return Ok(None); };
         let some = variants.iter().position(|variant: &ir::Variant| variant.name == "Some").unwrap();
         let item = variants[some].fields[0usize].ty;
         let line = span.line;
-        let mut cursor = self.project_addressable(iterator, true, true)?;
-        if role == Role::Values { self.map_field(&mut cursor, "inner", span)?; }
+        let cursor = self.project_addressable(iterator, true, true)?;
         let entries = place_type(&self.compiler.types, self.function, &cursor)
             .ok_or_else(|| err(span, "E_TYPE", "invalid map iterator"))?;
         let receiver = self.borrow(cursor.clone(), true, line)?.0;
@@ -225,7 +254,7 @@ impl Builder<'_, '_> {
         let mut slots = cursor;
         self.map_field(&mut slots, "map", span)?;
         slots.projections.push(ir::Projection::Deref);
-        self.map_field(&mut slots, if module == "hash_map" { "slots" } else { "nodes" }, span)?;
+        self.map_field(&mut slots, map_slots(module), span)?;
         let input = self.borrow(slots.clone(), false, line)?.0;
         let length = self.temp(ir::U64);
         self.emit(ir::Op::Intrinsic { dst: length, name: ir::IntrinsicOp::VecLen, args: vec![input] }, line);
@@ -250,15 +279,12 @@ impl Builder<'_, '_> {
         pair.projections.push(ir::Projection::VariantField(some, 0usize));
         let mut value = pair.clone();
         self.map_field(&mut value, "value", span)?;
-        let payload = if role == Role::Values { self.borrow(value, true, line)?.0 } else {
-            self.map_field(&mut pair, "key", span)?;
-            let key = self.borrow(pair, false, line)?.0;
-            self.function.locals[key].name = "$for:key".to_string();
-            let value = self.borrow(value, true, line)?.0;
-            let both = self.temp(item);
-            self.emit(ir::Op::Struct { dst: both, fields: vec![key, value] }, line);
-            both
-        };
+        self.map_field(&mut pair, "key", span)?;
+        let key = self.borrow(pair, false, line)?.0;
+        self.function.locals[key].name = "$for:key".to_string();
+        let value = self.borrow(value, true, line)?.0;
+        let payload = self.temp(item);
+        self.emit(ir::Op::Struct { dst: payload, fields: vec![key, value] }, line);
         self.finish_entry(option, some, vec![payload], result, first, line);
         let found = self.snapshot();
         self.emit(ir::Op::Else, line);
@@ -273,6 +299,69 @@ impl Builder<'_, '_> {
         self.emit(ir::Op::End, line);
         self.merge_carriers(&inside);
         Ok(Some((result, option)))
+    }
+
+    /// The next value of a loop over `values_mut`, an ordinary iterator: as for a
+    /// slice group, the library finds the slot and the loop borrows its value.
+    fn next_value(&mut self, module: &str, expression: usize, iterator: usize, ty: usize,
+        span: a::Span) -> Result<Option<(usize, usize)>> {
+        let Some(option) = self.known_type(expression) else { return Ok(None); };
+        let some = self.occupied_variant(option, span)?;
+        let line = span.line;
+        let values = self.project_addressable(iterator, true, true)?;
+        let receiver = self.borrow(values.clone(), true, line)?.0;
+        let more = self.map_call(module, "__valvalia_next_value", ty, receiver, span)?.0;
+        let result = self.local(option, "$value", true);
+        let first = self.live.len();
+        let mut outside = Vec::new();
+        self.emit(ir::Op::If { condition: more }, line);
+        outside.push(self.snapshot());
+        let mut place = values.clone();
+        self.map_field(&mut place, "rest", span)?;
+        place = self.enter_occupied(place, &mut outside, span)?;
+        let mut start = values;
+        self.map_field(&mut start, "start", span)?;
+        let position = self.read(start, line)?.0;
+        place.projections.push(ir::Projection::Deref);
+        place.projections.push(ir::Projection::Index(position));
+        self.map_field(&mut place, "entry", span)?;
+        let entry = self.borrow(place, true, line)?.0;
+        // The kernel's messages describe it by name.
+        self.function.locals[entry].name = "$for:entry".to_string();
+        let holder = ir::Place { local: entry, projections: vec![ir::Projection::Deref] };
+        let mut pair = self.enter_occupied(holder, &mut outside, span)?;
+        self.map_field(&mut pair, "value", span)?;
+        let value = self.borrow(pair, true, line)?.0;
+        self.finish_entry(option, some, vec![value], result, first, line);
+        while let Some(before) = outside.pop() {
+            let found = self.snapshot();
+            self.emit(ir::Op::Else, line);
+            self.restore(&before);
+            self.finish_entry(option, 1usize - some, Vec::new(), result, first, line);
+            self.emit(ir::Op::End, line);
+            self.merge_carriers(&found);
+        }
+        Ok(Some((result, option)))
+    }
+
+    /// Opens the branch where the Option in `place` holds a payload, and names it.
+    fn enter_occupied(&mut self, mut place: ir::Place, outside: &mut Vec<Snapshot>, span: a::Span) -> Result<ir::Place> {
+        let ty = place_type(&self.compiler.types, self.function, &place)
+            .ok_or_else(|| err(span, "E_TYPE", "invalid map iterator"))?;
+        let some = self.occupied_variant(ty, span)?;
+        let holds = self.temp(ir::BOOL);
+        self.emit(ir::Op::TagTest { dst: holds, place: place.clone(), variant: some }, span.line);
+        self.emit(ir::Op::If { condition: holds }, span.line);
+        outside.push(self.snapshot());
+        place.projections.push(ir::Projection::VariantField(some, 0usize));
+        Ok(place)
+    }
+
+    fn occupied_variant(&self, option: usize, span: a::Span) -> Result<usize> {
+        let ir::TypeKind::Enum { variants, .. } = &self.compiler.types[option].kind else {
+            return Err(err(span, "E_TYPE", "map loop differs from the library's map"));
+        };
+        Ok(variants.iter().position(|variant: &ir::Variant| variant.name == "Some").unwrap())
     }
 
     fn finish_entry(&mut self, option: usize, variant: usize, fields: Vec<usize>, result: usize, first: usize, line: usize) {
