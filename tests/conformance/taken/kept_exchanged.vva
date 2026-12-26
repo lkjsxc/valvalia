@@ -1,0 +1,36 @@
+// expect: value 0
+// The arms borrow from two parts in opposite order, and a part is used again. Each child keeps its link to the part it came from.
+fn exchange(first: bool) -> i64 {
+    let mut v = [5i64, 7];
+    let (l, m) = v.split_at_mut(1);
+    let (a, _b) = if first { (&mut l[0], &mut m[0]) } else { (&mut m[0], &mut l[0]) };
+    *a += 10;
+    l[0] += 1;
+    v[0] * 100 + v[1]
+}
+fn one_shared(first: bool) -> i64 {
+    let mut v = [5i64, 7];
+    let (l, m) = v.split_at_mut(1);
+    let (a, _b): (&mut i64, &i64) = if first { (&mut l[0], &m[0]) } else { (&mut m[0], &l[0]) };
+    *a += 10;
+    l[0] += 1;
+    m[0] += 2;
+    v[0] * 100 + v[1]
+}
+struct Parts<'a> { l: &'a mut [i64], m: &'a mut [i64] }
+fn in_fields(first: bool) -> i64 {
+    let mut v = [5i64, 7];
+    let (l, m) = v.split_at_mut(1);
+    let p = Parts { l, m };
+    let (a, b) = if first { (&mut p.l[0], &mut p.m[0]) } else { (&mut p.m[0], &mut p.l[0]) };
+    if first { *a += 10; } else { *b += 5; }
+    p.l[0] += 1;
+    p.m[0] += 2;
+    v[0] * 100 + v[1]
+}
+pub fn probe() -> i32 {
+    if exchange(true) != 1607 || exchange(false) != 617 { return 1; }
+    if one_shared(true) != 1609 || one_shared(false) != 619 { return 2; }
+    if in_fields(true) != 1609 || in_fields(false) != 1109 { return 3; }
+    0
+}

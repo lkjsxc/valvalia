@@ -191,6 +191,22 @@ fn lends(all: &[Member], index: usize) -> bool {
         other.active_left && other.left.as_ref().is_some_and(|loan| permits(&loan.parents, &key.place))
             || other.active_right && other.right.as_ref().is_some_and(|loan| permits(&loan.parents, &key.place)))
 }
+/// Whether a proven link to the live lender excuses all that the loan names
+/// below the bound. `None` if it names nothing there.
+fn excused(loan: &Loan, lender: &Place, bound: &Bound) -> Option<bool> {
+    let mut below: Vec<SourceBound> = Vec::new();
+    for source in &loan.sources { if bound.above(source) { below.push(source.clone()); } }
+    if below.is_empty() { return None; }
+    Some(loan.parents.iter().any(|link| link.live(lender) && below.iter().all(|source| link.covers(source))))
+}
+/// Whether the member has a link to the kept lender in one state only. The plain
+/// join keeps that link for the names of its state. A side is one name for both
+/// states, which would lose the link and meet the names that the lender keeps.
+fn unlinked(member: &Member, lender: &Member, bound: &Bound) -> bool {
+    let (Some(left), Some(right)) = (&member.left, &member.right) else { return false; };
+    let (Some(first), Some(second)) = (excused(left, &lender.key.place, bound), excused(right, &lender.key.place, bound)) else { return false; };
+    first && !second && lender.active_right || second && !first && lender.active_left
+}
 /// The side of each member that has a name below the bound. A member without one
 /// gets `None`. `None` for all where the division would not keep `first` and
 /// `second` apart, or would join two holders that the plain join keeps apart.
@@ -222,6 +238,8 @@ fn sides(all: &[Member], bound: &Bound, first: usize, second: usize, keep: bool)
             if (kept[left] && group[right].is_some() || kept[right] && group[left].is_some())
                 && (all[left].mutable || all[right].mutable) && !exclusive(&all[left], &all[right])
                 && !joined_meet(&all[left], &all[right]) { return None; }
+            if kept[left] && group[right].is_some() && unlinked(&all[right], &all[left], bound)
+                || kept[right] && group[left].is_some() && unlinked(&all[left], &all[right], bound) { return None; }
             // A lender that keeps its names keeps its link as well.
             if group[left] != group[right]
                 && (torn(all[left].left.as_ref(), all[right].left.as_ref(), bound)
