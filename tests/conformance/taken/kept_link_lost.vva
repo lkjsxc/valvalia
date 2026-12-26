@@ -1,0 +1,30 @@
+// expect: value 0
+// A division would leave a child without its link to a lender that is used again: the lender would share the side of the
+// child because another part moved away, or the link held for one arm only before the join.
+fn moved_beside(k: bool) -> i64 {
+    let mut v = [1i64, 2, 3];
+    let (l, r) = v.split_at_mut(1);
+    let (m, n) = r.split_at_mut(1);
+    let (a, _b) = if k { (&mut *l, m) } else { (m, n) };
+    a[0] += 1;
+    l[0] += 1;
+    v[0] * 100 + v[1] * 10 + v[2]
+}
+fn partly_linked(k: bool, j: bool) -> i64 {
+    let mut v = [1i64, 2, 3, 4];
+    let (l, n) = v.split_at_mut(3);
+    let (x, r) = l.split_at_mut(1);
+    let (y, z) = r.split_at_mut(1);
+    let a = if k { z } else { n };
+    let (c, _d) = if j { (x, y) } else { (y, x) };
+    c[0] += 1;
+    a[0] += 1;
+    l[0] += 1;
+    v[0] * 1000 + v[1] * 100 + v[2] * 10 + v[3]
+}
+pub fn probe() -> i32 {
+    if moved_beside(true) != 323 || moved_beside(false) != 233 { return 1; }
+    if partly_linked(true, true) != 3244 || partly_linked(true, false) != 2344 { return 2; }
+    if partly_linked(false, true) != 3235 || partly_linked(false, false) != 2335 { return 3; }
+    0
+}

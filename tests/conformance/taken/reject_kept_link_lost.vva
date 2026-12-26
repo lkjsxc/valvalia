@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// As kept_link_lost, but the child is used after the lender that it may come from.
+fn moved_beside(v: &mut [i64], k: bool) -> i64 {
+    let (l, r) = v.split_at_mut(1);
+    let (m, n) = r.split_at_mut(1);
+    let (a, _b) = if k { (&mut *l, m) } else { (m, n) };
+    l[0] += 1;
+    a[0] += 1;
+    l[0]
+}
+pub fn probe() -> i64 { let mut v = [1i64, 2, 3]; moved_beside(&mut v, true) }
+// diagnostic: 7:5: E_BORROW l.*[$] conflicts with exclusive borrow held by a (created at 5:18 or 6:27)
