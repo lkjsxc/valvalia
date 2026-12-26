@@ -862,10 +862,9 @@ impl Infer<'_, '_> {
         }
     }
 
-    /// A `for` over `&mut` Vec, slice, array or map, or over a map's `iter_mut`,
-    /// lends each element for one round, so no implementation
-    /// describes it. Only its item type enters inference here. Any other use still
-    /// needs an implementation when the body is constructed.
+    /// Identify the cursor of a mutable map and the element of a mutable
+    /// sequence or bounded map range. Only the latter two lend their items
+    /// one round at a time. A full map iteration uses its library impl.
     fn exclusive_iteration(&mut self, id: usize, receiver: Variable, trait_index: usize,
         result: Variable, span: a::Span) -> Result<bool> {
         let owner = &self.source.traits[trait_index];
@@ -873,7 +872,7 @@ impl Infer<'_, '_> {
         let element = match self.shape(receiver) {
             Some(Shape::Nominal(declaration, arguments)) => {
                 let Some((_, role)) = map_loops::role(self.source, declaration) else { return Ok(false); };
-                if !matches!(role, map_loops::Role::Entries | map_loops::Role::Range) { return Ok(false); }
+                if role != map_loops::Role::Range { return Ok(false); }
                 if owner.name == "IntoIterator" {
                     self.unify(result, receiver, span)?;
                     return Ok(true);

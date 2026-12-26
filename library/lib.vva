@@ -82,7 +82,7 @@ pub mod collections {
         pub use crate::hash_set::{HashSet, Iter, IntoIter, Drain, Difference, Intersection, Union, SymmetricDifference};
     }
     pub mod hash_map {
-        pub use crate::hash_map::{HashMap, Entry, OccupiedEntry, VacantEntry, Iter, Keys, Values, IntoIter, IntoKeys, IntoValues, Drain, ExtractIf, IterMut, ValuesMut, ValueMut};
+        pub use crate::hash_map::{HashMap, Entry, OccupiedEntry, VacantEntry, Iter, Keys, Values, IntoIter, IntoKeys, IntoValues, Drain, ExtractIf, IterMut, ValuesMut};
         pub use crate::hash::{DefaultHasher, RandomState};
     }
     pub use crate::vec_deque::VecDeque;

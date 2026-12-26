@@ -1,5 +1,5 @@
-//! Direct loops over map values, HashMap entries, mutable BTreeMap ranges
-//! and exclusive slice groups. Whole BTreeMap entries use ordinary iteration.
+//! Direct loops over map values, mutable BTreeMap ranges and exclusive slice
+//! groups. Both maps use ordinary iteration for full entry traversal.
 //! A lending cursor gives only the position of the next entry. Its loop
 //! borrows that entry's key and value here, as ordinary checked places.
 //! Slice groups are Iterators, but an item that `next` split off keeps the whole
@@ -9,13 +9,12 @@ use std::collections::BTreeMap;
 
 /// What a declaration of a map module means to a loop.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Role { Map, Entries, Range, ValueIterator }
+pub(super) enum Role { Map, Range, ValueIterator }
 
 /// The map module and role of a library declaration. Source text cannot spell `$std`.
 pub(super) fn role(source: &a::Program, declaration: a::DeclarationId) -> Option<(&'static str, Role)> {
     match source.declarations[declaration].name.as_str() {
         "$std::hash_map::HashMap" => Some(("hash_map", Role::Map)),
-        "$std::hash_map::IterMut" => Some(("hash_map", Role::Entries)),
         "$std::hash_map::ValuesMut" => Some(("hash_map", Role::ValueIterator)),
         "$std::ordered_map::BTreeMap" => Some(("ordered_map", Role::Map)),
         "$std::ordered_map::RangeMut" => Some(("ordered_map", Role::Range)),
@@ -45,16 +44,8 @@ impl Builder<'_, '_> {
         let Some(ty) = self.known_type(args[0usize]) else { return Ok(None); };
         // Their conversion is the identity.
         if self.group_cursor(ty) { return Ok(Some(self.expr(args[0usize], None)?)); }
-        if let ir::TypeKind::Ref { inner, mutable: true } = self.compiler.types[ty].kind {
-            let Some((module, Role::Map)) = self.compiler.map_role(inner) else { return Ok(None); };
-            let Some(cursor) = self.known_type(expression) else { return Ok(None); };
-            if !matches!(self.compiler.map_role(cursor), Some((_, Role::Entries))) { return Ok(None); }
-            // As over `&mut` Vec, a variable that holds the reference is moved.
-            let map = self.expr(args[0usize], None)?;
-            return Ok(Some(self.map_call(module, "__valvalia_entries", inner, map.0, span)?));
-        }
         match self.compiler.map_role(ty) {
-            Some((_, Role::Entries | Role::Range | Role::ValueIterator)) => Ok(Some(self.expr(args[0usize], None)?)),
+            Some((_, Role::Range | Role::ValueIterator)) => Ok(Some(self.expr(args[0usize], None)?)),
             _ => Ok(None),
         }
     }
@@ -178,7 +169,7 @@ impl Builder<'_, '_> {
         let mut slots = cursor;
         self.map_field(&mut slots, "map", span)?;
         slots.projections.push(ir::Projection::Deref);
-        self.map_field(&mut slots, if module == "hash_map" { "slots" } else { "nodes" }, span)?;
+        self.map_field(&mut slots, "nodes", span)?;
         let input = self.borrow(slots.clone(), false, line)?.0;
         let length = self.temp(ir::U64);
         self.emit(ir::Op::Intrinsic { dst: length, name: ir::IntrinsicOp::VecLen, args: vec![input] }, line);

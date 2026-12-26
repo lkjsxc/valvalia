@@ -445,75 +445,65 @@ impl<K: Eq + Hash, V, S: BuildHasher + crate::prelude::Default> HashMap<K, V, S>
     }
 }
 
-/// Mutable traversal lends one item until the next call. A shared key and an
-/// exclusive value cannot escape together through the current return contract;
-/// the item therefore exposes separate key/get/get_mut methods.
-pub struct IterMut<'a, K, V, S> { map: &'a mut HashMap<K, V, S>, index: usize }
-pub struct ValueMut<'a, K, V> { entry: &'a mut Pair<K, V> }
-impl<'a, K, V> ValueMut<'a, K, V> {
-    pub fn key(&self) -> &K { &self.entry.key }
-    pub fn get(&self) -> &V { &self.entry.value }
-    pub fn get_mut(&mut self) -> &mut V { &mut self.entry.value }
-}
-impl<K, V, S> HashMap<K, V, S> {
-    pub fn iter_mut<'a>(&'a mut self) -> IterMut<'a, K, V, S> { IterMut { map: self, index: 0 } }
-    pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, K, V, S> {
-        ValuesMut { slots: self.slots.iter_mut(), remaining: self.length, builder: crate::marker::PhantomData }
-    }
-}
-impl<'a, K, V, S> IterMut<'a, K, V, S> {
-    pub fn next(&mut self) -> Option<ValueMut<K, V>> {
-        while self.index < self.map.slots.len() {
-            let index = self.index; self.index += 1;
-            if self.map.slots[index].entry.is_some() { return Some(ValueMut { entry: self.map.pair_mut(index) }); }
-        }
-        None
-    }
-    pub fn for_each<F: FnMut(&K, &mut V)>(mut self, mut function: F) {
-        while self.index < self.map.slots.len() {
-            let index = self.index; self.index += 1;
-            if let Some(entry) = &mut self.map.slots[index].entry { function(&entry.key, &mut entry.value); }
-        }
-    }
-}
-pub struct ValuesMut<'a, K, V, S> {
+/// Slot order is insertion order. Each live pair leaves the slice cursor
+/// exactly once, even when a caller keeps an earlier entry.
+pub struct IterMut<'a, K, V, S> {
     slots: crate::slice::IterMut<'a, Slot<K, V>>,
     remaining: usize,
     builder: crate::marker::PhantomData<S>,
 }
-impl<'a, K, V, S> Iterator for ValuesMut<'a, K, V, S> {
-    type Item = &'a mut V;
-    fn next(&mut self) -> Option<&'a mut V> {
+impl<K, V, S> HashMap<K, V, S> {
+    pub fn iter_mut<'a>(&'a mut self) -> IterMut<'a, K, V, S> {
+        IterMut { slots: self.slots.iter_mut(), remaining: self.length, builder: crate::marker::PhantomData }
+    }
+    pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, K, V, S> {
+        ValuesMut { inner: self.iter_mut() }
+    }
+}
+impl<'a, K, V, S> IterMut<'a, K, V, S> {
+    fn next_pair(&mut self) -> Option<&'a mut Pair<K, V>> {
         if self.remaining == 0 { return None; }
         while let Some(slot) = self.slots.next() {
             if let Some(entry) = &mut slot.entry {
                 self.remaining -= 1;
-                return Some(&mut entry.value);
+                return Some(entry);
             }
         }
         None
     }
+}
+fn parts<K, V>(entry: &mut Pair<K, V>) -> (&K, &mut V) {
+    (&entry.key, &mut entry.value)
+}
+impl<'a, K, V, S> Iterator for IterMut<'a, K, V, S> {
+    type Item = (&'a K, &'a mut V);
+    fn next(&mut self) -> Option<(&'a K, &'a mut V)> { Some(parts(self.next_pair()?)) }
     fn size_hint(&self) -> (usize, Option<usize>) { (self.remaining, Some(self.remaining)) }
 }
-impl<'a, K, V, S> crate::iter::ExactSizeIterator for ValuesMut<'a, K, V, S> {
+impl<'a, K, V, S> crate::iter::ExactSizeIterator for IterMut<'a, K, V, S> {
     fn len(&self) -> usize { self.remaining }
+}
+impl<'a, K, V, S> crate::iter::FusedIterator for IterMut<'a, K, V, S> {}
+impl<'a, K, V, S> IntoIterator for &'a mut HashMap<K, V, S> {
+    type Item = (&'a K, &'a mut V);
+    type IntoIter = IterMut<'a, K, V, S>;
+    fn into_iter(self) -> IterMut<'a, K, V, S> { self.iter_mut() }
+}
+
+pub struct ValuesMut<'a, K, V, S> { inner: IterMut<'a, K, V, S> }
+impl<'a, K, V, S> Iterator for ValuesMut<'a, K, V, S> {
+    type Item = &'a mut V;
+    fn next(&mut self) -> Option<&'a mut V> { Some(&mut self.inner.next_pair()?.value) }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
+}
+impl<'a, K, V, S> crate::iter::ExactSizeIterator for ValuesMut<'a, K, V, S> {
+    fn len(&self) -> usize { self.inner.remaining }
 }
 impl<'a, K, V, S> crate::iter::FusedIterator for ValuesMut<'a, K, V, S> {}
 
 /// Keep the borrow of each direct loop item local to that iteration.
 pub fn __valvalia_next_value<'step, 'a, K, V, S>(values: &'step mut ValuesMut<'a, K, V, S>) -> Option<&'step mut V> {
     values.next()
-}
-
-/// A `for` over `&mut map` or `iter_mut` takes these: the iterator of
-/// `&mut map`, and the slot of its next entry or the slot count. The loop borrows
-/// each entry itself.
-pub fn __valvalia_entries<'a, K, V, S>(map: &'a mut HashMap<K, V, S>) -> IterMut<'a, K, V, S> { map.iter_mut() }
-pub fn __valvalia_step<'a, K, V, S>(entries: &mut IterMut<'a, K, V, S>) -> usize {
-    let mut index = entries.index;
-    while index < entries.map.slots.len() && entries.map.slots[index].entry.is_none() { index += 1; }
-    entries.index = if index < entries.map.slots.len() { index + 1 } else { index };
-    index
 }
 
 // The key looks itself up. A bound that names the key's referent through an

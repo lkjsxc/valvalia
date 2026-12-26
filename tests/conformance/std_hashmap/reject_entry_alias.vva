@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0499"}
+use std::collections::HashMap;
+pub fn probe() -> usize {
+    let mut map = HashMap::new(); map.insert(2usize, 4usize); map.insert(1, 2);
+    let mut entries = map.iter_mut();
+    let (key, value) = entries.next().unwrap();
+    let copy = key;
+    *value += 3;
+    drop(entries);
+    map.insert(3, 9);
+    *copy
+}
+// exact: $SOURCE:11:5: E_BORROW map conflicts with shared borrow held by copy (created at 7:24)

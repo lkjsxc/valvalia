@@ -1,0 +1,29 @@
+// expect: value 42
+// witness: {}
+use std::collections::HashMap;
+fn count<I: IntoIterator>(items: I) -> usize {
+    let mut total = 0;
+    for _ in items { total += 1; }
+    total
+}
+pub fn probe() -> usize {
+    let mut map = HashMap::new();
+    map.insert(2usize, 15usize);
+    map.insert(10, 99);
+    map.insert(1, 21);
+    map.remove(&10);
+    assert_eq!(count(&mut map), 2);
+    let mut entries = map.iter_mut();
+    assert_eq!(entries.len(), 2);
+    let (a, x) = entries.next().unwrap();
+    assert_eq!(entries.len(), 1);
+    let (b, y) = entries.next().unwrap();
+    assert!(entries.next().is_none());
+    assert!(entries.next().is_none());
+    drop(entries);
+    *x += *b;
+    *y += *a;
+    for (k, v) in IntoIterator::into_iter(&mut map) { *v += *k; }
+    assert_eq!(map[&1], 24);
+    map[&1] + map[&2]
+}
