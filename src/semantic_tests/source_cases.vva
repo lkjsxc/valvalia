@@ -6477,7 +6477,7 @@ source_file("$std/io.vva", None),
 source_file("$std/ordered_map.vva", None),
 source_file("$std/ordered_set.vva", None),
 source_file("text_probe.vva", Some("fn mixed<'a>(value:&'a str)->(&'static str,&'a str){(value,value)}")),
-], "E_UNSUPPORTED"), errors);
+], "E_BORROW"), errors);
         count += 1;
     }
     if 444usize % workers == shard {
@@ -6504,7 +6504,7 @@ source_file("$std/io.vva", None),
 source_file("$std/ordered_map.vva", None),
 source_file("$std/ordered_set.vva", None),
 source_file("text_probe.vva", Some("fn mixed(value:&str)->(&'static str,&str){(value,value)}")),
-], "E_UNSUPPORTED"), errors);
+], "E_BORROW"), errors);
         count += 1;
     }
     if 445usize % workers == shard {
@@ -7183,7 +7183,7 @@ source_file("main.vva", Some("enum E{Named{}} fn bad(value:E)->i64{match value{E
     if 486usize % workers == shard {
         record(source_case("unimplemented_explicit_builtin_overrides_are_named_0000", "derive_case.vva", None, vec![
 source_file("derive_case.vva", Some("struct Item{value:i64} impl Copy for Item{}")),
-], "E_UNSUPPORTED"), errors);
+], "E_TRAIT"), errors);
         count += 1;
     }
     if 487usize % workers == shard {
