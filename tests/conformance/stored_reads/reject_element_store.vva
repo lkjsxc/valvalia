@@ -1,0 +1,14 @@
+// expect: reject E_BORROW 12
+// witness: {"rustCode":"E0502"}
+// The same through an array, into a Vec that outlives the record.
+struct Row<'a> { note: Option<&'a str> }
+pub fn probe() -> usize {
+    let mut text = String::from("oak");
+    let mut notes: Vec<Option<&str>> = Vec::new();
+    for turn in 0..2 {
+        let row = Row { note: Some(&text) };
+        if turn == 0 { let rows = [&row]; notes.push(rows[0].note); }
+    }
+    text.push('s');
+    match notes[0] { Some(text) => text.len(), None => 9 }
+}

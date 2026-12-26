@@ -1,0 +1,16 @@
+// expect: reject E_BORROW 14
+// witness: {"rustCode":"E0505"}
+// The Option copied out through a stored reference still borrows the text.
+struct Row<'a> { note: Option<&'a str> }
+pub fn probe() -> usize {
+    let text = String::from("oak");
+    let note;
+    {
+        let row = Row { note: Some(&text) };
+        let rows = vec![&row];
+        note = rows[0].note;
+    }
+    // Only the copy is left.
+    drop(text);
+    match note { Some(text) => text.len(), None => 9 }
+}
