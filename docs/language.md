@@ -1037,6 +1037,9 @@ diagnostic for ambient operations. Partial checking replays the exact crate
 attribute wrappers and selected import statements before checking a dependency
 closure. Compiler-owned Default, Debug and Hash derive paths continue to select
 their canonical library declarations under either prelude.
+A [qualified derive](../tests/conformance/pass/qualified_derives.vva)
+must resolve to the corresponding standard trait. A user trait with the same
+final name cannot supply a derive.
 
 ## Ownership, storage and views
 

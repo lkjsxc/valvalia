@@ -81,7 +81,7 @@ impl Parser {
         for attr in &attrs {
             if attr.name == "derive" {
                 for name in &attr.args {
-                    if name == "Hash" {
+                    if name == "Hash" || name.ends_with("::Hash") {
                         if requested.is_some() {
                             return Err(Diagnostic::new(span, "E_TRAIT", "duplicate derive Hash"));
                         }

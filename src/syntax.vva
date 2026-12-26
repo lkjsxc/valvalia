@@ -2021,6 +2021,23 @@ impl Parser {
         }
         Ok(())
     }
+    // Use the token range so that commas delimit whole paths, including in
+    // selected cfg_attr payloads. Keep the written owner until resolution.
+    fn derive_paths(&mut self, start: usize, end: usize) -> Result<Vec<String>, Diagnostic> {
+        self.at = start;
+        let mut paths = Vec::new();
+        while self.at < end {
+            let mut path = if self.take("::") { "::".to_string() } else { String::new() };
+            path.push_str(&self.ident()?);
+            while self.take("::") {
+                path.push_str("::");
+                path.push_str(&self.ident()?);
+            }
+            paths.push(path);
+            if self.at < end { self.expect(",")?; }
+        }
+        Ok(paths)
+    }
     fn attrs(&mut self, allow_inner: bool) -> Result<Vec<Attribute>, Diagnostic> {
         let at_start = self.at == 0usize;
         let mut attrs = Vec::new();
@@ -2084,8 +2101,19 @@ impl Parser {
                 self.admit_attribute(input, *inner && at_start)?;
             }
             let after = self.at;
+            let mut outer = 0usize;
             for (input, inner) in selected {
                 if !inner && !enabled { continue; }
+                if !inner {
+                    if input.attribute.name == "derive" {
+                        if let Some((start, end)) = input.arguments {
+                            let paths = self.derive_paths(start, end);
+                            self.at = after;
+                            attrs[outer].args = paths?;
+                        }
+                    }
+                    outer += 1usize;
+                }
                 if !inner && lint_attribute(&input.attribute.name) {
                     self.program.attrs.push(input.attribute.clone());
                 }
