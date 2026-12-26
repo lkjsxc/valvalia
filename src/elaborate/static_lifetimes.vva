@@ -80,6 +80,13 @@ pub(super) fn annotations(source: &a::Program) -> Result<()> {
         for variant in &item.variants { for field in &variant.fields { stored(source, field.ty, &mut outputs); } }
     }
     for function in &source.functions { for parameter in &function.params { stored(source, parameter.ty, &mut outputs); } }
+    // Local annotations already produce a scoped initializer checkpoint
+    // and per-binding paths, including for uninitialized bindings.
+    for block in &source.blocks {
+        for statement in &block.statements {
+            if let a::Stmt::Let { ty: Some(ty), .. } = statement { stored(source, *ty, &mut outputs); }
+        }
+    }
     for (id, node) in source.types.iter().enumerate() {
         if explicit_static(&node.kind) && !outputs[id]
             && !matches!(node.trait_region, Some(a::TraitRegion::Static)) {
