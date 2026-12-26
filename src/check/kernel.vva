@@ -4502,7 +4502,7 @@ struct ReturnObservation {
     outputs: BTreeMap<Vec<Projection>, Vec<SourceBound>>,
     // Whether the body returns at all.
     returned: bool,
-    // Exclusive leaves are not held to their declared origin. `slots` then names
+    // While proposing slots, defer origin checks to the full recheck. `slots` names
     // the one slot that every return takes each leaf from, if there is one.
     open: bool,
     slots: BTreeMap<Vec<Projection>, Option<InputLeaf>>,
@@ -5683,7 +5683,7 @@ fn check_function_body(
                             .find(|leaf| leaf.store.is_none() && leaf.projections == loan.holder.projections),
                         _ => None,
                     };
-                    if open && loan.mutable {
+                    if open {
                         let observation = observation.as_mut().unwrap();
                         let path = loan.holder.projections.clone();
                         let slot = slots::taken_from(types, function, loan);

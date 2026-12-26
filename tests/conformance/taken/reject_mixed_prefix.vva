@@ -1,0 +1,7 @@
+// expect: reject E_BORROW 5
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+struct In { a: usize, b: usize }
+struct Row { key: In, value: usize }
+fn parts(row: &mut Row) -> (&In, &mut usize) { (&row.key, &mut row.key.a) }
+pub fn probe() -> usize { let mut r = Row { key: In { a: 1, b: 2 }, value: 3 }; let (k, v) = parts(&mut r); *v += 1; k.a + k.b + r.value }
+// diagnostic: 5:59: E_BORROW row.*.key.a conflicts with shared borrow held by $ (created at 5:49)

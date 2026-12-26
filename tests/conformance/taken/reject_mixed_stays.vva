@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 5
+// witness: {"rustAccept":false,"rustCode":"E0621"}
+struct Holder<'a> { k: &'a mut usize, v: &'a mut usize }
+fn take<'a>(h: &mut Holder<'a>, fresh: &'a mut usize) -> (&'a usize, &'a mut usize) {
+    let v = std::mem::replace(&mut h.v, fresh);
+    (&*h.k, v)
+}
+pub fn probe() -> usize { let (mut x, mut y, mut z) = (1, 2, 3); let mut h = Holder { k: &mut x, v: &mut y };
+    let (rk, rv) = take(&mut h, &mut z); *h.k = 99; *rv += 1; *rk + *rv }
+// diagnostic: 5:13: E_BORROW a view written into this slot must be part of the view that left it

@@ -1,0 +1,25 @@
+// expect: value 42
+// witness: {}
+// Two keys and two exclusive values survive a call on the same cursor.
+// Dropping the cursor leaves both pairs usable.
+struct Row { key: usize, value: usize }
+fn parts(row: &mut Row) -> (&usize, &mut usize) { (&row.key, &mut row.value) }
+struct Rows<'a> { rest: std::slice::IterMut<'a, Row> }
+impl<'a> Iterator for Rows<'a> {
+    type Item = (&'a usize, &'a mut usize);
+    fn next(&mut self) -> Option<(&'a usize, &'a mut usize)> {
+        Some(parts(self.rest.next()?))
+    }
+}
+pub fn probe() -> usize {
+    let mut data = [Row { key: 4, value: 10 }, Row { key: 8, value: 20 }];
+    let mut rows = Rows { rest: data.iter_mut() };
+    let (a, x) = rows.next().unwrap();
+    let copy = a;
+    let (b, y) = rows.next().unwrap();
+    assert!(rows.next().is_none());
+    drop(rows);
+    *x += *b;
+    *y += *copy;
+    *x + *y
+}
