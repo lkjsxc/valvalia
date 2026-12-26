@@ -15,7 +15,7 @@ impl Early for Vec<usize> {
 trait Exclusive { fn truncate(self, length: usize) -> usize; }
 impl Exclusive for &mut Vec<usize> { fn truncate(self, _length: usize) -> usize { 6 } }
 fn shorten(row: &mut Vec<usize>) { row.truncate(1); }
-// The library lacks `capacity` and `reserve`, which take &self and &mut self in Rust.
+// The library lacks `capacity`, which takes &self in Rust. Its `reserve` takes &mut self.
 trait Room { fn capacity(self) -> usize; fn reserve(&self) -> usize; }
 impl Room for Vec<usize> {
     fn capacity(self) -> usize { 40 }
