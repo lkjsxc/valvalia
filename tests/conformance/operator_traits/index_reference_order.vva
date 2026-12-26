@@ -1,0 +1,16 @@
+// expect: value 17
+// witness: {}
+// Evaluating a reference key can redirect the holder after the shared borrow.
+use std::ops::Index;
+struct Shelf(i64);
+impl Index<&'static str> for Shelf {
+    type Output = i64;
+    fn index(&self, _: &'static str) -> &i64 { &self.0 }
+}
+pub fn probe() -> i64 {
+    let a = Shelf(1);
+    let b = Shelf(7);
+    let mut shelf = &a;
+    let first = shelf[{ shelf = &b; "key" }];
+    first * 10 + shelf["key"]
+}
