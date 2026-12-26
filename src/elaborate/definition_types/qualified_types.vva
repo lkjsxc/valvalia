@@ -233,7 +233,8 @@ impl Infer<'_, '_> {
             let mut selected: Option<(usize, BTreeMap<String, Variable>)> = None;
             for (target, declaration, trait_arguments, environment) in headers {
                 if self.root(target) != root { continue; }
-                if !self.names.trait_in_scope(scope, declaration, span) { continue; }
+                // The bound of a type parameter names its trait. It needs no import.
+                if !matches!(shape, Shape::Rigid(_)) && !self.names.trait_in_scope(scope, declaration, span) { continue; }
                 if seen.iter().any(|(owner, previous)| *owner == declaration && self.same_trait_arguments(previous, &trait_arguments)) { continue; }
                 seen.push((declaration, trait_arguments));
                 let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };

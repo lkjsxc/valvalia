@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT 4
+// witness: {"rustCode":"E0308"}
+use std::ops::Add;
+fn adjust<T: Clone + Add<usize, Output = T>>(value: &T) -> T { value.clone() + 2u8 }
+pub fn probe() -> usize { adjust(&3usize) }
