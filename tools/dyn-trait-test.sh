@@ -22,7 +22,7 @@ trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 fail() { printf 'dyn-trait: %s\n' "$*" >&2; exit 1; }
 sources=(tests/conformance/dyn_trait/*.vva)
-[[ ${#sources[@]} == 75 ]] || fail 'expected 75 source cases'
+[[ ${#sources[@]} == 77 ]] || fail 'expected 77 source cases'
 rust=0
 # One case in one mode, with files of its own. Prints a word for each thing it checked.
 source_case() {
@@ -205,7 +205,7 @@ RUST
         done
     done
 fi
-[[ $exports == 90 && $values == 180 && $refusals == 60 && $exact == 38 && $unchecked == 8 && $owned_refusals == 5 && $drop_routes == 24 ]] || fail 'source/IR/refusal inventory differs'
+[[ $exports == 92 && $values == 184 && $refusals == 62 && $exact == 38 && $unchecked == 8 && $owned_refusals == 5 && $drop_routes == 24 ]] || fail 'source/IR/refusal inventory differs'
 elapsed=$(awk -v ns="$(($(date +%s%N)-started))" 'BEGIN {printf "%.3f", ns/1000000000}')
 printf 'ok dyn-trait: %d IR exports, %d native/interpreter IR values, %d refusals (%d exact), %d direct IR cases, %d owned IR refusals, %d unchecked interpreter controls, 2 cleanup ceiling refusals, %d drop-order observations, %d optional Rust suites (%s s)\n' \
     "$exports" "$values" "$refusals" "$exact" "${#ir_cases[@]}" "$owned_refusals" "$unchecked" "$drop_routes" "$rust" "$elapsed"

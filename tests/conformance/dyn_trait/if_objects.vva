@@ -1,0 +1,30 @@
+// expect: value 42
+// witness: {}
+trait Count {
+    fn add(&mut self, n: usize);
+    fn value(&self) -> usize;
+}
+struct Plain(usize);
+struct Double(usize);
+impl Count for Plain {
+    fn add(&mut self, n: usize) { self.0 += n; }
+    fn value(&self) -> usize { self.0 }
+}
+impl Count for Double {
+    fn add(&mut self, n: usize) { self.0 += 2 * n; }
+    fn value(&self) -> usize { self.0 }
+}
+fn change(left: bool) -> usize {
+    let mut a = Plain(1);
+    let mut b = Double(2);
+    let selected: &mut dyn Count = if left { &mut a } else { &mut b };
+    selected.add(3);
+    let seen: &dyn Count = if left { &a } else { &b };
+    seen.value() + a.0 + b.0
+}
+fn owned(left: bool) -> Box<dyn Count> {
+    if left { Box::new(Plain(7)) } else { Box::new(Double(8)) }
+}
+pub fn probe() -> usize {
+    change(true) + change(false) + owned(true).value() + owned(false).value()
+}
