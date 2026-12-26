@@ -22,6 +22,7 @@ impl Compiler<'_> {
                 return true;
             }
         }
+        if crate::generics::type_outlives::signature_gives(self.source, index, parameter) { return true; }
         crate::generics::implied_outlives::signature(self.source, index).iter().any(|(name, long)|
             name.as_str() == parameter && self.declared_outlives(index, long, short))
     }
@@ -35,6 +36,25 @@ impl Compiler<'_> {
             }
         }
         false
+    }
+
+    /// The types that a value of `ty` stores.
+    fn stored(&self, ty: usize, pending: &mut Vec<usize>) {
+        match &self.types[ty].kind {
+            ir::TypeKind::Struct { fields, .. } => {
+                for field in fields { pending.push(field.ty); }
+            }
+            ir::TypeKind::Enum { variants, .. } => {
+                for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
+            }
+            ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Weak { inner }
+            | ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner }
+            | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Slice { inner, .. } => pending.push(*inner),
+            // The scoped value proof visits reference leaves, including
+            // preserved references behind borrowed mutable storage.
+            ir::TypeKind::Ref { .. } => {}
+            _ => {}
+        }
     }
 
     /// Reference regions have value-specific proofs in scoped_calls/origins.
@@ -71,21 +91,7 @@ impl Compiler<'_> {
                 pending.push(argument);
                 continue;
             }
-            match &self.types[ty].kind {
-                ir::TypeKind::Struct { fields, .. } => {
-                    for field in fields { pending.push(field.ty); }
-                }
-                ir::TypeKind::Enum { variants, .. } => {
-                    for variant in variants { for field in &variant.fields { pending.push(field.ty); } }
-                }
-                ir::TypeKind::Vec { inner } | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Weak { inner }
-                | ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner }
-                | ir::TypeKind::Array { inner, .. } | ir::TypeKind::Slice { inner, .. } => pending.push(*inner),
-                // The scoped value proof visits reference leaves, including
-                // preserved references behind borrowed mutable storage.
-                ir::TypeKind::Ref { .. } => {}
-                _ => {}
-            }
+            self.stored(ty, &mut pending);
         }
         Ok(())
     }
@@ -103,6 +109,55 @@ impl Compiler<'_> {
             }
         }
         Ok(())
+    }
+
+    /// `struct Hold<T: 'static>`: wherever the type is named, its argument has no views
+    /// and an abstract type in it declares the bound. As with phantom arguments, all
+    /// types must be complete, for a recursive one is unfinished where it is named first.
+    pub(super) fn check_static_arguments(&self) -> Result<()> {
+        for (ty, (name, arguments)) in &self.applications {
+            let Some(id) = self.declaration_names.get(name).copied() else { continue; };
+            let parameters = match self.source.declarations[id].item {
+                a::Item::Struct(index) => &self.source.structs[index].generics,
+                a::Item::Enum(index) => &self.source.enums[index].generics,
+                _ => continue,
+            };
+            let mut at = 0usize;
+            for parameter in parameters {
+                if parameter.lifetime { continue; }
+                if at == arguments.len() { break; }
+                let argument = arguments[at];
+                at += 1usize;
+                let Some(bound) = crate::generics::type_outlives::static_bound(self.source, parameter) else { continue; };
+                let span = self.argument_spans.get(ty).copied().unwrap_or(bound);
+                self.type_dependencies_outlive(argument, &region(0usize, "'static"), span)?;
+                if self.has_view(argument) {
+                    return Err(err(span, "E_UNSUPPORTED", &format!(
+                        "{name} declares {}: 'static and takes no argument with views: {}", parameter.name, self.display_type(argument))));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Each abstract type stored in a 'static one is 'static, by the same walk that proves it.
+    fn assume_static(&mut self, first: usize) {
+        let mut pending = vec![first];
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        let mut found: Vec<usize> = Vec::new();
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) { continue; }
+            if self.contracts.as_ref().is_some_and(|contracts| contracts.rigid.contains_key(&ty)) {
+                found.push(ty);
+                continue;
+            }
+            if let Some(argument) = crate::generics::phantom::argument(&self.applications, ty) {
+                pending.push(argument);
+                continue;
+            }
+            self.stored(ty, &mut pending);
+        }
+        for ty in found { self.assume_type_outlives(ty, "'static"); }
     }
 
     /// Well-formed &'a T and &'a mut T inputs imply T: 'a independently of
@@ -138,5 +193,9 @@ impl Compiler<'_> {
             }
         }
         for (ty, lifetime) in implied { self.assume_type_outlives(ty, &lifetime); }
+        for argument in crate::generics::type_outlives::signature_asks(self.source, index) {
+            // An argument without a type has its own refusal, where the signature is read.
+            if let Ok(ty) = self.resolve(argument, substitutions) { self.assume_static(ty); }
+        }
     }
 }

@@ -31,7 +31,7 @@ impl Compiler<'_> {
     pub(super) fn check_phantom_types(&self) -> Result<()> {
         for (ty, (name, arguments)) in &self.applications {
             if crate::generics::phantom::is_name(name) && arguments.len() == 1usize {
-                let span = self.phantom_spans.get(ty).copied().unwrap_or_else(|| -> a::Span {
+                let span = self.argument_spans.get(ty).copied().unwrap_or_else(|| -> a::Span {
                     self.source.structs.iter().find(|definition|
                         crate::generics::phantom::is_name(&super::qualified(&definition.module, &definition.name)))
                         .map(|definition| definition.span).unwrap_or(a::Span::default())

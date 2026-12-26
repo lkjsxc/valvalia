@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+struct Hold<T: 'static>(T);
+fn pass<T>(value: T) -> T { Hold(value).0 }
+fn main() -> u8 { pass(4u8) }

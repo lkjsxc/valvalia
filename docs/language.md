@@ -2843,7 +2843,15 @@ A call whose arguments [do not show the views](../tests/conformance/static_bound
 also where Rust shortens a static result.
 An implementation's method repeats the bound of its trait's.
 
-This subset does not admit type-outlives bounds on nominal, alias, trait or
+A struct or an enum may [declare `T: 'static`](../tests/conformance/static_bounds/headers.vva) too, and then a trait's
+implementation for it. A signature or an implementation header that names the type has the bound from it. A
+[field](../tests/conformance/static_bounds/reject_header_field.vva) or an
+[associated type](../tests/conformance/static_bounds/reject_header_associated.vva) repeats it. Such a type takes
+[no argument with views](../tests/conformance/static_bounds/reject_header_view.vva), also none with static ones,
+which Rust accepts.
+
+This subset does not admit type-outlives bounds on alias or trait headers, named ones on
+nominal headers, nor others on
 [trait implementation](../tests/conformance/fail/type_outlives_static_boundary.vva) headers, associated family parameters or
 nonparameter where targets, nor named ones on trait methods. Anonymous type-outlives bounds remain
 located refusals. For a bound that the signature does not imply, written regions in

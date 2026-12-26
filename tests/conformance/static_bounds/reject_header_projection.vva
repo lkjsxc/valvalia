@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The item is 'static by its type, the iterator is not.
+struct Hold<T: 'static>(T);
+fn keep<T: 'static>(value: T) -> T { value }
+fn pass<I: Iterator>(hold: Hold<<I as Iterator>::Item>, items: I) -> I { let _item = hold.0; keep(items) }
+fn main() -> usize { pass(Hold(1u8), vec![2u8].into_iter()).count() }

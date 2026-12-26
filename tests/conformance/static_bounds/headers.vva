@@ -1,0 +1,36 @@
+// expect: value 97321141
+// witness: {}
+// A struct or an enum may ask `T: 'static` of its argument, in a derive,
+// an implementation of a trait and a destructor too.
+use std::cell::RefCell;
+use std::rc::Rc;
+#[derive(Clone, Debug, PartialEq, Default)]
+struct Hold<T: 'static> { value: T }
+impl<T: 'static> Hold<T> { fn get(&self) -> &T { &self.value } }
+trait Size { fn size(&self) -> usize; }
+impl<T: Size + 'static> Size for Hold<T> { fn size(&self) -> usize { self.value.size() + 1 } }
+impl Size for String { fn size(&self) -> usize { self.len() } }
+enum Tree<T> where T: 'static { Leaf(T), Pair(Box<Tree<T>>, Box<Tree<T>>) }
+fn leaves<T: 'static>(tree: &Tree<T>) -> usize {
+    match tree { Tree::Leaf(_) => 1, Tree::Pair(left, right) => leaves(left) + leaves(right) }
+}
+struct Node { below: Vec<Hold<Node>> }
+struct Noted<T: 'static>(T, Rc<RefCell<usize>>);
+impl<T: 'static> Drop for Noted<T> { fn drop(&mut self) { *self.1.borrow_mut() += 1; } }
+struct Outer<T: 'static>(Hold<T>);
+// A signature or a header that names the type has the bound from it.
+fn keep<T: 'static>(value: T) -> T { value }
+fn open<T>(hold: Hold<T>) -> T { keep(hold.value) }
+trait Many { type All; fn all(self) -> Self::All; }
+impl<T> Many for Hold<T> { type All = Hold<Vec<T>>; fn all(self) -> Hold<Vec<T>> { Hold { value: vec![self.value] } } }
+pub fn probe() -> usize {
+    let held = Hold { value: String::from("abc") };
+    let same = held.clone() == held && Hold::<u8>::default().value == 0;
+    let tree = Tree::Pair(Box::new(Tree::Leaf(1u8)), Box::new(Tree::Leaf(2)));
+    let node = Node { below: vec![Hold { value: Node { below: Vec::new() } }] };
+    let count = Rc::new(RefCell::new(0usize));
+    { let _noted = Noted("a".len(), count.clone()); }
+    let ended = *count.borrow();
+    open(Hold { value: 9usize }.all())[0] * 10000000 + Outer(Hold { value: 7usize }).0.value * 1000000 + held.get().len() * 100000 + leaves(&tree) * 10000
+        + node.below.len() * 1000 + ended * 100 + held.size() * 10 + same as usize
+}

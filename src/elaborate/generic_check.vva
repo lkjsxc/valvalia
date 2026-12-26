@@ -439,6 +439,7 @@ fn verify_batch(
         problems.push(problem);
     }
     if let Err(problem) = compiler.check_phantom_types() { problems.push(problem); }
+    if let Err(problem) = compiler.check_static_arguments() { problems.push(problem); }
     let mut refinement = compiler.closures.checked_functions.clone();
     for function in &compiler.return_inference {
         refinement.insert(*function);
@@ -699,7 +700,7 @@ impl Compiler<'_> {
         self.written_orders = BTreeMap::new();
         self.instance_names = BTreeMap::new();
         self.applications = BTreeMap::new();
-        self.phantom_spans = BTreeMap::new();
+        self.argument_spans = BTreeMap::new();
         self.destructors = Vec::new();
         self.dyns = super::dyn_traits::Catalog::default();
         self.contracts = None;

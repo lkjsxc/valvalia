@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+struct Hold<T: 'static>(T);
+struct Plain<T>(T);
+trait Held { type Out; fn held(self) -> Self::Out; }
+impl<T> Held for Plain<T> { type Out = Hold<T>; fn held(self) -> Hold<T> { Hold(self.0) } }
+fn main() -> u8 { Plain(4u8).held().0 }

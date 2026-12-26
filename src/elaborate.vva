@@ -180,7 +180,8 @@ struct Compiler<'a> {
     // Source methods observed by definition verification, across demand batches.
     verification_targets: BTreeSet<usize>,
     applications: BTreeMap<usize, (String, Vec<usize>)>,
-    phantom_spans: BTreeMap<usize, a::Span>,
+    /// Where a type whose arguments are checked at the end was named first.
+    argument_spans: BTreeMap<usize, a::Span>,
     destructors: Vec<(usize, usize)>,
     dyns: dyn_traits::Catalog,
     contracts: Option<generic_check::Contracts>,
@@ -930,6 +931,7 @@ fn elaborate_definitions(
         }
     }
     c.check_phantom_types()?;
+    c.check_static_arguments()?;
     if let Some((owner, reason)) = crate::check::invalid_obligation_payload(&c.types) {
         let field = c.nominal_declaration(owner).and_then(|id| match source.declarations[id].item {
             a::Item::Struct(index) => source.structs[index].fields.first(),
@@ -1046,7 +1048,7 @@ impl<'a> Compiler<'a> {
             instance_names: BTreeMap::new(),
             verification_targets: BTreeSet::new(),
             applications: BTreeMap::new(),
-            phantom_spans: BTreeMap::new(),
+            argument_spans: BTreeMap::new(),
             destructors: Vec::new(),
             dyns: dyn_traits::Catalog::default(),
             contracts: None,
