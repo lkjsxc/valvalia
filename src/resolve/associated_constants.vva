@@ -11,6 +11,8 @@ pub(super) enum Receiver {
 pub(super) struct Constants {
     pub(super) members: BTreeMap<(DeclarationId, String), Binding>,
     pub(super) trait_members: BTreeMap<(Receiver, usize, String), Binding>,
+    // A concrete receiver can name a constant through one visible trait.
+    by_owner: BTreeMap<(DeclarationId, String), Vec<(DeclarationId, Binding)>>,
     pub(super) trait_implementations: BTreeMap<usize, usize>,
     initializers: BTreeMap<FileId, Vec<(Span, Binding)>>,
     implementations: BTreeMap<FileId, Vec<(Span, DeclarationId)>>,
@@ -44,6 +46,24 @@ impl Resolver<'_> {
 
     pub(super) fn index_associated_constants(&mut self) -> Result<()> {
         self.index_trait_constants()?;
+        if !self.associated_constants.trait_members.is_empty() {
+            let mut declarations = BTreeMap::new();
+            for (id, entry) in self.declarations.iter().enumerate() {
+                if let Item::Trait(index) = entry.item { declarations.insert(index, id); }
+            }
+            let mut candidates: BTreeMap<(DeclarationId, String), Vec<(DeclarationId, Binding)>> = BTreeMap::new();
+            for ((receiver, index, name), binding) in &self.associated_constants.trait_members {
+                let Receiver::Nominal(owner) = receiver else { continue; };
+                if let Item::Enum(item) = self.declarations[*owner].item {
+                    if self.program.enums[item].variants.iter().any(|variant| variant.name == *name) { continue; }
+                }
+                let key = (*owner, name.clone());
+                if !candidates.contains_key(&key) { candidates.insert(key.clone(), Vec::new()); }
+                let declaration = *declarations.get(index).unwrap();
+                candidates.get_mut(&key).unwrap().push((declaration, binding.clone()));
+            }
+            self.associated_constants.by_owner = candidates;
+        }
         for (index, constant) in self.program.constants.iter().enumerate() {
             if self.program.constant_implementation(index).is_some_and(|implementation|
                 self.program.impls[implementation].trait_ty.is_some()) { continue; }
@@ -74,7 +94,7 @@ impl Resolver<'_> {
             }
             self.associated_constants.initializers.get_mut(&constant.span.file).unwrap().push((constant.span, owner));
         }
-        if self.associated_constants.members.is_empty() { return Ok(()); }
+        if self.associated_constants.members.is_empty() && self.associated_constants.by_owner.is_empty() { return Ok(()); }
         for implementation in &self.program.impls {
             if implementation.trait_ty.is_some() || !implementation.generics.is_empty()
                 || !implementation.predicates.is_empty() { continue; }
@@ -86,6 +106,7 @@ impl Resolver<'_> {
             self.associated_constants.implementations.get_mut(&span.file).unwrap().push((span, owner.declaration));
             for method in &implementation.methods {
                 let method = &self.program.functions[*method];
+                self.associated_constants.by_owner.remove(&(owner.declaration, method.name.clone()));
                 if self.associated_constants.members.contains_key(&(owner.declaration, method.name.clone())) {
                     return Err(Diagnostic::new(method.span, "E_NAME", "inherent method and constant have the same name"));
                 }
@@ -105,10 +126,22 @@ impl Resolver<'_> {
 
     pub(super) fn associated_constant(&self, owner: DeclarationId, name: &str,
         scope: ModuleId, span: Span) -> Result<Option<Resolved>> {
-        if self.associated_constants.members.is_empty() { return Ok(None); }
-        let Some(binding) = self.associated_constants.members.get(&(owner, name.to_string())) else { return Ok(None); };
-        self.access(binding, scope, span)?;
-        Ok(Some(Resolved::item(binding.clone())))
+        if self.associated_constants.members.is_empty() && self.associated_constants.by_owner.is_empty() { return Ok(None); }
+        let key = (owner, name.to_string());
+        if let Some(binding) = self.associated_constants.members.get(&key) {
+            self.access(binding, scope, span)?;
+            return Ok(Some(Resolved::item(binding.clone())));
+        }
+        let Some(candidates) = self.associated_constants.by_owner.get(&key) else { return Ok(None); };
+        let mut selected = None;
+        for (declaration, binding) in candidates {
+            if !self.trait_in_scope(scope, *declaration, span) { continue; }
+            if selected.is_some() {
+                return Err(Diagnostic::new(span, "E_TRAIT", "multiple visible traits supply this constant"));
+            }
+            selected = Some(Resolved::item(binding.clone()));
+        }
+        Ok(selected)
     }
 
     pub(super) fn constant_self(&self, scope: ModuleId, parts: &[String],
