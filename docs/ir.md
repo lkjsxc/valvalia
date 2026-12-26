@@ -1869,9 +1869,10 @@ ordinary origin/type diagnostic.
 the checker requires the actual loan of every leaf, or the fact that the payload
 which holds it is absent. For every two leaves that can exist together it
 verifies that each cross-product of their possible source bounds is disjoint
-under the existing origin/partition comparison.
-Distinct ordinary fields and different private partition edges of one operation
-can establish that fact. Ordinary return-origin checks independently bind all leaves to the
+under the same comparison used when assembling a view. Distinct fields,
+including [fields below one proven exclusive loan](../tests/conformance/loan_ancestry/fields_below_return.vva),
+and different private partition edges of one operation can establish that fact.
+The field paths stay local to this proof. Ordinary return-origin checks independently bind all leaves to the
 same selected input. The checker does not infer this relation from a union of observations
 across returns. Missing branch correlation can therefore cause a conservative
 refusal, while distinct return instructions are checked separately.
