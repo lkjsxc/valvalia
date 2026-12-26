@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0506"}
+fn same<'a>(value: &'a mut i32, _by: &'a i32) -> &'a mut i32 { value }
+pub fn probe() -> i32 {
+    let mut n = 40;
+    let mut by = 1;
+    let held = same(&mut n, &by);
+    by += 1;
+    *held + by
+}
