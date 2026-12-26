@@ -3073,7 +3073,10 @@ that Rust takes are refused with E_BORROW:
   is still used: copy the key first, as in `for (&key, value) in &mut map`
   ([case](../tests/conformance/map_loops/reject_reference_key.vva)).
 
-These cursors do not implement `Iterator` or `IntoIterator`, so adapters such as
+A loop converts its operand itself, so `for .. in IntoIterator::into_iter(&mut map)` is
+the same loop ([case](../tests/conformance/map_loops/converted.vva)).
+These cursors do not implement `Iterator` or `IntoIterator`, so a function that takes
+an `IntoIterator` refuses `&mut map`, and adapters such as
 `enumerate` refuse them: use `for`, `while let` or their consuming `for_each`
 methods. HashMap's `for_each` takes separate key and value arguments.
 [Cases](../tests/conformance/map_loops/). Explicit
