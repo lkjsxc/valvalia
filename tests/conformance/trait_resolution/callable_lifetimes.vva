@@ -1,0 +1,14 @@
+// expect: value 10
+// witness: {}
+// A callable that takes every lifetime can stand where one is asked.
+trait Each { fn each(&self, f: &dyn Fn(&str) -> usize) -> usize; fn last(&self, f: &mut dyn FnMut(&str)); }
+struct One;
+impl Each for One {
+    fn each<'a>(&self, f: &dyn Fn(&'a str) -> usize) -> usize { f("abc") }
+    fn last(&self, f: &mut dyn FnMut(&str)) { let own = String::from("abcdefg"); f(own.as_str()); }
+}
+pub fn probe() -> i64 {
+    let mut total = One.each(&|text| text.len());
+    One.last(&mut |text| { total += text.len(); });
+    total as i64
+}

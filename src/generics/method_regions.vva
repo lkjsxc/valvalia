@@ -11,6 +11,10 @@
 //!
 //! A callable that takes every lifetime at a place, as `dyn Fn(&str)` does, fits
 //! where one lifetime is asked, and not the other way round.
+//!
+//! The lifetimes that a caller chooses early stand for each other in the order
+//! they are declared. With that, each bound of the implementation's method has to
+//! be one the trait gives, with the same lifetimes.
 use super::*;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -157,9 +161,16 @@ fn invariant(source: &Program, declaration: DeclarationId, parameter: usize) -> 
     false
 }
 
-fn mentions(source: &Program, first: TypeId, name: &str) -> bool {
+fn mentions(source: &Program, first: TypeId, name: &str) -> bool { occurs(source, first, name, true) }
+
+/// Whether a type names a parameter, with or without looking into projections.
+fn occurs(source: &Program, first: TypeId, name: &str, projections: bool) -> bool {
     let mut pending = vec![first];
     while let Some(ty) = pending.pop() {
+        if !projections && matches!(&source.types[ty].kind, Type::Path(path)
+            if path.qualification.is_some() || path.declaration.is_none() && path.name.contains("::")) { continue; }
+        if source.trait_applications.get(&ty).is_some_and(|names: &Vec<String>|
+            names.iter().any(|other: &String| other.as_str() == name)) { return true; }
         match &source.types[ty].kind {
             Type::Ref { lifetime, .. } if lifetime.as_str() == name => return true,
             Type::Path(path) if path.declaration.is_none() && path.name.as_str() == name => return true,
@@ -454,21 +465,27 @@ impl Reader<'_> {
 }
 
 /// A method's lifetimes that a caller chooses before the arguments: those a bound
-/// mentions, and those of the result alone. Rust pairs them by their number.
-fn chosen_early(source: &Program, function: &Function) -> bool {
+/// mentions, and those of the result that no input fixes. Rust pairs them in order.
+fn chosen_early(source: &Program, function: &Function) -> Vec<String> {
     let mut bounds: Vec<TypeId> = Vec::new();
     for parameter in &function.generics { bounds.extend_from_slice(&parameter.bounds); }
     for predicate in &function.predicates {
         bounds.push(predicate.target);
         bounds.extend_from_slice(&predicate.bounds);
     }
-    function.generics.iter().any(|parameter: &GenericParam| {
+    let mut early = Vec::new();
+    for parameter in &function.generics {
+        if !parameter.lifetime { continue; }
         let name = parameter.name.as_str();
-        parameter.lifetime && (!parameter.bounds.is_empty() || !function.outlives.is_empty()
-            || bounds.iter().any(|bound| mentions(source, *bound, name))
+        if !parameter.bounds.is_empty() || bounds.iter().any(|bound| mentions(source, *bound, name))
+            || function.outlives.iter().any(|predicate: &LifetimePredicate| predicate.target.name.as_str() == name
+                || predicate.bounds.iter().any(|bound: &NamedLifetime| bound.name.as_str() == name))
             || mentions(source, function.result, name)
-                && !function.params.iter().any(|input: &Param| mentions(source, input.ty, name)))
-    })
+                && !function.params.iter().any(|input: &Param| occurs(source, input.ty, name, false)) {
+            early.push(parameter.name.clone());
+        }
+    }
+    early
 }
 
 /// Whether two methods have the same number of parameters. A lifetime counts
@@ -478,8 +495,163 @@ pub(super) fn same_parameters(source: &Program, actual: &Function, expected: &Fu
     let types = |function: &Function| -> usize {
         function.generics.iter().filter(|parameter| !parameter.lifetime).count()
     };
-    types(actual) == types(expected) && (actual.generics.len() == expected.generics.len()
-        || !chosen_early(source, actual) && !chosen_early(source, expected))
+    types(actual) == types(expected) && chosen_early(source, actual).len() == chosen_early(source, expected).len()
+}
+
+/// A bound, with the lifetimes in it apart.
+#[derive(Clone)]
+struct Requirement {
+    subject: usize,
+    bound: usize,
+    /// Of the subject, then of the arguments of the trait.
+    places: Vec<Place>,
+    bindings: Vec<(String, Vec<Place>)>,
+    span: Span,
+}
+
+impl Reader<'_> {
+    fn requirement(&mut self, subject: usize, written: Option<TypeId>, bound: TypeId, scope: usize,
+        env: &BTreeMap<String, usize>, terms: &mut Vec<Term>) -> Result<Option<Requirement>, Diagnostic> {
+        let source = self.source;
+        let node = &source.types[bound];
+        let Type::Path(path) = &node.kind else { return Ok(None); };
+        if path.name.starts_with('\'') || source.relaxed_bounds.contains(&bound) { return Ok(None); }
+        let mut inner = scope;
+        if let Some(name) = &node.higher_ranked {
+            self.fresh += 1usize;
+            let mut names = self.scopes[scope].clone();
+            names.lifetimes.insert(name.clone(), Region::Bound(self.fresh));
+            inner = self.scope(names);
+        }
+        let mut places = Vec::new();
+        if let Some(written) = written { self.read(written, scope, false, &mut places); }
+        if let Some(names) = source.trait_applications.get(&bound) {
+            for name in names {
+                let Some(region) = self.region(inner, name.as_str(), bound, 0usize, false) else { continue; };
+                places.push(Place { region, invariant: false, own: true, callable: false });
+            }
+        }
+        let mut inputs: Option<Vec<TypeId>> = None;
+        if path.declaration.is_none() && path.args.len() == 2usize && matches!(path.name.as_str(), "Fn" | "FnMut" | "FnOnce") {
+            if let Type::Tuple(parameters) = &source.types[path.args[0usize]].kind { inputs = Some(parameters.clone()); }
+        }
+        if let Some(inputs) = inputs { self.callable(&inputs, path.args[1usize], inner, &mut places); }
+        else { for argument in &path.args { self.read(*argument, inner, false, &mut places); } }
+        let mut bindings = Vec::new();
+        for binding in &path.bindings {
+            let mut found = Vec::new();
+            self.read(binding.value, inner, false, &mut found);
+            bindings.push((binding.name.clone(), found));
+        }
+        let term = bound_type(source, bound, subject, env, terms)?;
+        Ok(Some(Requirement { subject, bound: plain_trait_term(terms, term), places, bindings, span: node.span }))
+    }
+
+    /// The bounds of one declaration, all of them given.
+    fn promises(&mut self, parameters: &[GenericParam], predicates: &[WherePredicate], scope: usize,
+        env: &BTreeMap<String, usize>, terms: &mut Vec<Term>, found: &mut Vec<Requirement>) -> Result<(), Diagnostic> {
+        for (subject, written, bound) in written_bounds(self.source, parameters, predicates, env, terms)? {
+            self.promise(subject, written, bound, scope, env, terms, found)?;
+        }
+        Ok(())
+    }
+
+    /// A bound that is given, and those of its supertraits.
+    fn promise(&mut self, subject: usize, written: Option<TypeId>, first: TypeId, scope: usize,
+        env: &BTreeMap<String, usize>, terms: &mut Vec<Term>, found: &mut Vec<Requirement>) -> Result<(), Diagnostic> {
+        let source = self.source;
+        let outer: Vec<(String, Vec<Place>)> = Vec::new();
+        let above: Vec<usize> = Vec::new();
+        let mut pending = vec![(first, scope, env.clone(), outer, above)];
+        while let Some((bound, scope, env, outer, above)) = pending.pop() {
+            let Some(mut given) = self.requirement(subject, written, bound, scope, &env, terms)? else { continue; };
+            // A bound names a member of its supertraits as its own.
+            for binding in outer {
+                let binding: (String, Vec<Place>) = binding;
+                if !given.bindings.iter().any(|own: &(String, Vec<Place>)| own.0 == binding.0) { given.bindings.push(binding); }
+            }
+            match terms[given.bound].clone() {
+                Term::Named(name, arguments) => {
+                    let parents: Vec<String> = match name.as_str() {
+                        "Fn" => vec!["FnMut".to_string(), "FnOnce".to_string()],
+                        "FnMut" => vec!["FnOnce".to_string()],
+                        _ => Vec::new(),
+                    };
+                    for parent in parents {
+                        let mut weaker = given.clone();
+                        weaker.bound = push(terms, Term::Named(parent, arguments.clone()));
+                        found.push(weaker);
+                    }
+                }
+                Term::DeclaredTrait(index, arguments) => {
+                    let declaration = &source.traits[index];
+                    if declaration.generics.len() == arguments.len() && !above.contains(&index) {
+                        let Type::Path(path) = &source.types[bound].kind else { unreachable!() };
+                        let mut names = Scope::default();
+                        if let Some(written) = source.trait_applications.get(&bound) {
+                            for (parameter, name) in source.trait_lifetime_parameters(index).iter().zip(written) {
+                                let Some(region) = self.region(scope, name.as_str(), bound, 0usize, false) else { continue; };
+                                names.lifetimes.insert(parameter.name.clone(), region);
+                            }
+                        }
+                        let mut inner: BTreeMap<String, usize> = BTreeMap::new();
+                        inner.insert("Self".to_string(), subject);
+                        for (position, parameter) in declaration.generics.iter().enumerate() {
+                            inner.insert(parameter.name.clone(), arguments[position]);
+                            if let Some(ty) = path.args.get(position) {
+                                names.types.insert(parameter.name.clone(), (*ty, scope, false));
+                            }
+                        }
+                        let names = self.scope(names);
+                        let mut above = above;
+                        above.push(index);
+                        for parent in &declaration.bounds {
+                            pending.push((*parent, names, inner.clone(), given.bindings.clone(), above.clone()));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            found.push(given);
+        }
+        Ok(())
+    }
+}
+
+/// The subject of each bound, its type where one is written, and the bound.
+fn written_bounds(source: &Program, parameters: &[GenericParam], predicates: &[WherePredicate],
+    env: &BTreeMap<String, usize>, terms: &mut Vec<Term>) -> Result<Vec<(usize, Option<TypeId>, TypeId)>, Diagnostic> {
+    let mut found: Vec<(usize, Option<TypeId>, TypeId)> = Vec::new();
+    for parameter in parameters {
+        if parameter.lifetime { continue; }
+        let Some(subject) = env.get(&parameter.name).copied() else { continue; };
+        for bound in &parameter.bounds { found.push((subject, None, *bound)); }
+    }
+    for predicate in predicates {
+        let subject = signature_type(source, predicate.target, env, terms)?;
+        for bound in &predicate.bounds { found.push((subject, Some(predicate.target), *bound)); }
+    }
+    Ok(found)
+}
+
+/// Whether a given bound has the lifetimes a wanted one asks for.
+fn answers(given: &[Place], wanted: &[Place], known: &Orders) -> bool {
+    // One side reaches a lifetime through a projection that is not resolved here.
+    if given.len() != wanted.len() { return true; }
+    stands_for(given, wanted) && given.iter().zip(wanted).all(|(given, wanted): (&Place, &Place)| {
+        matches!(given.region, Region::Bound(_)) || matches!(wanted.region, Region::Bound(_))
+            || reaches(known, &given.region, &wanted.region) && reaches(known, &wanted.region, &given.region)
+    })
+}
+
+/// The same for the associated types that both bounds give a value.
+fn bindings_answer(given: &[(String, Vec<Place>)], wanted: &[(String, Vec<Place>)], known: &Orders) -> bool {
+    for asked in wanted {
+        for own in given {
+            if own.0 == asked.0 && !answers(&own.1, &asked.1, known) { return false; }
+        }
+    }
+    true
 }
 
 /// The names of the implementation's header, for both signatures.
@@ -493,7 +665,7 @@ fn header(source: &Program, implementation: &Impl) -> Scope {
 }
 
 fn reader<'a>(source: &'a Program, implementation: &'a Impl, trait_ty: TypeId, owner: usize,
-    function: &Function, given: bool) -> Reader<'a> {
+    function: &Function, given: bool, early: &[(String, String)]) -> Reader<'a> {
     let first = header(source, implementation);
     let mut method = first.clone();
     method.method = true;
@@ -517,8 +689,10 @@ fn reader<'a>(source: &'a Program, implementation: &'a Impl, trait_ty: TypeId, o
     }
     for parameter in &function.generics {
         if !parameter.lifetime { continue; }
-        let name = parameter.name.clone();
-        method.lifetimes.insert(name.clone(), if given { Region::Given(name) } else { Region::Free(name) });
+        let name: String = parameter.name.clone();
+        let paired = early.iter().find(|pair: &&(String, String)| pair.0.as_str() == name.as_str());
+        method.lifetimes.insert(name.clone(), if let Some(pair) = paired { Region::Given(pair.1.clone()) }
+            else if given { Region::Given(name) } else { Region::Free(name) });
     }
     Reader { source, implementation, owner, given, scopes: vec![first, method], fresh: 0usize, lent: None, orders: Orders::new() }
 }
@@ -617,16 +791,20 @@ fn declared(source: &Program, parameters: &[GenericParam], header: bool, known: 
 }
 
 pub(super) fn check(source: &Program, implementation: &Impl, trait_ty: TypeId, owner: usize,
-    actual: &Function, expected: &Function) -> Result<(), Diagnostic> {
-    let mut promised = reader(source, implementation, trait_ty, owner, expected, true);
+    actual: &Function, expected: &Function, aenv: &BTreeMap<String, usize>, eenv: &BTreeMap<String, usize>,
+    terms: &mut Vec<Term>) -> Result<(), Diagnostic> {
+    let mut early: Vec<(String, String)> = Vec::new();
+    let none: Vec<(String, String)> = Vec::new();
+    for pair in chosen_early(source, actual).into_iter().zip(chosen_early(source, expected)) { early.push(pair); }
+    let mut promised = reader(source, implementation, trait_ty, owner, expected, true, &none);
     let given = signature(&mut promised, expected);
-    let mut provided = reader(source, implementation, trait_ty, owner, actual, false);
+    let mut provided = reader(source, implementation, trait_ty, owner, actual, false, &early);
     let found = signature(&mut provided, actual);
     // What the header says of its own lifetimes holds in both.
     let mut around = Vec::new();
     promised.read(implementation.target, 0usize, false, &mut around);
     promised.read(trait_ty, 0usize, false, &mut around);
-    let mut known = promised.orders;
+    let mut known: Orders = promised.orders.clone();
     declared(source, &implementation.generics, true, &mut known);
     declared(source, &expected.generics, false, &mut known);
     let mut asked = Orders::new();
@@ -661,6 +839,33 @@ pub(super) fn check(source: &Program, implementation: &Impl, trait_ty: TypeId, o
     if !holds(&asked, &known) {
         return Err(Diagnostic::new(actual.span, "E_TRAIT",
             "implementation method needs a lifetime relation that its trait does not promise"));
+    }
+    let mut wanted: Vec<Requirement> = Vec::new();
+    for (subject, written, bound) in written_bounds(source, &actual.generics, &actual.predicates, aenv, terms)? {
+        let Some(asked) = provided.requirement(subject, written, bound, 1usize, aenv, terms)? else { continue; };
+        if !asked.places.is_empty() || !asked.bindings.is_empty() { wanted.push(asked); }
+    }
+    if wanted.is_empty() { return Ok(()); }
+    let mut given: Vec<Requirement> = Vec::new();
+    let declaration = &source.traits[owner];
+    promised.promises(&expected.generics, &expected.predicates, 1usize, eenv, terms, &mut given)?;
+    promised.promises(&declaration.generics, &declaration.predicates, 1usize, eenv, terms, &mut given)?;
+    promised.promises(&implementation.generics, &implementation.predicates, 0usize, aenv, terms, &mut given)?;
+    for asked in &wanted {
+        // That the bound holds at all is proved with the types. Where nothing
+        // given names its trait, an implementation shows it.
+        let mut named = false;
+        let mut met = false;
+        for candidate in &given {
+            if !equivalent(terms, candidate.subject, asked.subject) || !equivalent(terms, candidate.bound, asked.bound) { continue; }
+            named = true;
+            met = met || answers(&candidate.places, &asked.places, &known)
+                && bindings_answer(&candidate.bindings, &asked.bindings, &known);
+        }
+        if named && !met {
+            return Err(Diagnostic::new(asked.span, "E_TRAIT",
+                "implementation method bound has another lifetime than the bound of its trait"));
+        }
     }
     Ok(())
 }
