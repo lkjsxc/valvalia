@@ -40,6 +40,52 @@ pub(crate) fn static_bound(source: &Program, parameter: &GenericParam) -> Option
     None
 }
 
+/// Whether a trait, or one that it has as a parent, is declared `trait Kept: 'static`.
+fn static_trait(source: &Program, bound: TypeId) -> bool {
+    let Type::Path(path) = &source.types[bound].kind else { return false; };
+    let Some(owner) = bound_identity(source, path).declaration() else { return false; };
+    dyn_traits::closure(source, owner).iter().any(|member: &usize| !source.traits[*member].statics.is_empty())
+}
+
+/// Whether the declaration of a type parameter makes it 'static, itself or by a trait.
+fn declared_static(source: &Program, parameter: &GenericParam) -> bool {
+    static_bound(source, parameter).is_some() || parameter.bounds.iter().any(|bound: &TypeId| static_trait(source, *bound))
+}
+
+/// An implementation of `trait Kept: 'static` is for a type without lifetimes, whose
+/// own parameters are 'static.
+fn static_target(source: &Program, implementation: &Impl) -> Result<(), Diagnostic> {
+    if !implementation.trait_ty.is_some_and(|ty: TypeId| static_trait(source, ty)) { return Ok(()); }
+    let around = header(source, implementation);
+    // A callable binds the lifetimes of its own types, except those of the implementation.
+    let mut pending = vec![(implementation.target, false)];
+    while let Some((ty, called)) = pending.pop() {
+        let node = &source.types[ty];
+        let name = match &node.kind {
+            Type::Ref { lifetime, .. } => Some(lifetime.clone()),
+            _ => lifetime(source, ty),
+        };
+        if let Some(name) = name {
+            let mut free = !called;
+            for parameter in &implementation.generics { if parameter.lifetime && parameter.name == name { free = true; } }
+            if free {
+                return Err(Diagnostic::new(node.span, "E_BORROW", "the trait is declared 'static and has no implementation for a type with views"));
+            }
+        }
+        let called = called || matches!(&node.kind, Type::Function { .. } | Type::Dyn(_));
+        for child in type_children(source, ty) { pending.push((child, called)); }
+    }
+    for name in written(source, implementation.target, true) {
+        for parameter in &implementation.generics {
+            if parameter.lifetime || parameter.constant || parameter.name != name { continue; }
+            if !declared_static(source, parameter) && !gives(source, &around, &name) {
+                return Err(Diagnostic::new(parameter.span, "E_BORROW", &format!("{name} needs the bound 'static that the trait declares")));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The bounds that name a lifetime of the caller.
 fn regional(source: &Program, function: usize) -> Vec<(String, String, Span)> {
     let mut result = declared(source, function);
@@ -167,7 +213,7 @@ fn repeated(source: &Program, types: &[TypeId], generics: &[GenericParam], aroun
             for name in written(source, argument, true) {
                 for parameter in generics {
                     if parameter.lifetime || parameter.constant || parameter.name != name { continue; }
-                    if static_bound(source, parameter).is_none() && !gives(source, around, &name) {
+                    if !declared_static(source, parameter) && !gives(source, around, &name) {
                         return Err(Diagnostic::new(source.types[ty].span, "E_BORROW", &format!(
                             "{name} needs the bound 'static that this type declares")));
                     }
@@ -299,6 +345,7 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
         let mut values = Vec::new();
         for associated in &definition.associated { if let Some(value) = associated.value { values.push(value); } }
         repeated(source, &values, &definition.generics, &header(source, definition))?;
+        static_target(source, definition)?;
     }
     for (index, function) in source.functions.iter().enumerate() {
         reject_predicates(source, &function.predicates, "nonparameter where targets")?;

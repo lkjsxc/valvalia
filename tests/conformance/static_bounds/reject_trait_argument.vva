@@ -1,0 +1,6 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false}
+trait Named: 'static { fn name(&self) -> usize; }
+struct Pair<T>(T, T);
+impl<T: 'static> Named for Pair<T> { fn name(&self) -> usize { 2 } }
+fn main() -> usize { let value = 5i64; Pair(&value, &value).name() }

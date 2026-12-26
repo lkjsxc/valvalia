@@ -111,7 +111,7 @@ fn check_trait(source: &Program, owner: usize, position: usize, span: Span) -> R
     let name = declaration.generics[position].name.as_str();
     if !standard_operator(source, owner, position)
         && (!declaration.associated.is_empty() || !declaration.constants.is_empty()
-            || !declaration.bounds.iter().all(|bound| sized(source, *bound)) || !declaration.predicates.is_empty()
+            || !declaration.bounds.iter().all(|bound| sized(source, *bound)) || !declaration.statics.is_empty() || !declaration.predicates.is_empty()
             || declaration.generics.iter().any(|p: &GenericParam| !p.bounds.is_empty() || p.default.is_some())) {
         return Err(Diagnostic::new(span, "E_UNSUPPORTED",
             "regional trait arguments require independent trait parameters and no associated members or supertraits"));

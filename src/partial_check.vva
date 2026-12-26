@@ -1053,7 +1053,7 @@ impl<'a> Inspector<'a> {
             written: declaration.name.clone(), result: trace.result, reads: trace.reads,
             import_site: None, pattern_site: false, block_site: None, declaration_site: Some(a::Item::Trait(owner)) });
         if (!plan.nominal_mode && (!declaration.generics.is_empty() || !declaration.predicates.is_empty()))
-            || !declaration.constants.is_empty()
+            || !declaration.constants.is_empty() || !declaration.statics.is_empty()
             || self.program.macro_expansions.iter().any(|origin| origin.items.contains(&item)) {
             return Err(self.boundary("trait declaration needs additional contracts"));
         }
@@ -1667,7 +1667,7 @@ impl<'a> Inspector<'a> {
             TraitIdentity::Declared(index) => {
                 let declaration = &self.program.traits[*index];
                 let item = a::Item::Trait(*index);
-                if !declaration.predicates.is_empty() || !declaration.bounds.is_empty()
+                if !declaration.predicates.is_empty() || !declaration.bounds.is_empty() || !declaration.statics.is_empty()
                     || !declaration.associated.is_empty() || !declaration.constants.is_empty()
                     || self.program.macro_expansions.iter().any(|origin| origin.items.contains(&item))
                     || declaration.generics.len() != arguments.len() || declaration.generics.iter().any(|parameter|
@@ -1935,7 +1935,7 @@ impl<'a> Inspector<'a> {
         let declaration = &self.program.traits[owner];
         let function = &self.program.functions[index];
         if !declaration.generics.is_empty() || !declaration.predicates.is_empty()
-            || !declaration.bounds.is_empty() || !declaration.constants.is_empty()
+            || !declaration.bounds.is_empty() || !declaration.statics.is_empty() || !declaration.constants.is_empty()
             || function.const_qualified || !function.generics.is_empty()
             || !function.predicates.is_empty() || !function.outlives.is_empty()
             || function.body.is_none() {
@@ -2664,7 +2664,7 @@ fn replay_trait_default(source: &SourceReport, original: &a::Program,
     let next = &mut projected.traits[id];
     if next.name != declaration.name || next.module != declaration.module || next.span != declaration.span
         || next.generics != declaration.generics || next.predicates != declaration.predicates
-        || next.bounds != declaration.bounds || next.associated != declaration.associated
+        || next.bounds != declaration.bounds || next.statics != declaration.statics || next.associated != declaration.associated
         || next.constants != declaration.constants || next.methods.len() != members.len() {
         return Err("authored trait header or associated contracts changed during replay".to_string());
     }

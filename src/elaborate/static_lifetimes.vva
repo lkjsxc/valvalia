@@ -72,6 +72,7 @@ pub(super) fn annotations(source: &a::Program) -> Result<()> {
     // A call proves `T: 'static` of its arguments, and each use of a type of its own, in type_outlives.
     for record in &source.structs { bounds(source, &record.generics, &mut outputs); }
     for item in &source.enums { bounds(source, &item.generics, &mut outputs); }
+    for declaration in &source.traits { for bound in &declaration.statics { outputs[*bound] = true; } }
     for function in &source.functions { bounds(source, &function.generics, &mut outputs); }
     for implementation in &source.impls { bounds(source, &implementation.generics, &mut outputs); }
     while let Some(id) = pending.pop() {

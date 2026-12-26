@@ -27,13 +27,31 @@ impl Compiler<'_> {
             name.as_str() == parameter && self.declared_outlives(index, long, short))
     }
     fn proves_type_region(&self, ty: usize, required: &Region) -> bool {
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
+        self.proves_region(ty, required, &mut seen)
+    }
+    fn proves_region(&self, ty: usize, required: &Region, seen: &mut BTreeSet<usize>) -> bool {
         let Some(contracts) = &self.contracts else { return false; };
-        let Some(assumed) = contracts.type_outlives.get(&ty) else { return false; };
-        for long in assumed {
-            if long.name == "'static" || long == required { return true; }
-            if long.scope == required.scope && self.declared_outlives(long.scope, &long.name, &required.name) {
-                return true;
+        if !seen.insert(ty) { return false; }
+        if let Some(assumed) = contracts.type_outlives.get(&ty) {
+            for long in assumed {
+                if long.name == "'static" || long == required { return true; }
+                if long.scope == required.scope && self.declared_outlives(long.scope, &long.name, &required.name) {
+                    return true;
+                }
             }
+        }
+        if required.name != "'static" { return false; }
+        // `<T as Source<A>>::Item` is 'static where T and A are.
+        for ((receiver, identity), members) in &contracts.traits {
+            if identity.region().is_some() || !members.values().any(|member: &usize| *member == ty) { continue; }
+            let mut parts = identity.arguments();
+            parts.push(*receiver);
+            let mut proved = true;
+            for part in parts {
+                if self.has_view(part) || self.depends_on_rigid(part) && !self.proves_region(part, required, seen) { proved = false; break; }
+            }
+            if proved { return true; }
         }
         false
     }
@@ -150,7 +168,11 @@ impl Compiler<'_> {
     /// A trait's implementation declared `T: 'static` is selected without regard to
     /// the bound, as in Rust, and its arguments are checked with those of the types.
     pub(super) fn select_static(&mut self, implementation: usize, substitutions: &BTreeMap<String, usize>) {
-        if self.source.impls[implementation].trait_ty.is_none() { return; }
+        let Some(trait_ty) = self.source.impls[implementation].trait_ty else { return; };
+        if let (a::Type::Path(path), Some(receiver)) = (&self.source.types[trait_ty].kind, substitutions.get(&"Self".to_string()).copied()) {
+            let identity = crate::generics::bound_identity(self.source, path);
+            self.static_receiver(receiver, &identity);
+        }
         for parameter in &self.source.impls[implementation].generics {
             if parameter.lifetime || parameter.constant { continue; }
             let Some(span) = crate::generics::type_outlives::static_bound(self.source, parameter) else { continue; };
@@ -177,6 +199,14 @@ impl Compiler<'_> {
             self.stored(ty, &mut pending);
         }
         for ty in found { self.assume_type_outlives(ty, "'static"); }
+    }
+
+    /// `trait Kept: 'static` asks the bound of whatever has the trait.
+    pub(super) fn static_receiver(&mut self, ty: usize, bound: &crate::generics::TraitIdentity) {
+        let Some(owner) = bound.declaration() else { return; };
+        let Some(written) = self.source.traits[owner].statics.first() else { return; };
+        let span = self.source.types[*written].span;
+        self.static_types.insert((ty, "Self".to_string()), span);
     }
 
     /// Well-formed &'a T and &'a mut T inputs imply T: 'a independently of

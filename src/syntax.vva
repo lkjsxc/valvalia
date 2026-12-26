@@ -4112,6 +4112,12 @@ impl Parser {
             };
             if own { bounds.extend_from_slice(&predicate.bounds); } else { predicates.push(predicate); }
         }
+        let mut statics = Vec::new();
+        let mut parents = Vec::new();
+        for bound in bounds {
+            if matches!(&self.program.types[bound].kind, Type::Path(path) if path.name == "'static") { statics.push(bound); }
+            else { parents.push(bound); }
+        }
         self.expect("{")?;
         let mut methods = Vec::new();
         let mut associated = Vec::new();
@@ -4137,7 +4143,8 @@ impl Parser {
             module: self.module.clone(),
             generics,
             predicates,
-            bounds,
+            bounds: parents,
+            statics,
             methods,
             associated,
             constants,

@@ -1036,6 +1036,7 @@ impl Compiler<'_> {
             if let Some(trait_index) = trait_index {
                 let declaration = self.source.traits[trait_index].clone();
                 let environment = self.trait_environment(ty, &identity);
+                if !declaration.statics.is_empty() { self.assume_type_outlives(ty, "'static"); }
                 for bound in &declaration.bounds {
                     pending.push((*bound, environment.clone()));
                 }
@@ -1191,6 +1192,7 @@ impl Compiler<'_> {
         // Introduce every parameter and Self contract before checking a trait
         // argument that names a sibling parameter or Self.
         // A parent such as B<Self::K> waits for the one that declares K.
+        if !declaration.statics.is_empty() { self.assume_type_outlives(self_ty, "'static"); }
         let mut parents = declaration.bounds.clone();
         while !parents.is_empty() {
             let before = parents.len();

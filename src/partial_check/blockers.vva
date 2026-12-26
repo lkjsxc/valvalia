@@ -297,7 +297,7 @@ fn survey_trait_contract(inspector: &Inspector<'_>, facts: &mut Facts, owner: us
         return;
     }
     survey_overlaps(inspector, facts, declaration.span, &contract);
-    if !declaration.generics.is_empty() || !declaration.predicates.is_empty() || !declaration.constants.is_empty() {
+    if !declaration.generics.is_empty() || !declaration.predicates.is_empty() || !declaration.constants.is_empty() || !declaration.statics.is_empty() {
         survey_boundary(inspector, facts, declaration.span, &contract, "trait declaration needs additional contracts");
     }
     let mut plan = nominal_probe();

@@ -2852,9 +2852,14 @@ change what a call selects; for `Drop` and the marker traits the type must decla
 [no argument with views](../tests/conformance/static_bounds/reject_header_view.vva), also none with static ones,
 which Rust accepts.
 
-This subset does not admit type-outlives bounds on alias or
-[trait](../tests/conformance/fail/type_outlives_static_boundary.vva) headers, associated family parameters or
-nonparameter where targets, nor named ones on nominal or trait implementation headers and trait methods. Anonymous type-outlives bounds remain
+[`trait Named: 'static`](../tests/conformance/static_bounds/traits.vva) gives the bound to each type that has the trait.
+An implementation of it is for a type
+[without references or lifetimes](../tests/conformance/static_bounds/reject_trait_view.vva), whose
+[parameters are 'static](../tests/conformance/static_bounds/reject_trait_parameter.vva).
+
+This subset does not admit type-outlives bounds on alias headers,
+[associated types](../tests/conformance/fail/type_outlives_static_boundary.vva), associated family parameters or
+nonparameter where targets, nor named ones on nominal, trait or trait implementation headers and trait methods. Anonymous type-outlives bounds remain
 located refusals. For a bound that the signature does not imply, written regions in
 nominal arguments, function-pointer inputs, invariant nested input storage and
 [ordinary result lifetimes](../tests/conformance/fail/type_outlives_result_boundary.vva)
