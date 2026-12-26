@@ -9,7 +9,7 @@ fn associated_initializer(source: &Program, names: &crate::resolve::Resolver<'_>
     while let Some(expression) = pending.pop() {
         let node = &source.exprs[expression];
         match &node.kind {
-            Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::Char(_) => continue,
+            Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::Char(_) | Expr::String(_) => continue,
             Expr::Unary { op, value } if op == "-" && matches!(&source.exprs[*value].kind, Expr::Int(_)) => continue,
             Expr::Tuple(items) => {
                 pending.extend_from_slice(items);

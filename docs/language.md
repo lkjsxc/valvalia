@@ -409,7 +409,8 @@ members. A value path such as `Ready::EMPTY` selects the member of that exact
 nominal declaration and checks its visibility. An import can rename the owning
 type, and `Self::EMPTY` works within its inherent implementations. `Self` in the
 constant's annotation or constructor denotes the owning type. Initializers admit
-scalar literals, tuples, data constructors and paths to other inherent constants.
+scalar literals, string literals, tuples, data constructors and paths to other inherent constants.
+A string literal supplies a shared view of immutable program data.
 The initializer checks in its declaring module even when unused. Cycles are
 rejected. Each use constructs the value with ordinary IR, including inside a
 const function. The catalog records value identities such as `value@Ready::EMPTY`.
@@ -418,7 +419,11 @@ A nongeneric trait may require a constant with an exact declared type, including
 primitive or nongeneric nominal implementation must supply
 that member once, with the same type. A fully qualified value path such as
 `<Ready as Flag>::EMPTY` selects the exact receiver and trait; unrelated traits
-or receivers with the same member spelling remain distinct. Implementation
+or receivers with the same member spelling remain distinct. A concrete nominal
+type can name a [constant of one visible trait](../tests/conformance/trait_resolution/constant_text.vva)
+as `Ready::LABEL`. An inherent member takes precedence. With
+[two matching traits](../tests/conformance/trait_resolution/reject_constant_text_ambiguous.vva)
+the path must name the trait. Implementation
 constants have the trait's member visibility and may not add `pub`. Their inert
 initializers use the same ordinary IR and cycle checks as inherent constants,
 including paths to other accepted associated constants. No evaluator or IR
@@ -432,7 +437,8 @@ the qualified form `<A as Alphabet>::BASE`, including in a
 [`const fn`](../tests/conformance/trait_resolution/const_function_member.vva).
 The definition checks the read against
 the declared bound, and each instance uses its implementation's constant through
-the same ordinary IR; a missing bound or implementation is `E_TRAIT`.
+the same ordinary IR. A [borrowed constant value](../tests/conformance/trait_resolution/bound_constant_text.vva)
+retains its static origin. A missing bound or implementation is `E_TRAIT`.
 [Cases](../tests/conformance/trait_resolution/).
 Trait constant defaults, constants in generic implementations, type-relative
 selection such as `A::BASE`, type-alias owners, type-level uses, constant patterns
