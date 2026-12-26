@@ -1,0 +1,10 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+// Pair adds only where its elements do.
+use std::ops::Add;
+struct Pair<T> { x: T }
+impl<T: Add<Output = T>> Add for Pair<T> { type Output = Pair<T>; fn add(self, other: Pair<T>) -> Pair<T> { Pair { x: self.x + other.x } } }
+pub fn probe() -> u64 {
+    let sum = Pair { x: true } + Pair { x: false };
+    if sum.x { 1 } else { 0 }
+}

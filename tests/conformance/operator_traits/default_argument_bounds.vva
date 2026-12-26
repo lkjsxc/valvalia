@@ -1,0 +1,49 @@
+// expect: value 127
+// witness: {}
+// A bound that leaves out an argument with a default asks for the default, also
+// where it is a prerequisite of an implementation or a supertrait.
+use std::ops::{Add, AddAssign, Neg};
+
+#[derive(Clone, Copy, PartialEq)]
+struct Pair<T> { x: T, y: T }
+impl<T: Add<Output = T>> Add for Pair<T> {
+    type Output = Pair<T>;
+    fn add(self, other: Pair<T>) -> Pair<T> { Pair { x: self.x + other.x, y: self.y + other.y } }
+}
+impl<T> AddAssign for Pair<T> where T: AddAssign {
+    fn add_assign(&mut self, other: Pair<T>) { self.x += other.x; self.y += other.y; }
+}
+
+struct Label(String);
+impl Add for Label { type Output = Label; fn add(self, other: Label) -> Label { Label(format!("{}{}", self.0, other.0)) } }
+impl Neg for Label { type Output = Label; fn neg(self) -> Label { Label(format!("-{}", self.0)) } }
+trait Decorate: Sized + Add<Output = Self> + Neg<Output = Self> { fn decorate(self, other: Self) -> Self { -(self + other) } }
+impl Decorate for Label {}
+
+trait Near<Other = Self> { fn near(&self, other: &Other) -> bool; }
+impl Near for i32 { fn near(&self, other: &i32) -> bool { *self - *other < 2 && *other - *self < 2 } }
+struct Row<T>(T);
+impl<T: Near> Near for Row<T> { fn near(&self, other: &Row<T>) -> bool { self.0.near(&other.0) } }
+fn close<T: Near>(left: &T, right: &T) -> bool { left.near(right) }
+
+trait Scale<By = i32> { fn scale(&self, by: By) -> i32; }
+impl Scale for i32 { fn scale(&self, by: i32) -> i32 { *self * by } }
+trait Double: Scale { fn double(&self) -> i32 { self.scale(2) } }
+impl Double for i32 {}
+fn twice<T: Double>(value: &T) -> i32 { value.double() + value.scale(1) }
+
+pub fn probe() -> u64 {
+    let mut bits = 0u64;
+    let sum = Pair { x: 1i32, y: 2 } + Pair { x: 3, y: 4 };
+    if sum == (Pair { x: 4, y: 6 }) { bits += 1; }
+    let nested = Pair { x: Pair { x: 1.5f64, y: 1.0 }, y: Pair { x: 0.0, y: 0.5 } };
+    if (nested + nested).x.x == 3.0 { bits += 2; }
+    let mut total = Pair { x: 1u8, y: 2 };
+    total += Pair { x: 5, y: 5 };
+    if total.x == 6 && total.y == 7 { bits += 4; }
+    if Label("a".to_string()).decorate(Label("b".to_string())).0 == "-ab" { bits += 8; }
+    if close(&Row(3), &Row(4)) { bits += 16; }
+    if !close(&Row(Row(3)), &Row(Row(5))) { bits += 32; }
+    if twice(&7) == 21 { bits += 64; }
+    bits
+}
