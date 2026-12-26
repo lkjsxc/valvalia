@@ -70,14 +70,12 @@ impl Compiler<'_> {
         self.functions.push(ir::Function { requires: signature.requires.clone(), ensures: signature.ensures.clone(), authority: Some(bound.clone()), file: bound.file,
             name, params: signature.params, result: signature.result,
             return_source: signature.return_source, test: false, locals, body });
-        if self.return_inference.contains(&target) {
-            self.return_inference.insert(index);
-            let fallback: Option<Vec<ir::ReturnLeaf>> = match self.return_fallbacks.get(&target) {
-                Some(leaves) => Some(leaves.clone()),
-                None => None,
-            };
-            if let Some(fallback) = fallback { self.return_fallbacks.insert(index, fallback); }
-        }
+        if self.return_inference.contains(&target) { self.return_inference.insert(index); }
+        let fallback: Option<Vec<ir::ReturnLeaf>> = match self.return_fallbacks.get(&target) {
+            Some(leaves) => Some(leaves.clone()),
+            None => None,
+        };
+        if let Some(fallback) = fallback { self.return_fallbacks.insert(index, fallback); }
         Ok(index)
     }
 

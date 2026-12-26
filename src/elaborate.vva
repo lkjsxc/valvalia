@@ -147,8 +147,9 @@ enum PendingFunction {
 }
 /// What a body's inferred result contract keeps from its signature: a wider
 /// bound for a body that the first one refuses, and the inputs it cannot drop.
+/// A `declared` result stays as it is, and only stores have a wider bound.
 #[derive(Clone, Default)]
-struct Inferred { fallback: Vec<ir::ReturnLeaf>, named: Vec<ir::ReturnLeaf> }
+struct Inferred { fallback: Vec<ir::ReturnLeaf>, named: Vec<ir::ReturnLeaf>, declared: bool }
 
 struct Compiler<'a> {
     source: &'a a::Program,
@@ -1447,12 +1448,15 @@ impl Compiler<'_> {
     ) -> Result<(Option<ir::ReturnSource>, Option<Inferred>)> {
         let (previous, infer) = self.result_contract(source_index, source, locals, result, substitutions)?;
         let previous = self.with_static_fields(source_index, source, locals, result, previous);
-        let own = substitutions.get(&"Self".to_string()).copied();
-        Ok((self.store_contract(source_index, source, locals, result, previous, own), infer))
+        let (contract, wider) = self.store_contract(source_index, source, locals, result, previous, substitutions);
+        if wider.is_empty() { return Ok((contract, infer)); }
+        let mut inferred = infer.unwrap_or(Inferred { fallback: Vec::new(), named: Vec::new(), declared: true });
+        inferred.fallback.extend_from_slice(&wider);
+        Ok((contract, Some(inferred)))
     }
     fn infer_returns(&mut self, id: usize, inferred: Option<Inferred>) {
-        let Some(Inferred { fallback, named }) = inferred else { return; };
-        self.return_inference.insert(id);
+        let Some(Inferred { fallback, named, declared }) = inferred else { return; };
+        if !declared { self.return_inference.insert(id); }
         if !fallback.is_empty() { self.return_fallbacks.insert(id, fallback); }
         if !named.is_empty() { self.return_named.insert(id, named); }
     }

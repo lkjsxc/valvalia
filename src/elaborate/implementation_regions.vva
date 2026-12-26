@@ -153,6 +153,17 @@ impl MemberRegions {
         reached.contains(&STATIC) || wanted.iter().any(|region| reached.contains(region))
     }
 
+    /// Whether an input view itself ends before the region that a store needs.
+    /// The views behind it may still supply it. An unread label proves nothing.
+    pub(super) fn apart(&self, input: &Label, stored: &Label) -> bool {
+        let (Label::Parameter(from, at), Label::Parameter(to, place) | Label::Associated(to, place)) = (input, stored)
+            else { return false; };
+        let Some(Held { own: held, .. }) = self.views.get(from).and_then(|views| views.get(at)) else { return false; };
+        let Some(Held { own: wanted, .. }) = self.views.get(to).and_then(|views| views.get(place)) else { return false; };
+        let reached = self.regions.reached(held);
+        !reached.contains(&STATIC) && !wanted.is_empty() && !wanted.iter().any(|region| reached.contains(region))
+    }
+
     /// Whether the implementation proves that the region of an input outlives
     /// the region of the result. The caller then has to keep both, whatever the
     /// body returns. An unread label proves nothing. Another part of the value

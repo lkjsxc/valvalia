@@ -56,7 +56,17 @@ impl Compiler<'_> {
                 locals.push(ir::Local { name: parameter.name.clone(), ty, mutable: parameter.mutable });
             }
             let result = self.resolve(function.result, &substitution)?;
-            let (mut return_source, _) = self.return_source(*method, &function, &locals, result, &substitution)?;
+            let (mut return_source, inferred) = self.return_source(*method, &function, &locals, result, &substitution)?;
+            // No body stands behind a slot, so it keeps the widest stores.
+            if let (Some(ir::ReturnSource::Leaves(leaves)), Some(inferred)) = (&mut return_source, &inferred) {
+                for wide in &inferred.fallback {
+                    for at in 0usize..leaves.len() {
+                        if wide.store.is_some() && leaves[at].store == wide.store && leaves[at].projections == wide.projections {
+                            leaves[at].origin = wide.origin.clone();
+                        }
+                    }
+                }
+            }
             erase_self_origin(&mut return_source);
             let authority = match super::authority_contracts::source_bound(&function) {
                 Some(bound) => bound.operations, None => Vec::new(),

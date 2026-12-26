@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// The items still view the text, which ends first.
+pub fn probe() -> usize {
+    let mut kept: Vec<&str> = Vec::new();
+    { let text = String::from("one"); let rows = vec![text.as_str()]; kept.extend(rows.iter().copied()); }
+    kept[0].len()
+}

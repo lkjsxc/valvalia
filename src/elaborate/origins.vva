@@ -562,10 +562,14 @@ impl Compiler<'_> {
         (result, exchanged)
     }
 
+    /// The stores that a signature admits, and a wider bound for those that the
+    /// implementations of the actual types narrow: a body can reach what it
+    /// stores less precisely than its signature promises.
     pub(super) fn store_contract(
         &self, source_index: usize, source: &a::Function, locals: &[ir::Local],
-        result: usize, previous: Option<ir::ReturnSource>, own: Option<usize>,
-    ) -> Option<ir::ReturnSource> {
+        result: usize, previous: Option<ir::ReturnSource>, substitutions: &BTreeMap<String, usize>,
+    ) -> (Option<ir::ReturnSource>, Vec<ir::ReturnLeaf>) {
+        let own = substitutions.get(&"Self".to_string()).copied();
         let applications = crate::generics::trait_lifetimes::applications(self.source, source_index);
         // Only exclusive input descriptors can reach external storage.
         if !source.params.iter().enumerate().any(|(index, _)| {
@@ -576,7 +580,7 @@ impl Compiler<'_> {
                     crate::check::reference_paths(&self.types, ty).iter().any(|(_, mutable)| *mutable),
                 _ => false,
             }
-        }) { return previous; }
+        }) { return (previous, Vec::new()); }
         let mut inputs = Vec::new();
         for (index, parameter) in source.params.iter().enumerate() {
             if !self.has_view(locals[index].ty) { continue; }
@@ -589,9 +593,13 @@ impl Compiler<'_> {
         }
         let families = self.families(source_index);
         let mut stores = Vec::new();
+        let mut wider = Vec::new();
+        let mut members: Option<super::implementation_regions::MemberRegions> = None;
+        let mut read = false;
         for (parameter, leaf) in &inputs {
             if !leaf.mutable_storage || leaf.mutable { continue; }
             let mut from = Vec::new();
+            let mut named = Vec::new();
             for (index, other) in &inputs {
                 if parameter == index && leaf.path == other.path { continue; }
                 // A view inside the old referent is a new view only if it
@@ -606,17 +614,56 @@ impl Compiler<'_> {
                 let same = !(parameter == index && other.mutable_storage)
                     && (other.label == leaf.label || self.label_outlives(source_index, &other.label, &leaf.label)
                         && self.holds(self.leaf_type(locals[*index].ty, &other.path), self.leaf_type(locals[*parameter].ty, &leaf.path)));
-                if same || families.supplies(&other.label, other.mutable, &leaf.label)
-                    || self.applied_lifetime(&applications, &other.label, &leaf.label) {
-                    from.push(ir::InputLeaf { index: *index, projections: other.path.clone() });
+                let input = ir::InputLeaf { index: *index, projections: other.path.clone() };
+                if same || self.applied_lifetime(&applications, &other.label, &leaf.label) {
+                    named.push(input.clone());
+                    from.push(input);
+                } else if families.supplies(&other.label, other.mutable, &leaf.label) {
+                    if !read {
+                        read = true;
+                        let mut wanted: Vec<Label> = Vec::new();
+                        for (_, stored) in &inputs { if stored.mutable_storage { wanted.push(stored.label.clone()); } }
+                        members = self.member_regions(source_index, source, &wanted, substitutions);
+                    }
+                    // The outer view of an iterator ends before the views behind
+                    // it that become its items. A callable hides the regions, and
+                    // then the body decides, as for a result.
+                    let apart = match &members { Some(members) => members.apart(&other.label, &leaf.label), None => true };
+                    let views = if apart { self.views_behind(locals[*index].ty, &input,
+                        self.leaf_type(locals[*parameter].ty, &leaf.path)) } else { Vec::new() };
+                    if views.is_empty() { named.push(input.clone()); } else { named.extend_from_slice(&views); }
+                    from.push(input);
                 }
             }
             if !from.is_empty() {
+                if named != from {
+                    wider.push(ir::ReturnLeaf { store: Some(*parameter), separated: false,
+                        projections: leaf.path.clone(), origin: ir::LeafOrigin::Inputs { inputs: from, exact: false } });
+                    from = named;
+                }
                 stores.push(ir::ReturnLeaf { store: Some(*parameter), separated: false,
                     projections: leaf.path.clone(), origin: ir::LeafOrigin::Inputs { inputs: from, exact: false } });
             }
         }
-        self.with_stores(locals, result, previous, stores)
+        (self.with_stores(locals, result, previous, stores), wider)
+    }
+
+    /// The shared views stored directly behind an input view that can lead to a
+    /// stored view of type `to`. Nothing is named where an exclusive view lies
+    /// there, for that one stays with its holder.
+    fn views_behind(&self, root: usize, input: &ir::InputLeaf, to: Option<usize>) -> Vec<ir::InputLeaf> {
+        let mut behind = input.projections.clone();
+        behind.push(ir::Projection::Deref);
+        let mut found = Vec::new();
+        let Some(ty) = self.leaf_type(root, &behind) else { return found; };
+        for (path, mutable) in crate::check::reference_paths(&self.types, ty) {
+            let mut whole = behind.clone();
+            whole.extend_from_slice(&path);
+            let class = crate::check::class_path(&self.types, root, &whole);
+            if mutable || class.as_ref() != Some(&whole) { return Vec::new(); }
+            if self.holds(self.leaf_type(root, &whole), to) { found.push(ir::InputLeaf { index: input.index, projections: whole }); }
+        }
+        found
     }
 
     /// Whether a path enters a sealed value whose fields a method of `own` may
@@ -1492,6 +1539,6 @@ impl Compiler<'_> {
                 origin,
             });
         }
-        if widened || taken { Some((mappings, super::Inferred { fallback, named: named_inputs })) } else { None }
+        if widened || taken { Some((mappings, super::Inferred { fallback, named: named_inputs, declared: false })) } else { None }
     }
 }

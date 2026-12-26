@@ -6623,8 +6623,13 @@ fn refined_return_contract(
 
 /// A recursive body or an authored signature keeps its declared results, but it
 /// may store a view that a refined callee now names. Add such views to its
-/// stores if it needs them.
-fn settle_stores(program: &mut Program, index: usize, facts: &TypeFacts) {
+/// stores if it needs them, after the fallback of its own stores.
+fn settle_stores(program: &mut Program, index: usize, facts: &TypeFacts, fallbacks: &BTreeMap<usize, Vec<ReturnLeaf>>) {
+    if fallbacks.contains_key(&index) {
+        let declared = match &program.functions[index].return_source { Some(ReturnSource::Leaves(leaves)) => leaves.clone(), _ => return };
+        if observed_return_contract(program, index, facts, &declared).is_ok() { return; }
+        widen_return(program, index, fallbacks);
+    }
     let declared = program.functions[index].return_source.clone();
     let leaves = match &declared { Some(ReturnSource::Leaves(leaves)) => leaves.clone(), _ => return };
     let Some(wider) = with_stored_views(&program.types, &program.functions[index], &leaves, true, false) else { return; };
@@ -6802,7 +6807,7 @@ pub(crate) fn refine_return_contracts(
             selected.insert(*index);
         }
     }
-    if selected.is_empty() {
+    if selected.is_empty() && fallbacks.is_empty() {
         return Vec::new();
     }
     if let Err(problem) = check_structure(program) {
@@ -6863,7 +6868,7 @@ pub(crate) fn refine_return_contracts(
                     Err(problem) => problems.push(locate_caller(program, index, problem)),
                 }
             } else {
-                settle_stores(program, index, &facts);
+                settle_stores(program, index, &facts, fallbacks);
             }
             if !released.contains(&index) { complete(index, &callers, &mut dependencies, &mut ready); }
         }
@@ -6891,7 +6896,7 @@ pub(crate) fn refine_return_contracts(
         }
     }
     for (index, count) in &dependencies {
-        if *count != 0 && !erased.contains(index) { settle_stores(program, *index, &facts); }
+        if *count != 0 && !erased.contains(index) { settle_stores(program, *index, &facts, fallbacks); }
     }
     problems
 }
@@ -6945,9 +6950,9 @@ fn widen_return(program: &mut Program, index: usize, fallbacks: &BTreeMap<usize,
     let Some(fallback) = fallbacks.get(&index) else { return false; };
     let Some(ReturnSource::Leaves(leaves)) = &mut program.functions[index].return_source else { return false; };
     for at in 0..leaves.len() {
-        if leaves[at].store.is_some() || matches!(leaves[at].origin, LeafOrigin::Taken(_)) { continue; }
+        if matches!(leaves[at].origin, LeafOrigin::Taken(_)) { continue; }
         for wide in fallback {
-            if wide.projections == leaves[at].projections { leaves[at].origin = wide.origin.clone(); }
+            if wide.store == leaves[at].store && wide.projections == leaves[at].projections { leaves[at].origin = wide.origin.clone(); }
         }
     }
     true

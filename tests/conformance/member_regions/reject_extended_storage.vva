@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// Here the items are views of the slice itself.
+fn cells<'a>(rows: &[&'a str]) -> Vec<&'a &'a str> { let mut all = Vec::new(); all.extend(rows.iter()); all }
+pub fn probe() -> usize { cells(&["one"]).len() }
