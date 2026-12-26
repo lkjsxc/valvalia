@@ -23,21 +23,21 @@ fn b_arm(l: &Cell<u64>) { let a=(match 0{_=>N(1,l).c()+t(l,6)})+t(l,7); t(l,8); 
 fn b_if(l: &Cell<u64>) { let a=(if l.get()==0{N(1,l).c()+t(l,6)}else{0})+t(l,7); t(l,8); }
 fn b_unit(l: &Cell<u64>) { {let z=N(2,l);N(1,l).u()} t(l,7); }
 fn b_owned(l: &Cell<u64>) { let a={let z=N(2,l);N(1,l)}.c()+t(l,7); t(l,8); }
-fn log(row: fn(&Cell<u64>)) -> u64 { let l = Cell::new(0u64); row(&l); l.get() }
 pub fn probe() -> u64 {
-    if log(b_tail) != 1278 { return 1; }
-    if log(b_tail_nest) != 126378 { return 2; }
-    if log(b_tail_plain) != 178 { return 3; }
-    if log(b_fn) != 61278 { return 4; }
-    if log(b_fn_match) != 61278 { return 5; }
-    if log(b_closure) != 1278 { return 6; }
-    if log(b_closure_plain) != 6178 { return 7; }
-    if log(b_label) != 1278 { return 8; }
-    if log(b_label_break) != 61278 { return 9; }
-    if log(b_loop_break) != 61278 { return 10; }
-    if log(b_arm) != 6178 { return 11; }
-    if log(b_if) != 6178 { return 12; }
-    if log(b_unit) != 127 { return 13; }
-    if log(b_owned) != 2718 { return 14; }
+    let l = Cell::new(0u64);
+    l.set(0); b_tail(&l); if l.get() != 1278 { return 1; }
+    l.set(0); b_tail_nest(&l); if l.get() != 126378 { return 2; }
+    l.set(0); b_tail_plain(&l); if l.get() != 178 { return 3; }
+    l.set(0); b_fn(&l); if l.get() != 61278 { return 4; }
+    l.set(0); b_fn_match(&l); if l.get() != 61278 { return 5; }
+    l.set(0); b_closure(&l); if l.get() != 1278 { return 6; }
+    l.set(0); b_closure_plain(&l); if l.get() != 6178 { return 7; }
+    l.set(0); b_label(&l); if l.get() != 1278 { return 8; }
+    l.set(0); b_label_break(&l); if l.get() != 61278 { return 9; }
+    l.set(0); b_loop_break(&l); if l.get() != 61278 { return 10; }
+    l.set(0); b_arm(&l); if l.get() != 6178 { return 11; }
+    l.set(0); b_if(&l); if l.get() != 6178 { return 12; }
+    l.set(0); b_unit(&l); if l.get() != 127 { return 13; }
+    l.set(0); b_owned(&l); if l.get() != 2718 { return 14; }
     0
 }
