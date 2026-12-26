@@ -51,6 +51,42 @@ impl<T, U: From<T>> Into<U> for T {
 // The Result question mark converts a differing error through this helper.
 pub fn __valvalia_try_from<E, F: From<E>>(error: E) -> F { F::from(error) }
 
+/// The fixed length did not match the source slice.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TryFromSliceError(());
+impl crate::fmt::Debug for TryFromSliceError {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
+        formatter.write_str("TryFromSliceError(())")
+    }
+}
+impl crate::fmt::Display for TryFromSliceError {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
+        formatter.pad("could not convert slice to array")
+    }
+}
+impl<T, const N: usize> TryFrom<Vec<T>> for [T; N] {
+    type Error = Vec<T>;
+    fn try_from(value: Vec<T>) -> Result<Self, Vec<T>> {
+        if value.len() != N { return Err(value); }
+        let items: [T; N] = Vec::__valvalia_into_array(value);
+        Ok(items)
+    }
+}
+impl<T: Copy, const N: usize> TryFrom<&[T]> for [T; N] {
+    type Error = TryFromSliceError;
+    fn try_from(value: &[T]) -> Result<Self, TryFromSliceError> {
+        if value.len() != N { return Err(TryFromSliceError(())); }
+        let items: [T; N] = crate::sequence::array_from_fn(|index: usize| value[index]);
+        Ok(items)
+    }
+}
+impl<T: Copy, const N: usize> TryFrom<&mut [T]> for [T; N] {
+    type Error = TryFromSliceError;
+    fn try_from(value: &mut [T]) -> Result<Self, TryFromSliceError> {
+        <[T; N] as TryFrom<&[T]>>::try_from(&*value)
+    }
+}
+
 // The lossless byte conversions used by source bit parsers.
 impl From<u8> for i16 {
     fn from(value: u8) -> i16 { value as i16 }
