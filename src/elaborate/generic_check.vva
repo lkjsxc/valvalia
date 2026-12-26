@@ -194,8 +194,12 @@ fn validate_selected(
     }
     let (mut evidence, problems) = verify_batch(source, compiler, definitions, validate_derives,
         unit_prefix, &roots, false)?;
-    if problems.is_empty() || compiler.return_inference.is_empty()
-        || problems.iter().any(|problem| problem.code != "E_BORROW") {
+    // A provisional loan can also leave a scoped result without an
+    // exact storage contract. Recheck both obligations with the actual
+    // returns available. A remaining unsupported operation still fails.
+    if compiler.return_inference.is_empty()
+        || !problems.iter().any(|problem| problem.code == "E_BORROW")
+        || problems.iter().any(|problem| problem.code != "E_BORROW" && problem.code != "E_UNSUPPORTED") {
         return Ok((evidence, problems));
     }
 

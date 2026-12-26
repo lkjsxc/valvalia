@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {}
+struct Word<'a> { text: &'a str }
+struct Dict<'a, 'b> { left: Vec<Word<'a>>, right: Vec<Word<'b>> }
+impl<'a, 'b> Dict<'a, 'b> {
+    fn wrong(&self, key: &str) -> Option<&Word<'a>> {
+        self.right.iter().find(|entry| entry.text == key)
+    }
+}
+pub fn probe() -> usize {
+    let dict = Dict { left: vec![Word { text: "a" }], right: vec![Word { text: "b" }] };
+    dict.wrong("b").unwrap().text.len()
+}
