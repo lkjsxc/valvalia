@@ -1,0 +1,8 @@
+// expect: reject E_UNSUPPORTED
+// witness: {}
+struct Size { n: usize }
+impl Size {
+    fn new(n: usize) -> Self { Self { n } }
+}
+static SIZE: Size = Size::new(4);
+pub fn probe() -> usize { SIZE.n }
