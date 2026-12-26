@@ -1309,6 +1309,33 @@ impl Infer<'_, '_> {
         }
         false
     }
+    /// A later use of a local can constrain its type parameters, but cannot
+    /// turn an earlier box constructor into a new coercion site. The open
+    /// component can be the box itself (Some(boxed)) or its pointee (Box<T>).
+    fn earlier_box_input(&self, value: Variable, before: usize) -> bool {
+        if before == 0 || !self.definition.nodes[self.definition.root(value)].named { return false; }
+        let mut pending = vec![value];
+        let mut seen = BTreeSet::new();
+        while let Some(part) = pending.pop() {
+            let root = self.definition.root(part);
+            if !seen.insert(root) { continue; }
+            if let Some(shape) = &self.definition.nodes[root].shape {
+                pending.extend(shape.children());
+                continue;
+            }
+            if !self.named_open(root) { continue; }
+            for id in &self.waiting[root] {
+                if self.turns[*id] >= before { continue; }
+                let Some(Obligation::Coercion { source, target, .. }) = &self.obligations[*id] else { continue; };
+                if !matches!(self.shape(*source), Some(Shape::Box(_))) { continue; }
+                if self.definition.root(*target) == root { return true; }
+                if let Some(Shape::Box(inner)) = self.shape(*target) {
+                    if self.definition.root(inner) == root { return true; }
+                }
+            }
+        }
+        false
+    }
     fn coercion_pending(&self, from: Variable, to: Variable) -> bool {
         // A known scalar target fixes the type even when its producer is still
         // awaiting a method/projection contract. No reference coercion can
@@ -1316,11 +1343,15 @@ impl Infer<'_, '_> {
         if matches!(self.shape(to), Some(Shape::Atom(_))) {
             return false;
         }
-        if self.coercion_operation_pending(from, to) {
+        if self.coercion_operation_pending(from, to)
+            || self.earlier_box_input(from, self.turn.unwrap_or(self.places)) {
             return true;
         }
         match (self.shape(from), self.shape(to)) {
             (Some(Shape::Ref(_, _) | Shape::Box(_)), None) => true,
+            // An enclosing annotation or an earlier argument may supply the
+            // interface for Box<T>. Leave T open until those equations run.
+            (Some(Shape::Box(_)), Some(Shape::Box(target))) => self.shape(target).is_none(),
             // In `v.iter().filter(|p| test(p))` the adaptor passes `&&T` to a
             // function of `&T`. Its signature decides before this argument does.
             // A use of a named value converts it at that use. It never tells
@@ -3847,7 +3878,9 @@ impl Infer<'_, '_> {
                 decided.push(*place);
                 continue;
             };
-            if self.coercion_operation_pending(*source, *target) || self.earlier_undecided(*source, *place) { continue; }
+            if self.coercion_operation_pending(*source, *target)
+                || self.earlier_undecided(*source, *place)
+                || self.earlier_box_input(*source, place.0) { continue; }
             first = Some(*place);
             break;
         }
