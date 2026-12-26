@@ -1,0 +1,21 @@
+// expect: value 66
+// witness: {}
+fn values<I: Iterator<Item: Into<u64> + Copy>>(it: I) -> u64 {
+    let mut total = 0u64;
+    for x in it { let y: u64 = x.into(); total += y; }
+    total
+}
+fn views<'a, I>(it: I) -> usize
+where I: IntoIterator<IntoIter: Iterator<Item = &'a usize>> {
+    let mut total = 0usize;
+    for x in it.into_iter() { total += *x; }
+    total
+}
+fn mixed<I: Iterator<Item: Copy, Item = usize, Item: Clone>>(mut it: I) -> usize {
+    it.next().unwrap()
+}
+pub fn probe() -> u64 {
+    if mixed(vec![42usize].into_iter()) != 42 { return 0; }
+    let v = vec![1usize, 2, 3];
+    values(vec![1u32, 2, 3].into_iter()) * 10 + views(v.as_slice()) as u64
+}
