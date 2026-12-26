@@ -7189,13 +7189,13 @@ source_file("derive_case.vva", Some("struct Item{value:i64} impl Copy for Item{}
     if 487usize % workers == shard {
         record(source_case("unimplemented_explicit_builtin_overrides_are_named_0001", "derive_case.vva", None, vec![
 source_file("derive_case.vva", Some("struct Item{value:i64} impl PartialOrd for Item{}")),
-], "E_UNSUPPORTED"), errors);
+], "E_TRAIT"), errors);
         count += 1;
     }
     if 488usize % workers == shard {
         record(source_case("unimplemented_explicit_builtin_overrides_are_named_0002", "derive_case.vva", None, vec![
 source_file("derive_case.vva", Some("struct Item{value:i64} impl Ord for Item{}")),
-], "E_UNSUPPORTED"), errors);
+], "E_TRAIT"), errors);
         count += 1;
     }
     if 489usize % workers == shard {
