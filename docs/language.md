@@ -1123,6 +1123,8 @@ another either, because the fields are destroyed one by one afterwards
 ([refusal](../tests/conformance/container_views/drop_lends_itself.vva)).
 
 Whole-array/Vec slices, view aggregates and implicit mutable reborrows are supported.
+A function that takes a struct by value can return [the `&mut` in one of its fields](../tests/conformance/loan_ancestry/owner_released.vva)
+while the other fields are dropped, unless [a `Drop` can still use it](../tests/conformance/loan_ancestry/reject_owner_destructor.vva).
 Declared &[T]/&mut [T] arguments can infer T from array/Vec references, including
 aliases; trait matching still uses exact equations. A bare generic T moves a
 mutable reference. Actual reference annotations/parameters/results can authorize

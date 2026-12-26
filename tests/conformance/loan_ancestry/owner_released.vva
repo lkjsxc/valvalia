@@ -1,0 +1,53 @@
+// expect: value 1111111
+// witness: {}
+// An owner that goes away releases the exclusive reference in one field and
+// frees what another field owns. A loan made through that reference lives on.
+use std::cell::Cell;
+struct Row<'a> { value: &'a mut u64, note: String }
+impl<'a> Row<'a> {
+    fn take(self) -> &'a mut u64 { self.value }
+    fn part(self) -> &'a mut u64 { let short = self.note.len() < 2; if short { *self.value += 1; } self.value }
+}
+fn open<'a>(row: Row<'a>) -> &'a mut u64 { &mut *row.value }
+fn put(value: &mut u64, note: String) { *value += note.len() as u64; }
+struct Next<'a> { value: &'a mut u64, note: String }
+fn both(next: Next<'_>) { *next.value += next.note.len() as u64; }
+
+// The other fields write a log when they are dropped.
+struct Note<'b> { id: u64, log: &'b Cell<u64> }
+impl Drop for Note<'_> { fn drop(&mut self) { self.log.set(self.log.get() * 10 + self.id); } }
+struct Ledger<'a, 'b> { value: &'a mut u64, first: Note<'b>, second: Note<'b> }
+impl<'a, 'b> Ledger<'a, 'b> { fn take(self) -> &'a mut u64 { self.value } }
+
+enum Slot<'a> { Full(&'a mut u64, Vec<u64>), Empty }
+fn slot<'a>(slot: Slot<'a>, other: &'a mut u64) -> &'a mut u64 {
+    match slot { Slot::Full(value, list) => { *value += list.len() as u64; value } Slot::Empty => other }
+}
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let mut n = 3u64;
+    *Row { value: &mut n, note: String::from("a") }.take() += 2;
+    if n == 5 { score += 1; }
+    *Row { value: &mut n, note: String::from("a") }.part() += 2;
+    if n == 8 { score += 10; }
+    let left = open(Row { value: &mut n, note: String::from("abc") });
+    *left += 1;
+    if n == 9 { score += 100; }
+    let row = Row { value: &mut n, note: String::from("ab") };
+    put(row.value, row.note);
+    if n == 11 { score += 1000; }
+    let row = Row { value: &mut n, note: String::from("ab") };
+    both(Next { value: row.value, note: row.note });
+    if n == 13 { score += 10000; }
+    let log = Cell::new(0u64);
+    let value = Ledger { value: &mut n, first: Note { id: 1, log: &log }, second: Note { id: 2, log: &log } }.take();
+    let seen = log.get();
+    *value += 2;
+    if n == 15 && seen == 12 { score += 100000; }
+    let mut other = 0u64;
+    *slot(Slot::Full(&mut n, vec![1, 2]), &mut other) += 1;
+    *slot(Slot::Empty, &mut other) += 1;
+    if n == 18 && other == 1 { score += 1000000; }
+    score
+}
