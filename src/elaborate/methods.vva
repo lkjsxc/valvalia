@@ -75,8 +75,15 @@ pub(super) fn supplied_member(source: &a::Program, implementation: usize, name: 
 
 /// Whether an unmet bound is an error here instead of leaving the name to a trait:
 /// Rust writes the bounds of a slice's methods, as `T: Ord` of `sort`, on the method.
+/// `join` and `concat` give way: their result is an associated type of the trait
+/// that the bound asks for, so without an implementation there is no such method.
 pub(super) fn keeps_name(source: &a::Program, implementation: usize, name: &str) -> bool {
-    matches!(source.types[source.impls[implementation].target].kind, a::Type::Slice(_)) && supplied_member(source, implementation, name)
+    let owner = &source.impls[implementation];
+    if !matches!(source.types[owner.target].kind, a::Type::Slice(_)) || !supplied_member(source, implementation, name) { return false; }
+    let Some(bound) = owner.trait_ty else { return false; };
+    let a::Type::Path(path) = &source.types[bound].kind else { return false; };
+    let Some(declaration) = path.declaration else { return false; };
+    matches!(source.declarations[declaration].item, a::Item::Trait(supplier) if source.traits[supplier].associated.is_empty())
 }
 
 /// Whether the type's own methods here can be those of a receiver of this kind.
