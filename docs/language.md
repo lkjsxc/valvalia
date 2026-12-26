@@ -1012,7 +1012,10 @@ An authored `#![no_std]` in the crate header selects the core prelude for that
 crate and its modules. A selected `cfg_attr` payload has the same effect,
 including `#![cfg_attr(not(feature = "std"), no_std)]` when features are unset.
 The supported core traits, `Option`, `Result` and their variants retain the same
-declarations as their standard-library reexports. The implicit `std` name,
+declarations as their standard-library reexports. The core prelude includes
+[shared and mutable iteration](../tests/conformance/prelude_names/no_std_iter_sources.vva)
+and [iterator adapters and consumers](../tests/conformance/prelude_names/no_std_iterators.vva)
+without introducing names for their implementation traits. The implicit `std` name,
 `Vec`, `Box`, `String`, `ToOwned` and allocation/output macros are absent.
 Ordinary local declarations and imports can supply their own names.
 
