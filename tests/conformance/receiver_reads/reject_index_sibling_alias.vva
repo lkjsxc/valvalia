@@ -1,0 +1,12 @@
+// expect: reject E_BORROW 11
+// witness: {"rustCode":"E0502"}
+// A sibling use in the key cannot hide an earlier exclusive borrow of the Vec.
+use std::rc::Rc;
+#[derive(Clone)]
+struct State { text: String, marks: Vec<usize> }
+pub fn probe() -> usize {
+    let mut now = Rc::new(State { text: String::from("abc"), marks: vec![7] });
+    let state = Rc::make_mut(&mut now);
+    let marks = &mut state.marks;
+    state.marks[{ state.text.push_str("def"); marks.clear(); 0 }]
+}

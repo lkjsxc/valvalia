@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 10
+// witness: {"rustCode":"E0506"}
+// The binding is immutable, but the whole owner can still be overwritten.
+use std::rc::Rc;
+#[derive(Clone)]
+struct State { text: String, marks: Vec<usize> }
+pub fn probe() -> usize {
+    let mut now = Rc::new(State { text: String::from("abc"), marks: vec![7] });
+    let state = Rc::make_mut(&mut now);
+    state.marks[{ *state = State { text: String::new(), marks: vec![3] }; 0 }]
+}
