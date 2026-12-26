@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {}
+pub fn probe() -> usize {
+    let g = |input: &str| -> &'static str { input };
+    g("abc").len()
+}
