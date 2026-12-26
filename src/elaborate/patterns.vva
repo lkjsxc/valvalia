@@ -338,6 +338,23 @@ pub(super) fn positional_fields(
     Ok(positions)
 }
 impl Builder<'_, '_> {
+    // A unit variant used without an import would otherwise turn into a
+    // catch-all. Bare parameters and ordinary pattern plans share this check.
+    pub(super) fn check_binding_name(&self, name: &str, mut ty: usize, span: a::Span) -> Result<()> {
+        while let ir::TypeKind::Ref { inner, .. } = self.compiler.types[ty].kind {
+            ty = inner;
+        }
+        let Some(declaration) = self.compiler.nominal_declaration(ty) else { return Ok(()); };
+        let a::Item::Enum(index) = self.compiler.source.declarations[declaration].item else { return Ok(()); };
+        let spelling = a::macros::source_name(name);
+        if self.compiler.source.enums[index].variants.iter().any(|variant|
+            variant.style == a::VariantStyle::Unit && variant.name == spelling) {
+            return Err(err(span, "E_NAME", &format!(
+                "qualify the variant {spelling} or bind explicitly with {spelling} @ _")));
+        }
+        Ok(())
+    }
+
     pub(super) fn pattern_hint(&self, arms: &[a::Arm]) -> Option<usize> {
         let mut pending: Vec<usize> = Vec::new();
         for arm in arms {
@@ -468,6 +485,16 @@ impl Builder<'_, '_> {
         ty: usize,
         borrow: Option<bool>,
     ) -> Result<usize> {
+        self.prepare_pattern_part(plan, pattern, ty, borrow, false)
+    }
+    fn prepare_pattern_part(
+        &mut self,
+        plan: &mut PatternPlan,
+        pattern: usize,
+        ty: usize,
+        borrow: Option<bool>,
+        at_binding: bool,
+    ) -> Result<usize> {
         let mut node = self.compiler.source.patterns[pattern].clone();
         let mut constant_type: Option<usize> = None;
         let written = node.kind.clone();
@@ -544,11 +571,16 @@ impl Builder<'_, '_> {
                 mutable,
                 by_ref,
                 ref_mut,
-            } => PatternKind::Bind {
-                name,
-                mutable: mutable && !by_ref,
-                borrow: if by_ref { Some(ref_mut) } else { borrow },
-            },
+            } => {
+                if !at_binding && !mutable && !by_ref {
+                    self.check_binding_name(&name, ty, node.span)?;
+                }
+                PatternKind::Bind {
+                    name,
+                    mutable: mutable && !by_ref,
+                    borrow: if by_ref { Some(ref_mut) } else { borrow },
+                }
+            }
             a::Pattern::Literal(value) => {
                 let signed_float = matches!(&self.compiler.source.exprs[value].kind,
                     a::Expr::Unary { op, value } if op == "-"
@@ -682,7 +714,7 @@ impl Builder<'_, '_> {
                 PatternKind::Or(roots)
             }
             a::Pattern::At { binding, inner } => {
-                let binding = self.prepare_pattern_inner(plan, binding, ty, borrow)?;
+                let binding = self.prepare_pattern_part(plan, binding, ty, borrow, true)?;
                 if !matches!(plan.nodes[binding].kind, PatternKind::Bind { .. }) {
                     return Err(err(node.span, "E_TYPE", "left side of @ must bind one name"));
                 }

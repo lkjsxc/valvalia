@@ -1,0 +1,4 @@
+// expect: reject E_NAME
+// witness: {"root":true,"rustCode":"E0170"}
+enum Hue { red, Blue }
+fn probe() -> bool { match Hue::Blue { red => true, _ => false } }

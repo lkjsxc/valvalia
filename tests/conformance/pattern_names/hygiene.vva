@@ -1,0 +1,6 @@
+// expect: value true
+// witness: {"root":true}
+macro_rules! plus {
+    ($value:expr) => {{ let Other = 1usize; Other + $value }};
+}
+fn probe() -> bool { let Other = 41usize; plus!(Other) == 42 }

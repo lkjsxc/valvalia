@@ -1,0 +1,9 @@
+// expect: value true
+// witness: {"root":true}
+fn bump(Arg: usize) -> usize {
+    let Other = Arg;
+    let mut Other = Other;
+    Other += 1;
+    match Some(Other) { Some(Value @ _) => Value, None => 0 }
+}
+fn probe() -> bool { bump(41) == 42 }

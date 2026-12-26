@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+// witness: {"root":true,"rustCode":"E0530"}
+const x: usize = 2;
+struct S { x: usize }
+fn probe() -> bool { let S { ref x } = S { x: 1 }; true }

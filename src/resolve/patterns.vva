@@ -1,0 +1,154 @@
+//! A bare identifier may be a value path. Decide before collecting locals.
+use super::{Namespace, Resolver, Result};
+use crate::ast::*;
+use std::collections::BTreeSet;
+
+// Only a refutable position needs the extra spelling check. In particular
+// an explicit binding on the left of @ does not inherit it from the arm.
+fn roles(program: &Program) -> (Vec<bool>, Vec<bool>) {
+    let mut at_binding = vec![false; program.patterns.len()];
+    for node in &program.patterns {
+        if let Pattern::At { binding, .. } = node.kind { at_binding[binding] = true; }
+    }
+    let mut refutable = vec![false; program.patterns.len()];
+    let mut pending = Vec::new();
+    for node in &program.exprs {
+        match &node.kind {
+            Expr::Match { arms, .. } => for arm in arms { pending.push(arm.pattern); },
+            Expr::IfLet { pattern, .. } | Expr::WhileLet { pattern, .. } => pending.push(*pattern),
+            _ => {}
+        }
+    }
+    while let Some(id) = pending.pop() {
+        if refutable[id] { continue; }
+        refutable[id] = true;
+        match &program.patterns[id].kind {
+            Pattern::Tuple(fields) | Pattern::Slice(fields) | Pattern::Variant { fields, .. }
+                | Pattern::Or(fields) => pending.extend_from_slice(fields),
+            Pattern::Struct { fields, .. } => for (_, child) in fields { pending.push(*child); },
+            Pattern::Ref { inner, .. } | Pattern::At { inner, .. } => pending.push(*inner),
+            Pattern::MacroInvocation(_) | Pattern::Wild | Pattern::Rest | Pattern::Bind { .. }
+                | Pattern::Path(_) | Pattern::Literal(_) | Pattern::Range { .. } => {}
+        }
+    }
+    (at_binding, refutable)
+}
+
+// Avoid a full path lookup for spellings absent from every value scope.
+// Include aliases and ambiguity even if the first candidate is a function.
+fn candidates(resolver: &Resolver<'_>) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for (key, binding) in &resolver.names {
+        if key.2 == Namespace::Value && (binding.ambiguous || matches!(
+            resolver.declarations[binding.declaration].item,
+            Item::Struct(_) | Item::Enum(_) | Item::Constant(_))) {
+            names.insert(key.1.clone());
+        }
+    }
+    for (key, _) in &resolver.generic_value_ranges { names.insert(key.1.clone()); }
+    names.insert("None".to_string());
+    names.insert("Some".to_string());
+    names.insert("Ok".to_string());
+    names.insert("Err".to_string());
+    names
+}
+
+pub(super) fn resolve(program: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
+    let (at_binding, refutable) = roles(program);
+    let names = candidates(resolver);
+    for id in 0..program.patterns.len() {
+        let node = &mut program.patterns[id];
+        let scope = node.scope;
+        let span = node.span;
+        let mut selected = None;
+        match &mut node.kind {
+            Pattern::Bind { name, mutable, by_ref, .. } if !node.exact => {
+                let spelling = crate::ast::macros::source_name(name).to_string();
+                let explicit = *mutable || *by_ref || at_binding[id];
+                if names.contains(&spelling) {
+                    if let Some(path) = resolver.value_pattern(scope, &spelling, span)? {
+                        if explicit {
+                            return Err(Diagnostic::new(span, "E_TYPE",
+                                "binding cannot shadow a value constructor or constant"));
+                        }
+                        selected = Some(path);
+                    }
+                }
+                // Preserve the marked local key when lookup did not select a path.
+                if selected.is_none() && refutable[id] && !explicit && spelling.as_bytes()[0].is_ascii_uppercase() {
+                    return Err(Diagnostic::new(span, "E_NAME", &format!(
+                        "qualify the unresolved name {spelling} or bind explicitly with {spelling} @ _")));
+                }
+            }
+            Pattern::Path(path) | Pattern::Variant { path, .. } =>
+                resolver.resolve_path(scope, path, Namespace::Value, span)?,
+            Pattern::Struct { path, .. } => resolver.resolve_path(scope, path, Namespace::Type, span)?,
+            _ => {}
+        }
+        if let Some(path) = selected { node.kind = Pattern::Path(path); }
+    }
+    // Simple parameters are stored directly on the function. A constructor
+    // here must go through the same irrefutability check as a written pattern.
+    for index in 0..program.functions.len() {
+        let function = &mut program.functions[index];
+        if function.body.is_none() && function.template.is_none() { continue; }
+        for position in 0..function.params.len() {
+            let param = &mut function.params[position];
+            let spelling = crate::ast::macros::source_name(&param.name).to_string();
+            if !names.contains(&spelling) { continue; }
+            let scope = program.types[param.ty].scope;
+            let Some(path) = resolver.value_pattern(scope, &spelling, param.span)? else { continue; };
+            if param.mutable {
+                return Err(Diagnostic::new(param.span, "E_TYPE",
+                    "binding cannot shadow a value constructor or constant"));
+            }
+            let id = program.patterns.len();
+            program.patterns.push(PatternNode { scope, block: None, span: param.span, exact: false, kind: Pattern::Path(path) });
+            param.name = format!("$parameter{position}");
+            if !program.function_patterns.contains_key(&index) {
+                program.function_patterns.insert(index, Vec::new());
+            }
+            program.function_patterns.get_mut(&index).unwrap().push((position, id));
+        }
+    }
+    prune_exports(program);
+    Ok(())
+}
+
+// let-else projects the successful arm's bindings through a generated tuple.
+// Both the ordinary and the deferred macro projection predate value lookup.
+fn projection(program: &Program, pattern: usize, value: usize) -> Option<(usize, Vec<usize>, Vec<usize>)> {
+    let Expr::Match { arms, .. } = &program.exprs[value].kind else { return None; };
+    if arms.len() != 2usize || !matches!(program.exprs[arms[1].value].kind, Expr::Diverge(_)) { return None; }
+    let output = arms[0].value;
+    let Pattern::Tuple(fields) = &program.patterns[pattern].kind else { return None; };
+    let Expr::Tuple(values) = &program.exprs[output].kind else { return None; };
+    if fields.len() != values.len() { return None; }
+    let mut locals = Vec::new();
+    let mut reads = Vec::new();
+    for (index, field) in fields.iter().enumerate() {
+        if matches!(program.patterns[*field].kind, Pattern::Bind { .. }) {
+            locals.push(*field);
+            reads.push(values[index]);
+        }
+    }
+    if locals.len() == fields.len() { None } else { Some((output, locals, reads)) }
+}
+
+fn prune_exports(program: &mut Program) {
+    for block in &program.blocks {
+        for statement in &block.statements {
+            let Stmt::Let { pattern, value: Some(value), .. } = statement else { continue; };
+            let Some((output, locals, reads)) = projection(program, *pattern, *value) else { continue; };
+            program.patterns[*pattern].kind = Pattern::Tuple(locals);
+            program.exprs[output].kind = Expr::Tuple(reads);
+        }
+    }
+    for record in 0..program.pattern_exports.len() {
+        let mut sources = Vec::new();
+        for id in &program.pattern_exports[record].sources {
+            if matches!(program.patterns[*id].kind, Pattern::Bind { .. }) { sources.push(*id); }
+        }
+        program.pattern_exports[record].sources = sources;
+    }
+}

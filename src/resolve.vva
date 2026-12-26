@@ -9,6 +9,7 @@ mod trait_constants;
 mod import_scopes;
 pub mod iteration;
 mod path_values;
+mod patterns;
 pub(crate) mod records;
 mod primitive_limits;
 pub(crate) mod reflection;
@@ -1823,40 +1824,7 @@ fn resolve_nodes(result: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
             }
         }
     }
-    for id in 0..result.patterns.len() {
-        if let Some((context, mutable, by_ref)) = result.macro_pattern_bindings.get(&id).copied() {
-            let name: Option<String> = match &result.patterns[id].kind {
-                Pattern::Path(path) if path.qualification.is_none() && path.args.is_empty() && !path.name.contains("::") => Some(path.name.clone()),
-                Pattern::Bind { name, .. } => Some(crate::ast::macros::source_name(name).to_string()),
-                _ => None,
-            };
-            if let Some(name) = name {
-                let scope = result.patterns[id].scope;
-                let span = result.patterns[id].span;
-                if let Some(path) = resolver.value_pattern(scope, &name, span)? {
-                    if mutable || by_ref { return Err(Diagnostic::new(span, "E_TYPE", "binding mode cannot shadow a value constructor or constant")); }
-                    result.patterns[id].kind = Pattern::Path(path);
-                    // value_pattern already resolved the constructor at its destination.
-                    // Internal library paths are canonical results, not new source spellings.
-                    continue;
-                } else {
-                    result.patterns[id].kind = Pattern::Bind { name: crate::ast::macros::local_name(&name, context),
-                        mutable: mutable && !by_ref, by_ref, ref_mut: mutable && by_ref };
-                }
-            }
-        }
-        let node = &mut result.patterns[id];
-        let scope = node.scope;
-        let span = node.span;
-        let operand = match &mut node.kind {
-            Pattern::Path(path) | Pattern::Variant { path, .. } => Some((path, Namespace::Value)),
-            Pattern::Struct { path, .. } => Some((path, Namespace::Type)),
-            _ => None,
-        };
-        if let Some((path, namespace)) = operand {
-            resolver.resolve_path(scope, path, namespace, span)?;
-        }
-    }
+    patterns::resolve(result, resolver)?;
     // Expression paths select locals and block imports together during elaboration.
     for id in 0..result.exprs.len() {
         if let Some(bytes) = resolver.scalar_size_call(result, id)? {

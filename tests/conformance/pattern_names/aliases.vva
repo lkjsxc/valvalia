@@ -1,0 +1,13 @@
+// expect: value true
+// witness: {"root":true}
+enum Hue { Red, Blue }
+use Hue::Red as red;
+fn probe() -> bool {
+    let a = match Hue::Blue { red => false, _ => true };
+    let b = {
+        use Hue::Blue as blue;
+        match Hue::Red { blue => false, red => true }
+    };
+    let blue = 42usize;
+    a && b && blue == 42
+}

@@ -1,0 +1,2 @@
+// expect: reject E_NAME
+fn probe() -> bool { if let Some(Other) = Some(1usize) { true } else { false } }

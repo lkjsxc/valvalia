@@ -1933,6 +1933,15 @@ impl Compiler<'_> {
             Some(body) => body,
             None => return Err(err(source.span, "E_TYPE", "function has no body")),
         };
+        for (position, param) in source.params.iter().enumerate() {
+            if param.mutable || param.name.starts_with('$') { continue; }
+            // An enum supplied at instantiation does not introduce a variant
+            // into the authored parameter's scope.
+            if let a::Type::Path(path) = &builder.compiler.source.types[param.ty].kind {
+                if path.declaration.is_none() && instance.substitutions.contains_key(&path.name) { continue; }
+            }
+            builder.check_binding_name(&param.name, builder.function.locals[position].ty, param.span)?;
+        }
         let parameter_patterns = builder.compiler.source.function_patterns.get(&instance.source).cloned();
         if let Some(parameter_patterns) = parameter_patterns {
             let mut parameter_names: BTreeSet<String> = BTreeSet::new();

@@ -6106,7 +6106,9 @@ impl Parser {
             let inner = self.pattern_atom()?;
             return Ok(self.add_finished_pattern(Pattern::At { binding, inner }, span));
         }
-        let is_path = opaque_path || path.name.contains("::") || path.name.as_bytes()[0].is_ascii_uppercase();
+        // An unqualified identifier still needs lexical value lookup, at any case.
+        let is_path = opaque_path || path.name.contains("::") || path.qualification.is_some()
+            || !path.bindings.is_empty() || !path.args.is_empty();
         let kind = if is_path {
             Pattern::Path(path)
         } else {

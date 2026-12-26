@@ -1,0 +1,11 @@
+// expect: value true
+// witness: {"root":true}
+const x: usize = 2;
+struct S { x: usize }
+macro_rules! against { ($v:expr) => { match $v { x => false, _ => true } }; }
+fn probe() -> bool {
+    let a = match 1usize { x => false, _ => true };
+    let b = match (S { x: 1 }) { S { x } => false, _ => true };
+    let c = match 2usize { 0 | x => true, _ => false };
+    a && b && c && against!(1usize) && !against!(2usize)
+}

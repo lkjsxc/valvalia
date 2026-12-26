@@ -1,0 +1,10 @@
+// expect: value true
+// witness: {"root":true}
+const x: usize = 2;
+macro_rules! pair { ($name:ident) => { (x, $name) }; }
+fn read(input: (usize, usize)) -> usize {
+    let (x, first) = input else { return 0; };
+    let pair!(second) = input else { return 1; };
+    first + second
+}
+fn probe() -> bool { read((2, 21)) == 42 && read((1, 21)) == 0 }

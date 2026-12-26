@@ -1,0 +1,6 @@
+// expect: value true
+// witness: {"root":true}
+enum Hue { red, Blue }
+fn probe() -> bool {
+    match Hue::Blue { red @ _ => match red { Hue::red => false, Hue::Blue => true } }
+}

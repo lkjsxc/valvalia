@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+// witness: {"root":true,"rustCode":"E0530"}
+const x: usize = 2;
+fn probe() -> bool { let mut x = 2usize; true }

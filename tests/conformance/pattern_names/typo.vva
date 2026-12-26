@@ -1,0 +1,3 @@
+// expect: reject E_NAME
+enum Hue { Red, Blue }
+fn probe() -> bool { match Hue::Blue { Reed => true, _ => false } }

@@ -1,0 +1,5 @@
+// expect: value true
+// witness: {"root":true}
+struct flag;
+fn test(flag: flag) -> bool { match flag { flag => true } }
+fn probe() -> bool { test(flag) }

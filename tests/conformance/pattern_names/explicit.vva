@@ -1,0 +1,12 @@
+// expect: value true
+// witness: {"root":true}
+enum Hue { red, Blue }
+fn id<T>(red: T) -> T { red }
+fn probe() -> bool {
+    let fresh = match Some(1usize) {
+        Some(mut Other) => { Other += 1; Other },
+        None => 0,
+    };
+    let copied = match Some(fresh) { Some(ref Other) => *Other, None => 0 };
+    copied == 2 && match id(Hue::Blue) { Hue::red => false, Hue::Blue => true }
+}

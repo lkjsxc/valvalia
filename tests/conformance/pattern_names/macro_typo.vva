@@ -1,0 +1,4 @@
+// expect: reject E_NAME
+enum Hue { Red, Blue }
+macro_rules! test { ($v:expr) => { match $v { Reed => true, _ => false } }; }
+fn probe() -> bool { test!(Hue::Blue) }

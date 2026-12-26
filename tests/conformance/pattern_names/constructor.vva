@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+// witness: {"root":true,"rustCode":"E0530"}
+struct wrap(usize);
+fn probe() -> bool { match wrap(1) { wrap => true } }
