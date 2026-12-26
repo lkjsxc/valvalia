@@ -1,0 +1,5 @@
+// expect: value 5
+// witness: {}
+use std::collections::BTreeMap;
+fn table() -> BTreeMap<usize, usize> { let mut m = BTreeMap::new(); m.insert(1, 2); m.insert(2, 4); m.insert(3, 1); m }
+pub fn probe() -> usize { let mut m = table(); for (_, n) in m.iter_mut().filter(|e| *e.0 == 2) { *n += 1; } m[&2] }
