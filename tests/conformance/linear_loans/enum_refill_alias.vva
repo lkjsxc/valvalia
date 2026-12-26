@@ -1,0 +1,19 @@
+// expect: reject E_OBLIGATION 11
+linear struct Ticket { n: usize }
+impl Ticket {
+    fn new(n: usize) -> Self { Self { n } }
+    fn settle(self) -> usize { let Ticket { n } = self; n }
+}
+fn overwrite(slot: &mut Option<Ticket>) -> usize {
+    let first = slot.take();
+    let second = slot.replace(Ticket::new(5));
+    // The intervening call invalidated the earlier empty tag.
+    *slot = None;
+    let a = match first { Some(t) => t.settle(), None => 0 };
+    a + match second { Some(t) => t.settle(), None => 0 }
+}
+pub fn probe() -> usize {
+    let mut slot = Some(Ticket::new(7));
+    let result = overwrite(&mut slot);
+    result + match slot { Some(t) => t.settle(), None => 0 }
+}

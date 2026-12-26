@@ -5619,7 +5619,7 @@ impl Builder<'_, '_> {
             }
             arms.push((call, span));
         } else {
-            self.emit(call, line);
+            self.emit_source_call(index, call, line);
             self.record_trait_lifetimes(function, index, receiver);
         }
         if let Some((owner, region)) = regional {

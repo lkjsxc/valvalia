@@ -2325,14 +2325,7 @@ impl super::Builder<'_, '_> {
         self.compiler.record_static_contract(called, index, substitutions, region);
         let result = self.compiler.functions[called].result;
         let dst = self.temp(result);
-        self.emit(
-            ir::Op::Call {
-                dst,
-                function: called,
-                args: values,
-            },
-            span.line,
-        );
+        self.emit_source_call(index, ir::Op::Call { dst, function: called, args: values }, span.line);
         Ok((dst, result))
     }
 
