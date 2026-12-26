@@ -2794,7 +2794,9 @@ code steps through `T: Deref` and every instance keeps that choice. A chain that
 returns to a type ends there, and one longer than 32 steps is `E_TYPE`.
 `String`, `Vec` and arrays reach a program's implementation for `str` or `[T]`
 the same way. An exclusive method on `str` is refused, because `&mut str` has no
-representation. Fields and operators do not follow `Deref`; write `(*w).field`.
+representation. An index and a range [follow `Deref` too](../tests/conformance/deref_methods/index_target.vva)
+where the type has no `Index` of its own, except in generic code on a type parameter. Other
+operators and fields do not; write `(*w).field`.
 [Cases](../tests/conformance/deref_methods).
 
 A build with `--index` keeps the method that each call of the program chose. The
