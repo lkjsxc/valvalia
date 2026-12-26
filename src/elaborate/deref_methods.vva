@@ -23,7 +23,7 @@ pub(super) fn endless(display: &str, span: a::Span) -> a::Diagnostic {
 impl super::Compiler<'_> {
     /// What one call of `deref` reaches from this type. References, boxes, Rc
     /// and guards are places and take no call.
-    fn called_target(&mut self, ty: usize, span: a::Span) -> Result<Option<usize>> {
+    pub(super) fn called_target(&mut self, ty: usize, span: a::Span) -> Result<Option<usize>> {
         if self.pointee(ty).is_some() { return Ok(None); }
         let declared = self.applications.contains_key(&ty);
         if !declared {

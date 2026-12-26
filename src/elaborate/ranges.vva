@@ -157,6 +157,7 @@ impl Builder<'_, '_> {
             source.projections.push(ir::Projection::Deref);
             base = inner;
         }
+        let (mut source, base) = self.indexed_place(source, base, true, mutable, span)?;
         let referent = self.range_referent(base, span)?;
         if mutable && matches!(self.compiler.types[referent].kind, ir::TypeKind::Str) {
             return Err(err(

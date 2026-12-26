@@ -1,0 +1,32 @@
+// expect: value 42
+// witness: {}
+// An index of a type without Index goes on to what the type dereferences to.
+use std::borrow::Cow;
+use std::cell::Cell;
+use std::ops::{Deref, DerefMut, Index};
+struct Row(Vec<usize>);
+impl Deref for Row { type Target = Vec<usize>; fn deref(&self) -> &Vec<usize> { &self.0 } }
+impl DerefMut for Row { fn deref_mut(&mut self) -> &mut Vec<usize> { &mut self.0 } }
+struct Outer(Row);
+impl Deref for Outer { type Target = Row; fn deref(&self) -> &Row { &self.0 } }
+// Its own Index wins over the one of its target.
+struct Own(Vec<usize>);
+impl Deref for Own { type Target = Vec<usize>; fn deref(&self) -> &Vec<usize> { &self.0 } }
+impl Index<usize> for Own { type Output = usize; fn index(&self, at: usize) -> &usize { &self.0[self.0.len() - 1 - at] } }
+struct Piece { id: usize }
+impl Clone for Piece { fn clone(&self) -> Self { Piece { id: self.id } } }
+fn second<T: Clone>(items: &Cow<'_, [T]>) -> T { items[1].clone() }
+pub fn probe() -> usize {
+    let cells = [Cell::new(1i32), Cell::new(2)];
+    let shared: Cow<[Cell<i32>]> = Cow::Borrowed(&cells);
+    shared[0].set(shared[1].get() + 3);
+    let owned: Cow<[Piece]> = Cow::Owned(vec![Piece { id: 6 }, Piece { id: 7 }]);
+    let text: Cow<str> = Cow::Borrowed("abcd");
+    let mut row = Row(vec![1, 2, 3]);
+    row[1] = 8;
+    row[2] += 1;
+    let nested = Outer(Row(vec![4, 5]));
+    let own = Own(vec![1, 9]);
+    cells[0].get() as usize + owned[1].id + second(&owned).id + text[1..].len()
+        + row[1] + row[1..].len() + nested[0] + own[0] - 3
+}

@@ -3,6 +3,7 @@
 use super::*;
 use super::super::generic_check::BuiltinMethod;
 use super::super::primitive_methods::candidates;
+use super::super::deref_methods::LIMIT;
 use super::super::reference_methods::authored;
 
 impl Infer<'_, '_> {
@@ -12,6 +13,7 @@ impl Infer<'_, '_> {
         -> Result<Option<(Variable, Shape)>> {
         let (id, span) = location;
         let mut current = source;
+        let mut calls = 0usize;
         loop {
             if let Some(Shape::Ref(mutable, inner)) = self.shape(current) {
                 match if range { projection_equations::Match::No } else { self.reference_indexed(current, span)? } {
@@ -23,10 +25,29 @@ impl Infer<'_, '_> {
             }
             let Some((receiver, shape)) = self.strip_references(current, id) else { return Ok(None); };
             if let Some(inner) = self.counted_payload(receiver) { current = inner; continue; }
-            let Shape::Box(inner) = shape else { return Ok(Some((receiver, shape))); };
+            let Shape::Box(inner) = shape else {
+                if calls == LIMIT || !self.indexes_target(receiver, &shape, range, span) { return Ok(Some((receiver, shape))); }
+                let Some(target) = self.called_target(receiver, span)? else { return Ok(Some((receiver, shape))); };
+                calls += 1usize;
+                current = target;
+                continue;
+            };
             if !range && self.box_indexed(receiver, span)? { return Ok(Some((receiver, shape))); }
             current = inner;
         }
+    }
+
+    /// Whether an index goes on to what the type dereferences to. The type's
+    /// own implementation of Index comes first, and a String gives text ranges.
+    fn indexes_target(&self, receiver: Variable, shape: &Shape, range: bool, span: a::Span) -> bool {
+        let Shape::Nominal(declaration, _) = shape else { return false; };
+        if self.source.declarations[*declaration].name == "$std::string::String" { return false; }
+        if range { return true; }
+        let Ok((_, owner)) = super::super::numeric_operators::declaration(self.source, self.names,
+            super::super::numeric_operators::Operator::Index, span) else { return false; };
+        let head = self.shape_head(receiver);
+        let head = match &head { Some(head) => Some(head.as_str()), None => None };
+        self.implementations.trait_candidates_by_head(owner, head).is_empty()
     }
 
     /// Whether the program implements Index for this reference type itself.
