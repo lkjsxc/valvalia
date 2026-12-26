@@ -389,9 +389,21 @@ would miss the uninitialized final element.
 
 ## Sweep every offset
 
-Use one reserved physical core of the same Zen 5 host. Run the following
-from a prepared tree. Choose a fresh path for each capture and keep the
-raw file outside the tree.
+Use one quiet physical core on devmain or the Ryzen 7 7840HS desktop.
+Take the first complete quiet run. Keep hosts separate. The desktop is
+family 25, model 116. Its [Zen 4 events](https://patchew.org/linux/20221214082652.419965-1-sandipan.das@amd.com/20221214082652.419965-2-sandipan.das@amd.com/)
+use the same three event numbers and masks above, with the
+[Linux AMD event field](https://raw.githubusercontent.com/torvalds/linux/master/arch/x86/events/amd/core.c).
+A separate loop-buffer source on Zen 4 means the two dispatch counts
+need not cover all dispatched ops.
+
+Reserve the core on devmain. The desktop job environment exposes no
+sysfs topology. On both hosts require exactly one sibling in
+`/proc/cpuinfo` with the same package and core IDs. When several logical
+CPUs are available, select the allowed thread with the least combined
+core activity over one second before sampling. Check both threads again
+over the timed run. Run the following from a prepared tree. Choose a
+fresh path for each capture and keep the raw file outside the tree.
 
 ```sh
 python3 -B bench/machine/sweep.py capture /path/to/pairs.jsonl
