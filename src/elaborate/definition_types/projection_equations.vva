@@ -243,6 +243,45 @@ impl Infer<'_, '_> {
         self.bound_equations(receiver, first, environment, rigid, false)
     }
 
+    // In the implementing body, a member's written definition supplies
+    // the same context as a type equality. Bind only the exact application
+    // already installed for this impl. Inherited members have other owners.
+    pub(super) fn implementation_members(&mut self, receiver: Variable, bound: a::TypeId,
+        members: &[a::AssociatedType], environment: &BTreeMap<String, Variable>) -> Result<()> {
+        if members.is_empty() { return Ok(()); }
+        let a::Type::Path(path) = self.source.types[bound].kind.clone() else { return Ok(()); };
+        let Some((declaration, arguments, _)) = self.trait_application(receiver, &path, environment)? else { return Ok(()); };
+        for member in members {
+            if !member.generics.is_empty() { continue; }
+            let Some(written) = member.value else { continue; };
+            let root = self.projection_receiver(receiver);
+            let key = self.projection_key(root, declaration, &arguments, &member.name);
+            let previous = self.projections[root].get(&key).copied();
+            let Some(previous) = previous else { continue; };
+            if !self.open_member(previous, receiver, &key) { continue; }
+            let value = self.source_type(written, environment)?;
+            if self.shape(value).is_some() { self.bind_projection(previous, value, member.span, true)?; }
+        }
+        Ok(())
+    }
+
+    fn bind_projection(&mut self, previous: Variable, value: Variable, span: a::Span, rigid: bool) -> Result<()> {
+        self.projection_bindings.insert(previous, span);
+        let previous = self.root(previous);
+        let value = self.root(value);
+        if previous != value && rigid && matches!(self.shape(previous), Some(Shape::Projected(_, _) | Shape::Projection(_, _, _, _))) {
+            if self.occurs(previous, value) {
+                return Err(err(span, "E_TYPE", "cyclic associated-type equality binding"));
+            }
+            let shape = self.shape(value);
+            let equations = self.join_roots(previous, value, shape);
+            for (left, right) in equations { self.unify(left, right, span)?; }
+        } else if self.unify(previous, value, span).is_err() {
+            return Err(err(span, "E_TRAIT", "conflicting associated-type equality bindings"));
+        }
+        Ok(())
+    }
+
     fn bound_equations(&mut self, receiver: Variable, first: a::TypeId, environment: &BTreeMap<String, Variable>,
         rigid: bool, member: bool) -> Result<()> {
         let mut pending = vec![(first, environment.clone())];
@@ -271,21 +310,7 @@ impl Infer<'_, '_> {
                 let previous = self.projections[root].get(&key).copied();
                 if let Some(previous) = previous {
                     if member && (self.shape(value).is_none() || !self.open_member(previous, receiver, &key)) { continue; }
-                    self.projection_bindings.insert(previous, binding.span);
-                    let previous = self.root(previous);
-                    let value = self.root(value);
-                    if previous != value && rigid && matches!(self.shape(previous), Some(Shape::Projected(_, _) | Shape::Projection(_, _, _, _))) {
-                        if self.occurs(previous, value) {
-                            return Err(err(binding.span, "E_TYPE", "cyclic associated-type equality binding"));
-                        }
-                        let shape = self.shape(value);
-                        let equations = self.join_roots(previous, value, shape);
-                        for (left, right) in equations { self.unify(left, right, binding.span)?; }
-                    } else {
-                        if self.unify(previous, value, binding.span).is_err() {
-                            return Err(err(binding.span, "E_TRAIT", "conflicting associated-type equality bindings"));
-                        }
-                    }
+                    self.bind_projection(previous, value, binding.span, rigid)?;
                 } else {
                     self.projections[root].insert(key, value);
                 }
