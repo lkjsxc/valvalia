@@ -257,7 +257,7 @@ pub(super) fn demand(program: &Program, names: &Resolver<'_>) -> Result<Demand> 
     let uses = uses(program, names)?;
     let mut called = BTreeSet::new();
     for (index, constant) in program.constants.iter().enumerate() {
-        if constant.owner.is_none() && !constant.image_storage {
+        if constant.owner.is_none() {
             if let Ok(Some(_)) = constant_call(program, names, index) { called.insert(index); }
         }
     }

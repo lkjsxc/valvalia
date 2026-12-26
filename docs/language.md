@@ -454,9 +454,14 @@ Trait const methods, generic trait calls, callable/closure invocation, try,
 intrinsic calls, allocation, mutable borrowing and mutation through references
 remain located limits. Source queries retain const qualification, and checked
 renames/body edits preserve it; changing a callee to non-const is rejected when
-a const caller depends on it. A module constant can call const functions when
-its type is an integer, `bool` or `char`. An aggregate from such a call and a
-call to an ordinary function refuse with `E_UNSUPPORTED`.
+a const caller depends on it. A module constant or immutable static can call
+const functions to compute an integer, `bool`, `char`, or a tuple or ordinary
+non-generic struct made from these types. The checked interpreter returns the
+fields in declaration order. The initializer must be allowed to construct
+each record in its own scope. Sealed records, values with destructors and
+calls to ordinary functions are refused.
+[Record initializers](../tests/conformance/named_constants/record_static.vva),
+[non-const constructor](../tests/conformance/named_constants/reject_record_static.vva).
 [Const-function cases](../tests/conformance/pass/const_function_construct.vva),
 [queries and edits](../tools/const-functions-test.sh).
 
@@ -1032,7 +1037,8 @@ their canonical library declarations under either prelude.
 
 `static NAME: Type = initializer;` declares a typed immutable object in the
 program image. The initializer is evaluated at compile time from closed data
-expressions. Scalars, fixed arrays, tuples and inert structs are supported,
+expressions. Calls to `const fn` have the same result limits as in module constants.
+Scalars, fixed arrays, tuples and inert structs are supported,
 along with literal `&'static str`, byte arrays, byte slices and string tables
 such as `static NAMES: &[&str] = &["one", "two"];`. Scalar static values can
 initialize constants. A literal `usize` static can supply an array length.

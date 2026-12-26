@@ -1,0 +1,9 @@
+// expect: reject E_PRIVACY
+// witness: {"rustAccept":true}
+mod inner {
+    pub struct Size { n: usize }
+    pub const fn new(n: usize) -> Size { Size { n } }
+    pub fn read(x: &Size) -> usize { x.n }
+}
+static SIZE: inner::Size = inner::new(4);
+pub fn probe() -> usize { inner::read(&SIZE) }

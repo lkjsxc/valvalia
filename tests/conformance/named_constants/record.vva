@@ -1,5 +1,5 @@
-// expect: reject E_UNSUPPORTED
-// witness: {"rustAccept":true}
+// expect: value 42
+// witness: {}
 struct Number { value: i64 }
 const fn value() -> Number { Number { value: 42i64 } }
 const VALUE: Number = value();
