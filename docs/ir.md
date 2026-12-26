@@ -1366,9 +1366,13 @@ escaping aliases. `vec_push` writes and consumes its receiver descriptor.
 `vec_fill` and `slice_copy` do the same with their first operand.
 `vec_pop` also removes from inside its receiver. Copies and releasing a
 descriptor leave the owner live. A protected loan is one whose referent is the
-payload of an owner or a part of it. Its aliases may not escape, and the
-payload itself may not be extracted. Parts may be extracted or removed. The
-checker refuses at the instruction or direct call that performs the operation.
+payload of an owner or a part of it. Its aliases may not escape, except that a
+function may return a shared loan whose referent type reaches no owner, no
+opaque obligation and no other reference, and is neither `dyn` nor a function:
+such a loan only reads, and it keeps the owner lent. A slice counts by its
+elements. The payload itself may not be extracted. Parts may be extracted or
+removed. The checker refuses at the instruction or direct call that performs the
+operation.
 
 A loan with a bounded source is treated as a loan of the payload if an owner
 lies in or behind the bound and the referent type can occur in an owner's

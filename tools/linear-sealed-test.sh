@@ -319,4 +319,70 @@ sed -i 's/log.rename/log.reset/' "$work/parts/app.vva"
 refuse parts-units E_OBLIGATION "$payload_reason" "$compiler" build-units "${part_options[@]}"
 refuse parts-whole E_OBLIGATION "$payload_reason" "$compiler" run "${part_whole[@]}"
 for label in parts-units parts-whole; do grep -Eq 'app.vva:5:[0-9]+: E_OBLIGATION ' "$work/$label.err"; done
+
+# A view returned across a unit boundary keeps its owner lent. The client sees
+# only the provider's row, for an owner and for a helper on its own payload.
+mkdir "$work/views" "$work/views-store"
+cp "$effects/"{whole,units}.vva "$work/views/"
+cat > "$work/views/owner.vva" <<'VVA'
+pub struct State { title: String, words: Vec<i64> }
+impl State {
+    pub fn new() -> State { State { title: String::from("abc"), words: vec![4i64, 5i64] } }
+    pub fn text(&self) -> &str { self.title.as_str() }
+    pub fn grow(&mut self) { self.title.push_str("defghijklmnopqrstuvwxyz"); }
+}
+pub linear struct Sheet { state: State }
+impl Sheet {
+    pub fn new() -> Sheet { Sheet { state: State::new() } }
+    pub fn name(&self) -> &str { self.state.text() }
+    pub fn words(&self) -> &[i64] { self.state.words.as_slice() }
+    pub fn grow(&mut self) { self.state.grow(); }
+    pub fn close(self) -> i64 { let state = self.state; state.title.len() as i64 }
+}
+VVA
+cat > "$work/views/app.vva" <<'VVA'
+use crate::owner::{Sheet, State};
+linear struct Change { state: State }
+impl Change {
+    fn new() -> Change { Change { state: State::new() } }
+    fn text(&self) -> &str { self.state.text() }
+    fn end(self) -> i64 { let state = self.state; state.text().len() as i64 }
+}
+fn owner() -> i64 {
+    let mut sheet = Sheet::new();
+    let name = sheet.name();
+    let read = name.len() as i64 + sheet.words()[1usize];
+    sheet.grow();
+    read + sheet.close()
+}
+fn payload() -> i64 {
+    let change = Change::new();
+    let text = change.text();
+    let read = text.len() as i64;
+    read + change.end()
+}
+pub fn main(mut out: Stdout) { out.write(format!("{}\n", owner() + payload() + 2i64).as_bytes()); }
+VVA
+view_options=(units.vva --source-dir "$work/views" --library-dir library --store-key "$work/key"
+    --store "$work/views-store" --grant out -o "$work/views-image")
+view_whole=(whole.vva --source-dir "$work/views" --library-dir library --no-store --grant out)
+"$compiler" build-units "${view_options[@]}"
+"$work/views-image" > "$work/views.out"
+cmp "$work/42" "$work/views.out"
+for engine in native interpreter; do
+    "$compiler" run "${view_whole[@]}" --engine "$engine" > "$work/views.out"
+    cmp "$work/42" "$work/views.out"
+done
+cp "$work/views/app.vva" "$work/views-app.vva"
+view_refuse() {
+    local label=$1 line=$2 edit=$3
+    sed "$edit" "$work/views-app.vva" > "$work/views/app.vva"
+    ! cmp -s "$work/views-app.vva" "$work/views/app.vva"
+    refuse "views-$label-units" E_BORROW conflicts "$compiler" build-units "${view_options[@]}"
+    refuse "views-$label-whole" E_BORROW conflicts "$compiler" run "${view_whole[@]}"
+    for form in units whole; do grep -Eq "app.vva:$line:[0-9]+: E_BORROW " "$work/views-$label-$form.err"; done
+}
+view_refuse grown 12 's/^    read + sheet.close()/    read + name.len() as i64 + sheet.close()/'
+view_refuse settled 12 '/^    sheet.grow();/d; s/^    read + sheet.close()/    let end = sheet.close();\n    read + end + name.len() as i64/'
+view_refuse ended 19 's/^    read + change.end()/    let end = change.end();\n    read + end + text.len() as i64/'
 echo 'ok checked mutation summaries across source, raw IR, engines and cold and warm units'

@@ -1,0 +1,18 @@
+// expect: value 42
+use std::marker::Invariant;
+sealed struct Range { low: usize, high: usize }
+impl Invariant for Range { fn holds(&self) -> bool { self.low <= self.high } }
+impl Range {
+    fn new() -> Self { Self { low: 3usize, high: 5usize } }
+    fn low(&self) -> &usize { &self.low }
+    fn high(&self) -> usize { self.high }
+    fn shift(&mut self) { self.low = 9usize; self.high = 30usize; }
+}
+linear struct Change { range: Range }
+impl Change {
+    fn new() -> Self { Self { range: Range::new() } }
+    fn low(&self) -> &usize { self.range.low() }
+    fn shift(&mut self) { self.range.shift(); }
+    fn close(self) -> usize { let range = self.range; range.high() }
+}
+pub fn probe() -> i64 { let mut change = Change::new(); let first = *change.low(); change.shift(); let second = *change.low(); (change.close() + first + second) as i64 }

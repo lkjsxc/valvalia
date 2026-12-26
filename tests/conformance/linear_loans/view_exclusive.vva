@@ -1,0 +1,10 @@
+// expect: reject E_OBLIGATION
+// An exclusive view still may not leave its borrower.
+struct State { name: String, words: Vec<usize>, n: usize }
+linear struct Change { state: State }
+impl Change {
+    fn new() -> Self { Self { state: State { name: String::from("abc"), words: vec![4usize, 5usize], n: 6usize } } }
+    fn close(self) -> usize { let state = self.state; state.name.len() + state.words.len() + state.n }
+    fn words(&mut self) -> &mut [usize] { self.state.words.as_mut_slice() }
+}
+pub fn probe() -> i64 { let mut change = Change::new(); { let words = change.words(); words[0usize] = 1usize; } change.close() as i64 }
