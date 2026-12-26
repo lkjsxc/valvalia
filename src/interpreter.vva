@@ -627,6 +627,8 @@ struct Loan {
     target: Location,
     identity: u64,
     mutable: bool,
+    /// Distinct tags that granted this loan, in ascending tag order.
+    /// Each edge keeps its parent alive until the child retires.
     parents: Vec<usize>,
     holders: usize,
     children: usize,
@@ -1417,9 +1419,17 @@ impl<H: Host> Interpreter<'_, H> {
             })?;
             tag
         };
-        let mut parents = Vec::new();
-        for permission in self.permissions(&access.permissions) {
-            parents.push(permission);
+        // A parent already keeps its own parents alive. Storing the whole
+        // ancestry here makes permissions() walk a triangle of edges for
+        // every element yielded by successive mutable slice splits.
+        let mut parents = access.permissions.clone();
+        if parents.len() > 1 {
+            parents.sort();
+            let mut unique: Vec<usize> = Vec::new();
+            for parent in parents {
+                if unique.last().copied() != Some(parent) { unique.push(parent); }
+            }
+            parents = unique;
         }
         for parent in &parents {
             self.loans.get_mut(parent).unwrap().children += 1;
@@ -4268,6 +4278,54 @@ pub(crate) fn assert_reference_reuse() {
         .expect("stale reference released another cell's loan");
     assert!(error.kind == ErrorKind::Interpreter(InterpreterError::DanglingReference));
     reference_probe_checked(interpreter.reference_access(&other_reference));
+    reference_probe_checked(interpreter.release_reference(&other_reference));
+
+    // Each link is the only holder of the previous loan. Even after the
+    // exclusive reference is gone, only its descendants may read the cell.
+    let Value::Reference(mut last) =
+        reference_probe_checked(interpreter.borrow(&access, ir::I64, true))
+    else { panic!("expected an exclusive reference") };
+    let root = last.tag;
+    for _ in 0..32usize {
+        let view = reference_probe_checked(interpreter.reference_access(&last));
+        let Value::Reference(next) =
+            reference_probe_checked(interpreter.borrow(&view, ir::I64, false))
+        else { panic!("expected a shared reborrow") };
+        let loan = interpreter.loans.get(&next.tag).unwrap();
+        assert_eq!(loan.parents.len(), 1usize);
+        assert_eq!(loan.parents[0], last.tag);
+        reference_probe_checked(interpreter.release_reference(&last));
+        last = next;
+    }
+    let leaf = reference_probe_checked(interpreter.reference_access(&last));
+    reference_probe_checked(interpreter.access(&leaf, false, true));
+    assert_eq!(interpreter.loans.get(&root).unwrap().children, 1usize);
+    let conflict = interpreter.access(&access, false, true).err().expect("exclusive root expired");
+    assert!(conflict.kind == ErrorKind::Interpreter(InterpreterError::ConflictingAccess));
+    reference_probe_checked(interpreter.release_reference(&last));
+    assert!(interpreter.loans.is_empty());
+    reference_probe_checked(interpreter.access(&access, true, true));
+
+    // Two paths can carry the same permission. Count that edge once, and
+    // keep both distinct parents alive when only their child has a holder.
+    let Value::Reference(left) = reference_probe_checked(interpreter.borrow(&access, ir::I64, false))
+    else { panic!("expected a shared reference") };
+    let Value::Reference(right) = reference_probe_checked(interpreter.borrow(&access, ir::I64, false))
+    else { panic!("expected a second shared reference") };
+    let mut both = reference_probe_checked(interpreter.reference_access(&left));
+    both.permissions.push(right.tag);
+    both.permissions.push(left.tag);
+    let Value::Reference(joined) = reference_probe_checked(interpreter.borrow(&both, ir::I64, false))
+    else { panic!("expected a shared reborrow") };
+    reference_probe_checked(interpreter.release_reference(&right));
+    reference_probe_checked(interpreter.release_reference(&left));
+    assert_eq!(interpreter.loans.get(&left.tag).unwrap().children, 1usize);
+    assert_eq!(interpreter.loans.get(&right.tag).unwrap().children, 1usize);
+    let conflict = interpreter.access(&access, true, true).err().expect("parents expired");
+    assert!(conflict.kind == ErrorKind::Interpreter(InterpreterError::ConflictingAccess));
+    reference_probe_checked(interpreter.release_reference(&joined));
+    assert!(interpreter.loans.is_empty());
+    reference_probe_checked(interpreter.access(&access, true, true));
 }
 
 /// Package frames may inspect their concrete family and the option envelopes

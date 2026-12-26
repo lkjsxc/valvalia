@@ -1,0 +1,31 @@
+// expect: value 8965
+// witness: {}
+// Each iteration splits the exclusive remainder again. Walk across a ring
+// offset and check every payload after the mutable iterator is gone.
+use std::collections::VecDeque;
+
+struct Row { id: usize, caption: String }
+
+fn visit<T, F: FnMut(&mut T)>(rows: &mut VecDeque<T>, mut f: F) {
+    for row in rows.iter_mut() { f(row); }
+}
+
+pub fn probe() -> usize {
+    let mut rows = VecDeque::new();
+    for id in 0..129usize {
+        rows.push_back(Row { id, caption: String::from(if id % 2 == 0 { "é" } else { "犬" }) });
+    }
+    if let Some(row) = rows.pop_front() { rows.push_back(row); }
+    visit(&mut rows, |row: &mut Row| {
+        row.caption.push_str("!");
+        row.id += 2;
+    });
+    let mut sum = 0;
+    for (index, row) in rows.iter().enumerate() {
+        let id = (index + 1) % 129usize;
+        assert!(row.id == id + 2);
+        assert!(row.caption == if id % 2 == 0 { "é!" } else { "犬!" });
+        sum += row.id + row.caption.len();
+    }
+    sum
+}
