@@ -3004,7 +3004,9 @@ is its own target. A later use never decides what a named value was made as: aft
 `let x = id(&w); read(x)` the value is still `&W`, and [each use](../tests/conformance/deref_coercion/later_use.vva)
 makes [its own calls](../tests/conformance/deref_coercion/later_calls.vva). [Coercion cases](../tests/conformance/deref_coercion/).
 The operand of a constructor coerces to what the context asks for: `Some(&text)` is an
-`Option<&str>` [where one is declared](../tests/conformance/deref_coercion/constructor_context.vva).
+`Option<&str>` [where one is declared](../tests/conformance/deref_coercion/constructor_context.vva), and a field
+of a tuple likewise. It converts [as any reference does](../tests/conformance/deref_coercion/constructor_targets.vva):
+through a type's own `Deref`, exclusively through `DerefMut`, or to a trait object.
 Vec, Box, String and Cow implement `Deref`. `DerefMut` adds `deref_mut`, implemented for
 Vec and Box; String has no exclusive form because `&mut str` has no representation.
 A dot call [follows the chain](../tests/conformance/deref_methods), so a `Cow<str>` has the
