@@ -2758,8 +2758,10 @@ impl Builder<'_, '_> {
             a::Expr::Index { value, index } => {
                 let receiver = self.hint(value)?;
                 let (_, t) = self.indexed_path(id, receiver);
-                if self.is_range(index) {
-                    let span = self.compiler.source.exprs[id].span;
+                let span = self.compiler.source.exprs[id].span;
+                let range = self.is_range(index);
+                let t = self.indexed_type(t, range, span).ok()?;
+                if range {
                     return self.range_referent(t, span).ok();
                 }
                 match self.compiler.types[t].kind {
@@ -2864,6 +2866,8 @@ impl Builder<'_, '_> {
                 let (steps, ty) = self.indexed_path(id, receiver);
                 self.record_indexed_path(id, steps);
                 for _ in 0..steps { place.projections.push(ir::Projection::Deref); }
+                let (reached, ty) = self.indexed_place(place, ty, false, mutable, node.span)?;
+                place = reached;
                 if self.compiler.applications.contains_key(&ty)
                     || !matches!(self.compiler.types[ty].kind, ir::TypeKind::Vec { .. }
                         | ir::TypeKind::Slice { .. } | ir::TypeKind::Array { .. }) {
