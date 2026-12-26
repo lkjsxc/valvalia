@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+fn call<F: Fn(i64) -> i64 + 'static>(f: F) -> i64 { f(1) }
+pub fn probe() -> i64 { let k = 5i64; let r = &k; call(move |x| x + *r) }

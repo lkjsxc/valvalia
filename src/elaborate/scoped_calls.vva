@@ -509,7 +509,11 @@ impl Compiler<'_> {
         }
         let mut type_regions: BTreeMap<String, BTreeSet<Region>> = BTreeMap::new();
         for (name, lifetime, span) in crate::generics::type_outlives::declared(self.source, instance.source) {
-            let required = bindings.get(&Label::Lifetime(lifetime)).cloned().unwrap_or(BTreeSet::new());
+            let mut required = bindings.get(&Label::Lifetime(lifetime.clone())).cloned().unwrap_or(BTreeSet::new());
+            if lifetime == "'static" {
+                required.insert(region(0usize, "'static"));
+                self.static_argument(instance, function, &name, span)?;
+            }
             if !type_regions.contains_key(&name) { type_regions.insert(name.clone(), BTreeSet::new()); }
             for region in required {
                 if let Some(ty) = instance.substitutions.get(&name) {
@@ -557,6 +561,19 @@ impl Compiler<'_> {
             }
         }
         Ok(normalize(requirements))
+    }
+
+    /// The views of an argument are followed to their origin. Those of a type that
+    /// no argument holds are not seen.
+    fn static_argument(&self, instance: &Instance, function: &ir::Function, name: &String, span: a::Span) -> Result<()> {
+        let Some(ty) = instance.substitutions.get(name) else { return Ok(()); };
+        if !self.has_view(*ty) { return Ok(()); }
+        for (argument, parameter) in self.source.functions[instance.source].params.iter().enumerate() {
+            for leaf in self.region_leaves(instance.source, parameter.ty, function.locals[argument].ty) {
+                if matches!(&leaf.label, Label::Parameter(found, _) if found == name) { return Ok(()); }
+            }
+        }
+        Err(err(span, "E_BORROW", &format!("{} holds views that no argument shows to be 'static", self.display_type(*ty))))
     }
 
     /// Concrete functions whose declared result regions no definition check

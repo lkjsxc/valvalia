@@ -1,0 +1,20 @@
+// expect: value 9333
+// witness: {}
+// `F: 'static` lets a callback outlive the call that takes it.
+trait Named { fn name(&self) -> i64; }
+struct Square(i64);
+impl Named for Square { fn name(&self) -> i64 { self.0 } }
+fn boxed<T>(value: T) -> Box<dyn Named> where T: Named + 'static { Box::new(value) }
+struct Bus { handlers: Vec<Box<dyn Fn(i64) -> i64>> }
+impl Bus {
+    fn on<F: Fn(i64) -> i64 + 'static>(&mut self, handler: F) { self.handlers.push(Box::new(handler)); }
+    fn also(&mut self, handler: impl Fn(i64) -> i64 + 'static) { self.on(handler); }
+    fn run(&self, x: i64) -> i64 { let mut sum = 0; for handler in &self.handlers { sum += handler(x); } sum }
+}
+pub fn probe() -> i64 {
+    let mut bus = Bus { handlers: Vec::new() };
+    let text = String::from("abc");
+    bus.on(|x| x * 2);
+    bus.also(move |x| x + text.len() as i64);
+    bus.run(110) + boxed(Square(9000)).name()
+}

@@ -487,6 +487,7 @@ impl Compiler<'_> {
                 index += 1;
             }
         }
+        self.static_item(source, &substitutions, span)?;
         let target = self.instantiate_call(source, substitutions)?;
         // A direct returned reference may have a legacy broad parameter
         // contract. Express the same bound with a leaf so ordinary body

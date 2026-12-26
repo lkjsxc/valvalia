@@ -1441,7 +1441,7 @@ checks the incoming reference. A separate mutable borrow of the slot
 is still unsupported.
 A [local annotation](../tests/conformance/static_fields/locals.vva) checks the
 initializer and every later write, including a [call through a mutable alias](../tests/conformance/static_fields/reject_local_alias.vva).
-Static aliases, bounds and promises behind another reference remain unsupported. `&[]` of bytes is static data, as `b""` is.
+Static aliases and promises behind another reference remain unsupported. `&[]` of bytes is static data, as `b""` is.
 [Static fields and calls](../tests/conformance/static_fields/).
 Direct IR can express mixed per-leaf maps. [Static view](../tests/reference/static_view.vva).
 
@@ -2830,9 +2830,22 @@ A bound that the types of the signature imply asks nothing new of a caller and
 `fn one<'a, T: 'a>(x: &'a T) -> &'a T`; the result
 [borrows as it does without it](../tests/conformance/implied_outlives/reject_bound.vva).
 
+`T: 'static` may stand on the parameters of a function, of a method, also in a trait,
+and of an inherent implementation, as in
+[`fn on<F: Fn(i64) -> i64 + 'static>`](../tests/conformance/static_bounds/callbacks.vva). Each view in an
+argument must come from static data, and an abstract type needs the same bound
+([values](../tests/conformance/static_bounds/arguments.vva),
+[local](../tests/conformance/static_bounds/reject_local.vva),
+[no bound](../tests/conformance/static_bounds/reject_unbounded.vva)). A function used as a value
+[takes no views](../tests/conformance/static_bounds/reject_item.vva) there. The views are followed
+in values: an empty one, as `None::<&'a str>`, passes where Rust refuses its type.
+A call whose arguments [do not show the views](../tests/conformance/static_bounds/reject_absent.vva) of `T` is refused,
+also where Rust shortens a static result.
+An implementation's method repeats the bound of its trait's.
+
 This subset does not admit type-outlives bounds on nominal, alias, trait or
-implementation headers, trait methods, associated family parameters or
-nonparameter where targets. Static and anonymous type-outlives bounds remain
+[trait implementation](../tests/conformance/fail/type_outlives_static_boundary.vva) headers, associated family parameters or
+nonparameter where targets, nor named ones on trait methods. Anonymous type-outlives bounds remain
 located refusals. For a bound that the signature does not imply, written regions in
 nominal arguments, function-pointer inputs, invariant nested input storage and
 [ordinary result lifetimes](../tests/conformance/fail/type_outlives_result_boundary.vva)

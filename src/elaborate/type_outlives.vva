@@ -90,6 +90,21 @@ impl Compiler<'_> {
         Ok(())
     }
 
+    /// A function value forgets which call supplies its arguments, so a parameter
+    /// declared `T: 'static` takes only a type without views there.
+    pub(super) fn static_item(&self, source: usize, substitutions: &BTreeMap<String, usize>, span: a::Span) -> Result<()> {
+        for (name, lifetime, _) in crate::generics::type_outlives::declared(self.source, source) {
+            if lifetime != "'static" { continue; }
+            let Some(ty) = substitutions.get(&name).copied() else { continue; };
+            self.type_dependencies_outlive(ty, &region(0usize, &lifetime), span)?;
+            if self.has_view(ty) {
+                return Err(err(span, "E_BORROW", &format!(
+                    "a function value takes no {} where {name} is declared 'static; call the function directly", self.display_type(ty))));
+            }
+        }
+        Ok(())
+    }
+
     /// Well-formed &'a T and &'a mut T inputs imply T: 'a independently of
     /// predicates demanded by a call. No output annotation creates an assumption.
     pub(super) fn assume_input_type_outlives(&mut self, index: usize,

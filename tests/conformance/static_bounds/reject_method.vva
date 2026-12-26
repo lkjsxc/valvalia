@@ -1,0 +1,5 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+struct Pair<T>(T, T);
+impl<T: Clone + 'static> Pair<T> { fn first(&self) -> T { self.0.clone() } }
+pub fn probe() -> i64 { let x = 5i64; *Pair(&x, &x).first() }

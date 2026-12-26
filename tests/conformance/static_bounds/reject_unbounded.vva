@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0310"}
+fn keep<T: 'static>(value: T) -> Box<T> { Box::new(value) }
+pub fn other<T>(value: T) -> Box<T> { keep(value) }

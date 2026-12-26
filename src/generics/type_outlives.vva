@@ -10,10 +10,17 @@ pub(crate) fn lifetime(source: &Program, bound: TypeId) -> Option<String> {
 }
 
 /// Each pair retains the function's own type binder and the exact bound span.
-/// Inherited implementation and associated-family predicates need their own
-/// substitution proof and are deliberately not collected here.
+/// `T: 'static` asks the same of every caller, so it may also stand on the
+/// implementation that a method belongs to. Other inherited predicates need their
+/// own substitution proof and are deliberately not collected here.
 pub(crate) fn declared(source: &Program, function: usize) -> Vec<(String, String, Span)> {
     let mut result = Vec::new();
+    if let FunctionOwner::Implementation(owner) = source.function_owner(FunctionId { index: function }) {
+        for parameter in &source.impls[owner.index].generics {
+            if parameter.lifetime || parameter.constant { continue; }
+            if let Some(span) = static_bound(source, parameter) { result.push((parameter.name.clone(), "'static".to_string(), span)); }
+        }
+    }
     for parameter in &source.functions[function].generics {
         if parameter.lifetime || parameter.constant { continue; }
         for bound in &parameter.bounds {
@@ -24,6 +31,22 @@ pub(crate) fn declared(source: &Program, function: usize) -> Vec<(String, String
     }
     result
 }
+
+/// Where a type parameter is declared `T: 'static`.
+pub(super) fn static_bound(source: &Program, parameter: &GenericParam) -> Option<Span> {
+    for bound in &parameter.bounds {
+        if lifetime(source, *bound).is_some_and(|name| name == "'static") { return Some(source.types[*bound].span); }
+    }
+    None
+}
+
+/// The bounds that name a lifetime of the caller.
+fn regional(source: &Program, function: usize) -> Vec<(String, String, Span)> {
+    let mut result = declared(source, function);
+    result.retain(|(_, name, _): &(String, String, Span)| name != "'static");
+    result
+}
+
 /// Whether every bound of the function follows from what its types imply,
 /// as `T: 'a` does from `&'a T`. Such a bound asks nothing new of a caller.
 fn implied(source: &Program, function: usize, first: BTreeSet<(String, String)>) -> bool {
@@ -34,7 +57,7 @@ fn implied(source: &Program, function: usize, first: BTreeSet<(String, String)>)
             if let Some(shorter) = lifetime(source, *bound) { edges.insert((parameter.name.clone(), shorter)); }
         }
     }
-    for (subject, wanted, _) in declared(source, function) {
+    for (subject, wanted, _) in regional(source, function) {
         let mut reached: BTreeSet<String> = BTreeSet::new();
         let mut pending = vec![subject];
         while let Some(name) = pending.pop() {
@@ -59,6 +82,16 @@ fn reject_parameters(source: &Program, parameters: &[GenericParam], context: &st
     }
     Ok(())
 }
+/// In a header only `T: 'static` is checked, wherever a method is called.
+fn reject_regional(source: &Program, parameters: &[GenericParam], context: &str) -> Result<(), Diagnostic> {
+    for parameter in parameters {
+        if parameter.lifetime { continue; }
+        for bound in &parameter.bounds {
+            if lifetime(source, *bound).is_some_and(|name| name != "'static") { return Err(unsupported(source.types[*bound].span, context)); }
+        }
+    }
+    Ok(())
+}
 fn reject_predicates(source: &Program, predicates: &[WherePredicate], context: &str) -> Result<(), Diagnostic> {
     for predicate in predicates {
         for bound in &predicate.bounds {
@@ -70,14 +103,14 @@ fn reject_predicates(source: &Program, predicates: &[WherePredicate], context: &
 fn named(source: &Program, bound: TypeId, names: &BTreeSet<String>) -> Result<(), Diagnostic> {
     let node = &source.types[bound];
     let Type::Path(path) = &node.kind else { unreachable!() };
-    if path.name == "'static" || path.name == "'_" {
+    if path.name == "'_" {
         return Err(Diagnostic::new(node.span, "E_UNSUPPORTED",
-            "type-outlives predicates require named declaration lifetimes; static and anonymous bounds are not implemented"));
+            "type-outlives predicates require named declaration lifetimes; anonymous bounds are not implemented"));
     }
     if path.qualification.is_some() || !path.args.is_empty() || !path.bindings.is_empty() {
         return Err(Diagnostic::new(node.span, "E_TYPE", "type-outlives bound requires one named lifetime"));
     }
-    if !names.contains(&path.name) {
+    if path.name != "'static" && !names.contains(&path.name) {
         return Err(Diagnostic::new(node.span, "E_TYPE",
             &format!("undeclared lifetime {} in type-outlives predicate", path.name)));
     }
@@ -140,7 +173,9 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
         }
     }
     for definition in &source.impls {
-        reject_parameters(source, &definition.generics, "implementation headers")?;
+        // A trait's implementation is also chosen without a call of its methods.
+        if definition.trait_ty.is_some() { reject_parameters(source, &definition.generics, "implementation headers")?; }
+        else { reject_regional(source, &definition.generics, "implementation headers")?; }
         reject_predicates(source, &definition.predicates, "implementation headers")?;
     }
     for (index, function) in source.functions.iter().enumerate() {
@@ -163,7 +198,7 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
             if parameter.lifetime { continue; }
             for bound in &parameter.bounds {
                 if lifetime(source, *bound).is_none() { continue; }
-                if !supported {
+                if !supported && !lifetime(source, *bound).is_some_and(|name| name == "'static") {
                     return Err(unsupported(source.types[*bound].span, "trait methods"));
                 }
                 if parameter.constant {
@@ -173,7 +208,7 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
                 named(source, *bound, &names)?;
             }
         }
-        if !declared(source, index).is_empty() {
+        if !regional(source, index).is_empty() {
             for parameter in &function.params {
                 if let Some(span) = fixed_region(source, parameter.ty, false) {
                     if implied(source, index, implied_outlives::parameters(source, index)) { continue; }
