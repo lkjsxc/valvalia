@@ -287,6 +287,18 @@ impl Write for Formatter<'_> {
         crate::Result::Ok(())
     }
 }
+// A reference shows its referent, as in Rust.
+impl<T: ?Sized + Display> Display for &T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + Display> Display for &mut T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + LowerHex> LowerHex for &T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + LowerHex> LowerHex for &mut T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + UpperHex> UpperHex for &T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + UpperHex> UpperHex for &mut T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + Binary> Binary for &T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + Binary> Binary for &mut T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + Octal> Octal for &T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<T: ?Sized + Octal> Octal for &mut T { fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) } }
+impl<W: ?Sized + Write> Write for &mut W { fn write_str(&mut self, value: &str) -> Result { (**self).write_str(value) } }
 impl<T: Display + ?Sized> Display for Box<T> {
     fn fmt(&self, formatter: &mut Formatter) -> Result { (**self).fmt(formatter) }
 }

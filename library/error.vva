@@ -3,6 +3,7 @@
 //! whose trait has supertraits.
 pub trait Error: crate::fmt::Debug + crate::fmt::Display {}
 impl<T: Error> Error for Box<T> {}
+impl<T: ?Sized + Error> Error for &T {}
 impl Error for crate::fmt::Error {}
 impl Error for crate::io_values::Error {}
 impl Error for crate::str::ParseIntError {}

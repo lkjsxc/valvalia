@@ -1999,7 +1999,10 @@ So do [the methods of `Vec`](../tests/conformance/trait_paths/vector_members.vva
 such a bound [is an error](../tests/conformance/method_forms/reject_slice_unmet_bound.vva), except that of
 `join` and `concat`, [whose result it decides](../tests/conformance/method_forms/slice_result_bounds.vva). In a chain of
 references, an implementation for `&T` whose bound `T` fails
-[leaves the call to the next one](../tests/conformance/method_forms/reference_unmet.vva). A trait's method
+[leaves the call to the next one](../tests/conformance/method_forms/reference_unmet.vva). A reference meets
+[the bounds that the library gives it](../tests/conformance/method_forms/reference_library_bound.vva), such as
+`Display`. Rust also gives `&i32` the operators of `i32`. The library lacks them, so a call that
+needs one [is refused](../tests/conformance/method_forms/reject_reference_operator.vva). A trait's method
 named as one that Rust gives `Vec` and the library lacks, such as `capacity`,
 [is refused](../tests/conformance/trait_paths/reject_missing_vector_member.vva), unless its receiver form
 [comes earlier](../tests/conformance/method_forms/vector_trait_forms.vva). The same holds

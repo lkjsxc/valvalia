@@ -1,0 +1,31 @@
+// expect: value 1213
+// A reference is shown, written to and hashed as its referent, as in Rust, so
+// a bound by such a trait holds for `&T` before the next reference is asked.
+use std::fmt::{self, Display, LowerHex};
+use std::hash::{Hash, Hasher};
+trait Depth { fn depth() -> usize; }
+impl Depth for usize { fn depth() -> usize { 0 } }
+impl<T: Depth> Depth for &T { fn depth() -> usize { 1 + T::depth() } }
+trait Mark { fn mark(self) -> usize; }
+impl<T: Display + Depth> Mark for &T { fn mark(self) -> usize { T::depth() } }
+trait Shown { fn shown(&self) -> usize; }
+impl<T: LowerHex + Depth> Shown for T { fn shown(&self) -> usize { T::depth() } }
+fn put<W: fmt::Write>(mut out: W) { let _ = out.write_str("ab"); }
+struct Count { bytes: usize, small: usize }
+impl Hasher for Count {
+    fn finish(&self) -> u64 { 0 }
+    fn write(&mut self, bytes: &[u8]) { self.bytes += bytes.len(); }
+    fn write_u8(&mut self, value: u8) { self.small += value as usize; }
+}
+fn feed<H: Hasher>(mut state: H) { state.write_u8(3); state.write_u16(5); }
+pub fn probe() -> usize {
+    let mut text = String::new();
+    put(&mut text);
+    put(&mut &mut text);
+    let mut count = Count { bytes: 0, small: 0 };
+    feed(&mut count);
+    7u8.hash(&mut &mut count);
+    // 1 + 2 + 10 + 200 + 1000
+    (&&3usize).mark() + (&&&3usize).shown() + count.small + count.bytes * 100
+        + if text == "abab" && format!("{:>3}", &&7) == "  7" { 1000 } else { 0 }
+}
