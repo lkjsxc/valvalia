@@ -1,0 +1,73 @@
+// expect: value 416991
+use std::cmp::Ordering;
+use std::collections::LinkedList;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+fn mix(total: u64, value: u64) -> u64 { total.wrapping_mul(131).wrapping_add(value) % 1000003 }
+fn text(mut total: u64, value: &str) -> u64 {
+    for byte in value.bytes() { total = mix(total, byte as u64); }
+    total
+}
+fn code(order: Ordering) -> u64 {
+    match order { Ordering::Less => 1, Ordering::Equal => 2, Ordering::Greater => 3 }
+}
+// The same elements, split between the two ends in a chosen way.
+fn make(values: &[u64], front: usize) -> LinkedList<u64> {
+    let mut list = LinkedList::new();
+    let mut i = front;
+    while i < values.len() { list.push_back(values[i]); i += 1; }
+    let mut j = front;
+    while j > 0 { j -= 1; list.push_front(values[j]); }
+    list
+}
+
+pub fn probe() -> u64 {
+    let cases: [LinkedList<u64>; 6] = [
+        make(&[], 0),
+        make(&[1], 1),
+        make(&[1, 2, 3], 0),
+        make(&[1, 2, 3], 2),
+        make(&[1, 3], 1),
+        make(&[2], 0),
+    ];
+    let mut total = 0u64;
+    let mut i = 0usize;
+    while i < 6 {
+        let mut j = 0usize;
+        while j < 6 {
+            total = mix(total, if cases[i] == cases[j] { 1 } else { 2 });
+            total = mix(total, if cases[i] != cases[j] { 1 } else { 2 });
+            total = mix(total, code(cases[i].cmp(&cases[j])));
+            total = mix(total, code(cases[i].partial_cmp(&cases[j]).unwrap()));
+            j += 1;
+        }
+        let mut state = DefaultHasher::new();
+        cases[i].hash(&mut state);
+        let mut manual = DefaultHasher::new();
+        manual.write_usize(cases[i].len());
+        for value in &cases[i] { value.hash(&mut manual); }
+        total = mix(total, if state.finish() == manual.finish() { 1 } else { 2 });
+        total = text(total, &format!("{:?}", cases[i]));
+        total = text(total, &format!("{:#?}", cases[i]));
+        total = text(total, &format!("{:?}", cases[i].iter()));
+        i += 1;
+    }
+    let mut list = make(&[4, 5, 6, 7], 2);
+    let mut iter = list.iter();
+    iter.next();
+    total = text(total, &format!("{:?}", iter));
+    let mut exclusive = list.iter_mut();
+    exclusive.next_back();
+    total = text(total, &format!("{:?}", exclusive));
+    let mut owned = list.clone().into_iter();
+    owned.next();
+    total = text(total, &format!("{:?}", owned));
+    let twin = owned.clone();
+    for value in twin { total = mix(total, value); }
+    let mut copy = list.clone();
+    total = mix(total, if copy == list { 1 } else { 2 });
+    copy.push_back(1);
+    total = mix(total, if copy == list { 1 } else { 2 });
+    total
+}

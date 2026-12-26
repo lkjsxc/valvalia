@@ -53,6 +53,7 @@ fn complete_library(files: &mut Vec<source::SourceInput>) {
         "$std/hash.vva".to_string(),
         "$std/hash_map.vva".to_string(),
         "$std/hash_set.vva".to_string(),
+        "$std/linked_list.vva".to_string(),
         "$std/vec_deque.vva".to_string(),
         "$std/binary_heap.vva".to_string(),
         "$std/core.vva".to_string(),

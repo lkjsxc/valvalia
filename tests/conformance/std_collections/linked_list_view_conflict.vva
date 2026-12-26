@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+use std::collections::LinkedList;
+
+pub fn probe() -> u64 {
+    let mut list: LinkedList<u64> = LinkedList::new();
+    list.push_back(1);
+    let first = list.front().unwrap();
+    list.push_back(2);
+    *first
+}

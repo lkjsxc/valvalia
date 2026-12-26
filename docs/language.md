@@ -2786,6 +2786,16 @@ once from either end, even at the integer minimum or maximum.
 front/back cursors over ordinary optional slots; partially consumed iterators
 drop the remaining payloads in forward order.
 
+`std::collections::LinkedList` offers Rust's stable list operations over
+[two vectors](../library/linked_list.vva), the front one reversed. Push and pop at either end are amortized
+constant time, but unlike Rust a single one can take linear time, `append` costs
+the length of the appended list, and `split_off` and `iter_mut` cost the length
+of the list. Clone, `==`, Hash, Debug, Default, `extend`, `collect`, conversion
+from an array and iteration by value, by reference and by mutable reference work
+as in Rust; elements drop from front to back. Lists have the methods `cmp` and
+`partial_cmp`, but no `<`, and no `Ord` bound accepts them. `extend` takes values,
+not references, and `extract_if` is missing.
+
 `std::collections::VecDeque` is an ordinary ring over `Vec<Option<T>>` with
 front/back push and pop, checked access, reserve/capacity, clear, truncate,
 append, [`insert` and `remove`](../tests/conformance/library_slice4/deque_edit.vva)
