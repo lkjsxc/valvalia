@@ -30,14 +30,14 @@ trap 'exit 143' HUP TERM
 fail() { printf 'import-precedence: %s\n' "$*" >&2; exit 1; }
 values=0
 refusals=0
-boundaries=0
+declare -A boundaries=()
 for source in tests/conformance/import_precedence/*.vva; do
     expectation=$(sed -n 's|^// expect: ||p' "$source")
     case "$expectation" in
         'value '*) values=$((values + 1)) ;;
         'reject '*)
             if grep -Fq '"rustAccept":true' "$source"; then
-                boundaries=$((boundaries + 1))
+                boundaries[$source]=1
             else
                 refusals=$((refusals + 1))
             fi
@@ -52,7 +52,7 @@ for mode in off on; do
     cp "$work/output" "$work/valvalia-$mode.output"
     cp "$work/error" "$work/valvalia-$mode.error"
     for source in tests/conformance/import_precedence/*.vva; do
-        grep -Fq '"rustAccept":true' "$source" || continue
+        [[ ${boundaries[$source]:-0} == 1 ]] || continue
         reason=$(sed -n 's|^// boundary: ||p' "$source")
         [[ -n $reason ]] || fail "missing boundary cause: $source"
         status=0
@@ -63,7 +63,7 @@ for mode in off on; do
     done
 done
 printf 'ok import-precedence: %s value cases and %s refusal cases, native/interpreter and source/IR checks in both configurations\n' "$values" "$refusals"
-printf 'ok import-precedence frontend boundaries: %s cases with exact causes, counted separately from Rust agreement\n' "$boundaries"
+printf 'ok import-precedence frontend boundaries: %s cases with exact causes, counted separately from Rust agreement\n' "${#boundaries[@]}"
 if [[ -n $witness ]]; then
     rust_values=0
     rust_refusals=0
@@ -74,8 +74,7 @@ if [[ -n $witness ]]; then
             for source in tests/conformance/import_precedence/*.vva; do
                 name=${source##*/}
                 expectation=$(sed -n 's|^// expect: ||p' "$source")
-                boundary=0
-                if grep -Fq '"rustAccept":true' "$source"; then boundary=1; fi
+                boundary=${boundaries[$source]:-0}
                 cp "$source" "$work/rust.rs"
                 printf '\nfn main() { println!("{}", probe()); }\n' >> "$work/rust.rs"
                 status=0
