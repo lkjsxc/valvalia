@@ -2730,6 +2730,7 @@ makes the call ambiguous, and [an earlier form](../tests/conformance/method_form
 The methods of `Ord` and `PartialOrd` follow [the same rule](../tests/conformance/method_forms/order_forms.vva):
 they are a parameter's own where a bound gives them, and on any other type a tie with another trait's `cmp`
 [is refused](../tests/conformance/method_forms/reject_order_tie.vva).
+A method that a trait [only provides](../tests/conformance/method_forms/reject_provided_comparison_tie.vva) counts too.
 [Cases](../tests/conformance/method_forms).
 
 A `Box<T>` is one such dereference: a method that the box does not have itself

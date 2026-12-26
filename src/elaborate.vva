@@ -5604,25 +5604,14 @@ impl Builder<'_, '_> {
         }
         Ok((dst, ty))
     }
+    /// Whether an implementation gives this type a method of the name, written
+    /// or provided by its trait.
     fn has_declared_method(&mut self, base: usize, name: &str, span: a::Span) -> Result<bool> {
-        let implementations = self.compiler.implementations.method_candidates(
-            &self.compiler.types,
-            &self.compiler.applications,
-            base,
-            name,
-        );
+        let implementations = self.compiler.implementations.receiver_method_candidates(self.compiler.source,
+            &self.compiler.types, &self.compiler.applications, base, name);
         for index in implementations {
+            if crate::generics::implementation_method(self.compiler.source, index, name).is_none() { continue; }
             let implementation = self.compiler.source.impls[index].clone();
-            let mut has_name = false;
-            for method in &implementation.methods {
-                if self.compiler.source.functions[*method].name == name {
-                    has_name = true;
-                    break;
-                }
-            }
-            if !has_name {
-                continue;
-            }
             let mut substitutions = BTreeMap::new();
             if !self.infer_type_matches(implementation.target, base, &mut substitutions)? {
                 continue;
