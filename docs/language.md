@@ -1090,6 +1090,12 @@ those that a `let` extends, then the locals of the block. A reference inside a t
 with its last use, also where another field of the tuple is dropped later.
 [Cases](../tests/conformance/temporary_scopes/).
 
+Two orders still differ from Rust's. When a jump leaves an unfinished tuple, array or call,
+as in `(a(), b().find()?)`, Rust drops the finished operand `a()` before the temporary
+`b()`; valvalia drops the younger `b()` first. When one arm moves an element out of an array
+inside a tuple, an enum or another array, the elements that another arm leaves in place are
+dropped from the first to the last; Rust drops them from the last to the first.
+
 A borrowed constant in a `let` initializer lives to the end of the block when the
 new binding still refers to it, as in `let v: Vec<&dyn Fn(i32) -> i32> = vec![&|x| x + 1];`.
 Constants are literals, tuples and arrays of them, named constants of a `Copy`
