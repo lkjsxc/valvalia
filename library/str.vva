@@ -1840,6 +1840,12 @@ pub trait TextPaths {
     fn to_ascii_lowercase(&self) -> String;
     fn to_ascii_uppercase(&self) -> String;
     fn repeat(&self, count: usize) -> String;
+    fn contains<P: Pattern>(&self, pattern: P) -> bool;
+    fn starts_with<P: Pattern>(&self, pattern: P) -> bool;
+    fn ends_with<P: Pattern>(&self, pattern: P) -> bool;
+    fn find<P: Pattern>(&self, pattern: P) -> Option<usize>;
+    fn rfind<P: Pattern>(&self, pattern: P) -> Option<usize>;
+    fn replace<P: Pattern>(&self, pattern: P, to: &str) -> String;
 }
 impl TextPaths for str {
     fn len(&self) -> usize { self.len() }
@@ -1850,4 +1856,10 @@ impl TextPaths for str {
     fn to_ascii_lowercase(&self) -> String { self.to_ascii_lowercase() }
     fn to_ascii_uppercase(&self) -> String { self.to_ascii_uppercase() }
     fn repeat(&self, count: usize) -> String { self.repeat(count) }
+    fn contains<P: Pattern>(&self, pattern: P) -> bool { self.contains(pattern) }
+    fn starts_with<P: Pattern>(&self, pattern: P) -> bool { self.starts_with(pattern) }
+    fn ends_with<P: Pattern>(&self, pattern: P) -> bool { self.ends_with(pattern) }
+    fn find<P: Pattern>(&self, pattern: P) -> Option<usize> { self.find(pattern) }
+    fn rfind<P: Pattern>(&self, pattern: P) -> Option<usize> { self.rfind(pattern) }
+    fn replace<P: Pattern>(&self, pattern: P, to: &str) -> String { self.replace(pattern, to) }
 }
