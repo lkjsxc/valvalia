@@ -3420,6 +3420,11 @@ fn next(&mut self) -> Option<&'a mut T> {
 }
 ```
 
+A generic function can [return a value taken from an option](../tests/conformance/taken/taken_transport.vva)
+even when the value is an exclusive reference. The owner [stays borrowed](../tests/conformance/taken/reject_taken_owner.vva)
+while that reference is live. Taking another value leaves an [unrelated holder](../tests/conformance/taken/taken_preserve.vva)
+available through its original reference.
+
 The compiler checks that the item and the field share nothing. The field must hold
 part of the view that it held before, and no local view may still reach that part.
 Loops through adapters or `next` [nest](../tests/conformance/taken/nested_next.vva) too.

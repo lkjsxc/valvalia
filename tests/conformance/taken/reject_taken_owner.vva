@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 7
+// witness: {"rustCode":"E0503"}
+fn pull<T>(x: T) -> T { let mut y = Some(x); y.take().unwrap() }
+pub fn probe() -> usize {
+    let mut a = 3usize;
+    let r = pull(&mut a);
+    a += 1;
+    *r += 1;
+    a
+}
+// diagnostic: 7:5: E_BORROW a conflicts with exclusive borrow held by r (created at 6:13)
