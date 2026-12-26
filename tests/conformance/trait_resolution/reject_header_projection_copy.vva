@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0206"}
+trait Names { type X; }
+#[derive(Clone)]
+struct P;
+impl Names for u8 { type X = P; }
+impl Copy for <u8 as Names>::X {}
+pub fn probe() -> usize { let value = P; let _first = value; let _second = value; 1 }

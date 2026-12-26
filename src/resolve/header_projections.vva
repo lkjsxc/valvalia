@@ -1,6 +1,8 @@
-//! Implementations are filed and compared by the types in their headers. An
-//! associated type written there, `impl K for <u8 as Tr>::X`, stands for the
-//! type it names, so it is replaced before anything reads the header.
+//! Implementations are filed and compared by their targets. An associated type
+//! written there, `impl K for <u8 as Tr>::X`, stands for the type it names, so it
+//! is replaced before anything reads the header. Whatever this cannot settle from
+//! the declarations as written is refused: a guess would choose another
+//! implementation. Arguments of the implemented trait are compared later, by proofs.
 use super::*;
 use crate::ast::walk::type_children;
 
@@ -54,7 +56,9 @@ fn projects(program: &Program, first: TypeId) -> bool {
 /// Whether a type reads the same outside its declaration.
 fn settled(program: &Program, first: TypeId, frame: &Frame) -> bool {
     let mut pending = vec![first];
+    let mut seen = BTreeSet::new();
     while let Some(id) = pending.pop() {
+        if !seen.insert(id) { continue; }
         match &program.types[id].kind {
             Type::Path(path) => {
                 if projected(path) || alias(program, path).is_some() { return false; }
@@ -70,16 +74,78 @@ fn settled(program: &Program, first: TypeId, frame: &Frame) -> bool {
     true
 }
 
+/// Whether a type depends on a parameter, or on a name or condition that only
+/// later phases evaluate: a named length, a bound of a declared type.
 fn open(program: &Program, first: TypeId, parameters: &[GenericParam]) -> bool {
     let mut pending = vec![first];
+    let mut seen = BTreeSet::new();
     while let Some(id) = pending.pop() {
-        let name = match &program.types[id].kind {
-            // `T::X` depends on T.
-            Type::Path(path) if path.declaration.is_none() => path.name.as_str().split("::").next().unwrap(),
-            Type::Array { len, .. } => len.as_str(),
-            _ => "",
-        };
-        if parameters.iter().any(|parameter| !parameter.lifetime && parameter.name.as_str() == name) { return true; }
+        if !seen.insert(id) { continue; }
+        match &program.types[id].kind {
+            Type::Path(path) => {
+                if let Some(declaration) = path.declaration {
+                    let (generics, conditions) = match program.declarations[declaration].item {
+                        Item::Struct(index) => (&program.structs[index].generics, program.structs[index].predicates.len()),
+                        Item::Enum(index) => (&program.enums[index].generics, program.enums[index].predicates.len()),
+                        Item::Use(_) => { pending.extend_from_slice(&type_children(program, id)); continue; }
+                        _ => return true,
+                    };
+                    if conditions > 0usize || bounded(program, generics) || path.args.len() != generics.len() && !path.args.is_empty()
+                        || path.args.is_empty() && generics.iter().any(|parameter: &GenericParam| !parameter.lifetime) { return true; }
+                } else if projected(path) || path.name == "Self"
+                    || parameters.iter().any(|parameter: &GenericParam| !parameter.lifetime && parameter.name == path.name) { return true; }
+            }
+            Type::Array { len, .. } if !literal(len) => return true,
+            _ => {}
+        }
+        pending.extend_from_slice(&type_children(program, id));
+    }
+    false
+}
+
+/// A length written as a plain number reads the same everywhere.
+fn literal(length: &str) -> bool { !length.is_empty() && length.bytes().all(|byte| byte.is_ascii_digit()) }
+
+fn bounded(program: &Program, parameters: &[GenericParam]) -> bool {
+    parameters.iter().any(|parameter: &GenericParam| !parameter.lifetime
+        && parameter.bounds.iter().any(|bound| !program.relaxed_bounds.contains(bound)))
+}
+
+fn unsized_type(program: &Program, id: TypeId) -> bool {
+    match &program.types[id].kind {
+        Type::Slice(_) | Type::Dyn(_) => true,
+        Type::Path(path) => path.declaration.is_none() && path.name == "str",
+        _ => false,
+    }
+}
+
+/// The lifetimes that a type names.
+fn regions(program: &Program, first: TypeId) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut pending = vec![first];
+    let mut seen = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) { continue; }
+        match &program.types[id].kind {
+            Type::Path(path) if lifetime(&path.name) => { names.insert(path.name.clone()); }
+            Type::Ref { lifetime, .. } => { names.insert(lifetime.clone()); }
+            _ => {}
+        }
+        pending.extend_from_slice(&type_children(program, id));
+    }
+    names
+}
+
+/// `Self` has no meaning in the target that defines it.
+fn names_self(program: &Program, first: TypeId) -> bool {
+    let mut pending = vec![first];
+    let mut seen = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) { continue; }
+        if let Type::Path(path) = &program.types[id].kind {
+            if path.declaration.is_none() && path.qualification.is_none()
+                && (path.name == "Self" || path.name.starts_with("Self::")) { return true; }
+        }
         pending.extend_from_slice(&type_children(program, id));
     }
     false
@@ -244,8 +310,7 @@ impl Reader<'_> {
             }
             // Only the ordinary proofs can tell whether a further condition holds.
             if selected.is_some() || !implementation.predicates.is_empty()
-                || implementation.generics.iter().any(|parameter: &GenericParam|
-                    parameter.bounds.iter().any(|bound| !program.relaxed_bounds.contains(bound))) { return Found::Open; }
+                || implementation.generics.iter().any(|parameter: &GenericParam| !parameter.bounds.is_empty()) { return Found::Open; }
             inner.receiver = Some(receiver);
             inner.implementation = Some(index);
             selected = Some((index, inner));
@@ -266,7 +331,14 @@ impl Reader<'_> {
 fn matches(program: &Program, mut pairs: Vec<(TypeId, TypeId)>, parameters: &[GenericParam], frame: &mut Frame) -> Option<bool> {
     // Another pair can still tell the two apart.
     let mut unknown = false;
+    let mut seen = BTreeSet::new();
     while let Some((pattern, actual)) = pairs.pop() {
+        if !seen.insert((pattern, actual)) { continue; }
+        // Two spellings of a constant can have one value.
+        if program.constant_arguments.contains_key(&pattern) || program.constant_arguments.contains_key(&actual) {
+            if program.constant_arguments.get(&pattern) != program.constant_arguments.get(&actual) { unknown = true; }
+            continue;
+        }
         if let Type::Path(path) = &program.types[pattern].kind {
             if projected(path) || !path.bindings.is_empty() { unknown = true; continue; }
             if path.declaration.is_none() {
@@ -277,6 +349,8 @@ fn matches(program: &Program, mut pairs: Vec<(TypeId, TypeId)>, parameters: &[Ge
                         if !bind(frame, &path.name, &name.name) { unknown = true; }
                         continue;
                     }
+                    // A parameter is Sized.
+                    if unsized_type(program, actual) { unknown = true; }
                     if let Some(previous) = frame.types.insert(path.name.clone(), actual) {
                         if !same(program, previous, actual) { unknown = true; }
                     }
@@ -292,7 +366,11 @@ fn matches(program: &Program, mut pairs: Vec<(TypeId, TypeId)>, parameters: &[Ge
         }
         match (&program.types[pattern].kind, &program.types[actual].kind) {
             (Type::Path(a), Type::Path(b)) => {
-                if !names_same(program, a, b) { return Some(false); }
+                match names_same(program, a, b) {
+                    Some(true) => {}
+                    Some(false) => return Some(false),
+                    None => { unknown = true; continue; }
+                }
                 if a.args.len() != b.args.len() { unknown = true; continue; }
                 for (a, b) in a.args.iter().zip(&b.args) { pairs.push((*a, *b)); }
             }
@@ -304,7 +382,7 @@ fn matches(program: &Program, mut pairs: Vec<(TypeId, TypeId)>, parameters: &[Ge
             }
             (Type::Slice(a), Type::Slice(b)) => pairs.push((*a, *b)),
             (Type::Array { inner: a, len }, Type::Array { inner: b, len: other }) => {
-                if len != other { unknown = true; }
+                if len != other || !literal(len) { unknown = true; }
                 pairs.push((*a, *b));
             }
             (Type::Tuple(a), Type::Tuple(b)) => {
@@ -333,7 +411,7 @@ fn bind(frame: &mut Frame, name: &str, given: &str) -> bool {
     }
 }
 
-fn names_same(program: &Program, a: &Path, b: &Path) -> bool {
+fn names_same(program: &Program, a: &Path, b: &Path) -> Option<bool> {
     let nominal = |path: &Path| -> Option<Item> {
         match program.declarations[path.declaration?].item {
             Item::Struct(index) => Some(Item::Struct(index)),
@@ -342,9 +420,13 @@ fn names_same(program: &Program, a: &Path, b: &Path) -> bool {
         }
     };
     match (nominal(a), nominal(b)) {
-        (Some(a), Some(b)) => a == b,
-        (None, None) => a.name == b.name,
-        _ => false,
+        (Some(a), Some(b)) => Some(a == b),
+        (None, None) => {
+            if !intrinsic_type_name(&a.name) || !intrinsic_type_name(&b.name) { return None; }
+            Some(a.name == b.name)
+        }
+        (Some(_), None) => if intrinsic_type_name(&b.name) { Some(false) } else { None },
+        (None, Some(_)) => if intrinsic_type_name(&a.name) { Some(false) } else { None },
     }
 }
 
@@ -359,53 +441,50 @@ pub(super) fn replace(program: &mut Program) -> Result<()> {
         let implementation = &program.impls[index];
         let Some(header) = implementation.trait_ty else { continue; };
         if implementation.module == "$std" || implementation.module.starts_with("$std::") { continue; }
-        // Drop belongs to a declared type and is not written for a projection.
-        if matches!(&program.types[header].kind, Type::Path(path) if path.declaration.is_none() && path.name == "Drop") { continue; }
+        // These belong to a declared type and are not written for a projection.
+        if matches!(&program.types[header].kind, Type::Path(path) if path.declaration.is_none()
+            && (path.name == "Drop" || path.name == "Copy")) { continue; }
         let target = implementation.target;
+        if !projects(program, target) { continue; }
         let generics = implementation.generics.clone();
-        if projects(program, target) {
-            let mut reader = Reader { parameters: &generics, steps: 4096usize };
-            match reader.read(program, target, &Frame::new()) {
-                Found::Type(value) => {
-                    // Reports about the header point to the header.
-                    let kind = program.types[value].kind.clone();
-                    let written = add(program, target, kind);
-                    let length = program.constant_arguments.get(&value).cloned();
-                    if let Some(text) = length {
-                        program.constant_arguments.insert(written, text);
-                    }
-                    program.impls[index].target = written;
-                }
-                Found::Missing => continue,
-                Found::Open => return Err(Diagnostic::new(program.types[target].span, "E_UNSUPPORTED",
-                    "this associated type in an implementation target cannot be replaced by the type it names; write that type")),
-            }
+        let mut reader = Reader { parameters: &generics, steps: 512usize };
+        let mut found = if names_self(program, target) { Found::Open } else { reader.read(program, target, &Frame::new()) };
+        let named = if let Found::Type(value) = &found { Some(*value) } else { None };
+        if let Some(value) = named {
+            // The target must still name each lifetime that it named.
+            let kept = regions(program, value);
+            let lost = regions(program, target).iter().any(|name| !kept.contains(name));
+            if lost || !portable(program, value, &generics) { found = Found::Open; }
         }
-        let Type::Path(path) = program.types[header].kind.clone() else { continue; };
-        let mut arguments = Vec::new();
-        let mut changed = false;
-        for argument in &path.args {
-            let mut value = *argument;
-            // An argument that depends on a parameter is compared when it is known.
-            if projects(program, value) && !open(program, value, &generics) {
-                let mut frame = Frame::new();
-                frame.receiver = Some(program.impls[index].target);
-                let mut reader = Reader { parameters: &generics, steps: 4096usize };
-                match reader.read(program, value, &frame) {
-                    Found::Type(read) => { value = read; changed = true; }
-                    Found::Missing => {}
-                    Found::Open => return Err(Diagnostic::new(program.types[value].span, "E_UNSUPPORTED",
-                        "this associated type in an implementation header cannot be replaced by the type it names; write that type")),
-                }
+        match found {
+            Found::Type(value) => {
+                // Reports about the header point to the header.
+                let kind = program.types[value].kind.clone();
+                let written = add(program, target, kind);
+                program.impls[index].target = written;
             }
-            arguments.push(value);
-        }
-        if changed {
-            let mut path = path;
-            path.args = arguments;
-            let written = add(program, header, Type::Path(path));
-            program.impls[index].trait_ty = Some(written);
+            Found::Missing => {}
+            Found::Open => return Err(Diagnostic::new(program.types[target].span, "E_UNSUPPORTED",
+                "this associated type in an implementation target cannot be replaced by the type it names; write that type")),
         }
     }
     Ok(())
+}
+
+/// Whether every name and length in a type means the same in the header.
+fn portable(program: &Program, first: TypeId, parameters: &[GenericParam]) -> bool {
+    let mut pending = vec![first];
+    let mut seen = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) || program.constant_arguments.contains_key(&id) { continue; }
+        match &program.types[id].kind {
+            Type::Array { len, .. } if !literal(len) => return false,
+            Type::Path(path) if path.declaration.is_none() && !lifetime(&path.name) && path.name != "()"
+                && !intrinsic_type_name(&path.name) && !parameters.iter().any(|parameter: &GenericParam|
+                    !parameter.lifetime && !parameter.constant && parameter.name == path.name) => return false,
+            _ => {}
+        }
+        pending.extend_from_slice(&type_children(program, id));
+    }
+    true
 }

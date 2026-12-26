@@ -1,0 +1,14 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":true}
+// The length is the one beside the associated type, not the one beside the
+// implementation, which would make the first call choose the array.
+trait Names { type X; }
+const N: usize = 2;
+mod inner {
+    const N: usize = 3;
+    impl super::Names for u8 { type X = [u8; N]; }
+}
+trait Look { fn look(&self) -> usize; }
+impl Look for [u8] { fn look(&self) -> usize { 1 } }
+impl Look for <u8 as Names>::X { fn look(&self) -> usize { 2 } }
+pub fn probe() -> usize { [0u8; 2].look() * 10 + [0u8; 3].look() + N - N }
