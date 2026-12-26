@@ -1,0 +1,10 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustCode":"E0015"}
+trait A { const N: usize; fn n() -> usize; }
+struct Key;
+impl A for Key {
+    const N: usize = 3;
+    fn n() -> usize { 7 }
+}
+const fn value<T: A>() -> usize { <T as A>::N + <T as A>::n() }
+pub fn probe() -> usize { value::<Key>() }
