@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// A lifetime and a type parameter do not stand for each other.
+trait Read { fn read<'a>(&self, text: &'a str) -> usize; }
+struct Number;
+impl Read for Number { fn read<T>(&self, text: &str) -> usize { text.len() } }
+pub fn probe() -> i64 { Number.read("ab") as i64 }
+// exact: $SOURCE:6:24: E_TRAIT implementation method parameter count differs from trait
+// diagnostics: 2

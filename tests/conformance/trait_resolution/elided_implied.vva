@@ -1,0 +1,20 @@
+// expect: value 42
+// witness: {}
+// What the types of a method imply about its lifetimes, the trait's types imply too.
+struct Pair<'a, 'b: 'a> { short: &'a str, long: &'b str }
+trait Pick {
+    fn inner<'b, 'c>(&self, text: &'c &'b str) -> &'c str;
+    fn either<'a, 'b>(&self, pair: Pair<'a, 'b>) -> &'a str;
+    fn other<'a, 'b>(&self, held: &'a &'b str, text: &'b str) -> &'a str;
+}
+struct First;
+impl Pick for First {
+    fn inner<'q, 'r>(&self, text: &'r &'q str) -> &'r str { *text }
+    fn either<'m, 'n>(&self, pair: Pair<'m, 'n>) -> &'m str { if pair.short.len() > 5 { pair.short } else { pair.long } }
+    fn other<'u, 'v>(&self, held: &'u &'v str, text: &'v str) -> &'u str { if held.len() > 9 { *held } else { text } }
+}
+pub fn probe() -> i64 {
+    let text = "abc";
+    let size = First.inner(&text).len() + First.either(Pair { short: "a", long: "bc" }).len() + First.other(&text, "bcde").len();
+    (size * 4 + 6) as i64
+}

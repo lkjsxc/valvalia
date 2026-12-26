@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The implementation keeps the text for its own lifetime.
+trait Keep { fn keep<'a>(&mut self, text: &'a str); }
+struct Slot<'n>(&'n str);
+impl<'n> Keep for Slot<'n> { fn keep(&mut self, text: &'n str) { self.0 = text; } }
+pub fn probe() -> i64 { let mut slot = Slot("a"); slot.keep("ab"); slot.0.len() as i64 }
+// exact: $SOURCE:6:49: E_TRAIT implementation method input lifetime differs from trait signature
+// diagnostics: 2

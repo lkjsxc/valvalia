@@ -13,6 +13,7 @@ mod sized_bounds;
 pub(crate) mod dyn_traits;
 pub(crate) use sized_bounds::{parameter_requires_sized, parameter_may_be_linear, associated_requires_sized};
 mod lifetime_predicates;
+mod method_regions;
 pub(crate) mod trait_regions;
 pub(crate) mod trait_lifetimes;
 pub(crate) mod type_outlives;
@@ -983,9 +984,7 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
                 match declaration {
                     Some(m) => {
                         let expected = &source.functions[m];
-                        if expected.params.len() != f.params.len()
-                            || expected.generics.len() != f.generics.len()
-                        {
+                        if !method_regions::same_parameters(source, f, expected) {
                             return Err(Diagnostic::new(
                                 f.span,
                                 "E_TRAIT",
@@ -3979,18 +3978,14 @@ fn signatures(source: &Program) -> Result<(), Diagnostic> {
             }
             let mut aenv = actual_env.clone();
             let mut eenv = expected_env.clone();
-            for i in 0..actual.generics.len() {
-                let a = &actual.generics[i];
-                let e = &expected.generics[i];
-                if a.lifetime != e.lifetime || a.constant != e.constant || a.implicit != e.implicit {
+            let named = |parameter: &&GenericParam| -> bool { !parameter.lifetime };
+            for (a, e) in actual.generics.iter().filter(named).zip(expected.generics.iter().filter(named)) {
+                if a.constant != e.constant || a.implicit != e.implicit {
                     return Err(Diagnostic::new(
                         actual.span,
                         "E_TRAIT",
                         "method generic parameter kinds differ",
                     ));
-                }
-                if a.lifetime {
-                    continue;
                 }
                 if aenv.contains_key(&a.name) || eenv.contains_key(&e.name) {
                     return Err(Diagnostic::new(
@@ -4023,7 +4018,7 @@ fn signatures(source: &Program) -> Result<(), Diagnostic> {
                     ));
                 }
             }
-            trait_lifetimes::method_signature(source, implementation, trait_id, trait_index, actual, expected)?;
+            method_regions::check(source, implementation, trait_id, trait_index, actual, expected)?;
             let mut available = known.clone();
             for bound in known_bounds(source, &expected.generics, &eenv, &mut terms)? {
                 available.push(bound);

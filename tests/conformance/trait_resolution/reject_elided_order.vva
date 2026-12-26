@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The same names in the same order, but the other input is returned.
+trait Read { fn read<'a, 'b>(&self, left: &'a str, right: &'b str) -> &'a str; }
+struct Number;
+impl Read for Number { fn read<'a, 'b>(&self, left: &'a str, right: &'b str) -> &'b str { right } }
+pub fn probe() -> i64 { Number.read("a", "ab").len() as i64 }
+// exact: $SOURCE:6:24: E_TRAIT implementation method result lifetime differs from trait signature
+// diagnostics: 2

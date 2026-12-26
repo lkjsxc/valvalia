@@ -151,12 +151,12 @@ fn check_impl(source: &Program, index: usize, owner: usize, position: usize,
         }).copied() else { continue; };
         let Some(input) = method_input(source, owner, declared, position) else { continue; };
         let Some(parameter) = function.params.get(input) else { continue; };
-        if !matches!(&source.types[parameter.ty].kind, Type::Ref { lifetime: region, .. }
-            if region.as_str() == lifetime || (anonymous(region) && anonymous(lifetime))) {
-            return Err(Diagnostic::new(parameter.span, "E_TRAIT",
-                "implementation method input region differs from its trait argument"));
+        // Whether the method accepts what its trait promises is checked with the
+        // other signatures; a static input belongs to the application.
+        if lifetime == "'static" && matches!(&source.types[parameter.ty].kind,
+            Type::Ref { lifetime: written, .. } if written == "'static") {
+            annotations.push((parameter.ty, TraitRegion::Static));
         }
-        if lifetime == "'static" { annotations.push((parameter.ty, TraitRegion::Static)); }
     }
     Ok(())
 }

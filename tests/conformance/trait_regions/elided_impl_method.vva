@@ -1,0 +1,19 @@
+// expect: value 42
+// witness: {}
+// The implementation names the lifetime of its trait's argument and the method
+// leaves it out, or the method takes any lifetime where the trait has one.
+use std::ops::{Add, AddAssign};
+struct Size(i64);
+impl<'a> From<&'a str> for Size { fn from(text: &str) -> Self { Size(text.len() as i64) } }
+impl From<&'static [i64]> for Size { fn from<'b>(items: &'b [i64]) -> Self { Size(items.len() as i64) } }
+impl<'a> Add<&'a Size> for Size { type Output = Size; fn add(self, other: &Size) -> Size { Size(self.0 + other.0) } }
+impl<'a> AddAssign<&'a str> for Size { fn add_assign(&mut self, text: &'_ str) { self.0 += text.len() as i64; } }
+trait Put<T> { fn put(&mut self, value: T); }
+impl<'a> Put<&'a i64> for Size { fn put(&mut self, value: &i64) { self.0 += *value; } }
+pub fn probe() -> i64 {
+    let text = String::from("abc");
+    let mut size = Size::from(text.as_str()) + &Size(4);
+    size += text.as_str();
+    size.put(&32);
+    size.0
+}

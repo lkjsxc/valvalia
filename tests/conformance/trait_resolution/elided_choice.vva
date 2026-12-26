@@ -1,0 +1,24 @@
+// expect: value 42
+// witness: {}
+// One choice of the implementation's lifetimes has to fit everything at once.
+// Both inputs can last as long as the shorter one, and a result may live longer.
+struct Pair<'a, 'b> { left: &'a str, right: &'b str }
+trait Read {
+    fn sum<'a, 'b>(&self, left: &'a str, right: &'b str) -> usize;
+    fn first<'a>(&self, left: &'a str, right: &'a str) -> &'a str;
+    fn name<'a>(&'a self) -> &'a str;
+    fn right<'a, 'b>(&self, pair: Pair<'a, 'b>) -> &'b str;
+}
+struct Name<'n>(&'n str);
+impl<'n> Read for Name<'n> {
+    fn sum<'a>(&self, left: &'a str, right: &'a str) -> usize { left.len() + right.len() }
+    fn first<'a, 'b>(&self, left: &'a str, _right: &'b str) -> &'a str { left }
+    fn name(&self) -> &'n str { self.0 }
+    fn right<'b>(&self, pair: Pair<'_, 'b>) -> &'b str { pair.right }
+}
+pub fn probe() -> i64 {
+    let text = String::from("0123456789");
+    let name = Name(&text);
+    let pair = Pair { left: "a", right: "0123456789012345" };
+    (name.sum("ab", "c") + name.first("abc", "d").len() + name.name().len() * 2 + name.right(pair).len()) as i64
+}

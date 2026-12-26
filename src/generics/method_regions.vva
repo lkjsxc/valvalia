@@ -1,0 +1,509 @@
+//! The lifetimes of an implementation method against those of its trait. Both
+//! signatures are read after elision, with `Self`, the arguments of the trait
+//! and the associated types put in: how a lifetime is written, or whether it is
+//! written at all, makes no difference. The types themselves are compared before.
+//!
+//! A method may ask less of its inputs than the trait promises them and may
+//! return what lives longer. The lifetimes of the trait's method are given. Those
+//! of the implementation's method are free, and one choice of them has to fit
+//! every input and the result at once. What the types of the implementation's
+//! method imply about its lifetimes has to follow from the trait's signature.
+use super::*;
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Region {
+    Static,
+    /// Of the implementation, which both signatures share.
+    Header(String),
+    /// Of the trait's method.
+    Given(String),
+    /// Of the implementation's method.
+    Free(String),
+}
+
+#[derive(Clone)]
+struct Place {
+    region: Region,
+    /// Neither a longer nor a shorter lifetime may stand here.
+    invariant: bool,
+    /// Written, or left out, in the method itself.
+    own: bool,
+}
+
+/// From a longer lifetime to the shorter ones.
+type Orders = BTreeMap<Region, BTreeSet<Region>>;
+
+fn order(orders: &mut Orders, long: &Region, short: &Region) {
+    if long == short { return; }
+    if !orders.contains_key(long) { orders.insert(long.clone(), BTreeSet::new()); }
+    orders.get_mut(long).unwrap().insert(short.clone());
+}
+
+fn reaches(orders: &Orders, long: &Region, short: &Region) -> bool {
+    if long == short || *long == Region::Static { return true; }
+    let mut seen: BTreeSet<Region> = BTreeSet::new();
+    let mut pending = vec![long.clone()];
+    while let Some(region) = pending.pop() {
+        if region == *short { return true; }
+        if !seen.insert(region.clone()) { continue; }
+        if let Some(next) = orders.get(&region) { for region in next { pending.push(region.clone()); } }
+    }
+    false
+}
+
+/// What the names in one piece of source stand for.
+#[derive(Clone, Default)]
+struct Scope {
+    lifetimes: BTreeMap<String, Region>,
+    types: BTreeMap<String, (TypeId, usize)>,
+    method: bool,
+}
+
+struct Reader<'a> {
+    source: &'a Program,
+    implementation: &'a Impl,
+    owner: usize,
+    /// The trait's method, or the implementation's.
+    given: bool,
+    scopes: Vec<Scope>,
+    fresh: usize,
+    /// What well-formed types say about the lifetimes in them.
+    orders: Orders,
+}
+
+fn omitted(name: &str) -> bool { name.is_empty() || name == "'_" }
+
+fn generics(source: &Program, declaration: DeclarationId) -> Vec<GenericParam> {
+    match source.declarations[declaration].item {
+        Item::Struct(index) => source.structs[index].generics.clone(),
+        Item::Enum(index) => source.enums[index].generics.clone(),
+        Item::Alias(index) => source.aliases[index].generics.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// The written argument of each parameter. A left-out lifetime has none.
+fn arguments(source: &Program, parameters: &[GenericParam], path: &Path) -> Vec<Option<TypeId>> {
+    let written = path.args.iter().any(|argument: &TypeId| is_lifetime(source, *argument));
+    let mut next = 0usize;
+    let mut result = Vec::new();
+    for parameter in parameters {
+        if parameter.lifetime && !written { result.push(None); continue; }
+        result.push(path.args.get(next).copied());
+        next += 1usize;
+    }
+    result
+}
+
+/// Whether a parameter of a declaration occurs below an exclusive reference, a
+/// cell, a callable or a projection, itself or through another declaration.
+fn invariant(source: &Program, declaration: DeclarationId, parameter: usize) -> bool {
+    let mut seen: BTreeSet<(DeclarationId, usize)> = BTreeSet::new();
+    let mut pending = vec![(declaration, parameter)];
+    while let Some((id, position)) = pending.pop() {
+        if !seen.insert((id, position)) { continue; }
+        let name = generics(source, id)[position].name.clone();
+        let mut fields: Vec<(TypeId, bool)> = Vec::new();
+        match source.declarations[id].item {
+            Item::Struct(index) => { for field in &source.structs[index].fields { fields.push((field.ty, false)); } }
+            Item::Enum(index) => {
+                for variant in &source.enums[index].variants { for field in &variant.fields { fields.push((field.ty, false)); } }
+            }
+            Item::Alias(index) => fields.push((source.aliases[index].ty, false)),
+            _ => {}
+        }
+        while let Some((ty, fixed)) = fields.pop() {
+            match &source.types[ty].kind {
+                Type::Ref { mutable, lifetime, inner } => {
+                    if fixed && *lifetime == name { return true; }
+                    fields.push((*inner, fixed || *mutable));
+                }
+                Type::Path(path) => {
+                    if path.declaration.is_none() && path.qualification.is_none() && path.name == name {
+                        if fixed { return true; }
+                        continue;
+                    }
+                    let Some(next) = path.declaration else {
+                        let closed = fixed || path.qualification.is_some() || path.name.contains("::") || cell(&path.name);
+                        if closed && path.name.starts_with(&format!("{name}::")) { return true; }
+                        for child in type_children(source, ty) { fields.push((child, closed)); }
+                        continue;
+                    };
+                    for (at, argument) in arguments(source, &generics(source, next), path).iter().enumerate() {
+                        let Some(argument) = argument else { continue; };
+                        // An argument that is the parameter follows it into the
+                        // declaration; anything around it is looked through.
+                        if !fixed && mentions(source, *argument, &name) { pending.push((next, at)); }
+                        fields.push((*argument, fixed));
+                    }
+                }
+                Type::Dyn(_) | Type::Function { .. } => {
+                    for child in type_children(source, ty) { fields.push((child, true)); }
+                }
+                _ => { for child in type_children(source, ty) { fields.push((child, fixed)); } }
+            }
+        }
+    }
+    false
+}
+
+fn mentions(source: &Program, first: TypeId, name: &str) -> bool {
+    let mut pending = vec![first];
+    while let Some(ty) = pending.pop() {
+        match &source.types[ty].kind {
+            Type::Ref { lifetime, .. } if lifetime.as_str() == name => return true,
+            Type::Path(path) if path.declaration.is_none() && path.name.as_str() == name => return true,
+            _ => {}
+        }
+        for child in type_children(source, ty) { pending.push(child); }
+    }
+    false
+}
+
+fn cell(name: &str) -> bool { matches!(name, "Cell" | "RefCell") }
+
+/// The type an associated type of this implementation stands for.
+fn member<'a>(source: &Program, implementation: &'a Impl, owner: usize, path: &Path) -> Option<&'a AssociatedType> {
+    let name: &str = match &path.qualification {
+        Some(qualified) => {
+            let Type::Path(receiver) = &source.types[qualified.receiver].kind else { return None; };
+            if receiver.name != "Self" || receiver.declaration.is_some() { return None; }
+            let Type::Path(named) = &source.types[qualified.trait_ty?].kind else { return None; };
+            if bound_identity(source, named) != TraitIdentity::Declared(owner) { return None; }
+            path.name.as_str()
+        }
+        None => if path.declaration.is_none() { path.name.as_str().strip_prefix("Self::")? } else { return None; },
+    };
+    for member in &implementation.associated { if member.name.as_str() == name { return Some(member); } }
+    None
+}
+
+impl Reader<'_> {
+    fn region(&mut self, scope: usize, name: &str, site: TypeId, position: usize, bound: bool) -> Option<Region> {
+        if name == "'static" { return Some(Region::Static); }
+        if !omitted(name) { return self.scopes[scope].lifetimes.get(&name.to_string()).cloned(); }
+        // Inside a callable an omitted lifetime belongs to the callable.
+        if bound { return None; }
+        if !self.scopes[scope].method { return Some(Region::Header(format!("#{site}.{position}"))); }
+        self.fresh += 1usize;
+        let name = format!("#{}", self.fresh);
+        Some(if self.given { Region::Given(name) } else { Region::Free(name) })
+    }
+
+    fn scope(&mut self, scope: Scope) -> usize {
+        self.scopes.push(scope);
+        self.scopes.len() - 1usize
+    }
+
+    /// The lifetimes of a type in written order.
+    fn read(&mut self, ty: TypeId, scope: usize, bound: bool, found: &mut Vec<Place>) {
+        let source = self.source;
+        let implementation = self.implementation;
+        let own = self.scopes[scope].method;
+        match &source.types[ty].kind {
+            Type::Ref { mutable, lifetime, inner } => {
+                let region = self.region(scope, lifetime.as_str(), ty, 0usize, bound);
+                if let Some(region) = &region { found.push(Place { region: region.clone(), invariant: bound, own }); }
+                let first = found.len();
+                self.read(*inner, scope, bound, found);
+                for at in first..found.len() {
+                    if *mutable { found[at].invariant = true; }
+                    if let Some(region) = &region {
+                        let held = found[at].region.clone();
+                        order(&mut self.orders, &held, region);
+                    }
+                }
+            }
+            Type::Path(path) => {
+                if path.name.starts_with('\'') {
+                    if let Some(region) = self.region(scope, path.name.as_str(), ty, 0usize, bound) {
+                        found.push(Place { region, invariant: bound, own });
+                    }
+                    return;
+                }
+                if path.declaration.is_none() && path.qualification.is_none() && path.args.is_empty() {
+                    let held: Option<(TypeId, usize)> = self.scopes[scope].types.get(&path.name).copied();
+                    if let Some((actual, around)) = held {
+                        self.read(actual, around, bound, found);
+                        return;
+                    }
+                }
+                if let Some(member) = member(source, implementation, self.owner, path) {
+                    if let Some(value) = member.value {
+                        let parameters = member.generics.clone();
+                        let inner = self.applied(&parameters, path, scope, ty, 0usize, bound);
+                        self.read(value, inner, bound, found);
+                        return;
+                    }
+                }
+                let Some(declaration) = path.declaration else {
+                    let first = found.len();
+                    for child in type_children(source, ty) { self.read(child, scope, bound, found); }
+                    if path.qualification.is_some() || path.name.contains("::") || cell(&path.name) {
+                        for at in first..found.len() { found[at].invariant = true; }
+                    }
+                    return;
+                };
+                let parameters = generics(source, declaration);
+                if let Item::Alias(index) = source.declarations[declaration].item {
+                    let inner = self.applied(&parameters, path, scope, ty, usize::MAX, bound);
+                    self.read(source.aliases[index].ty, inner, bound, found);
+                    return;
+                }
+                self.nominal(declaration, &parameters, path, ty, scope, bound, found);
+            }
+            Type::Dyn(_) | Type::Function { .. } => {
+                let first = found.len();
+                for child in type_children(source, ty) { self.read(child, scope, true, found); }
+                for at in first..found.len() { found[at].invariant = true; }
+            }
+            _ => { for child in type_children(source, ty) { self.read(child, scope, bound, found); } }
+        }
+    }
+
+    fn nominal(&mut self, declaration: DeclarationId, parameters: &[GenericParam], path: &Path, ty: TypeId,
+        scope: usize, bound: bool, found: &mut Vec<Place>) {
+        let own = self.scopes[scope].method;
+        let mut held: BTreeMap<String, Vec<Region>> = BTreeMap::new();
+        let mut count = 0usize;
+        for (position, argument) in arguments(self.source, parameters, path).iter().enumerate() {
+            let first = found.len();
+            match argument {
+                Some(argument) => self.read(*argument, scope, bound, found),
+                None => if parameters[position].lifetime {
+                    if let Some(region) = self.region(scope, "", ty, position, bound) {
+                        found.push(Place { region, invariant: bound, own });
+                    }
+                },
+            }
+            if first == found.len() { continue; }
+            let fixed = invariant(self.source, declaration, position);
+            let mut regions = Vec::new();
+            for at in first..found.len() {
+                if fixed { found[at].invariant = true; }
+                regions.push(found[at].region.clone());
+            }
+            count += regions.len();
+            held.insert(parameters[position].name.clone(), regions);
+        }
+        if count < 2usize { return; }
+        for (long, short) in implied_outlives::declared(self.source, declaration) {
+            let (Some(longer), Some(shorter)) = (held.get(&long), held.get(&short)) else { continue; };
+            for short in shorter { for long in longer { order(&mut self.orders, long, short); } }
+        }
+    }
+
+    /// The names inside a definition that a path applies.
+    fn applied(&mut self, parameters: &[GenericParam], path: &Path, around: usize, site: TypeId,
+        outer: usize, bound: bool) -> usize {
+        // An associated type is written in the implementation, an alias alone.
+        let mut inner = if outer == usize::MAX { Scope::default() } else { self.scopes[outer].clone() };
+        for (position, argument) in arguments(self.source, parameters, path).iter().enumerate() {
+            let parameter = &parameters[position];
+            if parameter.lifetime {
+                let written = match argument {
+                    Some(argument) => match &self.source.types[*argument].kind {
+                        Type::Path(path) => path.name.clone(),
+                        _ => String::new(),
+                    },
+                    None => String::new(),
+                };
+                if let Some(region) = self.region(around, written.as_str(), site, position, bound) {
+                    inner.lifetimes.insert(parameter.name.clone(), region);
+                }
+            } else if let Some(argument) = argument {
+                inner.types.insert(parameter.name.clone(), (*argument, around));
+            } else if let Some(default) = parameter.default {
+                inner.types.insert(parameter.name.clone(), (default, around));
+            }
+        }
+        self.scope(inner)
+    }
+}
+
+/// A method's lifetimes that a caller chooses before the arguments: those a bound
+/// mentions, and those of the result alone. Rust pairs them by their number.
+fn chosen_early(source: &Program, function: &Function) -> bool {
+    let mut bounds: Vec<TypeId> = Vec::new();
+    for parameter in &function.generics { bounds.extend_from_slice(&parameter.bounds); }
+    for predicate in &function.predicates {
+        bounds.push(predicate.target);
+        bounds.extend_from_slice(&predicate.bounds);
+    }
+    function.generics.iter().any(|parameter: &GenericParam| {
+        let name = parameter.name.as_str();
+        parameter.lifetime && (!parameter.bounds.is_empty() || !function.outlives.is_empty()
+            || bounds.iter().any(|bound| mentions(source, *bound, name))
+            || mentions(source, function.result, name)
+                && !function.params.iter().any(|input: &Param| mentions(source, input.ty, name)))
+    })
+}
+
+/// Whether two methods have the same number of parameters. A lifetime counts
+/// only where the caller chooses it early.
+pub(super) fn same_parameters(source: &Program, actual: &Function, expected: &Function) -> bool {
+    if actual.params.len() != expected.params.len() { return false; }
+    let types = |function: &Function| -> usize {
+        function.generics.iter().filter(|parameter| !parameter.lifetime).count()
+    };
+    types(actual) == types(expected) && (actual.generics.len() == expected.generics.len()
+        || !chosen_early(source, actual) && !chosen_early(source, expected))
+}
+
+/// The names of the implementation's header, for both signatures.
+fn header(source: &Program, implementation: &Impl) -> Scope {
+    let mut scope = Scope::default();
+    for parameter in &implementation.generics {
+        if parameter.lifetime { scope.lifetimes.insert(parameter.name.clone(), Region::Header(parameter.name.clone())); }
+    }
+    scope.types.insert("Self".to_string(), (implementation.target, 0usize));
+    scope
+}
+
+fn reader<'a>(source: &'a Program, implementation: &'a Impl, trait_ty: TypeId, owner: usize,
+    function: &Function, given: bool) -> Reader<'a> {
+    let first = header(source, implementation);
+    let mut method = first.clone();
+    method.method = true;
+    if given {
+        method.lifetimes = BTreeMap::new();
+        if let Some(written) = source.trait_applications.get(&trait_ty) {
+            for (parameter, name) in source.trait_lifetime_parameters(owner).iter().zip(written) {
+                let name = if name == "'_" { format!("#trait.{}", parameter.name) } else { name.clone() };
+                method.lifetimes.insert(parameter.name.clone(), Region::Header(name));
+            }
+        }
+        if let Type::Path(path) = &source.types[trait_ty].kind {
+            for (position, parameter) in source.traits[owner].generics.iter().enumerate() {
+                if parameter.constant { continue; }
+                // A default is written in the trait, where Self is the target too.
+                if let Some(ty) = path.args.get(position).copied().or(parameter.default) {
+                    method.types.insert(parameter.name.clone(), (ty, 0usize));
+                }
+            }
+        }
+    }
+    for parameter in &function.generics {
+        if !parameter.lifetime { continue; }
+        let name = parameter.name.clone();
+        method.lifetimes.insert(name.clone(), if given { Region::Given(name) } else { Region::Free(name) });
+    }
+    Reader { source, implementation, owner, given, scopes: vec![first, method], fresh: 0usize, orders: Orders::new() }
+}
+
+/// Every parameter, then the result with its omitted lifetimes resolved.
+fn signature(reader: &mut Reader<'_>, function: &Function) -> Vec<Vec<Place>> {
+    let mut result = Vec::new();
+    let mut inputs: BTreeSet<Region> = BTreeSet::new();
+    let mut receiver: Option<Region> = None;
+    for (index, parameter) in function.params.iter().enumerate() {
+        let mut found = Vec::new();
+        reader.read(parameter.ty, 1usize, false, &mut found);
+        if index == 0usize && parameter.name == "self" && matches!(reader.source.types[parameter.ty].kind, Type::Ref { .. }) {
+            receiver = found.first().map(|place| place.region.clone());
+        }
+        for place in &found { if place.own { inputs.insert(place.region.clone()); } }
+        result.push(found);
+    }
+    let elided = receiver.or_else(|| if inputs.len() == 1usize { inputs.first().cloned() } else { None });
+    let before = reader.fresh;
+    // The orders of the result are read once its omitted lifetimes have a name.
+    let known = reader.orders.clone();
+    let mut found = Vec::new();
+    reader.read(function.result, 1usize, false, &mut found);
+    if let Some(elided) = elided {
+        let mut names: BTreeSet<Region> = BTreeSet::new();
+        for number in before + 1usize..reader.fresh + 1usize {
+            let name = format!("#{number}");
+            names.insert(if reader.given { Region::Given(name) } else { Region::Free(name) });
+        }
+        let named = |region: &Region| -> Region { if names.contains(region) { elided.clone() } else { region.clone() } };
+        for at in 0usize..found.len() { let region = named(&found[at].region); found[at].region = region; }
+        let mut orders = known;
+        for (long, shorter) in &reader.orders { for short in shorter { order(&mut orders, &named(long), &named(short)); } }
+        reader.orders = orders;
+    }
+    result.push(found);
+    result
+}
+
+/// The given lifetimes that must outlive one another for some choice of the free
+/// ones to exist: those that a path through free lifetimes connects.
+fn holds(asked: &Orders, known: &Orders) -> bool {
+    for start in asked.keys() {
+        if matches!(start, Region::Free(_)) { continue; }
+        let mut seen: BTreeSet<Region> = BTreeSet::new();
+        let mut pending: Vec<Region> = Vec::new();
+        for next in asked.get(start).unwrap() { pending.push(next.clone()); }
+        while let Some(region) = pending.pop() {
+            if !seen.insert(region.clone()) { continue; }
+            if !matches!(region, Region::Free(_)) {
+                if !reaches(known, start, &region) { return false; }
+                continue;
+            }
+            if let Some(next) = asked.get(&region) { for region in next { pending.push(region.clone()); } }
+        }
+    }
+    true
+}
+
+/// The bounds written on the lifetimes of a header or of the trait's method.
+fn declared(source: &Program, parameters: &[GenericParam], header: bool, known: &mut Orders) {
+    let named = |name: String| -> Region {
+        if name == "'static" { Region::Static } else if header { Region::Header(name) } else { Region::Given(name) }
+    };
+    for parameter in parameters {
+        if !parameter.lifetime { continue; }
+        for bound in &parameter.bounds {
+            let Some(short) = type_outlives::lifetime(source, *bound) else { continue; };
+            order(known, &named(parameter.name.clone()), &named(short));
+        }
+    }
+}
+
+pub(super) fn check(source: &Program, implementation: &Impl, trait_ty: TypeId, owner: usize,
+    actual: &Function, expected: &Function) -> Result<(), Diagnostic> {
+    let mut promised = reader(source, implementation, trait_ty, owner, expected, true);
+    let given = signature(&mut promised, expected);
+    let mut provided = reader(source, implementation, trait_ty, owner, actual, false);
+    let found = signature(&mut provided, actual);
+    // What the header says of its own lifetimes holds in both.
+    let mut around = Vec::new();
+    promised.read(implementation.target, 0usize, false, &mut around);
+    promised.read(trait_ty, 0usize, false, &mut around);
+    let mut known = promised.orders;
+    declared(source, &implementation.generics, true, &mut known);
+    declared(source, &expected.generics, false, &mut known);
+    let mut asked = Orders::new();
+    for position in 0usize..found.len() {
+        let input = position < actual.params.len();
+        if found[position].len() != given[position].len() {
+            // The types are equal, but one side reaches a lifetime through a
+            // projection this file does not resolve. Only the body tells more.
+            if actual.generics.len() == expected.generics.len() { continue; }
+            return Err(Diagnostic::new(actual.span, "E_TRAIT", "implementation method parameter count differs from trait"));
+        }
+        for (own, promise) in found[position].iter().zip(&given[position]) {
+            let (long, short) = if input { (&promise.region, &own.region) } else { (&own.region, &promise.region) };
+            order(&mut asked, long, short);
+            if own.invariant || promise.invariant { order(&mut asked, short, long); }
+        }
+        if !holds(&asked, &known) {
+            return Err(if input {
+                Diagnostic::new(actual.params[position].span, "E_TRAIT",
+                    "implementation method input lifetime differs from trait signature")
+            } else {
+                Diagnostic::new(actual.span, "E_TRAIT",
+                    "implementation method result lifetime differs from trait signature")
+            });
+        }
+    }
+    // The types of the implementation's method are well-formed only where one of
+    // its lifetimes outlives another, and its body relies on that.
+    for (long, shorter) in &provided.orders { for short in shorter { order(&mut asked, long, short); } }
+    if !holds(&asked, &known) {
+        return Err(Diagnostic::new(actual.span, "E_TRAIT",
+            "implementation method needs a lifetime relation that its trait does not promise"));
+    }
+    Ok(())
+}

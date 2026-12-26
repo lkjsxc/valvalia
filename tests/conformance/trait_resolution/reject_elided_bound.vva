@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// A lifetime with a bound is chosen early, and Rust counts those.
+trait Read { fn read<'a, 'b: 'a>(&self, left: &'a str, right: &'b str) -> &'a str; }
+struct Number;
+impl Read for Number { fn read<'a>(&self, left: &'a str, right: &'a str) -> &'a str { right } }
+pub fn probe() -> i64 { Number.read("a", "ab").len() as i64 }
+// exact: $SOURCE:6:24: E_TRAIT implementation method parameter count differs from trait
+// diagnostics: 2
