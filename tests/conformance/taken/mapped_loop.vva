@@ -1,0 +1,11 @@
+// expect: value 42
+// witness: {}
+struct Row { number: usize }
+pub fn probe() -> usize {
+    let mut rows = vec![Row { number: 11 }, Row { number: 19 }];
+    let mut score = 0usize;
+    for x in rows.iter_mut().map(|r| &mut r.number) { *x += 1; }
+    let mut extra = [Some(4usize), None, Some(6)];
+    for x in extra.iter_mut().filter_map(Option::as_mut) { score += *x; }
+    rows[0].number + rows[1].number + score
+}
