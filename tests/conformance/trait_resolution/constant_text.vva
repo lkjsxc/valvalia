@@ -1,0 +1,11 @@
+// expect: value 10
+// witness: {}
+trait Label { const TEXT: &'static str; }
+struct Key;
+impl Label for Key { const TEXT: &'static str = "雪"; }
+struct Row;
+impl Row { const TEXT: &'static str = "é"; }
+impl Label for Row { const TEXT: &'static str = "abcde"; }
+pub fn probe() -> usize {
+    Key::TEXT.len() + Row::TEXT.len() + <Row as Label>::TEXT.len()
+}
