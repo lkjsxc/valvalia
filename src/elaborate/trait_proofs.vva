@@ -175,6 +175,7 @@ impl Compiler<'_> {
                 types: &self.types,
                 applications: &self.applications,
                 rigid,
+                compound: self.contracts.as_ref().map_or(&empty, |contracts| &contracts.compound),
             });
             for (completed_goal, evidence) in solver.completed() {
                 self.trait_proofs

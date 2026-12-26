@@ -9,6 +9,7 @@ pub(crate) struct BoundContext<'a> {
     pub(crate) types: &'a [crate::ir::Type],
     pub(crate) applications: &'a BTreeMap<usize, (String, Vec<usize>)>,
     pub(crate) rigid: &'a BTreeMap<usize, BTreeSet<TraitIdentity>>,
+    pub(crate) compound: &'a BTreeMap<usize, BTreeSet<TraitIdentity>>,
 }
 
 pub(crate) enum BoundStep {
@@ -110,6 +111,7 @@ impl BoundSolver {
                         context.applications,
                         &goal,
                         context.rigid,
+                        context.compound,
                         &self.inferred,
                     ) else {
                         self.state.insert(goal, 1);
