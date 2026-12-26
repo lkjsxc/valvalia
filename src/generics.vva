@@ -2740,18 +2740,21 @@ fn trait_requirements(
     applications: &BTreeMap<usize, (String, Vec<usize>)>,
     goal: &Goal,
     rigid: &BTreeMap<usize, BTreeSet<TraitIdentity>>,
+    compound: &BTreeMap<usize, BTreeSet<TraitIdentity>>,
     inferred: &BTreeMap<Goal, ImplementationWitness>,
 ) -> Option<Requirements> {
     use crate::ir::TypeKind;
     let ty = types.get(goal.ty)?;
-    if let Some(assumptions) = rigid.get(&goal.ty) {
+    let opaque = rigid.contains_key(&goal.ty);
+    let premises = if opaque { rigid } else { compound };
+    if let Some(assumptions) = premises.get(&goal.ty) {
         if assumptions.contains(&goal.bound) || (goal.bound.region().is_some()
             && assumptions.iter().any(|assumption: &TraitIdentity| assumption.implies(&goal.bound))) {
             return Some(Requirements::structural(Vec::new()));
         }
         // An opaque parameter has no inferred builtin properties. User blanket
         // implementations can still prove declared traits through prerequisites.
-        if matches!(goal.bound, TraitIdentity::Builtin(_)) {
+        if opaque && matches!(goal.bound, TraitIdentity::Builtin(_)) {
             return None;
         }
     }
@@ -3161,6 +3164,7 @@ pub(crate) fn satisfies_under(
             types,
             applications,
             rigid,
+            compound: &BTreeMap::new(),
         }) {
             BoundStep::Done(valid) => return valid,
             BoundStep::Infer { goal, .. } => solver.inferred(goal, None),
