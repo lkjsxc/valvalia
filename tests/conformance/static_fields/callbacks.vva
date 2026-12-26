@@ -1,0 +1,19 @@
+// expect: value 14
+// witness: {}
+struct Note { text: &'static str }
+struct Guide { notes: Vec<Note> }
+impl Guide {
+    fn size(&self, i: usize) -> usize { self.notes[i].text.len() }
+}
+struct Row<'a> { note: &'a Note }
+impl<'a> Row<'a> {
+    fn size(&self) -> usize { self.note.text.len() }
+}
+fn count(g: &Guide, rows: &Vec<Row<'_>>) -> usize {
+    let first = Some(0usize).map(|i| g.size(i)).unwrap();
+    first + rows.iter().map(Row::size).sum::<usize>()
+}
+pub fn probe() -> usize {
+    let g = Guide { notes: vec![Note { text: "orchard" }] };
+    count(&g, &vec![Row { note: &g.notes[0] }])
+}

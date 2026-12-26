@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {}
+struct Error { reason: &'static str }
+fn parse(text: &str) -> Result<&str, &'static str> {
+    if text.is_empty() { Err("bad") } else { Ok(text) }
+}
+fn report(text: &str) -> usize {
+    match parse(text) {
+        Ok(reason) => Error { reason }.reason.len(),
+        Err(_) => 0,
+    }
+}
+pub fn probe() -> usize { report("abc") }

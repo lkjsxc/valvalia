@@ -1335,8 +1335,9 @@ Cases: [dynamic pairs](../tests/conformance/disjoint_loans/dynamic_pair.vva),
 [ranges](../tests/reference/range_views.vva), [UTF-8 trap](../tests/reference/text_boundary.vva),
 [holder rejection](../tests/reference/holder_liveness.vva), [scope rewrite](../tests/reference/holder_scope.vva).
 
-Wholly static outputs, including aggregates, lower to Static result contracts
-checked on each live leaf. A named shared output lifetime without a source input
+An output from a static input retains the corresponding input origin in
+valvalia IR. Outputs that must come from the program image use Static result
+contracts checked on each live leaf. A named shared output lifetime without a source input
 is universal and also requires static origin. Inactive leaves satisfy that contract;
 absence of active input leaves does not prove output absence. Ordinary dynamic
 outputs may shorten static literals.
@@ -1355,16 +1356,24 @@ fn need(s: &str, token: &'static str) -> Result<(), Fault> {
 }
 ```
 
-The checker follows the real source of every view in any case. The declaration
-adds a promise that elaboration guards: a value that enters such a field or
-parameter must lead, on every path, to a literal, a static item, another place
-declared `&'static T` or a call that returns one. Such a field cannot be borrowed
-mutably; assign it instead. A closure cannot pass on a captured static value yet.
 A derived `Default` gives a `&'static str` field
 [the empty literal](../tests/conformance/static_fields/default.vva).
-Static locals, aliases, bounds and a nested form such as `Vec<&'static str>`
+
+A static reference can also occur inside a tuple, variant, array, box or
+collection. For example, `Vec<(usize, &'static str)>` requires the second
+component of each element to be static. The vector itself may be local.
+A map can carry different promises for its keys and values. Empty collections
+and inactive variants impose no requirement until a value enters that position.
+
+Elaboration checks construction, assignments, direct and qualified calls,
+method arguments and stores through mutable borrows. Every possible source
+of the selected component must lead to image data, a checked static input
+or a proved result. The checker follows the actual input loans independently.
+The analysis considers all writers of a collection even after a removal.
+Assign a static reference directly instead of borrowing its slot mutably.
+Static local annotations, aliases, bounds and promises behind another reference
 remain unsupported. `&[]` of bytes is static data, as `b""` is.
-[Static fields](../tests/conformance/static_fields/).
+[Static fields and calls](../tests/conformance/static_fields/).
 Direct IR can express mixed per-leaf maps. [Static view](../tests/reference/static_view.vva).
 
 ### Sealed structs and enums
@@ -2352,6 +2361,10 @@ lending results. An input record or enum may have a field declared
 that takes `&Record` can be passed to `map`. A function that demands
 `&'static Record` still requires a static borrow of the record itself
 ([case](../tests/conformance/static_fields/named_item.vva)).
+The field keeps the same guarantee when a callback reaches it through
+[a capture or a borrowed record](../tests/conformance/static_fields/callbacks.vva).
+A callback that [writes a shorter view](../tests/conformance/static_fields/reject_callback.vva)
+into the field fails the same check as any other writer.
 
 A free function item can also name the lifetime of its only input. For
 example, given `fn lend<'x, T>(v: &'x T) -> &'x T { v }`, the value

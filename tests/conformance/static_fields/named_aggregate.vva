@@ -1,0 +1,11 @@
+// expect: value 7
+// witness: {}
+struct Report { notes: [Option<&'static str>; 2] }
+fn size(t: &Report) -> usize {
+    t.notes[0].unwrap_or("").len() + t.notes[1].unwrap_or("").len()
+}
+pub fn probe() -> usize {
+    let a = Report { notes: [Some("abc"), None] };
+    let b = Report { notes: [Some("d"), Some("efg")] };
+    [a, b].iter().map(size).sum::<usize>()
+}

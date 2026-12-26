@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"root":true,"rustCode":"E0521"}
+use std::collections::BTreeMap;
+struct E { data: BTreeMap<usize, &'static str> }
+fn unused(s: &str) {
+    let mut e = E { data: BTreeMap::new() }; e.data.insert(1usize, s);
+}
+fn probe() -> bool { true }

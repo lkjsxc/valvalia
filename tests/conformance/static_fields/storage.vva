@@ -1,0 +1,11 @@
+// expect: value true
+// witness: {"root":true}
+struct Entries { data: Vec<&'static str> }
+fn push<'a>(v: &mut Vec<&'a str>, s: &'a str) { v.push(s); }
+fn probe() -> bool {
+    let mut value = Entries { data: Vec::new() };
+    push(&mut value.data, "one");
+    value.data.push("two");
+    value.data[0] = "three";
+    value.data.len() == 2 && value.data[0] == "three"
+}

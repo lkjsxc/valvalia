@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+enum Entry { Note((usize, &'static str)), Empty }
+fn unused(s: &str) {
+    let _ = Entry::Note((1, s));
+}
+fn probe() -> bool { true }

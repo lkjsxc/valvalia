@@ -1,0 +1,10 @@
+// expect: value true
+// witness: {"root":true}
+struct Data<'a> { pair: (&'a str, &'static str), values: [&'static str; 2], other: Box<&'static str> }
+fn forward<'a>(a: &'a str, b: &'static str) -> (&'a str, &'static str) { (a, b) }
+fn keep<'a>(input: (&'a str, &'static str)) -> &'static str { input.1 }
+fn probe() -> bool {
+    let local = String::from("short");
+    let data = Data { pair: forward(&local, "long"), values: ["a", "b"], other: Box::new("box") };
+    keep(data.pair) == "long" && data.values[0] == "a" && *data.other == "box"
+}

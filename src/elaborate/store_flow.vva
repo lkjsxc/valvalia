@@ -132,7 +132,7 @@ impl Compiler<'_> {
 
     /// The bodies of authored functions, each with its declaration. The definition of
     /// a function with an `impl Trait` result is checked under an id of its own.
-    fn authored_bodies(&self) -> Vec<(usize, usize)> {
+    pub(super) fn authored_bodies(&self) -> Vec<(usize, usize)> {
         let mut bodies: Vec<(usize, usize)> = Vec::new();
         for ((source, _), id) in &self.instance_names { bodies.push((*source, *id)); }
         for (source, id) in &self.opaque.checked { bodies.push((*source, *id)); }
@@ -525,7 +525,7 @@ type Exchange = (usize, Vec<ir::Projection>, Vec<ir::Projection>);
 type ViewMove = ((usize, Vec<ir::Projection>), (usize, Vec<ir::Projection>));
 
 /// A place as an origin selector: every slot of a sequence is one element.
-fn selector(types: &[ir::Type], function: &ir::Function, place: &ir::Place) -> Vec<ir::Projection> {
+pub(super) fn selector(types: &[ir::Type], function: &ir::Function, place: &ir::Place) -> Vec<ir::Projection> {
     let mut result = Vec::new();
     let mut ty = Some(function.locals[place.local].ty);
     for projection in &place.projections {
@@ -542,22 +542,19 @@ fn selector(types: &[ir::Type], function: &ir::Function, place: &ir::Place) -> V
 /// The input leaves that a value's references may come from, read off the
 /// operations that define it. A missing definition only leaves a contract
 /// unextended, and an extra one only claims a source that no write uses.
-struct Flow<'a> {
+pub(super) struct Flow<'a> {
     types: &'a [ir::Type],
     functions: &'a [ir::Function],
     function: &'a ir::Function,
-    definitions: BTreeMap<usize, Vec<usize>>,
+    pub(super) definitions: BTreeMap<usize, Vec<usize>>,
 }
 impl<'a> Flow<'a> {
-    fn new(types: &'a [ir::Type], functions: &'a [ir::Function], function: &'a ir::Function) -> Self {
+    pub(super) fn new(types: &'a [ir::Type], functions: &'a [ir::Function], function: &'a ir::Function) -> Self {
         let mut definitions: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for (index, instruction) in function.body.iter().enumerate() {
             let local = match &instruction.op {
-                ir::Op::Borrow { dst, .. } | ir::Op::SliceBorrow { dst, .. } | ir::Op::ViewRange { dst, .. }
-                    | ir::Op::Read { dst, .. } | ir::Op::Call { dst, .. } | ir::Op::Intrinsic { dst, .. }
-                    | ir::Op::Struct { dst, .. } | ir::Op::Variant { dst, .. } | ir::Op::Array { dst, .. } => *dst,
                 ir::Op::Assign { place, .. } => place.local,
-                _ => continue,
+                op => match super::loan_ends::defined(op) { Some(dst) => dst, None => continue },
             };
             if !definitions.contains_key(&local) { definitions.insert(local, Vec::<usize>::new()); }
             definitions.get_mut(&local).unwrap().push(index);
@@ -599,7 +596,7 @@ impl<'a> Flow<'a> {
         found
     }
 
-    fn step(&self, op: &ir::Op, path: &[ir::Projection], class: &[ir::Projection],
+    pub(super) fn step(&self, op: &ir::Op, path: &[ir::Projection], class: &[ir::Projection],
         pending: &mut Vec<(usize, Vec<ir::Projection>)>) {
         let rest = if path.is_empty() { path } else { &path[1..] };
         match op {
@@ -670,7 +667,7 @@ impl<'a> Flow<'a> {
     }
 
     /// The reference that a borrowed place is reached through.
-    fn lender(&self, place: &ir::Place) -> Option<Vec<ir::Projection>> {
+    pub(super) fn lender(&self, place: &ir::Place) -> Option<Vec<ir::Projection>> {
         let path = selector(self.types, self.function, place);
         let mut end = path.len();
         while end > 0usize {

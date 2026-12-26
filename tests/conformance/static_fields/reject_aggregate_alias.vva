@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {}
+struct Guide { errors: Vec<&'static str> }
+fn append(guide: &mut Guide, name: &str) {
+    let list = &mut guide.errors;
+    list.push(name);
+}
+pub fn probe() -> usize {
+    let mut g = Guide { errors: vec![] };
+    append(&mut g, "one");
+    g.errors.len()
+}

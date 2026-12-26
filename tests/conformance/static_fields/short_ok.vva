@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+struct E { field: &'static str }
+fn parse(s: &str) -> Result<&str, &'static str> { if s.is_empty() { Err("bad") } else { Ok(s) } }
+fn wrong(s: &str) -> E {
+    match parse(s) { Ok(field) => E { field }, _ => E { field: "ok" } }
+}
+fn probe() -> bool { wrong("short").field == "short" }

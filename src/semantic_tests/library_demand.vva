@@ -143,7 +143,15 @@ fn unused_library_layouts_still_obey_the_header_rules() {
     assert!(
         checked(
             "fn main() -> i64 { 42 }",
-            "pub struct Bad { values:Vec<&'static i64> }",
+            "pub struct Good { values:Vec<&'static i64> }",
+            false
+        )
+        .is_ok()
+    );
+    assert!(
+        checked(
+            "fn main() -> i64 { 42 }",
+            "pub struct Bad { values:Vec<&'static mut i64> }",
             false
         )
         .is_err()
