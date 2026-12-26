@@ -1,0 +1,23 @@
+// expect: value 33
+// The content of a Box belongs to the local that owns the Box, so a loan of
+// it ends before the Box is released, also when the content holds a view.
+struct Token<'a> { name: String, text: &'a str }
+struct Holder<'a> { token: Box<Token<'a>> }
+fn token(text: &str) -> Token<'_> { Token { name: String::from("abc"), text } }
+fn count(name: &String) -> usize { name.len() }
+fn field(text: &str) -> usize { let boxed = Box::new(token(text)); boxed.name.len() }
+fn argument(text: &str) -> usize { let boxed = Box::new(token(text)); let size = count(&boxed.name); size }
+fn nested(text: &str) -> usize { let boxed = Box::new(Box::new(token(text))); boxed.name.len() }
+fn inside(text: &str) -> usize { let holder = Holder { token: Box::new(token(text)) }; holder.token.name.len() }
+fn changed(text: &str) -> usize { let mut boxed = Box::new(token(text)); boxed.name.push('d'); boxed.name.len() }
+fn vector(first: &usize) -> usize { let boxed = Box::new(vec![first]); boxed.len() }
+fn array(first: &usize) -> usize { let boxed = Box::new([first]); boxed.len() }
+fn walked(first: &usize) -> usize { let boxed = Box::new(vec![first, first]); boxed.iter().count() }
+fn starred(first: &usize) -> usize { let boxed = Box::new(vec![first, first]); (*boxed).iter().map(|value| **value).sum() }
+fn outlives(text: &str) -> usize { let view = { let boxed = Box::new(token(text)); boxed.text }; view.len() }
+pub fn probe() -> usize {
+    let text = String::from("ab");
+    let four = 4usize;
+    field(&text) + argument(&text) + nested(&text) + inside(&text) + changed(&text) + vector(&four) + array(&four)
+        + walked(&four) + starred(&four) + outlives(&text) + 3
+}

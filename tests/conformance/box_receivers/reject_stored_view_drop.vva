@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 8
+// witness: {"rustCode":"E0505"}
+struct Token<'a> { name: String, text: &'a str }
+pub fn probe() -> usize {
+    let text = String::from("ab");
+    let boxed = Box::new(Token { name: String::from("c"), text: text.as_str() });
+    let name = &boxed.name;
+    drop(boxed);
+    name.len()
+}

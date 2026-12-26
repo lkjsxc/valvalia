@@ -2421,7 +2421,8 @@ iterator's only if a supertrait makes it one.
 A `Box<T>` is one such dereference: a method that the box does not have itself
 is looked up on `T`, as if the call were `(*b).m()`. A `self` method consumes the
 box and a `&mut self` method needs a `mut` box. `as_ref` and `as_mut` borrow the
-contents. A box of an iterator is an iterator, and a box displays as its contents.
+contents. The contents belong to the local that owns the box, so a loan of them ends
+before it is released ([case](../tests/conformance/box_receivers/stored_view.vva)). A box of an iterator is an iterator, and a box displays as its contents.
 `b[i]` indexes the contents, unless the program implements `Index` for that box
 or reference. Generic code chooses from its declared bounds, and every instance keeps that choice.
 [Cases](../tests/conformance/box_receivers).
