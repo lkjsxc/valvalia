@@ -1,0 +1,13 @@
+// expect: reject E_TRAIT 13
+// witness: {"rustCode":"E0277"}
+use std::iter::FusedIterator;
+struct Resume(bool);
+impl Iterator for Resume {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        self.0 = !self.0;
+        if self.0 { None } else { Some(1) }
+    }
+}
+fn needs_end<I: FusedIterator>(it: I) -> usize { it.count() }
+pub fn probe() -> usize { needs_end(Resume(false).map(|x| x)) }

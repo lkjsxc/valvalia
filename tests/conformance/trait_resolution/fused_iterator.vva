@@ -1,0 +1,26 @@
+// expect: value 3
+// witness: {}
+use std::iter::FusedIterator;
+
+struct Row { value: usize }
+fn first<I: IntoIterator<Item = Row>>(items: I) -> usize where I::IntoIter: FusedIterator {
+    items.into_iter().next().unwrap().value
+}
+
+struct Resume(usize);
+impl Iterator for Resume {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        self.0 += 1;
+        if self.0 == 2 { None } else { Some(self.0) }
+    }
+}
+fn exhausted<I: FusedIterator<Item = usize>>(mut it: I) -> bool {
+    it.next() == Some(1) && it.next() == None && it.next() == None
+}
+pub fn probe() -> usize {
+    assert!(exhausted(Resume(0).fuse()));
+    assert!(exhausted((0usize..1).map(|n| n + 1)));
+    assert!(exhausted([1usize].iter().copied().rev()));
+    first(vec![Row { value: 3 }, Row { value: 7 }])
+}
