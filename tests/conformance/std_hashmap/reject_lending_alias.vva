@@ -8,3 +8,4 @@ pub fn probe() -> i64 {
     map.insert(2, 0);
     *first
 }
+// exact: $SOURCE:8:5: E_BORROW map conflicts with exclusive borrow held by first (created at 7:17)
