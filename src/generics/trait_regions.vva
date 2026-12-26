@@ -18,14 +18,21 @@ pub(crate) fn argument(source: &Program, path: &Path) -> Option<Argument> {
     None
 }
 
-pub(super) fn matches(pattern: Option<&Argument>, actual: Option<&Argument>) -> bool {
+/// A lifetime also present in the result must stay fixed in symbolic
+/// proofs and in concrete requests that still carry a region.
+pub(super) fn independent(source: &Program, region: &TraitRegion) -> bool {
+    let TraitRegion::Implementation(owner, name) = region else { return false; };
+    !crate::resolve::trait_regions::tied_result(source, *owner, name)
+}
+
+pub(super) fn matches(source: &Program, pattern: Option<&Argument>, actual: Option<&Argument>) -> bool {
     match (pattern, actual) {
         (None, None) => true,
         (Some(pattern), Some(actual)) if pattern.position == actual.position => {
-            matches!(pattern.region, TraitRegion::Implementation(_, _)) || pattern.region == actual.region
+            independent(source, &pattern.region) || pattern.region == actual.region
         }
-        // A concrete type records no lifetime. Such an implementation holds for
-        // every one, as its receiver cannot name it.
+        // A concrete argument records no lifetime. The implementation's
+        // ordinary return contract retains any tie at the call.
         (Some(pattern), None) => matches!(pattern.region, TraitRegion::Implementation(_, _)),
         _ => false,
     }
