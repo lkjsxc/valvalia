@@ -259,6 +259,7 @@ fn prerequisites(
                 ));
             }
         }
+        parent_projection_terms(source, index, terms, ty, declaration, &mut declared, known)?;
         for constraint in &source.traits[declaration].bounds {
             children.push((
                 ty,
@@ -434,11 +435,62 @@ fn determined_parameters(
     Ok(substitutions)
 }
 
+/// `trait C: A + B<Self::K>` takes K from its parent A, in either written order.
+/// Read K from the one implementation of A for this type. This proves nothing:
+/// A stays a goal beside B. Where A is only assumed, K stays unknown.
+fn parent_projection_terms(source: &Program, index: &ImplementationIndex, terms: &mut Vec<Term>,
+    receiver: usize, declaration: usize, declared: &mut BTreeMap<String, usize>, known: &[Goal]) -> Result<(), Diagnostic> {
+    loop {
+        let mut parents: Vec<usize> = Vec::new();
+        let mut open = false;
+        for constraint in &source.traits[declaration].bounds {
+            let bound = bound_type(source, *constraint, receiver, declared, terms)?;
+            if names_projection_of(terms, bound, receiver) { open = true; }
+            parents.push(bound);
+        }
+        if !open { return Ok(()); }
+        let mut found = false;
+        for parent in parents {
+            for inherited in self_trait_terms(source, parent, receiver, "", declared, terms)? {
+                if symbolic_bound(source, index, terms, receiver, inherited, known)
+                    || declared_projection_bound(source, terms, (receiver, inherited), known)? { continue; }
+                for (key, value) in implementation_equations(source, index, terms, receiver, inherited, known, false)? {
+                    if declared.contains_key(&key) { continue; }
+                    declared.insert(key, value);
+                    found = true;
+                }
+            }
+        }
+        if !found { return Ok(()); }
+    }
+}
+
+fn names_projection_of(terms: &[Term], first: usize, receiver: usize) -> bool {
+    let mut pending = vec![first];
+    while let Some(id) = pending.pop() {
+        match &terms[id] {
+            Term::Named(name, children) => {
+                if name.starts_with("$projection:") && equivalent(terms, children[0], receiver) { return true; }
+                pending.extend_from_slice(children);
+            }
+            Term::DeclaredTrait(_, children) => pending.extend_from_slice(children),
+            _ => {}
+        }
+    }
+    false
+}
+
 // Parent membership alone does not establish a particular associated equation.
 // Replay only an exact implementation whose complete prerequisites follow from
 // the caller's assumptions. Rigid query parameters never become inference variables.
 pub(super) fn inherited_projection_terms(source: &Program, index: &ImplementationIndex,
     terms: &mut Vec<Term>, receiver: usize, bound: usize, known: &[Goal]) -> Result<BTreeMap<String, usize>, Diagnostic> {
+    implementation_equations(source, index, terms, receiver, bound, known, true)
+}
+
+// Without `proved`, the caller itself has to prove the bound beside its use of the equations.
+fn implementation_equations(source: &Program, index: &ImplementationIndex, terms: &mut Vec<Term>,
+    receiver: usize, bound: usize, known: &[Goal], proved: bool) -> Result<BTreeMap<String, usize>, Diagnostic> {
     let bound = plain_trait_term(terms, bound);
     let Term::DeclaredTrait(owner, _) = terms[bound] else { return Ok(BTreeMap::new()); };
     let Some(candidates) = index.by_trait.get(&TraitIdentity::Declared(owner)) else { return Ok(BTreeMap::new()); };
@@ -497,7 +549,7 @@ pub(super) fn inherited_projection_terms(source: &Program, index: &Implementatio
         }
         let mut applicable = true;
         for (actual, constraint) in obligations {
-            if !prove(source, index, terms, actual, constraint, known)? { applicable = false; break; }
+            if proved && !prove(source, index, terms, actual, constraint, known)? { applicable = false; break; }
         }
         if !applicable { continue; }
         if selected.is_some() { return Ok(BTreeMap::new()); }

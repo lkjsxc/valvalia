@@ -3905,19 +3905,31 @@ fn signatures(source: &Program) -> Result<(), Diagnostic> {
         for bound in where_bounds(source, &implementation.predicates, &actual_env, &mut terms)? {
             known.push(bound);
         }
-        for bound in source.traits[trait_index].bounds.clone() {
-            let constraint = signature_type(source, bound, &expected_env, &mut terms)?;
-            if !signature_bounds::prove(source, &implementations, &mut terms, target, constraint, &known)? {
+        // A parent such as B<Self::K> can name a member of another one. It waits
+        // for that parent's equations, in whichever order they are written.
+        let mut parents = source.traits[trait_index].bounds.clone();
+        while !parents.is_empty() {
+            let before = parents.len();
+            let mut waiting: Vec<TypeId> = Vec::new();
+            for bound in parents {
+                let constraint = signature_type(source, bound, &expected_env, &mut terms)?;
+                if !signature_bounds::prove(source, &implementations, &mut terms, target, constraint, &known)? {
+                    waiting.push(bound);
+                    continue;
+                }
+                for inherited in self_trait_terms(source, constraint, target, "", &expected_env, &mut terms)? {
+                    for (key, value) in signature_bounds::inherited_projection_terms(
+                        source, &implementations, &mut terms, target, inherited, &known)? {
+                        actual_env.insert(key.clone(), value);
+                        expected_env.insert(key, value);
+                    }
+                }
+            }
+            if waiting.len() == before {
                 return Err(Diagnostic::new(implementation.span, "E_TRAIT",
                     "implementation does not establish its declared supertrait bound"));
             }
-            for inherited in self_trait_terms(source, constraint, target, "", &expected_env, &mut terms)? {
-                for (key, value) in signature_bounds::inherited_projection_terms(
-                    source, &implementations, &mut terms, target, inherited, &known)? {
-                    actual_env.insert(key.clone(), value);
-                    expected_env.insert(key, value);
-                }
-            }
+            parents = waiting;
         }
         // Parent equations may normalize a projection in an impl predicate.
         // Refresh only after their complete prerequisites have been proved.

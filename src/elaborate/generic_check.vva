@@ -953,6 +953,10 @@ impl Compiler<'_> {
         let mut seen = BTreeSet::<TraitIdentity>::new();
         let mut bindings: Vec<(a::Path, BTreeMap<String, usize>)> = Vec::new();
         let mut predicates = Vec::new();
+        // `trait C: A + B<Self::K>` names a member of another parent. Such a
+        // parent waits until one more is established, in whichever order they
+        // are written, and keeps its error if none is left to wait for.
+        let mut waiting: Vec<(a::TypeId, BTreeMap<String, usize>)> = Vec::new();
         while let Some((id, inherited_substitutions)) = pending.pop() {
             if self.source.relaxed_bounds.contains(&id) { continue; }
             let node = self.source.types[id].clone();
@@ -975,8 +979,17 @@ impl Compiler<'_> {
                 self.assume_type_outlives(ty, &path.name);
                 continue;
             }
-            let identity = self.trait_identity(ty, &path, &inherited_substitutions, node.span)?;
+            let identity = match self.trait_identity(ty, &path, &inherited_substitutions, node.span) {
+                Ok(identity) => identity,
+                Err(problem) => {
+                    if pending.is_empty() { return Err(problem); }
+                    waiting.push((id, inherited_substitutions));
+                    continue;
+                }
+            };
             if !seen.insert(identity.clone()) { continue; }
+            pending.extend_from_slice(&waiting);
+            waiting.clear();
             let inserted = self
                 .contracts
                 .as_mut()
@@ -1151,8 +1164,20 @@ impl Compiler<'_> {
             .insert((self_ty, identity), associated.clone());
         // Introduce every parameter and Self contract before checking a trait
         // argument that names a sibling parameter or Self.
-        for bound in &declaration.bounds {
-            let _ = self.assume_bound_with_equalities(self_ty, *bound, &substitutions, false)?;
+        // A parent such as B<Self::K> waits for the one that declares K.
+        let mut parents = declaration.bounds.clone();
+        while !parents.is_empty() {
+            let before = parents.len();
+            let mut waiting: Vec<a::TypeId> = Vec::new();
+            let mut failure: Option<a::Diagnostic> = None;
+            for bound in parents {
+                if let Err(problem) = self.assume_bound_with_equalities(self_ty, bound, &substitutions, false) {
+                    if failure.is_none() { failure = Some(problem); }
+                    waiting.push(bound);
+                }
+            }
+            if waiting.len() == before { return Err(failure.unwrap()); }
+            parents = waiting;
         }
         self.assume_parameter_contract(&declaration.generics, &declaration.predicates, &substitutions)?;
         for bound in &declaration.bounds {

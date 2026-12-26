@@ -1815,7 +1815,7 @@ implementation bodies, and where predicates. An implementation's where predicate
 may also name a bounded parameter's member, as in
 `impl<T: Keyed> Extension for T where T::Key: Ord`. It preserves positional trait
 arguments, supported associated-family arguments and borrowed unsized results.
-A supertrait argument may refer to another inherited associated type, retaining
+In [either written order](../tests/conformance/trait_resolution/supertrait_member_argument.vva), a supertrait argument may refer to another inherited associated type, retaining
 the declaring trait's lexical context. Cyclic associated-owner dependencies
 produce a located `E_RECURSION` refusal.
 Signature comparison imports concrete parent equations only after proving the

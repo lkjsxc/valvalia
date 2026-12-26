@@ -1,0 +1,11 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0277"}
+trait Keyed { type Key; }
+trait Shift<K> { fn shift(&self, key: K) -> i64; }
+trait Both: Shift<Self::Key> + Keyed {}
+struct Lamp<T>(T);
+impl<T: Copy> Keyed for Lamp<T> { type Key = i64; }
+impl<T> Shift<i64> for Lamp<T> { fn shift(&self, key: i64) -> i64 { key } }
+// The bound does not say that Key is i64, and T need not be Copy.
+impl<T> Both for Lamp<T> where Lamp<T>: Keyed {}
+pub fn probe() {}

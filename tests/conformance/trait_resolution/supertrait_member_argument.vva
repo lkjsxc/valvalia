@@ -1,0 +1,21 @@
+// expect: value 28
+// witness: {}
+// A parent can take the associated type of another parent, in either order.
+trait Keyed { type Key; fn key(&self) -> Self::Key; }
+trait Shift<K> { fn shift(&self, key: K) -> i64; }
+trait After: Keyed + Shift<Self::Key> { fn total(&self) -> i64 { self.shift(self.key()) } }
+trait Before: Shift<Self::Key> + Keyed {}
+trait Clause where Self: Keyed + Shift<<Self as Keyed>::Key> {}
+trait Below: After {}
+struct Lamp(i64);
+impl Keyed for Lamp { type Key = i64; fn key(&self) -> i64 { self.0 } }
+impl Shift<i64> for Lamp { fn shift(&self, key: i64) -> i64 { key + 1 } }
+impl After for Lamp {}
+impl Before for Lamp {}
+impl Clause for Lamp {}
+impl Below for Lamp {}
+fn after<T: After>(item: &T) -> i64 { item.total() }
+fn before<T: Before>(item: &T) -> i64 { item.shift(item.key()) + 1 }
+fn clause<T: Clause>(item: &T) -> i64 { item.shift(item.key()) + 2 }
+fn below<T: Below>(item: &T) -> i64 { after(item) + 1 }
+pub fn probe() -> i64 { let lamp = Lamp(5); after(&lamp) + before(&lamp) + clause(&lamp) + below(&lamp) }

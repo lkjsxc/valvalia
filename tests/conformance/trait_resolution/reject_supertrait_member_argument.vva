@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+trait Keyed { type Key; }
+trait Shift<K> { fn shift(&self, key: K) -> i64; }
+trait Both: Shift<Self::Key> + Keyed {}
+struct Lamp;
+impl Keyed for Lamp { type Key = i64; }
+impl Shift<u8> for Lamp { fn shift(&self, key: u8) -> i64 { 1 } }
+impl Both for Lamp {}
+pub fn probe() {}
