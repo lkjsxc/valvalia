@@ -62,7 +62,7 @@ for mode in off on; do
 done
 "$compiler" test tests/fixtures/dyn_trait/ir --jobs 1 --no-store
 ir_cases=(tests/fixtures/dyn_trait/ir/*.vvair)
-[[ ${#ir_cases[@]} == 23 ]] || fail 'expected 23 direct IR cases'
+[[ ${#ir_cases[@]} == 24 ]] || fail 'expected 24 direct IR cases'
 for input in tests/fixtures/dyn_trait/ir/reject-*.vvair; do
     reason=$(sed -n 's|^# reason: ||p' "$input")
     [[ -n $reason ]] || continue
@@ -122,7 +122,7 @@ for mode in off on; do
     done
 done
 unchecked=0
-for name in witness-index slot-index receiver-mode unused-witness return-contract return-origin-missing unsized-payload; do
+for name in witness-index slot-index receiver-mode unused-witness return-contract return-origin-missing unsized-payload unsized-slice; do
     case "$name" in
         witness-index) reason='unknown dynamic binding witness' ;;
         slot-index) reason='unknown authority dynamic slot' ;;
@@ -130,7 +130,7 @@ for name in witness-index slot-index receiver-mode unused-witness return-contrac
         unused-witness) reason='dynamic witness method is absent' ;;
         return-contract) reason='dynamic witness returned origins exceed its interface' ;;
         return-origin-missing) reason='dynamic returned views lack an origin contract' ;;
-        unsized-payload) reason='dynamic signature has an unsized value' ;;
+        unsized-payload|unsized-slice) reason='dynamic signature has an unsized value' ;;
     esac
     status=0
     "$compiler" run "tests/fixtures/dyn_trait/ir/reject-$name.vvair" --unchecked-ir --engine interpreter --no-store \
@@ -194,7 +194,7 @@ RUST
         done
     done
 fi
-[[ $exports == 54 && $values == 108 && $refusals == 36 && $exact == 26 && $unchecked == 7 && $owned_refusals == 5 && $drop_routes == 24 ]] || fail 'source/IR/refusal inventory differs'
+[[ $exports == 54 && $values == 108 && $refusals == 36 && $exact == 26 && $unchecked == 8 && $owned_refusals == 5 && $drop_routes == 24 ]] || fail 'source/IR/refusal inventory differs'
 elapsed=$(awk -v ns="$(($(date +%s%N)-started))" 'BEGIN {printf "%.3f", ns/1000000000}')
-printf 'ok dyn-trait: %d IR exports, %d native/interpreter IR values, %d refusals (%d exact), 23 direct IR cases, %d owned IR refusals, 7 unchecked interpreter controls, 2 cleanup ceiling refusals, %d drop-order observations, %d optional Rust suites (%s s)\n' \
-    "$exports" "$values" "$refusals" "$exact" "$owned_refusals" "$drop_routes" "$rust" "$elapsed"
+printf 'ok dyn-trait: %d IR exports, %d native/interpreter IR values, %d refusals (%d exact), %d direct IR cases, %d owned IR refusals, %d unchecked interpreter controls, 2 cleanup ceiling refusals, %d drop-order observations, %d optional Rust suites (%s s)\n' \
+    "$exports" "$values" "$refusals" "$exact" "${#ir_cases[@]}" "$owned_refusals" "$unchecked" "$drop_routes" "$rust" "$elapsed"
