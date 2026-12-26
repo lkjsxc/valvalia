@@ -86,7 +86,16 @@ impl<'e, 'a, 'b> IndexChoice<'e, 'a, 'b> {
                 PreparedBase::Field(place)
             }
             IndexPlan::Project(plan) => {
+                // Loading a literal or local key cannot redirect the base.
+                // Keep the original cursor path and borrow only the selected
+                // element. A named constant can expand to an expression.
+                let ready = match &b.compiler.source.exprs[index].kind {
+                    a::Expr::Int(_) => true,
+                    a::Expr::Path(_) => b.names_place(index),
+                    _ => false,
+                };
                 let (base, mut held) = match plan {
+                    Order::BaseFirst if ready => (place, Vec::new()),
                     Order::BaseFirst => b.hold_place(place, &[index], span.line)?,
                     Order::OperandFirst => (place, Vec::new()),
                 };
