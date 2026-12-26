@@ -65,7 +65,7 @@ struct Regions {
     orders: BTreeMap<usize, BTreeSet<usize>>,
     /// The orders that a callable's own signature may add. They prove nothing.
     possible: BTreeMap<usize, BTreeSet<usize>>,
-    settled: BTreeSet<(Shape, TraitIdentity)>,
+    settled: BTreeSet<(Shape, TraitIdentity, Vec<usize>)>,
     fuel: usize,
 }
 impl Regions {
@@ -462,18 +462,23 @@ impl Compiler<'_> {
             TraitIdentity::Builtin(_) => {}
             _ => return None,
         }
+        // Resolution keeps the lifetimes of a declared trait beside its path.
+        let mut lent: Vec<usize> = Vec::new();
+        if let Some(written) = self.source.trait_applications.get(&bound) {
+            for name in written { lent.push(self.written_region(regions, scope, name.as_str())?); }
+        }
         if path.bindings.is_empty() {
-            if all_regions(shape).is_empty() || !regions.settled.insert((shape.clone(), identity.clone())) { return Some(()); }
+            if all_regions(shape).is_empty() || !regions.settled.insert((shape.clone(), identity.clone(), lent.clone())) { return Some(()); }
             let actual = actual?;
             // The compiler's own implementations tie nothing.
             if matches!(identity, TraitIdentity::Builtin(_)) && crate::generics::select_implementation(self.source,
                 &self.implementations, &self.types, &self.applications, actual, &identity).is_none() { return Some(()); }
-            self.chosen(regions, shape, actual, &identity)?;
+            self.chosen(regions, shape, actual, &identity, &lent)?;
             return Some(());
         }
         let index = identity.declaration()?;
         for binding in &path.bindings {
-            let member = self.member(regions, shape, actual?, index, &binding.name)?;
+            let member = self.member(regions, shape, actual?, index, &lent, &binding.name)?;
             self.match_shape(regions, scope, binding.value, &member)?;
         }
         Some(())
@@ -579,14 +584,20 @@ impl Compiler<'_> {
         if found.is_empty() { None } else { Some((owner, found)) }
     }
 
-    /// The implementation of a trait for one type, with its header applied.
-    fn chosen(&self, regions: &mut Regions, shape: &Shape, actual: usize, identity: &TraitIdentity) -> Option<(usize, Scope)> {
+    /// The implementation of a trait for one type, with its header applied. `lent`
+    /// holds the trait's lifetime arguments where the bound that asks is known:
+    /// `T: Read<'a>` with `impl<'x> Read<'x> for &'x str` makes 'a the region of T.
+    fn chosen(&self, regions: &mut Regions, shape: &Shape, actual: usize, identity: &TraitIdentity, lent: &[usize])
+        -> Option<(usize, Scope)> {
         regions.spend()?;
         let witness = crate::generics::select_implementation(self.source, &self.implementations, &self.types,
             &self.applications, actual, identity)?;
         let implementation = &self.source.impls[witness.implementation];
         let mut scope = Scope { actual: witness.substitutions.clone(), ..Scope::default() };
         self.match_shape(regions, &mut scope, implementation.target, shape)?;
+        if let Some(own) = self.source.trait_applications.get(&implementation.trait_ty?) {
+            for (name, region) in own.iter().zip(lent) { match_region(regions, &mut scope, name.as_str(), *region); }
+        }
         self.header(regions, &mut scope, &implementation.generics, &implementation.predicates)?;
         scope.types.insert("Self".to_string(), shape.clone());
         scope.actual.insert("Self".to_string(), actual);
@@ -594,9 +605,9 @@ impl Compiler<'_> {
         Some((witness.implementation, scope))
     }
 
-    fn member(&self, regions: &mut Regions, shape: &Shape, actual: usize, declared: usize, name: &str) -> Option<Shape> {
+    fn member(&self, regions: &mut Regions, shape: &Shape, actual: usize, declared: usize, lent: &[usize], name: &str) -> Option<Shape> {
         if !self.source.traits[declared].generics.is_empty() { return None; }
-        let (implementation, scope) = self.chosen(regions, shape, actual, &TraitIdentity::Declared(declared))?;
+        let (implementation, scope) = self.chosen(regions, shape, actual, &TraitIdentity::Declared(declared), lent)?;
         for item in &self.source.impls[implementation].associated {
             if item.name.as_str() != name { continue; }
             if !item.generics.is_empty() { return None; }
@@ -620,7 +631,7 @@ impl Compiler<'_> {
             let member = &name[start..stop];
             let declared = self.declaring_trait(&traits, member)?;
             let actual = *scope.actual.get(&name[..end].to_string())?;
-            shape = self.member(regions, &shape, actual, declared, member)?;
+            shape = self.member(regions, &shape, actual, declared, &[0usize; 0], member)?;
             if stop == name.len() { return Some(shape); }
             traits = Vec::new();
             for item in &self.source.traits[declared].associated {
@@ -694,7 +705,7 @@ impl Compiler<'_> {
                     let declared = crate::generics::bound_identity(self.source, bound).declaration()?;
                     let receiver = self.written_shape(regions, scope, qualification.receiver)?;
                     let actual = self.written_actual(scope, qualification.receiver)?;
-                    return self.member(regions, &receiver, actual, declared, &path.name);
+                    return self.member(regions, &receiver, actual, declared, &[0usize; 0], &path.name);
                 }
                 if let Some(declaration) = path.declaration {
                     if let a::Item::Alias(index) = self.source.declarations[declaration].item {

@@ -1,0 +1,35 @@
+// expect: value 676
+// witness: {}
+// The lifetime that a bound gives to its trait names a region of the type: the
+// result of a recursive call borrows from that input and from no other one.
+trait Read<'a>: Sized { fn read(s: &'a str) -> Self; }
+impl<'a> Read<'a> for &'a str { fn read(s: &'a str) -> &'a str { s } }
+impl<'a> Read<'a> for Option<&'a str> { fn read(s: &'a str) -> Option<&'a str> { Some(s) } }
+fn go<'a, 'b, T: Read<'a>>(s: &'a str, limit: &'b str, at: &mut usize) -> T {
+    if *at < limit.len() { *at += 1; return go::<T>(s, limit, at); }
+    T::read(s)
+}
+trait Pick<'a> { type Out; fn pick(&self, s: &'a str) -> Self::Out; }
+struct Word<'x>(&'x str);
+impl<'a> Pick<'a> for Word<'a> { type Out = &'a str; fn pick(&self, s: &'a str) -> &'a str { if s.len() > 2 { s } else { self.0 } } }
+fn choose<'a, T: Pick<'a>>(t: &T, s: &'a str, at: &mut usize) -> T::Out {
+    if *at < 5 { *at += 1; return choose::<T>(t, s, at); }
+    t.pick(s)
+}
+pub fn probe() -> usize {
+    let s = String::from("abc");
+    let mut at = 0;
+    let plain: &str;
+    let inside: Option<&str>;
+    {
+        let limit = String::from("xy");
+        plain = go(s.as_str(), limit.as_str(), &mut at);
+        inside = go(s.as_str(), limit.as_str(), &mut at);
+    }
+    at += 1;
+    let first = plain.len() + inside.unwrap().len();
+    let q = String::from("qq");
+    let chosen = choose(&Word(q.as_str()), s.as_str(), &mut at);
+    at += 1;
+    first * 100 + (chosen.len() + at - 2) * 10 + at
+}
