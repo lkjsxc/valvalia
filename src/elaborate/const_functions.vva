@@ -52,7 +52,7 @@ impl Compiler<'_> {
                 carriers: BTreeMap::new(),
                 dependents: BTreeMap::new(), narrowed: BTreeMap::new(), assignment_types: BTreeMap::new(), range_borrows: BTreeMap::new(),
                 inferred: definition_types::Types::default(), live: super::Facts::new(0),
-                definite_live: super::Facts::new(0), written: super::Facts::new(0), loops: Vec::new(), label: None, reachable: true,
+                definite_live: super::Facts::new(0), written: super::Facts::new(0), loops: Vec::new(), label: None, lent_call: None, reachable: true,
             };
             let (_, ty) = builder.associated_constant(index)?;
             drop(builder);
