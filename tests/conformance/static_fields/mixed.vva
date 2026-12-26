@@ -1,0 +1,16 @@
+// expect: value true
+// witness: {"root":true}
+struct Error { reason: &'static str }
+fn parse(value: &str) -> Result<&str, &'static str> {
+    if value.is_empty() { Err("bad") } else { Ok(value) }
+}
+fn accept(value: &'static str) -> bool { value == "bad" }
+fn reversed(value: &str) -> Result<&'static str, &str> {
+    if value.is_empty() { Ok("bad") } else { Err(value) }
+}
+fn probe() -> bool {
+    let short = String::from("");
+    let first = match parse(&short) { Err(reason) => Error { reason }.reason == "bad", Ok(_) => false };
+    let second = accept(parse(&short).unwrap_err());
+    first && second && accept(reversed(&short).unwrap())
+}

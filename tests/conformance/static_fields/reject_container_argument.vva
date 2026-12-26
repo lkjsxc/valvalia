@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0521"}
+struct Check;
+impl Check {
+    fn bytes(&self, values: Vec<&'static str>) -> usize { values[0].len() }
+}
+fn count(value: &str) -> usize { Check.bytes(vec![value]) }
+pub fn probe() -> usize { count("abc") }

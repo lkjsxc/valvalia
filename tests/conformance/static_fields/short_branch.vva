@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"root":true,"rustCode":"E0521"}
+fn take(value: &'static str) -> usize { value.len() }
+fn unused(s: &str) {
+    let word = if s.is_empty() { "yes" } else { s }; let _ = take(word);
+}
+fn probe() -> bool { true }

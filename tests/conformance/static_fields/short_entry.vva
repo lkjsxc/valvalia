@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"root":true,"rustCode":"E0521"}
+struct E { data: Vec<(usize, &'static str)> }
+fn unused(s: &str) {
+    let _ = E { data: vec![(1, s)] };
+}
+fn probe() -> bool { true }

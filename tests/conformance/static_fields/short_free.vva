@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"root":true,"rustCode":"E0597"}
+struct Code { n: usize }
+impl Code { fn echo(&self, s: &'static str) -> usize { s.len() } }
+fn echo(s: &'static str) -> usize { s.len() }
+fn probe() -> bool {
+    let c = Code { n: 1 };
+    let s = String::from("ok");
+    echo(&s) == 2
+}

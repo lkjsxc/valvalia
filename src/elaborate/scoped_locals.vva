@@ -316,7 +316,10 @@ impl Builder<'_, '_> {
         {
             let name = match leaf.label {
                 super::origins::Label::Lifetime(name) => name,
-                super::origins::Label::Static => "'static".to_string(),
+                super::origins::Label::Static => {
+                    if self.compiler.intrinsic_static_field(ty, &leaf.path)? { continue; }
+                    "'static".to_string()
+                }
                 _ => continue,
             };
             if name != "'static" && !self.declared_region(&name) {

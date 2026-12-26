@@ -459,6 +459,7 @@ fn verify_batch(
         }
     }
     compiler.propagate_stores();
+    let promises = compiler.static_promises();
     problems.extend_from_slice(&compiler.exchanged_moves());
     problems.extend_from_slice(&compiler.hidden_moves());
     let mut program = ir::Program {
@@ -470,6 +471,7 @@ fn verify_batch(
     for problem in crate::check::refine_return_contracts(&mut program, &refinement, &compiler.return_fallbacks, &compiler.return_named) {
         problems.push(problem);
     }
+    problems.extend_from_slice(&super::static_values::problems(&program, promises));
     problems.extend_from_slice(&super::closures::check_callable_returns(&program, &compiler.closures));
     for problem in crate::check::scoped::check_definitions(&program, &scopes) {
         problems.push(problem);

@@ -1,0 +1,20 @@
+// expect: value true
+// witness: {"root":true}
+struct Guide { errors: Vec<(usize, &'static str)> }
+struct Item { n: usize, why: &'static str }
+struct Old { errors: Vec<Item> }
+enum Notice { Name((usize, &'static str)), Empty }
+fn guide(text: &str) -> Guide { Guide { errors: vec![(text.len(), "missing")] } }
+fn count(names: Vec<&'static str>) -> usize { names.len() }
+fn describe(value: Notice) -> &'static str {
+    match value { Notice::Name((_, name)) => name, Notice::Empty => "empty" }
+}
+fn probe() -> bool {
+    let old = Old { errors: vec![Item { n: 3, why: "missing" }] };
+    let mut g = guide("abc");
+    g.errors.push((2, "bad"));
+    let item = Notice::Name(g.errors[0]);
+    g.errors[1].1 = "worse";
+    g.errors[0].0 == old.errors[0].n && describe(item) == old.errors[0].why
+        && count(vec!["ok"]) == 1 && g.errors[1].1 == "worse"
+}

@@ -2,6 +2,12 @@ Run `valvalia test tests/conformance/static_fields --jobs 2 --also-default --inl
 
 `fields.vva` keeps `&'static str` in records and enum payloads, passes it on
 through ordinary functions and reads it back as static text; rustc prints the
-same value. The other cases put a shorter view where static text was promised:
-in a literal, an argument, an assignment, after a join and through a mutable
-borrow. rustc refuses each of them too.
+same value. `projections.vva` and `mixed.vva` select one component through
+patterns and calls. `method*.vva` varies the order of two calls to the same
+method. `positions.vva` forwards a static input with a borrowed sibling while
+`forged.vvair` claims image storage for an input. `map.vva` distinguishes map
+keys and values of the same lowered type. `nested.vva` retains the named
+record case beside the tuple form. `storage.vva` updates a vector directly
+and through a function. `returned.vva` and `short_returned.vva` push through
+a mutable reference returned by a helper. The `short_*` cases include later writes, a loop,
+an unused definition, a helper, a removed element and exchanged siblings.

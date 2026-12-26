@@ -27,8 +27,26 @@ fn children(kind: &a::Type, pending: &mut Vec<usize>) {
     }
 }
 
-fn whole(source: &a::Program, ty: usize, allowed: &mut Vec<bool>) {
-    if super::static_values::declared(source, ty) { allowed[ty] = true; }
+// A reference ends a stored selector. A static constraint behind it,
+// on an alias or on a function type has no independently checked slot.
+fn stored(source: &a::Program, ty: usize, allowed: &mut Vec<bool>) {
+    let mut pending = vec![ty];
+    while let Some(id) = pending.pop() {
+        match &source.types[id].kind {
+            a::Type::Ref { mutable: false, lifetime, .. } if lifetime == "'static" => allowed[id] = true,
+            a::Type::Array { inner, .. } => pending.push(*inner),
+            a::Type::Tuple(fields) => pending.extend_from_slice(fields),
+            a::Type::Path(path) => {
+                let nominal = match path.declaration {
+                    Some(declaration) => matches!(source.declarations[declaration].item,
+                        a::Item::Enum(_) | a::Item::Struct(_)),
+                    None => matches!(path.name.as_str(), "Vec" | "Box"),
+                };
+                if nominal { pending.extend_from_slice(&path.args); }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Every syntactic annotation is visited, including unreachable bodies and unused
@@ -57,18 +75,18 @@ pub(super) fn annotations(source: &a::Program) -> Result<()> {
         children(&source.types[id].kind, &mut pending);
     }
     // static_values follows what enters a field or parameter declared so.
-    for record in &source.structs { for field in &record.fields { whole(source, field.ty, &mut outputs); } }
+    for record in &source.structs { for field in &record.fields { stored(source, field.ty, &mut outputs); } }
     for item in &source.enums {
-        for variant in &item.variants { for field in &variant.fields { whole(source, field.ty, &mut outputs); } }
+        for variant in &item.variants { for field in &variant.fields { stored(source, field.ty, &mut outputs); } }
     }
-    for function in &source.functions { for parameter in &function.params { whole(source, parameter.ty, &mut outputs); } }
+    for function in &source.functions { for parameter in &function.params { stored(source, parameter.ty, &mut outputs); } }
     for (id, node) in source.types.iter().enumerate() {
         if explicit_static(&node.kind) && !outputs[id]
             && !matches!(node.trait_region, Some(a::TraitRegion::Static)) {
             return Err(err(
                 node.span,
                 "E_UNSUPPORTED",
-                "static lifetime constraints are implemented only for wholly static function outputs",
+                "static lifetime constraint has no supported stored reference or result position",
             ));
         }
     }

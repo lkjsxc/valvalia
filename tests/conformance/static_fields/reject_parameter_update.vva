@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {}
+struct Error { reason: &'static str }
+fn report(mut reason: &str, replace: bool) -> usize {
+    if replace { reason = "bad"; }
+    Error { reason }.reason.len()
+}
+pub fn probe() -> usize { report("bad", true) }

@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// witness: {}
+struct Note { text: &'static str }
+struct Guide { notes: Vec<Note> }
+impl Guide {
+    fn add(&mut self, text: &str) { self.notes.push(Note { text }); }
+}
+fn append(g: &mut Guide, short: &str) {
+    Some(short).map(|text| g.add(text));
+}
+pub fn probe() -> usize {
+    let mut g = Guide { notes: vec![] };
+    append(&mut g, "orchard");
+    g.notes.len()
+}
