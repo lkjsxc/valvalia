@@ -4,6 +4,14 @@ use super::{a, err, ir, Result};
 use ir::Op;
 use std::collections::BTreeMap;
 
+/// The array temporary of a match whose arms take the whole or a part of it.
+/// Its cleanup follows the match, so every arm must leave the owner in place:
+/// a whole move takes the elements one by one. A longer array is refused below.
+pub(super) const SHARED: &str = "$shared";
+/// An element on its way out of a `SHARED` array as part of the whole.
+pub(super) const PART: &str = "$part";
+pub(super) const SHARED_LENGTH: usize = 64;
+
 type Paths = BTreeMap<usize, Vec<Vec<ir::Projection>>>;
 
 fn predecessors(body: &[ir::Instruction], jumps: &[Option<usize>]) -> Vec<Vec<usize>> {
@@ -239,8 +247,9 @@ pub(super) fn lower(types: &[ir::Type], function: &mut ir::Function) -> super::l
                     }
                 }
             }
-            ir::Op::Read { place, moving: true, .. } => {
-                if place.projections.is_empty() {
+            ir::Op::Read { dst, place, moving: true } => {
+                // The parts of a whole move divide no range.
+                if place.projections.is_empty() || function.locals[*dst].name == PART {
                     paths.remove(&place.local);
                 } else if matches!(types[function.locals[place.local].ty].kind, ir::TypeKind::Array { .. }) {
                     if !paths.contains_key(&place.local) { paths.insert(place.local, Vec::new()); }
