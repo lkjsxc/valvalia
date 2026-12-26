@@ -1,5 +1,5 @@
-// expect: reject E_UNSUPPORTED 6
-// A trait for every type is no exception.
+// expect: reject E_TRAIT 6
+// Method lookup also reports ambiguity when the other trait applies to every type.
 use std::collections::HashMap;
 trait X { fn into_iter(&self) -> std::ops::Range<usize>; }
 impl<T> X for T { fn into_iter(&self) -> std::ops::Range<usize> { 0..9 } }
