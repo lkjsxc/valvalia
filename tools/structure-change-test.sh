@@ -1421,14 +1421,17 @@ fn arm<'a>(out: &'a mut Stdout, b: u8) -> Slot<'a> { let code = b; Slot::Empty }
 pub fn main(mut world: World) { let mut out = world.stdout(); let g = arm(&mut out, 65u8); }
 SOURCE
 mapfile -t arm < <(proven value@arm)
+# Empty gives a bound on the missing view. Full hands back exactly the
+# input, so the checked origins change as well as the authority.
 change ended-gained <<'CHANGE'
 change "hand back a line that writes when it ends"
 replace body arm { let code = b; Slot::Full(Line { out, b: code }) }
 CHANGE
 refuse E_EDIT_CLAIM 'no source was published' \
-    "${arm[0]}" 'claim "value@arm" keeps=authority verdict=REFUTED level=checked-ir instance="ir:arm" gained="stdout_write"' "${arm[2]}" \
+    "${arm[0]}" 'claim "value@arm" keeps=authority verdict=REFUTED level=checked-ir instance="ir:arm" gained="stdout_write"' \
+    'claim "value@arm" keeps=callers verdict=UNDECIDED level=checked-ir asks=allowed-before=>allowed-now,promised-before=>promised-now reason=signature-changed same-return-origins=VIOLATED instance="ir:arm"' \
     'claim "value@arm" advises=writers verdict=PROVEN level=checked-ir instances=1 names=0' \
-    -- 'changes authority of value@arm'
+    -- 'changes authority of value@arm' 'changes callers of value@arm'
 change ended-kept <<'CHANGE'
 change "hand back a value that ends quietly"
 replace body arm { let code = b; Slot::Still(Quiet { b: code }) }
