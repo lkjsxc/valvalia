@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0515"}
+const N: &i64 = &9;
+fn select(b: bool) -> &'static i64 {
+    let n = 11;
+    let local = &n;
+    if b { N } else { local }
+}
+pub fn probe() -> i64 { *select(true) }
