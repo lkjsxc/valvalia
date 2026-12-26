@@ -1,0 +1,21 @@
+// expect: value 30
+// String has no associated from of its own: every call selects a From implementation.
+struct Name { text: String }
+impl From<&str> for Name { fn from(text: &str) -> Self { Name { text: String::from(text) } } }
+fn owned(text: &str) -> String { String::from(text) }
+pub fn probe() -> u64 {
+    let s = "abc".to_string();
+    let a = String::from("abc");
+    let b = String::from(&s);
+    let c = String::from(&s[1..]);
+    let d = String::from(s.as_str());
+    let e = String::from('x');
+    let f: Vec<String> = ["a", "bc"].iter().copied().map(String::from).collect();
+    let g = String::from(if s.is_empty() { "no" } else { "yes" });
+    let h = String::from(s.trim());
+    let i = String::from("a\nb".lines().next().unwrap());
+    let j = Name::from("four").text;
+    let k = String::from(s.clone());
+    let m = Some("pq").map(String::from).unwrap_or_default();
+    (a.len() + b.len() + c.len() + d.len() + e.len() + f.len() + g.len() + h.len() + i.len() + j.len() + k.len() + m.len() + owned("").len()) as u64 - 1 + 1
+}

@@ -120,10 +120,6 @@ impl String {
         result
     }
 
-    pub fn from(value: &str) -> String {
-        String::from_str(value)
-    }
-
     pub fn from_str(value: &str) -> String {
         let mut result = String::new();
         result.push_str(value);
