@@ -1103,8 +1103,11 @@ reference holders join the loop entry as they join after a branch, in four parts
   many such origins. A path through a guard is not widened.
 - **Links.** Links to live holders, and footprints of copied references, join as
   after a branch. A link to a loan that ended names its instruction, which would
-  mean another loan in the next iteration. It must already be in the entry loan, or
-  the joined origins must cover its footprint, which makes the link redundant.
+  mean another loan in the next iteration. Only the entry can supply that
+  identity. The joined origins can make the link redundant by covering its
+  footprint at least as strongly. A [shared part](#taken-views) can retain a
+  stronger exclusive footprint without a path or identity on the same header
+  part. Such a link restricts access and grants none.
   An exclusive view reached through a loan that ended takes that loan's origins
   where they cover its own. An [exclusive cursor](../tests/conformance/loan_ancestry/cursor_update.vva)
   therefore replaces the loan it moves on through and claims the same storage:
@@ -1820,9 +1823,11 @@ from one slot. A shared leaf may accompany an exclusive sibling at the same
 struct or the same enum variant. Their common path contains only struct and
 variant fields. There are no further leaves or declared stores. A shared leaf
 [alone](../tests/conformance/taken/shared_leaf_forged.vvair), a
-[second shared leaf](../tests/conformance/taken/mixed_taken_pair_forged.vvair)
-or a [different origin](../tests/conformance/taken/mixed_taken_input_forged.vvair)
-does not qualify.
+[second shared leaf](../tests/conformance/taken/mixed_taken_pair_forged.vvair),
+[different variants](../tests/conformance/taken/mixed_taken_variants_forged.vvair)
+and [different slots](../tests/conformance/taken/mixed_taken_slots_forged.vvair)
+all fail contract validation. A body returning a [different origin](../tests/conformance/taken/mixed_taken_input_forged.vvair)
+fails at its return.
 
 The slot has no holder in the body, so the checker records its content. At entry
 this is the referent named by the slot, with the cut after its last dereference.
