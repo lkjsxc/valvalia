@@ -1,0 +1,25 @@
+// expect: value 47
+// witness: {}
+struct Row { left: usize, right: usize }
+struct Parts<'a> { a: &'a mut usize, b: &'a mut usize }
+impl Row {
+    fn select(&mut self) -> &mut Row { self }
+    fn parts(&mut self) -> Parts<'_> {
+        let Row { left, right } = self.select();
+        Parts { a: left, b: right }
+    }
+}
+fn split(rows: &mut Vec<Row>) -> (&mut usize, &mut usize) {
+    let p = rows.get_mut(0).unwrap();
+    (&mut p.left, &mut p.right)
+}
+pub fn probe() -> usize {
+    let mut rows = vec![Row { left: 1, right: 2 }];
+    let (a, b) = split(&mut rows);
+    *a += 1;
+    *b += 1;
+    let parts = rows[0].parts();
+    *parts.a *= 2;
+    *parts.b += *parts.a;
+    *parts.a * 10 + *parts.b
+}

@@ -536,6 +536,11 @@ fn apart(parents: &[Parent], source: &SourceBound, loan: &Loan) -> bool {
             && loan.sources.iter().all(|held| other.covers(held)))
     })
 }
+// Use the same evidence for an access, two leaves held together and the
+// disjointness promised by a return. Check every possible source separately.
+fn overlaps_loan(parents: &[Parent], source: &SourceBound, loan: &Loan) -> bool {
+    overlaps_bound(source, &loan.sources) && !apart(parents, source, loan)
+}
 fn apart_from(path: &[Projection], held: &Option<Vec<Projection>>) -> bool {
     match held { Some(held) => different_fields(path, held), None => false }
 }
@@ -2101,7 +2106,7 @@ fn validate_view(loans: &[Loan], line: usize) -> Result<(), Diagnostic> {
                 let b = &loans[*index];
                 if a.holder != b.holder
                     && !exclusive_variants(&a.holder, &b.holder)
-                    && overlaps_sources(&a.sources, &b.sources)
+                    && overlaps_loan(&a.parents, source, b)
                 {
                     return Err(error(
                         line,
@@ -2558,7 +2563,7 @@ fn loan_active(state: &State, loan: &Loan) -> bool {
 // The footprint of a copied shared reference names no ended loan and
 // excuses nothing.
 fn conflicts(loan: &Loan, parents: &[Parent], sources: &[SourceBound], write: bool) -> bool {
-    sources.iter().any(|source| (write || loan.mutable) && overlaps_bound(source, &loan.sources) && !apart(parents, source, loan)
+    sources.iter().any(|source| (write || loan.mutable) && overlaps_loan(parents, source, loan)
         || retired_conflicts(loan, parents, source, source, write))
 }
 // `storage` is what the access touches for `source`: the source itself, or
