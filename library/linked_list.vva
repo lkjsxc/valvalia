@@ -147,15 +147,13 @@ impl<T: PartialEq> PartialEq for LinkedList<T> {
     }
 }
 impl<T: Eq> Eq for LinkedList<T> {}
-// The language refuses written PartialOrd and Ord implementations, and a derived
-// one would compare the two vectors. These methods give the method calls only.
-impl<T: PartialOrd> LinkedList<T> {
-    pub fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+impl<T: PartialOrd> PartialOrd for LinkedList<T> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         self.iter().partial_cmp(other.iter())
     }
 }
-impl<T: Ord> LinkedList<T> {
-    pub fn cmp(&self, other: &Self) -> Ordering {
+impl<T: Ord> Ord for LinkedList<T> {
+    fn cmp(&self, other: &Self) -> Ordering {
         self.iter().cmp(other.iter())
     }
 }
