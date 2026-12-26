@@ -305,6 +305,13 @@ derives an infallible `TryFrom` from every `Into`. That blanket would overlap th
 integer implementations here, so a type with only `From` has no `try_into`.
 Conversions between `char` and integers with `try_from` are not provided.
 
+An array `[T; N]` accepts a [vector](../tests/conformance/library_slice5/array_try_from.vva)
+of exactly that length by moving its elements in order. A length mismatch gives
+the original vector back. A [shared or exclusive slice](../tests/conformance/library_slice5/slice_try_from.vva)
+copies its elements into the array when `T: Copy` and reports
+`std::array::TryFromSliceError` for a different length. A borrowed array result
+still needs a checked change of view from a slice.
+
 The source operator family in `std::ops` provides these contracts:
 
 | Syntax | Trait | RHS and result |
@@ -2559,8 +2566,10 @@ borrowed, including through `into()`. A fixed `Rec<'a>` cannot thereby
 
 Supported regional arguments occur at most once as a direct input in each
 required, nongeneric method. The standard `Add` contract permits an associated `Output`
-with a checked return origin; `AddAssign` returns unit. Other regional contracts refuse region-dependent
-results and associated members. Supertraits, implementation prerequisites
+with a checked return origin; `AddAssign` returns unit. An implementation may fix a plain
+associated type to a type independent of the input region, as in the error
+of a slice conversion. A [borrowed error](../tests/conformance/trait_regions/reject_region_error.vva)
+that needs the input region remains unsupported. Supertraits, implementation prerequisites
 requiring region substitution, other tied receiver regions, nested or shared binders,
 and higher-ranked outlives predicates remain located refusals.
 [Regional trait cases](../tests/conformance/trait_regions).
