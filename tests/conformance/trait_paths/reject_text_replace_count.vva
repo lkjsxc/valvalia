@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+pub fn probe() -> i64 {
+    str::replace("a-b", "-").len() as i64
+}

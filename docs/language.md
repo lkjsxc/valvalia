@@ -1936,7 +1936,8 @@ closure that calls the path. A path on `str` types its call too,
 sees [no private one](../tests/conformance/trait_paths/reject_value_private.vva), and its result
 [borrows from its argument](../tests/conformance/trait_paths/reject_value_view.vva) as in the call.
 Members that the compiler provides
-[have paths too](../tests/conformance/trait_paths/provided_members.vva): `str::len`,
+[have paths too](../tests/conformance/trait_paths/provided_members.vva), with
+[the searches of `str`](../tests/conformance/trait_paths/text_searches.vva): `str::replace`, `str::len`,
 `char::is_alphabetic`, `Vec::len`. They take
 [only their own type](../tests/conformance/trait_paths/reject_provided_owner.vva), and a view
 [keeps the loan](../tests/conformance/trait_paths/reject_provided_loan.vva). They come

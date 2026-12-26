@@ -1,0 +1,16 @@
+// expect: value 0
+// A trait of the program does not take the name from `str`.
+trait Search {
+    fn find(&self, pattern: &str) -> Option<usize>;
+    fn replace(&self, from: &str, to: &str) -> String;
+}
+impl Search for str {
+    fn find(&self, _pattern: &str) -> Option<usize> { Some(99) }
+    fn replace(&self, _from: &str, _to: &str) -> String { String::from("trait") }
+}
+
+pub fn probe() -> i64 {
+    if str::find("a-b", "-") != Some(1) || str::replace("a-b", "-", "+") != "a+b" { return 1; }
+    if <str as Search>::find("a-b", "-") != Some(99) || Search::replace("a-b", "-", "+") != "trait" { return 2; }
+    0
+}
