@@ -1,0 +1,31 @@
+// expect: value 123
+// witness: {}
+use std::cell::Cell;
+struct Mark<'a> { id: usize, seen: &'a Cell<usize> }
+impl Drop for Mark<'_> {
+    fn drop(&mut self) { self.seen.set(10 * self.seen.get() + self.id); }
+}
+pub fn probe() -> usize {
+    let seen = Cell::new(0usize);
+    let items = vec![Mark { id: 1, seen: &seen }, Mark { id: 2, seen: &seen }];
+    let full: Result<[Mark; 2], _> = items.try_into();
+    match full {
+        Ok(array) => {
+            assert_eq!(array[0].id, 1);
+            assert_eq!(array[1].id, 2);
+            assert_eq!(seen.get(), 0);
+            drop(array);
+        }
+        Err(_) => return 0,
+    }
+    let short: Result<[Mark; 2], _> = vec![Mark { id: 3, seen: &seen }].try_into();
+    match short {
+        Err(items) => {
+            assert_eq!(items[0].id, 3);
+            assert_eq!(seen.get(), 12);
+            drop(items);
+        }
+        Ok(_) => return 0,
+    }
+    seen.get()
+}
