@@ -57,11 +57,11 @@ usize_boolean.vva|1:1|boolean operators require bool operands|E_CONTRACT
 usize_mixed.vva|1:1|equality requires matching scalar or widened usize operands|E_CONTRACT
 length_mixed.vva|1:1|ordering requires matching i64 or widened usize operands|E_CONTRACT
 length_root.vva|1:1|clause must have type bool|E_CONTRACT
-length_scalar.vva|1:1|length requires an immutable view, owned Vec/String, or exclusive owned-container loan|E_CONTRACT
-length_array.vva|1:1|length requires an immutable view, owned Vec/String, or exclusive owned-container loan|E_CONTRACT
-length_array_ref.vva|1:1|length requires an immutable view, owned Vec/String, or exclusive owned-container loan|E_CONTRACT
-length_nested.vva|1:1|length requires an immutable view, owned Vec/String, or exclusive owned-container loan|E_CONTRACT
-length_mutable.vva|1:1|length requires an immutable view, owned Vec/String, or exclusive owned-container loan|E_CONTRACT
+length_scalar.vva|1:1|length requires an immutable view, or a Vec/String that is owned or lent|E_CONTRACT
+length_array.vva|1:1|length requires an immutable view, or a Vec/String that is owned or lent|E_CONTRACT
+length_array_ref.vva|1:1|length requires an immutable view, or a Vec/String that is owned or lent|E_CONTRACT
+length_nested.vva|1:1|length requires an immutable view, or a Vec/String that is owned or lent|E_CONTRACT
+length_mutable.vva|1:1|length requires an immutable view, or a Vec/String that is owned or lent|E_CONTRACT
 length_mutable_str.vva|2:22|mutable str views are not implemented|E_UNSUPPORTED
 length_scalar_read.vva|1:1|can read only bool, i64 or usize parameters|E_CONTRACT
 length_pre_result.vva|1:1|result is available only in a postcondition|E_CONTRACT
@@ -92,13 +92,11 @@ method_generic_instance.vva|8:5|a specification can read only a bool, i64 or usi
 method_impl_const.vva|3:5|specification contracts require nongeneric or explicitly type-generic functions|E_CONTRACT
 method_impl_instance.vva|8:5|a specification can read only bool, i64 or usize parameters|E_CONTRACT
 method_impl_lifetime.vva|3:5|specification contracts require nongeneric or explicitly type-generic functions|E_CONTRACT
-method_receiver_length.vva|3:5|specification length requires an immutable view, owned Vec/String, or exclusive owned-container loan|E_CONTRACT
+method_receiver_length.vva|3:5|specification length requires an immutable view, or a Vec/String that is owned or lent|E_CONTRACT
 method_receiver.vva|3:5|a specification can read only bool, i64 or usize parameters|E_CONTRACT
 trait_stronger_pre.vva|7:5|implementation preconditions must exactly match the trait declaration|E_CONTRACT
 trait_weaker_post.vva|7:5|implementation postconditions must exactly match the trait declaration|E_CONTRACT
-container_shared.vva|1:1|exclusive owned-container loan|E_CONTRACT
-container_shared_string.vva|1:1|exclusive owned-container loan|E_CONTRACT
-container_nonowned.vva|2:1|exclusive owned-container loan|E_CONTRACT
+container_nonowned.vva|2:1|a Vec/String that is owned or lent|E_CONTRACT
 container_old_pre.vva|1:1|only in a postcondition|E_CONTRACT
 container_old_result.vva|1:1|owned-container entry parameter|E_CONTRACT
 container_old_view.vva|1:1|owned-container entry parameter|E_CONTRACT

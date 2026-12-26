@@ -1,0 +1,5 @@
+// expect: trap R0010
+// The promise reads the length of the lent Vec, and the body breaks it.
+#[ensures(result.len() == items.len())]
+fn copy(items: &Vec<i64>) -> Vec<i64> { let mut all = items.clone(); all.push(1); all }
+pub fn probe() -> i64 { copy(&vec![1, 2]).len() as i64 }

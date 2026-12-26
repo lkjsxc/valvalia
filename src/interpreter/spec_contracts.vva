@@ -23,7 +23,7 @@ impl<H: Host> Interpreter<'_, H> {
     // This is intentionally independent of source lowering and checked IR.
     fn spec_owned_length_kind(&self, ty: usize, parameter: bool) -> Result<bool, RunError> {
         let actual = match self.kind(ty)? {
-            TypeKind::Ref { inner, mutable: true } if parameter => *inner,
+            TypeKind::Ref { inner, .. } if parameter => *inner,
             TypeKind::Ref { .. } => return Ok(false),
             _ => ty,
         };
@@ -152,7 +152,7 @@ impl<H: Host> Interpreter<'_, H> {
     }
     fn spec_owned_snapshot(&self, ty: usize, value: &Value, parameter: bool) -> Result<u64, RunError> {
         let (actual, value) = match self.kind(ty)? {
-            TypeKind::Ref { inner, mutable: true } if parameter => {
+            TypeKind::Ref { inner, .. } if parameter => {
                 let Value::Reference(reference) = value else {
                     return Err(self.invalid("owned-length loan is not a reference"));
                 };

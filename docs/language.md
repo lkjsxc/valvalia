@@ -3659,9 +3659,9 @@ call. Slice lengths count elements, including zero-sized elements; string length
 count UTF-8 bytes, including embedded zero bytes. Subviews report their own count.
 No element contents or owned-container storage are read through those
 **view** observations. The separate owned-length observation admits
-`Vec<T>` / `String` owners and exclusively borrowed `&mut Vec<T>` /
-`&mut String` parameters. For returns it admits only owned `Vec<T>` and
-`String`. Shared loans (`&Vec<T>`/`&String`), other nominal wrappers, arrays,
+`Vec<T>` / `String` owners and parameters that lend one, shared or exclusively
+([shared loans](../tests/conformance/library_contracts/shared_loan.vva)). For returns
+it admits only owned `Vec<T>` and `String`. Other nominal wrappers, arrays,
 mutable views, nested references and projected fields are refused. The
 canonical String must have the independently checked exact `$std::string::String`
 non-Copy, single-`bytes: Vec<u8>` representation. Vec counts elements
@@ -3677,7 +3677,7 @@ exclusive loan changes its length later. In an `ensures` clause only,
 and `result.len()` means return count. Bare `v.len()` also means entry count, but
 an `ensures` clause refuses it for a `&mut` parameter, where a reader expects the
 length at return: write `old(v.len())`, or return the new length and use `result`.
-`old` on a result, shared receiver, arbitrary expression, or in a `requires`
+`old` on a result, view, arbitrary expression, or in a `requires`
 clause is refused. A specification `+` or binary `-` accepts exactly two `usize` operands,
 including length observations. The result is an exact widened signed count
 (two 64-bit limbs): even `18446744073709551615usize + 1usize` is greater

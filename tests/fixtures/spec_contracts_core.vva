@@ -464,6 +464,9 @@ fn owned_length_controls() {
                     let owned = bad.functions[0].locals[0].ty;
                     bad.types.push(ir::Type { seal_members: None, name: "&Vec".to_string(),
                         kind: ir::TypeKind::Ref { inner: owned, mutable: false } });
+                    let lent = bad.types.len() - 1usize;
+                    bad.types.push(ir::Type { seal_members: None, name: "&&Vec".to_string(),
+                        kind: ir::TypeKind::Ref { inner: lent, mutable: false } });
                     bad.functions[0].locals[0].ty = bad.types.len() - 1usize;
                 }
                 6 => {
