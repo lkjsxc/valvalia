@@ -1,0 +1,6 @@
+// expect: reject E_UNSUPPORTED 6
+// Rust takes the conversion of the exclusive reference, which the library lacks.
+use std::collections::HashMap;
+trait X { fn into_iter(&self) -> std::ops::Range<usize>; }
+impl X for &mut HashMap<usize, usize> { fn into_iter(&self) -> std::ops::Range<usize> { 0..9 } }
+pub fn probe() -> usize { let mut a: HashMap<usize, usize> = HashMap::new(); (&mut a).into_iter().count() }

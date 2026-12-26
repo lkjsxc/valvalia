@@ -1,0 +1,18 @@
+// expect: value 9927
+// A path names the trait of the program. An earlier form comes before the conversion.
+use std::collections::{BTreeMap, HashMap};
+trait X { fn into_iter(&self) -> std::ops::Range<usize>; }
+impl X for &mut HashMap<usize, usize> { fn into_iter(&self) -> std::ops::Range<usize> { 0..9 } }
+impl X for &mut BTreeMap<usize, usize> { fn into_iter(&self) -> std::ops::Range<usize> { 0..9 } }
+trait Y { fn into_iter(self) -> usize; }
+impl Y for &&mut HashMap<usize, usize> { fn into_iter(self) -> usize { 2 } }
+pub fn probe() -> usize {
+    let mut a: HashMap<usize, usize> = HashMap::new();
+    let mut b: BTreeMap<usize, usize> = BTreeMap::new();
+    let named = X::into_iter(&&mut a).count() * 1000 + X::into_iter(&&mut b).count() * 100;
+    let earlier = Y::into_iter(&&mut a) * 10;
+    b.insert(1, 7);
+    let mut total = 0;
+    for (_, value) in &mut b { total += *value; }
+    named + earlier + total
+}
