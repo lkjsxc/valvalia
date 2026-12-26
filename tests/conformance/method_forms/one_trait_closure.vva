@@ -1,0 +1,22 @@
+// expect: value 42
+// witness: {}
+trait Measure<A> {
+    fn count(&self, value: A) -> usize;
+    fn measure(&self, value: A) -> usize {
+        let call = |x: A| self.count(x);
+        call(value)
+    }
+}
+struct Desk { extra: usize }
+impl Measure<String> for Desk {
+    fn count(&self, value: String) -> usize { self.extra + value.len() }
+}
+impl Measure<usize> for Desk {
+    fn count(&self, value: usize) -> usize { self.extra + value }
+}
+pub fn probe() -> usize {
+    let desk = Desk { extra: 5 };
+    let text = String::from("é猫");
+    let first = desk.measure(text);
+    first * 3 + desk.measure(7usize)
+}
