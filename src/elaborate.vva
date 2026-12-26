@@ -1933,7 +1933,7 @@ impl Compiler<'_> {
             const_calls: BTreeMap::new(),
             const_constructors: BTreeSet::new(),
             carriers: BTreeMap::new(),
-            dependents: BTreeMap::new(), narrowed: BTreeMap::new(),
+            dependents: BTreeMap::new(), narrowed: BTreeMap::new(), exclusive: None,
             assignment_types: BTreeMap::new(),
             range_borrows: BTreeMap::new(),
             inferred,
@@ -2146,6 +2146,8 @@ struct Builder<'a, 'b> {
     carriers: borrow_cleanup::Dependencies,
     dependents: borrow_cleanup::Dependencies,
     narrowed: borrow_cleanup::Dependencies,
+    /// What each local holds through exclusive references alone, while loan_ends walks the finished body.
+    exclusive: Option<borrow_cleanup::Dependencies>,
     assignment_types: BTreeMap<usize, usize>,
     range_borrows: BTreeMap<usize, usize>,
     inferred: definition_types::Types,
