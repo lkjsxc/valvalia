@@ -2374,6 +2374,14 @@ A shared view copied out of such a result, as in `let text = self.peek().text;`,
 receiver](../tests/conformance/copied_views/values.vva). It keeps the loans of the views of its type stored there. Where the
 result can lie [behind a stored reference](../tests/conformance/copied_views/reject_behind.vva), or in a cell, the receiver stays borrowed.
 
+A helper returning `&'a mut T` can pass its input on whole even when another argument
+is an independent borrow such as `&mut usize`. The compiler checks that the body returns
+the whole input. The caller can then replace a [stored reference](../tests/conformance/signature_sources/whole_borrow.vva)
+or shorten the [values of a map](../tests/conformance/map_loops/whole_receiver.vva).
+A replacement [still borrows its source](../tests/conformance/map_loops/reject_whole_owner.vva).
+This applies to an extra argument with an elided lifetime, no stored views and no
+named lifetime, excluding the method receiver.
+
 A generic result borrows from every argument whose region it shares, whatever the body returns. In
 `fn first<I: IntoIterator>(v: I, w: I) -> I::IntoIter { v.into_iter() }` the iterator
 [keeps `w` borrowed too](../tests/conformance/signature_sources/reject_iterator.vva), so an edit inside the body cannot break a

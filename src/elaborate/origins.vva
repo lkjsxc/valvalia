@@ -1076,14 +1076,24 @@ impl Compiler<'_> {
         let Some(from) = from else { return false; };
         if !whole || crate::check::reference_paths(&self.types, locals[from].ty).len() != 1usize { return false; }
         for index in 0..source.params.len() {
-            if index != from && self.has_view(locals[index].ty) && !self.unrelated(source, index) { return false; }
+            if index != from && self.has_view(locals[index].ty) && !self.unrelated(source, index, locals[index].ty) { return false; }
         }
         true
     }
 
-    /// Whether an input has a type parameter of the function itself as its type, which
-    /// neither the result nor another input mentions, and whose bounds name no lifetime.
-    fn unrelated(&self, source: &a::Function, index: usize) -> bool {
+    /// An elided borrow of a value without views has its own lifetime.
+    /// It cannot tie a named exclusive result to that argument. Exclude
+    /// receivers, which can supply omitted lifetimes in a result.
+    fn unrelated(&self, source: &a::Function, index: usize, ty: usize) -> bool {
+        if let a::Type::Ref { lifetime, .. } = &self.source.types[source.params[index].ty].kind {
+            if !omitted(lifetime) || source.params[index].name == "self"
+                || !self.lifetimes(source.params[index].ty).is_empty() { return false; }
+            let ir::TypeKind::Ref { inner, .. } = self.types[ty].kind else { return false; };
+            return !self.has_view(inner) && matches!(&self.source.types[source.result].kind,
+                a::Type::Ref { lifetime, mutable: true, .. } if !omitted(lifetime) && lifetime != "'static");
+        }
+        // An independent type parameter is also unrelated when neither the
+        // result nor another input mentions it and its bounds name no lifetime.
         let a::Type::Path(path) = &self.source.types[source.params[index].ty].kind else { return false; };
         let Some(parameter) = source.generics.iter().find(|parameter| !parameter.lifetime && parameter.name == path.name)
             else { return false; };

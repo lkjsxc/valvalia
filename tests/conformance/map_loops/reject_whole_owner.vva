@@ -1,0 +1,23 @@
+// expect: reject E_BORROW 19
+// witness: {"rustCode":"E0502"}
+use std::collections::BTreeMap;
+fn choose<'a, 't>(tree: &'a mut BTreeMap<i32, &'t str>, calls: &mut usize) -> &'a mut BTreeMap<i32, &'t str> {
+    *calls += 1;
+    tree
+}
+pub fn probe() -> usize {
+    let mut text = String::from("abc");
+    let mut tree: BTreeMap<i32, &str> = BTreeMap::new();
+    tree.insert(2, &text);
+    tree.insert(1, "defg");
+    let mut calls = 0;
+    let mut order = 0;
+    for value in choose(&mut tree, &mut calls).values_mut() {
+        order = 10 * order + value.len();
+        let old = *value; *value = &old[..2];
+    }
+    text.push('d');
+    assert_eq!(tree[&2], "ab");
+    assert_eq!(tree[&1], "de");
+    order - calls
+}

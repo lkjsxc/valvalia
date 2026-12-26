@@ -1,0 +1,15 @@
+// expect: value 42
+// witness: {}
+fn choose<'a, 's>(x: &'a mut &'s str, calls: &mut usize) -> &'a mut &'s str {
+    *calls += 1;
+    x
+}
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    let mut held: &str = &text;
+    let mut calls = 0;
+    let value = choose(&mut held, &mut calls);
+    *value = &value[..2];
+    assert_eq!(held, "ab");
+    39 + calls + held.len()
+}
