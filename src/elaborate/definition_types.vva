@@ -1321,6 +1321,9 @@ impl Infer<'_, '_> {
         }
         match (self.shape(from), self.shape(to)) {
             (Some(Shape::Ref(_, _) | Shape::Box(_)), None) => true,
+            // An enclosing annotation or an earlier argument may supply the
+            // interface for Box<T>. Leave T open until those equations run.
+            (Some(Shape::Box(_)), Some(Shape::Box(target))) => self.shape(target).is_none(),
             // In `v.iter().filter(|p| test(p))` the adaptor passes `&&T` to a
             // function of `&T`. Its signature decides before this argument does.
             // A use of a named value converts it at that use. It never tells
@@ -3836,7 +3839,13 @@ impl Infer<'_, '_> {
         let root = self.definition.root(value);
         for id in &self.waiting[root] {
             let Some(Obligation::Coercion { target, .. }) = &self.obligations[*id] else { continue; };
-            if self.definition.root(*target) == root && (self.turns[*id], *id) < place { return true; }
+            if (self.turns[*id], *id) < place {
+                if self.definition.root(*target) == root { return true; }
+                // A coercion into Box<T> can still decide the named part T.
+                if let Some(Shape::Box(inner)) = self.shape(*target) {
+                    if self.definition.root(inner) == root { return true; }
+                }
+            }
         }
         false
     }

@@ -2328,11 +2328,15 @@ receivers and `Self: Sized` method exclusions retain their specific refusals.
 interface shapes. An expected type in a binding, argument, result, field or
 `Vec` element position can coerce `Box<T>` to `Box<dyn Trait>`. For example,
 `let components: Vec<Box<dyn Component>> = vec![Box::new(First), Box::new(Second)];`
-uses ordinary implementation selection for both concrete types. Inside a value
-of a generic type, `T` must be written: with `struct Own<T: ?Sized> { b: Box<T> }`,
-`Own::<dyn Shape> { b: Box::new(Square { side: 3 }) }` coerces, and an annotation
-`let own: Own<dyn Shape> = Own { .. }` alone is refused with `E_TYPE`. The coercion
-transfers the existing allocation. Receiver lookup considers methods on the box
+uses ordinary implementation selection for both concrete types. The expected
+pointee can come from an [enclosing type or earlier argument](../tests/conformance/pass/box_expected_pointee.vva).
+When the [box comes first](../tests/conformance/fail/reject_box_first_pointee.vva),
+its concrete pointee fixes an otherwise open type parameter.
+An [inline constructor](../tests/conformance/pass/box_constructor_site.vva) can
+use the expected field type. A [later use of a local](../tests/conformance/fail/reject_box_late_pointee.vva)
+cannot change the type of a box inside it. This also holds for
+[a box inside another box](../tests/conformance/fail/reject_box_nested_local.vva).
+The coercion transfers the existing allocation. Receiver lookup considers methods on the box
 before dereferencing it to the interface. A shared method can borrow the box's
 payload, and an exclusive method needs mutable access to the box. `&*owner` and
 `&mut *owner` create borrowed trait objects using the owner's loan.
