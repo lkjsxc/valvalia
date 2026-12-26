@@ -1,0 +1,399 @@
+//! Registers as owned values, for the entry of a function and for `rc_take`.
+//!
+//! `Held` says that a register holds a value that is still to be read, and `Free`
+//! that it holds none. Both are linear and their register is private. Code outside
+//! this file cannot make one, copy one or drop one. A row that writes a register
+//! takes its `Free` and returns a `Held`, so the register it writes comes out of
+//! the token. A row that reads a register for the last time returns its `Free`.
+//! A register has one token whatever width is written: EDI is RDI.
+//!
+//! While a sequence runs, `Entry` or `Step` holds the assembler, so the sequence
+//! emits only through the rows below. Every row is trusted to name all that its
+//! instructions read and write. Flags and vector registers have no token: a row
+//! that sets flags also holds the branch that reads them. A token knows its
+//! register and the name of a variable does not: a row that needs one register
+//! checks the token when it runs, and a wrong one fails the build of the program.
+//!
+//! Memory has no token. Which frame slot a row reads or writes, which arguments
+//! arrive on the stack, and why an argument needs no read are the word of the
+//! sequence. Nothing else in the backend uses tokens.
+use super::*;
+
+/// A register holds a value that is still to be read.
+pub(super) linear struct Held { reg: u8 }
+/// A register holds nothing that is still to be read.
+pub(super) linear struct Free { reg: u8 }
+/// An argument register at the entry of a function, before the function has read it.
+pub(super) linear struct Arrived { reg: u8 }
+/// A parameter that stays in the register it arrived in.
+pub(super) linear struct Kept { reg: u8 }
+/// A value in the frame that is still to be loaded again.
+pub(super) linear struct Saved { slot: i64 }
+/// The scalar result of an operation, in a frame slot.
+pub(super) linear struct Spilled { slot: i64 }
+/// The result of an operation, in its local.
+pub(super) linear struct Written { local: usize }
+/// The result of an operation, out of every register. One without bytes is nothing.
+pub(super) enum Outcome { Nothing, Scalar(Spilled), InPlace(Written) }
+/// An argument register once the entry has dealt with its argument.
+pub(super) enum Settled { Free(Free), Kept(Kept) }
+
+/// The assembler during the entry of one function.
+pub(super) struct Entry<'a> { a: &'a mut Assembler }
+/// The body during one operation.
+pub(super) struct Step<'s, 'b> { body: &'s mut Body<'b> }
+/// RAX, RCX, RDX and R11, which a copy changes.
+pub(super) sealed struct Scratch { rax: Free, rcx: Free, rdx: Free, r11: Free }
+/// Every register that a call may change, all free.
+pub(super) sealed struct Volatile {
+    rax: Free, rcx: Free, rdx: Free, rsi: Free, rdi: Free, r8: Free, r9: Free, r10: Free, r11: Free,
+}
+
+impl<'a> Entry<'a> {
+    /// The calling convention, once for each function: the six argument registers in
+    /// order, then RAX and R11, which hold nothing at entry.
+    pub(super) fn arrive(a: &'a mut Assembler) -> (Entry<'a>, Arrived, Arrived, Arrived, Arrived, Arrived, Arrived, Free, Free) {
+        (Entry { a: a }, Arrived::of(parameter_register(0)), Arrived::of(parameter_register(1)),
+            Arrived::of(parameter_register(2)), Arrived::of(parameter_register(3)),
+            Arrived::of(parameter_register(4)), Arrived::of(parameter_register(5)), Free::of(A), Free::of(R11))
+    }
+    /// Profile bookkeeping. It emits nothing.
+    pub(super) fn scope_kind(&mut self, kind: u8) -> u8 { self.a.scope_kind(kind) }
+    pub(super) fn scratch(&mut self, rax: Free, rcx: Free, rdx: Free, r11: Free) -> Scratch {
+        let (scratch, fits) = Scratch::of(rax, rcx, rdx, r11);
+        if !fits { self.a.fail("native entry copy needs RAX, RCX, RDX and R11"); }
+        scratch
+    }
+    /// `copy_bytes`: copy from the address in RSI to the address in RDI. It changes
+    /// the scratch registers and leaves nothing to read in RDI or RSI.
+    pub(super) fn copy_parameter(
+        &mut self, p: platform::Platform, program: &Program, function: usize, parameter: usize,
+        to: Held, from: Held, scratch: Scratch, bytes: u64,
+    ) -> (Free, Free, Scratch) {
+        let to = to.open();
+        let from = from.open();
+        if to != DI || from != SI { self.a.fail("native entry copy goes from RSI to RDI"); }
+        let start = if self.a.copy_sites_enabled() { self.a.bytes.len() } else { 0usize };
+        copy_bytes(self.a, p, bytes);
+        if self.a.copy_sites_enabled() {
+            record_copy(self.a, program, function, !0usize, parameter, start, bytes);
+        }
+        (Free::of(to), Free::of(from), scratch)
+    }
+    /// The entry is over. A kept register belongs to the body from here.
+    pub(super) fn finish(
+        self, rdi: Settled, rsi: Settled, rdx: Settled, rcx: Settled, r8: Settled, r9: Settled, rax: Free, r11: Free,
+    ) {
+        rdi.end();
+        rsi.end();
+        rdx.end();
+        rcx.end();
+        r8.end();
+        r9.end();
+        rax.end();
+        r11.end();
+    }
+}
+
+impl Arrived {
+    fn of(reg: u8) -> Arrived { Arrived { reg: reg } }
+    fn open(self) -> u8 { let Arrived { reg } = self; reg }
+    /// mov [rbp + offset], reg
+    pub(super) fn store(self, entry: &mut Entry<'_>, offset: i64) -> Free {
+        let reg = self.open();
+        entry.a.store(BP, offset, reg);
+        Free::of(reg)
+    }
+    /// The same for a scalar of `bytes` bytes.
+    pub(super) fn store_width(self, entry: &mut Entry<'_>, offset: i64, bytes: u8) -> Free {
+        let reg = self.open();
+        entry.a.store_width(BP, offset, reg, bytes);
+        Free::of(reg)
+    }
+    /// mov assigned, reg, then the width of the scalar. A parameter that the
+    /// allocator left where it arrived does not move, and its register is kept.
+    /// The entry owns no other register that an allocator may assign, so the
+    /// only others written here are the saved ones.
+    pub(super) fn move_to(self, entry: &mut Entry<'_>, assigned: u8, bytes: u8, signed: bool) -> Settled {
+        let reg = self.open();
+        if assigned != reg && assigned != B && assigned != R14 && assigned != R15 {
+            entry.a.fail("native entry moves a parameter into a register that it does not own");
+        }
+        entry.a.mov(assigned, reg);
+        entry.a.normalize(assigned, bytes, signed);
+        if assigned == reg { Settled::Kept(Kept::of(reg)) } else { Settled::Free(Free::of(reg)) }
+    }
+    /// No parameter arrives in this register.
+    pub(super) fn absent(self) -> Free { Free::of(self.open()) }
+    /// The argument is the address of a value without bytes. Nothing reads it.
+    pub(super) fn empty(self) -> Free { Free::of(self.open()) }
+}
+
+impl Kept {
+    fn of(reg: u8) -> Kept { Kept { reg: reg } }
+    fn open(self) -> u8 { let Kept { reg } = self; reg }
+    fn end(self) { let _ = self.open(); }
+}
+
+impl Settled {
+    /// The register, for a row that writes it. If a parameter stays there the
+    /// program is refused: nothing in the entry may write that register.
+    pub(super) fn free(self, entry: &mut Entry<'_>) -> Free {
+        match self {
+            Settled::Free(free) => free,
+            Settled::Kept(kept) => {
+                entry.a.fail("native entry needs a register in which a parameter stays");
+                Free::of(kept.open())
+            }
+        }
+    }
+    fn end(self) {
+        match self {
+            Settled::Free(free) => free.end(),
+            Settled::Kept(kept) => kept.end(),
+        }
+    }
+}
+
+impl Scratch {
+    /// The scratch registers, and whether each token is the register it stands for.
+    fn of(rax: Free, rcx: Free, rdx: Free, r11: Free) -> (Scratch, bool) {
+        let (rax, rcx, rdx, r11) = (rax.open(), rcx.open(), rdx.open(), r11.open());
+        let fits = rax == A && rcx == C && rdx == D && r11 == R11;
+        (Scratch { rax: Free::of(rax), rcx: Free::of(rcx), rdx: Free::of(rdx), r11: Free::of(r11) }, fits)
+    }
+    pub(super) fn open(self) -> (Free, Free, Free, Free) {
+        let Scratch { rax, rcx, rdx, r11 } = self;
+        (rax, rcx, rdx, r11)
+    }
+}
+
+impl Volatile {
+    /// All nine again after a call, and whether each token is the register it stands for.
+    fn of(
+        rax: u8, rcx: Free, rdx: Free, rsi: Free, rdi: u8, r8: Free, r9: Free, r10: Free, r11: Free,
+    ) -> (Volatile, bool) {
+        let (rcx, rdx, rsi, r8) = (rcx.open(), rdx.open(), rsi.open(), r8.open());
+        let (r9, r10, r11) = (r9.open(), r10.open(), r11.open());
+        let fits = rax == A && rcx == C && rdx == D && rsi == SI && rdi == DI
+            && r8 == R8 && r9 == R9 && r10 == R10 && r11 == R11;
+        (Volatile {
+            rax: Free::of(rax), rcx: Free::of(rcx), rdx: Free::of(rdx), rsi: Free::of(rsi), rdi: Free::of(rdi),
+            r8: Free::of(r8), r9: Free::of(r9), r10: Free::of(r10), r11: Free::of(r11),
+        }, fits)
+    }
+    fn end(self) {
+        let Volatile { rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 } = self;
+        rax.end();
+        rcx.end();
+        rdx.end();
+        rsi.end();
+        rdi.end();
+        r8.end();
+        r9.end();
+        r10.end();
+        r11.end();
+    }
+}
+
+impl<'s, 'b> Step<'s, 'b> {
+    /// Once for an operation to which `clobbers` (registers.vva) gives every
+    /// caller-saved register: none of them holds a local once the argument of
+    /// the operation is read. `Body::read` puts it in R8 before anything is
+    /// written. The others follow: RAX, RCX, RDX, RSI, RDI, R9, R10 and R11.
+    pub(super) fn begin(
+        body: &'s mut Body<'b>, argument: usize,
+    ) -> (Step<'s, 'b>, Held, Free, Free, Free, Free, Free, Free, Free, Free) {
+        body.read(argument, R8);
+        (Step { body: body }, Held::of(R8), Free::of(A), Free::of(C), Free::of(D), Free::of(SI), Free::of(DI),
+            Free::of(R9), Free::of(R10), Free::of(R11))
+    }
+    /// `Body::local_address` into RDI, then `Body::copy_value`: copy a value of
+    /// the type of the local from the address in RSI to the local. It changes
+    /// RAX, RCX, RDX and R11 and leaves nothing to read in RDI or RSI.
+    pub(super) fn copy_to_local(
+        &mut self, local: usize, subsite: usize, to: Free, from: Held, rax: Free, rcx: Free, rdx: Free, r11: Free,
+    ) -> (Free, Free, Free, Free, Free, Free, Written) {
+        let (to, from) = (to.open(), from.open());
+        let (rax, rcx, rdx, r11) = (rax.open(), rcx.open(), rdx.open(), r11.open());
+        if to != DI || from != SI || rax != A || rcx != C || rdx != D || r11 != R11 {
+            self.body.a.fail("native copy goes from RSI to RDI through RAX, RCX, RDX and R11");
+        }
+        let ty = self.body.ty(local);
+        self.body.local_address(local, to);
+        self.body.copy_value(to, from, ty, subsite);
+        (Free::of(to), Free::of(from), Free::of(rax), Free::of(rcx), Free::of(rdx), Free::of(r11),
+            Written::of(local))
+    }
+    /// test tested, tested ; j<skip> over ; call target ; over:
+    /// The call takes its argument in RDI and changes every caller-saved
+    /// register, so each of them is given here. Where the call is skipped,
+    /// nothing after it may read one either.
+    pub(super) fn call_unless(
+        &mut self, tested: Held, skip: u8, target: Label, argument: Held,
+        rcx: Free, rdx: Free, rsi: Free, r8: Free, r9: Free, r10: Free, r11: Free,
+    ) -> Volatile {
+        let tested = tested.open();
+        let argument = argument.open();
+        let (all, fits) = Volatile::of(tested, rcx, rdx, rsi, argument, r8, r9, r10, r11);
+        if !fits { self.body.a.fail("native call needs every caller-saved register"); }
+        let over = self.body.a.label();
+        self.body.a.test(tested, true);
+        self.body.a.condition(skip, over);
+        self.body.a.call(target);
+        self.body.a.bind(over);
+        all
+    }
+    /// The result goes to its local and the sequence ends. A scalar comes back
+    /// through RAX and `Body::write`. A value in its local needs `Body::mark`
+    /// only, which changes R11. The local may live in any caller-saved register,
+    /// so nothing follows. The result must be of the kind that the local stores.
+    pub(super) fn finish(self, dst: usize, result: Outcome, all: Volatile) {
+        all.end();
+        let ty = self.body.ty(dst);
+        let bytes = self.body.layout.storage(ty).bytes;
+        let scalar = self.body.layout.storage(ty).scalar;
+        match result {
+            Outcome::Nothing => {
+                if bytes != 0 { self.body.a.fail("native operation ends without its result"); }
+                self.body.mark(dst);
+            }
+            Outcome::Scalar(spilled) => {
+                let slot = spilled.open();
+                if bytes == 0 || !scalar { self.body.a.fail("native operation ends with a scalar for another kind of result"); }
+                self.body.a.load(A, BP, slot);
+                self.body.write(dst, A);
+            }
+            Outcome::InPlace(written) => {
+                let local = written.open();
+                if bytes == 0 || scalar || local != dst { self.body.a.fail("native operation ends with its result in another place"); }
+                self.body.mark(dst);
+            }
+        }
+    }
+}
+
+impl Spilled {
+    fn of(slot: i64) -> Spilled { Spilled { slot: slot } }
+    fn open(self) -> i64 { let Spilled { slot } = self; slot }
+}
+
+impl Written {
+    fn of(local: usize) -> Written { Written { local: local } }
+    fn open(self) -> usize { let Written { local } = self; local }
+}
+
+impl Saved {
+    fn of(slot: i64) -> Saved { Saved { slot: slot } }
+    fn open(self) -> i64 { let Saved { slot } = self; slot }
+    /// mov reg, [rbp + slot]
+    pub(super) fn reload(self, step: &mut Step<'_, '_>, to: Free) -> Held {
+        let slot = self.open();
+        let reg = to.open();
+        step.body.a.load(reg, BP, slot);
+        Held::of(reg)
+    }
+}
+
+impl Free {
+    fn of(reg: u8) -> Free { Free { reg: reg } }
+    fn open(self) -> u8 { let Free { reg } = self; reg }
+    fn end(self) { let _ = self.open(); }
+    /// mov reg, [rbp + offset]: an argument that arrived on the stack.
+    pub(super) fn load_argument(self, entry: &mut Entry<'_>, offset: i64) -> Arrived {
+        let reg = self.open();
+        entry.a.load(reg, BP, offset);
+        Arrived::of(reg)
+    }
+    /// lea reg, [rbp + offset]
+    pub(super) fn frame_address(self, entry: &mut Entry<'_>, offset: i64) -> Held {
+        let reg = self.open();
+        entry.a.lea(reg, BP, offset);
+        Held::of(reg)
+    }
+    /// mov reg, [rbp + offset]
+    pub(super) fn frame_load(self, entry: &mut Entry<'_>, offset: i64) -> Held {
+        let reg = self.open();
+        entry.a.load(reg, BP, offset);
+        Held::of(reg)
+    }
+    /// mov reg, value
+    pub(super) fn immediate(self, step: &mut Step<'_, '_>, value: u64) -> Held {
+        let reg = self.open();
+        step.body.a.immediate(reg, value);
+        Held::of(reg)
+    }
+    /// mov reg, [base + offset]. The base is read again later.
+    pub(super) fn load_from(self, step: &mut Step<'_, '_>, base: Held, offset: i64) -> (Held, Held) {
+        let reg = self.open();
+        let base = base.open();
+        step.body.a.load(reg, base, offset);
+        (Held::of(reg), Held::of(base))
+    }
+    /// lea reg, [base + offset]: the last read of the base.
+    pub(super) fn address_from_last(self, step: &mut Step<'_, '_>, base: Held, offset: i64) -> (Held, Free) {
+        let reg = self.open();
+        let base = base.open();
+        step.body.a.lea(reg, base, offset);
+        (Held::of(reg), Free::of(base))
+    }
+    /// A scalar of `bytes` bytes from [base + offset]: the last read of the base.
+    pub(super) fn load_width_from_last(
+        self, step: &mut Step<'_, '_>, base: Held, offset: i64, bytes: u8, signed: bool,
+    ) -> (Held, Free) {
+        let reg = self.open();
+        let base = base.open();
+        step.body.a.load_width(reg, base, offset, bytes, signed);
+        (Held::of(reg), Free::of(base))
+    }
+}
+
+impl Held {
+    fn of(reg: u8) -> Held { Held { reg: reg } }
+    fn open(self) -> u8 { let Held { reg } = self; reg }
+    /// mov [rbp + slot], reg: the last read. The frame holds the value.
+    pub(super) fn spill(self, step: &mut Step<'_, '_>, slot: i64) -> (Free, Saved) {
+        let reg = self.open();
+        step.body.a.store(BP, slot, reg);
+        (Free::of(reg), Saved::of(slot))
+    }
+    /// The same for the scalar result of the operation.
+    pub(super) fn spill_result(self, step: &mut Step<'_, '_>, slot: i64) -> (Free, Spilled) {
+        let reg = self.open();
+        step.body.a.store(BP, slot, reg);
+        (Free::of(reg), Spilled::of(slot))
+    }
+    /// The same as `spill`, and the register is read again later.
+    pub(super) fn save(self, step: &mut Step<'_, '_>, slot: i64) -> (Held, Saved) {
+        let reg = self.open();
+        step.body.a.store(BP, slot, reg);
+        (Held::of(reg), Saved::of(slot))
+    }
+    /// cmp reg, value ; j<condition> trap: the last read.
+    pub(super) fn compare_trap(self, step: &mut Step<'_, '_>, value: i64, condition: u8, code: u64) -> Free {
+        let reg = self.open();
+        step.body.a.constant_op(7, reg, value, true);
+        step.body.trap_if(condition, code);
+        Free::of(reg)
+    }
+    /// mov [base + offset], reg: the last read of this register. The base is read again later.
+    pub(super) fn store_at(self, step: &mut Step<'_, '_>, base: Held, offset: i64) -> (Free, Held) {
+        let reg = self.open();
+        let base = base.open();
+        step.body.a.store(base, offset, reg);
+        (Free::of(reg), Held::of(base))
+    }
+    /// The same, and this register is read again later too.
+    pub(super) fn save_at(self, step: &mut Step<'_, '_>, base: Held, offset: i64) -> (Held, Held) {
+        let reg = self.open();
+        let base = base.open();
+        step.body.a.store(base, offset, reg);
+        (Held::of(reg), Held::of(base))
+    }
+    /// sub reg, value: the register holds the difference.
+    pub(super) fn subtract(self, step: &mut Step<'_, '_>, value: i64) -> Held {
+        let reg = self.open();
+        step.body.a.constant_op(5, reg, value, true);
+        Held::of(reg)
+    }
+}

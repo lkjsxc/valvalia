@@ -1,4 +1,4 @@
-owner src/native.vva shared 20b7c1221dfa5bb8a75f089bb051d32462620409c9f0fb3ac6dcce57d3b5ca98
+owner src/native.vva shared 9eb7fbd716931e936962bfb388be8cfe5c56b9b05041c9470f36c7e517b98aa9
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -317,6 +317,9 @@ src/native/foreign_session.vva finish
   .call(ready)
   .call(reap)
   .call(kill)
+owner src/native/held.vva shared 6019190edc88e8e059ca83ca6c3ce60a8d864a67e48fe66e9606b7325ece0986
+src/native/held.vva call_unless
+  .call(target)
 owner src/native/image_data.vva data fd31a179040f61788ad3177e586e6308ed4bef6353346e0f3808c6c546a08307
 src/native/image_data.vva reserve
   .bytes.push(0u8)
@@ -327,7 +330,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared be8c30e68533ae1541e72c4eb94836613142654ad71753596b6f06d99fe62ea4
+owner src/native/intrinsics.vva shared 526a8e4ddd5c268a72fd7ecd8151f5fb02feffd950e58f60978f559804361f3e
 src/native/intrinsics.vva intrinsic_io
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
   .call(self.platform.argument_count)
@@ -418,7 +421,6 @@ src/native/intrinsics.vva intrinsic
   .call(self.runtime.allocate)
   .call(self.runtime.allocate)
   .call(self.runtime.allocate)
-  .call(self.runtime.release)
   .call(self.runtime.utf8_validate)
   .call(self.runtime.text_append)
   .call(self.runtime.text_push)

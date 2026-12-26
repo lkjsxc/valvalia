@@ -102,6 +102,10 @@ fn rust_bindings(input: &Path, text: String) -> String {
     if input.ends_with("src/ir_binary.vva") {
         out = out.replacen("\nsealed struct Reader<'a>", "\n       struct Reader<'a>", 1);
     }
+    if input.ends_with("src/native/held.vva") {
+        // rustc has neither. The native checker enforces both on the original source.
+        out = out.replace(" linear struct ", "        struct ").replace(" sealed struct ", "        struct ");
+    }
     if input.ends_with("src/check.vva") {
         out.push_str("\n#[path = \"check/driver.rs\"]\npub(crate) mod driver;\n");
     }

@@ -731,6 +731,50 @@ impl Body<'_> {
         count
     }
 
+    /// `rc_take`: move the value out of a block that has one handle, then release
+    /// the block unless a weak handle keeps it.
+    fn intrinsic_rc_take(&mut self, dst: usize, handle: usize) {
+        let ty = self.ty(dst);
+        let bytes = self.layout.storage(ty).bytes;
+        let scalar = bytes != 0 && self.layout.storage(ty).scalar;
+        let signed = self.layout.storage(ty).signed;
+        let payload = self.layout.rc_payload(ty) as i64;
+        let block_slot = self.scratch[0];
+        let value_slot = self.scratch[1];
+        let release = self.runtime.release;
+        // From here to `finish` every caller-saved register is an owned value (`held`).
+        let (mut step, block, rax, rcx, rdx, rsi, rdi, r9, r10, r11) = held::Step::begin(self, handle);
+        let (count, block) = rax.load_from(&mut step, block, 0);
+        let rax = count.compare_trap(&mut step, 1, 5, 9); // another handle shares the block
+        let (rax, rcx, rdx, rsi, rdi, r8, r11, block, result) = if bytes == 0 {
+            let (r8, block) = block.spill(&mut step, block_slot);
+            (rax, rcx, rdx, rsi, rdi, r8, r11, block, held::Outcome::Nothing)
+        } else {
+            let (address, block) = block.save(&mut step, block_slot);
+            let (from, r8) = rsi.address_from_last(&mut step, address, payload);
+            if scalar {
+                let (value, rsi) = rax.load_width_from_last(&mut step, from, 0, bytes as u8, signed);
+                let (rax, value) = value.spill_result(&mut step, value_slot);
+                (rax, rcx, rdx, rsi, rdi, r8, r11, block, held::Outcome::Scalar(value))
+            } else {
+                let (rdi, rsi, rax, rcx, rdx, r11, value) =
+                    step.copy_to_local(dst, 0usize, rdi, from, rax, rcx, rdx, r11);
+                (rax, rcx, rdx, rsi, rdi, r8, r11, block, held::Outcome::InPlace(value))
+            }
+        };
+        // Weak handles keep the block, without a payload.
+        let block = block.reload(&mut step, rdi);
+        let zero = rax.immediate(&mut step, 0);
+        let (rax, block) = zero.store_at(&mut step, block, 0);
+        let (weak, block) = rax.load_from(&mut step, block, 8);
+        let weak = weak.subtract(&mut step, 1);
+        let (weak, block) = weak.save_at(&mut step, block, 8);
+        // The call changes every register that could hold a scalar result,
+        // so the result waits in the frame.
+        let all = step.call_unless(weak, 5, release, block, rcx, rdx, rsi, r8, r9, r10, r11);
+        step.finish(dst, result, all);
+    }
+
     fn intrinsic_vec_new(&mut self, dst: usize, at: usize) {
         let stride = match self.program.types[self.ty(dst)].kind {
             TypeKind::Vec { inner } => self.layout.stride(inner),
@@ -1253,43 +1297,7 @@ impl Body<'_> {
                 self.a.lea(A, R8, payload as i64);
                 self.write(dst, A);
             }
-            IntrinsicOp::RcTake => {
-                let ty = self.ty(dst);
-                let bytes = self.layout.storage(ty).bytes;
-                self.read(args[0], R8);
-                self.a.load(A, R8, 0);
-                self.a.constant_op(7, A, 1, true);
-                self.trap_if(5, 9); // another handle shares the block
-                self.a.store(BP, self.scratch[0], R8);
-                self.a.lea(SI, R8, self.layout.rc_payload(ty) as i64);
-                let scalar = bytes != 0 && self.layout.storage(ty).scalar;
-                if scalar {
-                    self.a.load_width(A, SI, 0, bytes as u8, self.layout.storage(ty).signed);
-                    self.a.store(BP, self.scratch[1], A);
-                } else if bytes != 0 {
-                    self.local_address(dst, DI);
-                    self.copy_value(DI, SI, ty, 0usize);
-                }
-                // Weak handles keep the block, without a payload.
-                let held = self.a.label();
-                self.a.load(DI, BP, self.scratch[0]);
-                self.a.immediate(A, 0);
-                self.a.store(DI, 0, A);
-                self.a.load(A, DI, 8);
-                self.a.constant_op(5, A, 1, true);
-                self.a.store(DI, 8, A);
-                self.a.test(A, true);
-                self.a.condition(5, held);
-                self.a.call(self.runtime.release);
-                self.a.bind(held);
-                // The call changes every register that could hold a scalar result.
-                if scalar {
-                    self.a.load(A, BP, self.scratch[1]);
-                    self.write(dst, A);
-                } else {
-                    self.mark(dst);
-                }
-            }
+            IntrinsicOp::RcTake => self.intrinsic_rc_take(dst, args[0]),
             IntrinsicOp::VecNew => self.intrinsic_vec_new(dst, at),
             IntrinsicOp::VecPush => self.intrinsic_vec_push(dst, args),
             IntrinsicOp::VecPop => self.intrinsic_vec_pop(dst, args)?,

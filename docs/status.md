@@ -2,6 +2,13 @@
 
 ## Compiler
 
+- In the entry of a function and in `rc_take`, the native backend owns each
+  register as a [linear value](../src/native/held.vva), so the checker reads
+  those two sequences when the compiler is built. The entry copy of 2df676a0, a
+  result kept in a register over the release call and a 32-bit write over a
+  live register are [put back and refused](../tools/register-tokens-test.sh).
+  The 31 rows that state what an instruction reads and writes are trusted.
+
 - Each stack stops at a [fixed ceiling](language.md#stack-ceiling), 256 MiB by
   default, with a located R0008. `--stack-bytes` selects another. Before the
   change the deepest measured stacks were 5.5 MiB in the conformance suite and

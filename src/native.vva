@@ -46,6 +46,7 @@ mod lifecycle;
 pub(crate) mod uefi;
 pub mod profiling;
 mod registers;
+mod held;
 mod scalar;
 mod bulk;
 mod simd;
@@ -1782,6 +1783,108 @@ struct Selection<'a> {
     messages: &'a [String],
     source_base: usize,
 }
+/// What the entry of a function needs to know about its parameters.
+struct Arguments<'a> {
+    function: &'a Function,
+    layout: &'a Layouts,
+    registers: &'a [Option<u8>],
+    slots: &'a [i64],
+    incoming: &'a [i64],
+    indirect: &'a [bool],
+}
+impl Arguments<'_> {
+    /// Whether the entry copies parameter `index` into the frame. `arrival`
+    /// leaves other parameters in DI and SI beside an empty aggregate.
+    fn copied(&self, index: usize) -> bool {
+        let storage = self.layout.storage(self.function.locals[index].ty);
+        !storage.scalar && storage.bytes != 0 && !self.indirect[index]
+    }
+    /// What the entry does with the argument of parameter `index`.
+    fn settle(&self, entry: &mut held::Entry<'_>, index: usize, argument: held::Arrived) -> held::Settled {
+        if index >= self.function.params { return held::Settled::Free(argument.absent()); }
+        let storage = self.layout.storage(self.function.locals[index].ty);
+        if storage.bytes == 0 { return held::Settled::Free(argument.empty()); }
+        if !storage.scalar { return held::Settled::Free(argument.store(entry, self.incoming[index])); }
+        match self.registers[index] {
+            Some(assigned) => argument.move_to(entry, assigned, storage.bytes as u8, storage.signed),
+            None => held::Settled::Free(argument.store_width(entry, self.slots[index], storage.bytes as u8)),
+        }
+    }
+}
+/// The entry of a function: each argument goes from where it arrived to where
+/// the body reads it. A hidden first argument is the address of the result.
+fn emit_arguments(
+    a: &mut Assembler,
+    p: platform::Platform,
+    program: &Program,
+    function_index: usize,
+    arguments: &Arguments<'_>,
+    result_slot: Option<i64>,
+) {
+    let function = arguments.function;
+    let layout = arguments.layout;
+    let (slots, incoming) = (arguments.slots, arguments.incoming);
+    let hidden = if result_slot.is_some() { 1 } else { 0 };
+    // From here to `finish` the argument registers are owned values (`held`). The
+    // entry reads each one, keeps it or names it unread before a row may write it.
+    let (mut entry, rdi, rsi, rdx, rcx, r8, r9, rax, r11) = held::Entry::arrive(a);
+    // Scalar parameters go straight to their storage. Only aggregate pointers
+    // need staging before a copy can clobber the incoming argument registers.
+    let rdi = match result_slot {
+        Some(slot) => {
+            let free = rdi.store(&mut entry, slot);
+            entry.scope_kind(KIND_ARGUMENT);
+            held::Settled::Free(free)
+        }
+        None => {
+            entry.scope_kind(KIND_ARGUMENT);
+            arguments.settle(&mut entry, 0, rdi)
+        }
+    };
+    let rsi = arguments.settle(&mut entry, 1 - hidden, rsi);
+    let rdx = arguments.settle(&mut entry, 2 - hidden, rdx);
+    let rcx = arguments.settle(&mut entry, 3 - hidden, rcx);
+    let r8 = arguments.settle(&mut entry, 4 - hidden, r8);
+    let r9 = arguments.settle(&mut entry, 5 - hidden, r9);
+    let mut rax = rax;
+    for index in 6 - hidden..function.params {
+        if layout.storage(function.locals[index].ty).bytes == 0 {
+            continue;
+        }
+        let argument = rax.load_argument(&mut entry, 16 + (index + hidden - 6) as i64 * 8);
+        rax = arguments.settle(&mut entry, index, argument).free(&mut entry);
+    }
+    let mut copies = false;
+    for index in 0..function.params {
+        if arguments.copied(index) { copies = true; }
+    }
+    let (rdi, rsi, rdx, rcx, rax, r11) = if copies {
+        // A copy goes from RSI to RDI and changes RAX, RCX, RDX and R11. `free`
+        // refuses the program if `arrival` left a parameter in one of them.
+        let mut to = rdi.free(&mut entry);
+        let mut from = rsi.free(&mut entry);
+        let rcx = rcx.free(&mut entry);
+        let rdx = rdx.free(&mut entry);
+        let mut scratch = entry.scratch(rax, rcx, rdx, r11);
+        for index in 0..function.params {
+            if arguments.copied(index) {
+                let target = to.frame_address(&mut entry, slots[index]);
+                let source = from.frame_load(&mut entry, incoming[index]);
+                let bytes = layout.storage(function.locals[index].ty).bytes;
+                let (rdi, rsi, rest) =
+                    entry.copy_parameter(p, program, function_index, index, target, source, scratch, bytes);
+                to = rdi;
+                from = rsi;
+                scratch = rest;
+            }
+        }
+        let (rax, rcx, rdx, r11) = scratch.open();
+        (held::Settled::Free(to), held::Settled::Free(from), held::Settled::Free(rdx), held::Settled::Free(rcx), rax, r11)
+    } else {
+        (rdi, rsi, rdx, rcx, rax, r11)
+    };
+    entry.finish(rdi, rsi, rdx, rcx, r8, r9, rax, r11);
+}
 fn emit_function(
     a: &mut Assembler,
     p: platform::Platform,
@@ -1864,49 +1967,9 @@ fn emit_function(
     for (register, slot) in &saved {
         a.store(BP, *slot, *register);
     }
-    if let Some(slot) = result_slot {
-        a.store(BP, slot, DI);
-    }
-    let hidden = if result_slot.is_some() { 1 } else { 0 };
-    a.scope_kind(KIND_ARGUMENT);
-    // Scalar parameters go straight to their storage. Only aggregate pointers
-    // need staging before a copy can clobber the incoming argument registers.
-    for index in 0..function.params {
-        let storage = layout.storage(function.locals[index].ty);
-        if storage.bytes == 0 {
-            continue;
-        }
-        let abi = index + hidden;
-        let register = if abi < 6 {
-            parameter_register(abi)
-        } else {
-            a.load(A, BP, 16 + (abi - 6) as i64 * 8);
-            A
-        };
-        if storage.scalar {
-            if let Some(assigned) = registers.locals[index] {
-                a.mov(assigned, register);
-                a.normalize(assigned, storage.bytes as u8, storage.signed);
-            } else {
-                a.store_width(BP, slots[index], register, storage.bytes as u8);
-            }
-        } else {
-            a.store(BP, incoming[index], register);
-        }
-    }
-    for index in 0..function.params {
-        let storage = layout.storage(function.locals[index].ty);
-        // `arrival` leaves other parameters in DI and SI beside an empty aggregate.
-        if !storage.scalar && storage.bytes != 0 && !indirect[index] {
-            a.lea(DI, BP, slots[index]);
-            a.load(SI, BP, incoming[index]);
-            let start = if a.copy_sites_enabled() { a.bytes.len() } else { 0usize };
-            copy_bytes(a, p, storage.bytes);
-            if a.copy_sites_enabled() {
-                record_copy(a, program, function_index, !0usize, index, start, storage.bytes);
-            }
-        }
-    }
+    emit_arguments(a, p, program, function_index, &Arguments {
+        function, layout, registers: &registers.locals, slots: &slots, incoming: &incoming, indirect: &indirect,
+    }, result_slot);
     a.scope_kind(KIND_PROLOGUE);
     ownership.initialize(a, function.params);
     a.scope_kind(entry_kind);
