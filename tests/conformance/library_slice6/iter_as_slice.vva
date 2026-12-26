@@ -1,0 +1,16 @@
+// expect: value 42
+// witness: {}
+// The slice of what is left outlives the iterator that lent it.
+fn rest(items: &[usize]) -> &[usize] {
+    let mut left = items.iter();
+    left.next();
+    left.next_back();
+    left.as_slice()
+}
+pub fn probe() -> usize {
+    let items = vec![1usize, 20, 21, 4];
+    let mut all = items.iter();
+    while all.next().is_some() {}
+    rest(&items)[0] + rest(&items)[1] + rest(&items).len() - 1 + all.as_slice().len()
+        - [5usize, 6].iter().as_slice().len() + 2
+}
