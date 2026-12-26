@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// witness: {"rustCode":"E0597"}
+use std::collections::BTreeMap;
+fn fill<'a>(_: &'a str) {
+    let short = String::from("local");
+    let mut counts: BTreeMap<&'a str, usize> = BTreeMap::new();
+    counts.insert(&short, 0);
+}
+pub fn probe() -> i64 { fill("x"); 42 }

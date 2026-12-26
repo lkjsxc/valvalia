@@ -5007,7 +5007,7 @@ fn check_function_body(
                         if loan.mutable && slots::external(&resolved) { continue; }
                         let mut leaf = place.clone();
                         leaf.projections.extend_from_slice(&loan.holder.projections[destination.projections.len()..]);
-                        classes::write(&mut state, types, function, &leaf, loan, line)?;
+                        classes::write(&mut state, types, function, &leaf, loan, line, &mut locals)?;
                     }
                 } else {
                     for target in &targets { check_parameter_write(types, function, target, &destination, &carried, line)?; }
@@ -5375,7 +5375,8 @@ fn check_function_body(
                     returned
                 };
                 if !takes { call_borrows(&mut state, types, function, args, line)?; }
-                classes::call(&mut state, types, function, &program.functions[*called], args, &returned.loans, instruction_index, line)?;
+                classes::call(&mut state, types, function, &program.functions[*called], args, &returned.loans,
+                    instruction_index, line, &mut locals)?;
                 end_operands(&state, args, &mut returned.loans);
                 consume_all(&mut state, types, function, args, line)?;
                 put(&mut state, *dst, line)?;
@@ -5494,7 +5495,7 @@ fn check_function_body(
                     let carried = carried_provenance(&state, types, function, &Place::local(args[1]), &to, line)?;
                     call_borrows(&mut state, types, function, args, line)?;
                     for loan in carried.loans {
-                        classes::write(&mut state, types, function, &loan.holder, &loan, line)?;
+                        classes::write(&mut state, types, function, &loan.holder, &loan, line, &mut locals)?;
                     }
                     consume_all(&mut state, types, function, args, line)?;
                     put(&mut state, *dst, line)?;
@@ -5606,7 +5607,7 @@ fn check_function_body(
                                 if loan.mutable && slots::external(&resolved) { continue; }
                                 let mut leaf = place.clone();
                                 leaf.projections.extend_from_slice(&loan.holder.projections[stored.projections.len()..]);
-                                classes::write(&mut state, types, function, &leaf, loan, line)?;
+                                classes::write(&mut state, types, function, &leaf, loan, line, &mut locals)?;
                             }
                         } else {
                             for target in &targets { check_parameter_write(types, function, target, &stored, &value, line)?; }

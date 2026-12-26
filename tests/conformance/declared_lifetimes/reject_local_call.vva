@@ -1,0 +1,9 @@
+// expect: reject E_BORROW 7
+// witness: {"rustCode":"E0597"}
+fn write<'a>(texts: &mut Vec<&'a str>, text: &'a str) { texts.push(text); }
+fn fill<'a>(_: &'a str) {
+    let short = String::from("local");
+    let mut texts: Vec<&'a str> = vec!["t"];
+    write(&mut texts, &short);
+}
+pub fn probe() -> i64 { fill("x"); 42 }
