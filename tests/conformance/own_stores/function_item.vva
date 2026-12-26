@@ -1,0 +1,18 @@
+// expect: value 3225
+// witness: {}
+// A named function that stores a view, used as a value: called through a
+// variable, by a generic function, and with the destination in second place.
+fn put<T>(rows: &mut Vec<T>, row: T) { rows.push(row); }
+fn second<T>(first: &mut Vec<T>, rows: &mut Vec<T>, row: T) -> usize { rows.push(row); first.len() }
+fn apply<T, F: Fn(&mut Vec<T>, T)>(call: F, rows: &mut Vec<T>, row: T) { call(rows, row); }
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    let mut rows: Vec<&str> = Vec::new();
+    let mut other: Vec<&str> = Vec::new();
+    apply(put::<&str>, &mut rows, &text);
+    let call = put::<&str>;
+    call(&mut rows, "de");
+    let both = second::<&str>;
+    let count = both(&mut rows, &mut other, &text[1..]);
+    rows[0].len() * 1000 + rows[1].len() * 100 + other[0].len() * 10 + count + 3
+}

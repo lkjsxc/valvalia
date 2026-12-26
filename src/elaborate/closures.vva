@@ -179,9 +179,10 @@ pub(super) fn independent_item_input(source: &a::Program, index: usize) -> bool 
     declared
 }
 
-/// Move contract inputs one place on, past an added receiver.
+/// Move contract inputs and stores one place on, past an added receiver.
 fn behind_receiver(leaves: &mut Vec<ir::ReturnLeaf>) {
     for leaf_index in 0usize..leaves.len() {
+        if let Some(parameter) = &mut leaves[leaf_index].store { *parameter += 1; }
         if let ir::LeafOrigin::Inputs { inputs, .. } = &mut leaves[leaf_index].origin {
             for input_index in 0usize..inputs.len() { inputs[input_index].index += 1; }
         }

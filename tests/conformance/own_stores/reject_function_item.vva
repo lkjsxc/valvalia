@@ -1,0 +1,12 @@
+// expect: reject E_BORROW 10
+// witness: {"rustCode":"E0505"}
+// The view is kept by the second argument, not by the first.
+fn second<T>(first: &mut Vec<T>, rows: &mut Vec<T>, row: T) -> usize { rows.push(row); first.len() }
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    let (mut first, mut rows): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
+    let call = second::<&str>;
+    call(&mut first, &mut rows, &text);
+    drop(text);
+    rows[0].len()
+}
