@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0521"}
+struct Guide { errors: Vec<(usize, &'static str)> }
+fn guide(text: &str) -> Guide {
+    Guide { errors: vec![(text.len(), text)] }
+}
+pub fn probe() -> usize { guide("abc").errors[0].0 }

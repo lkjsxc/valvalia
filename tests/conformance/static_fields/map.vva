@@ -1,0 +1,15 @@
+// expect: value true
+// witness: {"root":true}
+use std::collections::BTreeMap;
+struct Keys<'a> { data: BTreeMap<&'static str, &'a str> }
+struct Values<'a> { data: BTreeMap<&'a str, &'static str> }
+fn probe() -> bool {
+    let s = String::from("short");
+    let mut a = BTreeMap::new();
+    a.insert("key", s.as_str());
+    let mut b = BTreeMap::new();
+    b.insert(s.as_str(), "value");
+    let left = Keys { data: a };
+    let right = Values { data: b };
+    left.data.len() == 1 && right.data.len() == 1
+}

@@ -1,102 +1,434 @@
-//! A field or parameter declared `&'static T` promises a value that lives in
-//! the program image. The checker tracks where every view really comes from, so
-//! this rule guards the promise of the source language, not memory. Follow each
-//! definition of the value in the lowered body to image data, to another such
-//! declaration or to a call that returns one. Anything else is refused.
-use super::{Builder, Compiler, Result, a, err, ir};
+//! Source lifetime promises at stored reference leaves. Build requirements
+//! from declarations and concrete layouts, then check the finished bodies
+//! after store propagation and return refinement. A static input remains an input in valvalia IR.
+use super::{Builder, Compiler, Result, a, err, ir, origins::Label, static_lifetimes, store_flow};
+use ir::{IntrinsicOp, Op, Projection};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Only a whole declared type counts. A nested 'static stays refused.
-pub(super) fn declared(source: &a::Program, ty: a::TypeId) -> bool {
-    matches!(&source.types[ty].kind, a::Type::Ref { mutable: false, lifetime, .. } if lifetime == "'static")
-}
+type Path = Vec<Projection>;
+type Slot = (usize, Path);
 
-enum Value { Image, Place(ir::Place), View(ir::Place), Call(usize), Other }
-
-struct Trace<'t> {
-    compiler: &'t Compiler<'t>,
-    function: &'t ir::Function,
-    parameters: BTreeSet<usize>,
-    values: BTreeMap<usize, Vec<Value>>,
-    seen: BTreeSet<(usize, bool)>,
+#[derive(Default)]
+pub(super) struct Promises {
+    // Each parameter index is relative to the selected function instance.
+    inputs: BTreeMap<usize, Vec<Slot>>,
+    // A field promise belongs to its nominal owner, including through borrows.
+    fields: BTreeMap<usize, Vec<Path>>,
 }
 
 impl Compiler<'_> {
-    pub(super) fn static_field(&self, owner: usize, step: &ir::Projection) -> bool {
-        let Some(declaration) = self.nominal_declaration(owner) else { return false; };
-        let ty = match (self.source.declarations[declaration].item, step) {
-            (a::Item::Struct(index), ir::Projection::Field(at)) => self.source.structs[index].fields.get(*at).map(|field: &a::Field| field.ty),
-            (a::Item::Enum(index), ir::Projection::VariantField(tag, at)) => match self.source.enums[index].variants.get(*tag) {
-                Some(variant) => variant.fields.get(*at).map(|field: &a::Field| field.ty),
-                None => None,
-            },
-            _ => None,
-        };
-        match ty { Some(ty) => declared(self.source, ty), None => false }
+    fn promised_paths(&self, declared: usize, concrete: usize) -> Result<Vec<Path>> {
+        let mut paths = Vec::new();
+        for leaf in self.stored_regions(declared, concrete) {
+            if matches!(leaf.label, Label::Static) {
+                if leaf.preserve { return Err(static_lifetimes::mixed(self.source.types[declared].span)); }
+                paths.push(leaf.path);
+            }
+        }
+        if paths.is_empty() {
+            return Err(err(self.source.types[declared].span, "E_UNSUPPORTED",
+                "the static reference has no distinct stored position"));
+        }
+        Ok(paths)
     }
 
-    /// Whether the place is itself a field declared `&'static T`.
-    fn static_place(&self, function: &ir::Function, place: &ir::Place) -> bool {
-        let Some(last) = place.projections.last() else { return false; };
-        let mut prefix = place.projections.clone();
-        prefix.pop();
-        let owner = ir::Place { local: place.local, projections: prefix };
-        match crate::check::place_type(&self.types, function, &owner) {
-            Some(ty) => self.static_field(ty, last),
-            None => false,
+    fn static_field_paths(&self, ty: usize) -> Result<Vec<Path>> {
+        let Some(declaration) = self.nominal_declaration(ty) else { return Ok(Vec::new()); };
+        let mut fields = Vec::new();
+        match self.source.declarations[declaration].item {
+            a::Item::Struct(index) => {
+                for (at, field) in self.source.structs[index].fields.iter().enumerate() {
+                    fields.push((Projection::Field(at), field.ty));
+                }
+            }
+            a::Item::Enum(index) => {
+                for (tag, variant) in self.source.enums[index].variants.iter().enumerate() {
+                    for (at, field) in variant.fields.iter().enumerate() {
+                        fields.push((Projection::VariantField(tag, at), field.ty));
+                    }
+                }
+            }
+            _ => return Ok(Vec::new()),
         }
+        let mut paths = Vec::new();
+        for (step, declared) in fields {
+            if !static_lifetimes::has_static(self.source, declared) { continue; }
+            let Some(concrete) = crate::check::projected_type(&self.types, ty, &[step.clone()]) else {
+                return Err(static_lifetimes::mixed(self.source.types[declared].span));
+            };
+            for path in self.promised_paths(declared, concrete)? {
+                let mut nested = vec![step.clone()];
+                nested.extend_from_slice(&path);
+                paths.push(nested);
+            }
+        }
+        Ok(paths)
+    }
+
+    /// A static position below a nominal field is part of that type's
+    /// invariant. A static annotation on the parameter itself is a demand.
+    pub(super) fn intrinsic_static_field(&self, mut ty: usize, path: &[Projection]) -> Result<bool> {
+        for at in 0..path.len() {
+            for target in self.static_field_paths(ty)? {
+                if target.as_slice() == &path[at..] { return Ok(true); }
+            }
+            let Some(next) = crate::check::projected_type(&self.types, ty, &path[at..at + 1usize]) else { break; };
+            ty = next;
+        }
+        Ok(false)
+    }
+
+    pub(super) fn static_promises(&self) -> Result<Promises> {
+        let mut promises = Promises::default();
+        for (source, id) in self.authored_bodies() {
+            let mut inputs = Vec::new();
+            for (at, parameter) in self.source.functions[source].params.iter().enumerate() {
+                if !static_lifetimes::has_static(self.source, parameter.ty) { continue; }
+                for path in self.promised_paths(parameter.ty, self.functions[id].locals[at].ty)? {
+                    inputs.push((at, path));
+                }
+            }
+            if !inputs.is_empty() { promises.inputs.insert(id, inputs); }
+        }
+        for (ty, _) in &self.applications {
+            let paths = self.static_field_paths(*ty)?;
+            if !paths.is_empty() { promises.fields.insert(*ty, paths); }
+        }
+        Ok(promises)
     }
 }
 
+// Refinement can change the input alternatives of a generic projection.
+// Check the same contracts that will be submitted to the independent checker.
+pub(super) fn problems(program: &ir::Program, promises: Result<Promises>) -> Vec<a::Diagnostic> {
+    let promises = match promises {
+        Ok(promises) => promises,
+        Err(problem) => return vec![problem],
+    };
+    let mut problems = Vec::new();
+    if promises.inputs.is_empty() && promises.fields.is_empty() { return problems; }
+    for (id, function) in program.functions.iter().enumerate() {
+        if function.body.is_empty() { continue; }
+        let mut trace = Trace {
+            program, function, promises: &promises, id,
+            flow: store_flow::Flow::new(&program.types, &program.functions, function),
+            writes: BTreeMap::new(), needed: Vec::new(),
+        };
+        if let Err(problem) = trace.check() { problems.push(problem); }
+    }
+    problems
+}
+
+struct Trace<'t> {
+    program: &'t ir::Program,
+    function: &'t ir::Function,
+    promises: &'t Promises,
+    id: usize,
+    flow: store_flow::Flow<'t>,
+    // Every possible writer of a projected place contributes a source, even
+    // across loop back edges and after removals from an element class.
+    writes: BTreeMap<usize, Vec<(Path, Slot)>>,
+    needed: Vec<(Slot, a::Span)>,
+}
+
 impl Trace<'_> {
-    /// Whether the reference stored in a place, or in what it views, is static.
-    fn place(&mut self, place: &ir::Place) -> bool {
-        if self.compiler.static_place(self.function, place) { return true; }
-        if place.projections.is_empty() { return self.local(place.local, false); }
-        place.projections.len() == 1usize && place.projections[0] == ir::Projection::Deref && self.local(place.local, true)
+    fn place(&self, place: &ir::Place) -> Slot {
+        (place.local, store_flow::selector(&self.program.types, self.function, place))
     }
 
-    fn local(&mut self, local: usize, behind: bool) -> bool {
-        if !behind && self.parameters.contains(&local) { return true; }
-        // A loop returns to a value that is already being followed.
-        if !self.seen.insert((local, behind)) { return true; }
-        let Some(values) = self.values.remove(&local) else { return false; };
-        let mut result = !values.is_empty();
-        for value in &values {
-            let known = match value {
-                Value::Image => !behind,
-                Value::Call(function) => !behind && self.compiler.static_results.contains(function),
-                Value::Place(place) if behind => {
-                    let mut target = place.clone();
-                    target.projections.push(ir::Projection::Deref);
-                    self.place(&target)
-                }
-                Value::Place(place) => self.place(place),
-                Value::View(place) if behind => self.place(place),
-                // Part of what a static reference views is static too.
-                Value::View(place) => {
-                    let mut target = place.clone();
-                    let mut found = false;
-                    while let Some(step) = target.projections.pop() {
-                        if step == ir::Projection::Deref { found = self.place(&target); break; }
-                    }
-                    found
-                }
-                Value::Other => false,
-            };
-            if !known { result = false; }
+    // The suffixes of promises below this destination. For a field to
+    // contribute, the path must actually enter the field. Replacing a whole
+    // nominal value preserves its own field invariants.
+    fn required(&self, local: usize, path: &[Projection]) -> Vec<Path> {
+        let mut result = Vec::new();
+        if let Some(inputs) = self.promises.inputs.get(&self.id) {
+            for (at, target) in inputs {
+                if *at == local && target.starts_with(path) { result.push(target[path.len()..].to_vec()); }
+            }
         }
-        self.values.insert(local, values);
+        let mut ty = self.function.locals[local].ty;
+        for at in 0..path.len() {
+            if let Some(targets) = self.promises.fields.get(&ty) {
+                let suffix = &path[at..];
+                for target in targets {
+                    if target.starts_with(suffix) { result.push(target[suffix.len()..].to_vec()); }
+                }
+            }
+            let Some(next) = crate::check::projected_type(&self.program.types, ty, &path[at..at + 1usize]) else { break; };
+            ty = next;
+        }
         result
+    }
+
+    fn promised(&self, local: usize, path: &[Projection]) -> bool {
+        self.required(local, path).iter().any(|suffix| suffix.is_empty())
+    }
+
+    // Follow a write through its mutable borrows. Box dereferences are
+    // owned paths. A reference parameter can also name a nominal field.
+    fn destinations(&self, initial: Slot) -> Vec<Slot> {
+        let mut found = Vec::new();
+        let mut visited: BTreeSet<Slot> = BTreeSet::new();
+        let mut pending = vec![initial];
+        while let Some((local, path)) = pending.pop() {
+            let ty = self.function.locals[local].ty;
+            let Some(class) = crate::check::class_path(&self.program.types, ty, &path) else { continue; };
+            if !visited.insert((local, class.clone())) { continue; }
+            found.push((local, path.clone()));
+            let mut through = None;
+            for at in 0..path.len() {
+                if path[at] != Projection::Deref { continue; }
+                if let Some(parent) = crate::check::projected_type(&self.program.types, ty, &path[..at]) {
+                    if matches!(self.program.types[parent].kind, ir::TypeKind::Ref { mutable: true, .. }) {
+                        through = Some(at);
+                        break;
+                    }
+                }
+            }
+            let Some(at) = through else { continue; };
+            if let Some(indices) = self.flow.definitions.get(&local) {
+                for index in indices {
+                    let op = &self.function.body[*index].op;
+                    match op {
+                        Op::Call { .. } => self.returned_write(op, ty, &path, at, &mut pending),
+                        Op::Intrinsic { name: IntrinsicOp::SplitAtMut | IntrinsicOp::DisjointMut, args, .. } => {
+                            let mut next = vec![Projection::Deref];
+                            if matches!(op, Op::Intrinsic { name: IntrinsicOp::DisjointMut, .. }) {
+                                next.push(Projection::Each);
+                            }
+                            next.extend_from_slice(&path[at + 1usize..]);
+                            pending.push((args[0], next));
+                        }
+                        _ => self.flow.step(op, &path, &class, &mut pending),
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    // A call selects a reference leaf, not the path written below that
+    // reference. Reattach the suffix for a reborrow. A bound can also
+    // select a descendant, in which case include every compatible place.
+    fn returned_write(&self, op: &Op, ty: usize, path: &[Projection], at: usize, pending: &mut Vec<Slot>) {
+        let types = &self.program.types;
+        let Some(written) = crate::check::projected_type(types, ty, path) else { return; };
+        let mut sources = Vec::new();
+        let prefix = &path[..at];
+        self.flow.step(op, prefix, prefix, &mut sources);
+        for (local, mut from) in sources {
+            let root = self.function.locals[local].ty;
+            from.push(Projection::Deref);
+            let Some(storage) = crate::check::projected_type(types, root, &from) else { continue; };
+            if Some(storage) == crate::check::projected_type(types, ty, &path[..at + 1usize]) {
+                from.extend_from_slice(&path[at + 1usize..]);
+                pending.push((local, from));
+                continue;
+            }
+            for (leaf, _) in crate::check::reference_paths(types, storage) {
+                for end in 0usize..=leaf.len() {
+                    if crate::check::projected_type(types, storage, &leaf[..end]) != Some(written) { continue; }
+                    let mut next = from.clone();
+                    next.extend_from_slice(&leaf[..end]);
+                    pending.push((local, next));
+                }
+            }
+        }
+    }
+
+    fn write(&mut self, target: Slot, source: Slot, span: a::Span) {
+        for (local, path) in self.destinations(target) {
+            for suffix in self.required(local, &path) {
+                let mut origin = source.1.clone();
+                origin.extend_from_slice(&suffix);
+                self.needed.push(((source.0, origin), span));
+            }
+            if !self.writes.contains_key(&local) { self.writes.insert(local, Vec::new()); }
+            self.writes.get_mut(&local).unwrap().push((path, source.clone()));
+        }
+    }
+
+    fn call(&mut self, callee: usize, args: &[usize], span: a::Span) {
+        if let Some(inputs) = self.promises.inputs.get(&callee) {
+            for (index, path) in inputs {
+                self.needed.push(((args[*index], path.clone()), span));
+            }
+        }
+        let program = self.program;
+        if let Some(ir::ReturnSource::Leaves(leaves)) = &program.functions[callee].return_source {
+            for leaf in leaves {
+                let Some(parameter) = leaf.store else { continue; };
+                if let ir::LeafOrigin::Inputs { inputs, .. } = &leaf.origin {
+                    for input in inputs {
+                        self.write((args[parameter], leaf.projections.clone()),
+                            (args[input.index], input.projections.clone()), span);
+                    }
+                }
+            }
+        }
+    }
+
+    fn check(&mut self) -> Result<()> {
+        let body = self.function;
+        for instruction in &body.body {
+            let span = a::Span { file: instruction.file.unwrap_or(self.function.file), line: instruction.line,
+                column: instruction.column, ..a::Span::default() };
+            match &instruction.op {
+                Op::Struct { dst, fields } | Op::Variant { dst, fields, .. } => {
+                    if let Some(paths) = self.promises.fields.get(&self.function.locals[*dst].ty) {
+                        for path in paths {
+                            let index = match (&instruction.op, &path[0]) {
+                                (Op::Struct { .. }, Projection::Field(index)) => *index,
+                                (Op::Variant { variant, .. }, Projection::VariantField(tag, index)) if variant == tag => *index,
+                                _ => continue,
+                            };
+                            self.needed.push(((fields[index], path[1..].to_vec()), span));
+                        }
+                    }
+                }
+                Op::Call { function, args, .. } => self.call(*function, args, span),
+                Op::Bind { function, .. } if self.promises.inputs.contains_key(function) => {
+                    return Err(err(span, "E_UNSUPPORTED", "erasing a callable would lose a static input requirement"));
+                }
+                Op::DynBind { witness, .. } => {
+                    for method in &self.program.dyn_witnesses[*witness].methods {
+                        if self.promises.inputs.contains_key(method) {
+                            return Err(err(span, "E_UNSUPPORTED", "erasing a method would lose a static input requirement"));
+                        }
+                    }
+                }
+                Op::Assign { place, src } => {
+                    let target = self.place(place);
+                    self.write(target, (*src, Vec::new()), span);
+                }
+                Op::Borrow { place, mutable: true, .. } | Op::SliceBorrow { place, mutable: true, .. }
+                | Op::ViewRange { place, mutable: true, .. } => {
+                    let slot = self.place(place);
+                    if self.promised(slot.0, &slot.1) {
+                        return Err(err(span, "E_UNSUPPORTED", "assign a static reference directly instead of borrowing its slot mutably"));
+                    }
+                }
+                Op::Intrinsic { name, args, .. } => match name {
+                    IntrinsicOp::VecPush => self.write((args[0], vec![Projection::Deref, Projection::Each]),
+                        (args[1], Vec::new()), span),
+                    IntrinsicOp::Replace => self.write((args[0], vec![Projection::Deref]), (args[1], Vec::new()), span),
+                    IntrinsicOp::Swap => {
+                        self.write((args[0], vec![Projection::Deref]), (args[1], vec![Projection::Deref]), span);
+                        self.write((args[1], vec![Projection::Deref]), (args[0], vec![Projection::Deref]), span);
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        for (slot, span) in &self.needed {
+            if !self.prove(slot.clone()) {
+                return Err(err(*span, "E_BORROW",
+                    "a value declared &'static must come from a literal, a static item or another &'static value"));
+            }
+        }
+        Ok(())
+    }
+
+    // Return true for image data and for an inactive alternative. Every other
+    // definition must supply an actual predecessor. A missing selector or an
+    // operation without a transfer rule is never evidence.
+    fn definition(&self, op: &Op, path: &[Projection], pending: &mut Vec<Slot>) -> Option<bool> {
+        let before = pending.len();
+        match op {
+            Op::Text { .. } | Op::ImageRef { .. } if path.is_empty() => return Some(true),
+            Op::Array { elements, .. } if elements.is_empty() => return Some(true),
+            Op::Variant { variant, .. } => {
+                if let Some(Projection::VariantField(tag, _)) = path.first() {
+                    if tag != variant { return Some(true); }
+                }
+            }
+            Op::Assign { .. } => return Some(false), // Accounted for with every other write.
+            Op::Intrinsic { name: IntrinsicOp::VecNew, .. } => return Some(true),
+            Op::Call { function, .. } => {
+                let contract = &self.program.functions[*function].return_source;
+                let image = match contract {
+                    Some(ir::ReturnSource::Static) => true,
+                    Some(ir::ReturnSource::Leaves(leaves)) => leaves.iter().any(|leaf|
+                        leaf.store.is_none() && leaf.projections.as_slice() == path && matches!(leaf.origin, ir::LeafOrigin::Static)),
+                    _ => false,
+                };
+                if image { return Some(true); }
+            }
+            _ => {}
+        }
+        self.flow.step(op, path, path, pending);
+        if pending.len() == before { None } else { Some(false) }
+    }
+
+    // All definitions must qualify. Ground each reachable cycle in at least
+    // one checked input, image, empty class or inactive alternative.
+    fn prove(&self, initial: Slot) -> bool {
+        let mut pending = vec![initial];
+        let mut visited: BTreeSet<Slot> = BTreeSet::new();
+        let mut grounded: BTreeSet<Slot> = BTreeSet::new();
+        let mut parents: BTreeMap<Slot, Vec<Slot>> = BTreeMap::new();
+        while let Some(slot) = pending.pop() {
+            if !visited.insert(slot.clone()) { continue; }
+            let local = slot.0;
+            let path = &slot.1;
+            if self.promised(local, path) {
+                grounded.insert(slot.clone());
+                continue;
+            }
+            if local < self.function.params { return false; }
+            let ty = self.function.locals[local].ty;
+            let Some(class) = crate::check::class_path(&self.program.types, ty, path) else { return false; };
+            if class.iter().any(|step| matches!(step, Projection::Knot(_))) { return false; }
+            // References end owned classes. A cursor may still recur through
+            // one, growing its selector on every pass through a loop.
+            if class.contains(&Projection::Deref) {
+                let mut seen = BTreeSet::new();
+                let mut current = ty;
+                for step in &class {
+                    if !seen.insert(current) { return false; }
+                    let Some(next) = crate::check::projected_type(&self.program.types, current, &[step.clone()])
+                        else { return false; };
+                    current = next;
+                }
+            }
+            let mut inputs = Vec::new();
+            let mut known = false;
+            if let Some(indices) = self.flow.definitions.get(&local) {
+                for index in indices {
+                    let Some(image) = self.definition(&self.function.body[*index].op, path, &mut inputs) else { return false; };
+                    known |= image;
+                }
+            }
+            if let Some(writes) = self.writes.get(&local) {
+                for (target, source) in writes {
+                    if path.starts_with(target) {
+                        let mut next = source.1.clone();
+                        next.extend_from_slice(&path[target.len()..]);
+                        inputs.push((source.0, next));
+                    }
+                }
+            }
+            if known { grounded.insert(slot.clone()); }
+            for input in inputs {
+                if !parents.contains_key(&input) { parents.insert(input.clone(), Vec::new()); }
+                parents.get_mut(&input).unwrap().push(slot.clone());
+                pending.push(input);
+            }
+        }
+        for slot in &grounded { pending.push(slot.clone()); }
+        while let Some(input) = pending.pop() {
+            if let Some(users) = parents.get(&input) {
+                for user in users {
+                    if grounded.insert(user.clone()) { pending.push(user.clone()); }
+                }
+            }
+        }
+        grounded.len() == visited.len()
     }
 }
 
 impl Builder<'_, '_> {
-    /// Note a value for `check_static_values`, which sees the finished body.
-    pub(super) fn require_static(&mut self, declared_as: a::TypeId, value: usize, span: a::Span) {
-        if declared(self.compiler.source, declared_as) { self.static_values.push((value, span)); }
-    }
-
     /// `&[]` of bytes is `b""`: image data that outlives every caller.
     pub(super) fn empty_bytes(&mut self, value: a::ExprId, expected: Option<usize>, line: usize) -> Option<(usize, usize)> {
         if !matches!(&self.compiler.source.exprs[value].kind, a::Expr::Array(elements) if elements.is_empty()) { return None; }
@@ -112,57 +444,8 @@ impl Builder<'_, '_> {
         self.emit(ir::Op::Text { dst, bytes: Vec::new() }, line);
         Some((dst, ty))
     }
+}
 
-    fn promised(&self, parameters: &BTreeSet<usize>, place: &ir::Place) -> bool {
-        place.projections.is_empty() && parameters.contains(&place.local) || self.compiler.static_place(self.function, place)
-    }
-
-    /// A closure body has its own parameters, so it passes none.
-    pub(super) fn check_static_values(&self, own_parameters: bool) -> Result<()> {
-        let mut parameters = BTreeSet::new();
-        if let Some(index) = self.source_function {
-            if own_parameters {
-                for (at, parameter) in self.compiler.source.functions[index].params.iter().enumerate() {
-                    if declared(self.compiler.source, parameter.ty) { parameters.insert(at); }
-                }
-            }
-        }
-        let mut wanted = self.static_values.clone();
-        let mut values: BTreeMap<usize, Vec<Value>> = BTreeMap::new();
-        for instruction in &self.function.body {
-            let (local, value) = match &instruction.op {
-                ir::Op::Text { dst, .. } | ir::Op::ImageRef { dst, .. } => (*dst, Value::Image),
-                ir::Op::Read { dst, place, .. } => (*dst, Value::Place(place.clone())),
-                ir::Op::Borrow { dst, place, mutable } | ir::Op::SliceBorrow { dst, place, mutable }
-                | ir::Op::ViewRange { dst, place, mutable, .. } => {
-                    if *mutable && self.promised(&parameters, place) {
-                        return Err(err(a::Span { file: instruction.file.unwrap_or(self.file), line: instruction.line,
-                            column: instruction.column, ..self.active_span }, "E_UNSUPPORTED",
-                            "a field or parameter declared &'static cannot be borrowed mutably, assign it instead"));
-                    }
-                    (*dst, if *mutable { Value::Other } else { Value::View(place.clone()) })
-                }
-                ir::Op::Call { dst, function, .. } => (*dst, Value::Call(*function)),
-                ir::Op::Assign { place, src } => {
-                    if self.promised(&parameters, place) {
-                        wanted.push((*src, a::Span { file: instruction.file.unwrap_or(self.file), line: instruction.line,
-                            column: instruction.column, ..self.active_span }));
-                    }
-                    if !place.projections.is_empty() { continue; }
-                    (place.local, Value::Place(ir::Place::local(*src)))
-                }
-                op => match super::loan_ends::defined(op) { Some(dst) => (dst, Value::Other), None => continue },
-            };
-            values.entry(local).or_insert(Vec::new()).push(value);
-        }
-        if wanted.is_empty() { return Ok(()); }
-        let mut trace = Trace { compiler: &*self.compiler, function: &*self.function, parameters, values, seen: BTreeSet::new() };
-        for (value, span) in wanted {
-            trace.seen = BTreeSet::new();
-            if !trace.local(value, false) {
-                return Err(err(span, "E_BORROW", "a value declared &'static must come from a literal, a static item or another &'static value"));
-            }
-        }
-        Ok(())
-    }
+pub(super) fn declared(source: &a::Program, ty: a::TypeId) -> bool {
+    matches!(&source.types[ty].kind, a::Type::Ref { mutable: false, lifetime, .. } if lifetime == "'static")
 }

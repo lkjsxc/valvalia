@@ -528,6 +528,12 @@ impl Compiler<'_> {
                 self.region_leaves(instance.source, parameter.ty, function.locals[argument].ty)
             {
                 let mut regions = if leaf.label == Label::Static {
+                    // Every constructor and write must establish this field's
+                    // promise. A capture that reaches it need only live until
+                    // the call, even when the field lies behind a borrow.
+                    if self.intrinsic_static_field(function.locals[argument].ty, &leaf.path)? {
+                        continue;
+                    }
                     let mut regions = BTreeSet::new();
                     regions.insert(region(0, "'static"));
                     regions

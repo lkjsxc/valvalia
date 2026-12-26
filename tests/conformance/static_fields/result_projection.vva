@@ -1,0 +1,19 @@
+// expect: value 14
+// witness: {}
+struct Error { reason: &'static str }
+enum Code { Missing }
+impl Code { fn message(self) -> &'static str { "bad" } }
+fn parse(text: &str) -> Result<&str, &'static str> {
+    if text.is_empty() { Err("bad") } else { Ok(text) }
+}
+fn report(text: &str) -> usize {
+    match parse(text) {
+        Ok(_) => 0,
+        Err(reason) => Error { reason }.reason.len(),
+    }
+}
+pub fn probe() -> usize {
+    let (reason, _) = ("north", 1usize);
+    report("") + Error { reason: Code::Missing.message() }.reason.len()
+        + Error { reason }.reason.len() + Error { reason: parse("").unwrap_err() }.reason.len()
+}

@@ -264,6 +264,19 @@ impl Compiler<'_> {
             // A provided body's Self is a type variable like any other.
             parameters.insert("Self".to_string());
         }
+        self.walk_with_environment(syntax, concrete, purpose, root, parameters)
+    }
+
+    // An explicitly written field promise is independent of the generic
+    // parameters and Self of whatever function happens to construct it.
+    pub(super) fn stored_regions(&self, syntax: usize, concrete: usize) -> Vec<RegionLeaf> {
+        let (leaves, exchanged) = self.walk_with_environment(syntax, concrete, LeafPurpose::Regions,
+            Environment::default(), BTreeSet::new());
+        region_labels(if exchanged { join_occurrences(leaves) } else { leaves })
+    }
+
+    fn walk_with_environment(&self, syntax: usize, concrete: usize, purpose: LeafPurpose,
+        root: Environment, parameters: BTreeSet<String>) -> (Vec<Leaf>, bool) {
         let root_ty = concrete;
         let mut visited: BTreeMap<(usize, usize, Vec<ir::Projection>), Vec<usize>> = BTreeMap::new();
         let mut exchanged = false;

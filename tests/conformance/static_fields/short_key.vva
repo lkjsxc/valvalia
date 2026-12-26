@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+use std::collections::BTreeMap;
+struct E { data: BTreeMap<&'static str, usize> }
+fn unused(s: &str) {
+    let mut v = BTreeMap::new(); v.insert(s, 1usize); let _ = E { data: v };
+}
+fn probe() -> bool { true }

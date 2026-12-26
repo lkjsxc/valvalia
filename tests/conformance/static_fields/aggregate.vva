@@ -1,0 +1,14 @@
+// expect: value 13
+// witness: {}
+struct Guide { errors: Vec<(usize, &'static str)> }
+fn guide(text: &str) -> Guide {
+    Guide { errors: vec![(text.len(), "missing")] }
+}
+fn append(guide: &mut Guide, name: &'static str) {
+    guide.errors.push((name.len(), name));
+}
+pub fn probe() -> usize {
+    let mut g = guide("abc");
+    append(&mut g, "one");
+    g.errors[0].0 + g.errors[0].1.len() + g.errors[1].1.len()
+}

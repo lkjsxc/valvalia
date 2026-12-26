@@ -1,0 +1,15 @@
+// expect: value true
+// witness: {"root":true}
+struct Error { reason: &'static str }
+struct Code { n: usize }
+impl Code {
+    fn msg(self) -> &'static str { "bad" }
+    fn echo(&self, value: &'static str) -> usize { value.len() }
+}
+fn probe() -> bool {
+    let _ = Code::msg(Code { n: 2 });
+    let c = Code { n: 1 };
+    let len = c.echo("bad");
+    let e = Error { reason: c.msg() };
+    e.reason.len() == len
+}

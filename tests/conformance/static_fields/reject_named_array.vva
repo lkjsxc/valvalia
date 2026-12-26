@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+fn size(t: [&'static str; 1]) -> usize { t[0].len() }
+pub fn probe() -> usize {
+    let text = String::from("short");
+    let items = [[text.as_str()]];
+    items.into_iter().map(size).sum::<usize>()
+}

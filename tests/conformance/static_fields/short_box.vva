@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"root":true,"rustCode":"E0521"}
+struct E { data: Box<&'static str> }
+fn unused(s: &str) {
+    let _ = E { data: Box::new(s) };
+}
+fn probe() -> bool { true }
