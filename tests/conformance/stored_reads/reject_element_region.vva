@@ -1,0 +1,17 @@
+// expect: reject E_BORROW
+// The result is declared to live as long as the first text, but is the second.
+struct Row<'a> { label: &'a str, note: Option<&'a str> }
+fn pick<'a, 'b>(long: &'a str, short: &'b str) -> Option<&'a str> {
+    let row = Row { label: long, note: Some(short) };
+    let rows = vec![&row];
+    rows[0].note
+}
+pub fn probe() -> usize {
+    let long = String::from("maple");
+    let note;
+    {
+        let short = String::from("oak");
+        note = pick(&long, &short);
+    }
+    match note { Some(text) => text.len(), None => 9 }
+}
