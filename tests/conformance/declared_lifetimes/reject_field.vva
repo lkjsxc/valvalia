@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0261"}
+struct Pair<'a> { left: &'a str, right: Vec<&'q str> }
+pub fn probe() -> i64 { Pair { left: "abc", right: Vec::new() }.left.len() as i64 }

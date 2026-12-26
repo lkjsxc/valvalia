@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0261"}
+trait Source { type Out; }
+struct Word;
+impl Source for Word { type Out = &'q str; }
+pub fn probe() -> i64 { 3 }
