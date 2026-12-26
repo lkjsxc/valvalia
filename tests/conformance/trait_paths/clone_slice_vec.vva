@@ -1,0 +1,24 @@
+// expect: value 1212
+// witness: {}
+use std::cell::Cell;
+struct Mark<'a> { id: usize, seen: &'a Cell<usize> }
+impl Clone for Mark<'_> {
+    fn clone(&self) -> Self { Mark { id: self.id, seen: self.seen } }
+}
+impl Drop for Mark<'_> {
+    fn drop(&mut self) { self.seen.set(10 * self.seen.get() + self.id); }
+}
+pub fn probe() -> usize {
+    let seen = Cell::new(0usize);
+    let source = [Mark { id: 1, seen: &seen }, Mark { id: 2, seen: &seen }];
+    let items = Vec::from(&source[..]);
+    assert_eq!(items[0].id, 1);
+    assert_eq!(items[1].id, 2);
+    assert_eq!(seen.get(), 0);
+    drop(items);
+    assert_eq!(seen.get(), 12);
+    assert_eq!(source[0].id, 1);
+    assert_eq!(source[1].id, 2);
+    drop(source);
+    seen.get()
+}
