@@ -314,7 +314,12 @@ or [an `Into`](../tests/conformance/library_slice5/reject_try_from_beside_into.v
 [`&T` of any T](../tests/conformance/library_slice5/reject_try_from_any_reference.vva).
 `char` converts from `u32` and `u8` with `try_from`.
 
-For `T: Copy`, [converting a shared slice](../tests/conformance/library_slice5/slice_try_into.vva)
+An array `[T; N]` accepts a [vector](../tests/conformance/library_slice5/array_try_from.vva)
+of exactly that length by moving its elements in order. A length mismatch gives
+the original vector back. Both cases [drop each element once](../tests/conformance/library_slice5/array_try_drop.vva).
+
+For `T: Copy`, converting a [shared slice](../tests/conformance/library_slice5/slice_try_into.vva)
+or an [exclusive slice](../tests/conformance/library_slice5/slice_try_from.vva)
 to an owned `[T; N]` copies its elements in order if its length equals `N`,
 including zero. A different length returns `std::array::TryFromSliceError`.
 An [indexed slice](../tests/conformance/library_slice5/indexed_slice_try_into.vva)
@@ -2789,8 +2794,10 @@ Supported regional arguments occur at most once as a direct input in each
 required, nongeneric method. The standard `Add` contract permits an associated `Output`
 with a checked return origin; `AddAssign` returns unit. `Index` can take a
 reference too, as in `impl Index<&Key> for Shelf`: the view it returns borrows the
-receiver, not the key ([case](../tests/conformance/operator_traits/index_reference_argument.vva)). Other regional contracts refuse region-dependent
-results and associated members. Supertraits, implementation prerequisites
+receiver, not the key ([case](../tests/conformance/operator_traits/index_reference_argument.vva)).
+An implementation may fix a plain associated type independently of the input
+region, as in the error of a slice conversion. A [borrowed error](../tests/conformance/trait_regions/reject_region_error.vva)
+that needs the input region remains unsupported. Supertraits, implementation prerequisites
 requiring region substitution, other tied receiver regions, nested or shared binders,
 and higher-ranked outlives predicates remain located refusals.
 [Regional trait cases](../tests/conformance/trait_regions).

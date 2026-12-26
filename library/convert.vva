@@ -46,6 +46,13 @@ impl<T: Copy, const N: usize> TryFrom<&[T]> for [T; N] {
     }
 }
 
+impl<T: Copy, const N: usize> TryFrom<&mut [T]> for [T; N] {
+    type Error = TryFromSliceError;
+    fn try_from(value: &mut [T]) -> Result<Self, TryFromSliceError> {
+        <[T; N] as TryFrom<&[T]>>::try_from(&*value)
+    }
+}
+
 /// The error of a conversion that cannot fail. It has no values, so the bodies
 /// below never run; an empty match is not supported yet.
 #[derive(Clone, Copy, PartialEq, Eq)]
