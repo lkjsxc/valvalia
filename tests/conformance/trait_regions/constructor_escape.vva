@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+struct Rec<'a> { label: &'a str }
+impl<'a> From<&'a str> for Rec<'a> {
+    fn from(t: &'a str) -> Self { Rec { label: t } }
+}
+pub fn probe() -> usize {
+    let kept: Rec;
+    { let text = String::from("abc"); kept = text.as_str().into(); }
+    kept.label.len()
+}

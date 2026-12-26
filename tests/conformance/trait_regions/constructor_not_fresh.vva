@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+struct Rec<'a> { label: &'a str }
+impl<'a> From<&'a str> for Rec<'a> {
+    fn from(t: &'a str) -> Self { Rec { label: t } }
+}
+fn any_input<T: for<'input> From<&'input str>>(_value: T) -> usize { 1 }
+pub fn probe() -> usize {
+    any_input(Rec { label: "static" })
+}

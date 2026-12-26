@@ -176,7 +176,7 @@ fn prerequisites(
             query = push(terms, Term::DeclaredTrait(declaration, applied));
         }
         if let Some(region) = region {
-            if matches!(region.region, TraitRegion::Implementation(_, _)) {
+            if trait_regions::independent(source, &region.region) {
                 let Term::DeclaredTrait(_, mut pattern) = terms[implemented].clone() else { continue; };
                 let Term::Named(_, referent) = terms[pattern[region.position]].clone() else { continue; };
                 let Term::Named(key, _) = terms[arguments[region.position]].clone() else { continue; };
