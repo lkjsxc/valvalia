@@ -24,11 +24,20 @@ impl Builder<'_, '_> {
         self.carriers.get(&local)
     }
 
+    /// Whether this step of a path leaves the storage that it is in. A reference
+    /// points elsewhere. The content of a Box belongs to the local that owns the Box.
+    fn leaves_storage(&self, place: &ir::Place, at: usize) -> bool {
+        if !matches!(place.projections[at], ir::Projection::Deref) { return false; }
+        let pointer = ir::Place { local: place.local, projections: place.projections[..at].to_vec() };
+        !place_type(&self.compiler.types, self.function, &pointer)
+            .is_some_and(|ty| matches!(self.compiler.types[ty].kind, ir::TypeKind::Box { .. }))
+    }
+
     fn storage_dependencies(&self, place: &ir::Place) -> BTreeSet<usize> {
         let mut storage = BTreeSet::new();
         storage.insert(place.local);
-        for projection in &place.projections {
-            if matches!(projection, ir::Projection::Deref) {
+        for at in 0..place.projections.len() {
+            if self.leaves_storage(place, at) {
                 let mut next = BTreeSet::new();
                 for local in storage {
                     if let Some(parents) = self.carried(local) {
@@ -48,8 +57,8 @@ impl Builder<'_, '_> {
     fn borrow_dependencies(&self, place: &ir::Place) -> BTreeSet<usize> {
         let mut found = self.storage_dependencies(place);
         let mut crossed = 0usize;
-        for (at, projection) in place.projections.iter().enumerate() {
-            if !matches!(projection, ir::Projection::Deref) { continue; }
+        for at in 0..place.projections.len() {
+            if !self.leaves_storage(place, at) { continue; }
             crossed += 1usize;
             if crossed == 1usize { continue; }
             let prefix = ir::Place { local: place.local, projections: place.projections[..at].to_vec() };
@@ -61,7 +70,7 @@ impl Builder<'_, '_> {
     fn value_dependencies(&self, place: &ir::Place) -> BTreeSet<usize> {
         // The reference may be a bounded result that lies behind another one
         // stored in this storage. The checker then keeps the storage as well.
-        let crossed = place.projections.iter().any(|step| matches!(step, ir::Projection::Deref));
+        let crossed = (0..place.projections.len()).any(|at| self.leaves_storage(place, at));
         let mut dependencies = BTreeSet::new();
         for local in self.storage_dependencies(place) {
             if crossed { dependencies.insert(local); }
