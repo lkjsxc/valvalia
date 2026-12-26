@@ -1639,6 +1639,41 @@ impl<I: ExactSizeIterator> ExactSizeIterator for Fuse<I> {
     fn len(&self) -> usize { match &self.iterator { Some(iterator) => iterator.len(), None => 0 } }
 }
 
+/// After the first None, every subsequent call to next returns None.
+/// An ordinary Iterator may resume. Fuse remembers the end for any source.
+pub trait FusedIterator: Iterator {}
+
+impl<I: Iterator> FusedIterator for Fuse<I> {}
+impl<T> FusedIterator for IntoIter<T> {}
+impl<'a, T> FusedIterator for Iter<'a, T> {}
+impl<T> FusedIterator for OptionIter<T> {}
+impl<T: Clone> FusedIterator for Repeat<T> {}
+impl<T, F: FnMut(&T) -> Option<T>> FusedIterator for Successors<T, F> {}
+impl<I: Iterator + Clone> FusedIterator for Cycle<I> {}
+
+impl<I: FusedIterator> FusedIterator for &mut I {}
+impl<I: FusedIterator> FusedIterator for Box<I> {}
+impl<I: FusedIterator> FusedIterator for Enumerate<I> {}
+impl<I: FusedIterator> FusedIterator for Take<I> {}
+impl<I: FusedIterator> FusedIterator for Skip<I> {}
+impl<I: FusedIterator> FusedIterator for StepBy<I> {}
+impl<I: FusedIterator + DoubleEndedIterator> FusedIterator for Rev<I> {}
+impl<I: FusedIterator, J: FusedIterator> FusedIterator for Zip<I, J> {}
+impl<T, I: FusedIterator + Iterator<Item = T>, J: FusedIterator + Iterator<Item = T>> FusedIterator for Chain<I, J> {}
+impl<T, I: FusedIterator + Iterator<Item = T>> FusedIterator for PeekableState<I, T> {}
+impl<'a, T: Copy, I: FusedIterator + Iterator<Item = &'a T>> FusedIterator for Copied<I> {}
+impl<'a, T: Clone, I: FusedIterator + Iterator<Item = &'a T>> FusedIterator for Cloned<I> {}
+impl<I: FusedIterator, B, F: FnMut(I::Item) -> B> FusedIterator for Map<I, F> {}
+impl<I: FusedIterator, F: FnMut(&I::Item) -> bool> FusedIterator for Filter<I, F> {}
+impl<I: FusedIterator, B, F: FnMut(I::Item) -> Option<B>> FusedIterator for FilterMap<I, F> {}
+impl<I: FusedIterator, F: FnMut(&I::Item) -> bool> FusedIterator for TakeWhile<I, F> {}
+impl<I: FusedIterator, F: FnMut(&I::Item) -> bool> FusedIterator for SkipWhile<I, F> {}
+impl<I: FusedIterator, F: FnMut(&I::Item)> FusedIterator for Inspect<I, F> {}
+impl<U: IntoIterator, I: FusedIterator + Iterator<Item = U>, J: Iterator> FusedIterator for FlattenState<I, J>
+    where U: IntoIterator<IntoIter = J> {}
+impl<I: FusedIterator, U: IntoIterator, F: FnMut(I::Item) -> U, J: Iterator> FusedIterator for FlatMapState<I, F, J>
+    where U: IntoIterator<IntoIter = J> {}
+
 /// `std::iter::Sum`: build a value from every item of an iterator.
 pub trait Sum<A = Self> {
     fn sum<I: Iterator<Item = A>>(values: I) -> Self;

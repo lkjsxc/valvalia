@@ -205,6 +205,7 @@ pub fn par_map_reduce<T, R, M: Fn(usize, &[T]) -> R, C: Fn(R, R) -> R>(
 /// out, and gives up one element at a time, so items can live side by side.
 /// A direct `for` moves what is left out of it and counts through that slice.
 pub struct IterMut<'a, T> { rest: Option<&'a mut [T]> }
+impl<'a, T> crate::iter::FusedIterator for IterMut<'a, T> {}
 impl<'a, T> Iterator for IterMut<'a, T> {
     type Item = &'a mut T;
     fn next(&mut self) -> Option<&'a mut T> {

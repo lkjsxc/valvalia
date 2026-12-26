@@ -180,6 +180,7 @@ impl IntegerRangeStep for isize {
     fn __range_distance(self, end: isize) -> Option<usize> { Option::Some((end as i128 - self as i128) as usize) }
 }
 
+impl<T: IntegerRangeStep> crate::iter::FusedIterator for Range<T> {}
 impl<T: IntegerRangeStep> Iterator for Range<T> {
     type Item = T;
     fn next(&mut self) -> Option<T> {
@@ -225,6 +226,7 @@ impl crate::iter::ExactSizeIterator for Range<i16> {
 impl crate::iter::ExactSizeIterator for Range<i32> {
     fn len(&self) -> usize { if self.start < self.end { (self.end as i64 - self.start as i64) as usize } else { 0 } }
 }
+impl<T: IntegerRangeStep> crate::iter::FusedIterator for RangeInclusive<T> {}
 impl<T: IntegerRangeStep> Iterator for RangeInclusive<T> {
     type Item = T;
     fn next(&mut self) -> Option<T> {
@@ -249,6 +251,7 @@ impl<T: IntegerRangeStep> DoubleEndedIterator for RangeInclusive<T> {
         Option::Some(value)
     }
 }
+impl<T: IntegerRangeStep> crate::iter::FusedIterator for RangeFrom<T> {}
 impl<T: IntegerRangeStep> Iterator for RangeFrom<T> {
     type Item = T;
     fn next(&mut self) -> Option<T> {
