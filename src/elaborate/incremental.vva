@@ -399,8 +399,11 @@ pub(super) fn catalog(c: &Compiler<'_>, verification_targets: &BTreeSet<usize>) 
     for ((receiver, method), id) in &c.derived_functions {
         word(&mut out, *receiver); bytes(&mut out, method.name().as_bytes()); word(&mut out, *id);
     }
-    word(&mut out, c.return_inference.len());
-    for id in &c.return_inference { word(&mut out, *id); }
+    // An edited body may need its fallback, which is not kept: it is a miss.
+    let mut inferred: BTreeSet<usize> = c.return_inference.clone();
+    for id in c.return_fallbacks.keys() { inferred.insert(*id); }
+    word(&mut out, inferred.len());
+    for id in &inferred { word(&mut out, *id); }
     word(&mut out, c.closures.keys.len());
     for ((expression, types, args), ty) in &c.closures.keys {
         word(&mut out, *expression); words(&mut out, types);
