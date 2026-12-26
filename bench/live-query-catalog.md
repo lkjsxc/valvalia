@@ -117,3 +117,23 @@ reused checks and 13,412 KiB peak RSS each. The uncached baseline
 to establish its identity. The first question still pays for the complete
 catalog. A tree whose catalog cannot be retained still needs a published
 index for repeated fast answers.
+
+### Each question cold, warm and with reuse disabled
+
+A separate `--modes` run on devmain used the same candidate executable
+(`51f3472a` above), CPU 0 and reserved sibling 16. Each question started
+with its own empty application cache. The warm and `--no-store` processes
+ran with that same directory populated. Each cell is one wall time in
+seconds through exit, without `--stats`.
+
+| Question | Cold | Warm | `--no-store` |
+| --- | ---: | ---: | ---: |
+| find Vec | 34.987991 | 1.524241 | 38.597925 |
+| file-outline examples/hello.vva | 36.657683 | 1.094871 | 28.874234 |
+| problems | 30.394637 | 0.839930 | 29.223357 |
+
+For each question the three stdout streams were byte-identical and had the
+same digest as in the original comparison. All nine statuses were zero and
+all stderr streams were empty. In the ordered comparison `find Vec` had to
+build and save the catalog. Here its second invocation could reuse it.
+Cold and disabled times varied in both directions.
