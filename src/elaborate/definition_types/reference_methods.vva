@@ -345,8 +345,8 @@ impl Infer<'_, '_, '_> {
     }
 
     /// The earliest form of a method that the traits of an object or the bounds of
-    /// a type parameter name. It counts as the type's own.
-    fn named_form(&mut self, base: Variable, shape: &Shape, name: &str) -> Option<Receiver> {
+    /// an abstract type name.
+    fn named_form(&mut self, base: Variable, shape: &Shape, name: &str, scope: a::ModuleId, span: a::Span) -> Option<Receiver> {
         if let Shape::Dyn(owner) = shape {
             return crate::generics::dyn_traits::form(self.source, *owner, name)
                 .map(|mutable| if mutable { Receiver::Mutable } else { Receiver::Shared });
@@ -354,7 +354,8 @@ impl Infer<'_, '_, '_> {
         if !matches!(shape, Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _)) { return None; }
         let mut earliest: Option<(usize, Receiver)> = None;
         for Recorded { receiver: target, declaration, .. } in self.trait_headers.clone() {
-            if self.definition.root(target) != self.definition.root(base) { continue; }
+            if self.definition.root(target) != self.definition.root(base)
+                || !matches!(shape, Shape::Rigid(_)) && !self.names.trait_in_scope(scope, declaration, span) { continue; }
             let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
             for method in self.source.traits[owner].methods.clone() {
                 if self.source.functions[method].name != name { continue; }
@@ -429,7 +430,7 @@ impl Infer<'_, '_, '_> {
             return Ok(Some(false));
         };
         let builtin = supplied(shape.primitive(), name);
-        let named = if before.is_none() { self.named_form(base, &shape, name) } else { None };
+        let named = if before.is_none() { self.named_form(base, &shape, name, scope, span) } else { None };
         let slot = named.is_some() && matches!(shape, Shape::Dyn(_));
         if before.is_none() && builtin == Supplied::Always && !slot {
             if comparison(name) && references.first() == Some(&true) && written {
@@ -555,7 +556,8 @@ impl Infer<'_, '_, '_> {
         let mut found = Vec::new();
         if let Supplied::Inherent(form) = builtin { found.push(form); }
         for Recorded { receiver: target, declaration, .. } in self.trait_headers.clone() {
-            if self.definition.root(target) != self.definition.root(base) { continue; }
+            if self.definition.root(target) != self.definition.root(base)
+                || !matches!(shape, Shape::Rigid(_)) && !self.names.trait_in_scope(scope, declaration, span) { continue; }
             let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
             for method in self.source.traits[owner].methods.clone() {
                 if self.source.functions[method].name == name {

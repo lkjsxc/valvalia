@@ -1,0 +1,36 @@
+// expect: value 122131
+// witness: {}
+// The bounds of an opaque result and of an associated type give a trait's methods:
+// the earlier receiver form is taken, and a parameter's own bound wins a tie.
+trait Named { fn code(&self) -> i64; }
+struct Plain;
+impl Named for Plain { fn code(&self) -> i64 { 1 } }
+fn make() -> impl Named { Plain }
+trait Holder { type Item: Named; fn item(&self) -> Self::Item; }
+struct Source;
+impl Holder for Source { type Item = Plain; fn item(&self) -> Plain { Plain } }
+mod value {
+    use super::{Holder, Named};
+    trait Other { fn code(self) -> i64; }
+    impl<T> Other for T { fn code(self) -> i64 { 2 } }
+    pub fn opaque() -> i64 { let item = super::make(); item.code() }
+    pub fn associated<H: Holder>(holder: H) -> i64 { let item = holder.item(); item.code() }
+}
+mod exclusive {
+    use super::{Holder, Named};
+    trait Other { fn code(&mut self) -> i64; }
+    impl<T: ?Sized> Other for T { fn code(&mut self) -> i64 { 3 } }
+    pub fn associated<H: Holder>(holder: H) -> i64 { let item = holder.item(); item.code() }
+}
+mod shared {
+    use super::{Holder, Named};
+    trait Other { fn code(&self) -> i64; }
+    impl<T: ?Sized> Other for T { fn code(&self) -> i64 { 4 } }
+    pub fn parameter<T: Named, H: Holder<Item = T>>(holder: H) -> i64 { let item = holder.item(); item.code() }
+    pub fn named() -> i64 { let item = super::make(); Named::code(&item) + Other::code(&item) - 2 }
+}
+fn unseen<H: Holder>(holder: H) -> i64 { let item = holder.item(); item.code() }
+pub fn probe() -> i64 {
+    unseen(Source) * 100000 + value::opaque() * 10000 + value::associated(Source) * 1000
+        + exclusive::associated(Source) * 100 + shared::named() * 10 + shared::parameter(Source)
+}

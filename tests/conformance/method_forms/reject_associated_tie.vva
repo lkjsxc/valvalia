@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0034"}
+trait Named { fn code(&self) -> i64; }
+trait Other { fn code(&self) -> i64; }
+impl<T: ?Sized> Other for T { fn code(&self) -> i64 { 2 } }
+trait Holder { type Item: Named; fn item(&self) -> Self::Item; }
+pub fn rejected<H: Holder>(holder: H) -> i64 { let item = holder.item(); item.code() }

@@ -2723,6 +2723,9 @@ dereference. The type's own method wins only within one step. A trait's
 Inside a trait, `self` has the methods of that trait and its supertraits, and an
 iterator's only if a supertrait makes it one. The bounds of a type parameter are tried
 [by the same steps](../tests/conformance/method_forms/earlier_parent_form.vva).
+They count as the parameter's own methods. The bounds of an opaque result or of an associated
+type do not: another trait's method [in the same form](../tests/conformance/method_forms/reject_opaque_tie.vva)
+makes the call ambiguous, and [an earlier form](../tests/conformance/method_forms/opaque_forms.vva) is taken.
 [Cases](../tests/conformance/method_forms).
 
 A `Box<T>` is one such dereference: a method that the box does not have itself

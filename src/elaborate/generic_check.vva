@@ -113,6 +113,9 @@ pub(super) struct Contracts {
     pub(super) active_scope: usize,
     pub(super) rigid: BTreeMap<usize, BTreeSet<TraitIdentity>>,
     pub(super) member_view_owners: BTreeSet<usize>,
+    // The rigid types that stand for a type parameter or a trait's Self. The
+    // others are opaque results and associated types.
+    pub(super) parameters: BTreeSet<usize>,
     pub(super) type_outlives: BTreeMap<usize, BTreeSet<crate::check::scoped::Region>>,
     // (rigid receiver, trait) -> the regions its lifetime parameters stand for.
     pub(super) trait_lifetimes: BTreeMap<(usize, usize), BTreeMap<String, crate::check::scoped::Region>>,
@@ -753,6 +756,7 @@ impl Compiler<'_> {
             }
             let ty = if parameter.constant { self.rigid_constant(&parameter.name) }
                 else { self.rigid_type(&parameter.name) };
+            if !parameter.constant { self.contracts.as_mut().unwrap().parameters.insert(ty); }
             if crate::generics::parameter_may_be_linear(self.source, parameter) {
                 if let ir::TypeKind::Struct { must_consume, .. } = &mut self.types[ty].kind {
                     *must_consume = true;
@@ -1148,6 +1152,7 @@ impl Compiler<'_> {
         let mut substitutions = BTreeMap::new();
         let declaration = self.source.traits[trait_index].clone();
         let self_ty = self.rigid_type("Self");
+        self.contracts.as_mut().unwrap().parameters.insert(self_ty);
         self.contracts.as_mut().unwrap().rigid.get_mut(&self_ty).unwrap()
             .remove(&TraitIdentity::Builtin("Sized".to_string()));
         substitutions.insert("Self".to_string(), self_ty);
@@ -2324,7 +2329,7 @@ impl super::Builder<'_, '_> {
         start: usize,
     ) -> Result<Option<(usize, usize)>> {
         let span = self.compiler.source.exprs[expression].span;
-        let mut candidates = self.compiler.declared_methods(base, name)?;
+        let mut candidates = self.bound_methods(base, name, span)?;
         if candidates.len() > 1usize {
             self.select_regional_method(&mut candidates, args, span);
         }
