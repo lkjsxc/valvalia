@@ -178,6 +178,9 @@ struct Node {
     producers: usize,
     // A closure parameter written without a type.
     parameter: bool,
+    // Part of the type of a named value. The statement that made the value has
+    // ended, so what gave this part a type there comes before any later use.
+    named: bool,
 }
 
 pub(super) struct DefinitionTypes {
@@ -681,7 +684,12 @@ struct Infer<'a, 'b> {
     waiting: Vec<Vec<usize>>,
     obligations: Vec<Option<Obligation>>,
     queue: Vec<usize>,
-    fallback: Vec<usize>,
+    /// The place of each obligation in source order. One that arises while
+    /// another is solved belongs to the same place, which `turn` holds.
+    turns: Vec<usize>,
+    turn: Option<usize>,
+    /// Coercions that no other constraint decides, by place.
+    fallback: BTreeSet<(usize, usize)>,
     /// Coercions of an argument to the type's own function, where a trait of the
     /// type has a function of that name for other arguments.
     alternatives: BTreeSet<usize>,
@@ -745,6 +753,7 @@ impl Infer<'_, '_> {
             blocked,
             producers: if blocked { 1 } else { 0 },
             parameter: false,
+            named: false,
         });
         self.waiting.push(Vec::new());
         self.projections.push(BTreeMap::new());
@@ -913,12 +922,29 @@ impl Infer<'_, '_> {
             self.queued[id] = true;
         }
     }
+    /// A name now holds a value of this type. See `Node::named`.
+    fn name_value(&mut self, value: Variable) {
+        let mut pending = vec![value];
+        while let Some(value) = pending.pop() {
+            let root = self.root(value);
+            if self.definition.nodes[root].named { continue; }
+            self.definition.nodes[root].named = true;
+            if let Some(shape) = self.shape(root) { pending.extend(shape.children()); }
+        }
+    }
+    /// Whether a named value waits for the type that its own statement gives it.
+    fn named_open(&self, value: Variable) -> bool {
+        let node = &self.definition.nodes[self.definition.root(value)];
+        node.shape.is_none() && node.named && !node.integer && !node.float
+    }
     fn join_roots(
         &mut self,
         mut a: Variable,
         mut b: Variable,
         shape: Option<Shape>,
     ) -> Vec<(Variable, Variable)> {
+        if self.definition.nodes[a].named { self.name_value(b); }
+        else if self.definition.nodes[b].named { self.name_value(a); }
         if self.definition.nodes[a].rank < self.definition.nodes[b].rank {
             let previous = a;
             a = b;
@@ -1272,7 +1298,11 @@ impl Infer<'_, '_> {
             (Some(Shape::Ref(_, _) | Shape::Box(_)), None) => true,
             // In `v.iter().filter(|p| test(p))` the adaptor passes `&&T` to a
             // function of `&T`. Its signature decides before this argument does.
-            (None, Some(Shape::Ref(_, _))) => self.definition.nodes[self.definition.root(from)].parameter,
+            // A use of a named value converts it at that use. It never tells
+            // what the value was made as: `let x = id(&w); read(x)` keeps &W.
+            (None, Some(Shape::Ref(_, _))) => self.definition.nodes[self.definition.root(from)].parameter || self.named_open(from),
+            (None, None | Some(Shape::Box(_))) => self.definition.root(from) != self.definition.root(to) && self.named_open(from),
+            (None, Some(Shape::Nominal(owner, _))) => self.shared_owner(owner) && self.named_open(from),
             (Some(Shape::Ref(_, source)), Some(Shape::Ref(_, target))) => {
                 // An unannotated callable input may acquire its actual referent
                 // from the enclosing method. Do not infer str from &input before
@@ -1458,6 +1488,7 @@ impl Infer<'_, '_> {
             self.projected_by[root].push(id);
         }
         self.obligations.push(Some(obligation));
+        self.turns.push(self.turn.unwrap_or(id));
         self.queued.push(false);
         // Register the dependency when created, before another expression asks
         // whether this result has a producer whose type is still unresolved.
@@ -1919,6 +1950,7 @@ impl Infer<'_, '_> {
                 } else {
                     value
                 };
+                self.name_value(value);
                 if self.capture_references {
                     self.definition.semantic_bindings.push((pattern, value));
                 }
@@ -2326,6 +2358,7 @@ impl Infer<'_, '_> {
                         Some(Shape::Box(_)) => true,
                         Some(Shape::Nominal(owner, _)) => self.shared_owner(owner),
                         Some(Shape::Ref(_, inner)) => matches!(self.shape(inner), Some(Shape::Closure(_, _))),
+                        None => self.named_open(value),
                         _ => false,
                     };
                     if erasable {
@@ -3085,7 +3118,7 @@ impl Infer<'_, '_> {
                         }
                     }
                     if !self.coercion_operation_pending(source, target) {
-                        self.fallback.push(id);
+                        self.fallback.insert((self.turns[id], id));
                     }
                     return Ok(false);
                 }
@@ -3720,7 +3753,10 @@ impl Infer<'_, '_> {
                     _ => None,
                 };
                 let first = self.obligations.len();
+                let turn = self.turn;
+                self.turn = Some(self.turns[id]);
                 let done = self.solve_obligation(id, obligation)?;
+                self.turn = turn;
                 if let Some(call) = method {
                     self.locate_call_bounds(first, call);
                 }
@@ -3735,40 +3771,53 @@ impl Infer<'_, '_> {
         self.queue.clear();
         Ok(())
     }
+    /// Whether an earlier coercion into this named value is still undecided. A
+    /// later use must not stand in for it.
+    fn earlier_undecided(&self, value: Variable, place: (usize, usize)) -> bool {
+        if !self.named_open(value) { return false; }
+        let root = self.definition.root(value);
+        for id in &self.waiting[root] {
+            let Some(Obligation::Coercion { target, .. }) = &self.obligations[*id] else { continue; };
+            if self.definition.root(*target) == root && (self.turns[*id], *id) < place { return true; }
+        }
+        false
+    }
     /// The first value in source order fixes an unknown type and later ones
     /// coerce to it: `names.map(|name| name.as_str()).unwrap_or(&text)`.
-    fn first_coercion(&self, from: usize) -> usize {
-        let chosen = self.fallback[from];
-        let Some(Obligation::Coercion { target, .. }) = &self.obligations[chosen] else { return chosen; };
-        let root = self.definition.root(*target);
-        if self.shape(root).is_some() { return chosen; }
-        let mut first = chosen;
-        for id in &self.fallback[from + 1..] {
-            if *id >= first { continue; }
-            let Some(Obligation::Coercion { source, target, .. }) = &self.obligations[*id] else { continue; };
-            if self.definition.root(*target) == root && !self.coercion_operation_pending(*source, *target) { first = *id; }
+    fn first_coercion(&mut self) -> Option<usize> {
+        let mut decided = Vec::new();
+        let mut first = None;
+        for place in &self.fallback {
+            let Some(Obligation::Coercion { source, target, .. }) = &self.obligations[place.1] else {
+                decided.push(*place);
+                continue;
+            };
+            if self.coercion_operation_pending(*source, *target) || self.earlier_undecided(*source, *place) { continue; }
+            first = Some(*place);
+            break;
         }
-        first
+        for place in decided { self.fallback.remove(&place); }
+        let place = first?;
+        self.fallback.remove(&place);
+        Some(place.1)
     }
     fn settle_coercions(&mut self) -> Result<()> {
         // If no surrounding constraint selects a reference coercion, infer the
         // intact referent. Each choice can wake ordinary constraints and another
         // coercion; process those before choosing the next unresolved fallback.
-        let mut next_fallback = 0;
-        while next_fallback < self.fallback.len() {
-            let id = self.first_coercion(next_fallback);
-            if id == self.fallback[next_fallback] { next_fallback += 1; }
+        while let Some(id) = self.first_coercion() {
             if let Some(Obligation::Coercion {
                 source,
                 target,
                 span,
             }) = self.obligations[id].clone()
             {
-                if !self.coercion_operation_pending(source, target) {
-                    self.obligations[id] = None;
-                    self.coerce_known(source, target, span)?;
-                    self.solve()?;
-                }
+                self.obligations[id] = None;
+                let turn = self.turn;
+                self.turn = Some(self.turns[id]);
+                self.coerce_known(source, target, span)?;
+                self.turn = turn;
+                self.solve()?;
             }
         }
         Ok(())
@@ -3900,7 +3949,9 @@ pub(super) fn infer(
         waiting: Vec::new(),
         obligations: Vec::new(),
         queue: Vec::new(),
-        fallback: Vec::new(),
+        fallback: BTreeSet::new(),
+        turns: Vec::new(),
+        turn: None,
         alternatives: BTreeSet::new(),
         settled_tries: BTreeSet::new(),
         ambiguous_operators: BTreeMap::new(),
@@ -4076,7 +4127,9 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             waiting: Vec::new(),
             obligations: Vec::new(),
             queue: Vec::new(),
-            fallback: Vec::new(),
+            fallback: BTreeSet::new(),
+            turns: Vec::new(),
+            turn: None,
             alternatives: BTreeSet::new(),
             settled_tries: BTreeSet::new(),
             ambiguous_operators: BTreeMap::new(),

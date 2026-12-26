@@ -42,6 +42,14 @@ impl super::Compiler<'_> {
         self.associated_type_for_trait(ty, owner, "Target", span).map(|target| Some(target))
     }
 
+    /// Whether an exclusive use may pass this type by its own `deref_mut`.
+    fn lends_target(&mut self, ty: usize, span: a::Span) -> bool {
+        let Ok(path) = self.names.library_type("ops", "DerefMut", span) else { return false; };
+        let Some(declaration) = path.declaration else { return false; };
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return false; };
+        self.satisfies_identity(ty, &crate::generics::TraitIdentity::Declared(owner))
+    }
+
     /// The exclusive counterpart of `deref_instance`, for a call already made.
     pub(super) fn deref_mut_instance(&mut self, receiver: usize, span: a::Span) -> Result<usize> {
         let path = self.names.library_type("ops", "DerefMut", span)?;
@@ -52,7 +60,7 @@ impl super::Compiler<'_> {
         let Some(owner) = owner else { return Err(err(span, "E_TYPE", "source DerefMut declaration is unavailable")); };
         if !self.satisfies_identity(receiver, &crate::generics::TraitIdentity::Declared(owner)) {
             return Err(err(span, "E_TRAIT", &format!(
-                "{} is dereferenced to call a method that changes its target, but it does not implement std::ops::DerefMut",
+                "{} is dereferenced to change its target, but it does not implement std::ops::DerefMut",
                 self.display_type(receiver))));
         }
         let source = self.names.library_function("ops", "__valvalia_deref_mut", span)?;
@@ -72,6 +80,81 @@ impl super::Compiler<'_> {
 }
 
 impl Builder<'_, '_> {
+    /// How many steps lead from a referent to the declared one, or to a type
+    /// whose view it is. None when no chain of `Deref` gets there. An array is
+    /// no such type: as in Rust, unsizing does not follow a call. The way does
+    /// not depend on the mode; an exclusive one needs `DerefMut` at each call.
+    pub(super) fn referent_walk(&mut self, from: usize, want: usize, exclusive: bool, span: a::Span) -> Result<Option<usize>> {
+        let mut seen: Vec<usize> = Vec::new();
+        let mut withheld = None;
+        let mut at = from;
+        let mut steps = 0usize;
+        loop {
+            let held = matches!(self.compiler.types[at].kind, ir::TypeKind::Ref { .. } | ir::TypeKind::Box { .. });
+            if !held {
+                if !self.compiler.applications.contains_key(&at)
+                    && !matches!(self.compiler.types[at].kind, ir::TypeKind::Struct { .. } | ir::TypeKind::Enum { .. })
+                    || seen.contains(&at) { return Ok(None); }
+                if seen.len() == LIMIT { return Err(endless(&self.compiler.display_type(from), span)); }
+                seen.push(at);
+            }
+            if exclusive && withheld.is_none() {
+                let lent = match self.compiler.types[at].kind {
+                    ir::TypeKind::Ref { mutable, .. } => mutable,
+                    ir::TypeKind::Box { .. } => true,
+                    ir::TypeKind::Guard { .. } => ir::guard_target(&self.compiler.types, at).is_some_and(|(_, _, mutable)| mutable),
+                    _ => self.compiler.lends_target(at, span),
+                };
+                if !lent { withheld = Some(at); }
+            }
+            let next = match self.compiler.pointee(at) {
+                Some(inner) => Some(inner),
+                None => self.compiler.called_target(at, span)?,
+            };
+            let Some(next) = next else { return Ok(None); };
+            steps += 1usize;
+            let viewed = match self.compiler.types[want].kind {
+                ir::TypeKind::Str => !exclusive && self.library_string(next, span),
+                ir::TypeKind::Slice { inner, .. } => !self.compiler.applications.contains_key(&next)
+                    && matches!(self.compiler.types[next].kind, ir::TypeKind::Vec { inner: element } if element == inner),
+                _ => false,
+            };
+            if next == want || viewed {
+                let Some(owner) = withheld else { return Ok(Some(steps)); };
+                return Err(err(span, "E_TYPE", &format!(
+                    "&mut {} does not lead to &mut {}: {} does not implement std::ops::DerefMut",
+                    self.compiler.display_type(from), self.compiler.display_type(want), self.compiler.display_type(owner))));
+            }
+            at = next;
+        }
+    }
+
+    /// A reference to what lies this many steps behind `place`, which is behind
+    /// the reference `value`. An exclusive one makes each call a `deref_mut`.
+    pub(super) fn walked_reference(&mut self, value: (usize, usize), mut place: ir::Place, steps: usize, exclusive: bool,
+        span: a::Span) -> Result<(usize, usize)> {
+        for _ in 0..steps {
+            let ty = super::place_type(&self.compiler.types, self.function, &place)
+                .ok_or_else(|| err(span, "E_TYPE", "invalid dereference receiver"))?;
+            // A shared guard or Rc lends its value to a reference only by its call.
+            if match self.compiler.types[ty].kind {
+                ir::TypeKind::Ref { .. } | ir::TypeKind::Box { .. } => true,
+                ir::TypeKind::Guard { .. } => exclusive,
+                _ => false,
+            } {
+                place.projections.push(ir::Projection::Deref);
+            } else { place = self.called_place(place, span)?; }
+        }
+        let result = if place.local != value.0 && place.projections.len() == 1usize {
+            if exclusive { self.promote_range_place(&place, span)?; }
+            // The mode is declared, so no later use may change it.
+            self.range_borrows.remove(&place.local);
+            (place.local, self.function.locals[place.local].ty)
+        } else { self.borrow(place, exclusive, span.line)? };
+        self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, span.line);
+        Ok(result)
+    }
+
     /// Below every reference and guard: the dereferences and the type.
     fn stripped(&self, original: usize) -> (usize, usize) {
         let mut base = original;

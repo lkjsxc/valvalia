@@ -1823,6 +1823,12 @@ impl Builder<'_, '_> {
         Ok(())
     }
 
+    /// A reference that a call returns converts like any other operand.
+    fn both_references(&self, declared: usize, result: usize) -> bool {
+        matches!(self.compiler.types[declared].kind, ir::TypeKind::Ref { .. })
+            && matches!(self.compiler.types[result].kind, ir::TypeKind::Ref { .. })
+    }
+
     pub(super) fn callable_call(
         &mut self,
         callee: a::ExprId,
@@ -1843,7 +1849,7 @@ impl Builder<'_, '_> {
             if args.len() != params.len() {
                 return Err(err(span, "E_TYPE", "callable argument count differs"));
             }
-            if expected.is_some_and(|ty| ty != result) {
+            if expected.is_some_and(|ty| ty != result && !self.both_references(ty, result)) {
                 return Err(err(span, "E_TYPE", "callable result type differs"));
             }
             let receiver = self.borrow(erased_place, false, span.line)?;
@@ -1896,7 +1902,7 @@ impl Builder<'_, '_> {
         if args.len() != signature.arguments.len() {
             return Err(err(span, "E_TYPE", "callable argument count differs"));
         }
-        if expected.is_some_and(|ty| ty != signature.result) {
+        if expected.is_some_and(|ty| ty != signature.result && !self.both_references(ty, signature.result)) {
             return Err(err(span, "E_TYPE", "callable result type differs"));
         }
         let receiver = match requested {
