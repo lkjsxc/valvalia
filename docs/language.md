@@ -2986,9 +2986,9 @@ passes the end of its storage to the start, because an iterator holds one exclus
 slice. The cells are optional, so there is no `make_contiguous` or `as_slices`.
 Growth and wraparound preserve logical order. Truncate and cleanup destroy
 removed elements in forward logical order. It shares the existing heap-element
-and view restrictions. The qualified intrinsic `std::vec::Vec<T>` path keeps
-its existing behavior; importing the intrinsic `Vec` with a use alias remains
-a located refusal.
+and view restrictions. The intrinsic types `Vec` and `Box` can be
+[imported through std](../tests/conformance/prelude_names/hosted_containers.vva)
+or alloc, including through a renamed crate or module.
 
 ### Regular expressions
 
