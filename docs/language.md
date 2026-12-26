@@ -1198,6 +1198,10 @@ Loans of distinct fields of the same returned `&mut` can be held together
 in a [pair or record](../tests/conformance/loan_ancestry/fields_below_return.vva)
 or [captured by a closure](../tests/conformance/loan_ancestry/fields_below_capture.vva).
 Both loans keep the owner borrowed until their last use.
+A [stored shared reference](../tests/conformance/loan_ancestry/fields_below_view_read.vva)
+can be read beside a mutable sibling, including in an
+[`iter_mut` loop](../tests/conformance/loan_ancestry/fields_below_view_loop.vva),
+when the checker can exclude an alias with the borrowed storage.
 
 Use `split_at_mut` to update both sides of a cut. The cut is relative to
 the input slice, including when it starts partway through a larger buffer.

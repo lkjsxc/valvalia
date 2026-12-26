@@ -1057,8 +1057,13 @@ two fields of one value: `&mut p.x` and `&mut p.y` are apart
 [when `p` came from a call](../tests/conformance/loan_ancestry/fields_below_vec_elem.vva).
 Joins and loop headers keep the common part of two paths, and none where the holder
 has [no loan on one edge](../tests/conformance/loan_ancestry/reject_fields_below_join_without_holder.vva). A holder in a class
-records no path. A path through a stored reference is not recorded, because the
-slot may [hold a view of its sibling](../tests/conformance/loan_ancestry/reject_fields_below_sibling_stored.vva).
+records no path. A shared read may end at a stored reference or its direct
+referent if that referent carries no views. The path stops at the slot. This
+requires the copy rule to find the possible stored loans and prove that none,
+including declared stores and retained footprints, overlap the exclusive bound.
+Otherwise the slot may [hold a view of its sibling](../tests/conformance/loan_ancestry/reject_fields_below_view_alias.vva).
+The read keeps the full bound for conflicts outside this comparison. A write
+or an exclusive borrow never gains this proof.
 The footprint of any other ended loan still restricts both uses. The Lean model
 above does not have these paths.
 See the `origin_` [ancestry cases](../tests/conformance/loan_ancestry/);
