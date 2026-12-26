@@ -1,0 +1,11 @@
+// expect: reject E_BORROW 7
+// witness: {"rustAccept":false,"rustCode":"E0499"}
+pub fn probe() -> usize {
+    let mut values = vec![1usize, 2, 3];
+    let mut it = values.iter_mut();
+    for item in it.by_ref() {
+        values.push(4);
+        *item += 1;
+    }
+    values[0]
+}
