@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0119"}
+trait Names { type X; }
+struct P;
+impl Names for u8 { type X = u16; }
+trait Take<A> { fn take(&self, value: A) -> usize; }
+impl Take<u16> for P { fn take(&self, _value: u16) -> usize { 1 } }
+impl Take<<u8 as Names>::X> for P { fn take(&self, _value: u16) -> usize { 2 } }
+pub fn probe() -> usize { P.take(1u16) }

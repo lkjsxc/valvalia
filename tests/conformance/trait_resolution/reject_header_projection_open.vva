@@ -1,0 +1,9 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":true}
+// The implementation for the pair was passed over for the one for its reference.
+trait Names { type X; }
+impl Names for u8 { type X = u16; }
+trait Pick { fn pick(self) -> usize; }
+impl<T: Names> Pick for (T, T::X) { fn pick(self) -> usize { 2 } }
+impl Pick for &(u8, u16) { fn pick(self) -> usize { 1 } }
+pub fn probe() -> usize { (1u8, 1u16).pick() }

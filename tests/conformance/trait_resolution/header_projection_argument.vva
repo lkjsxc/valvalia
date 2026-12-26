@@ -1,0 +1,17 @@
+// expect: value 2121
+// witness: {}
+// An associated type as an argument of the implemented trait, named by a
+// concrete type or by a parameter of the implementation.
+trait Names { type X; }
+struct P;
+struct W<T>(T);
+impl Names for u8 { type X = u16; }
+trait Take<A> { fn take(&self, value: A) -> usize; }
+impl Take<u32> for P { fn take(&self, _value: u32) -> usize { 1 } }
+impl Take<<u8 as Names>::X> for P { fn take(&self, _value: u16) -> usize { 2 } }
+impl Take<u16> for W<u16> { fn take(&self, _value: u16) -> usize { 1 } }
+impl<T: Names> Take<T::X> for W<T> { fn take(&self, _value: T::X) -> usize { 2 } }
+pub fn probe() -> usize {
+    let concrete = <P as Take<u16>>::take(&P, 1u16) * 10 + <P as Take<u32>>::take(&P, 1u32);
+    concrete * 100 + W(1u8).take(1u16) * 10 + W(1u16).take(1u16)
+}

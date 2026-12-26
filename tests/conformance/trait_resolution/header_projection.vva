@@ -1,0 +1,38 @@
+// expect: value 222222
+// witness: {}
+// An implementation for an associated type is one for the type it names, so it
+// is found before the weaker choices: a reference, a referent, a slice.
+use std::ops::Deref;
+trait Names { type X; }
+trait Pick { fn pick(self) -> usize; }
+trait Look { fn look(&self) -> usize; }
+struct P;
+struct Q;
+struct Holder(Q);
+struct R<'a>(&'a u8);
+type Short = <u16 as Names>::X;
+impl Names for u8 { type X = P; }
+impl Names for u16 { type X = Holder; }
+impl Names for u32 { type X = [Q; 1]; }
+impl<T> Names for Vec<T> { type X = (T, Self); }
+impl<'a> Names for &'a u8 { type X = R<'a>; }
+impl Deref for Holder { type Target = Q; fn deref(&self) -> &Q { &self.0 } }
+impl Pick for &P { fn pick(self) -> usize { 1 } }
+impl Pick for <u8 as Names>::X { fn pick(self) -> usize { 2 } }
+impl Pick for &(u8, Vec<u8>) { fn pick(self) -> usize { 1 } }
+impl Pick for <Vec<u8> as Names>::X { fn pick(self) -> usize { 2 } }
+impl Pick for &R<'_> { fn pick(self) -> usize { 1 } }
+impl<'a> Pick for <&'a u8 as Names>::X { fn pick(self) -> usize { 2 } }
+impl Look for Q { fn look(&self) -> usize { 1 } }
+impl Look for Short { fn look(&self) -> usize { 2 } }
+impl Look for [Q] { fn look(&self) -> usize { 1 } }
+impl Look for <u32 as Names>::X { fn look(&self) -> usize { 2 } }
+fn bounded<T: Pick>(value: T) -> usize { value.pick() }
+pub fn probe() -> usize {
+    let byte = 1u8;
+    let mut total = 0;
+    for found in [P.pick(), bounded(P), (1u8, vec![2u8]).pick(), R(&byte).pick(), Holder(Q).look(), [Q].look()] {
+        total = total * 10 + found;
+    }
+    total
+}

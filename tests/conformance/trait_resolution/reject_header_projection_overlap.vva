@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0119"}
+trait Names { type X; }
+struct P;
+impl Names for u8 { type X = P; }
+trait Look { fn look(&self) -> usize; }
+impl Look for P { fn look(&self) -> usize { 1 } }
+impl Look for <u8 as Names>::X { fn look(&self) -> usize { 2 } }
+pub fn probe() -> usize { P.look() }

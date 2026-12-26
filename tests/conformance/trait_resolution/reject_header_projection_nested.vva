@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0119"}
+trait Names { type X; }
+struct P;
+impl<T> Names for Vec<T> { type X = T; }
+type Short = <Vec<P> as Names>::X;
+trait Look { fn look(&self) -> usize; }
+impl Look for &P { fn look(&self) -> usize { 1 } }
+impl Look for &Short { fn look(&self) -> usize { 2 } }
+pub fn probe() -> usize { Look::look(&&P) }

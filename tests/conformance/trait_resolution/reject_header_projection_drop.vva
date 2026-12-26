@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0120"}
+trait Names { type X; }
+struct P;
+impl Names for u8 { type X = P; }
+impl Drop for <u8 as Names>::X { fn drop(&mut self) {} }
+pub fn probe() -> usize { let _value = P; 1 }

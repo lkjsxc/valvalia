@@ -1946,6 +1946,10 @@ inside other types and in `where` predicates; conditional implementation selecti
 proves these predicates before exposing a witness. Qualified and unambiguous
 shorthand projections denote the same source type. Unused nominal declarations
 and trait method signatures retain their obligations.
+An associated type in the header of an implementation, also through an alias,
+is replaced by the type it names: `impl K for <u8 as Tr>::X` is found and compared
+as an implementation for that type. One that depends on a parameter of the
+implementation, `impl<T: Tr> K for (T, T::X)`, is refused in the target.
 Forwarding `<F as Parser<I>>::Error` as an associated type carries its declared
 bounds from the exact `F: Parser<I>` assumption, so `Error: ParseError<I>` uses
 that same `I` during generic implementation checking.
