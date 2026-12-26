@@ -1,0 +1,8 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0063"}
+struct Record {
+    value: usize,
+    #[cfg(not(test))]
+    extra: usize,
+}
+pub fn probe() -> usize { Record { value: 42 }.value }
