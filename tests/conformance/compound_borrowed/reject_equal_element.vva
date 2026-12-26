@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0506"}
+// The left reference keeps the original allocation live during the comparison.
+pub fn probe() -> bool {
+    let mut v = vec![1i32, 2];
+    &v[0] == &{ v = vec![9; 64]; 1 }
+}
