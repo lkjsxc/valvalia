@@ -7,6 +7,7 @@ calls; rustc prints the same value. `exclusive_target.vva` does so with `&mut` t
 `later_use.vva` and `later_calls.vva` use a named value after a call, loop, match or
 closure made it: it keeps its type, and each use makes its own calls in order.
 `callable_result.vva` converts the reference that a callable returns. `closure_literals.vva` lets a
-call's plain arguments decide its types before the body of a closure literal does. Another
+call's plain arguments decide its types before the body of a closure literal does.
+`constructor_targets.vva` converts the operands of constructors and tuples. Another
 target, an exclusive target without `DerefMut`, an array behind a call where a slice is
 declared and a change to the owner while the view lives stay refused, as in rustc.
