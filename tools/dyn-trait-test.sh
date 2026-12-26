@@ -22,44 +22,55 @@ trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 fail() { printf 'dyn-trait: %s\n' "$*" >&2; exit 1; }
 sources=(tests/conformance/dyn_trait/*.vva)
-[[ ${#sources[@]} == 45 ]] || fail 'expected 45 source cases'
-exports=0 values=0 refusals=0 exact=0 rust=0
-for mode in off on; do
-    "$compiler" test tests/conformance/dyn_trait --library-dir "$library" --debug-assertions "$mode" --jobs 1 --no-store
-    for source in "${sources[@]}"; do
-        expectation=$(sed -n 's|^// expect: ||p' "$source")
-        if [[ $expectation == 'reject '* ]]; then
-            status=0
-            "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
-                > "$work/output" 2> "$work/error" || status=$?
-            [[ $status == 1 && ! -s $work/output ]] || fail "$source/$mode refusal status"
-            expected=$(sed -n 's|^// exact: ||p' "$source")
-            if [[ -n $expected ]]; then
-                expected=${expected//\$SOURCE/$source}
-                IFS= read -r primary < "$work/error"
-                [[ $primary == "$expected" ]] || fail "$source/$mode exact diagnostic: $primary"
-                exact=$((exact + 1))
-            fi
-            reason=$(sed -n 's|^// reason: ||p' "$source")
-            [[ -z $reason ]] || grep -Fq -- "$reason" "$work/error" || fail "$source/$mode refusal reason"
-            refusals=$((refusals + 1))
-        else
-            [[ $expectation == 'value 42' ]] || fail "$source unexpected value expectation"
-            ir=$work/$(basename "$source" .vva).$mode.vvair
-            "$compiler" ir "$source" --library-dir "$library" --debug-assertions "$mode" --no-store -o "$ir" \
-                > "$work/output" 2> "$work/error" || fail "$source/$mode IR export"
-            [[ -s $ir && ! -s $work/output && ! -s $work/error ]] || fail "$source/$mode IR export streams"
-            grep -q '^witness ' "$ir" || fail "$source/$mode emitted no checked witness record"
-            grep -q ' dyn-call ' "$ir" || fail "$source/$mode emitted no dynamic call"
-            exports=$((exports + 1))
-            for engine in native interpreter; do
-                "$compiler" run "$ir" --engine "$engine" --no-store > "$work/output" 2> "$work/error" || fail "$source/$mode/$engine IR execution"
-                [[ $(< "$work/output") == 42 && ! -s $work/error ]] || fail "$source/$mode/$engine IR value"
-                values=$((values + 1))
-            done
+[[ ${#sources[@]} == 75 ]] || fail 'expected 75 source cases'
+rust=0
+# One case in one mode, with files of its own. Prints a word for each thing it checked.
+source_case() {
+    local mode=$1 source=$2 name expectation status=0 expected primary reason ir engine
+    name=$(basename "$source" .vva).$mode
+    local output=$work/$name.output error=$work/$name.error
+    expectation=$(sed -n 's|^// expect: ||p' "$source")
+    if [[ $expectation == 'reject '* ]]; then
+        "$compiler" check "$source" --library-dir "$library" --debug-assertions "$mode" --no-store \
+            > "$output" 2> "$error" || status=$?
+        [[ $status == 1 && ! -s $output ]] || fail "$source/$mode refusal status"
+        expected=$(sed -n 's|^// exact: ||p' "$source")
+        if [[ -n $expected ]]; then
+            expected=${expected//\$SOURCE/$source}
+            IFS= read -r primary < "$error"
+            [[ $primary == "$expected" ]] || fail "$source/$mode exact diagnostic: $primary"
+            echo exact
         fi
+        reason=$(sed -n 's|^// reason: ||p' "$source")
+        [[ -z $reason ]] || grep -Fq -- "$reason" "$error" || fail "$source/$mode refusal reason"
+        echo refusal
+        return
+    fi
+    [[ $expectation == 'value 42' ]] || fail "$source unexpected value expectation"
+    ir=$work/$name.vvair
+    "$compiler" ir "$source" --library-dir "$library" --debug-assertions "$mode" --no-store -o "$ir" \
+        > "$output" 2> "$error" || fail "$source/$mode IR export"
+    [[ -s $ir && ! -s $output && ! -s $error ]] || fail "$source/$mode IR export streams"
+    grep -q '^witness ' "$ir" || fail "$source/$mode emitted no checked witness record"
+    grep -q ' dyn-call ' "$ir" || fail "$source/$mode emitted no dynamic call"
+    echo export
+    for engine in native interpreter; do
+        "$compiler" run "$ir" --engine "$engine" --no-store > "$output" 2> "$error" || fail "$source/$mode/$engine IR execution"
+        [[ $(< "$output") == 42 && ! -s $error ]] || fail "$source/$mode/$engine IR value"
+        echo value
     done
-done
+}
+export compiler library work
+export -f fail source_case
+{
+    printf 'suite off -\nsuite on -\n'
+    for mode in off on; do for source in "${sources[@]}"; do printf 'case %s %s\n' "$mode" "$source"; done; done
+} | xargs -P 4 -L 1 bash -euo pipefail -c '
+    if [[ $1 == case ]]; then source_case "$2" "$3" >"$work/$(basename "$3" .vva).$2.count"
+    else "$compiler" test tests/conformance/dyn_trait --library-dir "$library" --debug-assertions "$2" --jobs 2 --no-store; fi' _ \
+    || fail 'a source case or suite differs'
+counted() { cat "$work"/*.count | grep -cx "$1" || true; }
+exports=$(counted export) values=$(counted value) refusals=$(counted refusal) exact=$(counted exact)
 "$compiler" test tests/fixtures/dyn_trait/ir --jobs 1 --no-store
 ir_cases=(tests/fixtures/dyn_trait/ir/*.vvair)
 [[ ${#ir_cases[@]} == 24 ]] || fail 'expected 24 direct IR cases'
@@ -194,7 +205,7 @@ RUST
         done
     done
 fi
-[[ $exports == 54 && $values == 108 && $refusals == 36 && $exact == 26 && $unchecked == 8 && $owned_refusals == 5 && $drop_routes == 24 ]] || fail 'source/IR/refusal inventory differs'
+[[ $exports == 90 && $values == 180 && $refusals == 60 && $exact == 38 && $unchecked == 8 && $owned_refusals == 5 && $drop_routes == 24 ]] || fail 'source/IR/refusal inventory differs'
 elapsed=$(awk -v ns="$(($(date +%s%N)-started))" 'BEGIN {printf "%.3f", ns/1000000000}')
 printf 'ok dyn-trait: %d IR exports, %d native/interpreter IR values, %d refusals (%d exact), %d direct IR cases, %d owned IR refusals, %d unchecked interpreter controls, 2 cleanup ceiling refusals, %d drop-order observations, %d optional Rust suites (%s s)\n' \
     "$exports" "$values" "$refusals" "$exact" "${#ir_cases[@]}" "$owned_refusals" "$unchecked" "$drop_routes" "$rust" "$elapsed"
