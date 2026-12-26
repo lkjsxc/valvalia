@@ -4125,6 +4125,7 @@ pub(super) fn infer(
             if let Some(bound) = implementation.trait_ty {
                 let receiver = *environment.get(&"Self".to_string()).unwrap();
                 inference.trait_equations(receiver, "Self", bound, &mut environment, true)?;
+                inference.implementation_members(receiver, bound, &implementation.associated, &environment)?;
             }
         }
         a::FunctionOwner::Trait(owner) => {

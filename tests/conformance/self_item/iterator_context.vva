@@ -1,0 +1,14 @@
+// expect: value 42
+// witness: {}
+struct Rows(usize);
+impl Iterator for Rows {
+    type Item = (usize, String);
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.0 == 0 { return None; }
+        self.0 -= 1;
+        Some(("18".parse().unwrap(), "abc".into()))
+    }
+}
+pub fn probe() -> usize {
+    Rows(2).map(|row| row.0 + row.1.len()).sum::<usize>()
+}
