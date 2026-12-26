@@ -141,6 +141,12 @@ impl<T: ?Sized + PartialEq> PartialEq for Rc<T> {
     fn eq(&self, other: &Rc<T>) -> bool { **self == **other }
 }
 impl<T: ?Sized + Eq> Eq for Rc<T> {}
+impl<T: ?Sized + PartialOrd> PartialOrd for Rc<T> {
+    fn partial_cmp(&self, other: &Rc<T>) -> crate::Option<crate::cmp::Ordering> { crate::cmp::__valvalia_partial_cmp(&**self, &**other) }
+}
+impl<T: ?Sized + Ord> Ord for Rc<T> {
+    fn cmp(&self, other: &Rc<T>) -> crate::cmp::Ordering { crate::cmp::__valvalia_total_cmp(&**self, &**other) }
+}
 impl<T: ?Sized + crate::hash::Hash> crate::hash::Hash for Rc<T> {
     fn hash<H: crate::hash::Hasher>(&self, state: &mut H) { (**self).hash(&mut *state); }
 }
