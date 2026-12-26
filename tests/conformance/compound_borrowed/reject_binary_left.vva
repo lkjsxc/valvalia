@@ -1,4 +1,4 @@
-// expect: reject E_BORROW
+// expect: reject E_BORROW 4
 // witness: {"rustCode":"E0506"}
 // The addition uses the left reference after the right operand finishes.
 pub fn probe() -> i64 { let mut x = 1i64; (&x + &{ x = 10; 1 }) * 100 + x }

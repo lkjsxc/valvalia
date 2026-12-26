@@ -1,4 +1,4 @@
-// expect: reject E_BORROW
+// expect: reject E_BORROW 8
 // The slice whose length was checked can also be stored in a field.
 struct Rows<'a> { data: &'a [[i32; 2]] }
 pub fn probe() -> i32 {

@@ -1,4 +1,4 @@
-// expect: reject E_BORROW
+// expect: reject E_BORROW 8
 // witness: {"rustCode":"E0510"}
 // Reassigning the slice would invalidate the earlier bounds check.
 pub fn probe() -> i32 {

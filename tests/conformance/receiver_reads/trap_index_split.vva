@@ -1,4 +1,4 @@
-// expect: trap R0003
+// expect: trap R0003 3
 // witness: {}
 fn cut(a: &mut Vec<Vec<i64>>, k: Option<usize>) -> Option<i64> { let (x, _) = a[1].split_at_mut(k?); Some(x[0]) }
 pub fn main(_world: World) { let mut a = vec![vec![1i64]]; let _ = cut(&mut a, None); }

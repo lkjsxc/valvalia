@@ -1,4 +1,4 @@
-// expect: reject E_BORROW
+// expect: reject E_BORROW 6
 // witness: {"rustCode":"E0506"}
 // The left reference keeps the original allocation live during the comparison.
 pub fn probe() -> bool {
