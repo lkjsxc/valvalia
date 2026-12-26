@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0433"}
+mod custom { pub trait Default {} }
+#[derive(custom::Default)]
+struct Entry { count: usize }
+pub fn probe() -> usize { Entry { count: 0 }.count }
