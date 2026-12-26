@@ -3192,17 +3192,15 @@ retained entry slots by the live population, so a complete iteration is linear
 in that population, independently of reserved bucket capacity. Growth initializes
 the new bucket array; clear and drain setup also visit the retained bucket array.
 
-`iter_mut` and `values_mut` are lending cursors. `IterMut::next` returns one
-`ValueMut` with `key`, `get` and `get_mut`; `ValuesMut::next` returns one
-mutable value view. A result cannot remain live across the next mutable cursor
-call. `for (key, value) in map.iter_mut()`, `for (key, value) in &mut map` and
+On HashMap, `iter_mut` lends one `ValueMut` with `key`, `get` and `get_mut`.
+Its result cannot remain live across the next mutable cursor call. `for (key, value) in map.iter_mut()`, `for (key, value) in &mut map` and
 `for value in map.values_mut()` work on HashMap and BTreeMap, also with `?`,
 `break` and `return` in the body. The key is shared and the value exclusive. An
 entry cannot outlive its round, and the map stays borrowed until the loop ends.
 On a BTreeMap `rev` turns `iter_mut`, `values_mut` and `range_mut` round, `range_mut`
 works in `for`, and `values_mut` has `next_back`
-([cases](../tests/conformance/map_loops/reversed.vva)). `rev` keeps the type instead
-of giving `std::iter::Rev`.
+([cases](../tests/conformance/map_loops/reversed.vva)). Reversing an entry or range
+cursor keeps its type. Reversing a value iterator gives `std::iter::Rev`.
 The map may be in a variable, a field, an element, a box, or behind a RefCell guard
 ([cases](../tests/conformance/map_loops/holders.vva)). As over `&mut` Vec,
 `for .. in map` moves a variable `map: &mut HashMap`; `&mut *map` keeps it. Two forms
@@ -3219,11 +3217,18 @@ that Rust takes are refused with E_BORROW:
   ([case](../tests/conformance/map_loops/reject_reference_key.vva)).
 
 A loop converts its operand itself, so `for .. in IntoIterator::into_iter(&mut map)` is
-the same loop ([case](../tests/conformance/map_loops/converted.vva)).
-These cursors do not implement `Iterator` or `IntoIterator`, so a function that takes
-an `IntoIterator` refuses `&mut map`, and adapters such as
-`enumerate` refuse them: use `for`, `while let` or their consuming `for_each`
-methods. HashMap's `for_each` takes separate key and value arguments.
+the same loop ([case](../tests/conformance/map_loops/converted.vva)). A generic
+function that takes an `IntoIterator` still refuses `&mut map`.
+
+Both maps' `values_mut` implement `Iterator`, `ExactSizeIterator` and
+`FusedIterator`. [HashMap](../tests/conformance/std_hashmap/separate_values.vva)
+traverses the slots in insertion order. [BTreeMap](../tests/conformance/map_loops/ordered_values.vva)
+also implements `DoubleEndedIterator` on this cursor. Construction orders the
+occupied tree slots in place in linear time in the arena length. Both cursors
+take each slot once, so results may coexist while the map remains borrowed.
+A direct `for` still lends one value per iteration. Mutable entry cursors
+remain lending cursors without iterator adapters.
+HashMap's `for_each` takes separate key and value arguments.
 [Cases](../tests/conformance/map_loops/). Explicit
 entry, drain and mutable-cursor type annotations include the builder parameter;
 the existing lifetime-bearing default-type-parameter boundary remains.
