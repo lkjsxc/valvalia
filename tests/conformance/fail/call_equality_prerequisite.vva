@@ -1,0 +1,20 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+use std::ops::{Add, Sub};
+struct Start(usize);
+struct Delta(usize);
+struct Step(usize);
+impl Add<Delta> for Start {
+    type Output = Step;
+    fn add(self, rhs: Delta) -> Step { Step(self.0 + rhs.0) }
+}
+impl Sub<Start> for Step {
+    type Output = Start;
+    fn sub(self, rhs: Start) -> Start { Start(self.0 - rhs.0) }
+}
+fn adjust<T, R, U>(a: T, b: R, c: R) -> T
+where T: Add<R, Output = U>, U: Sub<R, Output = T> {
+    let middle: U = a + b;
+    middle - c
+}
+pub fn probe() -> usize { adjust(Start(20), Delta(14), Delta(4)).0 }
