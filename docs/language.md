@@ -3328,8 +3328,11 @@ A loop converts its operand itself, so `for .. in IntoIterator::into_iter(&mut m
 the same loop ([case](../tests/conformance/map_loops/converted.vva)).
 A generic function with an `IntoIterator` bound accepts
 [`&mut BTreeMap`](../tests/conformance/map_loops/ordered_entries_adapters.vva).
-HashMap still lends one entry at a time. Its `IterMut::next` returns
-`ValueMut`, and its `for_each` takes the key and value separately.
+It also accepts [`&mut HashMap`](../tests/conformance/std_hashmap/separate_entries.vva).
+HashMap's `iter_mut` implements `Iterator`, `ExactSizeIterator` and
+`FusedIterator`. It visits [occupied slots](../tests/conformance/std_hashmap/mutable_order.vva)
+in insertion order. Replace the former HashMap `ValueMut` accessors and
+two-argument `for_each` with [tuple patterns](../tests/conformance/std_hashmap/map_lending.vva).
 [Cases](../tests/conformance/map_loops/). Explicit
 entry, drain and `IterMut` type annotations include the builder parameter;
 the existing lifetime-bearing default-type-parameter boundary remains.
