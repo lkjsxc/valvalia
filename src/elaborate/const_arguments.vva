@@ -332,13 +332,14 @@ impl Compiler<'_> {
     /// Compile the demanded closure in a fresh arena. No incomplete body,
     /// rigid stand-in or authority from the enclosing program is executable.
     fn interpret_dimension(&self, index: usize, args: &[usize], span: a::Span) -> Result<usize> {
-        match self.interpret(index, args, span, Purpose::Dimension)? {
-            crate::interpreter::Scalar::Int { value, .. } => Ok(value as usize),
+        let mut parts = self.interpret(index, args, span, Purpose::Dimension)?;
+        match parts.pop() {
+            Some(crate::interpreter::Scalar::Int { value, .. }) => Ok(value as usize),
             _ => Err(err(span, "E_TYPE", "constant evaluation must return usize")),
         }
     }
 
-    fn interpret(&self, index: usize, args: &[usize], span: a::Span, purpose: Purpose) -> Result<crate::interpreter::Scalar> {
+    fn interpret(&self, index: usize, args: &[usize], span: a::Span, purpose: Purpose) -> Result<Vec<crate::interpreter::Scalar>> {
         let constant = purpose == Purpose::Constant;
         if self.evaluating.contains(&index) {
             return Err(err(span, "E_CONST_EVAL", "cycle in constant dimension dependencies"));
@@ -356,13 +357,25 @@ impl Compiler<'_> {
         }
         let entry = c.instantiate(index, sub)?;
         let f = &c.functions[entry];
-        let scalar = matches!(c.types[f.result].kind, ir::TypeKind::Int { .. } | ir::TypeKind::Bool | ir::TypeKind::Char);
-        if constant && !scalar {
-            return Err(err(span, "E_UNSUPPORTED", "a constant initialized by a call must be an integer, bool or char"));
+        if constant {
+            let mut pending = vec![f.result];
+            let mut seen = std::collections::BTreeSet::new();
+            while let Some(ty) = pending.pop() {
+                if !seen.insert(ty) { continue; }
+                match &c.types[ty].kind {
+                    ir::TypeKind::Int { .. } | ir::TypeKind::Bool | ir::TypeKind::Char => {}
+                    ir::TypeKind::Struct { sealed: false, must_consume: false, fields, .. } => {
+                        for field in fields { pending.push(field.ty); }
+                    }
+                    _ => return Err(unsupported_result(span)),
+                }
+            }
         }
         if !constant && f.result != ir::U64 || f.locals[..f.params].iter().any(|local| local.ty != ir::U64) {
             return Err(err(span, "E_TYPE", "dimension function must take and return usize"));
         }
+        let result = f.result;
+        if constant && !c.const_drop_trivial(result) { return Err(unsupported_result(span)); }
         let mut next = 0usize;
         while next < c.pending_functions.len() {
             if next >= 256usize { return Err(err(span, "E_CONST_EVAL", "constant evaluation exceeds 256 function instances")); }
@@ -389,7 +402,7 @@ impl Compiler<'_> {
                 let name = if constant && problem.function == entry { "its initializer" } else { name.as_str() };
                 err(span, "E_CONST_EVAL", &format!("{} at line {} in {name}", problem.message, problem.line))
             })?;
-        Ok(result.value)
+        Ok(result)
     }
 }
 
@@ -409,25 +422,103 @@ fn length(target: &Dimension, values: &[usize], span: a::Span) -> Result<usize> 
     let text = format!("const fn length({parameters}) -> usize {{ {body} }}");
     let parsed = crate::syntax::parse(&text)?;
     let program = resolve(&parsed)?;
-    match Compiler::new_with_capture(&program, false)?.interpret(0usize, values, span, Purpose::Length)? {
-        crate::interpreter::Scalar::Int { value, .. } => Ok(value as usize),
+    let mut parts = Compiler::new_with_capture(&program, false)?.interpret(0usize, values, span, Purpose::Length)?;
+    match parts.pop() {
+        Some(crate::interpreter::Scalar::Int { value, .. }) => Ok(value as usize),
         _ => Err(err(span, "E_TYPE", "a length expression must be usize")),
     }
 }
 
 /// Run one constant's initializer, appended as a const function without
-/// parameters, and return the literal that stands for it.
-fn evaluate_constant(source: &a::Program, index: usize, span: a::Span) -> Result<a::Expr> {
+/// parameters. Only its scalar components outlive the checked program.
+fn evaluate_constant(source: &a::Program, index: usize, span: a::Span) -> Result<Vec<crate::interpreter::Scalar>> {
     let compiler = Compiler::new_with_capture(source, false)?;
-    match compiler.interpret(index, &[0usize; 0], span, Purpose::Constant)? {
-        crate::interpreter::Scalar::Bool(value) => Ok(a::Expr::Bool(value)),
-        crate::interpreter::Scalar::Char(value) => Ok(a::Expr::Char(value)),
-        crate::interpreter::Scalar::Int { value, signed: true, .. } => Ok(a::Expr::Int(format!("{}", value as i64))),
-        crate::interpreter::Scalar::Int { value, .. } => Ok(a::Expr::Int(format!("{value}"))),
-        crate::interpreter::Scalar::WideInt { low, high, signed } =>
+    compiler.interpret(index, &[0usize; 0], span, Purpose::Constant)
+}
+
+fn unsupported_result(span: a::Span) -> a::Diagnostic {
+    err(span, "E_UNSUPPORTED", "constant calls require integers, bools, chars or plain records and tuples of them")
+}
+
+fn scalar_expression(value: crate::interpreter::Scalar, span: a::Span) -> Result<a::Expr> {
+    use crate::interpreter::Scalar;
+    match value {
+        Scalar::Bool(value) => Ok(a::Expr::Bool(value)),
+        Scalar::Char(value) => Ok(a::Expr::Char(value)),
+        Scalar::Int { value, signed: true, .. } => Ok(a::Expr::Int(format!("{}", value as i64))),
+        Scalar::Int { value, .. } => Ok(a::Expr::Int(format!("{value}"))),
+        Scalar::WideInt { low, high, signed } =>
             Ok(a::Expr::Int(crate::interpreter::wide_integer_text(low, high, signed))),
-        _ => Err(err(span, "E_UNSUPPORTED", "a constant initialized by a call must be an integer, bool or char")),
+        _ => Err(unsupported_result(span)),
     }
+}
+
+/// Rebuild ordinary constructor syntax in the initializer's own scope. This
+/// retains field visibility, type, and image checks on every subsequent use.
+fn constant_expression(program: &mut a::Program, index: usize, mut parts: Vec<crate::interpreter::Scalar>) -> Result<usize> {
+    let authored = program.constants[index].value;
+    let span = program.exprs[authored].span;
+    let mut pending = vec![(program.constants[index].ty, false)];
+    let mut built: Vec<usize> = Vec::new();
+    parts.reverse();
+    while let Some((ty, finish)) = pending.pop() {
+        let kind = program.types[ty].kind.clone();
+        let record = match &kind {
+            a::Type::Path(path) => match path.declaration {
+                Some(id) => match program.declarations[id].item {
+                    a::Item::Struct(owner) => Some(owner),
+                    _ => None,
+                },
+                None => None,
+            },
+            _ => None,
+        };
+        let fields = if let Some(owner) = record {
+            let definition = &program.structs[owner];
+            if !definition.generics.is_empty() { return Err(unsupported_result(span)); }
+            let mut types = Vec::new();
+            for field in &definition.fields { types.push(field.ty); }
+            types
+        } else if let a::Type::Tuple(types) = &kind { types.clone() } else {
+            let value = scalar_expression(parts.pop().ok_or_else(|| unsupported_result(span))?, span)?;
+            let value = match value {
+                a::Expr::Int(text) if text.starts_with('-') => {
+                    let magnitude = constants::beside(program, authored, a::Expr::Int(text[1usize..].to_string()));
+                    a::Expr::Unary { op: "-".to_string(), value: magnitude }
+                }
+                value => value,
+            };
+            built.push(constants::beside(program, authored, value));
+            continue;
+        };
+        if !finish {
+            pending.push((ty, true));
+            for field in fields.iter().rev() { pending.push((*field, false)); }
+            continue;
+        }
+        if built.len() < fields.len() { return Err(unsupported_result(span)); }
+        let start = built.len() - fields.len();
+        let args = built[start..].to_vec();
+        built.truncate(start);
+        let value = if let Some(owner) = record {
+            let a::Type::Path(path) = kind else { return Err(unsupported_result(span)); };
+            if program.structs[owner].unit {
+                a::Expr::Path(path)
+            } else if program.structs[owner].tuple {
+                let callee = constants::beside(program, authored, a::Expr::Path(path));
+                a::Expr::Call { callee, args }
+            } else {
+                let mut fields = Vec::new();
+                for (at, field) in program.structs[owner].fields.iter().enumerate() {
+                    fields.push((field.name.clone(), args[at]));
+                }
+                a::Expr::Struct { path, fields, base: None }
+            }
+        } else { a::Expr::Tuple(args) };
+        built.push(constants::beside(program, authored, value));
+    }
+    if !parts.is_empty() || built.len() != 1 { return Err(unsupported_result(span)); }
+    Ok(built[0usize])
 }
 
 /// Each initializer runs as the body of a const function without parameters.
@@ -491,16 +582,8 @@ fn fold(program: &mut a::Program, demand: constants::Demand) -> Result<()> {
         program.function_owners.truncate(functions);
         program.blocks.truncate(blocks);
         if results.is_empty() { return Err(problem.expect("an evaluation round without a result has a refusal")); }
-        for (index, value) in results {
-            let authored = program.constants[index].value;
-            let value = match value {
-                a::Expr::Int(text) if text.starts_with('-') => {
-                    let magnitude = constants::beside(program, authored, a::Expr::Int(text[1usize..].to_string()));
-                    a::Expr::Unary { op: "-".to_string(), value: magnitude }
-                }
-                value => value,
-            };
-            let value = constants::beside(program, authored, value);
+        for (index, parts) in results {
+            let value = constant_expression(program, index, parts)?;
             program.constants[index].value = value;
             called.remove(&index);
         }

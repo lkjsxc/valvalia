@@ -1,0 +1,7 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":true}
+struct Ticket { value: usize }
+impl Drop for Ticket { fn drop(&mut self) {} }
+const fn make() -> Ticket { Ticket { value: 7 } }
+const TICKET: Ticket = make();
+pub fn probe() -> usize { TICKET.value }
