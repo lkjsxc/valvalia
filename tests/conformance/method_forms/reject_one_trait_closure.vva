@@ -1,0 +1,20 @@
+// expect: reject E_TRAIT 19
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+trait Measure<A> {
+    fn count(&self, value: A) -> usize;
+    fn measure(&self, value: A) -> usize {
+        let call = |x: A| self.count(x);
+        call(value)
+    }
+}
+struct Desk { extra: usize }
+impl Measure<String> for Desk {
+    fn count(&self, value: String) -> usize { self.extra + value.len() }
+}
+impl Measure<usize> for Desk {
+    fn count(&self, value: usize) -> usize { self.extra + value }
+}
+pub fn probe() -> usize {
+    let desk = Desk { extra: 5 };
+    desk.measure(true)
+}
