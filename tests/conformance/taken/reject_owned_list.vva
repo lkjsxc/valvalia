@@ -24,4 +24,4 @@ pub fn probe() -> usize {
     while let Some(x) = c.next() { sum += *x; }
     sum
 }
-// diagnostic: 10:21: E_BORROW node.*.value conflicts with exclusive borrow held by rest::Some.0 (created at 9:84)
+// diagnostic: 11:9: E_BORROW self.*.at conflicts with exclusive borrow held by value (created at 10:21)
