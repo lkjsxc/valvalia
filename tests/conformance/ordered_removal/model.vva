@@ -1,0 +1,51 @@
+// expect: value 42
+// Every way to remove keeps the order, the count and the entries of the rest.
+use std::collections::BTreeMap;
+fn step(seed: &mut u64) -> usize {
+    *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    (*seed >> 33) as usize
+}
+fn same(map: &BTreeMap<usize, usize>, model: &[Option<usize>]) -> bool {
+    let wanted: Vec<(usize, usize)> = model.iter().enumerate().filter_map(|(key, value)| value.map(|value| (key, value))).collect();
+    let found: Vec<(usize, usize)> = map.iter().map(|(key, value)| (*key, *value)).collect();
+    let mut back: Vec<(usize, usize)> = map.iter().rev().map(|(key, value)| (*key, *value)).collect();
+    back.reverse();
+    found == wanted && back == wanted && map.len() == wanted.len()
+}
+fn main() -> i64 {
+    let mut seed = 7u64;
+    let mut map: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut model: Vec<Option<usize>> = vec![None; 48];
+    for round in 0..600usize {
+        let key = step(&mut seed) % 48;
+        if step(&mut seed) % 5 < 3 {
+            assert_eq!(map.insert(key, round), model[key]);
+            model[key] = Some(round);
+        } else {
+            assert_eq!(map.remove(&key), model[key]);
+            model[key] = None;
+        }
+        if round % 60 == 59 {
+            let divisor = 2 + step(&mut seed) % 4;
+            map.retain(|key, _| *key % divisor != 0);
+            for key in 0..48usize { if key % divisor == 0 { model[key] = None; } }
+        }
+        if round % 75 == 74 {
+            let low = step(&mut seed) % 24;
+            let out: Vec<(usize, usize)> = map.extract_if(low..low + 20, |key, _| *key % 2 == 1).collect();
+            let mut at = 0usize;
+            for key in low..low + 20 {
+                if key % 2 == 1 { if let Some(value) = model[key].take() { assert_eq!(out[at], (key, value)); at += 1; } }
+            }
+            assert_eq!(at, out.len());
+        }
+        if round % 100 == 99 {
+            let cut = step(&mut seed) % 48;
+            let mut upper = map.split_off(&cut);
+            assert!(upper.keys().all(|key| *key >= cut) && map.keys().all(|key| *key < cut));
+            map.append(&mut upper);
+        }
+        assert!(same(&map, &model));
+    }
+    42
+}

@@ -182,28 +182,37 @@ impl<IR, V> BTreeMap<IR, V> {
             index
         }
     }
-    fn remove_node(&mut self, mut index: usize) -> Pair<IR, V> {
-        let removed = self.nodes[index].entry.take().unwrap();
-        if self.nodes[index].left != 0 && self.nodes[index].right != 0 {
-            let next = self.first_node(self.nodes[index].right);
-            self.nodes[index].entry = self.nodes[next].entry.take();
-            index = next;
-        }
-        let parent = self.nodes[index].parent;
-        let child = if self.nodes[index].left != 0 {
-            self.nodes[index].left
+    /// Takes a node out of the tree. Every other entry stays in its node, so a
+    /// cursor on another node stays valid.
+    fn remove_node(&mut self, index: usize) -> Pair<IR, V> {
+        let left = self.nodes[index].left;
+        let right = self.nodes[index].right;
+        let unbalanced = if left != 0 && right != 0 {
+            // The successor leaves its place and takes this one.
+            let next = self.first_node(right);
+            let above = self.nodes[next].parent;
+            self.replace_parent(next, self.nodes[next].right);
+            self.replace_parent(index, next);
+            let below = self.nodes[index].right;
+            self.nodes[next].left = left;
+            self.nodes[left].parent = next;
+            self.nodes[next].right = below;
+            if below != 0 { self.nodes[below].parent = next; }
+            if above == index { next } else { above }
         } else {
-            self.nodes[index].right
+            let parent = self.nodes[index].parent;
+            self.replace_parent(index, if left != 0 { left } else { right });
+            parent
         };
-        self.replace_parent(index, child);
         self.nodes[index].left = 0;
         self.nodes[index].right = self.vacant;
         self.nodes[index].parent = 0;
         self.nodes[index].height = 0;
         self.vacant = index;
         self.count = self.count - 1usize;
-        self.balance(parent);
-        removed
+        self.balance(unbalanced);
+        // Last: a reference in the entry keeps its loan on the nodes.
+        self.nodes[index].entry.take().unwrap()
     }
     pub fn clear(&mut self) {
         let mut index = self.first_node(self.root);
@@ -242,20 +251,12 @@ impl<IR, V> BTreeMap<IR, V> {
         let mut index = self.first_node(self.root);
         while index != 0 {
             let next = self.successor(index);
-            let has_two_children = self.nodes[index].left != 0 && self.nodes[index].right != 0;
             let keep = match &mut self.nodes[index].entry {
                 Option::Some(entry) => predicate(&entry.key, &mut entry.value),
                 Option::None => unreachable!(),
             };
-            if keep {
-                index = next;
-            } else {
-                self.remove_node(index);
-                // Removing an internal entry moves its successor into this slot.
-                if !has_two_children {
-                    index = next;
-                }
-            }
+            if !keep { self.remove_node(index); }
+            index = next;
         }
     }
     pub fn iter<'a>(&'a self) -> Iter<'a, IR, V> {
@@ -473,12 +474,10 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
         let mut last = 0usize;
         while first != 0 {
             let next = self.successor(first);
-            let has_two_children = self.nodes[first].left != 0 && self.nodes[first].right != 0;
             let entry = self.remove_node(first);
             // Entries leave in key order, so each follows the last one attached.
             last = result.attach(entry.key, entry.value, last, false);
-            // Removing an internal entry moves its successor into this slot.
-            if !has_two_children { first = next; }
+            first = next;
         }
         result
     }
@@ -655,18 +654,12 @@ impl<'a, IR, V, F: FnMut(&IR, &mut V) -> bool> crate::iter::Iterator for Extract
     fn next(&mut self) -> Option<(IR, V)> {
         while self.next != 0 && self.next != self.end {
             let index = self.next;
-            let following = self.map.successor(index);
+            self.next = self.map.successor(index);
             let selected = match &mut self.map.nodes[index].entry {
                 Option::Some(entry) => (self.predicate)(&entry.key, &mut entry.value),
                 Option::None => unreachable!(),
             };
-            if !selected { self.next = following; continue; }
-            // Removing an entry with two children moves its successor into this node.
-            if self.map.nodes[index].left != 0 && self.map.nodes[index].right != 0 {
-                if self.end == following { self.end = index; }
-            } else {
-                self.next = following;
-            }
+            if !selected { continue; }
             let entry = self.map.remove_node(index);
             return Option::Some((entry.key, entry.value));
         }

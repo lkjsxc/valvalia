@@ -1,0 +1,26 @@
+// expect: value 42
+// A removed key or value may hold a reference that the map stored.
+use std::collections::{BTreeMap, BTreeSet};
+struct Row<'a> { name: &'a str, count: usize }
+fn main() -> i64 {
+    let text = String::from("oak ash elm fir yew");
+    let words: Vec<&str> = text.split(' ').collect();
+    let mut lengths: BTreeMap<&str, &str> = BTreeMap::new();
+    for word in &words { lengths.insert(*word, &word[1..]); }
+    assert_eq!(lengths.remove("elm"), Some("lm"));
+    assert_eq!(lengths.remove("elm"), None);
+    assert_eq!(lengths.remove_entry("yew"), Some(("yew", "ew")));
+    assert_eq!(lengths.pop_first(), Some(("ash", "sh")));
+    assert_eq!(lengths.pop_last(), Some(("oak", "ak")));
+    lengths.insert("bay", "ay");
+    let left: Vec<&str> = lengths.keys().copied().collect();
+    assert_eq!(left.join(","), "bay,fir");
+    let mut rows: BTreeMap<usize, Row> = BTreeMap::new();
+    for (index, word) in words.iter().enumerate() { rows.insert(index, Row { name: *word, count: index }); }
+    let taken = rows.remove(&3).unwrap();
+    rows.insert(9, Row { name: taken.name, count: 1 });
+    assert_eq!(rows[&9].name, "fir");
+    let mut set: BTreeSet<&str> = words.iter().copied().collect();
+    assert!(set.remove("oak") && !set.remove("oak"));
+    (taken.count * 10 + rows.len() + rows[&9].count + set.len() + 2) as i64
+}

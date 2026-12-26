@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// A removed reference still borrows the text it names.
+use std::collections::BTreeMap;
+fn main() -> usize {
+    let mut text = String::from("oak");
+    let mut names: BTreeMap<i64, &str> = BTreeMap::new();
+    names.insert(1, text.as_str());
+    let name = names.remove(&1).unwrap();
+    text.push('s');
+    name.len()
+}
