@@ -2865,6 +2865,10 @@ impl Builder<'_, '_> {
             Ok(place)
         } else {
             let v = self.expr(id, None)?;
+            if borrowing && !mutable {
+                let line = self.compiler.source.exprs[id].span.line;
+                if let Some(place) = self.promoted_place(id, v.1, line) { return Ok(place); }
+            }
             if !mutable { self.keep_constant(id, v.0); }
             // Value expressions create writable temporary storage. This
             // does not change a named binding or permission through a
