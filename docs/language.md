@@ -1057,6 +1057,7 @@ At scope exit, elaboration refuses a shared fixed-array cleanup with
 `E_UNSUPPORTED` when one incoming path moves the whole owner and another moves
 only part of it. Keep the owner present at shared cleanup or move it wholly on
 every branch.
+
 #### Temporary scopes
 
 A temporary is dropped at the end of the smallest of these scopes around it, as in
