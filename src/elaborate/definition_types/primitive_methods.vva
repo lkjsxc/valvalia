@@ -37,6 +37,7 @@ impl Infer<'_, '_> {
         let mut source_inherent: Option<(usize, usize, BTreeMap<String, Variable>)> = None;
         let mut uncertain_rank: Option<usize> = None;
         let mut ambiguous = false;
+        let mut shared = false;
         let mut variants = Vec::new();
         for depth in 0..owners.len() {
             variants.push((owners[depth], depth, None));
@@ -115,8 +116,17 @@ impl Infer<'_, '_> {
                     let previous_rank = match &selected { Some((previous, _, _, _)) => Some(*previous), None => None };
                     match previous_rank {
                         Some(previous) if previous < candidate_rank => {}
-                        Some(previous) if previous == candidate_rank => ambiguous = true,
-                        _ => { selected = Some((candidate_rank, candidate, method, environment.clone())); ambiguous = false; }
+                        Some(previous) if previous == candidate_rank => {
+                            let (_, other, _, first) = selected.as_ref().unwrap();
+                            if declaration.is_some() && declaration == self.implemented_declaration(*other)
+                                && self.same_projection_receiver(*first.get(&"Self".to_string()).unwrap(), owner) { shared = true; }
+                            else { ambiguous = true; }
+                        }
+                        _ => {
+                            selected = Some((candidate_rank, candidate, method, environment.clone()));
+                            ambiguous = false;
+                            shared = false;
+                        }
                     }
                 }
             }
@@ -135,6 +145,11 @@ impl Infer<'_, '_> {
             },
         };
         if let Some((candidate, method, mut environment)) = selected {
+            if shared {
+                let Some(declaration) = self.implemented_declaration(candidate) else { return Ok(Some(false)); };
+                let owner = *environment.get(&"Self".to_string()).unwrap();
+                return Ok(Some(self.shared_method_header(expression, owner, declaration, name, types, arguments, result, span)?));
+            }
             let implementation = self.source.impls[candidate].clone();
             self.parameter_equations(&implementation.generics, &mut environment, false)?;
             self.predicate_equations(&implementation.predicates, &mut environment, false)?;

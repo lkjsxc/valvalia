@@ -1760,9 +1760,9 @@ Associated equations key on receiver variable, resolved declaring trait, its pos
 Equality bindings such as `Source<Item = i64>` work in generic parameter bounds, parameter where clauses, supertraits and associated-type bounds.
 Nested binding values, repeated equal constraints and sibling generic parameters are supported.
 Cycles consisting only of unresolved projection dependencies are refused; finite relationships such as `A::Next = B, B::Next = A` are supported.
+A bound such as `T: Add<Output = T>` tells nothing about `T` in a call: [the arguments do](../tests/conformance/trait_resolution/bound_to_itself.vva).
 Definitions retain equality before generic-body checking; every concrete instance checks the implementation's actual associated type.
 Implementation prerequisites and trait-method signatures retain that constraint.
-A bound such as `T: Add<Output = T>` tells nothing about `T` in a call: [the arguments do](../tests/conformance/trait_resolution/bound_to_itself.vva).
 Generic parameter bounds and projected-target `where` bounds establish their
 ordinary trait identities and collect sibling equality equations before resolving
 right-hand sides. Reordering those written constraints does not change their
@@ -1925,10 +1925,10 @@ itself. A trait written for `str` or `[T]` competes with them
 `Option::as_mut(&mut value)` the
 [first argument gives the receiver](../tests/conformance/trait_paths/exclusive_members.vva),
 not the declared type of the result.
-`Self::member(..)` [has the signature](../tests/conformance/trait_paths/self_calls.vva) of the
-member it names, in an implementation and in a trait's own body, so a closure around it needs no annotation.
 In `Trait::member(&mut *w)` the type is the one that `w` dereferences to, also
 [through its own `Deref`](../tests/conformance/deref_methods/trait_path.vva).
+`Self::member(..)` [has the signature](../tests/conformance/trait_paths/self_calls.vva) of the
+member it names, in an implementation and in a trait's own body, so a closure around it needs no annotation.
 
 Const `usize` parameters are supported on structs, enums, free functions,
 inherent functions and implementation blocks whose receiver or trait arguments
@@ -2426,14 +2426,18 @@ A dot call tries the receiver type, then `&`, then `&mut`, and repeats this
 after each dereference. An implementation for `&T` thus wins over one for
 `T` when a by-value method is called on a reference. A `&mut` receiver taken by
 value is reborrowed, so it stays usable. Two traits at the same step are
-ambiguous (`E_TRAIT`).
+ambiguous (`E_TRAIT`). All implementations of one trait for one type are
+[one candidate](../tests/conformance/method_forms/one_trait_twice.vva): with `Score<usize>` and `Score<u16>`
+for `S`, the arguments and the result of `s.score(2u16)` tell which is meant. If they fit none, the call
+[is refused](../tests/conformance/method_forms/reject_one_trait_twice.vva); it does not go on to another trait.
 
 The same steps decide when a type and a trait both have a method of that name:
 the receiver's own type, then `&T`, then `&mut T`, then the same after each
 dereference. The type's own method wins only within one step. A trait's
 `count(self)` therefore comes before the type's own `count(&self)` on a value.
 Inside a trait, `self` has the methods of that trait and its supertraits, and an
-iterator's only if a supertrait makes it one.
+iterator's only if a supertrait makes it one. The bounds of a type parameter are tried
+[by the same steps](../tests/conformance/method_forms/earlier_parent_form.vva).
 [Cases](../tests/conformance/method_forms).
 
 A `Box<T>` is one such dereference: a method that the box does not have itself

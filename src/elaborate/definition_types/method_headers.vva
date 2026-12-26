@@ -3,6 +3,7 @@
 //! constrain a callable signature. Competing candidates stay with the selector.
 use super::*;
 use super::super::generic_check::BuiltinMethod;
+use super::super::primitive_methods::adapted_rank;
 use std::collections::BTreeSet;
 
 impl Infer<'_, '_> {
@@ -48,13 +49,13 @@ impl Infer<'_, '_> {
     /// Concrete implementation heads must never determine its source interface.
     pub(super) fn bound_method_header(&mut self, receiver: Variable, name: &str,
         type_args: &[a::TypeId], arguments: &[Variable], result: Variable,
-        location: (a::ModuleId, a::Span)) -> Result<bool> {
+        references: &[bool], location: (a::ExprId, a::ModuleId, a::Span)) -> Result<bool> {
         let opaque = match self.shape(receiver) {
             Some(Shape::Opaque(ty, _, _)) => Some(ty),
             Some(Shape::Rigid(_) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _)) => None,
             _ => return Ok(false),
         };
-        let (scope, span) = location;
+        let (expression, scope, span) = location;
         let mut clone = false;
         if let Some(ty) = opaque {
             for bound in &self.source.impl_traits.get(&ty).unwrap().bounds {
@@ -63,7 +64,9 @@ impl Infer<'_, '_> {
             }
         }
         let mut seen: Vec<(a::DeclarationId, Vec<Variable>)> = Vec::new();
-        let mut method: Option<(usize, BTreeMap<String, Variable>)> = None;
+        // The methods of the earliest receiver form.
+        let mut best = !0usize;
+        let mut methods: Vec<(a::DeclarationId, usize, BTreeMap<String, Variable>)> = Vec::new();
         for (target, declaration, trait_arguments, environment) in self.trait_headers.clone() {
             if self.definition.root(target) != self.definition.root(receiver) { continue; }
             if seen.iter().any(|(owner, previous)| *owner == declaration && self.same_trait_arguments(previous, &trait_arguments)) { continue; }
@@ -78,16 +81,25 @@ impl Infer<'_, '_> {
             for candidate in &definition.methods {
                 let function = &self.source.functions[*candidate];
                 if function.name != name { continue; }
-                if function.params.first().is_none_or(|parameter| parameter.name != "self")
-                    || function.params.len() != arguments.len() + 1usize
-                    || (!type_args.is_empty() && type_args.len() != type_parameter_count(&function.generics)) {
-                    return Ok(false);
-                }
-                if method.is_some() { return Ok(false); }
-                method = Some((*candidate, environment.clone()));
+                if function.params.first().is_none_or(|parameter| parameter.name != "self") { return Ok(false); }
+                let mut signature = environment.clone();
+                signature.insert("Self".to_string(), receiver);
+                let rank = self.receiver_form(*candidate, receiver, &signature)
+                    .and_then(|form| adapted_rank(references, references.len(), None, form)).unwrap_or(!0usize);
+                if rank > best { continue; }
+                if rank < best { methods.clear(); best = rank; }
+                methods.push((declaration, *candidate, environment.clone()));
             }
         }
-        if let Some((method, environment)) = method {
+        if methods.len() > 1usize {
+            let declaration = methods[0usize].0;
+            if methods.iter().any(|(other, _, _)| *other != declaration) { return Ok(false); }
+            return self.shared_method_header(expression, receiver, declaration, name, type_args, arguments, result, span);
+        }
+        if let Some((_, method, environment)) = methods.pop() {
+            let function = &self.source.functions[method];
+            if function.params.len() != arguments.len() + 1usize
+                || (!type_args.is_empty() && type_args.len() != type_parameter_count(&function.generics)) { return Ok(false); }
             let output = self.header_signature(method, type_args, arguments, environment, 1, span)?;
             self.unify(result, output, span)?;
             return Ok(true);
@@ -399,7 +411,11 @@ impl Infer<'_, '_> {
             if super::super::methods::supplied_member(self.source, *index, name)
                 && super::super::methods::serves(self.source, *index, kind) { own.push(*index); }
         }
-        if !own.is_empty() { candidates = own; }
+        if own.is_empty() {
+            if let Some(declaration) = self.shared_trait(receiver, name, scope, span)? {
+                return self.shared_method_header(expression, receiver, declaration, name, type_args, arguments, result, span);
+            }
+        } else { candidates = own; }
         let mut selected: Option<(usize, usize, BTreeMap<String, Variable>)> = None;
         let mut fallback = None;
         for candidate in candidates {
@@ -807,7 +823,7 @@ impl Infer<'_, '_> {
     }
 }
 
-fn type_parameter_count(parameters: &[a::GenericParam]) -> usize {
+pub(super) fn type_parameter_count(parameters: &[a::GenericParam]) -> usize {
     let mut count = 0;
     for parameter in parameters {
         if !parameter.lifetime && !parameter.implicit {

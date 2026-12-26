@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+trait Parent { fn value(&self) -> u64 { 3 } }
+trait Other { fn value(&self) -> u64 { 7 } }
+fn both<T: Parent + Other>(value: T) -> u64 { value.value() }
+struct Row;
+impl Parent for Row {}
+impl Other for Row {}
+pub fn probe() -> u64 { both(Row) }

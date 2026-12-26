@@ -3,10 +3,60 @@
 use super::*;
 use super::super::primitive_methods::{Receiver, adapted_rank, candidates};
 use super::super::generic_check::BuiltinMethod;
-use super::super::reference_methods::{Supplied, authored, blanket_by_value, builtin_form, builtin_trait, competing, supplied, view_rank, universal_by_value};
+use super::super::reference_methods::{Supplied, implemented_trait, authored, blanket_by_value, builtin_form, builtin_trait, competing, supplied, view_rank, universal_by_value};
 
 impl Infer<'_, '_> {
-    fn receiver_form(&mut self, method: usize, owner: Variable, environment: &BTreeMap<String, Variable>) -> Option<Receiver> {
+    /// The trait that several implementations of this method for the receiver
+    /// share, if nothing else gives it the method. An own method, another trait
+    /// or a match that is still undecided leaves the ordinary headers.
+    pub(super) fn shared_trait(&mut self, receiver: Variable, name: &str, scope: a::ModuleId, span: a::Span)
+        -> Result<Option<a::DeclarationId>> {
+        let head = self.shape_head(receiver);
+        let mut found: Option<a::DeclarationId> = None;
+        let mut count = 0usize;
+        for index in candidates(self.source, self.implementations, head.as_ref().map(|head| head.as_str()), name) {
+            if super::super::box_methods::library_view(self.source, index, name) || !self.visible_trait(index, scope, span)
+                || self.blanket_excluded(index, receiver)? || self.boxed_excluded(index, receiver)? { continue; }
+            let environment = match self.implementation_environment(index, receiver)? {
+                projection_equations::Match::No => continue,
+                projection_equations::Match::Deferred => return Ok(None),
+                projection_equations::Match::Yes(environment) => environment,
+            };
+            if self.unmet(index, name, &environment)? { continue; }
+            let Some(declaration) = self.implemented_declaration(index) else { return Ok(None); };
+            if super::super::methods::library_fallback(self.source, index, name)
+                || found.is_some_and(|first| first != declaration) { return Ok(None); }
+            found = Some(declaration);
+            count += 1usize;
+        }
+        Ok(if count > 1usize { found } else { None })
+    }
+
+    pub(super) fn implemented_declaration(&self, implementation: usize) -> Option<a::DeclarationId> {
+        match &self.source.types[self.source.impls[implementation].trait_ty?].kind {
+            a::Type::Path(path) => path.declaration,
+            _ => None,
+        }
+    }
+
+    /// The references that a lookup follows. It starts anew behind a guard.
+    pub(super) fn reference_steps(&self, receiver: Variable) -> Vec<bool> {
+        let mut references = Vec::new();
+        let mut base = receiver;
+        loop {
+            match self.shape(base) {
+                Some(Shape::Ref(mutable, inner)) => { references.push(mutable); base = inner; }
+                Some(Shape::Nominal(declaration, arguments)) if arguments.len() == 1usize
+                    && super::super::cells::guard_name(&self.source.declarations[declaration].name) => {
+                    references.clear();
+                    base = arguments[0usize];
+                }
+                _ => return references,
+            }
+        }
+    }
+
+    pub(super) fn receiver_form(&mut self, method: usize, owner: Variable, environment: &BTreeMap<String, Variable>) -> Option<Receiver> {
         let parameter = self.source.functions[method].params.first()?.clone();
         if parameter.name != "self" { return None; }
         let first = self.source_type(parameter.ty, environment).ok()?;
@@ -354,6 +404,7 @@ impl Infer<'_, '_> {
         }
         let mut selected: Option<(usize, usize, usize, BTreeMap<String, Variable>)> = None;
         let mut selected_fallback = false;
+        let mut shared = false;
         let mut uncertain = false;
         for (owner, depth, autoref) in variants {
             let direct = depth == references.len() && autoref.is_none();
@@ -388,11 +439,20 @@ impl Infer<'_, '_> {
                     Some(_) if selected_fallback && !fallback => {
                         selected = Some((rank, candidate, method, environment));
                         selected_fallback = false;
+                        shared = false;
                     }
                     Some(previous) if previous < rank => {}
                     // The type's own method decides between two traits in one form.
-                    Some(previous) if previous == rank => uncertain |= !own.is_some_and(|own| own <= rank),
+                    Some(previous) if previous == rank => {
+                        let (_, other, _, first) = selected.as_ref().unwrap();
+                        let provider = implemented_trait(self.source, candidate);
+                        // The implementations of one trait for one type are one candidate.
+                        if provider.is_some() && provider == implemented_trait(self.source, *other)
+                            && self.same_projection_receiver(*first.get(&"Self".to_string()).unwrap(), owner) { shared = true; }
+                        else { uncertain |= !own.is_some_and(|own| own <= rank); }
+                    }
                     _ => {
+                        shared = false;
                         selected = Some((rank, candidate, method, environment));
                         selected_fallback = fallback;
                     }
@@ -433,6 +493,11 @@ impl Infer<'_, '_> {
         }
         for form in found {
             if adapted_rank(&references, references.len(), None, form).is_some_and(|earlier| earlier <= rank) { return Ok(None); }
+        }
+        if shared {
+            let Some(declaration) = self.implemented_declaration(candidate) else { return Ok(Some(false)); };
+            let owner = *environment.get(&"Self".to_string()).unwrap();
+            return Ok(Some(self.shared_method_header(expression, owner, declaration, name, types, arguments, result, span)?));
         }
         let implementation = self.source.impls[candidate].clone();
         self.parameter_equations(&implementation.generics, &mut environment, false)?;

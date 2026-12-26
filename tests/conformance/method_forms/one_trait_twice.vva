@@ -1,0 +1,54 @@
+// expect: value 111111111
+// witness: {}
+// All implementations of one trait for one type are one candidate. The
+// arguments and the result of the call tell the trait's arguments.
+use std::ops::Deref;
+trait Score<T> { fn score(&self, by: T) -> u64; }
+struct S(u64);
+impl Score<usize> for S { fn score(&self, by: usize) -> u64 { self.0 + by as u64 } }
+impl Score<u16> for S { fn score(&self, by: u16) -> u64 { self.0 + 100 * by as u64 } }
+
+trait Named<T> { fn named(&self, by: T) -> u64 { 4 } }
+impl Named<usize> for S {}
+impl Named<u16> for S { fn named(&self, by: u16) -> u64 { by as u64 } }
+
+trait Give<T> { fn give(&self) -> T; }
+impl Give<u8> for S { fn give(&self) -> u8 { 8 } }
+impl Give<String> for S { fn give(&self) -> String { String::from("give") } }
+
+trait Turn<T> { type Out; fn turn(self, by: T) -> Self::Out; }
+impl Turn<char> for S { type Out = char; fn turn(self, by: char) -> char { by } }
+impl Turn<bool> for S { type Out = u64; fn turn(self, by: bool) -> u64 { if by { self.0 } else { 0 } } }
+
+// On a reference and on a primitive type.
+impl Score<char> for &S { fn score(&self, by: char) -> u64 { by as u64 } }
+trait Mix<T> { fn mix(self, by: T) -> u64; }
+impl Mix<u8> for u64 { fn mix(self, by: u8) -> u64 { self + by as u64 } }
+impl Mix<char> for u64 { fn mix(self, by: char) -> u64 { self * 2 + (by == 'a') as u64 } }
+
+struct Wrap<T>(T);
+impl<T> Deref for Wrap<T> { type Target = T; fn deref(&self) -> &T { &self.0 } }
+
+// From the implementation of a subtrait, and through a bound on each argument.
+trait Own<T> where Self: Score<T> { fn own(&self, by: T) -> u64; }
+impl Own<usize> for S { fn own(&self, by: usize) -> u64 { self.score(by) } }
+impl Own<u16> for S { fn own(&self, by: u16) -> u64 { self.score(by) } }
+fn call<T, C: Own<T>>(row: &C, by: T) -> u64 { row.own(by) }
+fn two<C: Score<usize> + Score<u16>>(row: &C) -> u64 { row.score(1usize) + row.score(2u16) }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    if S(3).score(2usize) == 5 && S(3).score(2u16) == 203 { score += 1; }
+    if S(3).named(9usize) == 4 && S(3).named(9u16) == 9 { score += 10; }
+    let small: u8 = S(3).give();
+    let text: String = S(3).give();
+    if small == 8 && text == "give" { score += 100; }
+    if S(3).turn('x') == 'x' && S(3).turn(true) == 3 { score += 1000; }
+    if 5u64.mix(2u8) == 7 && 5u64.mix('a') == 11 { score += 10000; }
+    if Wrap(S(1)).score(2usize) == 3 && Box::new(S(1)).score(1u16) == 101 { score += 100000; }
+    if call(&S(2), 2u16) == 202 && call(&S(2), 2usize) == 4 { score += 1000000; }
+    if two(&S(1)) == 203 { score += 10000000; }
+    let by = 6usize;
+    if (&S(1)).score(by) == 7 { score += 100000000; }
+    score
+}

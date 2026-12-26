@@ -57,7 +57,7 @@ impl Infer<'_, '_> {
             || super::super::qualified_paths::written_hole(self.source, trait_ty) {
             self.definition.owner_calls.insert(callee, OwnerCall { selected: None, receiver, arguments: trait_arguments.clone() });
         }
-        self.trait_member_header(receiver, declaration, &trait_arguments, environment, (method, &path.args), arguments, span)
+        self.trait_member_header(receiver, declaration, &trait_arguments, environment, (method, &path.args), (arguments, 0usize), span)
     }
 
     /// `Trait::member(..)` is `<_ as Trait<_>>::member(..)`: the arguments, the
@@ -74,8 +74,18 @@ impl Infer<'_, '_> {
         let (written, types) = super::super::qualified_paths::trait_path_arguments(self.source, path);
         if definition.generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime || parameter.constant)
             || (!written.is_empty() && written.len() != definition.generics.len()) { return Ok(None); }
-        let outer = self.environment.clone();
         let receiver = self.unknown();
+        Ok(Some(self.trait_call_header(callee, receiver, (declaration, owner, method), &written, &types, (arguments, 0usize), span)?))
+    }
+
+    /// The call of a trait's method on this receiver, whose trait arguments stay
+    /// open. They are recorded for the selector, which proves the implementation.
+    /// `values` are the arguments and the parameter that takes the first.
+    fn trait_call_header(&mut self, callee: a::ExprId, receiver: Variable, selected: (a::DeclarationId, usize, usize),
+        written: &Vec<a::TypeId>, types: &Vec<a::TypeId>, values: (&[Variable], usize), span: a::Span) -> Result<Variable> {
+        let (declaration, owner, method) = selected;
+        let definition = self.source.traits[owner].clone();
+        let outer = self.environment.clone();
         let mut environment = BTreeMap::new();
         environment.insert("Self".to_string(), receiver);
         environment.insert(format!("$family::trait:{owner}"), receiver);
@@ -96,8 +106,28 @@ impl Infer<'_, '_> {
             self.trait_equations(receiver, "Self", *parent, &mut equations, false)?;
             self.binding_equations(receiver, *parent, &environment, false)?;
         }
-        self.definition.owner_calls.insert(callee, OwnerCall { selected: None, receiver, arguments: trait_arguments.clone() });
-        Ok(Some(self.trait_member_header(receiver, declaration, &trait_arguments, environment, (method, &types), arguments, span)?))
+        self.definition.owner_calls.insert(callee, OwnerCall { selected: Some(owner), receiver, arguments: trait_arguments.clone() });
+        self.trait_member_header(receiver, declaration, &trait_arguments, environment, (method, types), values, span)
+    }
+
+    /// A dot call of a trait that the receiver implements more than once. As in
+    /// Rust the implementations are one candidate, and the arguments and the
+    /// result tell the arguments of the trait: `s.score(2u16)` for `Score<u16>`.
+    pub(super) fn shared_method_header(&mut self, expression: a::ExprId, receiver: Variable, declaration: a::DeclarationId, name: &str,
+        types: &[a::TypeId], arguments: &[Variable], result: Variable, span: a::Span) -> Result<bool> {
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(false); };
+        let Some(method) = self.trait_member(owner, name) else { return Ok(false); };
+        let function = &self.source.functions[method];
+        if function.params.len() != arguments.len() + 1usize
+            || (!types.is_empty() && types.len() != super::method_headers::type_parameter_count(&function.generics))
+            || self.source.traits[owner].generics.iter().any(|parameter: &a::GenericParam| parameter.lifetime || parameter.constant) {
+            return Ok(false);
+        }
+        let written: Vec<a::TypeId> = Vec::new();
+        let output = self.trait_call_header(expression, receiver, (declaration, owner, method), &written, &types.to_vec(),
+            (arguments, 1usize), span)?;
+        self.unify(result, output, span)?;
+        Ok(true)
     }
 
     /// The signature of a provided method: `&Self`, and another `&Self` for a
@@ -144,11 +174,11 @@ impl Infer<'_, '_> {
             trait_arguments.push(value);
             environment.insert(parameter.name.clone(), value);
         }
-        Ok(Some(self.trait_member_header(receiver, declaration, &trait_arguments, environment, (method, types), arguments, span)?))
+        Ok(Some(self.trait_member_header(receiver, declaration, &trait_arguments, environment, (method, types), (arguments, 0usize), span)?))
     }
 
     fn trait_member_header(&mut self, receiver: Variable, declaration: a::DeclarationId, trait_arguments: &[Variable],
-        environment: BTreeMap<String, Variable>, selected: (usize, &Vec<a::TypeId>), arguments: &[Variable], span: a::Span) -> Result<Variable> {
+        environment: BTreeMap<String, Variable>, selected: (usize, &Vec<a::TypeId>), values: (&[Variable], usize), span: a::Span) -> Result<Variable> {
         let mut environment = environment;
         let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(self.blocked()); };
         let associated = self.source.traits[owner].associated.clone();
@@ -158,7 +188,7 @@ impl Infer<'_, '_> {
             environment.insert(format!("Self::{}", item.name), value);
         }
         let (method, types) = selected;
-        self.header_signature(method, types, arguments, environment, 0, span)
+        self.header_signature(method, types, values.0, environment, values.1, span)
     }
 
     pub(super) fn associated_bound_headers(
@@ -331,7 +361,7 @@ impl Infer<'_, '_> {
                 self.obligation(Obligation::Predicate { receiver, owner, arguments: trait_arguments.clone(), span });
                 self.definition.owner_calls.insert(callee, OwnerCall { selected: Some(owner), receiver, arguments: trait_arguments.clone() });
                 let types = types.to_vec();
-                let output = self.trait_member_header(receiver, declaration, &trait_arguments, environment, (method, &types), arguments, span)?;
+                let output = self.trait_member_header(receiver, declaration, &trait_arguments, environment, (method, &types), (arguments, 0usize), span)?;
                 self.unify(result, output, span)?;
                 return Ok(true);
             }
