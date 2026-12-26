@@ -293,11 +293,18 @@ impl<'d> Declared<'d> {
         let definition = &self.source.traits[owner];
         let library = super::library_file(self.source, definition.span.file);
         let Term::Of(head, _) = value else { return false; };
-        // The compiler itself gives some library traits to the types left out here.
+        // The library declares less than Rust does: that it has no `Debug` for a
+        // range, or no `TryFrom<T>` for every T, says nothing about the program.
+        // The compiler itself gives some of its traits to references and tuples.
         let known = match head {
-            Head::Nominal(ty) => !self.implementations.derives(&self.source.declarations[*ty].name, &definition.name),
-            Head::Atom(_) | Head::Vec | Head::Box | Head::Slice | Head::Array | Head::Rigid(_) => true,
-            Head::Ref(_) | Head::Tuple | Head::Projection(_, _) | Head::Opaque(_, _) => !library,
+            Head::Nominal(ty) => {
+                let declared = &self.source.declarations[*ty];
+                !self.implementations.derives(&declared.name, &definition.name)
+                    && (!library || definition.generics.is_empty() && !super::library_file(self.source, declared.span.file))
+            }
+            Head::Rigid(_) => !library || definition.generics.is_empty(),
+            Head::Atom(_) | Head::Vec | Head::Box | Head::Slice | Head::Array | Head::Ref(_) | Head::Tuple
+                | Head::Projection(_, _) | Head::Opaque(_, _) => !library,
             _ => false,
         };
         if !known || depth == 4usize || self.implementations.accepts_callables(owner)
