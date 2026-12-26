@@ -1,0 +1,17 @@
+// expect: value 28
+// witness: {}
+use std::iter::FusedIterator;
+fn drained<I: FusedIterator>(mut iter: I) -> usize {
+    let mut count = 0;
+    while iter.next().is_some() { count += 1; }
+    assert!(iter.next().is_none());
+    count
+}
+pub fn probe() -> usize {
+    let s = "a😀 b";
+    drained(std::iter::empty::<usize>()) + drained(std::iter::once_with(|| 7usize)) +
+    drained(std::iter::repeat_with(|| 5usize).take(2)) +
+    drained(s.chars().map(|ch| ch as usize)) + drained(s.char_indices()) +
+    drained(s.bytes()) + drained(s.lines()) + drained(s.split_whitespace()) +
+    drained(s.split_ascii_whitespace()) + drained(s.encode_utf16())
+}

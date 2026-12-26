@@ -374,6 +374,7 @@ pub struct Bytes<'a> {
     index: usize,
     end: usize,
 }
+impl<'a> crate::iter::FusedIterator for Bytes<'a> {}
 impl<'a> Iterator for Bytes<'a> {
     type Item = u8;
     fn next(&mut self) -> Option<u8> {
@@ -446,6 +447,7 @@ impl<'a> crate::fmt::Debug for Chars<'a> {
         formatter.write_str(")")
     }
 }
+impl<'a> crate::iter::FusedIterator for Chars<'a> {}
 impl<'a> Iterator for Chars<'a> {
     type Item = char;
     fn next(&mut self) -> Option<char> {
@@ -502,6 +504,7 @@ impl<'a> CharIndices<'a> {
     pub fn offset(&self) -> usize { self.characters.index }
     pub fn as_str(&self) -> &'a str { self.characters.as_str() }
 }
+impl<'a> crate::iter::FusedIterator for CharIndices<'a> {}
 impl<'a> Iterator for CharIndices<'a> {
     type Item = (usize, char);
     fn next(&mut self) -> Option<(usize, char)> {
@@ -530,6 +533,7 @@ pub struct Lines<'a> {
     index: usize,
     end: usize,
 }
+impl<'a> crate::iter::FusedIterator for Lines<'a> {}
 impl<'a> Iterator for Lines<'a> {
     type Item = &'a str;
     fn next(&mut self) -> Option<&'a str> {
@@ -852,6 +856,7 @@ pub struct SplitAsciiWhitespace<'a> {
     start: usize,
     end: usize,
 }
+impl<'a> crate::iter::FusedIterator for SplitAsciiWhitespace<'a> {}
 impl<'a> Iterator for SplitAsciiWhitespace<'a> {
     type Item = &'a str;
     fn next(&mut self) -> Option<&'a str> {
@@ -1470,6 +1475,7 @@ impl TextIndex for crate::range::RangeInclusive<usize> {
 /// UTF-16 code units; a scalar above U+FFFF gives a surrogate pair.
 #[derive(Clone)]
 pub struct EncodeUtf16<'a> { characters: Chars<'a>, second: u16 }
+impl<'a> crate::iter::FusedIterator for EncodeUtf16<'a> {}
 impl<'a> Iterator for EncodeUtf16<'a> {
     type Item = u16;
     fn next(&mut self) -> Option<u16> {
@@ -1587,6 +1593,7 @@ pub struct SplitWhitespace<'a> {
     index: usize,
     end: usize,
 }
+impl<'a> crate::iter::FusedIterator for SplitWhitespace<'a> {}
 impl<'a> Iterator for SplitWhitespace<'a> {
     type Item = &'a str;
     fn next(&mut self) -> Option<&'a str> {
