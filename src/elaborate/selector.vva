@@ -174,6 +174,9 @@ fn arguments_fit(operation: Operator, operand: &Term, arguments: &[Term]) -> boo
     if !operation.rhs_parameter() { return arguments.is_empty(); }
     arguments.len() == 1usize && operand_fits(operand, &arguments[0usize])
 }
+fn operands(site: &Site) -> Vec<Term> {
+    if site.operation().rhs_parameter() { vec![site.operand().clone()] } else { Vec::new() }
+}
 
 impl<'d> Declared<'d> {
     fn of(source: &'d a::Program, names: &'d Resolver<'d>, implementations: &'d ImplementationIndex, header: Header) -> Declared<'d> {
@@ -201,19 +204,24 @@ impl<'d> Declared<'d> {
         if let Some(arguments) = stated { return Choice::Stated(arguments); }
         let head = self.head(site.receiver());
         let head = match &head { Some(head) => Some(head.as_str()), None => None };
-        let mut selected: Option<usize> = None;
+        let mut candidates: Vec<usize> = Vec::new();
         for index in self.implementations.trait_candidates_by_head(owner, head) {
             let mut arguments = Vec::new();
             match self.applies(index, site.receiver(), &mut arguments) {
                 Fit::No => continue,
-                Fit::Open => return Choice::Wait,
+                Fit::Open => return if candidates.len() > 1usize { Choice::Ambiguous } else { Choice::Wait },
                 Fit::Yes => {}
             }
-            if !arguments_fit(operation, site.operand(), &arguments) { continue; }
-            if selected.is_some() { return Choice::Ambiguous; }
-            selected = Some(index);
+            if arguments_fit(operation, site.operand(), &arguments) { candidates.push(index); }
         }
-        match selected { Some(index) => Choice::Implementation(index), None => Choice::Nothing }
+        if candidates.len() > 1usize {
+            let mut rest: Vec<usize> = Vec::new();
+            for index in &candidates { if !self.fails(*index, site.receiver(), &operands(site), 0usize) { rest.push(*index); } }
+            // If none is left, all of them stay: the proof then names the bound.
+            if !rest.is_empty() { candidates = rest; }
+        }
+        if candidates.len() > 1usize { return Choice::Ambiguous; }
+        match candidates.pop() { Some(index) => Choice::Implementation(index), None => Choice::Nothing }
     }
 
     /// `2.0 * v`: the one implementation for a scalar that accepts the operand.
@@ -224,17 +232,121 @@ impl<'d> Declared<'d> {
             Literal::Integer => "i32 i64 u8 u16 u32 u64 u128 usize i8 i16 i128 isize",
         };
         let mut selected: Option<String> = None;
+        let mut failing: Option<String> = None;
+        let mut failures = 0usize;
         for name in names.split(' ') {
             let receiver = Term::Of(Head::Atom(name.to_string()), Vec::new());
             for index in self.implementations.trait_candidates_by_head(owner, Some(name)) {
                 let mut arguments = Vec::new();
                 if !matches!(self.applies(index, &receiver, &mut arguments), Fit::Yes) { continue; }
                 if !arguments_fit(site.operation(), site.operand(), &arguments) { continue; }
+                if self.fails(index, &receiver, &operands(site), 0usize) {
+                    failing = Some(name.to_string());
+                    failures += 1usize;
+                    continue;
+                }
                 if selected.is_some() { return Choice::Ambiguous; }
                 selected = Some(name.to_string());
             }
         }
+        // As above: without any other, the ones that fail a bound stay.
+        if selected.is_none() && failures > 1usize { return Choice::Ambiguous; }
+        if selected.is_none() { selected = failing; }
         match selected { Some(name) => Choice::Scalar(name), None => Choice::Nothing }
+    }
+
+    /// Whether these types surely fail a bound of an implementation that has
+    /// their shape: `Card(Plain) + 2` leaves out one for `Card<T>` with
+    /// `T: Marker`. An open part fails none.
+    fn fails(&self, index: usize, receiver: &Term, operands: &[Term], depth: usize) -> bool {
+        let implementation = &self.source.impls[index];
+        let parameters = self.parameters(index);
+        let target = self.written(implementation.target, &parameters);
+        let mut bound = BTreeMap::new();
+        if matches!(matches(&target, receiver, &mut bound), Fit::No) { return true; }
+        // The other operand may fix a parameter that the receiver does not.
+        if let Some(trait_ty) = implementation.trait_ty {
+            if let Some((_, patterns, _)) = self.application(trait_ty, receiver, &parameters) {
+                if patterns.len() == operands.len() {
+                    for index in 0..patterns.len() { let _fit = matches(&patterns[index], &operands[index], &mut bound); }
+                }
+            }
+        }
+        bound.insert("Self".to_string(), receiver.clone());
+        for parameter in &implementation.generics {
+            if parameter.lifetime || parameter.constant { continue; }
+            let Some(value) = bound.get(&parameter.name) else { continue; };
+            for written in &parameter.bounds { if self.lacks(value, *written, &bound, depth) { return true; } }
+        }
+        for predicate in &implementation.predicates {
+            let value = self.written(predicate.target, &bound);
+            for written in &predicate.bounds { if self.lacks(&value, *written, &bound, depth) { return true; } }
+        }
+        false
+    }
+
+    /// Whether nothing declared can give this type the trait of a bound.
+    fn lacks(&self, value: &Term, written: a::TypeId, environment: &BTreeMap<String, Term>, depth: usize) -> bool {
+        let a::Type::Path(path) = &self.source.types[written].kind else { return false; };
+        let Some(declaration) = path.declaration else { return self.lacks_builtin(value, &path.name); };
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return false; };
+        let definition = &self.source.traits[owner];
+        let library = super::library_file(self.source, definition.span.file);
+        let Term::Of(head, _) = value else { return false; };
+        // The compiler itself gives some library traits to the types left out here.
+        let known = match head {
+            Head::Nominal(ty) => !self.implementations.derives(&self.source.declarations[*ty].name, &definition.name),
+            Head::Atom(_) | Head::Vec | Head::Box | Head::Slice | Head::Array | Head::Rigid(_) => true,
+            Head::Ref(_) | Head::Tuple | Head::Projection(_, _) | Head::Opaque(_, _) => !library,
+            _ => false,
+        };
+        if !known || depth == 4usize || self.implementations.accepts_callables(owner)
+            || !self.bounds(value, declaration).is_empty() { return false; }
+        for (target, stated, _) in &self.header.bounds {
+            if *stated == declaration && operand_fits(target, value) { return false; }
+        }
+        let Some((_, wanted, _)) = self.application(written, value, environment) else { return false; };
+        let head = self.head(value);
+        let head = match &head { Some(head) => Some(head.as_str()), None => None };
+        for index in self.implementations.trait_candidates_by_head(owner, head) {
+            let mut given = Vec::new();
+            match self.applies(index, value, &mut given) {
+                Fit::No => continue,
+                Fit::Open => return false,
+                Fit::Yes => {}
+            }
+            let mut fits = given.len() == wanted.len();
+            for position in 0..given.len() { fits = fits && operand_fits(&wanted[position], &given[position]); }
+            if fits && !self.fails(index, value, &wanted, depth + 1usize) { return false; }
+        }
+        true
+    }
+
+    /// The same for a trait without a declaration that a type gets by a derive
+    /// or from its parts.
+    fn lacks_builtin(&self, value: &Term, required: &str) -> bool {
+        if !matches!(required, "Clone" | "PartialEq" | "Eq" | "PartialOrd" | "Ord") { return false; }
+        let Term::Of(head, parts) = value else { return false; };
+        match head {
+            Head::Atom(name) => (name == "f32" || name == "f64") && (required == "Eq" || required == "Ord"),
+            Head::Nominal(declaration) => {
+                let name = &self.source.declarations[*declaration].name;
+                if crate::generics::phantom::is_name(name) || self.implementations.implements_builtin(required, name) { return false; }
+                if !self.implementations.derives(name, required) { return !name.starts_with("$std"); }
+                parts.iter().any(|part| self.lacks_builtin(part, required))
+            }
+            Head::Vec | Head::Box | Head::Slice | Head::Array | Head::Tuple => parts.iter().any(|part| self.lacks_builtin(part, required)),
+            Head::Ref(mutable) => if required == "Clone" { *mutable } else { self.lacks_builtin(&parts[0usize], required) },
+            _ => false,
+        }
+    }
+
+    fn parameters(&self, index: usize) -> BTreeMap<String, Term> {
+        let mut parameters = BTreeMap::new();
+        for parameter in &self.source.impls[index].generics {
+            if !parameter.lifetime { parameters.insert(parameter.name.clone(), Term::Parameter(parameter.name.clone())); }
+        }
+        parameters
     }
 
     fn head(&self, receiver: &Term) -> Option<String> {
@@ -251,11 +363,7 @@ impl<'d> Declared<'d> {
     /// Match the header of an implementation and give its trait arguments.
     fn applies(&self, index: usize, receiver: &Term, arguments: &mut Vec<Term>) -> Fit {
         let implementation = &self.source.impls[index];
-        let mut parameters = BTreeMap::new();
-        for parameter in &implementation.generics {
-            if !parameter.lifetime { parameters.insert(parameter.name.clone(), Term::Parameter(parameter.name.clone())); }
-        }
-        let target = self.written(implementation.target, &parameters);
+        let target = self.written(implementation.target, &self.parameters(index));
         let mut bound = BTreeMap::new();
         match matches(&target, receiver, &mut bound) { Fit::Yes => {} other => return other }
         for parameter in &implementation.generics {

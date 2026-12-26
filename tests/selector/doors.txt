@@ -2,6 +2,10 @@ Declared
 fn elaborate::selector::Declared::of(source: &'d elaborate::a::Program, names: &'d resolve::Resolver<'d>, implementations: &'d generics::ImplementationIndex, header: elaborate::selector::Header) -> elaborate::selector::Declared<'d>
 fn elaborate::selector::Declared::select(self: &elaborate::selector::Declared, site: &elaborate::selector::Site) -> elaborate::selector::Choice
 fn elaborate::selector::Declared::scalar(self: &elaborate::selector::Declared, site: &elaborate::selector::Site, owner: usize, kind: elaborate::selector::Literal) -> elaborate::selector::Choice
+fn elaborate::selector::Declared::fails(self: &elaborate::selector::Declared, index: usize, receiver: &elaborate::selector::Term, operands: &[elaborate::selector::Term], depth: usize) -> bool
+fn elaborate::selector::Declared::lacks(self: &elaborate::selector::Declared, value: &elaborate::selector::Term, written: elaborate::a::TypeId, environment: &std::ordered_map::BTreeMap<std::string::String, elaborate::selector::Term>, depth: usize) -> bool
+fn elaborate::selector::Declared::lacks_builtin(self: &elaborate::selector::Declared, value: &elaborate::selector::Term, required: &str) -> bool
+fn elaborate::selector::Declared::parameters(self: &elaborate::selector::Declared, index: usize) -> std::ordered_map::BTreeMap<std::string::String, elaborate::selector::Term>
 fn elaborate::selector::Declared::head(self: &elaborate::selector::Declared, receiver: &elaborate::selector::Term) -> std::prelude::Option<std::string::String>
 fn elaborate::selector::Declared::applies(self: &elaborate::selector::Declared, index: usize, receiver: &elaborate::selector::Term, arguments: &mut Vec<elaborate::selector::Term>) -> elaborate::selector::Fit
 fn elaborate::selector::Declared::application(self: &elaborate::selector::Declared, bound: elaborate::a::TypeId, receiver: &elaborate::selector::Term, environment: &std::ordered_map::BTreeMap<std::string::String, elaborate::selector::Term>) -> std::prelude::Option<(elaborate::a::DeclarationId, Vec<elaborate::selector::Term>, std::ordered_map::BTreeMap<std::string::String, elaborate::selector::Term>)>
@@ -16,6 +20,7 @@ fn elaborate::selector::Site::at(operation: elaborate::numeric_operators::Operat
 fn elaborate::selector::Site::operation(self: &elaborate::selector::Site) -> elaborate::numeric_operators::Operator
 fn elaborate::selector::Site::receiver(self: &elaborate::selector::Site) -> &elaborate::selector::Term
 fn elaborate::selector::Site::operand(self: &elaborate::selector::Site) -> &elaborate::selector::Term
+fn elaborate::selector::operands(site: &elaborate::selector::Site) -> Vec<elaborate::selector::Term>
 fn elaborate::selector::Declared<'d>::select(self: &elaborate::selector::Declared<'d>, site: &elaborate::selector::Site) -> elaborate::selector::Choice
 fn elaborate::selector::Declared<'d>::scalar(self: &elaborate::selector::Declared<'d>, site: &elaborate::selector::Site, owner: usize, kind: elaborate::selector::Literal) -> elaborate::selector::Choice
 fn elaborate::selector::listed<comptime T: type>() -> std::string::String
