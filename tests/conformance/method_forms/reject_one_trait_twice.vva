@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// Neither implementation takes a bool, and the trait does not give way to another.
+trait Score<T> { fn score(&self, by: T) -> u64; }
+struct S(u64);
+impl Score<usize> for S { fn score(&self, by: usize) -> u64 { self.0 + by as u64 } }
+impl Score<u16> for S { fn score(&self, by: u16) -> u64 { self.0 + 100 * by as u64 } }
+pub fn probe() -> u64 { S(3).score(true) }

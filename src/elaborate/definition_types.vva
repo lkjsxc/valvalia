@@ -3394,7 +3394,8 @@ impl Infer<'_, '_> {
                     return Ok(false);
                 };
                 if self.dyn_method_header(base, &name, &types, &arguments, result, span)? { return Ok(true); }
-                if self.bound_method_header(base, &name, &types, &arguments, result, (scope, span))? {
+                let references = self.reference_steps(receiver);
+                if self.bound_method_header(base, &name, &types, &arguments, result, &references, (expression, scope, span))? {
                     return Ok(true);
                 }
                 if self.inherent_header(base, &name, &types, &arguments, result, (scope, span))? {

@@ -1,0 +1,28 @@
+// expect: value 1111
+// witness: {}
+// In a generic body the methods of the bounds are tried by receiver form too:
+// by value, then by reference, at each step of the receiver.
+trait Parent { fn value(&self) -> u64 { 3 } }
+trait Child where Self: Parent + Sized {
+    fn value(self) -> u64 { 7 }
+    fn total(self) -> u64 { self.value() }
+    fn seen(&self) -> u64 { self.value() }
+}
+struct Row;
+impl Parent for Row {}
+impl Child for Row {}
+trait Change { fn at(&mut self) -> u64 { 5 } }
+trait Look { fn at(&self) -> u64 { 6 } }
+impl Change for Row {}
+impl Look for Row {}
+fn owned<T: Change + Look>(mut value: T) -> u64 { value.at() }
+fn exclusive<T: Change + Look>(value: &mut T) -> u64 { value.at() }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    if Row.total() == 7 { score += 1; }
+    if Row.seen() == 3 { score += 10; }
+    if owned(Row) == 6 { score += 100; }
+    if exclusive(&mut Row) == 5 { score += 1000; }
+    score
+}
