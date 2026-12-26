@@ -3434,6 +3434,8 @@ As in Rust, an `IntoIterator` implementation states `Item` and `IntoIter`, and t
 iterator must [yield that Item](../tests/conformance/trait_resolution/reject_iterator_item_mismatch.vva).
 `I: IntoIterator<Item = T>` works as a bound, a `where` clause, a supertrait and an
 `impl` argument, and `I::Item` names the item ([case](../tests/conformance/trait_resolution/iterator_item_bound.vva)).
+The item of a loop over such an `I` [has that type at once](../tests/conformance/trait_resolution/loop_item_closure.vva),
+also for a closure that takes it.
 A [bound on the iterator](../tests/conformance/trait_resolution/iterator_item_sibling.vva)
 such as `I::IntoIter: DoubleEndedIterator` keeps the item type stated on `I`.
 In general, a projected `where` target inherits the
