@@ -1,4 +1,4 @@
-// expect: reject E_BORROW
+// expect: reject E_BORROW 9
 // witness: {"rustCode":"E0502"}
 use std::collections::HashMap;
 pub fn probe() -> usize {

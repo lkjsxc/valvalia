@@ -4748,8 +4748,10 @@ impl Builder<'_, '_> {
         let line = span.line;
         let start = self.live.len();
         let bindings = self.bindings.len();
-        let (mut value, mut ty) = match self.iterated_receiver(authored.iterable) {
-            Some(receiver) => {
+        let fresh = self.fresh_map_slots(authored.iterable, span)?;
+        let (mut value, mut ty) = match (fresh, self.iterated_receiver(authored.iterable)) {
+            (Some((value, ty, _)), _) => (value, ty),
+            (None, Some(receiver)) => {
                 let mut place = self.project_addressable(receiver, false, true)?;
                 let mut reached = place_type(&self.compiler.types, self.function, &place)
                     .ok_or_else(|| err(span, "E_TYPE", "invalid iteration receiver"))?;
@@ -4759,9 +4761,11 @@ impl Builder<'_, '_> {
                 }
                 self.borrow(place, false, line)?
             }
-            None => self.expr(authored.iterable, None)?,
+            (None, None) => self.expr(authored.iterable, None)?,
         };
-        let (element, item_kind, mutable) = if let Some(element) = self.map_value_type(ty) {
+        let (element, item_kind, mutable) = if let Some((_, _, element)) = fresh {
+            (element, LentItem::MapValue, true)
+        } else if let Some(element) = self.map_value_type(ty) {
             // A direct loop consumes the remaining slice without going back
             // through a call result for each item. Other uses still split it.
             let slots = self.map_value_slots(value, span)?;

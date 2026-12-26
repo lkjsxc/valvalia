@@ -103,6 +103,45 @@ impl Builder<'_, '_> {
         self.map_value_type(ty).is_some()
     }
 
+    /// Once a call has erased the path to a slice, a reference-bearing
+    /// assignment cannot identify which collection receives the new loan.
+    /// For a fresh library cursor, borrow the map's actual storage instead.
+    /// Calls to other methods and already advanced cursors keep their results.
+    pub(super) fn fresh_map_slots(&mut self, iterable: usize, span: a::Span) -> Result<Option<(usize, usize, usize)>> {
+        let Some(cursor) = self.known_type(iterable) else { return Ok(None); };
+        let Some(element) = self.map_value_type(cursor) else { return Ok(None); };
+        if !self.compiler.has_view(element) { return Ok(None); }
+        let a::Expr::Method { receiver, name, args, .. } = &self.compiler.source.exprs[iterable].kind else {
+            return Ok(None);
+        };
+        if name != "values_mut" || !args.is_empty() { return Ok(None); }
+        let receiver = *receiver;
+        let Some(application) = self.inferred.method_applications.get(&iterable) else { return Ok(None); };
+        let method = application.method;
+        if !super::library_definition(self.compiler.source, method)
+            || self.compiler.source.impls[application.implementation].trait_ty.is_some() { return Ok(None); }
+        let Some(mut owner) = self.known_type(receiver) else { return Ok(None); };
+        while let Some(inner) = self.compiler.pointee(owner) { owner = inner; }
+        let Some((module, Role::Map)) = self.compiler.map_role(owner) else { return Ok(None); };
+        if let Some(evidence) = self.compiler.semantic_evidence.as_mut() { evidence.method(iterable, method); }
+        let mut map = self.project_addressable(receiver, true, true)?;
+        let mut ty = place_type(&self.compiler.types, self.function, &map)
+            .ok_or_else(|| err(span, "E_TYPE", "invalid map receiver"))?;
+        while let Some(inner) = self.compiler.pointee(ty) {
+            map.projections.push(ir::Projection::Deref);
+            ty = inner;
+        }
+        if ty != owner { return Err(err(span, "E_TYPE", "map receiver differs from its inferred type")); }
+        let mut whole = self.borrow(map, true, span.line)?.0;
+        if module == "ordered_map" {
+            whole = self.map_call(module, "__valvalia_order_values", owner, whole, span)?.0;
+        }
+        let mut slots = ir::Place { local: whole, projections: vec![ir::Projection::Deref] };
+        self.map_field(&mut slots, if module == "hash_map" { "slots" } else { "nodes" }, span)?;
+        let (value, view) = self.borrow(slots, true, span.line)?;
+        Ok(Some((value, view, element)))
+    }
+
     pub(super) fn map_value_slots(&mut self, iterator: usize, span: a::Span) -> Result<(usize, usize)> {
         let mut slots = ir::Place::local(iterator);
         self.map_field(&mut slots, "slots", span)?;

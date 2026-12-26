@@ -1014,7 +1014,7 @@ impl<IR, V> BTreeMap<IR, V> {
         }
     }
 
-    pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, IR, V> {
+    fn arrange_values(&mut self) {
         // Put the occupied slots in key order without allocating, comparing
         // keys or moving any vacant slot. Each prefix stays in place.
         let mut next = self.first_node(self.root);
@@ -1025,8 +1025,17 @@ impl<IR, V> BTreeMap<IR, V> {
             next = self.successor(index);
             index += 1;
         }
+    }
+
+    pub fn values_mut<'a>(&'a mut self) -> ValuesMut<'a, IR, V> {
+        self.arrange_values();
         ValuesMut { slots: self.nodes.iter_mut(), remaining: self.count }
     }
+}
+
+pub fn __valvalia_order_values<'a, IR, V>(map: &'a mut BTreeMap<IR, V>) -> &'a mut BTreeMap<IR, V> {
+    map.arrange_values();
+    map
 }
 
 fn exchanged(index: usize, a: usize, b: usize) -> usize {
