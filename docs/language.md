@@ -325,6 +325,8 @@ than one RHS fits an untyped literal, its default type, i32 or f64, selects it
 ([case](../tests/conformance/operator_traits/literal_operand_default.vva)).
 An implementation whose bound an operand surely fails
 [does not count](../tests/conformance/operator_traits/unmet_bound_operand.vva).
+It still counts where only this library lacks an implementation that
+[Rust may have](../tests/conformance/operator_traits/reject_open_library_type.vva).
 Annotate any other untyped operand that several implementations fit.
 Generic bodies must establish the canonical library
 trait and its exact RHS and output types even when unused. A same-spelled local
