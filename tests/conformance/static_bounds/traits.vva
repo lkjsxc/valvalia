@@ -1,7 +1,8 @@
 // expect: value 3872044
 // witness: {}
 // `trait Named: 'static` gives the bound to every type that has the trait.
-trait Named: 'static { fn name(&self) -> usize; fn boxed(self) -> Box<dyn Named> where Self: Sized { Box::new(keep(self)) } }
+trait Named: 'static { fn name(&self) -> usize; }
+fn boxed<T: Named>(value: T) -> Box<dyn Named> { Box::new(keep(value)) }
 struct Square(usize);
 impl Named for Square { fn name(&self) -> usize { self.0 } }
 struct Hold<T: 'static>(T);
@@ -21,7 +22,7 @@ trait Source: 'static { type Item; fn item(&self) -> Self::Item; }
 impl Source for u8 { type Item = usize; fn item(&self) -> usize { 9 } }
 fn item<S: Source>(source: S) -> S::Item { keep(source.item()) }
 pub fn probe() -> usize {
-    let all: Vec<Box<dyn Named>> = vec![Square(3).boxed(), Box::new(Hold("a".to_string())), Pair(Square(8), Square(9)).boxed()];
+    let all: Vec<Box<dyn Named>> = vec![boxed(Square(3)), Box::new(Hold("a".to_string())), boxed(Pair(Square(8), Square(9)))];
     let mut sum = 0;
     for item in &all { sum = sum * 10 + item.name(); }
     sum * 10000 + String::new().mark() * 1000 + held(Hold(1u8)) + shape(Square(5)) + item(1u8)

@@ -8,11 +8,11 @@ trait Size { type Unit; fn size(&self) -> usize; }
 impl<T: Clone + 'static> Size for Pair<T> { type Unit = Box<T>; fn size(&self) -> usize { let _one = self.0.clone(); 2 } }
 fn sized<S: Size>(value: &S) -> usize { value.size() }
 fn own<T: Clone + 'static>(value: T) -> usize { sized(&Pair(value.clone(), value)) }
-fn boxed(value: Box<dyn Size<Unit = Box<String>>>) -> usize { value.size() }
+fn unit<S: Size<Unit = Box<String>>>(value: S) -> usize { value.size() }
 // The other implementation still takes a view.
 impl Size for &str { type Unit = u8; fn size(&self) -> usize { self.len() } }
 pub fn probe() -> usize {
     let text = String::from("abc");
     100000 + 1u8.kept() * 1000 + sized(&text.as_str()) * 100 + (own(5i64) - 1) * 10
-        + boxed(Box::new(Pair(text.clone(), text)))
+        + unit(Pair(text.clone(), text))
 }

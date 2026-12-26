@@ -12,7 +12,7 @@ struct Count;
 impl Store for Count { fn put<T: 'static>(&self, _value: T) -> usize { 1 } }
 fn stored<S: Store, T: 'static>(store: S, value: T) -> usize { store.put(value) }
 pub fn probe() -> usize {
-    let item: fn(usize) -> Box<usize> = keep;
+    let item = keep::<usize>;
     twice(vec!["a"]).len() * 100000 + length("ab") * 10000 + fixed("c") * 1000
         + *item(2) * 100 + Pair("de", "f").first().len() * 10 + stored(Count, "x")
 }

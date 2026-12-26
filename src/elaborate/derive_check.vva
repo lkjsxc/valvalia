@@ -240,6 +240,7 @@ fn implementation_contracts(compiler: &mut Compiler<'_>) -> Result<()> {
         }
         environment.insert("Self".to_string(), receiver);
         compiler.assume_where_predicates(&implementation.predicates, &environment)?;
+        compiler.assume_header_outlives(&implementation, &environment);
         let shared = compiler.reference(receiver, false);
         let exclusive = compiler.reference(receiver, true);
         let mut methods: BTreeSet<String> = BTreeSet::new();

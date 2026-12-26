@@ -191,6 +191,10 @@ fn header(source: &Program, implementation: &Impl) -> Vec<TypeId> {
 fn gives(source: &Program, types: &[TypeId], name: &str) -> bool {
     asked(source, types).iter().any(|argument: &TypeId| written(source, *argument, false).iter().any(|found| found.as_str() == name))
 }
+/// What the header of an implementation asks to be 'static.
+pub(crate) fn header_asks(source: &Program, implementation: &Impl) -> Vec<TypeId> {
+    asked(source, &header(source, implementation))
+}
 /// What the types of a signature, and of the implementation around it, ask to be 'static.
 /// Whoever names those types proves it.
 pub(crate) fn signature_asks(source: &Program, function: usize) -> Vec<TypeId> {

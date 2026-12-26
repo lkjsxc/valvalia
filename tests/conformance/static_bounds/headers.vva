@@ -12,7 +12,7 @@ impl<T: Size + 'static> Size for Hold<T> { fn size(&self) -> usize { self.value.
 impl Size for String { fn size(&self) -> usize { self.len() } }
 enum Tree<T> where T: 'static { Leaf(T), Pair(Box<Tree<T>>, Box<Tree<T>>) }
 fn leaves<T: 'static>(tree: &Tree<T>) -> usize {
-    match tree { Tree::Leaf(_) => 1, Tree::Pair(left, right) => leaves(left) + leaves(right) }
+    match tree { Tree::Leaf(_) => 1, Tree::Pair(left, right) => leaves::<T>(left) + leaves::<T>(right) }
 }
 struct Node { below: Vec<Hold<Node>> }
 struct Noted<T: 'static>(T, Rc<RefCell<usize>>);

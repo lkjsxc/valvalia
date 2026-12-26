@@ -242,8 +242,20 @@ impl Compiler<'_> {
             }
         }
         for (ty, lifetime) in implied { self.assume_type_outlives(ty, &lifetime); }
-        for argument in crate::generics::type_outlives::signature_asks(self.source, index) {
-            // An argument without a type has its own refusal, where the signature is read.
+        let asked = crate::generics::type_outlives::signature_asks(self.source, index);
+        self.assume_asked(asked, substitutions);
+    }
+
+    /// `impl<T> Shape for Hold<T>` has the bound of `struct Hold<T: 'static>`, also
+    /// where the implementation is read without one of its methods.
+    pub(super) fn assume_header_outlives(&mut self, implementation: &a::Impl, substitutions: &BTreeMap<String, usize>) {
+        let asked = crate::generics::type_outlives::header_asks(self.source, implementation);
+        self.assume_asked(asked, substitutions);
+    }
+
+    fn assume_asked(&mut self, arguments: Vec<a::TypeId>, substitutions: &BTreeMap<String, usize>) {
+        for argument in arguments {
+            // An argument without a type has its own refusal, where the header is read.
             if let Ok(ty) = self.resolve(argument, substitutions) { self.assume_static(ty); }
         }
     }
