@@ -695,7 +695,10 @@ fn emptied(body: &[ir::Instruction], kinds: &[u8], ends: &Ends) -> BTreeMap<usiz
                 if frame.repeats {
                     let known = found.get(&frame.open).cloned().unwrap_or(Facts::new(kinds.len()));
                     let all = either(Some(known.clone()), either(last, frame.turns)).unwrap();
-                    let grown = all != known;
+                    // This walk already had what was empty before the loop. Counting that as
+                    // new would walk every inner loop again for each loop around it.
+                    let assumed = either(Some(known), frame.entry.clone()).unwrap();
+                    let grown = assumed.union(&all) != assumed;
                     found.insert(frame.open, all);
                     if grown {
                         // The next turn starts with more empty than this walk assumed.
