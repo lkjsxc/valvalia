@@ -18,11 +18,11 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 19
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 19
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 20
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 20
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 19.
+[The check](check.py) accepts a cumulative stage from 1 to 20.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -102,6 +102,9 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 19
 
 19. Race a second hub against the active writer, check byte stability
     on refusal and resume the same journal after killing its owner.
+
+20. Interrupt four publication steps. Compare fresh-process recovery
+    with an independent projection that drops unsynced changes.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -278,9 +281,9 @@ to one process.
 A [segment](segment.vva) starts with HUB7 and two u32 words for payload
 length and its bitwise complement. A final u32 Adler-32 covers the payload.
 All payload counts and integers use u64, strings use byte count and UTF-8.
-All fields are little endian. One sealed and one pending segment of at most
-9 MiB each fit the eight slots. A checked checkpoint is synced before
-rename replaces the old one. A torn pending file is disposable. A short
+All fields are little endian. Three segments of at most 9 MiB each cover the eight slots. A file sync,
+rename and directory sync publish `sealed`, then the same operations
+publish identical bytes as `standby`. Only then can a reply leave the hub. A torn pending file is disposable. A short
 trailing record after a sealed checksum is ignored. Invalid complete records
 stop startup with `store read 22`. No authentication, power-loss or uncooperative
 writer claim. The synchronous checkpoint can delay the event loop.
@@ -369,3 +372,20 @@ advisory lock before recovery. Contention returns `store lock 11` and
 ends that invocation. Retry after the owner exits. Never remove or replace
 the lock file. The lock does not protect viewer sockets, child processes
 or storage accessed by other software.
+
+On startup an absent primary permits loading `standby` with full checks.
+An invalid primary stops recovery to avoid silent rollback. Never restore
+from `pending`, a guessed filename or an unrelated journal. With neither
+committed name present the store starts empty. Protect the directory from
+external changes. A failed sync stops publication and leaves the result
+uncertain. Reopen and inspect the reader position before retrying.
+
+The [interruption check](recovery_check.py) blocks a scratch publisher
+after its pending header, file sync, rename and directory sync, then kills
+that process. The separate loss model assumes atomic same-directory rename,
+file sync preserving bytes and directory sync preserving names on a local
+filesystem. It drops pending bytes and unsynced names. After rename and
+before directory sync either old or new primary can survive. A committed
+standby covers a missing primary. These are model and process tests.
+Physical power loss, failed storage and noncooperating writers are outside
+the guarantees.

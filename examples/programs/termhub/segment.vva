@@ -1,5 +1,5 @@
-// One checkpoint segment and one staging segment. The rename publishes
-// the sealed prefix and reclaims the previous segment in the same step.
+// Publish sealed first. A second durable name gets identical bytes
+// before success reaches the controller. Never recover pending.
 const MAX: usize = 9 * 1024 * 1024;
 const TAG: u32 = 0x37425548;
 
@@ -33,16 +33,23 @@ impl Writer {
 
     pub fn commit(&self, root: &mut Directory) -> Result<(), i64> {
         if self.bytes.len() + 16 > MAX { return Err(27); }
+        let digest = sum(&self.bytes);
+        self.publish(root, "sealed", digest)?;
+        self.publish(root, "standby", digest)
+    }
+
+    fn publish(&self, root: &mut Directory, name: &str, digest: u32) -> Result<(), i64> {
         let mut f = root.create("pending")?;
         f.write_all(&TAG.to_le_bytes())?;
         let n = self.bytes.len() as u32;
         f.write_all(&n.to_le_bytes())?;
         f.write_all(&(!n).to_le_bytes())?;
         f.write_all(&self.bytes)?;
-        f.write_all(&sum(&self.bytes).to_le_bytes())?;
+        f.write_all(&digest.to_le_bytes())?;
         f.sync()?;
-        root.rename("pending", "sealed")?;
-        root.sync()
+        root.rename("pending", name)?;
+        root.sync()?;
+        Ok(())
     }
 }
 
@@ -87,7 +94,18 @@ impl Reader {
 }
 
 pub fn open(root: &mut Directory) -> Result<Option<Reader>, i64> {
-    let mut f = match root.open_regular("sealed") {
+    read(root, "sealed")
+}
+
+pub fn recover(root: &mut Directory) -> Result<Option<Reader>, i64> {
+    match open(root)? {
+        Some(reader) => Ok(Some(reader)),
+        None => read(root, "standby"),
+    }
+}
+
+fn read(root: &mut Directory, name: &str) -> Result<Option<Reader>, i64> {
+    let mut f = match root.open_regular(name) {
         Ok(f) => f,
         Err(2) => return Ok(None),
         Err(e) => return Err(e),

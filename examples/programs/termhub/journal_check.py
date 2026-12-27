@@ -45,7 +45,8 @@ def journal(engine):
             ack = exit_packet(8)
             c.expect('feed build', ['exit build 1 8', ('tx build 1', ack), 'closed build 1'], ack)
         pristine = validate(path)
-        assert set(store.iterdir()) == {path, store/'writer'}
+        assert set(store.iterdir()) == {path, store/'writer', store/'standby'}
+        assert validate(store/'standby') == pristine
         path.write_bytes(pristine + pristine[:19])
         with channels(engine, ir, grant) as (c, _, root):
             c.expect('members g', ['member g build 0'])
