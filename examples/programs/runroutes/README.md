@@ -22,14 +22,14 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 23 for snapshots, routing, comparison, publication,
+stage number from 1 to 24 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
 are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 23
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 23
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 24
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 24
 ```
 
 ## Snapshot
@@ -441,3 +441,15 @@ match permits resumption. A stale or weak validator, or an unsupported
 date, returns the full representation. Process If-None-Match first.
 After refresh a pinned prior view can still return 206. A 404 after
 eviction requires a fresh request. Never append a 200 body to a prefix.
+
+## Cached partial writes
+
+Use the download command with `--entry cached_download` and add
+`--grant timer --grant peer="127.0.0.1:$PORT"` for the same Cache Log
+writer. The name selects caching only. No speedup is measured. Verify
+the whole object before slicing. An outstanding range owns its selected
+bytes and headers across refresh. This entry writes at most 64 bytes
+per 206 turn. GET /cache wraps normal counters in `cache`, with
+`partial` for unfinished 206 writes and `overlap` for refreshes during
+those writes. The check requires two such refreshes before finishing
+the old response, then compares both stored objects with the archive.

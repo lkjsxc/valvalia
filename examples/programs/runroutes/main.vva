@@ -79,5 +79,10 @@ pub fn publish(root: ReadDirectory, mut state: Directory, mut args: Arguments,
 
 pub fn download(output: Stdout, root: ReadDirectory, listener: Listener,
     clock: Clock, ready: Readiness, stop: Stop) {
-    transfer::serve(output, root, listener, clock, ready, stop);
+    transfer::serve(output, root, listener, clock, ready, stop, None);
+}
+
+pub fn cached_download(output: Stdout, root: ReadDirectory, listener: Listener,
+    clock: Clock, ready: Readiness, stop: Stop, peer: Connector, timer: Clock) {
+    transfer::serve(output, root, listener, clock, ready, stop, Some(cache::open(peer, timer)));
 }

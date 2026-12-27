@@ -158,3 +158,50 @@ def resume(c, engine, ir):
             c.fetch(port, "/refresh", dict(generation=3), "POST")
             c.verify(get(c, port, pin, fields), expected(1, b"", 404))
             c.verify(get(c, port, LOG, fields), expected(3, data[3]))
+
+
+def partial(c, engine, ir, peer):
+    import time
+    import check_cache as cache
+
+    def wait_idle(port):
+        until = time.monotonic()+c.TIMEOUT
+        while time.monotonic() < until:
+            counts = cache.stats(c, port)
+            if not counts["cache"]["pending"]:
+                return counts
+            time.sleep(0.02)
+        raise AssertionError("cache did not drain")
+
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        store = Path(tmp)/"store"
+        store.mkdir()
+        root = Path(tmp)/"root"
+        root.mkdir()
+        data = {1: bytes(range(256))*16, 2: b"y"*4096, 3: b"z"*4096}
+        for n, value in data.items():
+            runs = sample(n)
+            runs["r7"][3]["log"] = value
+            c.generation(root, n, runs)
+        c.publish(root, 1)
+        with cache.writer(c, peer, engine, store) as upstream, c.server(
+                ir, engine, root, download=True, peer=upstream, publishing=True) as port:
+            c.verify(get(c, port, LOG, []), expected(1, data[1]))
+            c.verify(wait_idle(port)["cache"]["hits"], 1)
+            with c.connect(port) as conn:
+                conn.sendall(f"GET {LOG} HTTP/1.1\r\nHost: localhost\r\nRange: bytes=1-\r\n\r\n".encode())
+                with http.client.HTTPResponse(conn) as response:
+                    response.begin()
+                    prefix = response.read(10)
+                    counts = cache.stats(c, port)
+                    c.verify((counts["partial"], counts["cache"]["served"]), (1, 1))
+                    for n in (2, 3):
+                        c.publish(root, n)
+                        c.fetch(port, "/refresh", dict(generation=n), "POST")
+                    c.verify(cache.stats(c, port)["overlap"], 2)
+                    c.verify(get(c, port, LOG, []), expected(3, data[3]))
+                    c.verify((response.status, dict(response.getheaders()), prefix+response.read()),
+                             expected(1, data[1], 206, (1, 4096)))
+            c.verify(wait_idle(port)["partial"], 0)
+            for n in (1, 3):
+                c.verify(cache.raw(c, upstream, cache.command(b"GET", f"{n}/r7/log".encode())), cache.bulk(data[n]))

@@ -8,6 +8,9 @@ use crate::answer::Answer;
 use crate::{admission, dispatch, generations, ranges, registry};
 
 struct Server {
+    cache: Option<crate::cache::Cache>,
+    in_flight: usize,
+    reloads_during_write: usize,
     windows: crate::windows::Windows,
     store: Store,
     table: Table<Action>,
@@ -41,9 +44,18 @@ impl Server {
         };
         let current = self.store.current.number;
         let answer = match hit.route.id {
+            Action::Cache => {
+                let Some(cache) = &self.cache else { return ranges::error("404 Not Found"); };
+                Answer::Json(format!("{{\"cache\":{},\"partial\":{},\"overlap\":{}}}",
+                    cache.stats(), self.in_flight, self.reloads_during_write))
+            }
             Action::Refresh => {
                 if self.store.prepare().is_err() || self.store.commit().is_err() {
                     return ranges::error("400 Bad Request");
+                }
+                if let Some(cache) = self.cache.as_mut() { cache.invalidate(); }
+                if self.in_flight != 0usize {
+                    self.reloads_during_write = self.reloads_during_write.saturating_add(1usize);
                 }
                 Answer::Json(format!("{{\"generation\":{}}}", self.store.current.number))
             }
@@ -53,8 +65,13 @@ impl Server {
             _ => Answer::Error(404u16),
         };
         match answer {
-            Answer::Bytes(data) => {
+            Answer::Bytes(mut data) => {
                 let id = admission::pin(&request.query).unwrap_or(current);
+                if !request.head && id == current {
+                    if let Some(cache) = self.cache.as_mut() {
+                        data = cache.retrieve(id, hit.captures[0usize], hit.captures[1usize], data);
+                    }
+                }
                 ranges::artifact(&conditions, id, hit.captures[0usize], hit.captures[1usize],
                     &data, request.head)
             }
@@ -68,6 +85,7 @@ impl Server {
 
 struct Client {
     subscriber: String,
+    partial: bool,
     socket: File,
     request: Vec<u8>,
     output: Vec<u8>,
@@ -104,12 +122,19 @@ impl Client {
             }
             self.expires = now.saturating_add(15_000_000_000usize);
         }
-        let quota = if self.subscriber.is_empty() { 4096usize } else { 64usize };
+        let quota = if !self.subscriber.is_empty() || (server.cache.is_some()
+            && self.output.starts_with(b"HTTP/1.1 206 ")) { 64usize } else { 4096usize };
         let end = (self.sent + quota).min(self.output.len());
         let n = self.socket.write(&self.output[self.sent..end])?;
         self.sent += n;
         if n == 0usize { return Ok(false); }
-        if self.sent != self.output.len() { return Ok(true); }
+        if self.sent != self.output.len() {
+            if !self.partial && self.output.starts_with(b"HTTP/1.1 206 ") {
+                self.partial = true;
+                server.in_flight += 1usize;
+            }
+            return Ok(true);
+        }
         if self.subscriber.is_empty() { return Ok(false); }
         server.windows.written(&self.subscriber);
         self.output.clear();
@@ -120,10 +145,10 @@ impl Client {
 }
 
 pub fn serve(mut output: Stdout, root: ReadDirectory, mut listener: Listener,
-    mut clock: Clock, mut ready: Readiness, mut stop: Stop) {
+    mut clock: Clock, mut ready: Readiness, mut stop: Stop, cache: Option<crate::cache::Cache>) {
     let Ok(store) = generations::open(root) else { return; };
     if store.current.number == 0usize { return; }
-    let mut server = Server { store, windows: crate::windows::open(), table: registry::build().unwrap() };
+    let mut server = Server { store, cache, in_flight: 0usize, reloads_during_write: 0usize, windows: crate::windows::open(), table: registry::build().unwrap() };
     listener.set_nonblocking(true).unwrap();
     ready.watch_listener(&mut listener, 0usize).unwrap();
     ready.watch_stop(&mut stop, 1usize).unwrap();
@@ -137,10 +162,13 @@ pub fn serve(mut output: Stdout, root: ReadDirectory, mut listener: Listener,
             output.write(format!("stopping {now}\nstopped\n").as_bytes());
             return;
         }
+        if let Some(cache) = server.cache.as_mut() {
+            cache.tick(server.store.current.number);
+        }
         if let Ok(mut socket) = listener.accept_nodelay() {
             if clients.len() < 8usize && socket.set_nonblocking(true).is_ok() {
                 clients.push(Client {
-                    subscriber: String::new(), socket, request: Vec::new(), output: Vec::new(), sent: 0usize,
+                    subscriber: String::new(), partial: false, socket, request: Vec::new(), output: Vec::new(), sent: 0usize,
                     expires: now.saturating_add(15_000_000_000usize),
                 });
             }
@@ -151,6 +179,7 @@ pub fn serve(mut output: Stdout, root: ReadDirectory, mut listener: Listener,
                 Ok(true) | Err(11i64) => i += 1usize,
                 _ => {
                     let gone = clients.remove(i);
+                    if gone.partial { server.in_flight -= 1usize; }
                     server.windows.remove(&gone.subscriber);
                 }
             }

@@ -117,8 +117,10 @@ def server(ir, engine, root, *, publishing=False, peer=None, width=1, download=F
     before = contents(root)
     args = command(ir, engine, root) + ["--grant", f"threads={width}"]
     if download:
-        args = command(ir, engine, root)[:-2] + ["--entry", "download"]
-    if peer is not None:
+        args = command(ir, engine, root)[:-2] + ["--entry", "download" if peer is None else "cached_download"]
+        if peer is not None:
+            args.extend(["--grant", f"peer=127.0.0.1:{peer}", "--grant", "timer"])
+    elif peer is not None:
         args.extend(["--entry", "cached", "--grant", f"peer=127.0.0.1:{peer}", "--grant", "timer"])
     with subprocess.Popen(args, stdout=subprocess.PIPE,
                           start_new_session=True) as proc:
@@ -1054,12 +1056,14 @@ def run(engine, stage):
         check_deploy.deployment(c, engine, archive, peer)
     if stage >= 23:
         check_download.resume(c, engine, download)
+    if stage >= 24:
+        check_download.partial(c, engine, emit(HERE, function="cached_download"), peer)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 24))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 25))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)
