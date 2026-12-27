@@ -1,0 +1,7 @@
+mod kernel;
+
+fn main() -> i32 {
+    let readings = [1u8, 2, 3];
+    let weights = [-1i8, 0, 1];
+    kernel::score(&readings[..3], &weights[..2])
+}

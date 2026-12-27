@@ -1,0 +1,53 @@
+mod kernel;
+
+fn scan(readings: &[u8], weights: &[i8]) -> String {
+    let width = weights.len();
+    if width > readings.len() {
+        return String::from("[] | none");
+    }
+
+    let mut scores: Vec<i32> = Vec::new();
+    let mut peak = 0usize;
+    for start in 0usize..=readings.len() - width {
+        let value = kernel::score(&readings[start..start + width], weights);
+        scores.push(value);
+        if value > scores[peak] {
+            peak = start;
+        }
+    }
+    format!("{scores:?} | {peak}")
+}
+
+fn pulse(line: &str) -> Option<String> {
+    let (signal, template) = line.split_once('|')?;
+    let mut readings: Vec<u8> = Vec::new();
+    let mut weights: Vec<i8> = Vec::new();
+    for token in signal.split_ascii_whitespace() {
+        if readings.len() == 256 { return None; }
+        readings.push(token.parse::<u8>().ok()?);
+    }
+    for token in template.split_ascii_whitespace() {
+        if weights.len() == 33 { return None; }
+        weights.push(token.parse::<i8>().ok()?);
+    }
+    if readings.is_empty() || weights.is_empty() { return None; }
+    Some(scan(&readings, &weights))
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        out.write(b"invalid batch\n");
+        return;
+    };
+    if text.lines().count() > 32 {
+        out.write(b"invalid batch\n");
+        return;
+    }
+    for line in text.lines() {
+        match pulse(line) {
+            Some(result) => out.write(format!("{result}\n").as_bytes()),
+            None => out.write(b"invalid\n"),
+        }
+    }
+}
