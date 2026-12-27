@@ -3,7 +3,6 @@ use crate::book::Book;
 use crate::csv;
 use crate::expression::Value;
 use crate::ranges::Rect;
-use crate::reader::Reader;
 
 pub fn displayed(book: &Book, id: usize, value: Value) -> String {
     match value {
@@ -25,7 +24,7 @@ pub fn displayed(book: &Book, id: usize, value: Value) -> String {
 pub fn rectangle(book: &Book, rect: Rect, typed: bool, out: &mut String) {
     for i in 0..rect.len() {
         let id = rect.member(i);
-        let value = book.read(id);
+        let value: Value = crate::reader::fetch(book, id);
         if typed {
             out.push_str(&name(id));
             out.push(',');

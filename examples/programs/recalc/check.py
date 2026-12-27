@@ -82,11 +82,14 @@ def line(*fields):
 
 
 def address(x, y):
-    return chr(65 + x) + str(y + 1)
+    prefix = "PLAN!" if y >= 64 else ""
+    return prefix + chr(65 + x) + str(y % 64 + 1)
 
 
 def pos(key):
-    return int(key[1:]) - 1, ord(key[0]) - 65
+    offset = 64 if key.startswith("PLAN!") else 0
+    key = key.split("!")[-1]
+    return offset + int(key[1:]) - 1, ord(key[0]) - 65
 
 
 def members(a, b):
@@ -199,16 +202,17 @@ def fresh(book):
     return graph, cache
 
 
-def snapshot(book, width, height):
+def snapshot(book, width, height, offset=0):
     _, values = fresh(book)
-    end = address(width - 1, height - 1)
-    command = f"DUMP,A1:{end}\nCSV,A1:{end}\n"
+    end = address(width - 1, offset + height - 1)
+    first = address(0, offset)
+    command = f"DUMP,{first}:{end}\nCSV,{first}:{end}\n"
     dump = ""
     table = ""
     for y in range(height):
         row = []
         for x in range(width):
-            key = address(x, y)
+            key = address(x, y + offset)
             tag, value = values.get(key, BLANK)
             dump += line(key, tag, value)
             row.append(value)
@@ -279,8 +283,12 @@ def reverse_edges(graph):
     return reverse
 
 
-def audit(book, width, height, roots):
+def audit(book, width, height, roots, plan=False):
     commands, expected = snapshot(book, width, height)
+    if plan:
+        query, output = snapshot(book, width, height, 64)
+        commands += query
+        expected += output
     graph, _ = fresh(book)
     reverse = reverse_edges(graph)
     visited = reach(reverse, roots)
@@ -294,7 +302,10 @@ def audit(book, width, height, roots):
     expected += line("CYCLES", len(groups))
     for group in sorted(groups, key=lambda g: pos(g[0])):
         expected += line("GROUP", *group)
-    for cell in members("A1", address(width - 1, height - 1)):
+    cells = members("A1", address(width - 1, height - 1))
+    if plan:
+        cells += members("PLAN!A1", address(width - 1, height + 63))
+    for cell in cells:
         commands += line("DEPS", cell)
         expected += line("DEPS", *sorted(graph.get(cell, ()), key=pos))
     return commands, expected
@@ -370,6 +381,51 @@ def mutation(good, engine):
         raise AssertionError("oracle accepted omitted range edge")
 
 
+def third():
+    # Specify the expected input cells by row/column, independently of the
+    # reference syntax and copy algorithm in the program.
+    book = {"B1": 2, "C1": 4, "A2": 3, "A3": 5,
+            "B2": ("*", ref("A2"), ref("B1"))}
+    data = "IMPORT,3\n,2,4\n3,=$A2*B$1\n5\n"
+    expected = "OK,0\n"
+    steps = [
+        ("COPY,0,B2,C2", {"C2": ("*", ref("A2"), ref("C1"))}),
+        ("COPY,1,B2:C2,B3", {"B3": ("*", ref("A3"), ref("B1")),
+                              "C3": ("*", ref("A3"), ref("C1"))}),
+        ("SET,2,PLAN!A1,=SUM(STOCK!B2:C3)", {"PLAN!A1": ("SUM", "B2", "C3")}),
+        ("SET,3,PLAN!B1,=STOCK!$B$2", {"PLAN!B1": ref("B2")}),
+        ("COPY,4,PLAN!B1,PLAN!C1", {"PLAN!C1": ref("B2")}),
+        ("SET,5,PLAN!A2,=A1+B1", {"PLAN!A2": ("+", ref("PLAN!A1"), ref("PLAN!B1"))}),
+        ("SET,6,A2,7", {"A2": 7}),
+        ("COPY,7,B2,A1", {"A1": ("*", ref("A1"), ref("A1"))}),
+        ("COPY,8,A2:C3,PLAN!A2", {
+            "PLAN!" + k: (book[k] if k.startswith("A") else
+                          ("*", ref("PLAN!A" + k[1]), ref("PLAN!" + k[0] + "1")))
+            for k in members("A2", "C3")}),
+    ]
+    steps[-1][1]["PLAN!A2"] = 7
+    for version, (command, updates) in enumerate(steps, 1):
+        book.update(updates)
+        query, answer = audit(book, 3, 3, updates, True)
+        data += command + "\n" + query
+        expected += line("OK", version) + answer
+        if version == 6:
+            data += "PATH,PLAN!A2,A2\nUSERS,A2\nPATH,A2,PLAN!A1\n"
+            expected += ("PATH,PLAN!A2,PLAN!A1,B2,A2\n"
+                         "USERS,B2,C2,PLAN!A1,PLAN!B1,PLAN!C1,PLAN!A2\nPATH\n")
+    yield data, expected
+    yield ("IMPORT,1\n1,2,3,4\nCOPY,0,A1:C1,B1\nCSV,A1:D1\n"
+           "COPY,1,B1:D1,A1\nCSV,A1:D1\nCOPY,2,A1:D1,Z64\n",
+           "OK,0\nOK,1\n1,1,2,3\nOK,2\n1,2,3,3\nERR,BOUNDS\n")
+    yield ("IMPORT,1\n3,=A1,=SUM(A1:B1)\nCOPY,0,B1:C1,A1\nDUMP,A1:C1\n"
+           "COPY,1,A1:B1,A2\nDUMP,A2:B2\n",
+           "OK,0\nOK,1\nA1,E,#REF\nB1,E,#REF\nC1,E,#DEP\nOK,2\nA2,E,#REF\nB2,E,#REF\n")
+    yield ("IMPORT,1\n5,5,=A1,=C1\nSET,0,C1,=B1\nCSV,A1:D1\nVISITS\n"
+           "USERS,A1\nUSERS,B1\nPATH,D1,B1\nSET,1,A1,9\nVISITS\nSET,2,B1,4\nVISITS\n",
+           "OK,0\nOK,1\n5,5,5,5\nVISITS,C1,D1\nUSERS\nUSERS,C1,D1\nPATH,D1,C1,B1\n"
+           "OK,2\nVISITS,A1\nOK,3\nVISITS,B1,C1,D1\n")
+
+
 def compare(ir, engine, cases):
     data = "".join(pair[0] for pair in cases)
     expected = "".join(pair[1] for pair in cases)
@@ -385,7 +441,7 @@ def compare(ir, engine, cases):
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = cli.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE, "recalc")
@@ -393,7 +449,10 @@ def main():
     if args.through >= 2:
         cases.extend(second())
         mutation(ir, args.engine)
-    count = compare(ir, args.engine, cases)
+    if args.through >= 3:
+        cases.extend(third())
+    count = sum(compare(ir, args.engine, cases[start:start+5])
+                for start in range(0, len(cases), 5))
     brand(args.engine)
     print(f"PASS {args.engine} through {args.through}, {len(cases)} cases, {count} records, brand pair")
 

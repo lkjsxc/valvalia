@@ -11,7 +11,7 @@ pub struct LexError {
 }
 
 fn letter(b: u8) -> bool {
-    b.is_ascii_uppercase()
+    b.is_ascii_uppercase() || b == b'$' || b == b'!' || b == b'#'
 }
 
 pub fn scan(text: &str) -> Result<Vec<Token<'_>>, LexError> {

@@ -100,3 +100,12 @@ impl Reader<Value> for Book {
         }
     }
 }
+
+impl Reader<String> for Book {
+    fn read(&self, id: usize) -> String {
+        match self.cell(id) {
+            None => String::new(),
+            Some(cell) => cell.raw.clone(),
+        }
+    }
+}

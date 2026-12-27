@@ -15,6 +15,8 @@ mod marks;
 mod schedule;
 mod transactions;
 mod explain;
+mod copying;
+mod trace;
 
 use address::{HEIGHT, WIDTH};
 use book::Book;
@@ -79,6 +81,15 @@ fn session(text: &str) -> String {
                 Err(reason) => out.push_str(&format!("ERR,{}\n", reason)),
             }
             at += count;
+        } else if command == "COPY" && args.len() == 4 {
+            match copying::copy(&mut book, &args) {
+                Ok(()) => out.push_str(&format!("OK,{}\n", book.version)),
+                Err(reason) => out.push_str(&format!("ERR,{}\n", reason)),
+            }
+        } else if command == "USERS" && args.len() == 2 {
+            explain::users(&book, &args[1], &mut out);
+        } else if command == "PATH" && args.len() == 3 {
+            explain::path(&book, &args[1], &args[2], &mut out);
         } else if command == "SET" && args.len() == 4 {
             match transactions::set(&mut book, &args) {
                 Ok(()) => out.push_str(&format!("OK,{}\n", book.version)),

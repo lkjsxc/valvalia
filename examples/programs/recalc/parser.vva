@@ -59,11 +59,23 @@ impl<'t, 'a> Parser<'t, 'a> {
     fn fold(&mut self, kind: Aggregate) -> Result<(), ParseError> {
         self.expect("(")?;
         let a = self.take()?;
-        let first = reference(a.text, self.page).ok_or(invalid(a.at))?;
         self.expect(":")?;
         let b = self.take()?;
-        let last = reference(b.text, self.page).ok_or(invalid(b.at))?;
         self.expect(")")?;
+        let first = reference(a.text, self.page);
+        let page = match first {
+            Some(addr) => crate::address::sheet(addr.id),
+            None if a.text == "#REF!" => self.page,
+            None => return Err(invalid(a.at)),
+        };
+        let last = reference(b.text, page);
+        if last.is_none() && b.text != "#REF!" { return Err(invalid(b.at)); }
+        if first.is_none() || last.is_none() {
+            self.code.push(Op::Literal(Value::Reference));
+            return Ok(());
+        }
+        let first = first.unwrap();
+        let last = last.unwrap();
         let rect = between(first.id, last.id).ok_or(invalid(b.at))?;
         self.code.push(Op::Fold(kind, rect));
         Ok(())
@@ -88,6 +100,7 @@ impl<'t, 'a> Parser<'t, 'a> {
                     self.code.push(Op::Negate);
                 }
             }
+            "#REF!" => self.code.push(Op::Literal(Value::Reference)),
             "SUM" => self.fold(Aggregate::Sum)?,
             "MIN" => self.fold(Aggregate::Min)?,
             "MAX" => self.fold(Aggregate::Max)?,

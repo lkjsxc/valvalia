@@ -25,3 +25,28 @@ pub fn dependencies(book: &Book, text: &str, out: &mut String) {
         None => out.push_str("DEPS\n"),
     }
 }
+
+pub fn users(book: &Book, text: &str, out: &mut String) {
+    let Some(addr) = reference(text, 0) else {
+        out.push_str("ERR,ADDRESS\n");
+        return;
+    };
+    let roots = [addr.id];
+    let mut set = crate::dirty::affected(&book.reverse, &roots);
+    set.queue.retain(|id| *id != addr.id);
+    set.queue.sort();
+    list(out, "USERS", &set.queue);
+}
+
+pub fn path(book: &Book, from: &str, to: &str, out: &mut String) {
+    let Some(first) = reference(from, 0) else {
+        out.push_str("ERR,ADDRESS\n");
+        return;
+    };
+    let Some(last) = reference(to, 0) else {
+        out.push_str("ERR,ADDRESS\n");
+        return;
+    };
+    let ids = crate::trace::path(book, first.id, last.id);
+    list(out, "PATH", &ids);
+}
