@@ -1,0 +1,16 @@
+mod linker;
+use linker::{Action, Draft, Hole};
+use std::arena::Arena;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Kind;
+
+pub fn main() {
+    let mut a: Arena<Draft<Kind>, Kind> = Arena::new();
+    let mut b: Arena<Draft<Kind>, Kind> = Arena::new();
+    let edge = linker::create(&mut a, Action::Jump);
+    let local = linker::create(&mut a, Action::Accept);
+    let foreign = linker::create(&mut b, Action::Accept);
+    linker::link(&mut a, Hole { state: edge, second: false }, local);
+    assert!(a.get(&edge).unwrap().first.unwrap() == local);
+}

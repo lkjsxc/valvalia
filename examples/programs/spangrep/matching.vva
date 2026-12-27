@@ -1,31 +1,62 @@
-use crate::classes::Class;
+use crate::graph::Machine;
+use crate::states::{self, Closure, Frontier};
 
 pub struct Span<'a> {
     pub start: usize,
     pub bytes: &'a [u8],
 }
 
-fn follows(path: &[Class], text: &[u8], start: usize) -> bool {
-    for i in 0..path.len() {
-        if !path[i].accepts(text[start + i]) {
-            return false;
+pub struct Hits<'a> {
+    pub selected: bool,
+    pub spans: Vec<Span<'a>>,
+}
+
+struct Search {
+    closure: Closure,
+    current: Frontier,
+    next: Frontier,
+}
+
+impl Search {
+    fn longest(&mut self, m: &Machine, text: &[u8], start: usize) -> Option<usize> {
+        self.closure.start(m, start == 0, start == text.len(), &mut self.current);
+        let mut best = None;
+        if m.facts.nullable && self.current.accepting {
+            best = Some(start);
         }
+        let mut pos = start;
+        while pos < text.len() && !self.current.active.is_empty() {
+            let b = text[pos];
+            pos += 1;
+            self.closure.step(m, &self.current, b, pos == text.len(), &mut self.next);
+            if self.next.accepting {
+                best = Some(pos);
+            }
+            std::mem::swap(&mut self.current, &mut self.next);
+        }
+        best
     }
-    true
 }
 
 #[authority()]
-pub fn find<'a>(path: &[Class], text: &'a [u8]) -> Vec<Span<'a>> {
-    let mut spans = Vec::new();
+pub fn find<'a>(m: &Machine, text: &'a [u8]) -> Hits<'a> {
+    let mut search = Search {
+        closure: states::scratch(m.facts.states),
+        current: states::empty(),
+        next: states::empty(),
+    };
+    let mut hits = Hits { selected: false, spans: Vec::new() };
     let mut start = 0;
-    while !path.is_empty() && start + path.len() <= text.len() {
-        if follows(path, text, start) {
-            let end = start + path.len();
-            spans.push(Span { start, bytes: &text[start..end] });
-            start = end;
-        } else {
-            start += 1;
+    while start + m.facts.minimum <= text.len() {
+        if let Some(end) = search.longest(m, text, start) {
+            hits.selected = true;
+            if end > start {
+                hits.spans.push(Span { start, bytes: &text[start..end] });
+                start = end;
+                continue;
+            }
         }
+        start += 1;
     }
-    spans
+    hits
 }

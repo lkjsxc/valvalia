@@ -1,0 +1,165 @@
+use std::arena::{Arena, Handle};
+use crate::analysis::{self, Facts};
+use crate::classes::Class;
+use crate::diagnostics::PatternError;
+use crate::grammar;
+use crate::linker::{self, Action, Draft, Hole};
+use crate::syntax::{Bounds, Expr, Tree};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Kind;
+
+type Key = Handle<Kind>;
+
+struct Builder {
+    states: Arena<Draft<Kind>, Kind>,
+    order: Vec<Key>,
+}
+
+struct Fragment {
+    entry: Key,
+    pending: Vec<Hole<Kind>>,
+}
+
+pub struct Machine {
+    pub start: usize,
+    pub facts: Facts,
+    pub classes: Vec<Class>,
+    pub actions: Vec<Action>,
+    pub first: Vec<u16>,
+    pub second: Vec<u16>,
+}
+
+impl Builder {
+    fn add(&mut self, action: Action) -> Key {
+        let key = linker::create(&mut self.states, action);
+        // Append only. A handle's slot is also its index in emission order.
+        assert!(key.index() == self.order.len());
+        self.order.push(key);
+        key
+    }
+
+    fn leaf(&mut self, action: Action) -> Fragment {
+        let entry = self.add(action);
+        let mut pending = Vec::new();
+        pending.push(Hole { state: entry, second: false });
+        Fragment { entry, pending }
+    }
+
+    fn concatenate(&mut self, left: Fragment, right: Fragment) -> Fragment {
+        linker::patch(&mut self.states, left.pending, right.entry);
+        Fragment { entry: left.entry, pending: right.pending }
+    }
+
+    fn branch(&mut self, left: Fragment, right: Fragment) -> Fragment {
+        let entry = self.add(Action::Fork);
+        let a = Hole { state: entry, second: false };
+        let b = Hole { state: entry, second: true };
+        linker::link(&mut self.states, a, left.entry);
+        linker::link(&mut self.states, b, right.entry);
+        let mut pending = left.pending;
+        for hole in right.pending {
+            pending.push(hole);
+        }
+        Fragment { entry, pending }
+    }
+
+    fn bypass(&mut self, entry: Key) -> Key {
+        let fork = self.add(Action::Fork);
+        let hole = Hole { state: fork, second: false };
+        linker::link(&mut self.states, hole, entry);
+        fork
+    }
+
+    fn optional(&mut self, body: Fragment) -> Fragment {
+        let entry = self.bypass(body.entry);
+        let mut pending = body.pending;
+        pending.push(Hole { state: entry, second: true });
+        Fragment { entry, pending }
+    }
+
+    fn cyclic(&mut self, body: Fragment, mandatory: bool) -> Fragment {
+        let fork = self.bypass(body.entry);
+        linker::patch(&mut self.states, body.pending, fork);
+        let mut pending = Vec::new();
+        pending.push(Hole { state: fork, second: true });
+        let entry = if mandatory { body.entry } else { fork };
+        Fragment { entry, pending }
+    }
+
+    fn repeat(&mut self, tree: &Tree, child: usize, bounds: Bounds) -> Fragment {
+        let max = match bounds.max {
+            None => {
+                let body = self.build(tree, child);
+                return self.cyclic(body, bounds.min == 1);
+            }
+            Some(0) => return self.leaf(Action::Jump),
+            Some(n) => n,
+        };
+        let mut result = self.build(tree, child);
+        if bounds.min == 0 {
+            result = self.optional(result);
+        }
+        for i in 1..max {
+            let mut next = self.build(tree, child);
+            if i >= bounds.min {
+                next = self.optional(next);
+            }
+            result = self.concatenate(result, next);
+        }
+        result
+    }
+
+    fn build(&mut self, tree: &Tree, index: usize) -> Fragment {
+        match tree.nodes[index].expr {
+            Expr::Empty => self.leaf(Action::Jump),
+            Expr::Begin => self.leaf(Action::Begin),
+            Expr::End => self.leaf(Action::End),
+            Expr::Byte(class) => self.leaf(Action::Consume(class)),
+            Expr::Sequence(a, b) => {
+                let left = self.build(tree, a);
+                let right = self.build(tree, b);
+                self.concatenate(left, right)
+            }
+            Expr::Choice(a, b) => {
+                let left = self.build(tree, a);
+                let right = self.build(tree, b);
+                self.branch(left, right)
+            }
+            Expr::Repeat(child, bounds) => self.repeat(tree, child, bounds),
+        }
+    }
+
+    fn finish(&mut self, tree: Tree, root: Fragment, facts: Facts) -> Machine {
+        let accept = self.add(Action::Accept);
+        linker::patch(&mut self.states, root.pending, accept);
+        assert!(self.order.len() == facts.states);
+        let mut actions = Vec::new();
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+        for key in &self.order {
+            let state = self.states.get(key).unwrap();
+            actions.push(state.action);
+            let a = match state.action {
+                Action::Accept => 0,
+                _ => state.first.unwrap().index(),
+            };
+            let b = match state.action {
+                Action::Fork => state.second.unwrap().index(),
+                _ => 0,
+            };
+            first.push(a as u16);
+            second.push(b as u16);
+        }
+        Machine { start: root.entry.index(), facts, classes: tree.classes, actions, first, second }
+    }
+}
+
+#[authority()]
+pub fn compile(p: &[u8]) -> Result<Machine, PatternError> {
+    let tree = grammar::parse(p)?;
+    let facts = analysis::analyze(&tree)?;
+    let mut builder = Builder { states: Arena::new(), order: Vec::new() };
+    let root = builder.build(&tree, tree.root());
+    Ok(builder.finish(tree, root, facts))
+}

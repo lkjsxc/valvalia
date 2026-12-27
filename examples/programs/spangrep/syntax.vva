@@ -1,0 +1,52 @@
+// Children are indices into the already parsed prefix. Each occurrence of
+// a repetition has just one subtree, even when expansion would be enormous.
+use crate::classes::Class;
+
+#[derive(Clone, Copy)]
+pub enum Expr {
+    Empty,
+    Begin,
+    End,
+    Byte(usize),
+    Sequence(usize, usize),
+    Choice(usize, usize),
+    Repeat(usize, Bounds),
+}
+
+#[derive(Clone, Copy)]
+pub struct Bounds {
+    pub min: usize,
+    pub max: Option<usize>,
+}
+
+pub struct Node {
+    pub expr: Expr,
+    pub at: usize,
+}
+
+pub struct Tree {
+    pub nodes: Vec<Node>,
+    pub classes: Vec<Class>,
+}
+
+pub fn new() -> Tree {
+    Tree { nodes: Vec::new(), classes: Vec::new() }
+}
+
+impl Tree {
+    pub fn add(&mut self, expr: Expr, at: usize) -> usize {
+        let index = self.nodes.len();
+        self.nodes.push(Node { expr, at });
+        index
+    }
+
+    pub fn byte(&mut self, set: Class, at: usize) -> usize {
+        let index = self.classes.len();
+        self.classes.push(set);
+        self.add(Expr::Byte(index), at)
+    }
+
+    pub fn root(&self) -> usize {
+        self.nodes.len() - 1
+    }
+}

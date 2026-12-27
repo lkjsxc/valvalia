@@ -1,3 +1,8 @@
+mod analysis;
+mod graph;
+mod linker;
+mod states;
+mod syntax;
 mod classes;
 mod cursor;
 mod diagnostics;
@@ -12,7 +17,7 @@ use lines::Lines;
 use stream::Stream;
 
 fn scan(src: &mut Stream, out: &mut Stdout, lines: &mut Lines, p: &[u8]) -> Result<(), Fault> {
-    let path = grammar::compile(p)?;
+    let path = graph::compile(p)?;
     let mut count = 0;
     loop {
         let base = lines.offset;
@@ -20,12 +25,12 @@ fn scan(src: &mut Stream, out: &mut Stdout, lines: &mut Lines, p: &[u8]) -> Resu
             Some(line) => line,
             None => break,
         };
-        let spans = matching::find(&path, &text);
-        if !spans.is_empty() || path.is_empty() {
+        let hits = matching::find(&path, &text);
+        if hits.selected {
             count += 1;
             out.write(format!("S:{}\n", lines.number).as_bytes());
         }
-        for span in spans {
+        for span in hits.spans {
             let at = base + span.start;
             out.write(format!("M:{}:{}:{}:", lines.number, at, at + span.bytes.len()).as_bytes());
             out.write(span.bytes);

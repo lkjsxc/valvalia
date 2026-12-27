@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 1
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 2
 done
 ```
 
@@ -23,3 +23,26 @@ and lines to 4096 bytes before LF. For multiple searches send `cases` LF,
 then for each search the decimal byte length of the log and the pattern as
 two LF-terminated lines followed by exactly that many log bytes. End with an
 empty length line.
+
+## Expression grammar
+
+A branch is a sequence of atoms. Separate branches by `|`, and group
+branches with parentheses. Empty branches are allowed. Quantify one atom
+or group with `?`, `*`, `+` or `{m,n}`, with both decimal bounds present
+and 0 ≤ m ≤ n ≤ 16. Only an outer branch can start with `^` or end with
+`$`. For example, `^a|b$` anchors each branch separately. Use
+`^(a|b)$` to anchor both ends. A zero-width match selects a line and emits
+no span. At each earliest start keep the greatest accepting end across
+all alternatives, then resume there after a nonempty match.
+
+Escape one of `.^$*+?()[]{}|\` with a backslash for a literal.
+In brackets a leading caret negates, an initial closing bracket represents
+itself and a hyphen is literal at either edge. Brackets exclude backslashes,
+nested opening brackets and hyphen range endpoints. There are no captures,
+backreferences, locale classes or multiline expressions.
+
+Nesting stops at 16 groups and the expanded graph at 2048 states including
+accept. The postorder syntax tree gives a capped expansion count and minimum
+length before any graph is built. Arena handles join fragment exits to
+entries. An append-only builder freezes into owned transition arrays. A
+worklist marks each reachable state once per closure, even for nullable loops.
