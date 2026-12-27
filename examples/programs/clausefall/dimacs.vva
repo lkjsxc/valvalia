@@ -1,0 +1,62 @@
+pub struct Formula {
+    pub vars: usize,
+    pub clauses: Vec<Vec<i32>>,
+}
+
+pub enum Syntax {
+    Header,
+    Number,
+    Literal,
+    Count,
+}
+
+fn count(field: Option<&str>) -> Result<usize, Syntax> {
+    field.ok_or(Syntax::Header)?.parse::<usize>().map_err(|_| Syntax::Number)
+}
+
+// Accept line breaks inside a clause and several clauses on a line.
+// Drop tautologies and duplicate literals before installing watches.
+pub fn parse(text: &str) -> Result<Formula, Syntax> {
+    let mut f = Formula { vars: 0, clauses: Vec::new() };
+    let mut header = false;
+    let mut left = 0usize;
+    let mut pending: Vec<i32> = Vec::new();
+    let mut tautology = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('c') { continue; }
+        let mut words = line.split_whitespace();
+        if !header {
+            if words.next() != Some("p") || words.next() != Some("cnf") {
+                return Err(Syntax::Header);
+            }
+            f.vars = count(words.next())?;
+            left = count(words.next())?;
+            if words.next().is_some() || f.vars > 4096 || left > 100000 {
+                return Err(Syntax::Header);
+            }
+            header = true;
+            continue;
+        }
+        for word in words {
+            let lit = word.parse::<i32>().map_err(|_| Syntax::Number)?;
+            if lit == 0 {
+                if left == 0 { return Err(Syntax::Count); }
+                left -= 1;
+                if !tautology { f.clauses.push(pending); }
+                pending = Vec::new();
+                tautology = false;
+            } else {
+                if lit < -(f.vars as i32) || lit > f.vars as i32 { return Err(Syntax::Literal); }
+                if pending.contains(&-lit) { tautology = true; }
+                if !pending.contains(&lit) { pending.push(lit); }
+            }
+        }
+    }
+    if !header || left != 0 || !pending.is_empty() { return Err(Syntax::Count); }
+    Ok(f)
+}
+
+pub fn var(lit: i32) -> usize {
+    if lit < 0 { (-lit) as usize } else { lit as usize }
+}

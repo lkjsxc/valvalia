@@ -1,0 +1,33 @@
+mod dimacs;
+mod solver;
+
+enum Error { Input(dimacs::Syntax) }
+
+impl From<dimacs::Syntax> for Error {
+    fn from(value: dimacs::Syntax) -> Self { Error::Input(value) }
+}
+
+fn run(text: &str) -> Result<String, Error> {
+    let f = dimacs::parse(text)?;
+    match solver::solve(&f) {
+        None => Ok(String::from("UNSAT")),
+        Some(model) => {
+            let mut line = String::from("SAT");
+            for i in 1..model.len() {
+                line.push_str(&format!(" {}", model[i]));
+            }
+            Ok(line)
+        }
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let data = String::from_utf8(input.read_to_end().unwrap()).unwrap();
+    for item in data.split('%') {
+        match run(item) {
+            Ok(line) => out.write(line.as_bytes()),
+            Err(_) => out.write(b"ERROR"),
+        }
+        out.write(b"\n");
+    }
+}
