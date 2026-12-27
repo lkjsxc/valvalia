@@ -84,9 +84,29 @@ def common(here, s, engine, command, emit, wire):
            "(partition by k order by id rows between 1 preceding and current row) order by id")
     expected = [tuple(map(wire, row)) for row in s.db["costs"].execute(sql)]
     assert expected == [(wire(i), wire(n)) for i, n in enumerate(totals)]
-    result = command(
-        "run", s.root / "main.vvair", "--engine", engine, "--grant", f"tables={s.root}",
-        "--grant", "input", "--grant", "out", "--grant", "threads=1", stdin="costs\tscan\t"+sql+"\n")
-    [(names, rows, meta)] = frames(result)
+    result = memory(s, engine, command, ["costs\tscan\t"+sql])
+    [(names, rows, meta)] = result
     assert rows == expected and meta["frame_peak"] == "2"
     print("complete 6/6 SQL and 6/6 Recalc contributions, identical frame bytes")
+
+
+def memory(s, engine, command, batch):
+    return frames(command("run", s.root / "main.vvair", "--engine", engine, "--grant", f"tables={s.root}",
+                          "--grant", "input", "--grant", "out", "--grant", "threads=1",
+                          stdin="".join(line+"\n" for line in batch)))
+
+
+def captured(here, s, engine, command, emit, wire):
+    data = [(0, None, 1, 2), (1, None, 2, 3), (2, 1, 2, 7), (3, 1, 1, None)]
+    s.dataset("alternate", T=("id:i64 a:i64 b:i64 v:i64", data))
+    batch, expected = [], []
+    for i, col in enumerate("abab"):
+        sql = (f"select id,sum(v) over w as total from T window w as (partition by {col} "
+               "order by id rows between 1 preceding and current row) order by id")
+        batch.append(f"alternate\tscan\t:{col}" + (" "+sql if i < 2 else ""))
+        expected.append([tuple(map(wire, row)) for row in s.db["alternate"].execute(sql)])
+    assert expected[0] != expected[1] and expected[0][1][-1] == "i5"
+    for i, (_, rows, meta) in enumerate(memory(s, engine, command, batch)):
+        assert rows == expected[i] and meta["statement"] == "abab"[i] and meta["reuse"] == str(int(i >= 2))
+    assert i == 3
+    print("complete 4/4 alternating partition predicates with NULL peers")

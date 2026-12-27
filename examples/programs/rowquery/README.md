@@ -479,3 +479,7 @@ the generated numeric DUMP fixture through Recalc CSV and address code.
 SQL positions and workbook contributions both use [Frame](frame.vva)
 with an associated partition key. Run `--stage 29` with that commit
 locally available to reproduce both consumers and the byte comparison.
+
+Each prepared window stores a returned partition predicate capturing
+the bound column slot. NULL keys share a partition. Checkpoint 30
+alternates two named plans with distinct slots over the same rows.

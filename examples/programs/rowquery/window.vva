@@ -46,9 +46,8 @@ pub fn start(plan: &Plan, rows: &Rows) -> Stream {
 
 impl Stream {
     pub fn step(&mut self, plan: &Plan, rows: &Rows, id: usize, counts: &mut Counts) -> Result<(), Error> {
-        let partition = plan.window[0].slot;
         let row = &rows[id];
-        if self.number == 0 || value::compare(row[partition], rows[self.prev][partition]) != 0 {
+        if self.number == 0 || !(plan.same)(row, &rows[self.prev]) {
             self.number = 0;
             self.first = id;
             for slot in &mut self.sums { *slot = None; }
