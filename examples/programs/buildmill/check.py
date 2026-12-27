@@ -2458,6 +2458,30 @@ fn barrier(work: &mut Directory, point: u8) {
         self.passed()
 
 
+    def lazy(self):
+        root = self.png_root("png-lazy", "charges", "lazy")
+        entry = root / "lazy.vva"
+        actual = iter(command("run", emit(entry, root), "--engine", self.engine, "--grant", "out").splitlines())
+        for count in (0, 1, 3, 4):
+            amounts = [2, 1, 3, 2][:count]
+            used = 0
+            for start in (0, 2):
+                for size in amounts[start:start + 2]:
+                    if used + size > 5:
+                        want = f"-{used} {size}"
+                    else:
+                        used += size
+                        want = f"+{used}"
+                    assert next(actual) == want.encode()
+                assert next(actual) == b"--"
+            self.passed()
+        assert next(actual, None) is None
+        bad = root / "mismatch.vva"
+        bad.write_text(entry.read_text().replace("type Unit = usize;", "type Unit = u8;")
+                       .replace("self.bytes.len()", "self.bytes.len() as u8"))
+        self.expression(bad, b"", "charges.vva:20:27: E_TRAIT", "associated-type equality", True)
+
+
 # Group and ordinal identify legacy requests in their original local order.
 LEGACY = {
     1: dict(bundles=16), 2: dict(history=12, mutation=6), 3: dict(fragments=15),
@@ -2486,6 +2510,7 @@ LEGACY = {
     43: dict(pick=5),
     44: dict(row_exit=4),
     45: dict(budget=3),
+    46: dict(lazy=5),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

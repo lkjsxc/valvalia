@@ -665,3 +665,9 @@ out and a fresh work directory. Two implementations of Measured charge
 five artifact bytes and up to 180 encoded record bytes. Only accepted
 items can create files. The oracle checks every decision, count and
 byte of each MILL03 record. An empty artifact fits at the exact limit.
+
+Stage 46 stages the same pin with a [lazy adapter](fixtures/charges.vva).
+Its [caller](fixtures/lazy.vva) holds one iterator across two batches of
+up to two items. A late failure carries the prior usage and requested
+amount through From and ?. The next item can still fit. The caller needs
+only out. The negative fixture changes the measured unit from usize to u8.
