@@ -327,3 +327,154 @@ def budgets(suite, tree):
         assert (out / "tiny").read_bytes().startswith(b"PTB1" + struct.pack("<II", 2, 3))
         suite.run(src, out, script(["workspace/1", "resume tiny", "do 1 1 edit 0 0 x61", "do 1 1 undo",
                   "do 1 2 redo 1", "do 1 3 export"]), ["ok 1", "err do size 3", "ok 0", "ok 1", "ok x6163"])
+
+
+def decode_generation(raw):
+    import struct
+    import zlib
+    magic, serial, n = struct.unpack_from("<4sII", raw)
+    assert magic == b"PTG1" and len(raw) == n+16
+    assert zlib.adler32(raw[:-4]) == struct.unpack("<I", raw[-4:])[0]
+    data, at = raw[12:-4], 4
+
+    def word():
+        nonlocal at
+        at += 4
+        return struct.unpack_from("<I", data, at-4)[0]
+
+    def blob():
+        nonlocal at
+        size = word()
+        at += size
+        return data[at-size:at]
+
+    assert data[:4] in (b"PTW1", b"PTB1")
+    limits = (word(), word()) if data.startswith(b"PTB1") else (131072, 196608)
+    next_id = word()
+    docs = {}
+    for _ in range(word()):
+        key, version, name, originals = word(), word(), blob(), word()
+        assert key < next_id and name not in docs
+        chunks = [(word(), blob()) for _ in range(word())]
+        assert 1 <= originals <= len(chunks)
+        texts = []
+        for _ in range(word()):
+            root = bytearray()
+            for _ in range(word()):
+                source, start, end = word(), word(), word()
+                part = chunks[source][1]
+                assert start < end <= len(part)
+                root.extend(part[start:end])
+            assert len(root) <= limits[0]
+            texts.append(bytes(root))
+        nodes = []
+        for _ in range(word()):
+            parent = word()
+            if parent:
+                text = texts[word()]
+                marks = [(blob(), word(), word()) for _ in range(word())]
+                nodes.append((parent-1, text, marks))
+            else:
+                nodes.append(None)
+        current = word()
+        pins = [(blob(), word()) for _ in range(word())]
+        docs[name] = (key, version, current, nodes, pins)
+    assert at == len(data) and sum(len(v[3][v[2]][1]) for v in docs.values()) <= limits[1]
+    return serial, docs
+
+
+def loss_states(cut, prior, image):
+    # Unsynced data can vanish. A synced private file still needs the
+    # directory rename to become durable under its public name.
+    synced = cut in ("file", "rename", "dir", "uncertain")
+    renamed = cut in ("rename", "dir", "uncertain")
+    durable = cut == "dir"
+    result = set()
+    for retain_data in (False, True):
+        for retain_entry in (False, True):
+            files = {"old": prior}
+            if (synced or retain_data) and renamed and (durable or retain_entry):
+                files["new"] = image
+            result.add(max(decode_generation(value)[0] for value in files.values()))
+    return result
+
+
+def inject(suite, root):
+    scratch = root / "injected"
+    scratch.mkdir()
+    for p in HERE.glob("*.vva"):
+        shutil.copy(p, scratch)
+    path = scratch / "generation.vva"
+    code = path.read_text()
+    for old, replacement in [
+        ("next: &Session)", "next: &Session, cut: u8)"),
+        ("publish(dest, &next)?", "publish(dest, &next, space.docs[0].history.text().byte(&space.docs[0].store, 0))?"),
+        ("    if file.write_all", '''    if cut == 65 {
+        file.write_all(&next.wire[..9]).unwrap();
+        panic!("cut private");
+    }
+    if file.write_all'''),
+        ("if file.sync().is_err()", "if cut == 69 || file.sync().is_err()"),
+        ("    drop(file);", '    if cut == 66 { panic!("cut file"); }\n    drop(file);'),
+        ("    if dest.sync().is_err()", '''    if cut == 67 { panic!("cut rename"); }
+    if cut == 70 || dest.sync().is_err()'''),
+        ('    Ok(())\n}\n\nimpl Session', '    if cut == 68 { panic!("cut dir"); }\n    Ok(())\n}\n\nimpl Session'),
+    ]:
+        assert code.count(old) == 1, old
+        code = code.replace(old, replacement)
+    path.write_text(code)
+    return emit(scratch)
+
+
+def generations(suite, tree):
+    from check import invoke
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        root = Path(folder)
+        src, base = root / "source", root / "base"
+        src.mkdir()
+        base.mkdir()
+        (src / "a").write_bytes(b"abc")
+        (src / "b").write_bytes(b"other")
+        suite.run(src, base, script(["workspace/1", "open a", "open b", "do 1 0 mark range 0 L 3 R",
+                  "do 2 0 pin keep", "checkpoint"]), ["ok 1", "ok 2", "ok 1", "ok 0", "ok 1"])
+        first = (base / ".pt-odd").read_bytes()
+        first_docs = {b"a": (1, 1, 1, [(0, b"abc", []), (0, b"abc", [(b"range", 0, 7)])], []),
+                      b"b": (2, 1, 0, [(0, b"other", [])], [(b"keep", 0)])}
+        assert decode_generation(first) == (1, first_docs)
+        ir = inject(suite, root)
+        for number, cut in enumerate(("private", "file", "rename", "dir", "sync", "uncertain"), 65):
+            out = root / cut
+            shutil.copytree(base, out)
+            command = script(["workspace/1", "recover", f"do 1 1 edit 0 1 x{number:02x}", "checkpoint"])
+            if cut in ("sync", "uncertain"):
+                suite.run(src, out, command, ["ok 1", "ok 3", f"err checkpoint {cut} 2"], ir)
+            else:
+                msg = invoke("run", ir, "--engine", suite.engine, "--grant", "threads=1",
+                             "--grant", f"source={src}", "--grant", f"dest={out}",
+                             "--grant", "input", "--grant", "out", data=command, success=False)
+                assert "generation.vva:" in msg and "cut " + cut in msg, msg
+            assert (out / ".pt-odd").read_bytes() == first
+            public, private = out / ".pt-even", out / ".pt-staging"
+            renamed = cut in ("rename", "dir", "uncertain")
+            assert public.exists() == renamed
+            assert private.exists() == (cut in ("private", "file"))
+            if cut == "private":
+                assert len(private.read_bytes()) == 9
+            data = bytes([number]) + b"bc"
+            image = public.read_bytes() if renamed else private.read_bytes() if private.exists() else b""
+            if renamed or cut == "file":
+                expected = first_docs.copy()
+                expected[b"a"] = (1, 2, 2, first_docs[b"a"][3]+[(1, data, [(b"range", 0, 7)])], [])
+                assert decode_generation(image) == (2, expected)
+            allowed = {2} if cut == "dir" else {1, 2} if renamed else {1}
+            assert loss_states(cut, first, image) == allowed
+            version = 2 if renamed else 1
+            suite.run(src, out, script(["workspace/1", "recover", f"do 1 {version} export", "do 2 1 export"]),
+                      [f"ok {version}", "ok " + encoded(data if renamed else b"abc"), "ok x6f74686572"])
+            if renamed:
+                broken = image.replace(b"other", b"Other")
+                assert broken != image
+                public.write_bytes(broken)
+                suite.run(src, out, script(["workspace/1", "recover", "do 1 1 export", "do 2 1 export"]),
+                          ["ok 1", "ok x616263", "ok x6f74686572"])
+        print(suite.engine, "four process cuts, two sync errors, six modeled loss boundaries")

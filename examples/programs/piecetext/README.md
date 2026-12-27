@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 19
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 19
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 20
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 20
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -407,3 +407,27 @@ building the current index. It excludes equality comparisons, reused
 metrics and position queries. Collection and reopen build new indexes.
 Stage 19 replaces an astral scalar split by a 4096-byte read, checks the
 four bytes rescored, then visits the same redo branch after collection.
+
+## Checked generations
+
+In a private destination, `checkpoint` publishes the next generation.
+Use `recover` in a fresh session to open the highest complete generation.
+The previous slot survives replacement of the other. A corrupt newest
+slot falls back to its predecessor. With no complete slot recovery fails.
+Reserve `.pt-odd`, `.pt-even`, `.pt-staging` and `.pt-lock`.
+A leftover staging file is ignored by recovery. Inspect it before removal
+when all writers have stopped.
+
+The binary envelope has magic PTG1, generation (1 through 2147483647),
+payload length, complete PTW1 or PTB1 bytes, then Adler-32 of everything
+before the checksum. Integers are unsigned little-endian 32-bit.
+This detects accidental damage. Writers and directory contents are trusted.
+
+Stage 20 interrupts fresh processes during a private write, after file
+sync, after rename and after directory sync. Recovery ignores the private
+file and sees a completed rename after a process interruption. A separate
+model allows loss of unsynced data and directory updates. It assumes a
+local filesystem with atomic rename, file sync persisting data and directory
+sync persisting names. After rename and before successful directory sync
+either old or new may survive power loss. A failed directory sync reports
+`uncertain`. Reopen before retrying. No physical power loss was tested.

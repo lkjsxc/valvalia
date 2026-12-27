@@ -67,7 +67,9 @@ use crate::index::Index;
 // The private staging namespace belongs to a single writer. Interrupted
 // files stay invisible under every public name. Never replace a target.
 pub fn publish(dest: &mut Directory, name: &str, bytes: &[u8]) -> Result<String, Fault> {
-    if !basename(name) || name == ".piece-pending" { return Err(Fault { reason: "name", at: 1 }); }
+    if !basename(name) || name == ".piece-pending" || crate::generation::reserved(name) {
+        return Err(Fault { reason: "name", at: 1 });
+    }
     let pending = String::from(".piece-pending");
     let mut file = match dest.create_private(&pending) {
         Ok(file) => file,

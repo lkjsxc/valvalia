@@ -5,6 +5,7 @@ mod merge;
 mod paired;
 mod patch;
 mod budget;
+mod generation;
 mod hunks;
 mod line_diff;
 mod multi;
@@ -46,11 +47,12 @@ pub fn main(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mu
     };
     if name == "workspace/1" {
         let mut space = workspace::empty();
+        let mut session = generation::begin();
         for (i, line) in lines.enumerate() {
             if i == 256 { out.write(b"err limit\n"); return; }
             let words: Vec<&str> = line.split_ascii_whitespace().collect();
             if words.is_empty() { out.write(b"err empty\n"); continue; }
-            let reply = match space.request(&mut source, &mut dest, &words) {
+            let reply = match session.request(&mut space, &mut source, &mut dest, &words) {
                 Ok(value) => format!("ok {value}\n"),
                 Err(fault) => format!("err {} {} {}\n", words[0], fault.reason, fault.at),
             };
