@@ -5,7 +5,10 @@ use super::{history::History, membership::{self, Book, Key}, segment, sinks::Rec
 struct Cursor {
     label: String,
     key: Key,
+    // Through after, records are either confirmed or known nonmatches.
     after: usize,
+    pending: usize,
+    confirmed: usize,
     minimum: u32,
     accepts: Box<dyn Fn(u32) -> bool>,
 }
@@ -22,7 +25,7 @@ impl Readers {
         for cursor in &self.cursors {
             if cursor.label.as_str() == label { return None; }
         }
-        self.cursors.push(Cursor { label: label.to_string(), key, after, minimum,
+        self.cursors.push(Cursor { label: label.to_string(), key, after, minimum, pending: 0, confirmed: after,
             accepts: Box::new(move |count| count >= minimum) });
         Some(())
     }
@@ -45,25 +48,64 @@ impl Readers {
         }
     }
 
+    pub fn confirm(&mut self, label: &str, seq: usize) -> Option<()> {
+        for cursor in &mut self.cursors {
+            if cursor.label.as_str() != label { continue; }
+            if seq == 0 { return None; }
+            if seq == cursor.confirmed { return Some(()); }
+            if seq != cursor.pending { return None; }
+            cursor.after = seq;
+            cursor.confirmed = seq;
+            cursor.pending = 0;
+            return Some(());
+        }
+        None
+    }
+
+    pub fn position(&self, label: &str, out: &mut Records) -> Option<()> {
+        for c in &self.cursors {
+            if c.label.as_str() == label {
+                out.write(format!("position {} {} {} {}\n", label, c.confirmed, c.after, c.pending).as_bytes());
+                return Some(());
+            }
+        }
+        None
+    }
+
     pub fn next(&mut self, label: &str, book: &Book, logs: &[History], out: &mut Records) -> Option<()> {
         for cursor in &mut self.cursors {
             if cursor.label.as_str() != label { continue; }
             let session = book.session(cursor.key);
             let log = &logs[session.slot];
             let omitted = log.count - log.entries.len() - log.cold.len();
-            if cursor.after < omitted {
+            let gap = cursor.after < omitted;
+            if gap {
                 out.write(format!("gap {} frame {} {}\n", session.name, cursor.after+1, omitted).as_bytes());
-                cursor.after = omitted;
             }
-            while cursor.after < log.count {
-                cursor.after += 1;
-                let (generation, frame) = log.retained(cursor.after)?;
-                if (cursor.accepts)(frame.consumed) {
-                    super::history::emit(&session.name, generation, cursor.after, frame, out);
-                    break;
+            // An evicted offer becomes an explicit gap. Never apply a
+            // changed predicate to a still retained outstanding delivery.
+            if cursor.pending < omitted { cursor.pending = 0; }
+            let mut through = cursor.after.max(omitted);
+            if cursor.pending == 0 {
+                while through < log.count {
+                    through += 1;
+                    let (_, frame) = log.retained(through)?;
+                    if (cursor.accepts)(frame.consumed) {
+                        cursor.pending = through;
+                        break;
+                    }
+                    if !gap { cursor.after = through; }
+                }
+                if gap && cursor.pending == 0 { cursor.pending = omitted; }
+            }
+            if cursor.pending != 0 {
+                through = cursor.pending;
+                if through > omitted {
+                    let (generation, frame) = log.retained(through)?;
+                    super::history::emit(&session.name, generation, through, frame, out);
                 }
             }
-            out.write(format!("cursor {} {} {}\n", label, session.name, cursor.after).as_bytes());
+            out.write(format!("cursor {} {} {}\n", label, session.name, through).as_bytes());
             return Some(());
         }
         None
@@ -74,7 +116,10 @@ impl Readers {
         for c in &self.cursors {
             w.string(&c.label);
             w.number(book.session(c.key).slot);
-            w.number(c.after);
+            let (after, pending, confirmed) = (c.after, c.pending, c.confirmed);
+            w.number(after);
+            w.number(pending);
+            w.number(confirmed);
             w.number(c.minimum as usize);
         }
     }
@@ -86,8 +131,14 @@ impl Readers {
             let i = r.limited(7)?;
             let key = book.at(i)?;
             let after = r.limited(logs[i].count)?;
+            let pending = r.limited(logs[i].count)?;
+            let confirmed = r.limited(after)?;
+            if pending != 0 && pending <= after { return None; }
             let minimum = r.limited(u32::MAX as usize)? as u32;
             self.add(&label, key, after, minimum)?;
+            let cursor = self.cursors.last_mut()?;
+            cursor.pending = pending;
+            cursor.confirmed = confirmed;
         }
         Some(())
     }

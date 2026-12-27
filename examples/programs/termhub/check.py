@@ -678,7 +678,7 @@ def borrowed(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 14))
+    parser.add_argument('--through', required=True, type=int, choices=range(1, 15))
     args = parser.parse_args()
     completed = 0
     try:
@@ -744,6 +744,10 @@ def main():
         if args.through >= 13:
             from journal_check import paging
             paging(args.engine)
+            completed += 1
+        if args.through >= 14:
+            from delivery_check import deliveries
+            deliveries(args.engine)
             completed += 1
     except Exception as exc:
         print(args.engine, 'expected', args.through, 'completed', completed,
