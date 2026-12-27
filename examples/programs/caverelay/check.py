@@ -6,6 +6,7 @@ from itertools import permutations, product
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from oracle import Board
@@ -235,12 +236,25 @@ def brand(engine):
 
 
 def main():
+    sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 15))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 16))
     args = parser.parse_args()
     print(args.engine, "expected cumulative stages 1 through", args.through, flush=True)
     TARGET.mkdir(parents=True, exist_ok=True)
+    if args.through >= 5:
+        season_ir = emit(HERE, "season.vva")
+
+        def invoke(root, commands, width=1):
+            return compiler("run", season_ir, "--engine", args.engine, "--grant", "input",
+                            "--grant", "out", "--grant", f"threads={width}",
+                            "--grant", f"levels={root}", "--grant", f"store={root}",
+                            data="\n".join(commands) + "\n").splitlines()
+
+        if args.through >= 15:
+            from slices_check import slices
+            slices(TARGET, invoke)
     if args.through >= 14:
         from journal_check import journal
         journal(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT)
@@ -261,14 +275,6 @@ def main():
     if args.through >= 4:
         tactics(ir, args.engine)
     if args.through >= 5:
-        season_ir = emit(HERE, "season.vva")
-
-        def invoke(root, commands, width=1):
-            return compiler("run", season_ir, "--engine", args.engine, "--grant", "input",
-                            "--grant", "out", "--grant", f"threads={width}",
-                            "--grant", f"levels={root}", "--grant", f"store={root}",
-                            data="\n".join(commands) + "\n").splitlines()
-
         if args.through >= 6:
             brand(args.engine)
         season(args.through, TARGET, invoke, compiler, emit, args.engine)

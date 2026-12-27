@@ -410,3 +410,13 @@ your own committed order on this attempt after its rewind tick.
 The reply repeats T without advancing. Ordinary stale orders still fail.
 A rewind at attempt 257 refuses further increments. Stage 14 checks
 process restarts and a one-line mutation that forgets pending A.
+
+### Preview a splice
+
+In season, `slice ID A B C D keep skip` checks both supplied pairs of
+tracks in full. Keep the first `keep` turns of A/B, append C/D after
+`skip` turns and replay again. A suffix after victory fails even if
+each input is valid. The result gives the first one-based order difference
+from A/B (zero for identical, first missing tick for truncation), Q and
+a fresh partner sync record. Nothing is saved. Stage 15 covers six
+valid combinations and six refusals.

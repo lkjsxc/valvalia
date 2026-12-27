@@ -1,3 +1,5 @@
+mod round;
+mod slices;
 mod history;
 mod standings;
 mod editor;
@@ -46,6 +48,7 @@ fn trace(m: &Mission, pairs: &[Orders]) -> Result<String, Problem> {
 
 fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
     match row[0] {
+        "slice" => slices::command(pack, row),
         "challenge" => challenge::generate(row),
         "patch" | "splice" | "branch" | "compare" => editor::command(pack, store, row),
         "export" => standings::export(pack, store, row),
