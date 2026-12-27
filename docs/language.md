@@ -1946,6 +1946,8 @@ This bound also determines the type of [numbers used in field assignments](../te
 and [closure results inferred from field reads](../tests/conformance/trait_resolution/field_member_closure.vva).
 Equality bindings such as `Source<Item = i64>` work in generic parameter bounds, parameter where clauses, supertraits and associated-type bounds.
 Nested binding values, repeated equal constraints and sibling generic parameters are supported.
+An equality can settle [a supertrait's argument](../tests/conformance/trait_resolution/supertrait_settled_argument.vva): with
+`trait Child: Parent<Self::Item, Out = X>`, the bound `T: Child<Item = usize>` gives `T: Parent<usize, Out = X>`.
 Cycles consisting only of unresolved projection dependencies are refused; finite relationships such as `A::Next = B, B::Next = A` are supported.
 A bound such as `T: Add<Output = T>` tells nothing about `T` in a call: [the arguments do](../tests/conformance/trait_resolution/bound_to_itself.vva).
 Definitions retain equality before generic-body checking; every concrete instance checks the implementation's actual associated type.
