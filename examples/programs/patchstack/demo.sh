@@ -63,3 +63,24 @@ printf 'audit 6\n' | nice -n 19 ionice -c 3 timeout 90 "$VALVALIA_COMPILER" run 
     --grant input --grant out --grant threads=2 > "$work/audit"
 printf 'audit 6 4 0 0 0\npatch 0\ninverse 0\n' | cmp - "$work/audit"
 cat "$work/audit"
+
+printf 'index\n' | run_stack imported | grep -qx 'indexed 7'
+printf 'indexed 3\n' | run_stack imported | cmp - "$work/picked"
+
+printf 'audit topic 6 note\n' | run_stack imported > "$work/one"
+grep -qx 'missing note 4' "$work/one"
+printf 'bases 5 1\n' | run_stack imported > "$work/bases"
+printf 'bases 1\n1\n' | cmp - "$work/bases"
+printf 'patchset 0 3\n' | run_stack imported > "$work/selected"
+grep -qx 'new file mode 100644' "$work/selected"
+printf 'fork main 1 sandbox review\n' | run_stack imported | grep -qx 'forked review 1'
+printf 'series review 1 selected 2 6\n' | run_stack imported > "$work/step"
+run_stack imported < "$work/step" | grep -qx 'written 7'
+printf 'series review 1 selected 2 6\n' | run_stack imported > "$work/step"
+run_stack imported < "$work/step" | grep -qx 'written 8'
+printf 'series review 1 selected 2 6\n' | run_stack imported | grep -qx 'complete 2 8'
+printf 'export 8\n' | run_stack imported > "$work/reviewed"
+printf 'export 6\n' | run_stack imported | cmp - "$work/reviewed"
+printf 'stage-git 6 1 directory\na\n' | run_stack imported > "$work/one.diff"
+printf 'unified 6 0 a\n' | run_stack imported | cmp - "$work/one.diff"
+grep -qx 'diff --git a/a b/a' "$work/one.diff"

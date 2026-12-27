@@ -1,0 +1,52 @@
+// IDs are topological. Once a common descendant is seen, neither of its
+// parents (nor any of their ancestors) can be a best common ancestor.
+use std::collections::BTreeSet;
+use crate::revision::{History, Revision};
+
+fn mark(row: &Revision, seen: &mut [bool]) {
+    seen[row.parent] = true;
+    if row.operation == "merge" || row.operation == "resolve" {
+        seen[row.source] = true;
+    }
+}
+
+fn ancestors(history: &History, tip: usize) -> Vec<usize> {
+    let mut seen = vec![false; history.revisions.len()];
+    seen[tip] = true;
+    let mut result = Vec::new();
+    let mut i = tip + 1;
+    while i > 0 {
+        i -= 1;
+        if seen[i] {
+            result.push(i);
+            if i > 0 { mark(&history.revisions[i], &mut seen); }
+        }
+    }
+    result
+}
+
+pub fn best(history: &History, a: usize, b: usize) -> Vec<usize> {
+    let left = ancestors(history, a);
+    let right = ancestors(history, b);
+    let shared: BTreeSet<usize> = left.iter().chain(right.iter()).copied()
+        .filter(|id| left.contains(id) && right.contains(id)).collect();
+    let mut dominated = vec![false; history.revisions.len()];
+    let mut result = Vec::new();
+    let mut i = a.min(b) + 1;
+    while i > 0 {
+        i -= 1;
+        if dominated[i] || shared.contains(&i) {
+            if !dominated[i] { result.push(i); }
+            if i > 0 { mark(&history.revisions[i], &mut dominated); }
+        }
+    }
+    result.reverse();
+    result
+}
+
+pub fn report(history: &History, a: usize, b: usize) -> Vec<u8> {
+    let ids = best(history, a, b);
+    let mut out = format!("bases {}\n", ids.len()).into_bytes();
+    for id in ids { out.extend_from_slice(format!("{id}\n").as_bytes()); }
+    out
+}

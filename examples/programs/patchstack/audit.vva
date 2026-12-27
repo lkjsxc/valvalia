@@ -105,3 +105,24 @@ pub fn inspect(history: &History, source: &mut ReadDirectory, number: &str)
     let current = scan::scan(source)?;
     review(id, &history.revisions[id].files, &current)
 }
+
+// Project one exact path after the ordinary bounded walk. This keeps an
+// unrelated dirty file out of the change without reading a path as authority.
+pub fn single(history: &History, source: &mut ReadDirectory, head: &[String])
+    -> Result<Vec<u8>, Fault> {
+    let id = crate::branches::tip(history, &head[1])?;
+    if wire::number(&head[2], 79, 0)? != id { return Err(at("stale", id)); }
+    let name = head[3].as_str();
+    if !crate::path::valid(name) { return Err(at("path", 0)); }
+    let tree = Table { files: &history.revisions[id].files };
+    let current = scan::scan(source)?;
+    let expected = match crate::objects::find(&tree, name) {
+        Some(row) => vec![row.clone()],
+        None => Vec::new(),
+    };
+    let files = match crate::objects::find(&current, name) {
+        Some(row) => vec![row.clone()],
+        None => Vec::new(),
+    };
+    review(id, &expected, &Pending { files })
+}

@@ -1,0 +1,98 @@
+// A detached review has no history or Rc handles. Lend the input frame
+// through the join and return owned, whole-file edit records in path order.
+use crate::error::{Fault, at};
+use crate::{path, wire};
+
+struct FileView<'a> {
+    name: String,
+    data: &'a [u8],
+}
+
+fn read<'a>(input: &'a [u8], pos: &mut usize) -> Result<Vec<FileView<'a>>, Fault> {
+    let head = wire::fields(input, pos)?;
+    if head.len() != 2 || head[0] != "tree" { return Err(at("tree", *pos)); }
+    let n = wire::number(&head[1], 64, *pos)?;
+    let mut left = 131072usize;
+    let mut rows: Vec<FileView> = Vec::new();
+    for i in 0..n {
+        let line = wire::fields(input, pos)?;
+        if line.len() != 2 || !path::valid(&line[0]) { return Err(at("entry", i)); }
+        let length = wire::number(&line[1], left, *pos)?;
+        left -= length;
+        for earlier in &rows {
+            if earlier.name >= line[0] { return Err(at("order", i)); }
+            if path::ancestor(&earlier.name, &line[0]) { return Err(at("collision", i)); }
+        }
+        rows.push(FileView { name: line[0].clone(), data: wire::take(input, pos, length)? });
+    }
+    Ok(rows)
+}
+
+struct Pair<'a> {
+    name: &'a str,
+    before: Option<&'a [u8]>,
+    after: Option<&'a [u8]>,
+}
+
+fn pairs<'a>(old: &'a [FileView<'a>], new: &'a [FileView<'a>]) -> Vec<Pair<'a>> {
+    let mut rows = Vec::new();
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < old.len() || j < new.len() {
+        if j == new.len() || (i < old.len() && old[i].name < new[j].name) {
+            rows.push(Pair { name: old[i].name.as_str(), before: Some(old[i].data), after: None });
+            i += 1;
+        } else if i == old.len() || new[j].name < old[i].name {
+            rows.push(Pair { name: new[j].name.as_str(), before: None, after: Some(new[j].data) });
+            j += 1;
+        } else {
+            rows.push(Pair { name: old[i].name.as_str(),
+                before: Some(old[i].data), after: Some(new[j].data) });
+            i += 1;
+            j += 1;
+        }
+    }
+    rows
+}
+
+#[authority()]
+fn group(rows: &[Pair]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for row in rows {
+        let path = row.name;
+        match (row.before, row.after) {
+            (Some(a), Some(b)) => {
+                if a != b {
+                    let header = format!("splice {path} 0 {} {}\n", a.len(), b.len());
+                    out.extend_from_slice(header.as_bytes());
+                    out.extend_from_slice(a);
+                    out.extend_from_slice(b);
+                }
+            }
+            (Some(a), None) => {
+                out.extend_from_slice(format!("remove {path} {}\n", a.len()).as_bytes());
+                out.extend_from_slice(a);
+            }
+            (None, Some(b)) => {
+                out.extend_from_slice(format!("create {path} {}\n", b.len()).as_bytes());
+                out.extend_from_slice(b);
+            }
+            (None, None) => {}
+        }
+    }
+    out
+}
+
+pub fn run(mode: &str, data: &[u8]) -> Result<Vec<u8>, Fault> {
+    let mut pos = 0usize;
+    let old = read(data, &mut pos)?;
+    let new = read(data, &mut pos)?;
+    if pos != data.len() { return Err(at("tail", pos)); }
+    let rows = pairs(&old, &new);
+    if mode == "serial" { return Ok(group(&rows)); }
+    if mode != "split" { return Err(at("mode", 0)); }
+    let mid = rows.len() / 2;
+    let (mut left, right) = par { group(&rows[..mid]), group(&rows[mid..]) };
+    left.extend_from_slice(&right);
+    Ok(left)
+}

@@ -1,0 +1,39 @@
+use crate::error::{Fault, at};
+use crate::revision::{Revision, Table};
+use crate::{content, edit, export, lock, publication, wire};
+
+fn retain(store: &mut Directory, id: usize) -> Result<Revision, Fault> {
+    let guard = lock::acquire(store)?;
+    let refs = match publication::load(store)? {
+        Some(bytes) => bytes,
+        None => return Err(at("missing", 0)),
+    };
+    let (mut history, _) = content::reopen(store, &refs)?;
+    if id >= history.revisions.len() { return Err(at("revision", id)); }
+    let selected = history.revisions.swap_remove(id);
+    drop(guard);
+    Ok(selected)
+}
+
+pub fn read(store: &mut Directory, input: &mut Stdin, out: &mut Stdout)
+    -> Result<Vec<u8>, Fault> {
+    let request = match crate::frame(input)? {
+        Some(data) => data,
+        None => return Err(at("pin", 0)),
+    };
+    let mut pos = 0usize;
+    let words = wire::fields(&request, &mut pos)?;
+    if words.len() != 2 || words[0] != "pin" || pos != request.len() {
+        return Err(at("pin", pos));
+    }
+    let id = wire::number(&words[1], 79, 0)?;
+    let selected = retain(store, id)?;
+    out.write(format!("pinned {id}\n").as_bytes());
+    let mut byte = [0u8; 1];
+    if input.read(&mut byte)? != 0 { return Err(at("tail", 0)); }
+    let undo = edit::encode(&selected.inverse);
+    let mut data = format!("inverse {}\n", undo.len()).into_bytes();
+    data.extend_from_slice(&undo);
+    data.extend_from_slice(&export::listing(&Table { files: &selected.files }, true));
+    Ok(data)
+}
