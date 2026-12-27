@@ -134,6 +134,11 @@ shift extends the sign bit. Shared scalar-reference forwarding keeps the
 existing single-reference rule. These configuration choices are source
 lowering: [ordinary IR arithmetic and shifts](ir.md#operations) remain checked.
 
+An enum without fields casts to an integer type, `Level::Low as i32`. The number is the
+declared one, with `repr` as its type or isize, then converted like any other integer
+([case](../tests/conformance/enum_casts/written_numbers.vva)). An enum with a field or with
+a Drop implementation has no such cast ([refusal](../tests/conformance/enum_casts/reject_fields.vva)).
+
 Numeric casts between wide and existing integers preserve the source sign when
 widening and keep the low destination bits when narrowing. `bool` and `char`
 can cast to either wide type; wide-to-bool and wide-to-char casts are refused.

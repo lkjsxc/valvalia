@@ -6,6 +6,7 @@ mod spec_contracts;
 mod associated_bindings;
 mod borrow_cleanup;
 mod box_methods;
+mod enum_casts;
 mod loan_ends;
 mod map_loops;
 mod brand;
@@ -4027,7 +4028,10 @@ impl Builder<'_, '_> {
                         return Ok(coerced);
                     }
                 }
-                let (src, _) = self.expr(value, None)?;
+                let (src, from) = self.expr(value, None)?;
+                if matches!(self.compiler.types[from].kind, ir::TypeKind::Enum { .. }) {
+                    return Ok((self.enum_cast(src, from, t, node.span)?, t));
+                }
                 let dst = self.temp(t);
                 self.emit(
                     ir::Op::Intrinsic {
