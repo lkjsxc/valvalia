@@ -1794,6 +1794,42 @@ def restart_feed(ir, engine):
             count += assert_equal("ERR,ARCHIVE\n", execute(ir, engine, request, root))
         return count
 
+def files_at(folder):
+    return {file.name: file.read_bytes() for file in folder.iterdir()}
+
+
+def opening(ir, engine):
+    mutant = scratch("by-label")
+    path = mutant / "carry.vva"
+    test = "live.version == closed.version && a == b"
+    assert path.read_text().count(test) == 1
+    path.write_text(path.read_text().replace(test, "true"))
+    wrong = emit(mutant, "by-label")
+    initial, late = (HERE/"fixtures/carry.txt").read_text().split("SET,1,B3,-3\n")
+    count = 0
+    for candidate in (ir, wrong):
+        with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+            root = Path(folder)
+            count += assert_equal("OK,0\nOK,1\nOK,1\nOK,0\nA,3\nB,\n",
+                                  execute(candidate, engine, initial+"CARRY,jan,1\nCSV,A1:B2\n", root))
+            old = files_at(root/"jan")
+            data = initial.split("ARCHIVE,")[0] + "SET,1,B3,-3\n"
+            expected = "OK,0\nOK,1\nOK,2\nERR,STALE\nA,5\nB,\nA,-3\n"
+            observed = execute(candidate, engine, data + late.split("ARCHIVE,")[0], root)
+            if candidate == wrong:
+                assert observed == "OK,0\nOK,1\nOK,2\nOK,0\nA,3\nB,\n,\n", observed
+                assert observed != expected
+                print("period-only mutant accepted stale carry, unchanged source passed")
+            else:
+                count += assert_equal(expected, observed)
+                count += assert_equal("OK,0\nOK,1\nOK,2\nOK,2\nOK,0\nA,2\nB,\n",
+                                      execute(ir, engine, data+"ARCHIVE,"+late.split("ARCHIVE,")[1], root))
+                with (root/"late/Inventory.csv").open() as source:
+                    amounts = [int(n) for sku, n, _ in csv.reader(source) if sku == "A"]
+                    assert sum(amounts) == 2
+            assert files_at(root/"jan") == old
+    return count
+
 # Case IDs are the original generator name and one-based yield number.
 # Freeze the old population independently of the generators' current lengths.
 GENERATORS = [
@@ -1849,8 +1885,9 @@ CONTROLS = [
     (23, competing), (24, power), (25, closed), (26, reverse_control),
     (27, feed_control), (28, check_file), (29, selection),
     (30, restart_feed),
+    (31, opening),
 ]
-LAST = 30
+LAST = 31
 
 
 def batches(stages, focused):

@@ -1,4 +1,5 @@
 //! One input stream holds a sequence of framed requests.
+mod carry;
 mod address;
 mod reconcile;
 mod reversals;
@@ -232,6 +233,16 @@ fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Resu
                     Err(reason) => Err(reason),
                 };
                 response(&mut out, book.version, result);
+            }
+            "CARRY" if args.len() == 3 => {
+                match carry::open(root, &book, &args[1], &args[2]) {
+                    Ok(next) => {
+                        book = next;
+                        journal = snapshot::start(&book);
+                        response(&mut out, 0, Ok(()));
+                    }
+                    Err(reason) => response(&mut out, book.version, Err(reason)),
+                }
             }
             "RULE" | "RULES" | "EXCEPTIONS" => {
                 out = match exceptions::run(&book, &mut rules, &args) {

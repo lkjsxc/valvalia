@@ -1,0 +1,31 @@
+//! An archive is usable only for the same live revision and workbook.
+use crate::book::{self, Book};
+use crate::{period, reconcile, transactions, workbook};
+
+fn same_source(live: &Book, closed: &Book) -> bool {
+    let mut a = String::new();
+    let mut b = String::new();
+    workbook::save(live, &mut a);
+    workbook::save(closed, &mut b);
+    live.version == closed.version && a == b
+}
+
+pub fn open(root: &mut Directory, live: &Book, name: &str, revision: &str) -> Result<Book, String> {
+    let (closed, args) = period::reopen(root, name, revision)?;
+    if !same_source(live, &closed) { return Err(String::from("STALE")); }
+    let rows = reconcile::compare(&closed, &args[2], &args[3])?;
+    let mut next = book::new();
+    let mut slot = 0usize;
+    for row in rows {
+        if row.category == "EXTRA" { continue; }
+        let key = transactions::prepare(&next, slot, format!("'{}", row.sku))?;
+        next.insert(slot, key.raw, key.expr);
+        if let Some(n) = row.actual {
+            let qty = transactions::prepare(&next, slot+1, n.to_string())?;
+            next.insert(slot+1, qty.raw, qty.expr);
+        }
+        slot += crate::address::WIDTH;
+    }
+    next.calculate();
+    Ok(next)
+}

@@ -518,3 +518,14 @@ Recalc rebuilds all three workbooks, regenerates and compares every public
 file, then replaces the feed together. Missing or inconsistent files fail
 without changing the feed. Workbook checksums catch accidental damage.
 They provide no authentication. The reader allows 4 MiB plus 128 bytes per file.
+
+## Carry a balance
+
+Run [the carry demo](fixtures/carry.txt) with the grants above in a fresh
+private directory. `CARRY,jan,1` requires the same live revision and
+canonical workbook as the validated archive. A late edit makes the old
+carry stale. Close again under a new name. Success starts a new workbook
+at revision zero with sorted STOCK keys in A and exact inventory totals
+in B, including blanks. Declaration-only keys contribute no inventory.
+The previous archive remains byte-for-byte unchanged. Duplicate archive
+names still fail. A forced-text key must fit the 1024-byte cell limit.
