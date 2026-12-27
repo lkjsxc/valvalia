@@ -1,0 +1,32 @@
+// Serialize in query order after the two workers have returned.
+use super::navigation::{self, Anchor};
+use super::search::{self, Hit, Span};
+
+fn emit_hit(out: &mut Stdout, buf: &mut String, hit: &Hit, spans: &[Span]) {
+    buf.push_str(&format!("H {} {} {}", hit.frame, hit.history, spans.len()));
+    for span in spans {
+        buf.push_str(&format!(" {} {} {}", span.row, span.lo, span.hi));
+        if buf.len() >= 8192 {
+            out.write(buf.as_bytes());
+            buf.clear();
+        }
+    }
+    buf.push('\n');
+}
+
+pub fn report(out: &mut Stdout, query: usize, hits: &[Hit], anchor: &Anchor) {
+    let mut buf = format!("Q {} {}\n", query, hits.len());
+    let mut first = 0;
+    while first < hits.len() {
+        let page = search::span_page(&hits[first..], 128);
+        for spans in &page {
+            emit_hit(out, &mut buf, &hits[first], spans);
+            first += 1;
+        }
+    }
+    match navigation::neighbors(hits, anchor) {
+        Some((next, prev)) => buf.push_str(&format!("N {} {}\n", next, prev)),
+        None => buf.push_str("N - -\n"),
+    }
+    out.write(buf.as_bytes());
+}

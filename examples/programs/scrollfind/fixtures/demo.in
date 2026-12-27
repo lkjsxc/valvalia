@@ -1,0 +1,70 @@
+6 6 2 0 1
+3:abc3:[.]4:界X3:ALT2:113:old198:8 3 0 true false false false false
+8 0 false true [None None 0 0]
+-
+-
+0 2 0 false false
+history 0
+|.a[Some(Indexed(1)) None 0 0].b[None None 0 0].c.[...]>界< 
+|. . . . . . . . 
+|. . . . . . . . 
+.
+198:8 3 0 true false false false false
+3 1 false true [None None 0 0]
+-
+-
+0 2 0 false false
+history 0
++.a[Some(Indexed(1)) None 0 0].b[None None 0 0].c.[...]>界< 
+|.X.Y.Z. . . . . 
+|. . . . . . . . 
+.
+186:6 3 0 true false false false false
+5 1 false true [None None 0 0]
+-
+-
+0 2 0 false false
+history 0
++.a[Some(Indexed(1)) None 0 0].b[None None 0 0].c.[...]
+|>界< .X.Y.Z. 
+|. . . . . . 
+.
+363:6 3 1 true false false false false
+3 0 false true [Some(RGB(Rgb { r: 7, g: 8, b: 9 })) None 0 0]
+5 1 false true [None None 0 0]
+-
+0 2 0 false false
+5 1
+history 0
++.a[Some(Indexed(1)) None 0 0].b[None None 0 0].c.[...]
+|>界< .X.Y.Z. 
+|. . . . . . 
+history 0
+|[Some(RGB(Rgb { r: 7, g: 8, b: 9 })) None 0 0].A.L.T[None None 0 0]. . . 
+|. . . . . . 
+|. . . . . . 
+.
+215:6 3 0 true false false false false
+5 1 false true [None None 0 0]
+5 1 false true [None None 0 0]
+-
+0 2 0 false false
+history 0
++.a[Some(Indexed(1)) None 0 0].b[None None 0 0].c.[...]
+|>界< .X.Y.Z. 
+|. . . . . . 
+.
+227:6 3 0 true false false false false
+3 2 false true [None None 0 0]
+5 1 false true [None None 0 0]
+-
+0 2 0 false false
+history 4
+|.1.1.1. . . 
+|.2.2.2. . . 
+|.3.3.3. . . 
+|.4.4.4. . . 
+|.5.5.5. . . 
+|.6.6.6. . . 
+|.7.7.7. . . 
+.

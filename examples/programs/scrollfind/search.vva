@@ -1,0 +1,108 @@
+use super::index::{Frame, Source};
+use super::cells::Cell;
+
+pub struct Pattern {
+    chars: Vec<char>,
+    fallback: Vec<usize>,
+}
+
+impl Pattern {
+    // The prefix table lets the next match reuse a suffix of the last one.
+    pub fn new(text: &str) -> Pattern {
+        let chars: Vec<char> = text.chars().collect();
+        let mut fallback = vec![0usize; chars.len()];
+        let mut prefix = 0;
+        for i in 1..chars.len() {
+            while prefix > 0 && chars[i] != chars[prefix] {
+                prefix = fallback[prefix - 1];
+            }
+            if chars[i] == chars[prefix] { prefix += 1; }
+            fallback[i] = prefix;
+        }
+        Pattern { chars, fallback }
+    }
+}
+
+pub struct Span {
+    pub row: usize,
+    pub lo: usize,
+    pub hi: usize,
+}
+
+pub struct Hit<'a> {
+    pub frame: usize,
+    pub history: bool,
+    // The exact source from first scalar through last scalar. Intervening
+    // wire markers are retained so clients can consult the original styling.
+    pub raw: &'a str,
+    pub start: Cell,
+    end: Cell,
+    cols: usize,
+}
+
+impl<'a> Hit<'a> {
+    // Each intermediate row is traversed from column zero to the margin.
+    pub fn spans(&self) -> Vec<Span> {
+        let mut result = Vec::new();
+        for row in self.start.row..self.end.row + 1 {
+            let lo = if row == self.start.row { self.start.lo } else { 0 };
+            let hi = if row == self.end.row { self.end.hi } else { self.cols };
+            result.push(Span { row, lo, hi });
+        }
+        result
+    }
+}
+
+// Expand complete hits within a span budget, always taking at least one
+// when present. A long repeated needle on one-column rows can produce
+// quadratically many spans, so callers can consume one page at a time.
+pub fn span_page(hits: &[Hit], budget: usize) -> Vec<Vec<Span>> {
+    let mut page = Vec::new();
+    let mut used = 0;
+    for hit in hits {
+        let count = hit.end.row - hit.start.row + 1;
+        if used > 0 && used + count > budget { break; }
+        page.push(hit.spans());
+        used += count;
+    }
+    page
+}
+
+pub fn search<'a, T: Source>(
+    frames: &'a [Frame<T>], base: usize, pattern: &Pattern,
+) -> Vec<Hit<'a>> {
+    let mut hits = Vec::new();
+    if pattern.chars.is_empty() { return hits; }
+    for (i, frame) in frames.iter().enumerate() {
+        let text = frame.source.text();
+        for run in &frame.index.runs {
+            let mut matched = 0;
+            for (j, cell) in run.iter().enumerate() {
+                while matched > 0 && pattern.chars[matched] != cell.ch {
+                    matched = pattern.fallback[matched - 1];
+                }
+                if pattern.chars[matched] == cell.ch { matched += 1; }
+                if matched == pattern.chars.len() {
+                    let start = run[j + 1 - matched];
+                    let raw = &text[start.byte..cell.byte + cell.ch.len_utf8()];
+                    hits.push(Hit {
+                        frame: base + i, history: start.row < frame.index.history,
+                        raw, start, end: *cell, cols: frame.index.cols,
+                    });
+                    matched = pattern.fallback[matched - 1];
+                }
+            }
+        }
+    }
+    hits
+}
+
+pub fn both<'a, T: Source>(frames: &'a [Frame<T>], pattern: &Pattern) -> Vec<Hit<'a>> {
+    let mid = frames.len() / 2;
+    let (mut left, right) = par {
+        search(&frames[..mid], 0, pattern),
+        search(&frames[mid..], mid, pattern)
+    };
+    for hit in right { left.push(hit); }
+    left
+}
