@@ -1362,8 +1362,8 @@ def metadata(run):
         yield f"invalid text {why}"
 
 
-def stage_command(run, directory, root=HERE):
-    grants = [item for g in GRANTS + [f"root={directory}"] for item in ["--grant", g]]
+def stage_command(run, directory, root=HERE, threads=1):
+    grants = [item for g in GRANTS + [f"root={directory}", f"threads={threads}"] for item in ["--grant", g]]
     ir = compile_ir(run.compiler, root, "stage.vva", grants)
     if run.engine == "native":
         exe = ir.with_suffix(".stage.elf")
@@ -1947,6 +1947,85 @@ def file_offsets(run):
     yield "short"
 
 
+def observe_tasks(cmd, args, png, expected):
+    import time
+    peak = 0
+    for _ in range(5):
+        with tempfile.TemporaryFile(dir=BUILD) as src, tempfile.TemporaryFile(dir=BUILD) as out:
+            src.write(png)
+            src.seek(0)
+            with subprocess.Popen([*cmd, *map(str, args)], stdin=src, stdout=out,
+                                  stderr=subprocess.PIPE) as child:
+                try:
+                    tasks = Path(f"/proc/{child.pid}/task")
+                    deadline = time.monotonic()+30
+                    while child.poll() is None:
+                        if time.monotonic() > deadline:
+                            raise TimeoutError("native filter bands")
+                        try:
+                            peak = max(peak, len(os.listdir(tasks)))
+                        except FileNotFoundError:
+                            break
+                        if peak > 1:
+                            break
+                    _, err = child.communicate(timeout=30)
+                    out.seek(0)
+                    assert (child.returncode, err, out.read()) == (0, b"", expected)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait(timeout=10)
+            if peak > 1:
+                print("native band child", child.pid, "tasks", peak, flush=True)
+                return
+    raise AssertionError(("second native task not observed", peak))
+
+
+def shared_rows(run):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        work = Path(tmp).resolve()
+        for grant in [1, 2]:
+            cmd = stage_command(run, work, threads=grant)
+            sizes = [(65, 9)]
+            if run.engine == "native":
+                sizes.append((256, 95))
+            for w, h in sizes:
+                row = bytes((i*83+17) % 256 for i in range(w))
+                pixels = row*h
+                png = source(w, h, 0, 8, force(pixels, w, 1, [0]+[2]*(h-1)))
+                args = [h+3, 270336, 270336, "adaptive", 0, 0, w, h]
+                rows = adaptive_oracle(pixels, w, 1, h)
+                assert rows[(w+1)*(h//2)] == 2
+                expected = SIGNATURE + header(w, h, 0) + chunk(b"IDAT", stored(rows)) + chunk(b"IEND")
+                assert pillow(expected, "L") == pixels
+                if grant == 2 and h == 95:
+                    observe_tasks(cmd, args, png, expected)
+                else:
+                    assert staged(cmd, args, png) == expected
+                assert not list(work.iterdir())
+            yield "serial" if grant == 1 else "parallel"
+
+
+def reject_edit(run, filename, old, new, reason, entry="stage.vva"):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp)
+        for path in HERE.glob("*.vva"):
+            (root/path.name).write_bytes(path.read_bytes())
+        path = root/filename
+        text = path.read_text()
+        assert text.count(old) == 1
+        path.write_text(text.replace(old, new))
+        proc = subprocess.run([run.compiler, "check", root/entry],
+                              capture_output=True, text=True, timeout=60)
+        assert proc.returncode and reason in proc.stderr.splitlines()[0], proc
+
+
+def overlap_control(run):
+    reject_edit(run, "adaptive.vva", "layout, split, bottom", "layout, split, top",
+                "adaptive.vva:53:38: E_BORROW top.* conflicts with exclusive borrow")
+    yield "refused"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -1987,13 +2066,15 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (common_budget, 4),
           (adaptive_rows, 3),
           (resumed_samples, 3),
-          (file_offsets, 4)]
+          (file_offsets, 4),
+          (shared_rows, 2)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
             (7, reuse_control, 1), (13, region_control, 1), (13, generic_control, 2),
             (28, tail_control, 2),
-            (29, issuer_control, 1)]
+            (29, issuer_control, 1),
+            (34, overlap_control, 1)]
 
 
 def selection(number, focused, controls_enabled):

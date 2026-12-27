@@ -368,3 +368,6 @@ file_offsets valid
 file_offsets idat
 file_offsets iend
 file_offsets short
+shared_rows serial
+shared_rows parallel
+overlap_control refused

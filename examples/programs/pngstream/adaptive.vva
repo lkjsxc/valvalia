@@ -46,7 +46,12 @@ fn measure(data: &[u8], layout: Layout, start: usize, costs: &mut [[usize; 3]]) 
 
 pub fn rows(layout: Layout, data: &[u8], boundary: usize) -> Vec<u8> {
     let mut costs = vec![[0usize; 3]; layout.height];
-    measure(data, layout, 0, &mut costs);
+    let split = layout.height / 2;
+    let (top, bottom) = costs.split_at_mut(split);
+    let _ = par {
+        measure(data, layout, 0, top),
+        measure(data, layout, split, bottom)
+    };
     let mut result = Vec::with_capacity(layout.filtered);
     for start in [0usize, boundary] {
         let end = if start == 0 { boundary } else { layout.height };

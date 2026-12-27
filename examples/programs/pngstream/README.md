@@ -424,3 +424,10 @@ output as crop. For inflation failures it reports the consumed file offset
 first checksum byte. Other envelope and argument errors keep their usual
 positions. The ordinary crop path still reports logical row or stream
 positions through the same [conversions](validation.vva).
+
+For stage 34 add --grant threads=2 to the stage.vva command for adaptive
+filter costs. The default width is one. Both bands read the held samples,
+including a shared row at the split, and write disjoint cost slices.
+The stored scoring closures run after the join. The test compares exact
+rows at both grants and samples Linux /proc tasks on a larger native
+case. A second task is evidence of scheduling, without a speed claim.

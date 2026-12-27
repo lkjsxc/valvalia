@@ -163,8 +163,8 @@ fn run(args: &[Vec<u8>], input: &mut Stdin, root: &mut Directory,
 }
 
 pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout, mut root: Directory,
-            mut errors: Stderr, mut status: ExitStatus) {
-    if let Err(error) = run(&args.args(), &mut input, &mut root, &mut out) {
+            mut errors: Stderr, mut status: ExitStatus, threads: Threads) {
+    if let Err(error) = threads.run(|| run(&args.args(), &mut input, &mut root, &mut out)) {
         errors.write(format!("{} {}\n", error.operation, error.position).as_bytes());
         status.set_status(1);
     }
