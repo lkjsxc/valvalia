@@ -10,10 +10,17 @@ pub(crate) fn lifetime(source: &Program, bound: TypeId) -> Option<String> {
 }
 
 /// Each pair retains the function's own type binder and the exact bound span.
-/// Inherited implementation and associated-family predicates need their own
-/// substitution proof and are deliberately not collected here.
+/// `T: 'static` asks the same of every caller, so it may also stand on the
+/// implementation that a method belongs to. Other inherited predicates need their
+/// own substitution proof and are deliberately not collected here.
 pub(crate) fn declared(source: &Program, function: usize) -> Vec<(String, String, Span)> {
     let mut result = Vec::new();
+    if let FunctionOwner::Implementation(owner) = source.function_owner(FunctionId { index: function }) {
+        for parameter in &source.impls[owner.index].generics {
+            if parameter.lifetime || parameter.constant { continue; }
+            if let Some(span) = static_bound(source, parameter) { result.push((parameter.name.clone(), "'static".to_string(), span)); }
+        }
+    }
     for parameter in &source.functions[function].generics {
         if parameter.lifetime || parameter.constant { continue; }
         for bound in &parameter.bounds {
@@ -24,6 +31,68 @@ pub(crate) fn declared(source: &Program, function: usize) -> Vec<(String, String
     }
     result
 }
+
+/// Where a type parameter is declared `T: 'static`.
+pub(crate) fn static_bound(source: &Program, parameter: &GenericParam) -> Option<Span> {
+    for bound in &parameter.bounds {
+        if lifetime(source, *bound).is_some_and(|name| name == "'static") { return Some(source.types[*bound].span); }
+    }
+    None
+}
+
+/// Whether a trait, or one that it has as a parent, is declared `trait Kept: 'static`.
+fn static_trait(source: &Program, bound: TypeId) -> bool {
+    let Type::Path(path) = &source.types[bound].kind else { return false; };
+    let Some(owner) = bound_identity(source, path).declaration() else { return false; };
+    dyn_traits::closure(source, owner).iter().any(|member: &usize| !source.traits[*member].statics.is_empty())
+}
+
+/// Whether the declaration of a type parameter makes it 'static, itself or by a trait.
+fn declared_static(source: &Program, parameter: &GenericParam) -> bool {
+    static_bound(source, parameter).is_some() || parameter.bounds.iter().any(|bound: &TypeId| static_trait(source, *bound))
+}
+
+/// An implementation of `trait Kept: 'static` is for a type without lifetimes, whose
+/// own parameters are 'static.
+fn static_target(source: &Program, implementation: &Impl) -> Result<(), Diagnostic> {
+    if !implementation.trait_ty.is_some_and(|ty: TypeId| static_trait(source, ty)) { return Ok(()); }
+    let around = header(source, implementation);
+    // A callable binds the lifetimes of its own types, except those of the implementation.
+    let mut pending = vec![(implementation.target, false)];
+    while let Some((ty, called)) = pending.pop() {
+        let node = &source.types[ty];
+        let name = match &node.kind {
+            Type::Ref { lifetime, .. } => Some(lifetime.clone()),
+            _ => lifetime(source, ty),
+        };
+        if let Some(name) = name {
+            let mut free = !called;
+            for parameter in &implementation.generics { if parameter.lifetime && parameter.name == name { free = true; } }
+            if free {
+                return Err(Diagnostic::new(node.span, "E_BORROW", "the trait is declared 'static and has no implementation for a type with views"));
+            }
+        }
+        let called = called || matches!(&node.kind, Type::Function { .. } | Type::Dyn(_));
+        for child in type_children(source, ty) { pending.push((child, called)); }
+    }
+    for name in written(source, implementation.target, true) {
+        for parameter in &implementation.generics {
+            if parameter.lifetime || parameter.constant || parameter.name != name { continue; }
+            if !declared_static(source, parameter) && !gives(source, &around, &name) {
+                return Err(Diagnostic::new(parameter.span, "E_BORROW", &format!("{name} needs the bound 'static that the trait declares")));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The bounds that name a lifetime of the caller.
+fn regional(source: &Program, function: usize) -> Vec<(String, String, Span)> {
+    let mut result = declared(source, function);
+    result.retain(|(_, name, _): &(String, String, Span)| name != "'static");
+    result
+}
+
 /// Whether every bound of the function follows from what its types imply,
 /// as `T: 'a` does from `&'a T`. Such a bound asks nothing new of a caller.
 fn implied(source: &Program, function: usize, first: BTreeSet<(String, String)>) -> bool {
@@ -34,7 +103,7 @@ fn implied(source: &Program, function: usize, first: BTreeSet<(String, String)>)
             if let Some(shorter) = lifetime(source, *bound) { edges.insert((parameter.name.clone(), shorter)); }
         }
     }
-    for (subject, wanted, _) in declared(source, function) {
+    for (subject, wanted, _) in regional(source, function) {
         let mut reached: BTreeSet<String> = BTreeSet::new();
         let mut pending = vec![subject];
         while let Some(name) = pending.pop() {
@@ -59,6 +128,125 @@ fn reject_parameters(source: &Program, parameters: &[GenericParam], context: &st
     }
     Ok(())
 }
+/// The arguments that a type writes where a struct or an enum declares `T: 'static`.
+fn static_arguments(source: &Program, ty: TypeId) -> Vec<TypeId> {
+    let mut result = Vec::new();
+    let Type::Path(path) = &source.types[ty].kind else { return result; };
+    let Some(id) = path.declaration else { return result; };
+    let generics = match source.declarations[id].item {
+        Item::Struct(index) => &source.structs[index].generics,
+        Item::Enum(index) => &source.enums[index].generics,
+        _ => return result,
+    };
+    // Lifetimes come first and may be left out.
+    let mut arguments: Vec<TypeId> = Vec::new();
+    for argument in &path.args { if lifetime(source, *argument).is_none() { arguments.push(*argument); } }
+    let mut at = 0usize;
+    for parameter in generics {
+        if parameter.lifetime { continue; }
+        if at == arguments.len() { break; }
+        if static_bound(source, parameter).is_some() { result.push(arguments[at]); }
+        at += 1usize;
+    }
+    result
+}
+/// The type parameters written in a type. `<T as Iterator>::Item: 'static` follows
+/// from `T: 'static`, but does not give it.
+fn written(source: &Program, first: TypeId, projections: bool) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut pending = vec![first];
+    while let Some(ty) = pending.pop() {
+        if let Type::Path(path) = &source.types[ty].kind {
+            if path.qualification.is_some() {
+                if !projections { continue; }
+            } else if path.declaration.is_none() && path.args.is_empty() {
+                match path.name.find("::") {
+                    Some(end) => if projections { found.insert(path.name[..end].to_string()); },
+                    None => { found.insert(path.name.clone()); }
+                }
+            }
+        }
+        for child in type_children(source, ty) { pending.push(child); }
+    }
+    found
+}
+/// The arguments for which the well-formed `types` ask 'static, as `Hold<T>` does
+/// for T over `struct Hold<T: 'static>`.
+fn asked(source: &Program, types: &[TypeId]) -> Vec<TypeId> {
+    let mut result = Vec::new();
+    let mut pending = types.to_vec();
+    while let Some(ty) = pending.pop() {
+        // A callable's own types are formed where it is called.
+        if matches!(&source.types[ty].kind, Type::Function { .. } | Type::Dyn(_)) { continue; }
+        for argument in static_arguments(source, ty) { result.push(argument); }
+        for child in type_children(source, ty) { pending.push(child); }
+    }
+    result
+}
+fn header(source: &Program, implementation: &Impl) -> Vec<TypeId> {
+    let mut types = vec![implementation.target];
+    if let Some(trait_ty) = implementation.trait_ty { types.push(trait_ty); }
+    types
+}
+fn gives(source: &Program, types: &[TypeId], name: &str) -> bool {
+    asked(source, types).iter().any(|argument: &TypeId| written(source, *argument, false).iter().any(|found| found.as_str() == name))
+}
+/// What the header of an implementation asks to be 'static.
+pub(crate) fn header_asks(source: &Program, implementation: &Impl) -> Vec<TypeId> {
+    asked(source, &header(source, implementation))
+}
+/// What the types of a signature, and of the implementation around it, ask to be 'static.
+/// Whoever names those types proves it.
+pub(crate) fn signature_asks(source: &Program, function: usize) -> Vec<TypeId> {
+    let mut types = vec![source.functions[function].result];
+    for parameter in &source.functions[function].params { types.push(parameter.ty); }
+    if let FunctionOwner::Implementation(owner) = source.function_owner(FunctionId { index: function }) {
+        for ty in header(source, &source.impls[owner.index]) { types.push(ty); }
+    }
+    asked(source, &types)
+}
+pub(crate) fn signature_gives(source: &Program, function: usize, name: &str) -> bool {
+    signature_asks(source, function).iter().any(|argument: &TypeId| written(source, *argument, false).iter().any(|found| found.as_str() == name))
+}
+/// A field or an associated type `Hold<T>` implies nothing: the header around it
+/// declares `T: 'static` or, in an implementation, has it from its target.
+fn repeated(source: &Program, types: &[TypeId], generics: &[GenericParam], around: &[TypeId]) -> Result<(), Diagnostic> {
+    let mut pending = types.to_vec();
+    while let Some(ty) = pending.pop() {
+        for argument in static_arguments(source, ty) {
+            for name in written(source, argument, true) {
+                for parameter in generics {
+                    if parameter.lifetime || parameter.constant || parameter.name != name { continue; }
+                    if !declared_static(source, parameter) && !gives(source, around, &name) {
+                        return Err(Diagnostic::new(source.types[ty].span, "E_BORROW", &format!(
+                            "{name} needs the bound 'static that this type declares")));
+                    }
+                }
+            }
+        }
+        for child in type_children(source, ty) { pending.push(child); }
+    }
+    Ok(())
+}
+fn without_witness(source: &Program, implementation: &Impl) -> bool {
+    let Some(ty) = implementation.trait_ty else { return false; };
+    let Type::Path(path) = &source.types[ty].kind else { return false; };
+    match bound_identity(source, path) {
+        TraitIdentity::Builtin(name) => matches!(name.as_str(), "Drop" | "Copy" | "Send" | "Sync"),
+        _ => false,
+    }
+}
+/// In a header only `T: 'static` is checked: of an implementation wherever a method
+/// is called or a trait proved, of a struct or an enum wherever the type is named.
+fn reject_regional(source: &Program, parameters: &[GenericParam], context: &str) -> Result<(), Diagnostic> {
+    for parameter in parameters {
+        if parameter.lifetime { continue; }
+        for bound in &parameter.bounds {
+            if lifetime(source, *bound).is_some_and(|name| name != "'static") { return Err(unsupported(source.types[*bound].span, context)); }
+        }
+    }
+    Ok(())
+}
 fn reject_predicates(source: &Program, predicates: &[WherePredicate], context: &str) -> Result<(), Diagnostic> {
     for predicate in predicates {
         for bound in &predicate.bounds {
@@ -70,14 +258,14 @@ fn reject_predicates(source: &Program, predicates: &[WherePredicate], context: &
 fn named(source: &Program, bound: TypeId, names: &BTreeSet<String>) -> Result<(), Diagnostic> {
     let node = &source.types[bound];
     let Type::Path(path) = &node.kind else { unreachable!() };
-    if path.name == "'static" || path.name == "'_" {
+    if path.name == "'_" {
         return Err(Diagnostic::new(node.span, "E_UNSUPPORTED",
-            "type-outlives predicates require named declaration lifetimes; static and anonymous bounds are not implemented"));
+            "type-outlives predicates require named declaration lifetimes; anonymous bounds are not implemented"));
     }
     if path.qualification.is_some() || !path.args.is_empty() || !path.bindings.is_empty() {
         return Err(Diagnostic::new(node.span, "E_TYPE", "type-outlives bound requires one named lifetime"));
     }
-    if !names.contains(&path.name) {
+    if path.name != "'static" && !names.contains(&path.name) {
         return Err(Diagnostic::new(node.span, "E_TYPE",
             &format!("undeclared lifetime {} in type-outlives predicate", path.name)));
     }
@@ -116,13 +304,20 @@ fn fixed_region(source: &Program, ty: TypeId, result: bool) -> Option<Span> {
 }
 
 pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
+    let none: Vec<TypeId> = Vec::new();
     for definition in &source.structs {
-        reject_parameters(source, &definition.generics, "struct headers")?;
+        reject_regional(source, &definition.generics, "struct headers")?;
         reject_predicates(source, &definition.predicates, "struct headers")?;
+        let mut fields = Vec::new();
+        for field in &definition.fields { fields.push(field.ty); }
+        repeated(source, &fields, &definition.generics, &none)?;
     }
     for definition in &source.enums {
-        reject_parameters(source, &definition.generics, "enum headers")?;
+        reject_regional(source, &definition.generics, "enum headers")?;
         reject_predicates(source, &definition.predicates, "enum headers")?;
+        let mut fields = Vec::new();
+        for variant in &definition.variants { for field in &variant.fields { fields.push(field.ty); } }
+        repeated(source, &fields, &definition.generics, &none)?;
     }
     for definition in &source.aliases {
         reject_parameters(source, &definition.generics, "type aliases")?;
@@ -140,8 +335,21 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
         }
     }
     for definition in &source.impls {
-        reject_parameters(source, &definition.generics, "implementation headers")?;
+        reject_regional(source, &definition.generics, "implementation headers")?;
+        // Dropping, copying or sending a value selects no witness that could prove
+        // the bound, so there a type of the header itself must ask for it.
+        if without_witness(source, definition) {
+            for parameter in &definition.generics {
+                if parameter.lifetime { continue; }
+                let Some(span) = static_bound(source, parameter) else { continue; };
+                if !gives(source, &header(source, definition), &parameter.name) { return Err(unsupported(span, "implementation headers")); }
+            }
+        }
         reject_predicates(source, &definition.predicates, "implementation headers")?;
+        let mut values = Vec::new();
+        for associated in &definition.associated { if let Some(value) = associated.value { values.push(value); } }
+        repeated(source, &values, &definition.generics, &header(source, definition))?;
+        static_target(source, definition)?;
     }
     for (index, function) in source.functions.iter().enumerate() {
         reject_predicates(source, &function.predicates, "nonparameter where targets")?;
@@ -163,7 +371,7 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
             if parameter.lifetime { continue; }
             for bound in &parameter.bounds {
                 if lifetime(source, *bound).is_none() { continue; }
-                if !supported {
+                if !supported && !lifetime(source, *bound).is_some_and(|name| name == "'static") {
                     return Err(unsupported(source.types[*bound].span, "trait methods"));
                 }
                 if parameter.constant {
@@ -173,7 +381,7 @@ pub(super) fn validate(source: &Program) -> Result<(), Diagnostic> {
                 named(source, *bound, &names)?;
             }
         }
-        if !declared(source, index).is_empty() {
+        if !regional(source, index).is_empty() {
             for parameter in &function.params {
                 if let Some(span) = fixed_region(source, parameter.ty, false) {
                     if implied(source, index, implied_outlives::parameters(source, index)) { continue; }

@@ -516,7 +516,11 @@ impl Compiler<'_> {
         }
         let mut type_regions: BTreeMap<String, BTreeSet<Region>> = BTreeMap::new();
         for (name, lifetime, span) in crate::generics::type_outlives::declared(self.source, instance.source) {
-            let required = bindings.get(&Label::Lifetime(lifetime)).cloned().unwrap_or(BTreeSet::new());
+            let mut required = bindings.get(&Label::Lifetime(lifetime.clone())).cloned().unwrap_or(BTreeSet::new());
+            if lifetime == "'static" {
+                required.insert(region(0usize, "'static"));
+                self.static_argument(instance, function, &name, span)?;
+            }
             if !type_regions.contains_key(&name) { type_regions.insert(name.clone(), BTreeSet::new()); }
             for region in required {
                 if let Some(ty) = instance.substitutions.get(&name) {
@@ -566,6 +570,19 @@ impl Compiler<'_> {
         Ok(normalize(requirements))
     }
 
+    /// The views of an argument are followed to their origin. Those of a type that
+    /// no argument holds are not seen.
+    fn static_argument(&self, instance: &Instance, function: &ir::Function, name: &String, span: a::Span) -> Result<()> {
+        let Some(ty) = instance.substitutions.get(name) else { return Ok(()); };
+        if !self.has_view(*ty) { return Ok(()); }
+        for (argument, parameter) in self.source.functions[instance.source].params.iter().enumerate() {
+            for leaf in self.region_leaves(instance.source, parameter.ty, function.locals[argument].ty) {
+                if matches!(&leaf.label, Label::Parameter(found, _) if found == name) { return Ok(()); }
+            }
+        }
+        Err(err(span, "E_BORROW", &format!("{} holds views that no argument shows to be 'static", self.display_type(*ty))))
+    }
+
     /// Concrete functions whose declared result regions no definition check
     /// has compared with their bodies.
     pub(super) fn signature_roots(&self) -> BTreeSet<usize> {
@@ -576,6 +593,33 @@ impl Compiler<'_> {
                 && (self.has_view(self.functions[*function].result) || self.stores_views(*function)) { roots.insert(*function); }
         }
         roots
+    }
+
+    /// Functions that give a type with views to a parameter declared `T: 'static`.
+    /// Their calls prove the bound, also in a body without regions of its own.
+    pub(super) fn static_callers(&self) -> BTreeSet<usize> {
+        let mut bounded: BTreeSet<usize> = BTreeSet::new();
+        let mut verified: BTreeSet<usize> = BTreeSet::new();
+        for (function, pending) in &self.pending_functions {
+            let PendingFunction::Source(instance) = pending else { continue; };
+            if super::generic_check::verified_definition(self.source, instance.source) { verified.insert(*function); }
+            for (name, lifetime, _) in crate::generics::type_outlives::declared(self.source, instance.source) {
+                if lifetime == "'static" && instance.substitutions.get(&name).is_some_and(|ty| self.has_view(*ty)) {
+                    bounded.insert(*function);
+                }
+            }
+        }
+        let mut callers = BTreeSet::new();
+        if bounded.is_empty() { return callers; }
+        for (index, function) in self.functions.iter().enumerate() {
+            if verified.contains(&index) { continue; }
+            for instruction in &function.body {
+                if let ir::Op::Call { function: target, .. } = instruction.op {
+                    if bounded.contains(&target) { callers.insert(index); }
+                }
+            }
+        }
+        callers
     }
 
     /// Whether a body can change a parameter or an annotated local that holds views.

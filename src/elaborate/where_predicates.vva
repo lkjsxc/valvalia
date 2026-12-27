@@ -40,6 +40,7 @@ impl Compiler<'_> {
         substitutions: &BTreeMap<String, usize>,
     ) -> Result<()> {
         let implementation = self.source.impls[index].clone();
+        self.select_static(index, substitutions);
         let mut environment = substitutions.clone();
         let receiver = environment.get(&"Self".to_string()).copied();
         if let Some(receiver) = receiver {

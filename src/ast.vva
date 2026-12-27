@@ -286,6 +286,8 @@ pub struct Trait {
     pub generics: Vec<GenericParam>,
     pub predicates: Vec<WherePredicate>,
     pub bounds: Vec<TypeId>,
+    /// The 'static written among the bounds. It is a region obligation, not a parent.
+    pub statics: Vec<TypeId>,
     pub methods: Vec<usize>,
     pub associated: Vec<AssociatedType>,
     pub constants: Vec<AssociatedConstant>,

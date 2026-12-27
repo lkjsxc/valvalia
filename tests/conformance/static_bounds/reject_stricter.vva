@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0276"}
+trait Store { fn put<T>(&self, value: T) -> i64; }
+struct Count;
+impl Store for Count { fn put<T: 'static>(&self, _value: T) -> i64 { 4 } }
+pub fn probe() -> i64 { Count.put(1u8) }

@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+trait Named: 'static { fn name(&self) -> usize; }
+struct Pair<T>(T, T);
+impl<T> Named for Pair<T> { fn name(&self) -> usize { 2 } }
+fn main() -> usize { Pair(1u8, 2).name() }

@@ -1,0 +1,29 @@
+// expect: value 3872044
+// witness: {}
+// `trait Named: 'static` gives the bound to every type that has the trait.
+trait Named: 'static { fn name(&self) -> usize; }
+fn boxed<T: Named>(value: T) -> Box<dyn Named> { Box::new(keep(value)) }
+struct Square(usize);
+impl Named for Square { fn name(&self) -> usize { self.0 } }
+struct Hold<T: 'static>(T);
+impl<T> Named for Hold<T> { fn name(&self) -> usize { 7 } }
+struct Pair<T>(T, T);
+impl<T: Named> Named for Pair<T> { fn name(&self) -> usize { self.0.name() + self.1.name() } }
+// A parent passes it on, and `where Self: 'static` says the same.
+trait Shape: Named { fn sides(&self) -> usize { held(Hold(1)) + 3 } }
+impl Shape for Square {}
+trait Marked where Self: 'static { fn mark(&self) -> usize { 2 } }
+impl Marked for String {}
+fn keep<T: 'static>(value: T) -> T { value }
+fn held<T: Named>(value: T) -> usize { Hold(value).0.name() - 7 }
+fn shape<T: Shape>(value: T) -> usize { let kept = keep(value); kept.sides() * 10 + kept.name() }
+// So is what an associated type of it stands for.
+trait Source: 'static { type Item; fn item(&self) -> Self::Item; }
+impl Source for u8 { type Item = usize; fn item(&self) -> usize { 9 } }
+fn item<S: Source>(source: S) -> S::Item { keep(source.item()) }
+pub fn probe() -> usize {
+    let all: Vec<Box<dyn Named>> = vec![boxed(Square(3)), Box::new(Hold("a".to_string())), boxed(Pair(Square(8), Square(9)))];
+    let mut sum = 0;
+    for item in &all { sum = sum * 10 + item.name(); }
+    sum * 10000 + String::new().mark() * 1000 + held(Hold(1u8)) + shape(Square(5)) + item(1u8)
+}

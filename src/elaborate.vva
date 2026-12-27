@@ -183,7 +183,10 @@ struct Compiler<'a> {
     // Source methods observed by definition verification, across demand batches.
     verification_targets: BTreeSet<usize>,
     applications: BTreeMap<usize, (String, Vec<usize>)>,
-    phantom_spans: BTreeMap<usize, a::Span>,
+    /// Where a type whose arguments are checked at the end was named first.
+    argument_spans: BTreeMap<usize, a::Span>,
+    /// What the selected implementations take for a parameter `T: 'static`.
+    static_types: BTreeMap<(usize, String), a::Span>,
     destructors: Vec<(usize, usize)>,
     dyns: dyn_traits::Catalog,
     contracts: Option<generic_check::Contracts>,
@@ -949,6 +952,7 @@ fn elaborate_definitions(
         }
     }
     c.check_phantom_types()?;
+    c.check_static_arguments()?;
     if let Some((owner, reason)) = crate::check::invalid_obligation_payload(&c.types) {
         let field = c.nominal_declaration(owner).and_then(|id| match source.declarations[id].item {
             a::Item::Struct(index) => source.structs[index].fields.first(),
@@ -967,6 +971,7 @@ fn elaborate_definitions(
     for function in c.scoped_bodies.keys() {
         scoped_roots.insert(*function);
     }
+    for function in c.static_callers() { scoped_roots.insert(function); }
     let (scopes, scoped_problems) = c.scoped_definitions(&scoped_roots, &c.signature_roots());
     for problem in scoped_problems {
         problems.push(problem);
@@ -1065,7 +1070,8 @@ impl<'a> Compiler<'a> {
             instance_names: BTreeMap::new(),
             verification_targets: BTreeSet::new(),
             applications: BTreeMap::new(),
-            phantom_spans: BTreeMap::new(),
+            argument_spans: BTreeMap::new(),
+            static_types: BTreeMap::new(),
             destructors: Vec::new(),
             dyns: dyn_traits::Catalog::default(),
             contracts: None,
@@ -5647,25 +5653,14 @@ impl Builder<'_, '_> {
         }
         Ok((dst, ty))
     }
+    /// Whether an implementation gives this type a method of the name, written
+    /// or provided by its trait.
     fn has_declared_method(&mut self, base: usize, name: &str, span: a::Span) -> Result<bool> {
-        let implementations = self.compiler.implementations.method_candidates(
-            &self.compiler.types,
-            &self.compiler.applications,
-            base,
-            name,
-        );
+        let implementations = self.compiler.implementations.receiver_method_candidates(self.compiler.source,
+            &self.compiler.types, &self.compiler.applications, base, name);
         for index in implementations {
+            if crate::generics::implementation_method(self.compiler.source, index, name).is_none() { continue; }
             let implementation = self.compiler.source.impls[index].clone();
-            let mut has_name = false;
-            for method in &implementation.methods {
-                if self.compiler.source.functions[*method].name == name {
-                    has_name = true;
-                    break;
-                }
-            }
-            if !has_name {
-                continue;
-            }
             let mut substitutions = BTreeMap::new();
             if !self.infer_type_matches(implementation.target, base, &mut substitutions)? {
                 continue;
@@ -6296,7 +6291,8 @@ impl Builder<'_, '_> {
                                     if let Err(problem) = self.compiler.implementation_bounds(index, &application) {
                                         if self.open_application(expression, index, &application) { open[tier] = true; }
                                         if open_problem.is_none() { open_problem = self.compiler.open_library_problem(index, &application, &problem, name, span); }
-                                        let problem = if fallback && name == "cmp" && problem.code == "E_TRAIT" {
+                                        let ordered = name == "cmp" && methods::standing_order(self.compiler.source, index, name).is_some();
+                                        let problem = if ordered && problem.code == "E_TRAIT" {
                                             err(span, "E_TRAIT", &format!("cannot call cmp: {}", problem.message))
                                         } else { problem };
                                         if methods::keeps_name(self.compiler.source, index, name) { return Err(problem); }

@@ -236,7 +236,7 @@ fn encode_projected(program: &Program, stamp: &Stamp, report: &ParseReport,
     if !report.diagnostics.is_empty() || !report.recovery.is_empty()
         || !program.macro_captures.is_empty() || !program.macro_expansions.is_empty()
         || !program.macro_parse_writes.is_empty() { return None; }
-    let mut out = b"VVAPARSE3"[..].to_vec();
+    let mut out = b"VVAPARSE4"[..].to_vec();
     stamp.write(&mut out);
     put_usize(&mut out, &program.no_std.len().checked_sub(stamp.no_std)?);
     for value in &program.no_std[stamp.no_std..] { put_tuple_usize_span(&mut out, value); }
@@ -389,7 +389,7 @@ pub(crate) fn restore(program: &mut Program, stamp: &Stamp, data: &[u8]) -> Opti
     result
 }
 fn restore_into(program: &mut Program, stamp: &Stamp, data: &[u8]) -> Option<ParseReport> {
-    if !data.starts_with(b"VVAPARSE3") { return None; }
+    if !data.starts_with(b"VVAPARSE4") { return None; }
     let mut input = Reader::new(&data[9usize..]);
     if take_usize(&mut input)? != stamp.no_std { return None; }
     if take_usize(&mut input)? != stamp.pattern_exports { return None; }

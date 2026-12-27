@@ -1,0 +1,9 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0034"}
+// Other only provides eq. It still ties with that of PartialEq.
+trait Other { fn eq(&self, _other: &Self) -> bool { false } }
+impl<T> Other for T {}
+trait Holder { type Item: PartialEq; fn item(&self) -> Self::Item; }
+impl Holder for i64 { type Item = i64; fn item(&self) -> i64 { *self } }
+fn same<T: Holder>(value: T) -> bool { value.item().eq(&value.item()) }
+pub fn probe() -> i64 { if same(1i64) { 1 } else { 0 } }

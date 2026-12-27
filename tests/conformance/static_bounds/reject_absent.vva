@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":true}
+// No argument shows the views of T. Rust takes T with 'static here and shortens
+// the result; the call is refused instead.
+fn empty<T: 'static>() -> Option<T> { None }
+pub fn probe() -> i64 { let x = 5i64; let mut slot = empty(); slot = Some(&x); *slot.unwrap() }

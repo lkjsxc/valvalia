@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// Also where nothing uses the declaration.
+struct Hold<T: 'static>(T);
+struct Outer<T>(Vec<Hold<T>>);
+fn main() -> u8 { Hold(4u8).0 }

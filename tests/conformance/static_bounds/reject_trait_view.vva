@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+trait Named: 'static { fn name(&self) -> usize; }
+struct View<'a>(&'a str);
+impl<'a> Named for View<'a> { fn name(&self) -> usize { self.0.len() } }
+fn main() -> usize { 1 }
