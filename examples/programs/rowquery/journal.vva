@@ -112,9 +112,12 @@ pub fn install(dir: &mut Directory, binding: &str, result: &str, host: &mut Host
     commit(dir, &index, host)
 }
 
-pub fn next(dir: &mut Directory, binding: &str, size: usize, host: &mut Host) -> Result<String, Error> {
+pub fn next(dir: &mut Directory, binding: &str, size: usize, host: &mut Host, expected: Option<usize>, inspect: bool) -> Result<String, Error> {
     let Some(mut index) = load(dir)? else { return Err(fail("empty", 0)); };
     if index.binding.as_str() != binding { return Err(fail("stale", 0)); }
+    if let Some(position) = expected {
+        if index.offset != position { return Err(fail("offset", index.offset)); }
+    }
     let Ok(mut file) = dir.open_regular(&run(index.slot)) else { return Err(fail("missing", 0)); };
     let result = read(&mut file, index.len)?;
     if result.len() != index.len || checksum(result.as_bytes()) != index.sum { return Err(fail("corrupt", 0)); }
@@ -131,7 +134,7 @@ pub fn next(dir: &mut Directory, binding: &str, size: usize, host: &mut Host) ->
             end = true;
         } else {
             if !line.starts_with("R\t") { return Err(fail("corrupt", count)); }
-            if count >= index.offset && n < size {
+            if !inspect && count >= index.offset && n < size {
                 page.push_str(line);
                 page.push('\n');
                 n += 1;
@@ -142,6 +145,6 @@ pub fn next(dir: &mut Directory, binding: &str, size: usize, host: &mut Host) ->
     if !end || count < index.offset { return Err(fail("corrupt", count)); }
     index.offset += n;
     page.push_str(&format!("E\temitted={}\toffset={}\ttotal={}\n", n, index.offset, count));
-    commit(dir, &index, host)?;
+    if !inspect { commit(dir, &index, host)?; }
     Ok(page)
 }

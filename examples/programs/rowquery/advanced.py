@@ -297,3 +297,22 @@ def ranked(s, engine, command, wire):
     late = "late_rank\tscan\tselect k,sum(score) over w as total" + window + " qualify rank() over w <= 1"
     assert invoke(command, s.root / "spill.vvair", engine, s.root, [late]).startswith("!\toverflow\t")
     print("complete 15/15 partition ranks with ties, two invalid bounds, late overflow")
+
+
+def examples(here, root, engine, command):
+    fixtures = here / "fixtures"
+
+    def replay(name):
+        return frames(command("run", root / "main.vvair", "--engine", engine, "--grant", f"tables={fixtures}",
+                              "--grant", "input", "--grant", "out", "--grant", "threads=2",
+                              stdin=(here / name).read_text()))
+
+    demo = replay("demo.tsv")
+    lines = (here / "demo.tsv").read_text().splitlines()
+    spill = frames(invoke(command, root / "spill.vvair", engine, fixtures, lines, 2))
+    assert len(demo) == len(spill) == 12
+    assert [f[:2] for f in demo] == [f[:2] for f in spill]
+    assert demo[-1][1] == [("i1", "i5", "i1", "i5"), ("i1", "i6", "i2", "i11"),
+                           ("i1", "i12", "i3", "i23"), ("i2", "i8", "i1", "i8")]
+    assert [page[1] for page in replay("pages.tsv")] == [[("tA", "i2")], [("tB", "i2")]]
+    print("complete 12/12 demo frames on both entries and 2/2 tied pages")

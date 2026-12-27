@@ -60,7 +60,13 @@ fn request(root: &mut ReadDirectory, store: &mut Directory, host: &mut journal::
     let binding = format!("{}\t{}\t{}", size, generation, line);
     let Ok(mut lock) = store.open_append("lock") else { return Err(fail("lock", 0)); };
     if lock.lock_wait().is_err() { return Err(fail("lock", 0)); }
-    if action == "next" { return journal::next(store, &binding, size, host); }
+    if action == "next" || action == "status" {
+        return journal::next(store, &binding, size, host, None, action == "status");
+    }
+    if let Some(text) = action.strip_prefix("next-") {
+        let Ok(expected) = text.parse::<usize>() else { return Err(fail("offset", 0)); };
+        return journal::next(store, &binding, size, host, Some(expected), false);
+    }
     if action != "build" && action != "gated" { return Err(fail("action", 0)); }
     host.gated = action == "gated";
     let result = render(root, generation, line)?;

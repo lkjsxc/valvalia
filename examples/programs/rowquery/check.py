@@ -442,7 +442,7 @@ def emit(source, dest):
 def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 24), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 25), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -536,6 +536,9 @@ def main(progress):
             audit.compare(suite, opt.engine, command, check_frame, wire)
         if opt.through >= 23:
             advanced.ranked(suite, opt.engine, command, wire)
+        if opt.through >= 24:
+            recovery.retired(suite, opt.engine, command, wire)
+            advanced.examples(HERE, root, opt.engine, command)
         print(f"complete {progress['frames']}/{progress['expected']} frames, "
               f"{len(small)} with threads=2, authority pair, mutant={opt.through >= 2}, "
               f"views={bool(small)}")

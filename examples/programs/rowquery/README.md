@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 23
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 23
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 24
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 24
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -22,7 +22,8 @@ The first project has three runs, two successful, using 23 seconds in all.
 The left join emits five pairs for three projects. Two extra matches come
 from the first project. The last project's unmatched row makes `COUNT(*)`
 one, `COUNT(r.project)` zero and `SUM(r.seconds)` NULL. Two frames reuse a split hash plan with different labels and thresholds.
-An anti-join finds the project without a release.
+An anti-join finds the project without a release. The last frame shows
+running totals of 5, 11 and 23 seconds for project 1, then 8 for project 2.
 
 ## Files and framing
 
@@ -38,7 +39,7 @@ CSV records use LF or CRLF with optional final terminator. Double quotes
 enclose a whole field. Double a quote within quoted text. Quoted fields
 may contain commas and newlines. Only unquoted `\N` denotes NULL.
 Both an empty text field and `""` denote empty text. Numeric fields must
-parse as signed decimal i64. A zero-byte file has zero rows. Use stable
+parse as signed decimal i64. A zero-byte file has zero rows. For bare dataset names use stable
 exports for a batch. Each request opens the schema and files afresh and
 there is no cross-file snapshot during concurrent replacement.
 
@@ -79,7 +80,7 @@ and zero-based position. Positions are byte offsets in SQL or CSV,
 schema line numbers, table or parameter ordinals, or counts at a limit.
 A batch read or decoding failure replaces the whole batch with one error.
 
-## SQL subset
+## Core SELECT syntax
 
 ```text
 query     = SELECT [DISTINCT] item {, item} FROM table [join [join]] [WHERE expr]
@@ -100,6 +101,8 @@ key       = column | output-name
 test      = (key | aggregate) (op (literal | ?) | IS [NOT] NULL)
 ```
 
+See also [two SELECT arms](#union-all), [window expressions](#running-totals)
+and [rank qualification](#partitioned-top-k-with-ties).
 Keywords and identifiers ignore ASCII case. Use unquoted identifiers
 outside the reserved words in [tokens.vva](tokens.vva). Double single
 quotes inside strings. Use parameters for embedded line breaks and tabs.
@@ -124,13 +127,13 @@ comments, a third join and coercions is outside this subset.
 Up to four tables of eight columns and 128 rows each, 4,096 schema bytes,
 65,536 bytes per CSV and 65,536 bytes per input batch. Each SQL statement
 has at most 4,096 bytes, 256 tokens, 16 nested NOT/parenthesis levels,
-16 projected items and 16 bindings. LIMIT is 0–4,096. The intermediate
+16 projected items and 16 bindings. LIMIT is 0–4,096. The default intermediate
 row limit is 4,096 **before** filtering or LIMIT. Aggregate text storage
 and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–23. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–24. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -153,8 +156,8 @@ Prefix a mode with `large-` (before `split-`) to allow 512 rows and
 131,072 bytes per CSV. Both budgets use the same [reader](csv.vva).
 Each 4,096-byte read feeds a pending record. A record can occupy the
 whole file allowance. Completed typed rows stay resident. File byte
-offsets include delimiters and quote escapes. The intermediate limit
-remains 4,096 per join. Stage 5 checks the small and large boundaries
+offsets include delimiters and quote escapes. The default intermediate limit
+remains 4,096 per join. See [partitioned joins](#partitioned-hash-join) for larger results. Stage 5 checks the small and large boundaries
 and [every split](splits.vva) of one UTF-8 example.
 
 ## Two join steps
@@ -182,7 +185,7 @@ scheduling up to its width, without measuring overlap.
 
 ## Anonymous runs
 
-For a bounded sort run use the [spill entry](spill.vva). Its one decimal
+For a bounded sort run use the [spill entry](spill.vva). Its first decimal
 argument is the run size (1–128 rows). OFFSET, like LIMIT, is 0–4,096.
 
 ```sh
@@ -195,7 +198,7 @@ The input and projected views remain resident. For ordered relations
 larger than the run size the sorter writes stable source ordinals to one
 anonymous file (two bytes each), validates its length before returning
 any page and merges two heads at a time. OFFSET and LIMIT apply to this
-merged order. A page holds at most 4,096 indices. The file closes on
+merged order. A page holds at most 4,096 indices. Each temporary file closes on
 return, including early termination and errors. The explanation includes
 `runs` and `bytes` when the sort writes a file. The regular entry has
 no temporary storage grant.
@@ -281,6 +284,8 @@ data. They provide no authentication. A different binding gives `stale`,
 a malformed or out-of-range position gives `cursor`, and unsupported page
 requests give `page`. Bindings over 16,384 bytes give `binding`. The batch
 limit still applies. Never reuse a generation name for changed contents.
+
+## Aggregate and predicate contracts
 
 [Aggregate](aggregate.vva) declares a pure transition with associated
 state and output types. Count uses i64 and SUM uses an optional i64.
@@ -392,14 +397,14 @@ ordinary limits. This entry uses the in-memory sorter.
 
 The [journal](journal.vva) syncs the inactive run and directory before
 syncing a new index and renaming it over INDEX. It syncs the directory
-again before deleting the older run. A successful restart removes stale
+again before deleting the older run. A successful build or page commit removes stale
 files. If the last sync fails the state is uncertain. Reopen and check
 the stored offset. Loss of a reply after commit can advance the cursor
 without delivery. The [recovery test](recovery.py) uses the gated build
 action, continuing with one + byte per barrier or killing the process.
 It separately models losing unsynced bytes and directory entries.
-A rename before directory sync can recover the old or new index. This
-is a process interruption and loss model, not a physical power test.
+A rename before directory sync can recover the old or new index. These tests do
+not reproduce a physical power outage.
 
 ## Workbook reconciliation
 
@@ -420,3 +425,15 @@ in ties. Ordinal breaks ties for ROW_NUMBER and running totals only.
 Qualification follows window calculation, before DISTINCT, outer sorting
 and paging. Even a discarded row can overflow SUM. The rank calculation
 uses the previous row and one selection flag per intermediate row.
+
+## Retired generations
+
+After a completed material build, `status` validates the stored result
+and returns its header and counters with zero rows, without advancing.
+Use `next-20` to read only when the persisted offset is exactly 20.
+An offset mismatch gives `offset` with the current position. All three
+read actions use the original generation and exact request arguments.
+They require the tables grant but do not reopen the export. A completed
+run therefore remains readable after retiring the immutable input.
+Stage 24 replaces CURRENT and removes the original child after the first
+20 rows, then resumes through row 161 and checks exhaustion.
