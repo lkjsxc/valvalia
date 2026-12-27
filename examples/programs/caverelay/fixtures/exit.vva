@@ -1,0 +1,32 @@
+fn lookup(text: &str, campaign: &str, attempt: &str) -> usize {
+    let mut buf = Vec::new();
+    let mut seen = 0;
+    for line in text.lines() {
+        if !line.starts_with("record ") { continue; }
+        buf.extend_from_slice(line.as_bytes());
+        seen += 1;
+        let text = std::str::from_utf8(&buf).unwrap();
+        let row: Vec<&str> = text.split_whitespace().collect();
+        if row.len() == 24 && row[22] == campaign && row[23] == attempt {
+            assert_eq!(row[1].parse::<usize>().unwrap(), seen);
+            return row[4].as_bytes()[0] as usize;
+        }
+        buf.clear();
+    }
+    0
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        let n = input.read(&mut buf).unwrap();
+        if n == 0 { break; }
+        assert!(bytes.len() + n <= 32768);
+        bytes.extend_from_slice(&buf[..n]);
+    }
+    let text = std::str::from_utf8(&bytes).unwrap();
+    for key in [("7", "2"), ("8", "1"), ("8", "2")] {
+        out.write(format!("{}\n", lookup(text, key.0, key.1)).as_bytes());
+    }
+}

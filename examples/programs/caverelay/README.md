@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 41` with `--stage N`. Each stage includes the three frozen
+replace `--through 42` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 41
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 42
 done
 ```
 
@@ -701,3 +701,8 @@ and a concrete callable. It checks an empty selection, an empty track
 and the full results. Explicit matching transfers the whole value.
 The probes try an erased callable, conversion with Result::ok and
 direct field access from another module.
+
+Stage 42 [reuses a row buffer](fixtures/exit.vva) after a miss. It reads
+a borrowed field and exits on the second and third rows, then checks
+a missing key. Conditional exit and explicit scopes must agree. Clearing
+the buffer before reading that field must fail.

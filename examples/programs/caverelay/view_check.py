@@ -83,3 +83,18 @@ fn read<'a>(data: &'a [u8]) -> Option<&'a [u8]> {
     let picker = Picker { take: Box::new(|d| Window::open(d)) };""").replace(
             "match Window::open(data)", "match (picker.take)(data)"))
         refuse(compiler, main, timeout, "E_UNSUPPORTED", "dyn closures returning views")
+
+
+def branch_loans(here, target, compiler, emit, engine, timeout, invoke):
+    with TemporaryDirectory(dir=target) as tmp:
+        root = Path(tmp)
+        data = archive(root, invoke)
+        main = root / "main.vva"
+        text = (here / "fixtures/exit.vva").read_text()
+        ret = "return row[4].as_bytes()[0] as usize;"
+        for form in [text, text.replace(ret, "if seen <= 32 { " + ret + " }"),
+                     text.replace("let text =", "{ let text =", 1).replace("buf.clear();", "} buf.clear();")]:
+            main.write_text(form)
+            compare(execute(compiler, emit(root), engine, timeout, data), ["49", "48", "0"])
+        main.write_text(text.replace(ret, "buf.clear(); " + ret))
+        refuse(compiler, main, timeout, "E_BORROW", "conflicts")
