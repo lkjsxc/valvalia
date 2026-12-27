@@ -1,4 +1,10 @@
 //! The read capability ends at startup. Only owned snapshots enter the service.
+mod fields;
+mod predicates;
+mod query;
+mod pagination;
+mod comparison;
+mod compare_body;
 mod answer;
 mod bytes_reply;
 mod capture;

@@ -1,0 +1,94 @@
+//! Merge two sorted manifests in name order. A missing name has no size,
+//! even when its counterpart exists and contains zero bytes.
+use crate::catalog::{Run, Artifact};
+
+pub enum Change {
+    Added,
+    Removed,
+    Unchanged,
+    Modified(usize),
+}
+
+pub struct Difference<'a> {
+    pub name: &'a str,
+    pub before: Option<usize>,
+    pub after: Option<usize>,
+    pub change: Change,
+}
+
+pub struct Comparison<'a> {
+    pub left: &'a str,
+    pub right: &'a str,
+    pub differences: Vec<Difference<'a>>,
+}
+
+fn classify(left: &[u8], right: &[u8]) -> Change {
+    let mut offset = 0usize;
+    while offset < left.len() && offset < right.len() {
+        if left[offset] != right[offset] {
+            return Change::Modified(offset);
+        }
+        offset += 1usize;
+    }
+    if left.len() != right.len() {
+        return Change::Modified(offset);
+    }
+    Change::Unchanged
+}
+
+fn added(file: &Artifact) -> Difference<'_> {
+    Difference {
+        name: &file.name,
+        before: None,
+        after: Some(file.bytes.len()),
+        change: Change::Added,
+    }
+}
+
+fn removed(file: &Artifact) -> Difference<'_> {
+    Difference {
+        name: &file.name,
+        before: Some(file.bytes.len()),
+        after: None,
+        change: Change::Removed,
+    }
+}
+
+fn paired<'a>(left: &'a Artifact, right: &Artifact) -> Difference<'a> {
+    Difference {
+        name: &left.name,
+        before: Some(left.bytes.len()),
+        after: Some(right.bytes.len()),
+        change: classify(&left.bytes, &right.bytes),
+    }
+}
+
+pub fn compare<'a>(left: &'a Run, right: &'a Run) -> Comparison<'a> {
+    let mut differences = Vec::<Difference>::new();
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < left.files.len() && j < right.files.len() {
+        let before = &left.files[i];
+        let after = &right.files[j];
+        if before.name == after.name {
+            differences.push(paired(before, after));
+            i += 1usize;
+            j += 1usize;
+        } else if before.name < after.name {
+            differences.push(removed(before));
+            i += 1usize;
+        } else {
+            differences.push(added(after));
+            j += 1usize;
+        }
+    }
+    while i < left.files.len() {
+        differences.push(removed(&left.files[i]));
+        i += 1usize;
+    }
+    while j < right.files.len() {
+        differences.push(added(&right.files[j]));
+        j += 1usize;
+    }
+    Comparison { left: &left.id, right: &right.id, differences }
+}

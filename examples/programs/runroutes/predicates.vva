@@ -1,0 +1,38 @@
+//! The closure owns validated query values. It borrows a different row on
+//! each call and has no access to the input buffer or connection.
+use crate::catalog::Run;
+use crate::fields::{Fields, Invalid, invalid};
+use crate::names;
+
+pub struct Filter {
+    test: Box<dyn Fn(&Run) -> bool>,
+}
+
+impl Filter {
+    pub fn accepts(&self, run: &Run) -> bool {
+        (self.test)(run)
+    }
+}
+
+pub fn take(fields: &mut Fields) -> Result<Filter, Invalid> {
+    let mut project = String::new();
+    let mut result = String::new();
+    if let Some(field) = fields.take("project") {
+        if !names::token(&field.text) {
+            return Err(invalid("project", field.offset));
+        }
+        project = field.text;
+    }
+    if let Some(field) = fields.take("result") {
+        if !names::result(&field.text) {
+            return Err(invalid("result", field.offset));
+        }
+        result = field.text;
+    }
+    Ok(Filter {
+        test: Box::new(move |run| {
+            (project.is_empty() || project == run.project)
+                && (result.is_empty() || result == run.result)
+        }),
+    })
+}

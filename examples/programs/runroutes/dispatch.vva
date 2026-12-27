@@ -49,18 +49,50 @@ fn artifact(runs: &[Run], parts: &[&str]) -> Answer {
 }
 
 #[authority()]
-pub fn respond(table: &Table<Action>, runs: &[Run], request: &Request) -> Answer {
-    if !request.query.is_empty() || !segments::valid(&request.raw_path, &request.path) {
+pub fn respond(table: &Table<Action>, runs: &[Run], request: &Request, body: &[u8]) -> Answer {
+    if !segments::valid(&request.raw_path, &request.path) {
         return Answer::Error(400u16);
     }
     let hit = match resolve(table, &request.method, &request.path) {
         Some(hit) => hit,
         None => return Answer::Error(404u16),
     };
+    if !request.query.is_empty() && !matches!(hit.route.id, Action::List) {
+        return Answer::Error(400u16);
+    }
     match hit.route.id {
-        Action::List => Answer::Json(serialize::list(runs)),
+        Action::List => list(runs, &request.query),
+        Action::Compare => compare(runs, body),
         Action::Latest => latest(runs),
         Action::Detail => detail(runs, &hit.captures),
         Action::Artifact => artifact(runs, &hit.captures),
     }
+}
+
+use crate::{pagination, query, comparison, compare_body};
+
+fn list(runs: &[Run], text: &str) -> Answer {
+    let query = match query::parse(text) {
+        Ok(query) => query,
+        Err(_) => return Answer::Error(400u16),
+    };
+    match pagination::select(runs, &query) {
+        Some(page) => Answer::Json(serialize::list(&page)),
+        None => Answer::Error(400u16),
+    }
+}
+
+fn compare(runs: &[Run], body: &[u8]) -> Answer {
+    let ids = match compare_body::parse(body) {
+        Ok(ids) => ids,
+        Err(_) => return Answer::Error(400u16),
+    };
+    let Some(left) = find(runs, &ids.left) else {
+        return Answer::Error(404u16);
+    };
+    let Some(right) = find(runs, &ids.right) else {
+        return Answer::Error(404u16);
+    };
+    let report = comparison::compare(left, right);
+    Answer::Json(serialize::comparison(&report))
 }

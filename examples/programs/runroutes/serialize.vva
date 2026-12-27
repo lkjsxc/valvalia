@@ -14,14 +14,53 @@ pub fn record(run: &Run) -> String {
     out
 }
 
-pub fn list(runs: &[Run]) -> String {
+use crate::pagination::Page;
+use crate::comparison::{Comparison, Change, Difference};
+
+pub fn list(page: &Page) -> String {
     let mut out = String::from("{\"runs\":[");
     let mut comma = "";
-    for run in runs {
+    for run in &page.rows {
         out.push_str(comma);
         out.push_str(&record(run));
         comma = ",";
     }
-    out.push_str("],\"next\":null}");
+    out.push_str("],\"next\":");
+    match &page.next {
+        Some(cursor) => out.push_str(&format!("\"{}.{}\"", cursor.sequence, cursor.id)),
+        None => out.push_str("null"),
+    }
+    out.push('}');
     out
+}
+
+fn optional(number: Option<usize>) -> String {
+    match number {
+        Some(value) => value.to_string(),
+        None => "null".to_string(),
+    }
+}
+
+fn difference(diff: &Difference) -> String {
+    let (status, first) = match &diff.change {
+        Change::Added => ("added", None),
+        Change::Removed => ("removed", None),
+        Change::Unchanged => ("unchanged", None),
+        Change::Modified(offset) => ("modified", Some(*offset)),
+    };
+    format!("{{\"name\":\"{}\",\"change\":\"{}\",\"before\":{},\"after\":{},\"first\":{}}}",
+        diff.name, status, optional(diff.before), optional(diff.after), optional(first))
+}
+
+pub fn comparison(report: &Comparison) -> String {
+    let mut text = format!("{{\"left\":\"{}\",\"right\":\"{}\",\"artifacts\":[",
+        report.left, report.right);
+    let mut comma = "";
+    for diff in &report.differences {
+        text.push_str(comma);
+        text.push_str(&difference(diff));
+        comma = ",";
+    }
+    text.push_str("]}");
+    text
 }

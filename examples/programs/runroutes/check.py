@@ -67,7 +67,12 @@ def listing(keys=ORDER, cursor=None):
 def emit(folder, entry="main.vva"):
     h = hashlib.sha256(COMPILER.read_bytes())
     h.update(entry.encode())
-    for source in sorted(folder.glob("*.vva")):
+    sources = sorted(folder.glob("*.vva"))
+    if entry == "authority_probe.vva":
+        sources = [folder / entry]
+    elif entry == "route_probe.vva":
+        sources = [folder / file for file in (entry, "routes.vva", "segments.vva", "names.vva")]
+    for source in sources:
         h.update(source.name.encode() + b"\0" + source.read_bytes() + b"\0")
     ir = WORK / (h.hexdigest() + ".vvair")
     if not ir.exists():
@@ -325,6 +330,110 @@ def mutant(ir, engine, root):
     print(f"{engine} latest=200/r7 first-match=404 r8=200/both", flush=True)
 
 
+def page(project=None, result=None, limit=32, after=None, offset=0):
+    selected = [k for k in ORDER if (not project or RUNS[k][0] == project)
+                and (not result or RUNS[k][2] == result)]
+    if after:
+        selected = [k for k in selected if (RUNS[k][1], k) > after]
+    selected = selected[offset:]
+    keys = selected[:limit]
+    cursor = None
+    if len(selected) > len(keys):
+        key = keys[-1]
+        cursor = f"{RUNS[key][1]}.{key}"
+    return listing(keys, cursor)
+
+
+def filters(port):
+    cases = []
+    for project in [None, "core", "tools", "none"]:
+        for result in [None, "failure", "success"]:
+            where = {k: v for k, v in dict(project=project, result=result).items() if v}
+            query = urllib.parse.urlencode(where)
+            cases.append(("GET", "/runs?" + query, page(**where)))
+    for limit in [1, 2, 3, 32]:
+        cursor = None
+        while True:
+            query = f"limit={limit}"
+            after = None
+            if cursor:
+                query += f"&after={cursor}"
+                seq, key = cursor.split(".")
+                after = int(seq), key
+            answer = page(limit=limit, after=after)
+            cases.append(("GET", "/runs?" + query, answer))
+            cursor = answer["next"]
+            if not cursor:
+                break
+    cases.extend([
+        ("GET", "/runs?offset=4", page(offset=4)),
+        ("GET", "/runs?after=8.r8", page(after=(8, "r8"))),
+        ("GET", "/runs?%70roject=%63ore&result=success", page("core", "success")),
+        ("GET", "/runs?result=success&limit=1&after=7.r6", page(result="success", after=(7, "r6"))),
+        ("HEAD", "/runs?offset=1&limit=2", page(offset=1, limit=2)),
+        ("GET", "/runs/r8?limit=1", 400),
+    ])
+    for bad in ["offset=5", "project=core&offset=3", "offset=-1", "offset=01",
+                "offset=18446744073709551616", "limit=0", "limit=33", "limit=+1",
+                "limit=1&limit=2", "limit=1&%6cimit=2", "project=core&project=core",
+                "after=1.r7", "after=7.r6&offset=1", "project=core&after=7.r6",
+                "after=7", "after=7.", "result=oops", "result=", "project=%ff",
+                "project=%", "project=%QZ", "project=%2f", "project=%2563ore",
+                "extra=x", "result", "&", "limit=1&", "x=" + "a" * 511]:
+        cases.append(("GET", "/runs?" + bad, 400))
+    one_connection(port, cases)
+
+
+def comparison(left, right):
+    a, b = RUNS[left][3], RUNS[right][3]
+    changes = []
+    for name in sorted(a.keys() | b.keys()):
+        first = None
+        if name not in a:
+            status = "added"
+        elif name not in b:
+            status = "removed"
+        elif a[name] == b[name]:
+            status = "unchanged"
+        else:
+            status = "modified"
+            pairs = itertools.zip_longest(a[name], b[name])
+            first = next(i for i, (x, y) in enumerate(pairs) if x != y)
+        changes.append(dict(name=name, change=status,
+                            before=len(a[name]) if name in a else None,
+                            after=len(b[name]) if name in b else None, first=first))
+    return dict(left=left, right=right, artifacts=changes)
+
+
+def preflight(port, path, size, method="POST"):
+    with connect(port) as client, client.makefile("rb") as stream:
+        header = request(path, method).replace(b"Length: 0", f"Length: {size}".encode())
+        client.sendall(header)
+        verify(response(stream), expected(400, close=True))
+        assert stream.read(1) == b""
+
+
+def comparisons(port):
+    pairs = [(f"left={left}&right={right}".encode(), comparison(left, right))
+             for left, right in itertools.product(ORDER, repeat=2)]
+    pairs += [(b"right=r8&left=r%37", comparison("r7", "r8")),
+              (b"left=r8&right=unknown", 404), (b"left=unknown&right=r7", 404)]
+    for bad in [b"left=r7", b"left=r7&right=r8&right=r8", b"left=r7&right=",
+                b"left=r7&right=latest", b"left=r7&right=../x", b"left=r7&right=%ff",
+                b"left=\xff&right=r8", b"left=r7&right=r8&extra=0", b""]:
+        pairs.append((bad, 400))
+    with connect(port) as client, client.makefile("rb") as stream:
+        for body, answer in pairs:
+            client.sendall(request("/compare", "POST", data=body))
+            verify(response(stream), expected(answer))
+        client.sendall(request("/runs/latest", close=True))
+        verify(response(stream), expected(record("r7"), close=True))
+        assert stream.read(1) == b""
+    preflight(port, "/compare", 77)
+    preflight(port, "/compare?limit=1", 5)
+    preflight(port, "/runs", 1, "GET")
+
+
 def run(engine, stage):
     WORK.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE)
@@ -338,6 +447,9 @@ def run(engine, stage):
             snapshots(port)
             if stage >= 2:
                 artifacts(port)
+            if stage >= 3:
+                filters(port)
+                comparisons(port)
         if stage >= 2:
             permutations(engine)
             authority(engine)
@@ -347,7 +459,7 @@ def run(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

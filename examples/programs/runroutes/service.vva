@@ -1,3 +1,4 @@
+use crate::compare_body;
 use crate::bytes_reply;
 use crate::answer::Answer;
 use crate::routes::Table;
@@ -16,22 +17,26 @@ pub struct Archive {
 
 impl Handler for Archive {
     fn methods(&self) -> &'static str {
-        "GET, HEAD"
+        "GET, HEAD, POST"
     }
 
     fn preflight(&mut self, request: &Request, _now: i64) -> Option<Reply> {
-        if request.body != 0usize {
+        if request.method == "POST" && request.path == "compare" {
+            if request.body > compare_body::MAX_BYTES || !request.query.is_empty() {
+                return Some(Reply::error(400u16));
+            }
+        } else if request.body != 0usize {
             return Some(Reply::error(400u16));
         }
         None
     }
 
-    fn retain_body(&self, _request: &Request) -> bool {
-        false
+    fn retain_body(&self, request: &Request) -> bool {
+        request.method == "POST" && request.path == "compare"
     }
 
-    fn respond(&mut self, request: &Request, _body: Vec<u8>, _now: i64) -> Result<Reply, String> {
-        Ok(match dispatch::respond(&self.table, &self.runs, request) {
+    fn respond(&mut self, request: &Request, body: Vec<u8>, _now: i64) -> Result<Reply, String> {
+        Ok(match dispatch::respond(&self.table, &self.runs, request, &body) {
             Answer::Json(text) => Reply::new(200u16, "application/json", Body::Message(text)),
             Answer::Error(code) => Reply::error(code),
             Answer::Bytes(bytes) => bytes_reply::reply(&mut self.scratch, &bytes),

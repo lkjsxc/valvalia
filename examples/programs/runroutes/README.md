@@ -15,8 +15,8 @@ Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 2
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 2
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 3
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 3
 ```
 
 ## Snapshot
@@ -75,3 +75,26 @@ trait-mediated output write for E_AUTHORITY. It builds a scratch copy
 with first-registration wins and requires exactly the wrong latest reply
 alongside a correct detail reply. Intermediate IR is reused under
 `target/runroutes` by compiler, entry and source contents.
+
+## Filtering and comparison
+
+`GET /runs?project=core&result=success&limit=1` combines exact project
+and result matches. `limit` defaults to 32 and accepts 1 through 32.
+Pass the returned `next` as `after=sequence.id` with the same filters.
+The key must exist in the filtered snapshot. The next page starts after
+that record, including any remaining ties. A null next means no rows
+remain. Alternatively `offset` skips zero through the number of matching
+rows inclusive. Combining both starting positions returns 400.
+
+`POST /compare` takes a body such as `left=r7&right=r8` (76 bytes maximum).
+The names in the sorted union have before and after byte sizes or null for
+absence. The change is added, removed, unchanged or modified. Only modified
+files have a non-null first differing offset, zero-based. A strict prefix
+differs at its length. A valid unknown ID returns 404.
+
+Queries (512 bytes maximum) and comparison bodies consist of key=value
+pairs separated by ampersands. Split before percent decoding, with no plus
+substitution. Duplicate or unknown keys, malformed escapes, invalid IDs
+and invalid numbers return 400. Only the listing accepts a query. Only
+comparison currently accepts a body. Preflight rejects oversized declared
+lengths before waiting for bytes and closes the connection.

@@ -1,0 +1,56 @@
+use crate::fields::{self, Field, Invalid, invalid};
+use crate::names;
+use crate::predicates::{self, Filter};
+
+pub struct Cursor {
+    pub sequence: usize,
+    pub id: String,
+}
+
+pub enum Start {
+    Offset(usize),
+    After(Cursor),
+}
+
+pub struct Query {
+    pub filter: Filter,
+    pub limit: usize,
+    pub start: Start,
+}
+
+fn cursor(field: &Field) -> Result<Cursor, Invalid> {
+    let (number, id) = field.text.split_once('.').ok_or(invalid("cursor", field.offset))?;
+    let sequence = names::number(number).ok_or(invalid("cursor-sequence", field.offset))?;
+    if !names::id(id) {
+        return Err(invalid("cursor-id", field.offset));
+    }
+    Ok(Cursor { sequence, id: id.to_string() })
+}
+
+fn number(field: &Field, operation: &str) -> Result<usize, Invalid> {
+    names::number(&field.text).ok_or(invalid(operation, field.offset))
+}
+
+pub fn parse(text: &str) -> Result<Query, Invalid> {
+    let mut fields = fields::parse(text)?;
+    let filter = predicates::take(&mut fields)?;
+    let mut limit = 32usize;
+    if let Some(field) = fields.take("limit") {
+        limit = number(&field, "limit")?;
+        if limit == 0usize || limit > 32usize {
+            return Err(invalid("limit", field.offset));
+        }
+    }
+    let start = if let Some(field) = fields.take("after") {
+        if fields.take("offset").is_some() {
+            return Err(invalid("conflicting-start", field.offset));
+        }
+        Start::After(cursor(&field)?)
+    } else if let Some(field) = fields.take("offset") {
+        Start::Offset(number(&field, "offset")?)
+    } else {
+        Start::Offset(0usize)
+    };
+    fields.finish()?;
+    Ok(Query { filter, limit, start })
+}
