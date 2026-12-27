@@ -232,7 +232,10 @@ def obligations(engine):
         assert bad.returncode and b'contract.vva:4:34: E_CONTRACT cannot prove precondition of ' in bad.stderr and b'extent::remaining`: arg1 <= arg0' in bad.stderr, bad.stderr
         entry.write_text(client)
         assert body.count('    total - offset') == 1
-        module.write_text(body.replace('    total - offset', '    total'))
+        # The end-of-stream call runs first. Keep it correct so only the
+        # second call can violate the postcondition in this twin.
+        wrong = '    if offset == 1 { total } else { total - offset }'
+        module.write_text(body.replace('    total - offset', wrong))
         bad = run()
         assert bad.returncode and b'extent.vva:2: R0010 postcondition failed' in bad.stderr, bad.stderr
     ir = compile_ir(HERE/'stored.vva', 'stored')
