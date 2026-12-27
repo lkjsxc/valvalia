@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import email.utils
 import hashlib
+import http.client
 import itertools
 import json
 import os
@@ -106,7 +107,7 @@ def startup(proc):
 
 
 @contextlib.contextmanager
-def server(ir, engine, root):
+def server(ir, engine, root, *, publishing=False):
     before = contents(root)
     with subprocess.Popen(command(ir, engine, root), stdout=subprocess.PIPE,
                           start_new_session=True) as proc:
@@ -123,7 +124,8 @@ def server(ir, engine, root):
             if proc.poll() is None:
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait(timeout=TIMEOUT)
-    assert contents(root) == before
+    if not publishing:
+        assert contents(root) == before
 
 
 def connect(port):
@@ -602,15 +604,77 @@ def limits(ir, engine):
                                   ("GET", "/runs?offset=32", listing([])),
                                   ("GET", "/runs/s0/artifacts/item15", b"")])
         manifest = root / "catalog.tsv"
+        for n in (33, 64):
+            manifest.write_bytes(manifest.read_bytes() + b"".join(
+                f"s{i}\ttests\t{i}\tfailure\n".encode() for i in range(len(runs), n)))
+            runs.update({f"s{i}": ("tests", i, "failure", {}) for i in range(len(runs), n)})
+            with server(ir, engine, root) as port:
+                one_connection(port, [("GET", f"/runs/s{n-1}", dict(id=f"s{n-1}", project="tests",
+                                       sequence=n-1, result="failure", artifacts=[]))])
         original = manifest.read_bytes()
         for data, row, op in [
-            (original + b"s32\ttests\t32\tfailure\n", 33, "run-count"),
+            (original + b"s64\ttests\t64\tfailure\n", 65, "run-count"),
             (original.replace(b"item15:0", b"item15:0\tmore:0"), 1, "file-count"),
             (original.replace(b"item15:0", b"folder:0"), 1, "open"),
         ]:
             (root / "s0" / "folder").mkdir(exist_ok=True)
             manifest.write_bytes(data)
             rejected(ir, engine, root, row, op)
+
+
+def publish(root, number):
+    temp = root / "next"
+    temp.write_bytes(f"{number}\n".encode())
+    temp.replace(root / "CURRENT")
+
+
+def generation(root, number, runs):
+    folder = root / f"g{number}"
+    folder.mkdir()
+    (folder / "generation").write_bytes(f"{number}\n".encode())
+    fixture(folder, runs)
+    return folder
+
+
+def fetch(port, path, answer, method="GET", body=b""):
+    with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=TIMEOUT)) as client:
+        client.request(method, path, body)
+        reply = client.getresponse()
+        status, headers, data = expected(answer, method == "HEAD")
+        verify((reply.status, reply.getheader("Content-Length"), reply.getheader("Allow"), reply.read()),
+               (int(status.split()[1]), headers["Content-Length"], headers.get("Allow"), data))
+
+
+def reloads(ir, engine):
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        root = Path(tmp)
+        for n in range(1, 7):
+            runs = {f"r{i}": ("core", n, "success", {"log": f"{n}/{i}".encode()}) for i in range(33)}
+            generation(root, n, runs)
+        (root / "g2/r32/log").unlink()
+        (root / "g3/r32/log").write_bytes(b"3")
+        (root / "g4/generation").write_bytes(b"5\n")
+        publish(root, 1)
+        with server(ir, engine, root, publishing=True) as port:
+            fetch(port, "/generation", {"generation": 1})
+            for bad in [2, 3, 4, 7, "01", "../g5"]:
+                publish(root, bad)
+                fetch(port, "/refresh", 400, "POST")
+                fetch(port, "/runs/r32/artifacts/log", b"1/32")
+            publish(root, 5)
+            fetch(port, "/prepare", {"generation": 5}, "POST")
+            publish(root, 6)
+            fetch(port, "/runs/r7/artifacts/log", b"1/7")
+            fetch(port, "/commit", 400, "POST")
+            fetch(port, "/generation", {"generation": 1})
+            fetch(port, "/refresh", {"generation": 6}, "POST")
+            for i in range(33):
+                fetch(port, f"/runs/r{i}/artifacts/log", f"6/{i}".encode())
+            publish(root, 5)
+            fetch(port, "/refresh", 400, "POST")
+            fetch(port, "/generation", {"generation": 6})
+            fetch(port, "/refresh", ("POST",))
+            preflight(port, "/refresh", 1)
 
 
 def run(engine, stage):
@@ -642,12 +706,14 @@ def run(engine, stage):
             idle_stop(ir, engine, root)
             limits(ir, engine)
             byte_limit(ir, engine)
+    if stage >= 5:
+        reloads(ir, engine)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

@@ -4,8 +4,8 @@ use crate::catalog::{Run, find};
 use crate::capture;
 use crate::parameters::{RunId, Basename};
 use crate::registry::Action;
-use crate::routes::Table;
-use crate::{admission, batch};
+use crate::routes::Hit;
+use crate::batch;
 use crate::serialize;
 
 fn latest(runs: &[Run]) -> Answer {
@@ -49,12 +49,9 @@ fn artifact(runs: &[Run], parts: &[&str]) -> Answer {
 }
 
 #[authority()]
-pub fn respond(table: &Table<Action>, runs: &[Run], request: &Request, body: &[u8]) -> Answer {
-    let hit = match admission::select(table, request) {
-        Ok(hit) => hit,
-        Err(answer) => return answer,
-    };
+pub fn respond(hit: &Hit<Action>, runs: &[Run], request: &Request, body: &[u8]) -> Answer {
     match hit.route.id {
+        Action::Prepare | Action::Commit | Action::Refresh | Action::Generation => Answer::Error(400u16),
         Action::Batch => lookup(runs, body),
         Action::List => list(runs, &request.query),
         Action::Compare => compare(runs, body),

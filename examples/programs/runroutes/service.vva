@@ -3,13 +3,13 @@
 use std::http_protocol::Request;
 use std::http_server::{Body, Handler, Reply};
 use crate::answer::Answer;
-use crate::catalog::Run;
+use crate::generations::Store;
 use crate::registry::Action;
 use crate::routes::Table;
 use crate::{admission, bytes_reply, dispatch};
 
 pub struct Archive {
-    pub runs: Vec<Run>,
+    pub store: Store,
     pub scratch: TemporaryFiles,
     pub table: Table<Action>,
 }
@@ -59,11 +59,34 @@ impl Handler for Archive {
     }
 
     fn respond(&mut self, request: &Request, body: Vec<u8>, _now: i64) -> Result<Reply, String> {
-        let answer = dispatch::respond(&self.table, &self.runs, request, &body);
+        let hit = match admission::select(&self.table, request) {
+            Ok(hit) => hit,
+            Err(answer) => return Ok(self.reply(answer)),
+        };
+        let answer = match hit.route.id {
+            Action::Prepare => generation(self.store.prepare().ok()),
+            Action::Commit => generation(self.store.commit().ok()),
+            Action::Refresh => {
+                if self.store.prepare().is_err() {
+                    Answer::Error(400u16)
+                } else {
+                    generation(self.store.commit().ok())
+                }
+            }
+            Action::Generation => generation(Some(self.store.current.number)),
+            _ => dispatch::respond(&hit, &self.store.current.runs, request, &body),
+        };
         Ok(self.reply(answer))
     }
 
     fn finish(&mut self) -> Result<(), String> {
         Ok(())
+    }
+}
+
+fn generation(number: Option<usize>) -> Answer {
+    match number {
+        Some(id) => Answer::Json(format!("{{\"generation\":{id}}}")),
+        None => Answer::Error(400u16),
     }
 }

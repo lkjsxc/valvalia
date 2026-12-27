@@ -21,13 +21,13 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 4 to run through snapshots, routing, comparison or
+stage number from 1 to 5 to run through snapshots, routing, comparison or
 sustained use. The runner uses a 20-second I/O timeout and a 55-second IR
 emission timeout. These are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 4
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 4
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 5
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 5
 ```
 
 ## Snapshot
@@ -42,10 +42,10 @@ permit dots and non-ASCII characters and are 1–96 UTF-8 bytes, excluding . and
 as whole names. IDs are unique and each run's basenames are unique.
 
 The file for each name is `ID/basename` under the grant. The manifest and declared
-files together can occupy at most 256 KiB across up to 32 runs. The loader reads one
+files together can occupy at most 256 KiB across up to 64 runs. The loader reads one
 regular descriptor per file, verifies exact artifact lengths and checks each mtime
 before and after reading. This assumes stable input and cannot detect a concurrent
-writer restoring mtime. No file is reopened during request handling. Catalog errors
+writer restoring mtime. Ordinary reads use only memory. Catalog errors
 print a row and operation instead of publishing a port. The runtime acquires the
 listener grant at entry, before application validation.
 
@@ -145,3 +145,20 @@ global method list. There is no public listener in the demo or tests.
   ceiling. The [HTTP adapter](service.vva) handles effectful binary
   conversion. [The authority control](authority_probe.vva) checks that
   the ceiling follows a trait call to its helper.
+
+## Publication
+
+A flat root starts at generation zero. For live builds atomically replace
+`CURRENT` with a positive canonical decimal usize and LF. It names the
+immutable directory `gN` under the same read grant. Its `generation` file
+must contain those exact bytes. It also contains the catalog and run trees
+above. Never reuse a number for other content, even after restarting.
+Read the active number with GET or HEAD `/generation`.
+
+Send an empty POST to `/refresh` to load and publish a strictly newer build.
+Alternatively POST `/prepare`, then POST `/commit`. Preparation replaces
+any pending candidate. Commit consumes it and checks CURRENT again before
+publication. Each returns JSON with the generation number or 400 on failure.
+Old bytes stay available on failure. The second selector read is the decision
+point. A later replacement needs another refresh. Loading is synchronous.
+Use trusted local publishers and clients only. There is no authentication.

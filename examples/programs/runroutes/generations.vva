@@ -1,0 +1,77 @@
+//! CURRENT is replaced atomically. A generation number names one immutable
+//! directory for the lifetime of the archive, including across restarts.
+use crate::catalog::{self, Run};
+use crate::problem::{invalid, Problem};
+use crate::{names, snapshot};
+
+pub struct View {
+    pub number: usize,
+    pub runs: Vec<Run>,
+}
+
+pub struct Store {
+    root: ReadDirectory,
+    pub current: View,
+    candidate: Option<View>,
+}
+
+fn number(data: Vec<u8>) -> Option<usize> {
+    let text = String::from_utf8(data).ok()?;
+    let value = names::number(text.strip_suffix("\n")?)?;
+    if value == 0usize { None } else { Some(value) }
+}
+
+fn selected(root: &mut ReadDirectory) -> Result<usize, Problem> {
+    let data = snapshot::read(root, 0usize, "CURRENT", 21usize)?;
+    number(data).ok_or(invalid(0usize, "selector", "CURRENT"))
+}
+
+fn load(root: &mut ReadDirectory, id: usize) -> Result<View, Problem> {
+    let path = format!("g{id}");
+    let mut dir = match root.open_directory(&path) {
+        Ok(dir) => dir,
+        Err(_) => return Err(invalid(0usize, "directory", &path)),
+    };
+    let marker = snapshot::read(&mut dir, 0usize, "generation", 21usize)?;
+    if number(marker) != Some(id) {
+        return Err(invalid(0usize, "generation", &path));
+    }
+    Ok(View { number: id, runs: catalog::load(&mut dir)? })
+}
+
+pub fn open(mut root: ReadDirectory) -> Result<Store, Problem> {
+    let current = match root.open("CURRENT") {
+        Err(2i64) => View { number: 0usize, runs: catalog::load(&mut root)? },
+        _ => {
+            let id = selected(&mut root)?;
+            let view = load(&mut root, id)?;
+            if selected(&mut root)? != id {
+                return Err(invalid(0usize, "changed", "CURRENT"));
+            }
+            view
+        }
+    };
+    Ok(Store { root, current, candidate: None })
+}
+
+impl Store {
+    pub fn prepare(&mut self) -> Result<usize, Problem> {
+        self.candidate = None;
+        let id = selected(&mut self.root)?;
+        if id <= self.current.number {
+            return Err(invalid(0usize, "order", "CURRENT"));
+        }
+        self.candidate = Some(load(&mut self.root, id)?);
+        Ok(id)
+    }
+
+    pub fn commit(&mut self) -> Result<usize, Problem> {
+        let view = self.candidate.take().ok_or(invalid(0usize, "absent", "candidate"))?;
+        let id = selected(&mut self.root)?;
+        if view.number != id {
+            return Err(invalid(0usize, "changed", "CURRENT"));
+        }
+        self.current = view;
+        Ok(id)
+    }
+}
