@@ -681,3 +681,21 @@ same graph, filling disjoint rows. A repeated target straddles the middle
 split. The merge prints IDs once in declaration order. Python recursively
 checks every set and the schedule. Linux task counts during the bounded
 native repeat show task presence only and say nothing about CPU overlap.
+
+### Scaling diamonds (48)
+
+[Measurements](measure.py) run the normal builder on 3 and 30 independent
+diamonds, 12 and 120 actions. The seed is 17. Each one-byte source starts
+at seed plus diamond index. Every third source toggles between its initial
+value and that value plus one. The builder copies to both branches and
+joins their results. Byte counts include the manifest and referenced source
+bytes. A cold build and one dirty warmup precede three dirty samples and an
+unchanged control. All six complete traces, selectors and output trees per
+size must match the Python builder.
+
+The timer includes process startup, input, output, cache reads and synced
+publication. Linux wait4 reports the individual child's peak RSS in KiB.
+The interpreter also loads and checks IR. Native compilation and source
+lowering are separate. The driver prepares files and checks answers
+outside the timer. No persistent compiler store is used. OS caches are
+uncontrolled. The work root starts empty apart from the writer inode.
