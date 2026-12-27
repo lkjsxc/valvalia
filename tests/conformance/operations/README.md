@@ -15,6 +15,7 @@ hide one. Each program compares the whole list with its expected text.
   projection supplies it.
 - `derives.vva` and `macros.vva` have members that no reader finds in the
   source by name.
+- `constants.vva` lists constants whose own type cannot hold the sealed type.
 - `family.vva` separates the instances of a generic type and keeps conversions
   between them.
 - `bounds.vva` hands the value to a type the caller picks, through a bound, a

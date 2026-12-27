@@ -1,0 +1,29 @@
+// expect: value 1
+// Every constant of the type is a member, also one whose own type cannot hold it.
+// A private one, one of another type and a loose one stay out.
+mod m {
+    pub sealed struct Rack { slots: usize }
+    pub trait Limit { const TOP: usize; }
+    impl Rack {
+        pub const SMALL: usize = 9;
+        pub const FULL: Rack = Rack { slots: 9 };
+        const HIDDEN: usize = 2;
+        pub fn cap(&self) -> usize { self.slots + Self::HIDDEN }
+    }
+    impl Limit for Rack { const TOP: usize = 40; }
+    pub struct Other { pub n: usize }
+    impl Other { pub const SIZE: usize = 5; }
+    pub const LOOSE: usize = 6;
+}
+fn list<comptime T: type>() -> String {
+    let mut out = String::new();
+    comptime for op in T.operations() { out.push_str(op.signature); out.push_str("\n"); }
+    out
+}
+const RACK: &str = "\
+fn m::Rack::cap(self: &m::Rack) -> usize
+const m::Rack::SMALL: usize
+const m::Rack::FULL: m::Rack
+const <m::Rack as m::Limit>::TOP: usize
+";
+pub fn probe() -> usize { if list::<m::Rack>() == RACK.to_string() { 1 } else { 0 } }

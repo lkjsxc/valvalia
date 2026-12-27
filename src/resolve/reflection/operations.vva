@@ -94,9 +94,9 @@ impl Expansion<'_> {
         for at in 0usize..self.p.constants.len() {
             let constant = &self.p.constants[at];
             if constant.name.starts_with('$') || (!own && self.library(module(&self.p, &constant.module))) { continue; }
-            let implementation = self.constant_impl(at);
-            if !self.reaches(constant.ty, &carriers, implementation, 0usize) { continue; }
             let member = constant.owner.is_some_and(|owner| self.item(owner) == Some(item));
+            // Every member is listed, also one that holds no value of the type.
+            if !member && !self.reaches(constant.ty, &carriers, self.constant_impl(at), 0usize) { continue; }
             constants.push((at, member));
         }
         // A declaration that sees more than this loop can forward to it, so
