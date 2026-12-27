@@ -1,0 +1,27 @@
+// The same loader validates authored and supplied missions.
+use crate::fields::{arity, number, bad, Problem};
+use crate::scenario::parse;
+use crate::model::Mission;
+
+// A strip preserves left-to-right order. Only A reaches the initial load,
+// and only B reaches the far exit. They need a temporary cache between them.
+const RELAY: &str = "M 5 1 9 0 2 2 4 00002 10000";
+
+// The gatekeeper moves from plate 1 to plate 2 on the crossing tick.
+const LOCKS: &str = "M 7 1 5 0 2 3 3 0570682 0001000";
+
+// B needs a charge for each of two steps. A recharges on the first tick.
+const DRAIN: &str = "M 4 1 5 0 0 1 0 3002 0100";
+
+pub fn open(words: &[&str]) -> Result<Mission, Problem> {
+    arity(words, 2)?;
+    let id = number(words, 1, 3)?;
+    let data = match id {
+        1 => RELAY,
+        2 => LOCKS,
+        3 => DRAIN,
+        _ => return Err(bad("C", 1, "level")),
+    };
+    let fields: Vec<&str> = data.split_whitespace().collect();
+    parse(&fields)
+}

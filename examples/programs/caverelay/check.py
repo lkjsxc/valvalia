@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 from oracle import Board
+from campaign_check import campaign
 
 HERE = Path(__file__).resolve().parent
 TARGET = Path("target/caverelay")
@@ -160,7 +161,7 @@ def wrong_version(ir, engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     ir = emit(HERE)
@@ -168,6 +169,8 @@ def main():
     rescue(batch)
     if args.through >= 2:
         cave(batch)
+    if args.through >= 3:
+        campaign(batch)
     batch.verify(run(ir, args.engine, batch.commands))
     wrong_version(ir, args.engine)
     print(args.engine, "through", args.through, "PASS", len(batch.commands), "records",

@@ -1,11 +1,16 @@
 use crate::model::{Mission, State};
 use crate::legal::choices;
 
-pub fn state(s: &State) -> String {
+pub fn overlay(s: &State) -> String {
     let mut layer = String::new();
     for bits in &s.overlay {
         layer.push((b'0' + *bits) as char);
     }
+    layer
+}
+
+pub fn state(s: &State) -> String {
+    let layer = overlay(s);
     format!("S {} {} {} {} {} {} {} {} {} {} {}",
         s.tick, s.status, s.delivered, s.a.at, s.a.charge, s.a.loaded as usize,
         s.b.at, s.b.charge, s.b.loaded as usize, layer, s.a.charge + s.b.charge)

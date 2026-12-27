@@ -8,13 +8,13 @@ pub fn parse(words: &[&str]) -> Result<Mission, Problem> {
     let height = number(words, 2, 10)?;
     let limit = number(words, 3, 40)?;
     if width == 0 {
-        return Err(bad("M", 1, "width"));
+        return Err(bad(words[0], 1, "width"));
     }
     if height == 0 || width * height < 2 {
-        return Err(bad("M", 2, "size"));
+        return Err(bad(words[0], 2, "size"));
     }
     if limit == 0 {
-        return Err(bad("M", 3, "limit"));
+        return Err(bad(words[0], 3, "limit"));
     }
     let size = width * height;
     let a = Robot {
@@ -28,7 +28,7 @@ pub fn parse(words: &[&str]) -> Result<Mission, Problem> {
         loaded: false,
     };
     if a.at == b.at {
-        return Err(bad("M", 6, "occupied"));
+        return Err(bad(words[0], 6, "occupied"));
     }
     let mut tiles = Vec::new();
     let mut overlay = Vec::new();
@@ -37,18 +37,18 @@ pub fn parse(words: &[&str]) -> Result<Mission, Problem> {
     let ground = words[8].as_bytes();
     let loose = words[9].as_bytes();
     if ground.len() != size {
-        return Err(bad("M", 8, "size"));
+        return Err(bad(words[0], 8, "size"));
     }
     if loose.len() != size {
-        return Err(bad("M", 9, "size"));
+        return Err(bad(words[0], 9, "size"));
     }
     for i in 0..size {
         if ground[i] < b'0' || ground[i] > b'8' {
-            return Err(bad("M", 8, "tile"));
+            return Err(bad(words[0], 8, "tile"));
         }
         let tile = ground[i] - b'0';
         if tile == WALL && (a.at == i || b.at == i) {
-            return Err(bad("M", 8, "wall"));
+            return Err(bad(words[0], 8, "wall"));
         }
         if tile == EXIT {
             exits += 1;
@@ -60,17 +60,17 @@ pub fn parse(words: &[&str]) -> Result<Mission, Problem> {
                 overlay.push(ORE);
                 cargo += 1;
             }
-            _ => return Err(bad("M", 9, "ore")),
+            _ => return Err(bad(words[0], 9, "ore")),
         }
     }
     if !crate::terrain::paired(&tiles) {
-        return Err(bad("M", 8, "pair"));
+        return Err(bad(words[0], 8, "pair"));
     }
     if exits == 0 {
-        return Err(bad("M", 8, "exit"));
+        return Err(bad(words[0], 8, "exit"));
     }
     if cargo == 0 {
-        return Err(bad("M", 9, "empty"));
+        return Err(bad(words[0], 9, "empty"));
     }
     let initial = State { a, b, overlay, delivered: 0, tick: 0, status: 0 };
     Ok(Mission { width, limit, tiles, cargo, initial })

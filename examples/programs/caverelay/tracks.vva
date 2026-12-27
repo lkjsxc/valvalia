@@ -1,0 +1,56 @@
+// A single symbol for each order. Two tracks let players edit independently.
+use crate::fields::{Problem, bad};
+use crate::model::Orders;
+
+pub fn symbol(order: usize) -> char {
+    if order < 10 {
+        return (b'0' + order as u8) as char;
+    }
+    if order == 10 { 'a' } else { 'b' }
+}
+
+fn decode(op: &str, field: usize, text: &str) -> Result<Vec<usize>, Problem> {
+    let mut result = Vec::new();
+    if text == "-" {
+        return Ok(result);
+    }
+    if text.len() > 40 {
+        return Err(bad(op, field, "length"));
+    }
+    for byte in text.as_bytes() {
+        let order = match *byte {
+            b'a' => 10,
+            b'b' => 11,
+            n if n >= b'0' && n <= b'9' => (n - b'0') as usize,
+            _ => return Err(bad(op, field, "order")),
+        };
+        result.push(order);
+    }
+    Ok(result)
+}
+
+pub fn parse(words: &[&str], field: usize) -> Result<Vec<Orders>, Problem> {
+    let a = decode(words[0], field, words[field])?;
+    let b = decode(words[0], field + 1, words[field + 1])?;
+    if a.len() != b.len() {
+        return Err(bad(words[0], field + 1, "sync"));
+    }
+    let mut pairs = Vec::new();
+    for i in 0..a.len() {
+        pairs.push(Orders { a: a[i], b: b[i] });
+    }
+    Ok(pairs)
+}
+
+pub fn encode(pairs: &[Orders]) -> String {
+    if pairs.is_empty() {
+        return String::from("- -");
+    }
+    let mut a = String::new();
+    let mut b = String::new();
+    for pair in pairs {
+        a.push(symbol(pair.a));
+        b.push(symbol(pair.b));
+    }
+    format!("{a} {b}")
+}

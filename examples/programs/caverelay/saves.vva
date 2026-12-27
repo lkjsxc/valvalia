@@ -1,0 +1,42 @@
+use crate::model::Mission;
+use crate::fields::{arity, bad, Problem};
+use crate::playback::{Session, replay};
+use crate::{records, scenario, tracks};
+
+// The canonical save is itself a load command. Include the starting board,
+// both tracks and all mutable fields so it can travel between processes.
+pub fn mission(m: &Mission) -> String {
+    let mut tiles = String::new();
+    for tile in &m.tiles {
+        tiles.push((b'0' + *tile) as char);
+    }
+    let a = m.initial.a;
+    let b = m.initial.b;
+    let height = m.tiles.len() / m.width;
+    let ore = records::overlay(&m.initial);
+    format!("{} {} {} {} {} {} {} {} {}",
+        m.width, height, m.limit, a.at, a.charge, b.at, b.charge, tiles, ore)
+}
+
+pub fn save(session: &Session) -> String {
+    let level = mission(&session.mission);
+    let orders = tracks::encode(&session.log.pairs);
+    let state = records::state(&session.log.state);
+    format!("D {level} {orders} {state}")
+}
+
+pub fn load(words: &[&str]) -> Result<Session, Problem> {
+    arity(words, 24)?;
+    let mission = scenario::parse(&words[..10])?;
+    let pairs = tracks::parse(words, 10)?;
+    let log = replay(&mission, &pairs, "D", 10)?;
+    let state = records::state(&log.state);
+    let mut field = 12;
+    for token in state.split_whitespace() {
+        if words[field] != token {
+            return Err(bad("D", field, "mismatch"));
+        }
+        field += 1;
+    }
+    Ok(Session { mission, log })
+}

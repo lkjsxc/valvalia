@@ -7,7 +7,7 @@ export VALVALIA_COMPILER=target/valvalia
 game=examples/programs/caverelay
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/main.vva" --engine interpreter --grant input --grant out --grant threads=1 < "$game/fixtures/demo.txt"
 for engine in interpreter native; do
-  nice -n 19 ionice -c 3 python3 -B "$game/check.py" "$engine" --through 2
+  nice -n 19 ionice -c 3 python3 -B "$game/check.py" "$engine" --through 3
 done
 ```
 
@@ -48,3 +48,31 @@ as steps. A wins competing props. Each successful prop costs one charge
 and persists (overlay bit 1). After props, each vacated, unbraced unstable
 tile collapses to impassable rubble (overlay 4), destroying loose ore.
 Check burial of a follower (status 3), lost ore (4), win, then timeout.
+
+## Campaign and recordings
+
+`C 1`, `C 2` and `C 3` open the levels in [campaign.vva](campaign.vva).
+On the first strip A must retrieve the leftmost cargo and B must reach
+the rightmost exit. They cannot swap places, so drop and take on different
+turns at an intermediate cell. The second level needs both plate timings.
+On the third, recharge A and send power to B. Pipe
+[the campaign](fixtures/campaign.txt) using the demo command to play all three.
+
+* `P` exports a compact replay command `R trackA trackB`. R replaces play
+  from the start of this level. Each track has one character per tick,
+  0–9, a for 10 and b for 11. Use `-` twice for a fresh start. Both tracks
+  must be the same length. Reject orders after any terminal state.
+* `U n` discards the last n ticks, including failures, and returns S.
+  Rewind up to the whole history (40 ticks). The next T starts a branch.
+  `F tick` inspects the state at tick 0 through the current tick without
+  rewinding.
+* `Q` returns `Q deliveries turns remaining-energy`. More deliveries lead,
+  then fewer turns, then more energy. `J trackA trackB` compares another
+  recording on this level without committing it. The reply contains J, first
+  differing order tick, first differing state tick (0 for equality, a missing
+  suffix differs on its first tick), score leader (0 tie, 1 current, 2 other)
+  and the other Q record.
+* `V` emits a complete load command `D <nine M fields> trackA trackB <S record>`.
+  D validates the level, replays from tick zero and compares every S field
+  before resuming. The format checks internal consistency. Anyone can supply
+  another consistent mission and recording. No file grants are required.

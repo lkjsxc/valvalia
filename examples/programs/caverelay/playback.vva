@@ -1,0 +1,60 @@
+use crate::model::{Mission, Orders, State};
+use crate::moves::resolve;
+use crate::objectives::LIVE;
+use crate::fields::{Problem, bad};
+
+// Store orders only. A rewind rebuilds at most 39 turns. There is one
+// authoritative resolver for live commands, replay and speculative branches.
+pub struct Log {
+    pub state: State,
+    pub pairs: Vec<Orders>,
+}
+
+pub struct Session {
+    pub mission: Mission,
+    pub log: Log,
+}
+
+pub fn fresh(mission: Mission) -> Session {
+    let state = mission.initial.clone();
+    Session { mission, log: Log { state, pairs: Vec::new() } }
+}
+
+pub fn commit(m: &Mission, log: &mut Log, pair: Orders) -> usize {
+    let turn = resolve(m, &log.state, pair);
+    log.pairs.push(pair);
+    log.state = turn.next;
+    turn.accepted
+}
+
+pub fn replay(m: &Mission, pairs: &[Orders], op: &str, field: usize) -> Result<Log, Problem> {
+    let mut log = Log { state: m.initial.clone(), pairs: Vec::new() };
+    for pair in pairs {
+        if log.state.status != LIVE {
+            return Err(bad(op, field, "past-end"));
+        }
+        commit(m, &mut log, *pair);
+    }
+    Ok(log)
+}
+
+pub fn undo(session: &mut Session, count: usize) -> Result<(), Problem> {
+    let n = session.log.pairs.len();
+    if count == 0 || count > n {
+        return Err(bad("U", 1, "history"));
+    }
+    let prefix = &session.log.pairs[..n - count];
+    let rebuilt = replay(&session.mission, prefix, "U", 1)?;
+    session.log = rebuilt;
+    Ok(())
+}
+
+// Retrieve the state after a prefix without discarding the future.
+pub fn inspect(session: &Session, tick: usize) -> Result<State, Problem> {
+    if tick > session.log.pairs.len() {
+        return Err(bad("F", 1, "history"));
+    }
+    let prefix = &session.log.pairs[..tick];
+    let log = replay(&session.mission, prefix, "F", 1)?;
+    Ok(log.state)
+}

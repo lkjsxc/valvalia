@@ -1,0 +1,35 @@
+use crate::model::State;
+
+#[derive(Clone, Copy)]
+pub struct Score {
+    pub loads: usize,
+    pub turns: usize,
+    pub energy: usize,
+}
+
+pub fn measure(state: &State) -> Score {
+    Score {
+        loads: state.delivered,
+        turns: state.tick,
+        energy: state.a.charge + state.b.charge,
+    }
+}
+
+pub fn record(score: Score) -> String {
+    format!("Q {} {} {}", score.loads, score.turns, score.energy)
+}
+
+// Lexicographic ordering for two plays of a mission. The result represents
+// which participant leads, with zero for a tie.
+pub fn leader(first: Score, second: Score) -> usize {
+    if first.loads != second.loads {
+        return if first.loads > second.loads { 1 } else { 2 };
+    }
+    if first.turns != second.turns {
+        return if first.turns < second.turns { 1 } else { 2 };
+    }
+    if first.energy != second.energy {
+        return if first.energy > second.energy { 1 } else { 2 };
+    }
+    0
+}

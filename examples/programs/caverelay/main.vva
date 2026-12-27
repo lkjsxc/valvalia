@@ -11,47 +11,93 @@ mod power;
 mod terrain;
 mod records;
 
-use fields::{Problem, arity, bad};
-use model::{Mission, State};
+mod campaign;
+mod compare;
+mod playback;
+mod tracks;
+mod scoring;
+mod saves;
+
+use fields::{Problem, arity, bad, number};
+use playback::Session;
 use objectives::LIVE;
 
-struct Session {
-    mission: Mission,
-    state: State,
+fn start(words: &[&str]) -> Result<Session, Problem> {
+    let session = match words[0] {
+        "M" => playback::fresh(scenario::parse(words)?),
+        "C" => playback::fresh(campaign::open(words)?),
+        _ => saves::load(words)?,
+    };
+    Ok(session)
+}
+
+fn history(current: &mut Session, words: &[&str]) -> Result<String, Problem> {
+    let op = words[0];
+    match op {
+        "S" => {
+            arity(words, 1)?;
+            Ok(records::state(&current.log.state))
+        }
+        "J" => compare::compare(current, words),
+        "Q" => {
+            arity(words, 1)?;
+            Ok(scoring::record(scoring::measure(&current.log.state)))
+        }
+        "P" => {
+            arity(words, 1)?;
+            Ok(format!("R {}", tracks::encode(&current.log.pairs)))
+        }
+        "V" => {
+            arity(words, 1)?;
+            Ok(saves::save(current))
+        }
+        "R" => {
+            arity(words, 3)?;
+            let pairs = tracks::parse(words, 1)?;
+            let log = playback::replay(&current.mission, &pairs, "R", 1)?;
+            current.log = log;
+            Ok(records::state(&current.log.state))
+        }
+        "U" => {
+            arity(words, 2)?;
+            playback::undo(current, number(words, 1, 40)?)?;
+            Ok(records::state(&current.log.state))
+        }
+        "F" => {
+            arity(words, 2)?;
+            let state = playback::inspect(current, number(words, 1, 40)?)?;
+            Ok(records::state(&state))
+        }
+        _ => Err(bad(op, 0, "command")),
+    }
 }
 
 fn command(game: &mut Option<Session>, words: &[&str]) -> Result<String, Problem> {
     let op = words[0];
-    if op == "M" {
-        let mission = scenario::parse(words)?;
-        let state = mission.initial.clone();
-        let record = records::state(&state);
-        *game = Some(Session { mission, state });
+    if op == "M" || op == "C" || op == "D" {
+        let session = start(words)?;
+        let record = records::state(&session.log.state);
+        *game = Some(session);
         return Ok(record);
     }
     let current = match game.as_mut() {
         Some(active) => active,
         None => return Err(bad(op, 0, "mission")),
     };
-    if op == "S" {
-        arity(words, 1)?;
-        return Ok(records::state(&current.state));
+    if op != "L" && op != "T" {
+        return history(current, words);
     }
-    if current.state.status != LIVE {
+    if current.log.state.status != LIVE {
         return Err(bad(op, 0, "terminal"));
     }
     if op == "L" {
         arity(words, 1)?;
-        return Ok(records::legal(&current.mission, &current.state));
+        return Ok(records::legal(&current.mission, &current.log.state));
     }
-    if op == "T" {
-        let pair = orders::parse(words)?;
-        let turn = moves::resolve(&current.mission, &current.state, pair);
-        current.state = turn.next;
-        return Ok(format!("T {} {} {} {}", pair.a, pair.b, turn.accepted,
-            records::state(&current.state)));
-    }
-    Err(bad(op, 0, "command"))
+    let pair = orders::parse(words)?;
+    let mask = playback::commit(&current.mission, &mut current.log, pair);
+    Ok(format!("T {} {} {} {}", pair.a, pair.b, mask,
+        records::state(&current.log.state)))
 }
 
 fn dispatch(game: &mut Option<Session>, bytes: &[u8], out: &mut Stdout) {
