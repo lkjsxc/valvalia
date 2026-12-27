@@ -1,0 +1,22 @@
+use crate::error::{Fault, at};
+
+// Never rename or unlink this inode. Competing open_append calls converge
+// even on first use. A failed attempt reads no state and has no receipt.
+pub struct Held {
+    file: File,
+}
+
+pub fn acquire(root: &mut Directory) -> Result<Held, Fault> {
+    let mut file = root.open_append("lock")?;
+    match file.lock_exclusive() {
+        Ok(()) => Ok(Held { file }),
+        Err(11) => Err(at("busy", 0)),
+        Err(e) => Err(at("lock", e as usize)),
+    }
+}
+
+impl Held {
+    pub fn prepare<T: ?Drop>(&self, value: T) -> T {
+        value
+    }
+}

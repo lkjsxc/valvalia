@@ -11,7 +11,7 @@ pub fn load(root: &mut Directory) -> Result<Option<Vec<u8>>, Fault> {
         Err(e) => return Err(at("open", e as usize)),
     };
     let mut data = Vec::new();
-    let mut block = [0u8; 8192];
+    let mut block = [0u8; 256];
     loop {
         let used = file.read(&mut block)?;
         if used == 0 {
@@ -26,10 +26,6 @@ pub fn load(root: &mut Directory) -> Result<Option<Vec<u8>>, Fault> {
 
 linear struct Transaction {
     image: Vec<u8>,
-}
-
-fn forward<T: ?Drop>(value: T) -> T {
-    value
 }
 
 impl Transaction {
@@ -61,11 +57,11 @@ impl Transaction {
     }
 }
 
-pub fn finish(root: &mut Directory, history: &History, preview: bool) -> Result<(), Fault> {
+pub fn finish(guard: &crate::lock::Held, root: &mut Directory, history: &History, preview: bool) -> Result<(), Fault> {
     graph::check(history)?;
     let image = bundle::encode(history);
     let size = image.len();
-    let tx = forward(Transaction::new(image));
+    let tx = guard.prepare(Transaction::new(image));
     if size > LIMIT {
         tx.cancel();
         return Err(at("store-size", size));

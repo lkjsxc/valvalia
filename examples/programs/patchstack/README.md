@@ -13,8 +13,8 @@ it, transfers the history and compares both results after reopening.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 4
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 4
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 5
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 5
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -35,7 +35,7 @@ printf 'show 1 a\n' | stack_request
 ```
 
 The final command returns exactly `aQde`, without a newline. The store
-remains in `$store`. Use separate roots, a stable source and one writer.
+remains in `$store`. Use separate roots, a stable source and cooperating writers.
 The entry takes a `ReadDirectory` for source, a `Directory` for the
 store, `Stdin` and `Stdout`. Only init reads the source. Freeze it for
 the full walk. Each file is read to EOF on one regular descriptor.
@@ -43,7 +43,10 @@ The scan cannot detect concurrent changes across files.
 
 ## Requests and replies
 
-Send one request per process and close stdin. Separate fields with one
+Send one request per process and close stdin. For multiple requests with
+the same grants pass `--entry stream`. Prefix every request and reply by
+its unsigned four-byte little-endian size. Truncated or oversized framing
+ends the stream. Each frame locks and opens the store afresh. Separate fields with one
 ASCII space and terminate each header with LF. Use unsigned decimal
 numbers without leading zeros. A length counts raw bytes immediately
 after the header. No separator follows a payload. For example, the
@@ -160,8 +163,14 @@ privately, writes all bytes, syncs the file, closes it, renames it to
 `history` and syncs the directory. Reads ignore `next`. A directory
 sync failure after rename yields `error uncertain ERRNO`. Reopen and
 inspect the receipt before deciding what to do. A lost reply can also
-leave the caller uncertain. There is no lock, rollback journal or
+leave the caller uncertain. There is no rollback journal or
 power-loss guarantee. Reserve the entire private directory for this tool.
+
+Every request opens the stable `lock` file for append and takes an exclusive
+advisory lock before loading history. Keep the directory private and never
+remove or replace the lock. A single nonblocking attempt returns
+`error busy 0` on contention. Retry the same request after the writer exits.
+Even rejected initialization can leave the empty lock file.
 
 ## Bounds and evidence
 
@@ -179,7 +188,7 @@ power-loss guarantee. Reserve the entire private directory for this tool.
   70 actions. The file limit is 32 MiB and the input limit adds 512 bytes.
   Reopening replays the whole history. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–4 in fresh processes using
+- [check.py](check.py) runs cumulative stages 1–5 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte

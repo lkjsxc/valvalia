@@ -1,5 +1,9 @@
 """Independent byte oracle. Run from the valvalia worktree root."""
 import argparse
+import fcntl
+import signal
+import struct
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 from pathlib import Path
@@ -246,6 +250,7 @@ class Test:
         self.root = root
         self.engine = engine
         self.count = 0
+        self.process = None
         self.ir = emit(HERE)
         self.reset()
 
@@ -253,16 +258,57 @@ class Test:
         self.source = self.root / "source"
         self.store = self.root / "store"
         for path in (self.source, self.store):
-            if path.exists():
-                shutil.rmtree(path)
-            path.mkdir(mode=0o700)
+            path.mkdir(mode=0o700, exist_ok=True)
+            for child in path.iterdir():
+                if child.is_dir() and not child.is_symlink():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink()
+
+    def command(self):
+        return [COMPILER, "run", self.ir, "--engine", self.engine,
+                "--grant", f"source={self.source}", "--grant", f"store={self.store}",
+                "--grant", "input", "--grant", "out"]
+
+    def once(self, request):
+        return subprocess.run(self.command(), input=request, stdout=subprocess.PIPE,
+                              check=True, timeout=100).stdout
+
+    def close(self):
+        proc = self.process
+        if proc is not None:
+            self.process = None
+            try:
+                proc.stdin.close()
+                assert proc.wait(timeout=10) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                proc.stdout.close()
 
     def run(self, request):
-        return subprocess.run(
-            [COMPILER, "run", self.ir, "--engine", self.engine,
-             "--grant", f"source={self.source}", "--grant", f"store={self.store}",
-             "--grant", "input", "--grant", "out"],
-            input=request, stdout=subprocess.PIPE, check=True, timeout=100).stdout
+        if self.process is None or self.current != self.ir:
+            self.close()
+            self.current = self.ir
+            self.process = subprocess.Popen(self.command() + ["--entry", "stream"],
+                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        proc = self.process
+        signal.alarm(100)
+        try:
+            proc.stdin.write(struct.pack("<I", len(request)) + request)
+            proc.stdin.flush()
+            size, = struct.unpack("<I", proc.stdout.read(4))
+            answer = proc.stdout.read(size)
+            assert len(answer) == size
+            return answer
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            self.process = None
+            raise
+        finally:
+            signal.alarm(0)
 
     def expect(self, request, expected):
         actual = self.run(request)
@@ -273,7 +319,7 @@ class Test:
     def rejected_init(self, error):
         actual = self.run(b"init\n")
         assert actual.startswith(b"error " + error + b" "), actual
-        assert not list(self.store.iterdir())
+        assert walk(self.store) == {"lock": b""}
         self.count += 1
 
     def stage1(self):
@@ -451,7 +497,7 @@ class Test:
         self.reset()
         answer = self.run(b"import\n" + data)
         assert answer.startswith(b"error " + expected + b" "), (expected, answer)
-        assert not list(self.store.iterdir())
+        assert walk(self.store) == {"lock": b""}
         self.count += 1
         self.expect(b"verify\n", b"error missing 0\n")
 
@@ -525,7 +571,7 @@ class Test:
         self.expect(b"receipt p\n", f"action {len(request)}\n".encode() + request + reply)
         self.expect(b"pick side 2 p 2\n", b"error action-conflict 0\n")
         self.expect(b"pick side 2 fresh 1\n", b"error stale 4\n")
-        assert walk(self.store) == {"history": data}
+        assert walk(self.store) == {"lock": b"", "history": data}
         self.interrupted(model)
         data = model.bundle()
         for before, after, code in [
@@ -550,7 +596,7 @@ class Test:
         model.verify()
         for request, reply in model.actions.values():
             self.expect(request, reply)
-        assert walk(self.store) == {"history": data}
+        assert walk(self.store) == {"lock": b"", "history": data}
         self.reset()
         full, expected = boundary_bundle()
         self.expect(b"import\n" + full, b"verified 64 8 70\n")
@@ -558,22 +604,65 @@ class Test:
         self.expect(b"fork main 63 ninth extra\n", b"error branches 8\n")
         self.expect(b"commit main 63 last\ncreate z 0\n", b"error revisions 64\n")
         self.expect(b"bundle\n", full)
-        assert walk(self.store) == {"history": full}
+        assert walk(self.store) == {"lock": b"", "history": full}
+
+
+    def stage5(self):
+        model = Oracle(self)
+        lock = self.store / "lock"
+        inode = lock.stat().st_ino
+        candidates = {
+            key: f"commit main 0 {key}\n".encode() + record("create", key, new=key.encode())
+            for key in ("red", "blue")
+        }
+        before = walk(self.store)
+        with lock.open("rb") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            self.expect(candidates["red"], b"error busy 0\n")
+            self.expect(b"tip main\n", b"error busy 0\n")
+        assert before == walk(self.store)
+        with ThreadPoolExecutor(2) as pool:
+            answers = dict(zip(candidates, pool.map(self.once, candidates.values())))
+        for key, answer in answers.items():
+            if answer == b"error busy 0\n":
+                answers[key] = self.once(candidates[key])
+        assert sorted(answers.values()) == [b"error stale 1\n", b"written 1\n"], answers
+        self.count += 2
+        key = next(k for k, v in answers.items() if v == b"written 1\n")
+        model.actions[key] = candidates[key], answers[key]
+        model.trees.append(model.trees[0] | {key: key.encode()})
+        model.parents.append(0)
+        model.descriptions.append(b"1 0 commit 0\n")
+        model.branches["main"] = 1
+        model.change("later", "main", model.trees[1] | {"other": b""}, record("create", "other"))
+        model.verify()
+        before = walk(self.store)
+        self.expect(candidates[key], answers[key])
+        self.expect(b"bundle\n", model.bundle())
+        assert before == walk(self.store) and inode == lock.stat().st_ino
 
 
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 6), required=True)
     args = cli.parse_args()
+    def deadline(*_):
+        raise TimeoutError("request deadline exceeded")
+
+    signal.signal(signal.SIGALRM, deadline)
     completed = 0
     test = None
     try:
         with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
             test = Test(Path(tmp), args.engine)
-            for stage in range(1, args.through + 1):
-                getattr(test, f"stage{stage}")()
-                completed = stage
+            try:
+                for stage in range(1, args.through + 1):
+                    getattr(test, f"stage{stage}")()
+                    completed = stage
+                    print(f"stage={stage} results={test.count}", flush=True)
+            finally:
+                test.close()
     except Exception as failure:
         print(args.engine, f"expected={args.through} completed={completed}",
               f"results={test.count if test else 0} failed {failure}")

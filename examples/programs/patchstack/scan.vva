@@ -11,7 +11,7 @@ struct Walk {
 
 fn read(file: &mut ReadFile, left: usize) -> Result<Vec<u8>, Fault> {
     let mut data = Vec::new();
-    let mut block = [0u8; 4096];
+    let mut block = [0u8; 256];
     loop {
         let space = block.len().min(left + 1 - data.len());
         let n = file.read(&mut block[..space])?;
