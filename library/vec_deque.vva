@@ -363,6 +363,14 @@ impl<T> crate::ops::Index<usize> for VecDeque<T> {
         }
     }
 }
+impl<T> crate::ops::IndexMut<usize> for VecDeque<T> {
+    fn index_mut(&mut self, index: usize) -> &mut T {
+        match self.get_mut(index) {
+            Some(value) => value,
+            None => panic!("Out of bounds access"),
+        }
+    }
+}
 impl<T> crate::iter::Extend<T> for VecDeque<T> {
     fn extend<I: IntoIterator<Item = T>>(&mut self, values: I) {
         let mut incoming = values.into_iter();

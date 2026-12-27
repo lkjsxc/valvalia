@@ -1,0 +1,40 @@
+// expect: value 42
+// witness: {}
+// A written or exclusively borrowed element of an own type goes through its IndexMut.
+use std::collections::VecDeque;
+use std::ops::{Index, IndexMut};
+struct Pair([usize; 2]);
+impl Index<usize> for Pair { type Output = usize; fn index(&self, at: usize) -> &usize { &self.0[at] } }
+impl IndexMut<usize> for Pair { fn index_mut(&mut self, at: usize) -> &mut usize { &mut self.0[at] } }
+struct Key { slot: usize }
+struct Shelf { rows: Vec<Vec<usize>> }
+impl<'k> Index<&'k Key> for Shelf { type Output = Vec<usize>; fn index(&self, key: &'k Key) -> &Vec<usize> { &self.rows[key.slot] } }
+impl<'k> IndexMut<&'k Key> for Shelf { fn index_mut(&mut self, key: &'k Key) -> &mut Vec<usize> { &mut self.rows[key.slot] } }
+struct Hall { shelf: Shelf }
+struct Named(Vec<usize>);
+impl Index<&'static str> for Named { type Output = usize; fn index(&self, key: &'static str) -> &usize { &self.0[key.len()] } }
+impl IndexMut<&'static str> for Named { fn index_mut(&mut self, key: &'static str) -> &mut usize { &mut self.0[key.len()] } }
+fn fill<T: IndexMut<usize, Output = usize>>(pair: &mut T) { pair[0] += 5; pair[1] = pair[0]; }
+fn row<'a, T>(shelf: &'a mut T, key: &Key) -> &'a mut Vec<usize> where for<'k> T: IndexMut<&'k Key, Output = Vec<usize>> { &mut shelf[key] }
+struct Units { count: usize }
+pub fn probe() -> usize {
+    let mut pair = Pair([1, 2]);
+    fill(&mut pair);
+    let mut add = |at: usize| pair[at] += 1;
+    add(0);
+    let last = &mut pair[1];
+    *last += 2;
+    let mut hall = Hall { shelf: Shelf { rows: vec![vec![1], vec![2]] } };
+    {
+        let key = Key { slot: 1 };
+        hall.shelf[&key].push(5);
+        hall.shelf[&key][0] += 4;
+        row(&mut hall.shelf, &key).push(1);
+    }
+    let mut named = Named(vec![1, 2]);
+    named["a"] += 3;
+    let mut queue = VecDeque::new();
+    queue.push_back(Units { count: 9 });
+    queue[0].count -= 2;
+    pair[0] + pair[1] + hall.shelf[&Key { slot: 1 }].iter().sum::<usize>() + named["a"] + queue[0].count + 3
+}

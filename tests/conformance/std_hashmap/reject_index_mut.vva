@@ -1,4 +1,4 @@
-// expect: reject E_BORROW
+// expect: reject E_TRAIT
 // witness: {"kind":"verdict"}
 use std::collections::HashMap;
 pub fn probe() -> i64 {
@@ -6,4 +6,4 @@ pub fn probe() -> i64 {
     map[&1i64] = 0;
     42
 }
-// exact: $SOURCE:6:5: E_BORROW assignment through an immutable place
+// exact: $SOURCE:6:5: E_TRAIT hash_map::HashMap<i64, i64, hash::RandomState> is indexed to change its element, but it does not implement std::ops::IndexMut

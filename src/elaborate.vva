@@ -1638,15 +1638,17 @@ impl Compiler<'_> {
 
     // Index is an ordinary shared source call; its result loan belongs to the
     // receiver, and the existing checker validates all returned origins.
-    fn index_instance(&mut self, receiver: usize, index: usize, span: a::Span) -> Result<usize> {
-        let (_, owner) = numeric_operators::declaration(self.source, &self.names,
-            numeric_operators::Operator::Index, span)?;
+    fn index_instance(&mut self, receiver: usize, index: usize, mutable: bool, span: a::Span) -> Result<usize> {
+        let operator = if mutable { numeric_operators::Operator::IndexMut } else { numeric_operators::Operator::Index };
+        let (_, owner) = numeric_operators::declaration(self.source, &self.names, operator, span)?;
         let identity = crate::generics::TraitIdentity::application(owner, vec![index]);
         if !self.satisfies_identity(receiver, &identity) {
+            if mutable { return Err(self.missing_index_mut(receiver, span)); }
             return Err(err(span, "E_TRAIT", &format!("{} has no applicable std::ops::Index<{}> implementation",
                 self.display_type(receiver), self.display_type(index))));
         }
-        let source = self.names.library_function("ops", "__valvalia_index", span)?;
+        let helper = if mutable { "__valvalia_index_mut" } else { "__valvalia_index" };
+        let source = self.names.library_function("ops", helper, span)?;
         let parameters: Vec<String> = self.source.functions[source].generics.iter()
             .filter(|parameter| !parameter.lifetime).map(|parameter| parameter.name.clone()).collect();
         if parameters.len() != 2usize {
@@ -1657,14 +1659,19 @@ impl Compiler<'_> {
         substitutions.insert(parameters[1usize].clone(), index);
         let function = self.instantiate(source, substitutions)
             .map_err(|problem| at_use_site(problem, span))?;
-        let input = self.reference(receiver, false);
+        let input = self.reference(receiver, mutable);
         let contract = &self.functions[function];
         if contract.params != 2usize || contract.locals[0usize].ty != input
             || contract.locals[1usize].ty != index
-            || !matches!(self.types[contract.result].kind, ir::TypeKind::Ref { mutable: false, .. }) {
-            return Err(err(span, "E_TYPE", "source index helper must return a shared view"));
+            || !matches!(self.types[contract.result].kind, ir::TypeKind::Ref { mutable: exclusive, .. } if exclusive == mutable) {
+            return Err(err(span, "E_TYPE", "source index helper must return a view as its receiver is borrowed"));
         }
         Ok(function)
+    }
+
+    fn missing_index_mut(&mut self, receiver: usize, span: a::Span) -> a::Diagnostic {
+        err(span, "E_TRAIT", &format!("{} is indexed to change its element, but it does not implement std::ops::IndexMut",
+            self.display_type(receiver)))
     }
 
     fn instantiate(&mut self, index: usize, mut sub: BTreeMap<String, usize>) -> Result<usize> {
@@ -1948,7 +1955,7 @@ impl Compiler<'_> {
             carriers: BTreeMap::new(),
             dependents: BTreeMap::new(), narrowed: BTreeMap::new(), exclusive: None,
             assignment_types: BTreeMap::new(),
-            range_borrows: BTreeMap::new(),
+            range_borrows: BTreeMap::new(), index_calls: BTreeMap::new(),
             inferred,
             written: live.clone(),
             definite_live: live.clone(),
@@ -2165,6 +2172,8 @@ struct Builder<'a, 'b> {
     exclusive: Option<borrow_cleanup::Dependencies>,
     assignment_types: BTreeMap<usize, usize>,
     range_borrows: BTreeMap<usize, usize>,
+    // The result of a call of `index` -> its expression.
+    index_calls: BTreeMap<usize, a::ExprId>,
     inferred: definition_types::Types,
     live: Facts,
     definite_live: Facts,
@@ -2885,12 +2894,15 @@ impl Builder<'_, '_> {
                             self.compiler.display_type(ty))));
                     }
                     if let Some((output, _)) = self.regional_index(id, &place, ty, index, node.span)? {
+                        self.keep_index_call(output, id);
                         let mut place = ir::Place::local(output);
                         place.projections.push(ir::Projection::Deref);
+                        if mutable { self.promote_range_place(&place, node.span)?; }
                         return Ok(place);
                     }
                     // Reserve the shared receiver before evaluating the key, just
-                    // as for an ordinary call. IndexMut is not implied by Index.
+                    // as for an ordinary call. A written place turns the call
+                    // into one of index_mut, whose receiver is exclusive from here.
                     let input = self.borrow(place, false, node.span.line)?.0;
                     let map = self.compiler.names.library_type("hash_map", "HashMap", node.span).ok()
                         .and_then(|path| path.declaration);
@@ -2906,12 +2918,14 @@ impl Builder<'_, '_> {
                         }
                     } else { None };
                     let (argument, argument_type) = self.expr(index, expected)?;
-                    let function = self.compiler.index_instance(ty, argument_type, node.span)?;
+                    let function = self.compiler.index_instance(ty, argument_type, false, node.span)?;
                     let result = self.compiler.functions[function].result;
                     let output = self.temp(result);
                     self.emit(ir::Op::Call { dst: output, function, args: vec![input, argument] }, node.span.line);
+                    self.keep_index_call(output, id);
                     let mut place = ir::Place::local(output);
                     place.projections.push(ir::Projection::Deref);
+                    if mutable { self.promote_range_place(&place, node.span)?; }
                     return Ok(place);
                 }
                 let projection = if borrowing {
