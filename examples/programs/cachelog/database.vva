@@ -1,0 +1,31 @@
+use crate::command::{Command, Visitor};
+use crate::keyspace::Table;
+
+pub struct Database {
+    table: Table,
+    root: Directory,
+}
+
+impl Database {
+    pub fn new(root: Directory) -> Database {
+        Database { table: Table::empty(), root }
+    }
+}
+
+impl Visitor for Database {
+    fn visit(&mut self, command: Command, out: &mut Vec<u8>) -> bool {
+        match command {
+            Command::Invalid => out.extend_from_slice(b"-ERR command\r\n"),
+            Command::Stop => {
+                out.extend_from_slice(b"+OK\r\n");
+                return true;
+            }
+            Command::Get(key) => self.table.get(key, out),
+            Command::Write(change) => match self.table.prepare(&change) {
+                Ok(plan) => self.table.apply(&change, plan, out),
+                Err(reason) => out.extend_from_slice(reason),
+            },
+        }
+        false
+    }
+}

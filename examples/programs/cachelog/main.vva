@@ -1,0 +1,13 @@
+//! Cache Log writer entry. Every handle is supplied by the caller.
+mod source;
+mod resp;
+mod command;
+mod keyspace;
+mod database;
+mod peer;
+mod service;
+
+pub fn main(listener: Listener, clock: Clock, ready: Readiness, out: Stdout, store: Directory) {
+    let db = database::Database::new(store);
+    service::serve(listener, clock, ready, out, db);
+}
