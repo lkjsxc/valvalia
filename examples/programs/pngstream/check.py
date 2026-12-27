@@ -1637,6 +1637,43 @@ def fragmented_regions(run):
     yield "last fragmented IDAT CRC"
 
 
+def staged_regions(run):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        work = Path(tmp).resolve()
+        cmd = stage_command(run, work)
+        dest = work/"image.png"
+        png, gray = wide_gray(129, 9, 2)
+        samples = b"".join(gray[y*129+117:y*129+120] for y in range(7, 9))
+        rows = force(samples, 3, 1, [0, 0])
+        expected = SIGNATURE + header(3, 2, 0) + chunk(b"IDAT", stored(rows)) + chunk(b"IEND")
+        n = len(expected)
+        args = [5, n, n, "crop", 117, 7, 3, 2]
+        assert staged(cmd, args, png) == expected
+        assert not list(work.iterdir())
+        yield "two rows from a nine-row interlaced image at exact file limits"
+        export = ["export", "a"]
+        staged(cmd, [*export, 4, *args[1:]], png, "stage.rows 5")
+        staged(cmd, [*export, *args[:-1], 3], png, "crop.y 3")
+        assert not list(work.iterdir())
+        yield "export rejects insufficient retained rows and invalid crop"
+        staged(cmd, export+args, png[:-1]+bytes([png[-1]^1]), f"chunk.crc {len(png)-4}")
+        bad = source(1, 2, 0, 8, b"\0a\5b")
+        staged(cmd, [*export, 4, n, n, "crop", 0, 0, 1, 1], bad, "row.filter 2")
+        assert not list(work.iterdir())
+        yield "late CRC or bad predictor outside crop leaves no file"
+        assert staged(cmd, export+args, png) == b""
+        assert dest.read_bytes() == expected and pillow(dest.read_bytes(), "L") == samples
+        other = ["export", "b", *args[:4], 0, 0, 3, 2]
+        staged(cmd, other, png, "export.rename 17")
+        assert dest.read_bytes() == expected and list(work.iterdir()) == [dest]
+        yield "atomic gray8 crop survives a second selection"
+        raw = struct.pack(">8H", 0, 1, 255, 65535, 0xabcd, 32768, 5, 77)
+        word = source(2, 1, 6, 16, force(raw, 16, 8, [1]))
+        result = staged(cmd, [4, 128, 128, "crop", 1, 0, 1, 1], word)
+        verify_samples(result, 1, 1, 4, 16, raw[8:], plain=True)
+        yield "staged crop preserves both halves of RGBA16"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 28), (compression, 4),
           (archive, 12), (indexed, 10), (crops, 15),
@@ -1651,7 +1688,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (atomic, 10),
           (bundles, 6),
           (compressed_text, 11),
-          (fragmented_regions, 7)]
+          (fragmented_regions, 7),
+          (staged_regions, 5)]
 
 
 def main():

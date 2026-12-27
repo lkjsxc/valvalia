@@ -1,9 +1,10 @@
 # PNG Stream
 
-This example reads one bounded byte stream from stdin. Successful commands
-write only the requested bytes to stdout. A failure writes the operation and
-one decimal position to stderr and exits with status 1. The program validates
-the entire input before publishing output.
+This example reads one bounded byte stream from stdin. Commands write
+the requested bytes to stdout, except for `export`, which publishes a file.
+Input errors write the operation and a decimal position to stderr and
+exit with status 1. The program validates the entire input before publishing
+output. See the staging and export sections for publication failures.
 
 From the repository root with a [built compiler](../../../README.md#bootstrap-and-use)
 and Python 3 with Pillow, run the following in Bash.
@@ -265,8 +266,8 @@ permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 24 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 24 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 25 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 25 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,
@@ -279,6 +280,7 @@ Live gray-alpha keeps both channels. Stages 15–18 exercise palette limits,
 squared costs, band joins and interlaced output. Stages 19–23 check metadata,
 staging, no-replace export, mixed bundles and bounded compressed text.
 Stage 24 checks the same region across different IDAT splits and read sizes.
+Stage 25 checks a staged crop, its export and failures outside the crop.
 The native harness builds once per source and thread width in each run.
 Stage 12 requires a 64-bit target for the maximum unsigned crop extent.
 `--controls` checks that reversing depth-2 samples reverses 0x1b levels
@@ -320,7 +322,7 @@ still refuses pHYs. Repacking drops metadata.
 
 Stage 20 uses [stage.vva](stage.vva) and the live input subset. Supply
 the live grants and a private, stable, single-writer directory. The three
-decimal ceilings count retained input rows (height plus three work rows),
+decimal ceilings count retained rows (output height plus three work rows),
 encoded bytes and logical temporary file bytes. They exclude allocator
 overhead, encoded work buffers and filesystem block rounding. The output
 uses ordinary rows, filter zero, stored blocks and at most 270,336 bytes.
@@ -341,10 +343,17 @@ A failed cleanup or interruption may leave the private name. Remove it only
 with all writers stopped. Publication read failures name the bytes already
 sent. A stdout write failure traps with R0007 and can leave a prefix.
 
+Stage 25 allows `crop X Y WIDTH HEIGHT` after the three budgets for
+both streaming and export. The crop bounds apply to the live source.
+The program keeps the cropped pixels and checks the entire source,
+including rows below the rectangle, before creating a private file.
+For instance, `export a 5 76 76 crop 117 7 3 2` takes a 3 × 2 gray8
+rectangle from [wide.png](fixtures/wide.png) at exact budgets.
+
 ## No-replace export
 
 Stage 21 uses the same entry and grants with arguments
-export a 131 270336 270336 or slot b. A writer must own its slot
+`export a 131 270336 270336` or slot `b`. A writer must own its slot
 (a.part or b.part). Readers open only image.png. Writers need a trusted
 directory with no other modifiers and a filesystem supporting file sync,
 atomic no-replace rename and directory sync. On success stdout is empty.
@@ -352,6 +361,16 @@ An occupied name returns export.rename 17. A directory sync error reports
 export.uncertain with the complete visible length. Never delete a winner
 on an error. Reopen it before deciding whether to retry. Interrupted slots
 can be discarded after stopping their writers, or use the other slot.
+
+~~~sh
+work=$(mktemp -d "$PWD/target/png-export.XXXXXXXX")
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stage.vva" --engine native \
+    --grant args --grant input --grant out --grant errors --grant status \
+    --grant root="$work" -- export a 5 76 76 crop 117 7 3 2 < "$p/fixtures/wide.png"
+pngstream inspect < "$work/image.png"
+rm "$work/image.png"
+rmdir "$work"
+~~~
 
 The test gates both processes with a file lock, kills scratch writers
 before and after rename, and restarts with unchanged code. Separate
