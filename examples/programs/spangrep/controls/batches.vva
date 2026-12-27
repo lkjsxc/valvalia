@@ -1,0 +1,41 @@
+mod ordered;
+mod pages_join;
+use ordered::Located;
+use pages_join::{lazy, Batch, PastEnd};
+
+struct Span { start: usize, end: usize }
+
+impl Located for Span {
+    type Key = usize;
+    fn location(&self) -> Self::Key { self.start }
+    fn bounds(&self, key: Self::Key) -> (usize, usize) { (key, self.end) }
+}
+
+struct Fault { offset: usize }
+impl From<PastEnd> for Fault {
+    fn from(err: PastEnd) -> Fault { Fault { offset: err.end } }
+}
+
+fn send(rows: &mut Batch<Span>, count: usize, out: &mut Stdout) -> Result<(), Fault> {
+    let page = pages_join::read(rows, count, 5)?;
+    out.write(&page);
+    out.write(b".\n");
+    Ok(())
+}
+
+pub fn main(mut out: Stdout) {
+    let items = ordered::ordered(vec![Span { start: 5, end: 7 }, Span { start: 2, end: 5 },
+        Span { start: 0, end: 2 }, Span { start: 2, end: 2 }]).unwrap();
+    let mut cursor = lazy(&items);
+    assert!(send(&mut cursor, 0, &mut out).is_ok());
+    assert!(send(&mut cursor, 2, &mut out).is_ok());
+    assert!(send(&mut cursor, 1, &mut out).is_ok());
+    match send(&mut cursor, 2, &mut out) {
+        Ok(()) => unreachable!(),
+        Err(err) => out.write(format!("E:{}\n", err.offset).as_bytes()),
+    }
+    assert!(send(&mut cursor, 1, &mut out).is_ok());
+    let none = ordered::ordered(Vec::<Span>::new()).unwrap();
+    let mut empty = lazy(&none);
+    assert!(send(&mut empty, 1, &mut out).is_ok());
+}

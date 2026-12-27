@@ -2103,6 +2103,16 @@ def peer_order(_, engine):
             expected)
 
 
+def lazy_order(_, engine):
+    root = joined_root("batches.vva", "pages_join.vva")
+    path = root/"batches.vva"
+    ir = emit(root, "lazy-order", path.name)
+    result = invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "out"]).stdout
+    compare("continued batch", result, b".\n0:2\n2:2\n.\n2:5\n.\nE:7\n.\n.\n")
+    path.write_text(path.read_text().replace("type Key = usize;", "type Key = bool;"))
+    refused(path, b"E_TYPE", b"bool", b"usize")
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -2179,8 +2189,9 @@ EXTRA = {
     45: borrowed_results,
     46: path_exit,
     47: peer_order,
+    48: lazy_order,
 }
-STANDALONE = {47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

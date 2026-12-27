@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 47
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 48
 done
 ```
 
@@ -187,6 +187,7 @@ Stage 27 checks exact case IDs and rejects a missing boundary case.
 | 45 | Check callable selection and sealed result transfer across modules |
 | 46 | Exercise path-specific exits and reuse the record buffer |
 | 47 | Order replacements and insertions with Piece Text Located keys |
+| 48 | Keep a lazy cursor across joined batches and convert a late error |
 
 Changing the accepting update to return immediately in a scratch copy
 must produce spans [0,1) and [1,2) for `a|aa` on `aa` LF. The unchanged
