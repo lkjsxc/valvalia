@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 21
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 21
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 22
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 22
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -130,7 +130,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–21. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–22. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -400,3 +400,13 @@ action, continuing with one + byte per barrier or killing the process.
 It separately models losing unsynced bytes and directory entries.
 A rename before directory sync can recover the old or new index. This
 is a process interruption and loss model, not a physical power test.
+
+## Workbook reconciliation
+
+Replace `@dump` with `@audit` to require two complete item rows with
+Cost equal to Qty times Price and a Total row with blank Qty and Price.
+The final cost must equal the sum of the item costs. Checked i64
+arithmetic or equality failure gives `audit` at the DUMP record ordinal.
+The [integration check](audit.py) reuses three named statements over the
+real initial, edited and undone Recalc exports. It checks both grouped
+and windowed joins and a page against three independent SQLite loads.
