@@ -1,0 +1,9 @@
+build topic,welcome
+topic topic.txt join 0a @title detail
+title title.txt copy - heading
+welcome intro.txt join 20 @title greeting
+%%
+build welcome,topic
+topic topic.txt join 0a @title detail
+title title.txt copy - heading
+welcome intro.txt join 20 @title greeting

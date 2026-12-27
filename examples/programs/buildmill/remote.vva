@@ -4,7 +4,7 @@ use crate::{dispatch, frame};
 
 pub struct Remote {
     child: Worker,
-    clock: Clock,
+    pub clock: Clock,
     deadline: usize,
     completed: usize,
     buffer: [u8; frame::CAPACITY],

@@ -31,7 +31,7 @@ pub fn main(mut channel: Channel) -> i64 {
             if !reply(&mut channel, frame::FINISHED, next, b"") { return 4; }
             return 0;
         }
-        if request.tag != frame::JOB || next > 32 { return 5; }
+        if request.tag != frame::JOB || next > 64 { return 5; }
         if !handle(&mut channel, request.job, request.payload) { return 6; }
         next += 1;
     }

@@ -15,8 +15,20 @@ DEMO = (HERE / "fixtures/demo").read_text()
 DIAMOND = DEMO + "extra spare copy - unused\n"
 
 
+# Only inside a fresh suite. Each emitted IR and child path is immutable
+# for the life of that suite. The executable reopens grants on every run.
+executables = {}
+
+
 def command(*args, data=b""):
-    result = subprocess.run([COMPILER, *args], input=data, capture_output=True, timeout=TIMEOUT)
+    argv = [COMPILER, *args]
+    if args[0] == "run" and args[2:4] == ("--engine", "native"):
+        if args not in executables:
+            elf = args[1].parent / f"program{len(executables)}"
+            command("build", args[1], "-o", elf, *args[4:])
+            executables[args] = elf
+        argv = [executables[args]]
+    result = subprocess.run(argv, input=data, capture_output=True, timeout=TIMEOUT)
     if result.returncode or result.stderr:
         raise RuntimeError((args, result.returncode, result.stderr.decode(), result.stdout[:200]))
     return result.stdout
@@ -59,7 +71,7 @@ def clean(manifest, files):
                 if item.startswith("@"):
                     visit(item[1:])
 
-    for name in targets if goal == "*" else [goal]:
+    for name in targets if goal == "*" else goal.split(","):
         visit(name)
     outputs, results = {}, {}
     while needed:
@@ -287,7 +299,8 @@ class Suite:
         self.reset()
         targets = "".join(f"t{i} o{i} copy - letter\n" for i in range(32))
         self.run("build *\n" + targets)
-        self.run("build *\n" + targets + "overflow z copy - letter\n", error="target-limit 33")
+        self.run("build *\n" + targets + "t32 o32 copy - letter\n",
+                 reasons={**{f"t{i}": "exact" for i in range(32)}, "t32": "absent"})
         for i in range(65):
             self.put(f"item{i}", bytes([i]))
         all_files = " ".join(f"item{i}" for i in range(64))
@@ -309,6 +322,52 @@ class Suite:
             volumes += f"v{i} part{i} join - {group}\n"
         self.run(volumes, reasons={f"v{i}": "absent" for i in range(4)})
         self.run(volumes + "z excess copy - letter\n", error="source-total 5")
+
+    def sequences(self):
+        self.reset()
+        targets = "".join(f"t{i} o{i} copy - letter\n" for i in range(64))
+        self.run("build *\n" + targets)
+        self.run("build *\n" + targets + "overflow z copy - letter\n", error="target-limit 65")
+        self.reset()
+        self.put("leaf", b"A")
+        self.put("root", b"!include leaf\n")
+        chain = "c0 o0 expand - root\n" + "".join(
+            f"c{i} o{i} copy - @c{i-1}\n" for i in range(1, 40))
+        manifest = ("build top,c39,left\n" + chain + "left l copy - @c39\n"
+                    "right r join 2c @c39 letter\ntop t join 2b @left @right\n"
+                    "ignored spare copy - absent\n")
+        self.run(manifest)
+        order = clean(manifest, snapshot(self.src))[0]
+        assert len(order) == 43
+        hits = dict.fromkeys(order, "exact")
+        self.put("leaf", b"B")
+        self.run(manifest, reasons=dict(dict.fromkeys(order, "inputs"), c0="dependencies"))
+        swapped = manifest.replace("@left @right", "@right @left")
+        self.run(swapped, reasons=dict(hits, top="inputs"))
+        self.put("root", b"B")
+        (self.src / "leaf").unlink()
+        self.run(swapped, reasons=dict(hits, c0="dependencies"))
+        self.run(swapped, reasons=hits, publish=False)
+        self.run(swapped.replace("top,c39,left", "top,missing"), error="goal 0")
+        self.reset()
+        self.run(swapped)
+        self.batch()
+
+    def batch(self):
+        self.put("detail", b"batch item")
+        self.reset()
+        pair = (HERE / "fixtures/batch").read_text()
+        batch = "%%\n".join([pair] * 4)
+        self.run(batch + "%%\n" + DEMO, error="batch-limit 0")
+        order, outputs = clean(pair.split("%%\n")[0], snapshot(self.src))
+        def trace(action, reason):
+            return "".join(f"{action} {n} {reason}\n" for n in order) + "generation 1\n"
+        actual = command("run", self.program, "--engine", self.engine,
+                         "--grant", f"src={self.src}", "--grant", f"work={self.work}",
+                         "--grant", "input", "--grant", "out", *self.extra, data=batch.encode())
+        assert actual.decode() == trace("run", "cold") + trace("hit", "exact") * 7, actual
+        assert snapshot(self.active("files")) == outputs
+        self.count += 1
 
     def ceiling(self):
         passing = HERE / "fixtures/authority.vva"
@@ -421,9 +480,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=[1, 2, 3, 4])
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 6))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -440,6 +499,8 @@ def main():
                 suite.integrity()
                 suite.bounds()
                 suite.ceiling()
+                if args.through >= 5:
+                    suite.sequences()
                 suite.isolated()
             assert suite.count == expected
         except Exception as error:

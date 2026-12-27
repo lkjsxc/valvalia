@@ -8,12 +8,15 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 4
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 4
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 5
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 5
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
-Start with `build GOAL` or `dry GOAL`, where `*` selects everything.
+Start with `build GOAL` or `dry GOAL`. A comma-separated list selects the union
+of the named closures once. A star selects everything. Separate up to eight
+manifests with a line containing only `%%`, as in the [batch](fixtures/batch).
+Each gets a fresh snapshot and one result. The total stdin bound still applies.
 Each subsequent line is `NAME OUTPUT RECIPE OPTION INPUT...` split on ASCII
 whitespace. Names and outputs are unique basenames of 1–48 ASCII letters,
 digits, periods, hyphens or underscores, excluding dot and dot-dot.
@@ -26,7 +29,7 @@ Among ready targets the smallest name in byte order runs first.
 - `join HEX` inserts a separator of up to 32 bytes in lowercase hex, or - for empty.
 - `archive -` prefixes each item with its two-byte little-endian length.
 
-Limits are 32 targets, 1–64 inputs per recipe, 64 distinct sources of up to
+Limits are 64 targets, 1–64 inputs per recipe, 64 distinct sources of up to
 2 KiB each, 64 KiB total source and 16 KiB per output. Order and repeats matter.
 A dry run computes proposed bytes in memory. Stdout records actions and generation,
 or `error OP POSITION` with one-based declaration number or zero for global errors.
@@ -67,7 +70,7 @@ Bare `!include` is an error. Other lines pass through verbatim. Paths use
 the source grant root even in nested files. Count the root in the limits of
 16 active files and 256 visits per expansion. Active repeats are cycles.
 The 16 KiB output bound applies during expansion. Each distinct file is
-read once per invocation and shared by all jobs.
+read once per manifest and shared by all jobs.
 
 The dependencies field for expansion is a sequence of path and raw content
 field pairs in first-visit order. Rediscovering it from scratch drops removed
