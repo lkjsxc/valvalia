@@ -1,0 +1,54 @@
+use crate::samples::{magnitude, SampleSource};
+
+#[derive(Clone, Copy)]
+pub struct Peak {
+    pub start: usize,
+    pub score: i32,
+}
+
+pub enum Miss {
+    TooShort,
+    Nonpositive,
+}
+
+// The intrinsic by itself computes a common prefix. A final incomplete
+// window would silently change the meaning of a negative weight.
+#[requires(window.len() == weights.len())]
+fn dot(window: &[u8], weights: &[i8]) -> i32 {
+    std::simd::i32_dot_u8_i8(window, weights)
+}
+
+fn amplitudes<S: SampleSource>(track: &S) -> Vec<u8> {
+    let mut values = Vec::with_capacity(track.frames());
+    for i in 0..track.frames() {
+        let units = magnitude(track.sample(i)) / 128;
+        values.push(units.min(255) as u8);
+    }
+    values
+}
+
+// At most 32 products of magnitude <= 255 * 128 fit comfortably in i32.
+// Seed with the first complete window so even an all-negative maximum
+// is computed before deciding whether the cue was present.
+pub fn scan<S: SampleSource>(track: &S, weights: &[i8]) -> Result<Peak, Miss> {
+    let width = weights.len();
+    if width > track.frames() {
+        return Err(Miss::TooShort);
+    }
+    let values = amplitudes(track);
+    let mut best = Peak {
+        start: 0,
+        score: dot(&values[..width], weights),
+    };
+    for start in 1..=values.len() - width {
+        let score = dot(&values[start..start + width], weights);
+        // Update strictly, so equal maxima retain their first start.
+        if score > best.score {
+            best = Peak { start, score };
+        }
+    }
+    if best.score <= 0 {
+        return Err(Miss::Nonpositive);
+    }
+    Ok(best)
+}

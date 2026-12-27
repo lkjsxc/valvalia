@@ -1,0 +1,41 @@
+// The two peak starts refer to separate original recordings. The shifts
+// and keep interval refer to a single common timeline, before trimming.
+use crate::align::Placement;
+use crate::riff::Fault;
+use crate::search::{Miss, Peak};
+use crate::trim::Extent;
+
+pub struct Report {
+    pub left: Peak,
+    pub right: Peak,
+    pub plan: Placement,
+    pub keep: Extent,
+}
+
+impl Report {
+    pub fn encode(&self) -> String {
+        format!(
+            "left {} {} {}\nright {} {} {}\nkeep {} {} {}\n",
+            self.left.start,
+            self.left.score,
+            self.plan.left,
+            self.right.start,
+            self.right.score,
+            self.plan.right,
+            self.keep.start,
+            self.keep.end,
+            self.plan.frames,
+        )
+    }
+}
+
+pub fn located(side: &str, error: Fault) -> String {
+    format!("{} {} {}", side, error.code, error.at)
+}
+
+pub fn missed(side: &str, error: Miss) -> String {
+    match error {
+        Miss::TooShort => format!("{side} short"),
+        Miss::Nonpositive => format!("{side} nonpositive"),
+    }
+}
