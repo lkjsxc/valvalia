@@ -716,6 +716,7 @@ STAGES = (
     'paused',  # 31
     'receipts',  # 32
     'scans',  # 33
+    'sealed',  # 34
 )
 
 
@@ -866,6 +867,9 @@ def run_case(name, engine):
     elif name == 'scans':
         from scan_check import scans
         scans(engine)
+    elif name == 'sealed':
+        from byte_check import sealed
+        sealed(engine)
     else:
         raise AssertionError(name)
 

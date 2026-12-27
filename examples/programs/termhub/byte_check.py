@@ -183,3 +183,26 @@ def receipts(engine):
             c.expect('atbyte a', ['atbyte a 4 1 2'])
             c.expect('bytes docs 4 2 3', reply('docs', 4, b'hello\n.\n', 2, 3))
     print('23/25 bad lengths, expired member and reader, bounds, byte 2 unchanged')
+
+
+def sealed(engine):
+    import subprocess as sp
+    from check import COMPILER
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        root = Path(d)
+        for src in HERE.glob('*.vva'):
+            (root/src.name).write_bytes(src.read_bytes())
+        src = root/'dispatch.vva'
+        text = src.read_text()
+        site = 'self.book.retire(i, out);'
+        assert text.count(site) == 1
+        forge = ('\n            let forged = super::transcript::MemberRange { '
+                 'log: &self.logs[i], identity: 4, offset: 2, limit: 3 };')
+        src.write_text(text.replace(site, site + forge))
+        line = text[:text.index(site)].count('\n') + 2
+        failure = sp.run([COMPILER, 'check', root/'stored.vva'], capture_output=True, timeout=120)
+        expected = (f'dispatch.vva:{line}:26: E_SEAL only the defining unit may access a sealed '
+                    'representation through a declared member of transcript::MemberRange')
+        assert failure.returncode and expected.encode() in failure.stderr, failure.stderr
+    assert lifecycle(engine, compile_ir(HERE/'stored.vva', 'stored')) == ['expired docs 4']
+    print('foreign range construction refused at retirement, stale lookup refused, fresh control passed')

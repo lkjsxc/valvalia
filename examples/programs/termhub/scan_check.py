@@ -75,5 +75,5 @@ def scans(engine):
         assert text.count('scan(table, b, right)') == 1
         wrong.write_text(text.replace('scan(table, b, right)', 'scan(table, b, left)'))
         probe = sp.run([COMPILER, 'check', wrong], capture_output=True, timeout=60)
-        assert probe.returncode and b'E_BORROW' in probe.stderr, probe.stderr
+        assert probe.returncode and b'overlap.vva:39:48: E_BORROW left.* conflicts with exclusive borrow' in probe.stderr, probe.stderr
     print('257 frames, cumulative lengths and absolute first gaps, widths 1 and 2, overlap refused')

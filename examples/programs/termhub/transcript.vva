@@ -13,28 +13,59 @@ pub fn read(book: &Book, logs: &[History], c: &Command, out: &mut Records) -> Op
     let identity = c.args[1].parse::<usize>().ok()?;
     let offset = c.args[2].parse::<usize>().ok()?;
     let limit = c.args[3].parse::<usize>().ok()?;
-    if identity != member.identity {
-        out.write(format!("expired {} {}\n", label, identity).as_bytes());
-        return Some(());
+    match MemberRange::lookup(book, logs, label, identity, offset, limit) {
+        Ok(range) => range.emit(label, out),
+        Err(Invalid::Expired) => {
+            out.write(format!("expired {} {}\n", label, identity).as_bytes());
+            Some(())
+        }
+        Err(Invalid::Bounds) => None,
     }
-    if offset > log.bytes || limit == 0 || limit > 131072 { return None; }
-    let cold = &log.cold[..];
-    let hot = &log.entries[..];
-    let mut base = log.bytes;
-    for frame in cold.iter().map(|c| &c.frame).chain(hot.iter().map(|e| &e.frame)) {
-        base -= frame.text.len();
+}
+
+enum Invalid { Expired, Bounds }
+
+// Holding this loan prevents replacement or trimming while serializing.
+pub sealed struct MemberRange<'a> {
+    pub log: &'a History,
+    pub identity: usize,
+    pub offset: usize,
+    pub limit: usize,
+}
+
+impl<'a> MemberRange<'a> {
+    fn lookup(book: &Book, logs: &'a [History], label: &str, identity: usize,
+              offset: usize, limit: usize) -> Result<Self, Invalid> {
+        let slot = book.slot(label).ok_or(Invalid::Expired)?;
+        let member = book.lookup(book.key(slot)).ok_or(Invalid::Expired)?;
+        if identity != member.identity { return Err(Invalid::Expired); }
+        let log = &logs[slot];
+        if log.bytes == usize::MAX || offset > log.bytes || limit == 0 || limit > 131072 {
+            return Err(Invalid::Bounds);
+        }
+        Ok(Self { log, identity, offset, limit })
     }
-    if offset < base {
-        out.write(format!("bytegap {} {} {}\n", label, offset, base).as_bytes());
-        return Some(());
+
+    fn emit(&self, label: &str, out: &mut Records) -> Option<()> {
+        let (log, identity, offset, limit) = (self.log, self.identity, self.offset, self.limit);
+        let cold = &log.cold[..];
+        let hot = &log.entries[..];
+        let mut base = log.bytes;
+        for frame in cold.iter().map(|c| &c.frame).chain(hot.iter().map(|e| &e.frame)) {
+            base -= frame.text.len();
+        }
+        if offset < base {
+            out.write(format!("bytegap {} {} {}\n", label, offset, base).as_bytes());
+            return Some(());
+        }
+        let mut transfer = Transfer { source: stream(log, offset - base, limit), data: Vec::new() };
+        let prefix = limit.min(4);
+        transfer.fill(prefix);
+        transfer.fill(limit - prefix);
+        let data = transfer.data;
+        wire::blob(out, &format!("bytes {} {} {}", label, identity, offset + data.len()), &data);
+        Some(())
     }
-    let mut transfer = Transfer { source: stream(log, offset - base, limit), data: Vec::new() };
-    let prefix = limit.min(4);
-    transfer.fill(prefix);
-    transfer.fill(limit - prefix);
-    let data = transfer.data;
-    wire::blob(out, &format!("bytes {} {} {}", label, identity, offset + data.len()), &data);
-    Some(())
 }
 
 // The transfer holds a loan on the transcript throughout the fill calls.
