@@ -53,13 +53,12 @@ fn note(book: &Book, id: usize) -> Result<bool, String> {
 }
 
 impl Group {
-    fn append(&mut self, qty: Option<i64>, has_note: bool, id: usize, book: &Book) -> Result<(), String> {
+    fn append(&mut self, qty: Option<i64>, has_note: bool, id: usize) -> Result<(), usize> {
         self.sources.push(id - 1);
         if has_note { self.notes += 1; }
         if let Some(n) = qty {
             self.quantities += 1;
-            self.sum = self.sum.checked_add(n).ok_or(
-                format!("OVERFLOW,{}", address::name(&book.labels, id)))?;
+            self.sum = self.sum.checked_add(n).ok_or(id)?;
         }
         Ok(())
     }
@@ -75,14 +74,25 @@ fn rectangle(book: &Book, text: &str, width: usize) -> Result<Rect, String> {
     Ok(rect)
 }
 
-fn grouped(book: &Book, text: &str) -> Result<Vec<Group>, String> {
-    let area = rectangle(book, text, 3)?;
+struct Delivery {
+    sku: String,
+    qty: Option<i64>,
+    has_note: bool,
+    id: usize,
+}
+
+fn delivery(book: &Book, first: usize) -> Result<Delivery, String> {
+    let sku = key(book, first)?;
+    let qty = number(book, first + 1)?;
+    let has_note = note(book, first + 2)?;
+    Ok(Delivery { sku, qty, has_note, id: first + 1 })
+}
+
+#[authority()]
+fn summarize(rows: Vec<Delivery>) -> Result<Vec<Group>, usize> {
     let mut groups: Vec<Group> = Vec::new();
-    for row in 0..area.height {
-        let first = area.member(row * area.width);
-        let sku = key(book, first)?;
-        let qty = number(book, first + 1)?;
-        let has_note = note(book, first + 2)?;
+    for input in rows {
+        let sku = input.sku;
         let i = match groups.iter().position(|g| g.sku == sku) {
             Some(index) => index,
             None => {
@@ -90,8 +100,46 @@ fn grouped(book: &Book, text: &str) -> Result<Vec<Group>, String> {
                 groups.len() - 1
             }
         };
-        groups[i].append(qty, has_note, first + 1, book)?;
+        groups[i].append(input.qty, input.has_note, input.id)?;
     }
+    Ok(groups)
+}
+
+fn grouped(book: &Book, text: &str, paired: bool) -> Result<Vec<Group>, String> {
+    let area = rectangle(book, text, 3)?;
+    let mut keys: Vec<String> = Vec::new();
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    let mut invalid = None;
+    for row in 0..area.height {
+        let item = match delivery(book, area.member(row * area.width)) {
+            Ok(item) => item,
+            Err(reason) => { invalid = Some(reason); break; }
+        };
+        if !paired { left.push(item); continue; }
+        // Alternate new keys. Never regroup partial sums within a key.
+        let rank = match keys.iter().position(|key| *key == item.sku) {
+            Some(rank) => rank,
+            None => { keys.push(item.sku.clone()); keys.len() - 1 }
+        };
+        if rank % 2 == 0 { left.push(item); } else { right.push(item); }
+    }
+    let mut groups = if paired {
+        let (a, b) = par { summarize(left), summarize(right) };
+        match (a, b) {
+            (Ok(mut first), Ok(second)) => {
+                for group in second { first.push(group); }
+                Ok(first)
+            }
+            (Err(x), Err(y)) => Err(x.min(y)),
+            (Err(x), _) => Err(x),
+            (_, Err(y)) => Err(y),
+        }
+    } else {
+        summarize(left)
+    }.map_err(|id| format!("OVERFLOW,{}", address::name(&book.labels, id)))?;
+    // A checked addition in the valid prefix precedes any later bad row.
+    if let Some(reason) = invalid { return Err(reason); }
     groups.sort_by(|a, b| a.sku.cmp(&b.sku));
     Ok(groups)
 }
@@ -117,8 +165,8 @@ fn amount(out: &mut String, n: Option<i64>) {
     if let Some(value) = n { out.push_str(&value.to_string()); }
 }
 
-pub fn totals(book: &Book, text: &str, out: &mut String) -> Result<(), String> {
-    let groups = grouped(book, text)?;
+pub fn totals(book: &Book, text: &str, paired: bool, out: &mut String) -> Result<(), String> {
+    let groups = grouped(book, text, paired)?;
     for group in &groups {
         out.push_str("SUBTOTAL,");
         csv::write(out, &group.sku);
@@ -148,7 +196,7 @@ pub struct Comparison {
 }
 
 pub fn compare(book: &Book, source: &str, totals: &str) -> Result<Vec<Comparison>, String> {
-    let groups = grouped(book, source)?;
+    let groups = grouped(book, source, false)?;
     let values = declarations(book, totals)?;
     let mut result = Vec::new();
     let mut i = 0usize;

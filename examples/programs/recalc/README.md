@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 19
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 19
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 20
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 20
 ```
 
 ## Records and cells
@@ -361,3 +361,10 @@ and ends with the blocked count and number of rule calls. Unlisted SKUs
 block. Each rule caches its last successful class and pair of totals.
 Replacing a rule drops just its own cached answer. An overflow returns
 only ERR,OVERFLOW. Earlier successful calls may still warm the cache.
+
+`PAIRED,A1:C5` computes SUBTOTAL in two host-free arms. Assign new
+keys alternately and send all rows of each key to the same arm, retaining
+delivery order. Merge by key. For both paths validate key, amount and
+note before each addition. Report the first bad row, including an earlier
+overflow in either arm. Threads widths 1 and 2 authorize the tested
+schedules. No overlap measurement or worker messages are required.

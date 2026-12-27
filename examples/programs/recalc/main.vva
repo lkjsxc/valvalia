@@ -120,8 +120,8 @@ fn query(book: &Book, args: &[String], out: &mut String) {
                 out.push_str(&format!("ERR,{}\n", reason));
             }
         }
-        "SUBTOTAL" if args.len() == 2 => {
-            if let Err(reason) = reconcile::totals(book, &args[1], out) {
+        "SUBTOTAL" | "PAIRED" if args.len() == 2 => {
+            if let Err(reason) = reconcile::totals(book, &args[1], op == "PAIRED", out) {
                 out.push_str(&format!("ERR,{}\n", reason));
             }
         }

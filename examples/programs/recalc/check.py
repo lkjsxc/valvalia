@@ -1288,10 +1288,44 @@ def restore_rules(ir, engine):
     print(f"{engine} stored exception rule round trip")
 
 
+def stage20():
+    for rows in [
+            [("z", MAX), ("a", None), ("b", 4), ("a", None), ("z", -MAX), ("z", -1)],
+            [("z", MIN), ("a", MAX), ("a", 1), ("z", -1), ("a", -1)],
+            [("a", -1), ("a", MAX), ("a", 1), ("c", MIN), ("c", MAX)],
+            [("a", MAX), ("b", 1), ("a", 1), ("a", "text")],
+            [("a", MAX), ("b", "text"), ("a", 1)],
+            [("b", None)]]:
+        data = line("IMPORT", len(rows)) + "".join(line(key, qty) for key, qty in rows)
+        totals = {}
+        for i, (key, qty) in enumerate(rows, 1):
+            total, n, used = totals.get(key, (0, 0, 0))
+            if isinstance(qty, str):
+                expected = line("ERR", "CELL", f"B{i}")
+                break
+            total += qty or 0
+            if not MIN <= total <= MAX:
+                expected = line("ERR", "OVERFLOW", f"B{i}")
+                break
+            totals[key] = total, n+1, used+int(qty is not None)
+        else:
+            expected = "".join(line("SUBTOTAL", k, s if used else None, n, used, 0)
+                               for k, (s, n, used) in sorted(totals.items()))
+        area = f"A1:C{len(rows)}"
+        yield data + line("SUBTOTAL", area) + line("PAIRED", area), "OK,0\n" + expected*2
+
+
+def paired_summary(ir, engine):
+    cases = list(stage20())
+    assert_equal("".join(answer for _, answer in cases),
+                 execute(ir, engine, "".join(data for data, _ in cases), width=2))
+    print(f"{engine} SKU partitions at width 2 agree with serial")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 20), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 21), required=True)
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
@@ -1309,14 +1343,14 @@ def main():
             cases.extend(extra)
             batches.append(extra)
         generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19]
+                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20]
         for generate in generators[:max(0, args.through - 3)]:
             # Share one startup for a sequence of small resetting imports.
             # Keep separate roots for file cases and process-local state.
             group = list(generate())
             cases.extend(group)
             if generate in (sixth, seventh, eighth, eleventh, twelfth, thirteenth,
-                            fourteenth, fifteenth, stage16, stage18):
+                            fourteenth, fifteenth, stage16, stage18, stage20):
                 batches.append(group)
             else:
                 batches.extend([case] for case in group)
@@ -1330,7 +1364,8 @@ def main():
         if args.through >= 8:
             named_brand(args.engine)
         for stage, control in [(2, mutation), (6, movement), (9, recovery),
-                               (10, peer_export), (12, paired_width), (16, adjacency), (17, subtotal_brand), (19, restore_rules)]:
+                               (10, peer_export), (12, paired_width), (16, adjacency), (17, subtotal_brand), (19, restore_rules),
+                               (20, paired_summary)]:
             if args.through >= stage:
                 control(ir, args.engine)
         brand(args.engine)
