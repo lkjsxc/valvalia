@@ -1,0 +1,4 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false}
+struct Hold<T: 'static>(T);
+fn main() -> i64 { let value = 5i64; let hold = Hold(&value); *hold.0 }

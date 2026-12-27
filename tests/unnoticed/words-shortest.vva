@@ -1,0 +1,8 @@
+// The first state needs two calls. The second needs only one.
+use std::cell::Cell;
+struct Bit { ready: Cell<bool>, value: bool }
+fn expose(b: &Bit) { b.ready.set(true); }
+fn read(b: &Bit) -> bool { b.ready.get() && b.value }
+
+#[unnoticed_by(words(2) of expose, read when !b.value)]
+fn set(b: &mut Bit) { b.value = true; }

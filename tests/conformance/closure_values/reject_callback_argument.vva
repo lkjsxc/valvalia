@@ -1,0 +1,6 @@
+// expect: reject E_TYPE 6
+// witness: {"rustAccept":true}
+// diagnostic: 6:27: E_TYPE by-value function pointers are unsupported. For a shared callback, use &dyn Fn(A) -> B and pass &f, or take impl Fn(A) -> B as a parameter
+fn run(f: fn(usize) -> usize) -> usize { f(41) }
+fn inc(n: usize) -> usize { n + 1 }
+pub fn probe() -> usize { run(inc) }

@@ -166,6 +166,7 @@ pub(super) fn contract(compiler: &mut Compiler<'_>, implementation_index: usize)
     let receiver = compiler.resolve(implementation.target, &environment)?;
     environment.insert("Self".to_string(), receiver);
     compiler.assume_where_predicates(&implementation.predicates, &environment)?;
+    compiler.assume_header_outlives(&implementation, &environment);
     if !matches!(compiler.types[receiver].kind, ir::TypeKind::Struct { copy: true, .. } | ir::TypeKind::Enum { copy: true, .. }) {
         return Err(err(span, "E_TYPE", "Copy requires Copy fields"));
     }

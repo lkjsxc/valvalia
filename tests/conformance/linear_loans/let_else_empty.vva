@@ -1,0 +1,33 @@
+// expect: value 42
+// A pattern that skips only the empty variant leaves nothing to settle.
+linear struct Ticket { count: Box<usize> }
+impl Ticket {
+    fn new(count: usize) -> Self { Self { count: Box::new(count) } }
+    fn settle(self) -> usize { let count = self.count; *count }
+}
+enum Slot { Free, Taken(Ticket) }
+fn give(count: usize) -> Option<Ticket> { if count > 2 { Some(Ticket::new(count)) } else { None } }
+fn drain(queue: &mut Vec<Ticket>) -> usize {
+    let mut sum = 0usize;
+    while let Some(ticket) = queue.pop() { sum += ticket.settle(); }
+    sum
+}
+fn found(count: usize) -> usize {
+    let Some(ticket) = give(count) else { return 1; };
+    ticket.settle()
+}
+fn held(slot: Slot) -> usize {
+    match slot { Slot::Taken(ticket) => ticket.settle(), _ => 2 }
+}
+pub fn probe() -> i64 {
+    let mut queue: Vec<Ticket> = Vec::new();
+    queue.push(Ticket::new(3));
+    queue.push(Ticket::new(4));
+    let mut sum = drain(&mut queue) + drain(&mut queue);
+    queue.push(Ticket::new(6));
+    while let Some(ticket) = queue.pop() { sum += ticket.settle(); }
+    if let Some(ticket) = give(5) { sum += ticket.settle(); }
+    if let Some(ticket) = give(1) { sum += ticket.settle(); } else { sum += 1; }
+    sum += found(7) + found(0);
+    (sum + held(Slot::Taken(Ticket::new(8))) + held(Slot::Taken(Ticket::new(4))) + held(Slot::Free) + 1) as i64
+}

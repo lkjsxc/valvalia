@@ -1,0 +1,19 @@
+// expect: value 1231
+// witness: {}
+// An implementation for `Hold<T>` has the bound of the type without writing it.
+struct Hold<T: 'static>(T);
+trait Size { fn size(&self) -> usize; }
+impl<T> Size for Hold<T> { fn size(&self) -> usize { 1 } }
+impl<T> Hold<T> { fn view(&self) -> &T { &self.0 } fn open(self) -> T { keep(self.0) } }
+struct Ended<T: 'static>(T);
+impl<T> Drop for Ended<T> { fn drop(&mut self) {} }
+#[derive(Clone)]
+struct Mark<T: 'static>(T);
+impl<T: Copy> Copy for Mark<T> {}
+fn keep<T: 'static>(value: T) -> T { value }
+fn sized<S: Size>(value: S) -> usize { value.size() }
+pub fn probe() -> usize {
+    let mark = Mark(3usize);
+    let same = mark;
+    sized(Hold(4i64)) * 1000 + *Hold(2usize).view() * 100 + mark.0 * same.0 / 3 * 10 + Hold(Ended(1usize)).open().0
+}

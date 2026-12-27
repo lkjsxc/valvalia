@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+fn labels<'a, 'b, V: FromIterator<&'a str>>(input: &'b str) -> V {
+    input.split(' ').collect()
+}
+pub fn probe() -> usize { 0 }

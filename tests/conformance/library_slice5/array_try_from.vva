@@ -1,0 +1,18 @@
+// expect: value 42
+// witness: {}
+fn take(items: Vec<String>) -> Result<[String; 2], Vec<String>> {
+    items.try_into()
+}
+pub fn probe() -> usize {
+    let pair = take(vec![String::from("xy"), String::from("end")]).unwrap();
+    let short = take(vec![String::from("same")]).unwrap_err();
+    let long = take(vec![String::from("a"), String::from("b"), String::from("c")]).unwrap_err();
+    let empty: [String; 0] = Vec::<String>::new().try_into().unwrap();
+    assert_eq!(pair[0], "xy");
+    assert_eq!(pair[1], "end");
+    assert_eq!(short[0], "same");
+    assert_eq!(long[2], "c");
+    assert_eq!(empty.len(), 0);
+    let nums = <[usize; 2]>::try_from(vec![7usize, 6]).unwrap();
+    nums[0] * nums[1]
+}

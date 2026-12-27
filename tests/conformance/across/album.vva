@@ -1,0 +1,82 @@
+// expect: value 42
+// Four slots, one nick. The two strips read .. and .X.
+// A world is a pair of starting positions. The second strip locates the nick.
+// Bit b of origins allows the longer strip to start at b.
+const fn fits(w: usize, origins: usize) -> bool {
+    let a = w / 2;
+    let nick = w % 2 + 1;
+    origins & (1usize << (w % 2)) != 0 && nick != a && nick != a + 1
+}
+const fn position(w: usize, item: usize) -> usize {
+    if item < 2 { w / 2 + item } else { w % 2 + (item - 2) }
+}
+const fn coverage(w: usize, skip: usize) -> usize {
+    let mut count = 0usize;
+    let mut slot = 0usize;
+    while slot < 4 {
+        let mut item = 0usize;
+        let mut found = false;
+        while item < 5 {
+            if item != skip && position(w, item) == slot { found = true; }
+            item += 1;
+        }
+        if found { count += 1; }
+        slot += 1;
+    }
+    count
+}
+const fn covered(origins: usize) -> usize across w in 0..6 if fits(w, origins) { coverage(w, 5) }
+const fn sale(origins: usize) -> usize across w in 0..6 if fits(w, origins) choose i in 0..5 {
+    coverage(w, i) == 4
+}
+struct Display<const N: usize> { count: usize }
+fn admit(display: Display<4>) -> usize { display.count - 4 }
+
+// The five physical serials move as one linear value.
+struct Set { serials: [usize; 5] }
+linear struct Strips { set: Set }
+impl Strips {
+    fn new(serials: [usize; 5]) -> Strips { Strips { set: Set { serials } } }
+    fn len(&self) -> usize { self.set.serials.len() }
+    fn take(self) -> [usize; 5] { let set = self.set; set.serials }
+}
+
+// The possible origins belong to the book. The seller cannot choose them.
+sealed struct Book<const ORIGINS: usize> { strips: Strips }
+impl Book<3> {
+    fn mount(serials: [usize; 5]) -> Self { Book { strips: Strips::new(serials) } }
+    fn with_right_margin(self) -> Book<2> { Book::<2>::identified(self.strips) }
+}
+impl Book<2> { fn identified(strips: Strips) -> Self { Book { strips } } }
+impl<const ORIGINS: usize> Book<ORIGINS> {
+    fn exhibit(self) -> (Display<{covered(ORIGINS)}>, Self) {
+        let strips = self.strips;
+        let count = strips.len();
+        (Display { count }, Book { strips })
+    }
+    fn sell(self) -> (usize, [usize; 4]) {
+        let serials = self.strips.take();
+        let index = sale(ORIGINS);
+        let mut kept = [0usize; 4];
+        let mut next = 0usize;
+        for item in 0usize..5 {
+            if item != index {
+                kept[next] = serials[item];
+                next += 1;
+            }
+        }
+        (serials[index], kept)
+    }
+}
+pub fn probe() -> usize {
+    let serials = [10usize, 11, 12, 13, 14];
+    let book = Book::<3>::mount(serials);
+    let (display, book) = book.exhibit();
+    let spare = admit(display);
+    // A newly observed right margin rules out origin zero.
+    let identified = book.with_right_margin();
+    let (sold, kept) = identified.sell();
+    if spare == 1 && sold == 11 && kept[0] == 10 && kept[1] == 12 && kept[2] == 13 && kept[3] == 14 {
+        42
+    } else { 0 }
+}

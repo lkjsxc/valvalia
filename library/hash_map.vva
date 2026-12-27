@@ -152,11 +152,11 @@ impl<K, V, S> HashMap<K, V, S> {
     pub fn iter<'a>(&'a self) -> Iter<'a, K, V> { Iter { slots: self.slots.as_slice(), index: 0, remaining: self.length } }
     pub fn keys<'a>(&'a self) -> Keys<'a, K, V> { Keys { inner: self.iter() } }
     pub fn values<'a>(&'a self) -> Values<'a, K, V> { Values { inner: self.iter() } }
-    pub fn drain<'a>(&'a mut self) -> Drain<'a, K, V, S> {
+    pub fn drain<'a>(&'a mut self) -> Drain<'a, K, V> {
         let slots = std::mem::replace(&mut self.slots, Vec::new());
         let remaining = self.length;
         self.clear();
-        Drain { map: self, inner: IntoIter { slots: slots.into_iter(), remaining } }
+        Drain { owner: crate::sequence::lent(self), inner: IntoIter { slots: slots.into_iter(), remaining } }
     }
     pub fn retain<F: FnMut(&K, &mut V) -> bool>(&mut self, mut predicate: F) {
         let original_length = self.length;
@@ -326,13 +326,14 @@ impl<K, V, S> IntoIterator for HashMap<K, V, S> {
     type IntoIter = IntoIter<K, V>;
     fn into_iter(self) -> IntoIter<K, V> { IntoIter { slots: self.slots.into_iter(), remaining: self.length } }
 }
-pub struct Drain<'a, K, V, S> { map: &'a mut HashMap<K, V, S>, inner: IntoIter<K, V> }
-impl<'a, K, V, S> Iterator for Drain<'a, K, V, S> {
+pub struct Drain<'a, K, V> { owner: &'a crate::sequence::Lent, inner: IntoIter<K, V> }
+impl<'a, K, V> Iterator for Drain<'a, K, V> {
     type Item = (K, V);
     fn next(&mut self) -> Option<(K, V)> { self.inner.next() }
     fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
-impl<'a, K, V, S> crate::iter::ExactSizeIterator for Drain<'a, K, V, S> { fn len(&self) -> usize { self.inner.len() } }
+impl<'a, K, V> crate::iter::ExactSizeIterator for Drain<'a, K, V> { fn len(&self) -> usize { self.inner.len() } }
+impl<'a, K, V> Drop for Drain<'a, K, V> { fn drop(&mut self) {} }
 
 pub struct IntoKeys<K, V> { inner: IntoIter<K, V> }
 impl<K, V> Iterator for IntoKeys<K, V> {
@@ -469,10 +470,10 @@ impl<'a, K, V, S> IterMut<'a, K, V, S> {
         }
         None
     }
-    pub fn for_each<F: FnMut(&K, &mut V)>(mut self, mut function: F) {
+    pub fn for_each<F: FnMut((&K, &mut V))>(mut self, mut function: F) {
         while self.index < self.map.slots.len() {
             let index = self.index; self.index += 1;
-            if let Some(entry) = &mut self.map.slots[index].entry { function(&entry.key, &mut entry.value); }
+            if let Some(entry) = &mut self.map.slots[index].entry { function((&entry.key, &mut entry.value)); }
         }
     }
 }

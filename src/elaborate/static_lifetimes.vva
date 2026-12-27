@@ -49,6 +49,15 @@ fn stored(source: &a::Program, ty: usize, allowed: &mut Vec<bool>) {
     }
 }
 
+fn bounds(source: &a::Program, parameters: &[a::GenericParam], allowed: &mut Vec<bool>) {
+    for parameter in parameters {
+        if parameter.lifetime { continue; }
+        for bound in &parameter.bounds {
+            if matches!(&source.types[*bound].kind, a::Type::Path(path) if path.name == "'static") { allowed[*bound] = true; }
+        }
+    }
+}
+
 /// Every syntactic annotation is visited, including unreachable bodies and unused
 /// definitions. Alias and associated-type definitions have their own type nodes.
 pub(super) fn annotations(source: &a::Program) -> Result<()> {
@@ -58,8 +67,19 @@ pub(super) fn annotations(source: &a::Program) -> Result<()> {
         pending.push(function.result);
     }
     for constant in &source.constants {
-        if constant.image_storage { pending.push(constant.ty); }
+        // Associated initializers consist of inert data. Their only text
+        // references come from literals or other such constants.
+        if constant.image_storage || constant.owner.is_some() { pending.push(constant.ty); }
     }
+    for declaration in &source.traits {
+        for member in &declaration.constants { pending.push(member.ty); }
+    }
+    // A call proves `T: 'static` of its arguments, and each use of a type of its own, in type_outlives.
+    for record in &source.structs { bounds(source, &record.generics, &mut outputs); }
+    for item in &source.enums { bounds(source, &item.generics, &mut outputs); }
+    for declaration in &source.traits { for bound in &declaration.statics { outputs[*bound] = true; } }
+    for function in &source.functions { bounds(source, &function.generics, &mut outputs); }
+    for implementation in &source.impls { bounds(source, &implementation.generics, &mut outputs); }
     while let Some(id) = pending.pop() {
         if outputs[id] {
             continue;
@@ -85,6 +105,11 @@ pub(super) fn annotations(source: &a::Program) -> Result<()> {
     for block in &source.blocks {
         for statement in &block.statements {
             if let a::Stmt::Let { ty: Some(ty), .. } = statement { stored(source, *ty, &mut outputs); }
+        }
+    }
+    for expression in &source.exprs {
+        if let a::Expr::Closure { result: Some(ty), .. } = &expression.kind {
+            if super::static_values::declared(source, *ty) { outputs[*ty] = true; }
         }
     }
     for (id, node) in source.types.iter().enumerate() {
@@ -329,6 +354,14 @@ fn only_static(source: &a::Program, result: usize, mut environments: Vec<Environ
 }
 
 pub(super) fn outputs(source: &a::Program) -> Result<()> {
+    for expression in &source.exprs {
+        if let a::Expr::Closure { result: Some(ty), .. } = &expression.kind {
+            if super::static_values::declared(source, *ty)
+                && !only_static(source, *ty, vec![Environment::default(), Environment::default()]) {
+                return Err(mixed(source.types[*ty].span));
+            }
+        }
+    }
     for (index, function) in source.functions.iter().enumerate() {
         let compared = match source.function_owner(a::FunctionId { index }) {
             a::FunctionOwner::Free => false,

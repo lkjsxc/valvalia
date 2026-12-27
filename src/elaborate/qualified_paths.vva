@@ -200,6 +200,7 @@ impl Compiler<'_> {
             environment.insert("Self".to_string(), receiver);
             environment.insert(format!("$family::implementation:{index}"), receiver);
             self.assume_where_predicates(&implementation.predicates, &environment)?;
+            self.assume_header_outlives(&implementation, &environment);
             self.validate_implementation_families(index, &environment)?;
             let _ = self.implementation_associated(index, environment)?;
         }
@@ -277,7 +278,11 @@ impl Compiler<'_> {
         span: a::Span,
         substitutions: &BTreeMap<String, usize>,
     ) -> Result<Instance> {
-        let identity = self.qualified_trait(receiver, qualification, substitutions, span)?;
+        let mut identity = self.qualified_trait(receiver, qualification, substitutions, span)?;
+        if identity.region().is_none() && identity.arguments().iter().any(|argument| self.has_view(*argument)) {
+            let declared = self.declared_application(receiver, &identity, span)?;
+            if let Some(declared) = declared { identity = declared; }
+        }
         self.declared_associated_method(receiver, &identity, name, expression, qualification.member_span, span, substitutions)
     }
 
@@ -367,13 +372,16 @@ impl super::Builder<'_, '_> {
             return Err(err(span, "E_TYPE", &format!(
                 "cannot infer the type that implements {name} for {name}::{member}; help: annotate the result or write <Type as {name}>::{member}")));
         };
-        let identity = TraitIdentity::application(owner, call.arguments.clone());
-        // An assumed bound carries the lifetimes it was declared with. An
-        // inferred argument has no written lifetime to compare with them.
-        let assumed = self.compiler.contracts.as_ref().is_some_and(|contracts| contracts.has_trait_assumption(call.receiver, &identity));
-        if assumed && call.arguments.iter().any(|argument| self.compiler.has_view(*argument)) {
-            return Err(err(span, "E_UNSUPPORTED",
-                "lifetime-bearing positional trait arguments require region-aware witness identity"));
+        let mut identity = TraitIdentity::application(owner, call.arguments.clone());
+        if call.arguments.iter().any(|argument| self.compiler.trait_argument_has_view(*argument)) {
+            let declared = self.compiler.declared_application(call.receiver, &identity, span)?;
+            if let Some(declared) = declared {
+                if declared.region().is_none() {
+                    return Err(err(span, "E_UNSUPPORTED",
+                        "lifetime-bearing positional trait arguments require region-aware witness identity"));
+                }
+                identity = declared;
+            }
         }
         let instance = self.compiler.declared_associated_method(call.receiver, &identity, &member, callee, member_span, span, &self.sub)?;
         Ok(Some(instance))

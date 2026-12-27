@@ -331,6 +331,7 @@ fn key(out: &mut Vec<u8>, value: &TypeKey) {
         TypeKey::Vec(inner) => { word(out, 4); word(out, *inner); }
         TypeKey::Box(inner) => { word(out, 5); word(out, *inner); }
         TypeKey::Nominal(id, values) => { word(out, 6); word(out, *id); words(out, values); }
+        TypeKey::Across(id, rows) => { word(out, 42); word(out, *id); words(out, rows); }
         TypeKey::World => word(out, 7), TypeKey::Stdout => word(out, 8),
         TypeKey::Stdin => word(out, 9), TypeKey::Stderr => word(out, 10),
         TypeKey::Directory => word(out, 11), TypeKey::File => word(out, 12),
@@ -364,6 +365,12 @@ fn take_key(input: &mut Reader<'_>) -> Option<TypeKey> {
         37 => TypeKey::TemporaryFiles,
         40 => TypeKey::Threads,
         41 => TypeKey::ClosureObject(input.text()?, take_words(input)?, input.word()?),
+        42 => {
+            let index = input.word()?;
+            let rows = take_words(input)?;
+            if rows.is_empty() || rows.len() % 2usize != 0usize { return None; }
+            TypeKey::Across(index, rows)
+        }
         38 => {
             let params = take_words(input)?; let result = input.word()?;
             let count = input.count()?; let mut authority = Vec::new();
@@ -547,6 +554,7 @@ pub fn resume<F: FnMut(&str)>(source: &a::Program, fingerprint: &Fingerprint, da
     c.image_values.clear();
     c.definition_types = evidence.types;
     c.method_selections = evidence.methods;
+    c.walks = evidence.walks;
     c.closures.evidence = evidence.closures;
     mark("type");
     c.types = original.types; c.functions = original.functions; c.destructors = original.destructors;
@@ -598,6 +606,7 @@ pub fn resume<F: FnMut(&str)>(source: &a::Program, fingerprint: &Fingerprint, da
         || c.destructors != original_destructors || catalog(&c, &c.verification_targets) != saved { return None; }
     let mut roots = BTreeSet::new();
     for id in c.scoped_bodies.keys() { roots.insert(*id); }
+    for id in c.static_callers() { roots.insert(id); }
     let (scopes, problems) = c.scoped_definitions(&roots, &c.signature_roots());
     if !problems.is_empty() { return None; }
     let inherited_returns = if count == 0 { BTreeSet::new() } else { super::spec_discharge::inherited_returns(&c) };

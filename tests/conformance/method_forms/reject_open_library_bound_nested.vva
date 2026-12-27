@@ -1,0 +1,16 @@
+// expect: reject E_TRAIT 15
+// witness: {"rustAccept":true}
+// The bound names a trait of the program, whose implementation has the bound that
+// only this library fails. Rust gives 1.
+use std::hash::Hash;
+struct Wrap<W>(W);
+trait Keyed {}
+impl<W: Hash> Keyed for W {}
+trait Go { fn go(self) -> i32; }
+impl<W: Keyed> Go for Wrap<W> { fn go(self) -> i32 { 1 } }
+trait Other { fn go(&self) -> i32; }
+impl<W> Other for Wrap<W> { fn go(&self) -> i32 { 2 } }
+
+pub fn probe() -> i32 {
+    Wrap(0i32..=3).go()
+}

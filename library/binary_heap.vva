@@ -22,6 +22,12 @@ impl<T: Ord> BinaryHeap<T> {
     pub fn push(&mut self, value: T) {
         push_by(&mut self.values, value, |left: &T, right: &T| *left < *right);
     }
+    /// The greatest value with exclusive access. If it was written, the end of
+    /// the borrow puts the heap in order again.
+    pub fn peek_mut<'a>(&'a mut self) -> Option<PeekMut<'a, T>> {
+        if self.values.is_empty() { return Option::None; }
+        Option::Some(PeekMut { heap: self, written: false })
+    }
     pub fn pop(&mut self) -> Option<T> {
         pop_by(&mut self.values, |left: &T, right: &T| *left < *right)
     }
@@ -39,6 +45,37 @@ impl<T: Ord> BinaryHeap<T> {
         if !refused { return; }
         let rest = self.values.split_off(ordered);
         for value in rest { self.push(value); }
+    }
+}
+
+pub struct PeekMut<'a, T: Ord> { heap: &'a mut BinaryHeap<T>, written: bool }
+impl<'a, T: Ord> PeekMut<'a, T> {
+    /// Removes the value that is lent.
+    pub fn pop(mut this: PeekMut<'a, T>) -> T {
+        this.written = false;
+        this.heap.pop().unwrap()
+    }
+}
+impl<'a, T: Ord> crate::ops::Deref for PeekMut<'a, T> {
+    type Target = T;
+    fn deref(&self) -> &T { &self.heap.values[0] }
+}
+impl<'a, T: Ord> crate::ops::DerefMut for PeekMut<'a, T> {
+    fn deref_mut(&mut self) -> &mut T { self.written = true; &mut self.heap.values[0] }
+}
+impl<'a, T: Ord> Drop for PeekMut<'a, T> {
+    fn drop(&mut self) {
+        if !self.written { return; }
+        let values = &mut self.heap.values;
+        let count = values.len();
+        let mut position = 0usize;
+        while position < count / 2 {
+            let mut child = position * 2 + 1;
+            if child + 1 < count && values[child] < values[child + 1] { child += 1; }
+            if !(values[position] < values[child]) { break; }
+            values.swap(position, child);
+            position = child;
+        }
     }
 }
 

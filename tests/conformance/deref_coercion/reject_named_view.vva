@@ -1,0 +1,9 @@
+// expect: reject E_TYPE
+// The view was made of a String. A later use does not make it a view of str.
+struct View<'a, T: ?Sized> { part: &'a T }
+fn read(view: View<'_, str>) -> usize { view.part.len() }
+pub fn probe() -> usize {
+    let name = String::from("ab");
+    let view = View { part: &name };
+    read(view)
+}

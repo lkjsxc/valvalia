@@ -1,0 +1,27 @@
+// expect: value 0
+// A bound on a library trait rules an implementation out where the library
+// declares all that Rust has: iterators, and traits without arguments on the
+// types of the language or of the program.
+use std::fmt::Display;
+struct Plain;
+struct Wrap<W>(W);
+trait Go { fn go(self) -> i32; }
+impl<W: Display> Go for Wrap<W> { fn go(self) -> i32 { 1 } }
+trait Other { fn go(&self) -> i32; }
+impl<W> Other for Wrap<W> { fn go(&self) -> i32 { 2 } }
+
+trait Extra { fn total(self) -> usize; }
+impl<I: Iterator> Extra for I { fn total(self) -> usize { self.count() } }
+trait Size { fn total(&self) -> usize; }
+impl Size for String { fn total(&self) -> usize { self.len() + 10 } }
+impl<T> Size for Vec<T> { fn total(&self) -> usize { self.len() + 20 } }
+
+pub fn probe() -> i32 {
+    if Wrap(1i32).go() != 1 { return 1; }
+    if Wrap(vec![1i32]).go() != 2 { return 2; }
+    if Wrap(Plain).go() != 2 { return 3; }
+    if String::from("ab").total() != 12 { return 4; }
+    if vec![1u8].total() != 21 { return 5; }
+    if (0i32..3).total() != 3 { return 6; }
+    0
+}

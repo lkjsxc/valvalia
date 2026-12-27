@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0505"}
+// A kept view still borrows what it points to, though no longer the vector.
+fn first<'t, I: Iterator<Item = &'t String>>(mut items: I) -> &'t String { items.next().unwrap() }
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    let mut v = vec![&text];
+    let kept = first(v.drain(..));
+    v.clear();
+    drop(text);
+    kept.len()
+}

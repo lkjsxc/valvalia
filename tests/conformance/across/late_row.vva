@@ -1,0 +1,9 @@
+// expect: reject E_WORLD 8
+// An agreeing prefix, even a long one, does not establish type identity.
+const fn pin(i: usize) -> type across w in 0..129 { if w == 128 { i } else { w } }
+struct Tag<P> { value: usize }
+fn read(a: Tag<pin(0)>) -> usize { a.value }
+pub fn probe() -> usize {
+    let b: Tag<pin(1)> = Tag { value: 42 };
+    read(b)
+}

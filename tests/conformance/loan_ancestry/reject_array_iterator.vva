@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0506"}
+// An array's iterator has a destructor that counts as a use of its references.
+pub fn probe() -> i64 {
+    let mut row = 1i64;
+    let _items = [&row].into_iter();
+    row += 1;
+    row
+}

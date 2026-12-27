@@ -1,0 +1,174 @@
+// expect: value 0
+// A reference in a tuple ends with its last use, although another field is dropped later.
+// What a view in that other field points into stays until then (x_).
+// N(d, l) appends the digit d to the log when it is dropped, t(l, d) at once. The logs are
+// those of rustc 1.101, edition 2024. The value is the first line that differs.
+use std::cell::Cell;
+struct N<'b>(u64,&'b Cell<u64>);
+impl Drop for N<'_>{fn drop(&mut self){self.1.set(self.1.get()*10+self.0);}}
+impl<'b> N<'b>{fn c(&self)->u64{self.0} fn u(&self){} fn q(&self)->Option<u64>{Some(self.0)} fn z(&self)->Option<u64>{None} fn r(&self)->std::ops::Range<u64>{0..2} fn n(&self,d:u64)->N<'b>{N(d,self.1)}}
+fn t(l:&Cell<u64>,d:u64)->u64{l.set(l.get()*10+d);0}
+fn v_tuple(l: &Cell<u64>) { let mut v=1u64;let a=(match (&mut v,N(1,l)){_=>t(l,6)})+v; t(l,8); }
+fn v_tuple_used(l: &Cell<u64>) { let mut v=1u64;let a=(match (&mut v,N(1,l)){(r,n)=>{*r+=1;t(l,6)}})+{v+=1;t(l,v)}; t(l,8); }
+fn v_first(l: &Cell<u64>) { let mut v=vec![1u64];let a=(match (v.first(),N(1,l)){(Some(x),_)=>*x,_=>0})+{v.push(1);t(l,v.len() as u64)}; t(l,8); }
+fn v_named(l: &Cell<u64>) { let mut v=1u64;let p=(&mut v,N(1,l));*p.0=3;v+=1;t(l,v); }
+fn v_three(l: &Cell<u64>) { let mut v=1u64;let w=2u64;let a=(match (&w,N(1,l),&mut v){(x,_,r)=>{*r=*x;t(l,6)}})+{v+=1;t(l,v)}; t(l,8); }
+fn w_loop(l: &Cell<u64>) { let mut v=1u64;for i in 0u64..3{let p=(&mut v,N(i+1,l));*p.0+=1;v+=1;t(l,v);} }
+fn w_loop_break(l: &Cell<u64>) { let mut v=1u64;loop{let p=(&mut v,N(1,l));*p.0+=1;if v>2{t(l,v);break;}t(l,7);}t(l,v); }
+fn w_assign(l: &Cell<u64>) { let mut v=1u64;let mut w=2u64;let mut p=(&mut v,N(1,l));*p.0=3;p=(&mut w,N(2,l));*p.0=4;v+=1;w+=1;t(l,v);t(l,w); }
+fn w_field_assign(l: &Cell<u64>) { let v=1u64;let w=2u64;let mut p=(&v,N(1,l));t(l,*p.0);p.0=&w;t(l,*p.0);t(l,8); }
+fn w_moved_owner(l: &Cell<u64>) { let mut v=1u64;let p=(&mut v,N(1,l));*p.0=3;let q=p.1;v+=1;t(l,v);drop(q);t(l,8); }
+fn w_moved_ref(l: &Cell<u64>) { let mut v=1u64;let p=(&mut v,N(1,l));let r=p.0;*r=3;v+=1;t(l,v); }
+fn w_branch(l: &Cell<u64>) { let mut v=1u64;let c=l.get()==0;let p=(&mut v,N(1,l));if c{*p.0=3;}else{t(l,9);}v+=1;t(l,v); }
+fn w_cond_move(l: &Cell<u64>) { let mut v=1u64;let c=l.get()==0;let p=(&mut v,N(1,l));*p.0=3;if c{drop(p);}v+=1;t(l,v); }
+fn w_cond_move_not(l: &Cell<u64>) { let mut v=1u64;let c=l.get()==1;let p=(&mut v,N(1,l));*p.0=3;if c{drop(p);}v+=1;t(l,v); }
+fn w_nested(l: &Cell<u64>) { let mut v=1u64;let p=((&mut v,N(1,l)),N(2,l));*p.0.0=3;t(l,6); }
+fn w_two(l: &Cell<u64>) { let mut v=1u64;let mut w=1u64;let p=(&mut v,N(1,l),&mut w,N(2,l));*p.0=3;*p.2=4;v+=1;w+=1;t(l,v);t(l,w); }
+fn w_view_of(l: &Cell<u64>) { let v=vec![1u64,2];let p=(v.as_slice(),N(1,l));let x=&p.0[1];t(l,*x);drop(v);t(l,8); }
+fn w_field_ref(l: &Cell<u64>) { let v=5u64;let p=(&v,N(1,l));let x=&p.0;let y=&p.1;t(l,**x);t(l,y.0); }
+fn w_vec_owned(l: &Cell<u64>) { let v=vec![1u64];let p=(v.iter(),N(1,l));for x in p.0{t(l,*x);}drop(v);t(l,8); }
+fn w_return(l: &Cell<u64>) { fn f(l:&Cell<u64>)->u64{let mut v=1u64;let p=(&mut v,N(1,l));*p.0=3;if v==3{return v;}4} t(l,f(l));t(l,8); }
+fn w_call(l: &Cell<u64>) { fn f(p:(&mut u64,N<'_>),l:&Cell<u64>){*p.0+=1;t(l,6);} let mut v=1u64;f((&mut v,N(1,l)),l);v+=1;t(l,v); }
+fn w_ret_tuple(l: &Cell<u64>) { fn f<'a,'b>(v:&'a mut u64,l:&'b Cell<u64>)->(&'a mut u64,N<'b>){(v,N(1,l))} let mut v=1u64;let p=f(&mut v,l);*p.0+=1;v+=1;t(l,v); }
+fn w_closure(l: &Cell<u64>) { let mut v=1u64;let p=(&mut v,N(1,l));{let mut c=||{*p.0+=1;};c();c();}v+=1;t(l,v); }
+fn w_shared_twice(l: &Cell<u64>) { let mut v=1u64;let p=(&v,N(1,l),&v);t(l,*p.0+*p.2);v+=1;t(l,v); }
+fn w_option(l: &Cell<u64>) { let mut v=vec![1u64];let p=(v.first(),N(1,l));if let Some(x)=p.0{t(l,*x);}v.push(2);t(l,v.len() as u64); }
+fn w_box(l: &Cell<u64>) { let mut v=1u64;let p=(&mut v,Box::new(N(1,l)));*p.0+=1;v+=1;t(l,v); }
+fn w_cell(l: &Cell<u64>) { let c=std::cell::RefCell::new(1u64);let v=2u64;let p=(&v,c.borrow_mut());t(l,*p.0+*p.1); }
+fn w_match_loop(l: &Cell<u64>) { let mut v=vec![1u64,2,3];while match (v.last(),N(1,l)){(Some(x),_)=>*x>1,_=>false}{v.pop();t(l,v.len() as u64);} }
+fn w_while_let(l: &Cell<u64>) { let mut v=vec![1u64,2];while let (Some(x),_)=(v.pop(),N(1,l)){t(l,x+4);} }
+fn w_continue(l: &Cell<u64>) { let mut v=0u64;for i in 0u64..3{let p=(&mut v,N(1,l));*p.0+=1;if i==1{continue;}v+=1;t(l,v);} }
+struct Q<'a>(&'a &'a u64,&'a Cell<u64>);
+impl Drop for Q<'_>{fn drop(&mut self){t(self.1,**self.0);}}
+struct T(u64);
+impl T{fn go(&self,l:&Cell<u64>){let me=self;let p=((N(1,l),&me),&self.0);t(l,*p.1);}}
+fn x_nested(l: &Cell<u64>) { let k=3u64;let v=&k;let p=((N(1,l),&v),&k);t(l,*p.1); }
+fn x_reads(l: &Cell<u64>) { let k=3u64;let v=&k;let p=(Q(&v,l),&k);t(l,*p.1); }
+fn x_match(l: &Cell<u64>) { let k=3u64;let v=&k;match (Q(&v,l),&k){(_,r)=>t(l,*r)};t(l,8); }
+fn x_for(l: &Cell<u64>) { for x in [1u64,2].iter(){let p=((N(1,l),&x),x);t(l,*p.1);} }
+fn x_guard(l: &Cell<u64>) { let c=std::cell::RefCell::new(3u64);let h=(&c,1u64);let m=4u64;let p=((h.0.borrow_mut(),&h),&m);t(l,*p.1); }
+fn x_moved(l: &Cell<u64>) { let k=3u64;let v=&k;let p=((N(1,l),&v),&k);drop(p);t(l,5); }
+fn x_mut(l: &Cell<u64>) { let mut k=3u64;let m=4u64;let mut v=&mut k;let p=((N(1,l),&mut v),&m);t(l,*p.1); }
+fn x_vec(l: &Cell<u64>) { let k=3u64;let v=vec![&k];let p=((N(1,l),&v),&k);t(l,*p.1); }
+fn x_self(l: &Cell<u64>) { T(4).go(l); }
+fn x_owner(l: &Cell<u64>) { let k=3u64;let v=(N(2,l),&k);let p=((N(1,l),&v),&k);t(l,*p.1); }
+fn x_both(l: &Cell<u64>) { let k=3u64;let v=&k;let mut m=4u64;let p=(Q(&v,l),&mut m);*p.1=5;m+=1;t(l,m); }
+fn y_replaced(l: &Cell<u64>) { let mut a=3u64;let b=4u64;let v=&a;let w=&b;let mut p=(N(1,l),&v);p=(N(2,l),&w);a+=1;t(l,a); }
+fn y_replaced_read(l: &Cell<u64>) { let mut a=3u64;let b=5u64;let v=&a;let w=&b;let mut p=(N(1,l),&v);t(l,**p.1);p=(N(2,l),&w);a+=1;t(l,a);t(l,**p.1); }
+fn y_replaced_guard(l: &Cell<u64>) { let c=std::cell::RefCell::new(5u64);let d=std::cell::RefCell::new(6u64);let mut a=3u64;let b=4u64;let v=&a;let w=&b;let mut p=(c.borrow(),&v);t(l,*p.0+**p.1);p=(d.borrow(),&w);a+=1;t(l,*p.0);t(l,a); }
+fn y_replaced_none(l: &Cell<u64>) { let mut a=3u64;let v=&a;let mut p=(N(1,l),Some(&v));p=(N(2,l),None);a+=1;t(l,a); }
+fn y_replaced_vec(l: &Cell<u64>) { let mut a=3u64;let b=4u64;let v=vec![&a];let w=vec![&b];let mut p=(N(1,l),&v);p=(N(2,l),&w);a+=1;t(l,a); }
+fn y_replaced_reader(l: &Cell<u64>) { let mut a=3u64;let b=4u64;let v=&a;let w=&b;let mut p=(Q(&v,l),&b);p=(Q(&w,l),&b);a+=2;t(l,a); }
+fn y_dropped_reader(l: &Cell<u64>) { let mut a=3u64;let b=4u64;let v=&a;let w=&b;let mut p=(Q(&v,l),&b);drop(p);a+=2;t(l,a);p=(Q(&w,l),&b);t(l,*p.1); }
+fn y_written(l: &Cell<u64>) { let mut a=3u64;let v=&a;let p=(N(1,l),&v);t(l,**p.1);a+=1;t(l,a); }
+fn y_pushed(l: &Cell<u64>) { let c=std::cell::RefCell::new(5u64);let mut s=vec![1u64,2];let i=vec![&s[0]];let mut p=(c.borrow_mut(),&i);*p.0+=*p.1[0];s.push(9);t(l,s.len() as u64); }
+fn y_loop(l: &Cell<u64>) { let mut a=1u64;for i in 0..2u64{let v=&a;let p=(N(i+5,l),&v);let s=**p.1;a+=s;}t(l,a); }
+fn y_else(l: &Cell<u64>) { let mut a=3u64;let v=&a;let p=(N(1,l),&v);let Some(x)=l.get().checked_sub(1) else {a+=5;t(l,a);return;};t(l,x+**p.1); }
+fn y_joined(l: &Cell<u64>) { let mut a=3u64;let v=&a;let p;if l.get()==0{p=(N(1,l),&v);t(l,**p.1);}else{t(l,9);}a+=1;t(l,a); }
+fn y_moved_joined(l: &Cell<u64>) { let mut a=3u64;let v=&a;let p=(N(1,l),&v);if l.get()==0{drop(p);}else{t(l,**p.1);}a+=1;t(l,a); }
+fn y_passed_on(l: &Cell<u64>) { let mut a=3u64;let v=&a;let p=(N(1,l),&v);let q=p;t(l,**q.1);a+=1;t(l,a); }
+fn y_field(l: &Cell<u64>) { let mut a=3u64;let b=4u64;let v=&a;let w=&b;let mut p=(N(1,l),&v);t(l,**p.1);p.1=&w;t(l,**p.1);a+=2;t(l,a); }
+fn y_other_field(l: &Cell<u64>) { let mut a=3u64;let v=&a;let mut p=(N(1,l),&v);p.0=N(2,l);t(l,**p.1);a+=1;t(l,a); }
+fn y_view_kept(l: &Cell<u64>) { let mut a=3u64;let v=&a;let p=(N(1,l),&v);let x=&p.1;t(l,8);t(l,***x);a+=1;t(l,a); }
+fn y_view_behind(l: &Cell<u64>) { let mut a=3u64;let v=&a;let p=(N(1,l),&v);let x=&**p.1;t(l,8);t(l,*x);a+=1;t(l,a); }
+fn y_nested(l: &Cell<u64>) { let mut a=3u64;let v=&a;let p=((N(1,l),&v),&v);t(l,**p.1);t(l,**p.0.1); }
+fn y_swapped(l: &Cell<u64>) { let mut a=3u64;let b=4u64;let v=&a;let w=&b;let mut p=(N(1,l),&v);let o=std::mem::replace(&mut p,(N(2,l),&w));t(l,**o.1);t(l,**p.1); }
+fn y_reader_beside(l: &Cell<u64>) { let mut a=3u64;let b=4u64;let v=&a;let w=&b;let p=(Q(&w,l),&v);t(l,**p.1);a+=1;t(l,a); }
+fn y_turn_replaced(l: &Cell<u64>) { let a=5u64;let w=&a;let mut p=(N(1,l),&w);for i in 0..2u64{let v=&i;p=(N(2,l),&v);t(l,**p.1);p=(N(3,l),&w);}t(l,**p.1); }
+fn y_turn_read(l: &Cell<u64>) { let mut a=5u64;let w=&a;let mut p=(N(1,l),&w);for i in 0..2u64{t(l,**p.1);p=(N(2,l),&w);}a+=1;t(l,a); }
+fn y_turn_dropped(l: &Cell<u64>) { let mut a=5u64;let w=&a;let mut p=(N(1,l),&w);for i in 0..3u64{if i==1{drop(p);}else{t(l,**p.1);}p=(N(2,l),&w);}a+=1;t(l,a); }
+fn y_turn_left(l: &Cell<u64>) { let mut a=5u64;let w=&a;let mut p=(N(1,l),&w);loop{t(l,**p.1);drop(p);if l.get()>99{break;}p=(N(2,l),&w);}a+=1;t(l,a); }
+fn y_turn_inner(l: &Cell<u64>) { let mut a=5u64;let w=&a;let mut p=(N(1,l),&w);for i in 0..2u64{for j in 0..2u64{drop(p);p=(N(j+2,l),&w);}t(l,**p.1);}a+=1;t(l,a); }
+fn y_turn_skipped(l: &Cell<u64>) { let mut a=5u64;let w=&a;let mut p=(N(1,l),&w);let mut i=0u64;while i<3{i+=1;drop(p);if i==2{p=(N(3,l),&w);continue;}p=(N(4,l),&w);t(l,**p.1);}a+=1;t(l,a); }
+fn y_turn_returns(l: &Cell<u64>) { let a=5u64;let v=&a;let p=(N(1,l),&v);for i in 0..3u64{if i==7{return;}t(l,**p.1);} }
+fn y_turn_tries(l: &Cell<u64>)->Option<u64> { let a=5u64;let v=&a;let p=(N(1,l),&v);for i in 1..3u64{t(l,i.checked_sub(1)?);t(l,**p.1);}Some(1) }
+fn y_turn_breaks(l: &Cell<u64>) { let a=5u64;let v=&a;let p=(N(1,l),&v);for i in 0..2u64{loop{t(l,**p.1);if i==1{drop(p);return;}break;}} }
+fn y_turn_leaves_all(l: &Cell<u64>) { let a=5u64;let v=&a;let p=(N(1,l),&v);'o: for i in 0..3u64{let n=N(i+6,l);for j in 0..2u64{if i==1{break 'o;}t(l,**p.1);}} }
+fn y_turn_between(l: &Cell<u64>) { let a=5u64;let v=&a;let mut p=(N(1,l),&v);for i in 0..2u64{drop(p);for j in 0..2u64{t(l,j);}p=(N(2,l),&v);t(l,**p.1);} }
+fn y_turn_both_arms(l: &Cell<u64>) { let a=5u64;let v=&a;let mut p=(N(1,l),&v);for i in 0..2u64{drop(p);if i==1{p=(N(2,l),&v);}else{p=(N(3,l),&v);}t(l,**p.1);} }
+fn y_turn_or_break(l: &Cell<u64>) { let a=5u64;let v=&a;let mut p=(N(1,l),&v);for i in 0..3u64{t(l,**p.1);drop(p);if i<1{p=(N(2,l),&v);}else{break;}} }
+fn y_turn_moved_break(l: &Cell<u64>) { let a=5u64;let v=&a;let p=(N(1,l),&v);loop{t(l,**p.1);if l.get()>50{drop(p);break;}}t(l,8); }
+fn y_turn_vec(l: &Cell<u64>) { let mut a=5u64;let mut s=vec![&a];for i in 0..3u64{t(l,*s[0]);drop(s);if i==1{s=vec![&a];continue;}s=vec![&a,&a];}t(l,s.len() as u64);a+=1;t(l,a); }
+fn y_turn_nested_return(l: &Cell<u64>) { let b=5u64;let mut p=(N(1,l),&b);for i in 0..2u64{if i==7{return;}t(l,*p.1);for j in 0..2u64{p=(N(2,l),&b);t(l,*p.1);}p=(N(3,l),&b);} }
+pub fn probe() -> u64 {
+    let l = Cell::new(0u64);
+    l.set(0); v_tuple(&l); if l.get() != 618 { return 1; }
+    l.set(0); v_tuple_used(&l); if l.get() != 6138 { return 2; }
+    l.set(0); v_first(&l); if l.get() != 218 { return 3; }
+    l.set(0); v_named(&l); if l.get() != 41 { return 4; }
+    l.set(0); v_three(&l); if l.get() != 6318 { return 5; }
+    l.set(0); w_loop(&l); if l.get() != 315273 { return 6; }
+    l.set(0); w_loop_break(&l); if l.get() != 71313 { return 7; }
+    l.set(0); w_assign(&l); if l.get() != 1452 { return 8; }
+    l.set(0); w_field_assign(&l); if l.get() != 1281 { return 9; }
+    l.set(0); w_moved_owner(&l); if l.get() != 418 { return 10; }
+    l.set(0); w_moved_ref(&l); if l.get() != 41 { return 11; }
+    l.set(0); w_branch(&l); if l.get() != 41 { return 12; }
+    l.set(0); w_cond_move(&l); if l.get() != 14 { return 13; }
+    l.set(0); w_cond_move_not(&l); if l.get() != 41 { return 14; }
+    l.set(0); w_nested(&l); if l.get() != 612 { return 15; }
+    l.set(0); w_two(&l); if l.get() != 4512 { return 16; }
+    l.set(0); w_view_of(&l); if l.get() != 281 { return 17; }
+    l.set(0); w_field_ref(&l); if l.get() != 511 { return 18; }
+    l.set(0); w_vec_owned(&l); if l.get() != 181 { return 19; }
+    l.set(0); w_return(&l); if l.get() != 138 { return 20; }
+    l.set(0); w_call(&l); if l.get() != 613 { return 21; }
+    l.set(0); w_ret_tuple(&l); if l.get() != 31 { return 22; }
+    l.set(0); w_closure(&l); if l.get() != 41 { return 23; }
+    l.set(0); w_shared_twice(&l); if l.get() != 221 { return 24; }
+    l.set(0); w_option(&l); if l.get() != 121 { return 25; }
+    l.set(0); w_box(&l); if l.get() != 31 { return 26; }
+    l.set(0); w_cell(&l); if l.get() != 3 { return 27; }
+    l.set(0); w_match_loop(&l); if l.get() != 12111 { return 28; }
+    l.set(0); w_while_let(&l); if l.get() != 61511 { return 29; }
+    l.set(0); w_continue(&l); if l.get() != 21151 { return 30; }
+    l.set(0); x_nested(&l); if l.get() != 31 { return 31; }
+    l.set(0); x_reads(&l); if l.get() != 33 { return 32; }
+    l.set(0); x_match(&l); if l.get() != 338 { return 33; }
+    l.set(0); x_for(&l); if l.get() != 1121 { return 34; }
+    l.set(0); x_guard(&l); if l.get() != 4 { return 35; }
+    l.set(0); x_moved(&l); if l.get() != 15 { return 36; }
+    l.set(0); x_mut(&l); if l.get() != 41 { return 37; }
+    l.set(0); x_vec(&l); if l.get() != 31 { return 38; }
+    l.set(0); x_self(&l); if l.get() != 41 { return 39; }
+    l.set(0); x_owner(&l); if l.get() != 312 { return 40; }
+    l.set(0); x_both(&l); if l.get() != 63 { return 41; }
+    l.set(0); y_replaced(&l); if l.get() != 142 { return 42; }
+    l.set(0); y_replaced_read(&l); if l.get() != 31452 { return 43; }
+    l.set(0); y_replaced_guard(&l); if l.get() != 864 { return 44; }
+    l.set(0); y_replaced_none(&l); if l.get() != 142 { return 45; }
+    l.set(0); y_replaced_vec(&l); if l.get() != 142 { return 46; }
+    l.set(0); y_replaced_reader(&l); if l.get() != 354 { return 47; }
+    l.set(0); y_dropped_reader(&l); if l.get() != 3544 { return 48; }
+    l.set(0); y_written(&l); if l.get() != 341 { return 49; }
+    l.set(0); y_pushed(&l); if l.get() != 3 { return 50; }
+    l.set(0); y_loop(&l); if l.get() != 564 { return 51; }
+    l.set(0); y_else(&l); if l.get() != 81 { return 52; }
+    l.set(0); y_joined(&l); if l.get() != 341 { return 53; }
+    l.set(0); y_moved_joined(&l); if l.get() != 14 { return 54; }
+    l.set(0); y_passed_on(&l); if l.get() != 341 { return 55; }
+    l.set(0); y_field(&l); if l.get() != 3451 { return 56; }
+    l.set(0); y_other_field(&l); if l.get() != 1342 { return 57; }
+    l.set(0); y_view_kept(&l); if l.get() != 8341 { return 58; }
+    l.set(0); y_view_behind(&l); if l.get() != 8341 { return 59; }
+    l.set(0); y_nested(&l); if l.get() != 331 { return 60; }
+    l.set(0); y_swapped(&l); if l.get() != 3412 { return 61; }
+    l.set(0); y_reader_beside(&l); if l.get() != 344 { return 62; }
+    l.set(0); y_turn_replaced(&l); if l.get() != 10231253 { return 63; }
+    l.set(0); y_turn_read(&l); if l.get() != 515262 { return 64; }
+    l.set(0); y_turn_dropped(&l); if l.get() != 5125262 { return 65; }
+    l.set(0); y_turn_left(&l); if l.get() != 51526 { return 66; }
+    l.set(0); y_turn_inner(&l); if l.get() != 12532563 { return 67; }
+    l.set(0); y_turn_skipped(&l); if l.get() != 1543564 { return 68; }
+    l.set(0); y_turn_returns(&l); if l.get() != 5551 { return 69; }
+    l.set(0); y_turn_tries(&l); if l.get() != 5151 { return 70; }
+    l.set(0); y_turn_breaks(&l); if l.get() != 551 { return 71; }
+    l.set(0); y_turn_leaves_all(&l); if l.get() != 55671 { return 72; }
+    l.set(0); y_turn_between(&l); if l.get() != 101520152 { return 73; }
+    l.set(0); y_turn_both_arms(&l); if l.get() != 15352 { return 74; }
+    l.set(0); y_turn_or_break(&l); if l.get() != 5152 { return 75; }
+    l.set(0); y_turn_moved_break(&l); if l.get() != 5518 { return 76; }
+    l.set(0); y_turn_vec(&l); if l.get() != 55526 { return 77; }
+    l.set(0); y_turn_nested_return(&l); if l.get() != 5152525352523 { return 78; }
+    0
+}

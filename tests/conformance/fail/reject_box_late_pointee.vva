@@ -1,0 +1,11 @@
+// expect: reject E_TYPE 9
+// witness: {"rustAccept":false,"rustCode":"E0308"}
+trait Shape { fn area(&self) -> i64; }
+struct Square(i64);
+impl Shape for Square { fn area(&self) -> i64 { self.0 * self.0 } }
+struct Own<T: ?Sized> { item: Box<T> }
+pub fn probe() -> i64 {
+    let value = Own { item: Box::new(Square(3)) };
+    let x: Own<dyn Shape> = value;
+    x.item.area()
+}

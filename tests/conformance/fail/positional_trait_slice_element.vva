@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+fn measure<T: AsRef<[u8]>>(x: T) -> usize {
+    AsRef::<[u16]>::as_ref(&x).len()
+}
+pub fn probe() -> usize { measure("é岸") }

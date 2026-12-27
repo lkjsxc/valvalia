@@ -1,0 +1,44 @@
+mod puff;
+mod gzip;
+
+fn options(args: &[Vec<u8>]) -> Option<usize> {
+    if args.len() == 1 && args[0].as_slice() == b"scan" { return Some(0); }
+    if args.is_empty() || args.len() > 2 { return None; }
+    if args[0].as_slice() != b"gzip" && args[0].as_slice() != b"raw" { return None; }
+    if args.len() == 1 { return Some(64 * 1024 * 1024); }
+    std::str::from_utf8(&args[1]).ok()?.parse().ok()
+}
+
+pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout,
+            mut errors: Stderr, mut status: ExitStatus) {
+    let args = args.args();
+    let Some(limit) = options(&args) else {
+        errors.write(b"usage: puff raw [LIMIT] | puff gzip [LIMIT] | puff scan\n");
+        status.set_status(2);
+        return;
+    };
+    let Ok(bytes) = input.read_to_end() else {
+        errors.write(b"puff: cannot read input\n");
+        status.set_status(1);
+        return;
+    };
+    if args[0].as_slice() == b"scan" {
+        let r = puff::puff(&bytes, None);
+        out.write(format!("{} {} {}\n", r.code, r.consumed, r.produced).as_bytes());
+        if r.code != 0 { status.set_status(1); }
+        return;
+    }
+    let result = if args[0].as_slice() == b"raw" {
+        let r = puff::puff(&bytes, Some(limit));
+        if r.code == 0 { Ok(r.bytes) } else { Err(r.code) }
+    } else {
+        gzip::member(&bytes, limit)
+    };
+    match result {
+        Ok(data) => out.write(&data),
+        Err(code) => {
+            errors.write(format!("puff: {code}\n").as_bytes());
+            status.set_status(1);
+        }
+    }
+}

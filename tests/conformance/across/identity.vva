@@ -1,0 +1,9 @@
+// expect: value 42
+const fn pin(i: usize) -> type across w in 0..2 { w + i % 2 }
+struct Tag<P> { value: usize }
+fn read(a: Tag<pin(0)>) -> usize { a.value }
+pub fn probe() -> usize {
+    let a: Tag<pin(2)> = Tag { value: 40 };
+    let b: Tag<pin(1)> = Tag { value: 2 };
+    read(a) + b.value
+}

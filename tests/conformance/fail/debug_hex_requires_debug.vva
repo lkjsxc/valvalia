@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+use std::fmt;
+struct Hex;
+impl fmt::LowerHex for Hex {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { f.write_str("a") }
+}
+pub fn probe() -> usize { format!("{:x?}", Hex).len() }

@@ -1,0 +1,10 @@
+// expect: value 27
+// witness: {}
+// Length and value both come from the original Vec, then from the replacement.
+pub fn probe() -> i64 {
+    let a = vec![1i64, 2];
+    let c = vec![7i64];
+    let mut s = &a;
+    let first = s[{ s = &c; 1 }];
+    first * 10 + s[0]
+}

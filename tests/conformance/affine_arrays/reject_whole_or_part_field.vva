@@ -1,0 +1,17 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":true}
+// One arm moves the array out of the tuple and the other a part of it.
+use std::cell::Cell;
+struct Note<'a>(u32, &'a Cell<u32>);
+impl Drop for Note<'_> { fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); } }
+pub fn probe() -> u32 {
+    let log = Cell::new(0);
+    {
+        let pair = ([Note(1, &log), Note(2, &log), Note(3, &log)], log.get());
+        match pair {
+            ([_, middle, _], 0) => drop(middle),
+            (all, _) => drop(all),
+        }
+    }
+    log.get()
+}

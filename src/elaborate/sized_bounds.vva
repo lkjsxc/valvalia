@@ -1,7 +1,7 @@
 //! Source-sizedness checks never infer a rigid parameter's layout from its verifier stand-in.
 use super::{Compiler, Result, a, err, ir};
 use crate::generics::TraitIdentity;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 impl Compiler<'_> {
     pub(super) fn source_sized(&self, first: usize) -> bool {
@@ -28,12 +28,41 @@ impl Compiler<'_> {
         true
     }
 
+    /// Text or a slice, which no method can take by value.
+    pub(super) fn unsized_place(&self, ty: usize) -> bool {
+        matches!(self.types[ty].kind, ir::TypeKind::Str | ir::TypeKind::Slice { .. })
+    }
+
     pub(super) fn require_source_sized(&self, ty: usize, span: a::Span) -> Result<()> {
         if self.source_sized(ty) { return Ok(()); }
+        if matches!(self.types[ty].kind, ir::TypeKind::Function { .. }) {
+            return Err(err(span, "E_TYPE", super::BY_VALUE_FUNCTION));
+        }
         if matches!(self.types[ty].kind, ir::TypeKind::Dyn { .. }) {
             return Err(err(span, "E_UNSUPPORTED", "owned dyn values are not implemented; use a borrowed dyn reference"));
         }
         Err(err(span, "E_TYPE", "this source position requires Sized; ?Sized values need a borrowed type"))
+    }
+
+    /// `Fn(A) -> R` passes its inputs as one tuple, whose members are sized. This
+    /// follows the assumptions, since `where Self: Sized` may be written after the
+    /// bound that needs it. The result has no such obligation, as in Rust.
+    pub(super) fn require_sized_callable_inputs(&mut self, parameters: &[a::GenericParam], predicates: &[a::WherePredicate],
+        substitutions: &BTreeMap<String, usize>) -> Result<()> {
+        let mut bounds: Vec<a::TypeId> = Vec::new();
+        for parameter in parameters { bounds.extend_from_slice(&parameter.bounds); }
+        for predicate in predicates { bounds.extend_from_slice(&predicate.bounds); }
+        for bound in bounds {
+            if !self.is_callable_bound(bound) { continue; }
+            let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
+            if path.args.is_empty() { continue; }
+            let a::Type::Tuple(inputs) = self.source.types[path.args[0]].kind.clone() else { continue; };
+            for input in inputs {
+                let ty = self.resolve(input, substitutions)?;
+                self.require_source_sized(ty, self.source.types[input].span)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn check_sized_function(&self, function: &ir::Function, span: a::Span) -> Result<()> {

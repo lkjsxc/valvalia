@@ -1,0 +1,14 @@
+// expect: reject E_TRAIT 13
+// witness: {"rustAccept":true}
+// The library declares less than Rust does. Rust hashes an inclusive range, so there
+// the method that takes self comes first and gives 1. The other one must not be
+// chosen here because the library leaves that implementation out.
+use std::hash::Hash;
+struct Wrap<W>(W);
+trait Go { fn go(self) -> i32; }
+impl<W: Hash> Go for Wrap<W> { fn go(self) -> i32 { 1 } }
+trait Other { fn go(&self) -> i32; }
+impl<W> Other for Wrap<W> { fn go(&self) -> i32 { 2 } }
+pub fn probe() -> i32 {
+    Wrap(0i32..=3).go()
+}

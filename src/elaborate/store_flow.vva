@@ -94,6 +94,19 @@ impl Compiler<'_> {
 
     fn bound_families(&self, names: &BTreeSet<String>, target: &BTreeSet<String>, bound: a::TypeId, result: &mut Families) {
         let a::Type::Path(path) = &self.source.types[bound].kind else { return; };
+        // A collection extended through &mut may keep the views specified
+        // by its item bound. The checker still verifies the store in the
+        // concrete body and retains its sources at each caller.
+        if let Some(owner) = crate::generics::bound_identity(self.source, path).declaration() {
+            if let Some(region) = self.fixed_item_region(owner, path) {
+                let method = self.source.traits[owner].methods[0usize];
+                if self.source.functions[method].params.len() == 2usize && names.contains(&region.name) {
+                    let mut from = BTreeSet::new();
+                    from.insert(region.name);
+                    result.determine(target, &from);
+                }
+            }
+        }
         if self.is_callable_bound(bound) {
             if path.name != "FnOnce" { for name in target { result.callables.insert(name.clone()); } }
             if path.args.len() != 2 { return; }

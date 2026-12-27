@@ -1,0 +1,13 @@
+// expect: value 7
+linear struct Ticket { n: Box<usize> }
+impl Ticket {
+    fn new(n: usize) -> Self { Self { n: Box::new(n) } }
+    fn settle(self) -> usize { let n = self.n; *n }
+}
+pub fn probe() -> usize {
+    let mut slot = Some(Ticket::new(3));
+    let first = slot.take().unwrap();
+    let mut other = Some(Ticket::new(4));
+    let second = Option::take(&mut other).unwrap();
+    first.settle() + second.settle()
+}

@@ -1,0 +1,11 @@
+// expect: value 42
+macro_rules! declare {
+    ($name:ident) => {
+        pub const fn $name(n: usize) -> usize across w in 0..3 if w != 1 choose i in 0..6 {
+            i >= w + n
+        }
+    }
+}
+mod gate { declare!(least); }
+use gate::least as index;
+pub fn probe() -> usize { 10 * index(2) + index(0) }

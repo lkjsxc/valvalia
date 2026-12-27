@@ -11,6 +11,29 @@ target/valvalia run examples/hello.vva
 target/valvalia run examples/hello.vva --engine interpreter
 ```
 
+## Two clocks with missing start times
+
+[`synchronise.vva`](synchronise.vva) combines voltage and current into
+42 W. A shared flash makes those readings simultaneous under every
+possible alignment. Changing `current::<3>` to `current::<2>` makes the
+type checker point to a conflicting alignment.
+[Finite families](../docs/language.md#finite-families) explains the rule.
+
+```sh
+target/valvalia run examples/synchronise.vva
+target/valvalia run examples/synchronise.vva --engine interpreter
+```
+
+## Quite OK Image
+
+[QOI](qoi/README.md) compresses RGB or RGBA pixels and decodes a QOI file.
+Only the entry has I/O authority. The full check compares both engines
+with the C encoder and all eight official PNGs.
+
+```sh
+target/valvalia test examples/qoi --jobs 1
+```
+
 ## A length before its body
 
 [`antivalue.vva`](antivalue.vva) writes a packet's length and checksum before the
@@ -19,6 +42,16 @@ body, then fills both. Leaving out a `fill`, or filling twice, is refused.
 ```sh
 target/valvalia run examples/antivalue.vva
 target/valvalia run examples/antivalue.vva --engine interpreter
+```
+
+## DEFLATE and gzip
+
+[puff](puff/README.md) expands raw DEFLATE streams and single gzip members.
+Its external check compares both engines with Mark Adler's C inflater on
+eight gzip files, upstream coverage inputs and damaged data.
+
+```sh
+target/valvalia test examples/puff --jobs 1
 ```
 
 ## Reviewed surface
@@ -109,6 +142,14 @@ observable core-only edit, its certificate, and rejection of widened authority.
 [Differentiate a shared expression and update a small neural network](micrograd/README.md).
 The check shows which lost gradients a linear value catches and which need
 a numerical comparison.
+
+## avt and abduco
+
+[Resume an unfinished ANSI escape](avt/README.md) and keep a terminal screen
+that matches the Rust original after every feed and resize.
+[Keep one abduco session across two clients](abduco/README.md) while its child
+runs on. [`session_viewer.vva`](session_viewer.vva) joins the two, so a new
+client receives the current screen.
 
 ## Llama-2 inference
 

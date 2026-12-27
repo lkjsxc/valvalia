@@ -1,0 +1,9 @@
+// expect: reject E_WORLD 8
+mod left { pub const fn pin() -> type across w in 0..2 { w } }
+mod right { pub const fn pin() -> type across w in 0..2 { w } }
+struct Tag<P> { value: usize }
+fn read(a: Tag<left::pin()>) -> usize { a.value }
+pub fn probe() -> usize {
+    let b: Tag<right::pin()> = Tag { value: 42 };
+    read(b)
+}

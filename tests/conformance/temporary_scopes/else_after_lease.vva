@@ -1,0 +1,16 @@
+// expect: value 10
+// The tested value is dropped after the then block, but before the else (2021 gives 11).
+use std::cell::Cell;
+struct Lease<'a>(&'a Cell<bool>);
+impl Drop for Lease<'_> {
+    fn drop(&mut self) { self.0.set(false); }
+}
+impl Lease<'_> {
+    fn attempt(&self, win: bool) -> Option<i32> { if win { Some(1) } else { None } }
+}
+fn busy_at_branch(win: bool) -> i32 {
+    let busy = Cell::new(true);
+    let held = if let Some(_) = Lease(&busy).attempt(win) { busy.get() } else { busy.get() };
+    if held { 1 } else { 0 }
+}
+pub fn probe() -> i32 { 10 * busy_at_branch(true) + busy_at_branch(false) }

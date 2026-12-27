@@ -1,0 +1,66 @@
+mod codec;
+use codec::{Desc, decode, encode};
+
+fn rgb(width: u32) -> Desc {
+    Desc { width, height: 1, channels: 3, colorspace: 0 }
+}
+
+#[test]
+fn run_boundary() {
+    let short = encode(rgb(62), &[0u8; 186]).unwrap();
+    assert!(&short[14..] == b"\xfd\0\0\0\0\0\0\0\x01");
+    let split = encode(rgb(63), &[0u8; 189]).unwrap();
+    assert!(&split[14..] == b"\xfd\xc0\0\0\0\0\0\0\0\x01");
+    assert!(decode(&split, 0).unwrap().1.as_slice() == &[0u8; 189]);
+}
+
+#[test]
+fn wrapping_channels() {
+    // Opaque black to white and back changes each byte by -1 and +1.
+    let pixels = b"\xff\xff\xff\0\0\0";
+    let encoded = encode(rgb(2), pixels).unwrap();
+    assert!(&encoded[14..16] == b"\x55\x7f");
+    let (desc, rgba) = decode(&encoded, 4).unwrap();
+    assert!(desc.channels == 3);
+    assert!(rgba.as_slice() == b"\xff\xff\xff\xff\0\0\0\xff");
+}
+
+#[test]
+fn luma_limits_and_index() {
+    // C emits the two extreme green deltas and then reuses slot 46.
+    let pixels = &[216u8, 224, 231, 254, 255, 254, 216, 224, 231];
+    let encoded = encode(rgb(3), pixels).unwrap();
+    assert!(&encoded[14..19] == b"\x80\x0f\xbf\xf0\x2e");
+    assert!(decode(&encoded, 0).unwrap().1.as_slice() == pixels);
+}
+
+#[test]
+fn alpha_and_index() {
+    let desc = Desc { width: 3, height: 1, channels: 4, colorspace: 1 };
+    let pixels = b"\0\0\0\0\x11\x22\x33\x44\0\0\0\0";
+    let encoded = encode(desc, pixels).unwrap();
+    assert!(&encoded[14..21] == b"\0\xff\x11\x22\x33\x44\0");
+    let (header, raw) = decode(&encoded, 0).unwrap();
+    assert!(header.colorspace == 1 && header.channels == 4);
+    assert!(raw.as_slice() == pixels);
+    assert!(decode(&encoded, 3).unwrap().1.as_slice() == b"\0\0\0\x11\x22\x33\0\0\0");
+}
+
+#[test]
+fn bad_lengths() {
+    assert!(encode(rgb(0), &[]).is_none());
+    assert!(encode(rgb(400000000), &[]).is_none());
+    assert!(encode(rgb(1), &[0, 0]).is_none());
+    let mut image = encode(rgb(1), &[0, 0, 0]).unwrap();
+    assert!(decode(&image, 2).is_none());
+    for tag in [0xc1u8, 0xfe, 0xff, 0x80] {
+        image[14] = tag;
+        assert!(decode(&image, 0).is_none());
+    }
+    image[14] = 0xc0;
+    image[11] = 2;
+    assert!(decode(&image, 0).is_none());
+    image[11] = 1;
+    image[22] = 0;
+    assert!(decode(&image, 0).is_none());
+}

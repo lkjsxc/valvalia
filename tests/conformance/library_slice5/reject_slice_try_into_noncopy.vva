@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+pub fn probe() {
+    let s: &[String] = &[String::from("x")];
+    let one: [String; 1] = s.try_into().unwrap();
+    assert_eq!(one[0],"x");
+}

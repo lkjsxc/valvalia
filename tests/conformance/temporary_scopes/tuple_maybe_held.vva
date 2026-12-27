@@ -1,0 +1,25 @@
+// expect: value 0
+// witness: {}
+// A tuple that one path gives away keeps its references to the end of the scope
+// on the other. The lists that a loop fills for them wait for the whole tuple.
+use std::cell::Cell;
+struct Loud<'a>(&'a Cell<usize>);
+impl<'a> Drop for Loud<'a> { fn drop(&mut self) { self.0.set(self.0.get() + 1); } }
+fn run(give: bool, log: &Cell<usize>) -> usize {
+    let texts = vec![String::from("ab"), String::from("cde")];
+    let mut list: Vec<&str> = Vec::new();
+    let mut picked: Vec<&&str> = Vec::new();
+    for text in &texts { list.push(text.as_str()); }
+    for item in &list { picked.push(item); }
+    let held = (Loud(log), picked, &list);
+    let mut sum = 0usize;
+    for item in &held.1 { sum += item.len(); }
+    if give { let (loud, picked, all) = held; drop(loud); sum += picked.len() * 10 + all.len() * 100; }
+    sum + log.get() * 1000
+}
+pub fn probe() -> i32 {
+    let log = Cell::new(0usize);
+    if run(false, &log) != 5 || log.get() != 1 { return 1; }
+    if run(true, &log) != 2225 || log.get() != 2 { return 2; }
+    0
+}

@@ -1,0 +1,13 @@
+// expect: reject E_TYPE
+// The method was called on a &String, so the holder is no Hold<&str> afterwards.
+trait Kind { fn kind(&self) -> usize; }
+impl Kind for &str { fn kind(&self) -> usize { 1 } }
+impl Kind for &String { fn kind(&self) -> usize { 2 } }
+struct Hold<T>(T);
+fn read(hold: Hold<&str>) -> usize { hold.0.len() }
+pub fn probe() -> usize {
+    let name = String::from("ab");
+    let hold = Hold(&name);
+    let kind = hold.0.kind();
+    kind + read(hold)
+}

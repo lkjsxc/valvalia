@@ -5,7 +5,7 @@ use super::generic_check::{MethodSelection, MethodTarget};
 use crate::generics::TraitIdentity;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Operator { Add, Sub, Mul, Div, Rem, BitOr, BitAnd, BitXor, Shl, Shr, AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, BitOrAssign, BitAndAssign, BitXorAssign, ShlAssign, ShrAssign, Neg, Not, Index }
+pub(crate) enum Operator { Add, Sub, Mul, Div, Rem, BitOr, BitAnd, BitXor, Shl, Shr, AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, BitOrAssign, BitAndAssign, BitXorAssign, ShlAssign, ShrAssign, Neg, Not, Index, IndexMut }
 impl Operator {
     pub(crate) fn parse(operation: &str) -> Option<Self> {
         match operation {
@@ -60,6 +60,7 @@ impl Operator {
             Self::Neg => "Neg",
             Self::Not => "Not",
             Self::Index => "Index",
+            Self::IndexMut => "IndexMut",
         }
     }
     pub(crate) fn method_name(&self) -> &str {
@@ -87,6 +88,7 @@ impl Operator {
             Self::Neg => "neg",
             Self::Not => "not",
             Self::Index => "index",
+            Self::IndexMut => "index_mut",
         }
     }
     pub(super) fn compound(&self) -> bool {
@@ -95,7 +97,7 @@ impl Operator {
     pub(super) fn unary(&self) -> bool { matches!(self, Self::Neg | Self::Not) }
     pub(super) fn rhs_parameter(&self) -> bool { !self.unary() }
     /// Binary and compound operators accept a borrowed RHS such as `String + &str`.
-    pub(super) fn regional_rhs(&self) -> bool { !self.unary() && *self != Self::Index }
+    pub(super) fn regional_rhs(&self) -> bool { !self.unary() && !matches!(self, Self::Index | Self::IndexMut) }
     pub(super) fn shift(&self) -> bool { matches!(self, Self::Shl | Self::Shr | Self::ShlAssign | Self::ShrAssign) }
 }
 
@@ -111,6 +113,19 @@ pub(super) fn declaration(source: &a::Program, names: &crate::resolve::Resolver<
         return Err(err(span, "E_TRAIT", "operator source-library trait has the wrong argument count"));
     }
     Ok((declaration, owner))
+}
+
+pub(super) struct RegionalIndex {
+    owner: usize, receiver: usize, instance: super::Instance,
+    region: crate::generics::trait_regions::Argument,
+}
+impl RegionalIndex {
+    pub(super) fn call(self, b: &mut Builder<'_, '_>, place: &ir::Place, index: a::ExprId, span: a::Span) -> Result<usize> {
+        // The source method borrows its receiver before evaluating the key.
+        let value = b.source_method(place, self.receiver, self.instance, &[0usize; 0], &[index], span, Some(self.region.clone()))?;
+        b.record_trait_input_region(self.owner, Some(&self.region), Operator::Index.method_name());
+        Ok(value.0)
+    }
 }
 
 impl Builder<'_, '_> {
@@ -141,18 +156,8 @@ impl Builder<'_, '_> {
         if operation.unary() || !self.operator_arguments_have_regions(&arguments) {
             return Ok(ordinary);
         }
-        let mut selected = None;
-        if let Some(contracts) = &self.compiler.contracts {
-            for (base, identity) in contracts.traits.keys() {
-                if *base != receiver || identity.declaration() != Some(owner)
-                    || identity.arguments() != arguments { continue; }
-                if selected.is_some() {
-                    return Err(err(span, "E_TRAIT", "ambiguous operator RHS region contract"));
-                }
-                selected = Some(identity.clone());
-            }
-        }
-        if let Some(identity) = selected { return Ok(identity); }
+        let declared = self.compiler.declared_application(receiver, &ordinary, span)?;
+        if let Some(identity) = declared { return Ok(identity); }
         if self.compiler.satisfies_identity(receiver, &ordinary) { return Ok(ordinary); }
         let region = crate::generics::trait_regions::Argument { position: 0, region: a::TraitRegion::Fresh };
         let identity = TraitIdentity::Applied(owner, arguments.clone(), Some(region));
@@ -163,17 +168,17 @@ impl Builder<'_, '_> {
         Ok(identity)
     }
 
-    /// The view that `value[key]` calls for where only a contract for certain
-    /// lifetimes of the key applies: a bound such as `T: Index<&'k K>`, or an
-    /// implementation for `&'static K`. None leaves the ordinary shared call.
-    pub(super) fn regional_index(&mut self, expression: a::ExprId, place: &ir::Place, receiver: usize,
-        index: a::ExprId, span: a::Span) -> Result<Option<(usize, usize)>> {
+    /// Select a bound such as `T: Index<&'k K>` or an implementation for
+    /// `&'static K` without evaluating the key. None leaves the ordinary shared call.
+    pub(super) fn regional_index(&mut self, expression: a::ExprId, receiver: usize,
+        index: a::ExprId, span: a::Span) -> Result<Option<RegionalIndex>> {
         let key = self.inferred.expressions.get(&index).copied();
         let Some(key) = key else { return Ok(None); };
         if !matches!(self.compiler.types[key].kind, ir::TypeKind::Ref { .. }) { return Ok(None); }
         let (_, owner) = declaration(self.compiler.source, &self.compiler.names, Operator::Index, span)?;
         let identity = self.operator_identity(owner, Operator::Index, receiver, key, span)?;
-        if identity.region().is_none() || !self.compiler.satisfies_identity(receiver, &identity) { return Ok(None); }
+        let Some(region) = identity.region().cloned() else { return Ok(None); };
+        if !self.compiler.satisfies_identity(receiver, &identity) { return Ok(None); }
         self.compiler.check_regional_arguments(&identity.arguments(), identity.region(), span)?;
         // The path to the receiver is saved under this expression for every
         // instance. Naming the method must not replace it.
@@ -181,9 +186,48 @@ impl Builder<'_, '_> {
         let instance = self.compiler.declared_associated_method(receiver, &identity, Operator::Index.method_name(),
             expression, span, span, &self.sub);
         if let Some(saved) = saved { self.compiler.method_selections.insert(expression, saved); }
-        let value = self.source_method(place, receiver, instance?, &[0usize; 0], &[index], span, identity.region().cloned())?;
-        self.record_trait_input_region(owner, identity.region(), Operator::Index.method_name());
-        Ok(Some(value))
+        Ok(Some(RegionalIndex { owner, receiver, instance: instance?, region }))
+    }
+
+    /// Keep a call of `index`, the last instruction, open to become one of
+    /// `index_mut`, as a call of `deref` can become one of `deref_mut`.
+    pub(super) fn keep_index_call(&mut self, output: usize, expression: a::ExprId) {
+        let call = self.function.body.len() - 1usize;
+        let input = match &self.function.body[call].op { ir::Op::Call { args, .. } => args[0usize], _ => return };
+        let mut at = call;
+        while at > 0usize {
+            at -= 1usize;
+            if let ir::Op::Borrow { dst, .. } = &self.function.body[at].op {
+                if *dst == input { self.range_borrows.insert(input, at); break; }
+            }
+        }
+        self.range_borrows.insert(output, call);
+        self.index_calls.insert(output, expression);
+    }
+
+    /// The `index_mut` for this call of `index` with this receiver and key. Its
+    /// contract can hold for fewer lifetimes of the key than the one of `index`.
+    pub(super) fn index_mut_instance(&mut self, instruction: usize, receiver: usize, key: usize,
+        expression: a::ExprId, span: a::Span) -> Result<usize> {
+        let (_, owner) = declaration(self.compiler.source, &self.compiler.names, Operator::IndexMut, span)?;
+        let identity = self.operator_identity(owner, Operator::IndexMut, receiver, key, span)?;
+        if identity.region().is_none() { return self.compiler.index_instance(receiver, key, true, span); }
+        if !self.compiler.satisfies_identity(receiver, &identity) {
+            return Err(self.compiler.missing_index_mut(receiver, span));
+        }
+        self.compiler.check_regional_arguments(&identity.arguments(), identity.region(), span)?;
+        self.require_trait_input_region(instruction, owner, identity.region(), Operator::IndexMut.method_name());
+        let saved = self.compiler.method_selections.get(&expression).cloned();
+        let instance = self.compiler.declared_associated_method(receiver, &identity, Operator::IndexMut.method_name(),
+            expression, span, span, &self.sub);
+        if let Some(saved) = saved { self.compiler.method_selections.insert(expression, saved); }
+        let instance = instance?;
+        let mut substitutions = instance.substitutions;
+        substitutions.insert("Self".to_string(), receiver);
+        let called = self.compiler.instantiate_call(instance.source, substitutions.clone())
+            .map_err(|problem| super::at_use_site(problem, span))?;
+        self.compiler.record_static_contract(called, instance.source, substitutions, identity.region().cloned());
+        Ok(called)
     }
 
     pub(super) fn numeric_scalar(&self, ty: usize) -> bool {

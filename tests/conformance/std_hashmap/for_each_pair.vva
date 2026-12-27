@@ -1,0 +1,13 @@
+// expect: value 42
+// witness: {}
+use std::collections::HashMap;
+fn double(entry: (&usize, &mut usize)) { *entry.1 *= 2; }
+pub fn probe() -> usize {
+    let mut map: HashMap<usize, usize> = HashMap::new();
+    map.insert(2, 3); map.insert(4, 5);
+    map.iter_mut().for_each(|(key, value)| *value += *key);
+    map.iter_mut().for_each(double);
+    let mut seen = 0;
+    map.iter_mut().for_each(|entry| seen += *entry.0 + *entry.1);
+    seen + map[&2] + map[&4] - 20
+}

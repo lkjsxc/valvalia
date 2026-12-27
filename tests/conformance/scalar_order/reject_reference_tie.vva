@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0034"}
+// Ord and Other both take the reference by value.
+trait Other: Sized { fn max(self, _other: Self) -> Self; }
+impl<T> Other for T { fn max(self, _other: T) -> T { self } }
+fn later<'a, T: Ord>(first: &'a T, second: &'a T) -> &'a T { first.max(second) }
+pub fn probe() -> i64 { *later(&3i64, &5) }

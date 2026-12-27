@@ -3,7 +3,7 @@
 //! constrain a callable signature. Competing candidates stay with the selector.
 use super::*;
 use super::super::generic_check::BuiltinMethod;
-use super::super::primitive_methods::adapted_rank;
+use super::super::primitive_methods::{Receiver, adapted_rank};
 use std::collections::BTreeSet;
 
 impl Infer<'_, '_, '_> {
@@ -50,9 +50,10 @@ impl Infer<'_, '_, '_> {
     pub(super) fn bound_method_header(&mut self, receiver: Variable, name: &str,
         type_args: &[a::TypeId], arguments: &[Variable], result: Variable,
         references: &[bool], location: (a::ExprId, a::ModuleId, a::Span)) -> Result<bool> {
-        let opaque = match self.shape(receiver) {
-            Some(Shape::Opaque(..)) => true,
-            Some(Shape::Rigid(_) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _)) => false,
+        // Only a parameter's own bounds give methods of traits that are not in scope.
+        let parameter = match self.shape(receiver) {
+            Some(Shape::Rigid(_)) => true,
+            Some(Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _)) => false,
             _ => return Ok(false),
         };
         let (expression, scope, span) = location;
@@ -69,7 +70,7 @@ impl Infer<'_, '_, '_> {
             seen.push((declaration, trait_arguments));
             let a::Item::Trait(index) = self.source.declarations[declaration].item else { continue; };
             let definition = self.source.traits[index].clone();
-            if opaque && !self.names.trait_in_scope(scope, declaration, span) { continue; }
+            if !parameter && !self.names.trait_in_scope(scope, declaration, span) { continue; }
             for candidate in &definition.methods {
                 let function = &self.source.functions[*candidate];
                 if function.name != name { continue; }
@@ -81,6 +82,21 @@ impl Infer<'_, '_, '_> {
                 if rank > best { continue; }
                 if rank < best { methods.clear(); best = rank; }
                 methods.push((declaration, *candidate, environment.clone()));
+            }
+        }
+        if parameter {
+            if let Some((form, candidate, method)) = self.ordered_method(receiver, !references.is_empty(), name) {
+                let rank = adapted_rank(references, references.len(), None, form).unwrap_or(!0usize);
+                // The selector refuses two bounds in one form.
+                if rank == best { return Ok(false); }
+                if rank < best {
+                    if self.source.functions[method].params.len() != arguments.len() + 1usize || !type_args.is_empty() { return Ok(false); }
+                    let projection_equations::Match::Yes(environment) = self.implementation_environment(candidate, receiver)? else {
+                        return Ok(false);
+                    };
+                    self.candidate_header(receiver, (candidate, method, expression), type_args, arguments, result, environment, span)?;
+                    return Ok(true);
+                }
             }
         }
         if methods.len() > 1usize {
@@ -107,6 +123,27 @@ impl Infer<'_, '_, '_> {
     /// Whether a declared bound says that this abstract type has Clone.
     pub(super) fn declared_clone(&self, receiver: Variable) -> bool {
         self.cloned_parameters.iter().any(|known| self.definition.root(*known) == self.definition.root(receiver))
+    }
+
+    /// The method of Ord or PartialOrd that a bound gives a type parameter: its
+    /// form, and the library implementation and method that stand for it.
+    pub(super) fn ordered_method(&self, receiver: Variable, referenced: bool, name: &str) -> Option<(Receiver, usize, usize)> {
+        if !matches!(self.shape(receiver), Some(Shape::Rigid(_))) { return None; }
+        for candidate in self.implementations.method_candidates_by_head(None, name) {
+            let Some(bound) = super::super::methods::standing_order(self.source, candidate, name) else { continue; };
+            let method = crate::generics::implementation_method(self.source, candidate, name)?;
+            let value = crate::generics::takes_self(self.source, method);
+            // A reference taken by value has an order of its own.
+            if value && referenced || !self.declared_order(receiver, bound) { return None; }
+            return Some((if value { Receiver::Value } else { Receiver::Shared }, candidate, method));
+        }
+        None
+    }
+
+    /// Whether a declared bound says that this abstract type has Ord or PartialOrd.
+    pub(super) fn declared_order(&self, receiver: Variable, bound: &str) -> bool {
+        self.ordered_types.iter().any(|(known, total)| (*total || bound == "PartialOrd")
+            && self.definition.root(*known) == self.definition.root(receiver))
     }
 
     pub(super) fn inherent_header(
@@ -239,11 +276,81 @@ impl Infer<'_, '_, '_> {
             let Some(argument) = environment.get(&parameter.name).copied() else { continue; };
             if self.bounds_excluded(index, parameter.name.as_str(), argument)? { return Ok(true); }
             for bound in &bounds {
+                if self.library_gap(index, *bound, argument) { continue; }
                 if self.application_excluded(*bound, argument, environment)?
                     || self.binding_excluded(*bound, argument, environment)? { return Ok(true); }
             }
         }
         Ok(false)
+    }
+
+    /// Whether Rust may give this type the trait of a bound although no declaration
+    /// here does. The library declares less than Rust: that it has no `Hash` for a
+    /// range or no `Shl<u8>` for i32 says nothing about an implementation that the
+    /// program writes. Numbers, bool, char, text, vectors and arrays have every trait
+    /// without arguments that Rust gives them, and a library type without any
+    /// implementation of Iterator has none in Rust either; `Range<char>` has.
+    fn library_gap(&self, index: usize, bound: a::TypeId, argument: Variable) -> bool {
+        if self.source.impls[index].module.starts_with("$std") { return false; }
+        let a::Type::Path(path) = &self.source.types[bound].kind else { return false; };
+        let Some(declaration) = path.declaration else { return false; };
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return false; };
+        let definition = &self.source.traits[owner];
+        if !super::super::library_file(self.source, definition.span.file) { return false; }
+        let name = self.source.declarations[declaration].name.as_str();
+        if !definition.generics.is_empty() {
+            return !super::super::where_predicates::complete_trait(name) && !self.names_program_type(bound, argument, name);
+        }
+        self.undeclared(argument, name)
+    }
+
+    /// The same as the selector's test of this name, on what is known so far.
+    fn undeclared(&self, argument: Variable, name: &str) -> bool {
+        let iterator = super::super::where_predicates::iterator_trait(name);
+        match self.shape(argument) {
+            None => true,
+            Some(Shape::Nominal(ty, _)) => {
+                let head = self.source.declarations[ty].name.as_str();
+                head.starts_with("$std") && (!iterator || super::super::where_predicates::iterates(self.source, head))
+            }
+            Some(Shape::Ref(mutable, inner)) => {
+                if iterator { return mutable && self.undeclared(inner, name); }
+                name != "$std::prelude::Default" || !matches!(self.shape(inner), Some(Shape::Nominal(_, _) | Shape::Vec(_) | Shape::Array(_, _)))
+            }
+            Some(Shape::Box(inner)) => !iterator || self.undeclared(inner, name),
+            Some(Shape::Tuple(_)) => super::super::where_predicates::tuple_trait(name),
+            _ => false,
+        }
+    }
+
+    /// Whether the type or an argument of the trait is one of the program, for which
+    /// Rust's library cannot have an implementation: `Mul<P>` for `&i32` as little as
+    /// `Mul<i32>` for `&P`. TryFrom and TryInto hold for every type, and a trait outside
+    /// of std::ops can reach a reference through its referent, as AsRef does.
+    fn names_program_type(&self, bound: a::TypeId, argument: Variable, name: &str) -> bool {
+        if matches!(name, "$std::convert::TryFrom" | "$std::convert::TryInto") { return false; }
+        let mut target = argument;
+        while let Some(Shape::Ref(_, referent)) = self.shape(target) {
+            if !name.starts_with("$std::ops::") { return false; }
+            target = referent;
+        }
+        if let Some(Shape::Nominal(ty, _)) = self.shape(target) {
+            if !super::super::library_file(self.source, self.source.declarations[ty].span.file) { return true; }
+        }
+        let a::Type::Path(path) = &self.source.types[bound].kind else { return false; };
+        path.args.iter().any(|written| self.program_type(*written))
+    }
+
+    fn program_type(&self, written: a::TypeId) -> bool {
+        match &self.source.types[written].kind {
+            a::Type::Ref { inner, .. } => self.program_type(*inner),
+            a::Type::Path(path) => match path.declaration {
+                Some(ty) => matches!(self.source.declarations[ty].item, a::Item::Struct(_) | a::Item::Enum(_))
+                    && !super::super::library_file(self.source, self.source.declarations[ty].span.file),
+                None => false,
+            },
+            _ => false,
+        }
     }
 
     /// The bounds of a parameter, inline and in the where clause.
@@ -403,7 +510,7 @@ impl Infer<'_, '_, '_> {
                 possible = !matches!(self.implementation_environment(candidate, receiver)?, projection_equations::Match::No)
                     && !self.boxed_excluded(candidate, receiver)?;
             }
-            if !possible { return Ok(true); }
+            if !possible && !self.library_gap(index, *bound, receiver) { return Ok(true); }
         }
         Ok(false)
     }
@@ -514,6 +621,8 @@ impl Infer<'_, '_, '_> {
         }
         if !own.is_empty() { candidates = own; }
         let mut selected: Option<(usize, usize, BTreeMap<String, Variable>)> = None;
+        // The library's method of Ord or PartialOrd.
+        let mut order: Option<(usize, usize, BTreeMap<String, Variable>)> = None;
         let mut fallback = None;
         for candidate in candidates {
             if super::super::box_methods::library_view(self.source, candidate, name) { continue; }
@@ -567,6 +676,8 @@ impl Infer<'_, '_, '_> {
                 }
                 let slot = if super::super::methods::library_fallback(self.source, candidate, name) {
                     &mut fallback
+                } else if super::super::methods::standing_order(self.source, candidate, name).is_some() {
+                    &mut order
                 } else {
                     &mut selected
                 };
@@ -580,14 +691,45 @@ impl Infer<'_, '_, '_> {
                 *slot = Some((candidate, *method, environment.clone()));
             }
         }
-        if selected.is_none() && fallback.is_some()
+        // Nothing comes before a library method that takes self by value.
+        let borrowed = match &order { Some(library) => !crate::generics::takes_self(self.source, library.1), None => false };
+        if selected.is_none() && (fallback.is_some() || borrowed)
             && self.provided_before_library(receiver, head_view, name, scope, span)? { return Ok(false); }
-        let Some((candidate, method, mut environment)) = selected.or(fallback) else {
+        if let Some(library) = order {
+            // The earlier form is taken. The selector refuses two in one form.
+            let form = match &selected {
+                Some(other) => {
+                    let mut own = other.2.clone();
+                    own.insert("Self".to_string(), receiver);
+                    self.receiver_form(other.1, receiver, &own)
+                }
+                None => None,
+            };
+            if selected.is_none() { selected = Some(library); } else {
+                let bound = super::super::methods::standing_order(self.source, library.0, name).unwrap();
+                let known = self.declared_order(receiver, bound);
+                let unbound = !known && matches!(self.shape(receiver),
+                    Some(Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _)));
+                if !unbound && (!borrowed || form != Some(Receiver::Value)) {
+                    if !known || !borrowed || form != Some(Receiver::Mutable) { return Ok(false); }
+                    selected = Some(library);
+                }
+            }
+        }
+        let Some((candidate, method, environment)) = selected.or(fallback) else {
             return self.provided_header(receiver, head_view, name, type_args, arguments, result, (id, expression, scope, span));
         };
         if let Some(declaration) = self.stated_trait(receiver, candidate) {
             return self.shared_method_header(expression, receiver, declaration, name, type_args, arguments, result, span);
         }
+        self.candidate_header(receiver, (candidate, method, expression), type_args, arguments, result, environment, span)?;
+        Ok(true)
+    }
+
+    /// The equations of a chosen implementation's method.
+    fn candidate_header(&mut self, receiver: Variable, selection: (usize, usize, a::ExprId), type_args: &[a::TypeId],
+        arguments: &[Variable], result: Variable, mut environment: BTreeMap<String, Variable>, span: a::Span) -> Result<()> {
+        let (candidate, _, _) = selection;
         let generics = self.source.impls[candidate].generics.clone();
         self.parameter_equations(&generics, &mut environment, false)?;
         let predicates = self.source.impls[candidate].predicates.clone();
@@ -595,9 +737,7 @@ impl Infer<'_, '_, '_> {
         if let Some(bound) = self.source.impls[candidate].trait_ty {
             self.trait_equations(receiver, "Self", bound, &mut environment, false)?;
         }
-        self.method_application_header((candidate, method, expression),
-            type_args, arguments, result, environment, span)?;
-        Ok(true)
+        self.method_application_header(selection, type_args, arguments, result, environment, span)
     }
 
     /// The signature of a method that only the body in a trait of the program
@@ -810,7 +950,8 @@ impl Infer<'_, '_, '_> {
             // those variables, repeat them or wrap them in another type.
             let Some(written) = self.nominal_application(path)? else { return Ok(None); };
             self.unify(target, written, span)?;
-        } else {
+        }
+        if !owner_arguments || path.args.iter().any(|ty| super::super::qualified_paths::written_hole(self.source, *ty)) {
             // Self can be nested in the result, or absent from it. Retain
             // the receiver variable for the ordinary associated selector.
             let mut bindings = BTreeMap::new();
@@ -938,7 +1079,7 @@ impl Infer<'_, '_, '_> {
                 return self.builtin_member_header(callee, receiver, method, arguments, span);
             }
         }
-        if !owned {
+        if !owned || path.args.iter().any(|ty| super::super::qualified_paths::written_hole(self.source, *ty)) {
             self.definition.owner_calls.insert(callee, super::OwnerCall { selected: None, receiver, arguments: Vec::new() });
         }
         self.obligation(Obligation::Associated { callee, receiver, name: name.to_string(), types, scope,

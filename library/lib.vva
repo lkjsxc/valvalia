@@ -67,10 +67,14 @@ pub use sequence::{
 };
 pub use sequence::{SliceSplit, SliceSplitSource};
 
+pub mod boxed {}
 pub mod vec {
     pub use crate::iter::IntoIter;
+    pub use crate::sequence::Drain;
+    pub type Splice<'a, I> = crate::sequence::Splice<'a, <I as crate::iter::Iterator>::Item, I>;
 }
 pub mod array {
+    pub use crate::convert::TryFromSliceError;
     pub use crate::sequence::array_from_fn as from_fn;
     pub use crate::iter::ArrayIntoIter as IntoIter;
 }
@@ -88,6 +92,9 @@ pub mod collections {
     }
     pub use crate::vec_deque::VecDeque;
     pub use crate::binary_heap::BinaryHeap;
+    pub mod binary_heap {
+        pub use crate::binary_heap::{BinaryHeap, PeekMut};
+    }
     pub use crate::linked_list::LinkedList;
     pub mod linked_list {
         pub use crate::linked_list::{IntoIter, Iter, IterMut, LinkedList};
@@ -125,10 +132,10 @@ mod alloc {
     }
     pub mod boxed {}
     pub mod vec {
-        pub use crate::vec::IntoIter;
+        pub use crate::vec::{Drain, IntoIter, Splice};
     }
     pub mod string {
-        pub use crate::string::{FromUtf8Error, String};
+        pub use crate::string::{Drain, FromUtf8Error, String};
     }
     pub mod collections {
         pub use crate::collections::{BTreeMap, BTreeSet, BinaryHeap, LinkedList, VecDeque, btree_map, btree_set, linked_list, vec_deque};

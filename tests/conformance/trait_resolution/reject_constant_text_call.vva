@@ -1,0 +1,6 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false,"rustCode":"E0015"}
+fn make() -> &'static str { "ab" }
+struct Key;
+impl Key { const TEXT: &'static str = make(); }
+pub fn probe() -> usize { Key::TEXT.len() }

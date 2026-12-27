@@ -345,16 +345,20 @@ impl Infer<'_, '_, '_> {
     }
 
     /// The earliest form of a method that the traits of an object or the bounds of
-    /// a type parameter name. It counts as the type's own.
-    fn named_form(&mut self, base: Variable, shape: &Shape, name: &str) -> Option<Receiver> {
+    /// an abstract type name.
+    fn named_form(&mut self, base: Variable, shape: &Shape, referenced: bool, name: &str, scope: a::ModuleId, span: a::Span) -> Option<Receiver> {
         if let Shape::Dyn(owner) = shape {
             return crate::generics::dyn_traits::form(self.source, *owner, name)
                 .map(|mutable| if mutable { Receiver::Mutable } else { Receiver::Shared });
         }
         if !matches!(shape, Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _)) { return None; }
         let mut earliest: Option<(usize, Receiver)> = None;
+        if let Some((form, _, _)) = self.ordered_method(base, referenced, name) {
+            earliest = adapted_rank(&[false; 0], 0usize, None, form).map(|rank| (rank, form));
+        }
         for Recorded { receiver: target, declaration, .. } in self.trait_headers.clone() {
-            if self.definition.root(target) != self.definition.root(base) { continue; }
+            if self.definition.root(target) != self.definition.root(base)
+                || !matches!(shape, Shape::Rigid(_)) && !self.names.trait_in_scope(scope, declaration, span) { continue; }
             let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
             for method in self.source.traits[owner].methods.clone() {
                 if self.source.functions[method].name != name { continue; }
@@ -384,7 +388,11 @@ impl Infer<'_, '_, '_> {
         for bound in &parameter.bounds {
             if self.source.relaxed_bounds.contains(bound) { continue; }
             let a::Type::Path(path) = self.source.types[*bound].kind.clone() else { certain = false; continue; };
-            let Some(declaration) = path.declaration else { certain = false; continue; };
+            let Some(declaration) = path.declaration else {
+                if matches!(self.shape(owner), Some(Shape::Rigid(_))) && self.lacks(owner, &path.name) { return Ok(Some(false)); }
+                certain &= matches!(path.name.as_str(), "Ord" | "PartialOrd") && self.declared_order(owner, &path.name);
+                continue;
+            };
             let a::Item::Trait(required) = self.source.declarations[declaration].item else { certain = false; continue; };
             if !path.args.is_empty() || !path.bindings.is_empty() { certain = false; }
             let mut known = match object {
@@ -413,8 +421,9 @@ impl Infer<'_, '_, '_> {
     pub(super) fn reference_method_header(&mut self, receiver: Variable, name: &str, before: Option<usize>, types: &[a::TypeId],
         arguments: &[Variable], result: Variable, location: (usize, a::ExprId, a::ModuleId, a::Span)) -> Result<Option<bool>> {
         let referenced = matches!(self.shape(receiver), Some(Shape::Ref(..)));
-        let blanket = referenced && self.implementations.blanket_method(name);
-        let covering = referenced && self.implementations.covering_method(name);
+        // Text or a slice as a place is borrowed for a method that takes its self by value.
+        let blanket = (referenced || self.unsized_place(receiver)) && self.implementations.blanket_method(name);
+        let covering = (referenced || self.unsized_place(receiver)) && self.implementations.covering_method(name);
         let (id, expression, scope, span) = location;
         let mut owners = vec![receiver];
         let mut references = Vec::new();
@@ -422,14 +431,15 @@ impl Infer<'_, '_, '_> {
         while let Some(Shape::Ref(mutable, inner)) = self.shape(base) {
             references.push(mutable); owners.push(inner); base = inner;
         }
-        let written = before.is_some() || blanket || covering || self.implementations.reference_method(name);
+        let ordered = referenced && super::super::methods::taken_order(name);
+        let written = before.is_some() || blanket || covering || ordered || self.implementations.reference_method(name);
         let Some(shape) = self.shape(base) else {
             if !written { return Ok(None); }
             self.watch(base, id);
             return Ok(Some(false));
         };
         let builtin = supplied(shape.primitive(), name);
-        let named = if before.is_none() { self.named_form(base, &shape, name) } else { None };
+        let named = if before.is_none() { self.named_form(base, &shape, referenced, name, scope, span) } else { None };
         let slot = named.is_some() && matches!(shape, Shape::Dyn(_));
         if before.is_none() && builtin == Supplied::Always && !slot {
             if comparison(name) && references.first() == Some(&true) && written {
@@ -483,8 +493,10 @@ impl Infer<'_, '_, '_> {
         let mut selected_fallback = false;
         let mut shared = false;
         let mut uncertain = false;
+        let mut tied = false;
         for (owner, depth, autoref) in variants {
             let direct = depth == references.len() && autoref.is_none();
+            let lent = blanket && autoref.is_some() && self.unsized_place(owners[depth]);
             let considered = if direct { implementations.clone() } else { candidates(self.source, self.implementations, None, name) };
             for candidate in considered {
                 if super::super::methods::own_member(self.source, candidate, name)
@@ -492,10 +504,16 @@ impl Infer<'_, '_, '_> {
                     || before.is_some() && builtin_trait(self.source, candidate) { continue; }
                 let covers = covering && crate::generics::covers_references(self.source, &self.source.impls[candidate]);
                 if covers && !self.reference_covered(candidate, owner)? { continue; }
-                if !contested && !covers && !authored(self.source, candidate) && !(blanket && autoref.is_none()
+                let lent = lent && crate::generics::blanket_requires_sized(self.source, &self.source.impls[candidate])
+                    && (universal_by_value(self.source, candidate, name)
+                        || blanket_by_value(self.source, candidate, name) && self.header_applies(candidate, owner)? != Some(false));
+                if !contested && !covers && !lent && !authored(self.source, candidate) && !(blanket && autoref.is_none()
                     && depth < references.len() && (universal_by_value(self.source, candidate, name)
                         || references[depth] && blanket_by_value(self.source, candidate, name)
-                            && self.blanket_covers_reference(candidate, owner, owners[depth + 1])?)) { continue; }
+                            && self.blanket_covers_reference(candidate, owner, owners[depth + 1])?))
+                    && !(ordered && autoref.is_none() && depth < references.len()
+                        && super::super::methods::standing_order(self.source, candidate, name).is_some()
+                        && self.surely_ordered(owners[depth + 1])) { continue; }
                 if contested && (self.blanket_excluded(candidate, owner)? || self.boxed_excluded(candidate, owner)?) { continue; }
                 // A library fallback only stands in when no other trait applies.
                 let fallback = contested && super::super::methods::library_fallback(self.source, candidate, name);
@@ -538,7 +556,7 @@ impl Infer<'_, '_, '_> {
                         // The implementations of one trait for one type are one candidate.
                         if provider.is_some() && provider == implemented_trait(self.source, *other)
                             && self.same_projection_receiver(*first.get(&"Self".to_string()).unwrap(), owner) { shared = true; }
-                        else { uncertain |= !own.is_some_and(|own| own <= rank); }
+                        else { tied |= !own.is_some_and(|own| own <= rank); }
                     }
                     _ => {
                         shared = false;
@@ -555,7 +573,8 @@ impl Infer<'_, '_, '_> {
         let mut found = Vec::new();
         if let Supplied::Inherent(form) = builtin { found.push(form); }
         for Recorded { receiver: target, declaration, .. } in self.trait_headers.clone() {
-            if self.definition.root(target) != self.definition.root(base) { continue; }
+            if self.definition.root(target) != self.definition.root(base)
+                || !matches!(shape, Shape::Rigid(_)) && !self.names.trait_in_scope(scope, declaration, span) { continue; }
             let a::Item::Trait(owner) = self.source.declarations[declaration].item else { continue; };
             for method in self.source.traits[owner].methods.clone() {
                 if self.source.functions[method].name == name {
@@ -583,6 +602,8 @@ impl Infer<'_, '_, '_> {
         for form in found {
             if adapted_rank(&references, references.len(), None, form).is_some_and(|earlier| earlier <= rank) { return Ok(None); }
         }
+        // Two traits in one form, and no method of the referent comes before them.
+        if tied { self.watch_shape(receiver, id); return Ok(Some(false)); }
         if shared {
             let Some(declaration) = self.implemented_declaration(candidate) else { return Ok(Some(false)); };
             let owner = *environment.get(&"Self".to_string()).unwrap();
@@ -659,6 +680,33 @@ impl Infer<'_, '_, '_> {
         };
         if same { self.unify(left, right, span)?; }
         Ok(())
+    }
+
+    /// Text or a slice, which no method can take by value.
+    fn unsized_place(&self, value: Variable) -> bool {
+        match self.shape(value) {
+            Some(Shape::Atom(name)) => name == "str",
+            Some(Shape::Slice(_)) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether the headers show that this type has Ord. The selector proves it.
+    fn surely_ordered(&self, value: Variable) -> bool {
+        if self.lacks(value, "Ord") { return false; }
+        match self.shape(value) {
+            Some(Shape::Atom(_)) => true,
+            Some(Shape::Ref(_, inner) | Shape::Vec(inner) | Shape::Box(inner) | Shape::Slice(inner) | Shape::Array(inner, _)) =>
+                self.surely_ordered(inner),
+            Some(Shape::Tuple(members)) => members.iter().all(|member| self.surely_ordered(*member)),
+            Some(Shape::Nominal(declaration, _)) => {
+                let head = &self.source.declarations[declaration].name;
+                self.implementations.derives(head, "Ord") || self.implementations.implements_builtin("Ord", head)
+            }
+            Some(Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _)) =>
+                self.declared_order(value, "Ord"),
+            _ => false,
+        }
     }
 
     pub(super) fn visible_trait(&self, implementation: usize, scope: a::ModuleId, span: a::Span) -> bool {

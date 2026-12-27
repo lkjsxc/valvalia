@@ -1,0 +1,33 @@
+// expect: value 42
+// witness: {}
+struct Reading { kind: usize, level: f32 }
+fn band(x: f64) -> usize {
+    match x {
+        ..-1.5 => 1,
+        -1.5..=0.0 => 2,
+        0.0..1.0 => 3,
+        1.0..=2.0 | 4.0..5.0 => 4,
+        5.0.. => 5,
+        _ => 6,
+    }
+}
+fn level(reading: &Reading) -> usize {
+    match reading {
+        Reading { kind: 1, level: 0.5..=1.5 } => 1,
+        Reading { level: low @ ..0.1, .. } if *low > -1.0 => 2,
+        Reading { level: 1e10f32.., .. } => 3,
+        _ => 4,
+    }
+}
+pub fn probe() -> usize {
+    let bands = [(-2.0, 1), (-1.5, 2), (-0.0, 2), (0.0, 2), (0.5, 3), (1.0, 4), (2.0, 4), (3.0, 6), (4.5, 4),
+        (5.0, 5), (f64::INFINITY, 5), (f64::NEG_INFINITY, 1), (f64::NAN, 6)];
+    for (x, expected) in bands { assert_eq!(band(x), expected); }
+    assert_eq!(level(&Reading { kind: 1, level: 1.5 }), 1);
+    assert_eq!(level(&Reading { kind: 2, level: 0.0 }), 2);
+    assert_eq!(level(&Reading { kind: 2, level: 2e10 }), 3);
+    assert_eq!(level(&Reading { kind: 1, level: f32::NAN }), 4);
+    let near = matches!(0.1f32, 0.1..=0.1);
+    let Some(1.0..=2.0) = Some(1.25) else { return 0; };
+    if near { 42 } else { 1 }
+}

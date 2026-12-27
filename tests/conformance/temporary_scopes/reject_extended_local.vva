@@ -1,0 +1,7 @@
+// expect: reject E_BORROW 5
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+// The let extends the pair, but not the local of the block that the pair borrows.
+pub fn probe() -> usize {
+    let pair = { let text = String::from("abc"); &(&text, 1usize) };
+    pair.0.len() + pair.1
+}

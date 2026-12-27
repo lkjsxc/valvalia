@@ -1,11 +1,13 @@
 //! Rust-compatible syntax to explicit IR. Inference lives here; IR trusts none of it.
 mod assignment;
+mod place_order;
 mod array_drop_order;
 mod authority_contracts;
 mod spec_contracts;
 mod associated_bindings;
 mod borrow_cleanup;
 mod box_methods;
+mod enum_casts;
 mod loan_ends;
 mod map_loops;
 mod brand;
@@ -47,6 +49,7 @@ mod object_impls;
 mod opaque;
 mod suspend;
 mod const_arguments;
+mod across;
 pub use const_arguments::resolve;
 mod implementation_regions;
 mod origins;
@@ -99,6 +102,7 @@ enum TypeKey {
     Slice(usize, bool),
     Array(usize, usize),
     Constant(usize),
+    Across(usize, Vec<usize>),
     ConstantProduct(Vec<usize>),
     ConstantArray(usize, usize),
     Tuple(Vec<usize>),
@@ -180,11 +184,15 @@ struct Compiler<'a> {
     // Source methods observed by definition verification, across demand batches.
     verification_targets: BTreeSet<usize>,
     applications: BTreeMap<usize, (String, Vec<usize>)>,
-    phantom_spans: BTreeMap<usize, a::Span>,
+    /// Where a type whose arguments are checked at the end was named first.
+    argument_spans: BTreeMap<usize, a::Span>,
+    /// What the selected implementations take for a parameter `T: 'static`.
+    static_types: BTreeMap<(usize, String), a::Span>,
     destructors: Vec<(usize, usize)>,
     dyns: dyn_traits::Catalog,
     contracts: Option<generic_check::Contracts>,
     method_selections: generic_check::MethodSelections,
+    walks: generic_check::Walks,
     definition_types: BTreeMap<usize, definition_types::DefinitionTypes>,
     capture_references: bool,
     semantic_evidence: Option<semantic::Evidence>,
@@ -212,6 +220,22 @@ fn live_indices(facts: &Facts, start: usize) -> Vec<usize> {
     }
     indices
 }
+/// Put the locals that a `let` extends behind the other locals from its start on.
+fn extended_last(order: Vec<usize>, first: usize, extended: &BTreeSet<usize>) -> Vec<usize> {
+    if extended.is_empty() { return order; }
+    let (mut early, mut late, mut outside) = (Vec::new(), Vec::new(), Vec::new());
+    for local in order {
+        if local < first { outside.push(local); }
+        else if extended.contains(&local) { late.push(local); }
+        else { early.push(local); }
+    }
+    early.append(&mut late);
+    early.append(&mut outside);
+    early
+}
+
+const BY_VALUE_FUNCTION: &str = "by-value function pointers are unsupported. For a shared callback, use &dyn Fn(A) -> B and pass &f, or take impl Fn(A) -> B as a parameter";
+
 // Source construction retains the defining instruction's location. Diagnose an
 // impossible owned unsized local here before IR's independent structural gate;
 // this provenance check never grants checked-program authority.
@@ -228,14 +252,14 @@ fn unsized_local_problem(
         if !matches!(ty.kind, ir::TypeKind::Slice { .. } | ir::TypeKind::Str | ir::TypeKind::Function { .. } | ir::TypeKind::Dyn { .. }) {
             continue;
         }
-        let mut problem = err(
-            source_span,
-            "E_UNSUPPORTED",
-            &format!(
+        let mut problem = if matches!(ty.kind, ir::TypeKind::Function { .. }) {
+            err(source_span, "E_UNSUPPORTED", BY_VALUE_FUNCTION)
+        } else {
+            err(source_span, "E_UNSUPPORTED", &format!(
                 "unsized values need a borrowed type: local {} ({}) in function {}",
                 local.name, ty.name, function.name
-            ),
-        );
+            ))
+        };
         for instruction in &function.body {
             let destination = match &instruction.op {
                 ir::Op::Text { dst, .. }
@@ -622,6 +646,7 @@ fn infer_demanded_definitions(
             for (expression, method) in evidence.methods {
                 compiler.method_selections.insert(expression, method);
             }
+            for (site, steps) in evidence.walks { compiler.walks.insert(site, steps); }
             for (function, definition) in evidence.types {
                 compiler.definition_types.insert(function, definition);
             }
@@ -847,6 +872,7 @@ fn elaborate_definitions(
     c.semantic_evidence = structural.take();
     c.container_evidence = footprint.take();
     c.method_selections = evidence.methods;
+    c.walks = evidence.walks;
     c.definition_types = evidence.types;
     c.closures.evidence = evidence.closures;
     instantiate_type_headers(source, &mut c, all_library)?;
@@ -930,6 +956,7 @@ fn elaborate_definitions(
         }
     }
     c.check_phantom_types()?;
+    c.check_static_arguments()?;
     if let Some((owner, reason)) = crate::check::invalid_obligation_payload(&c.types) {
         let field = c.nominal_declaration(owner).and_then(|id| match source.declarations[id].item {
             a::Item::Struct(index) => source.structs[index].fields.first(),
@@ -948,6 +975,7 @@ fn elaborate_definitions(
     for function in c.scoped_bodies.keys() {
         scoped_roots.insert(*function);
     }
+    for function in c.static_callers() { scoped_roots.insert(function); }
     let (scopes, scoped_problems) = c.scoped_definitions(&scoped_roots, &c.signature_roots());
     for problem in scoped_problems {
         problems.push(problem);
@@ -1046,11 +1074,13 @@ impl<'a> Compiler<'a> {
             instance_names: BTreeMap::new(),
             verification_targets: BTreeSet::new(),
             applications: BTreeMap::new(),
-            phantom_spans: BTreeMap::new(),
+            argument_spans: BTreeMap::new(),
+            static_types: BTreeMap::new(),
             destructors: Vec::new(),
             dyns: dyn_traits::Catalog::default(),
             contracts: None,
             method_selections: BTreeMap::new(),
+            walks: BTreeMap::new(),
             definition_types: BTreeMap::new(),
             capture_references: true,
             semantic_evidence: None,
@@ -1337,6 +1367,10 @@ impl Compiler<'_> {
         self.intern(String::new(), ir::TypeKind::Ref { inner, mutable })
     }
     fn has_view(&self, ty: usize) -> bool {
+        self.contains_owner_or_view(ty, false)
+    }
+    // Follow owned fields only. A reference to an owner never transfers it.
+    fn contains_owner_or_view(&self, ty: usize, owner: bool) -> bool {
         let mut todo = vec![ty];
         let mut seen = BTreeSet::new();
         while let Some(t) = todo.pop() {
@@ -1344,9 +1378,9 @@ impl Compiler<'_> {
                 continue;
             }
             match &self.types[t].kind {
-                ir::TypeKind::Ref { .. } | ir::TypeKind::Slice { .. } | ir::TypeKind::Guard { .. } => {
-                    return true
-                }
+                ir::TypeKind::Ref { .. } | ir::TypeKind::Slice { .. } | ir::TypeKind::Guard { .. }
+                    if !owner => return true,
+                ir::TypeKind::Struct { must_consume: true, .. } if owner => return true,
                 ir::TypeKind::Struct { fields, .. } => {
                     for f in fields {
                         todo.push(f.ty);
@@ -1625,15 +1659,17 @@ impl Compiler<'_> {
 
     // Index is an ordinary shared source call; its result loan belongs to the
     // receiver, and the existing checker validates all returned origins.
-    fn index_instance(&mut self, receiver: usize, index: usize, span: a::Span) -> Result<usize> {
-        let (_, owner) = numeric_operators::declaration(self.source, &self.names,
-            numeric_operators::Operator::Index, span)?;
+    fn index_instance(&mut self, receiver: usize, index: usize, mutable: bool, span: a::Span) -> Result<usize> {
+        let operator = if mutable { numeric_operators::Operator::IndexMut } else { numeric_operators::Operator::Index };
+        let (_, owner) = numeric_operators::declaration(self.source, &self.names, operator, span)?;
         let identity = crate::generics::TraitIdentity::application(owner, vec![index]);
         if !self.satisfies_identity(receiver, &identity) {
+            if mutable { return Err(self.missing_index_mut(receiver, span)); }
             return Err(err(span, "E_TRAIT", &format!("{} has no applicable std::ops::Index<{}> implementation",
                 self.display_type(receiver), self.display_type(index))));
         }
-        let source = self.names.library_function("ops", "__valvalia_index", span)?;
+        let helper = if mutable { "__valvalia_index_mut" } else { "__valvalia_index" };
+        let source = self.names.library_function("ops", helper, span)?;
         let parameters: Vec<String> = self.source.functions[source].generics.iter()
             .filter(|parameter| !parameter.lifetime).map(|parameter| parameter.name.clone()).collect();
         if parameters.len() != 2usize {
@@ -1644,14 +1680,19 @@ impl Compiler<'_> {
         substitutions.insert(parameters[1usize].clone(), index);
         let function = self.instantiate(source, substitutions)
             .map_err(|problem| at_use_site(problem, span))?;
-        let input = self.reference(receiver, false);
+        let input = self.reference(receiver, mutable);
         let contract = &self.functions[function];
         if contract.params != 2usize || contract.locals[0usize].ty != input
             || contract.locals[1usize].ty != index
-            || !matches!(self.types[contract.result].kind, ir::TypeKind::Ref { mutable: false, .. }) {
-            return Err(err(span, "E_TYPE", "source index helper must return a shared view"));
+            || !matches!(self.types[contract.result].kind, ir::TypeKind::Ref { mutable: exclusive, .. } if exclusive == mutable) {
+            return Err(err(span, "E_TYPE", "source index helper must return a view as its receiver is borrowed"));
         }
         Ok(function)
+    }
+
+    fn missing_index_mut(&mut self, receiver: usize, span: a::Span) -> a::Diagnostic {
+        err(span, "E_TRAIT", &format!("{} is indexed to change its element, but it does not implement std::ops::IndexMut",
+            self.display_type(receiver)))
     }
 
     fn instantiate(&mut self, index: usize, mut sub: BTreeMap<String, usize>) -> Result<usize> {
@@ -1886,7 +1927,11 @@ impl Compiler<'_> {
     }
     #[allow(clippy::mem_replace_with_default)]
     fn compile_function_body(&mut self, index: usize, instance: &Instance) -> Result<ir::Function> {
-        if let Some(function) = self.library_primitive(index, instance) {
+        let primitive = match self.fused_answer(index, instance) {
+            Some(function) => Some(function),
+            None => self.library_primitive(index, instance),
+        };
+        if let Some(function) = primitive {
             container_replay::record_primitive(&mut self.container_evidence, index, instance.source);
             return Ok(function);
         }
@@ -1921,7 +1966,7 @@ impl Compiler<'_> {
             return_annotated: true,
             scoped_body: scoped_locals::Body::default(),
             typed_bindings: Vec::new(),
-            promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
+            promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize, enclosing: Vec::new(),
             sub: instance.substitutions.clone(),
             bindings,
             guard_aliases: BTreeMap::new(),
@@ -1933,9 +1978,9 @@ impl Compiler<'_> {
             const_calls: BTreeMap::new(),
             const_constructors: BTreeSet::new(),
             carriers: BTreeMap::new(),
-            dependents: BTreeMap::new(), narrowed: BTreeMap::new(),
+            dependents: BTreeMap::new(), narrowed: BTreeMap::new(), exclusive: None,
             assignment_types: BTreeMap::new(),
-            range_borrows: BTreeMap::new(),
+            range_borrows: BTreeMap::new(), index_calls: BTreeMap::new(),
             inferred,
             written: live.clone(),
             definite_live: live.clone(),
@@ -1992,7 +2037,7 @@ impl Compiler<'_> {
         let const_calls = std::mem::replace(&mut builder.const_calls, BTreeMap::new());
         let const_constructors = std::mem::replace(&mut builder.const_constructors, BTreeSet::new());
         drop(builder);
-        let moved = array_drop_order::lower(&self.types, &mut function);
+        let moved = array_drop_order::lower(self, &mut function);
         body.move_positions(&moved, &function.body);
         if let Some(problem) = unsized_local_problem(&self.types, &function, source.span) {
             return Err(problem);
@@ -2133,6 +2178,8 @@ struct Builder<'a, 'b> {
     lasting: BTreeSet<a::ExprId>,
     extended: BTreeSet<usize>,
     initializer_start: usize,
+    /// The first local and the extended locals of each let around that one.
+    enclosing: Vec<(usize, BTreeSet<usize>)>,
     sub: BTreeMap<String, usize>,
     bindings: Bindings,
     guard_aliases: BTreeMap<String, (usize, ir::Place)>,
@@ -2146,8 +2193,12 @@ struct Builder<'a, 'b> {
     carriers: borrow_cleanup::Dependencies,
     dependents: borrow_cleanup::Dependencies,
     narrowed: borrow_cleanup::Dependencies,
+    /// What each local holds through exclusive references alone, while loan_ends walks the finished body.
+    exclusive: Option<borrow_cleanup::Dependencies>,
     assignment_types: BTreeMap<usize, usize>,
     range_borrows: BTreeMap<usize, usize>,
+    // The result of a call of `index` -> its expression.
+    index_calls: BTreeMap<usize, a::ExprId>,
     inferred: definition_types::Types,
     live: Facts,
     definite_live: Facts,
@@ -2468,10 +2519,29 @@ impl Builder<'_, '_> {
         });
     }
     fn cleanup(&mut self, start: usize, except: Option<usize>, line: usize) {
-        let locals = live_indices(&self.live, start);
+        self.end_locals(start, except, false, line);
+    }
+    /// Leave a block, a branch or an arm by its end. What an enclosing `let`
+    /// extends stays for the block of that `let`. A jump out drops it as well.
+    fn end_scope(&mut self, start: usize, result: Option<usize>, line: usize) {
+        self.end_locals(start, result, true, line);
+    }
+    /// The live locals from `start` on, in the order in which a jump leaves them.
+    /// What a let extends belongs to its block, so its other temporaries go first.
+    fn leaving(&self, start: usize) -> Vec<usize> {
+        let mut order = extended_last(live_indices(&self.live, start), self.initializer_start, &self.extended);
+        for (first, extended) in self.enclosing.iter().rev() { order = extended_last(order, *first, extended); }
+        order
+    }
+    fn end_locals(&mut self, start: usize, except: Option<usize>, extending: bool, line: usize) {
+        let locals = self.leaving(start);
         let mut pending = Vec::new();
         for i in locals {
             if Some(i) == except || self.capture_locals.contains(&i) { continue; }
+            if extending && self.extended.contains(&i) {
+                let name = &self.function.locals[i].name;
+                if name.starts_with('$') && self.binding(name) != Some(i) { continue; }
+            }
             if self.compiler.can_release_view_storage(self.ty(i)) {
                 // Move this release ahead of its possible backing owners,
                 // keeping every temporary borrow of the container ahead of it.
@@ -2570,10 +2640,57 @@ impl Builder<'_, '_> {
                 "invalid place",
             )
         })?;
-        let dst = self.temp(ty);
         let moving = !is_copy(&self.compiler.types, ty) || (take_payload && self.owned_linear_payload(&place));
+        if moving && place.projections.is_empty() && self.function.locals[place.local].name == array_drop_order::SHARED {
+            return Ok((self.move_slots(place, ty, line), ty));
+        }
+        let dst = self.temp(ty);
         self.emit(ir::Op::Read { dst, place, moving }, line);
         Ok((dst, ty))
+    }
+    /// Move an array slot by slot and leave its owner in place, also where an arm
+    /// takes a slot of an array inside it.
+    fn move_slots(&mut self, place: ir::Place, ty: usize, line: usize) -> usize {
+        let ir::TypeKind::Array { inner, len } = self.compiler.types[ty].kind else {
+            let dst = self.local(ty, array_drop_order::PART, false);
+            self.emit(ir::Op::Read { dst, place, moving: true }, line);
+            return dst;
+        };
+        let mut elements = Vec::new();
+        for slot in 0usize..len {
+            let mut element = place.clone();
+            element.projections.push(ir::Projection::Field(slot));
+            elements.push(self.move_slots(element, inner, line));
+        }
+        let dst = self.temp(ty);
+        self.emit(ir::Op::Array { dst, elements }, line);
+        dst
+    }
+    /// The slots of an array, counting those of the arrays inside it.
+    fn slots(&self, mut ty: usize) -> usize {
+        let mut slots = 1usize;
+        while let ir::TypeKind::Array { inner, len } = self.compiler.types[ty].kind {
+            if len != 0usize && slots > usize::MAX / len { return usize::MAX; }
+            slots *= len;
+            ty = inner;
+        }
+        slots
+    }
+    /// Whether one arm can take a whole array and another only elements of it.
+    fn takes_whole_and_part(&self, arms: &[a::Arm]) -> bool {
+        let mut pending = Vec::new();
+        for arm in arms { pending.push(arm.pattern); }
+        let (mut whole, mut part) = (false, false);
+        while let Some(id) = pending.pop() {
+            match &self.compiler.source.patterns[id].kind {
+                a::Pattern::Bind { by_ref: false, .. } => whole = true,
+                a::Pattern::Slice(_) => part = true,
+                a::Pattern::Or(choices) => pending.extend_from_slice(choices),
+                a::Pattern::At { binding, inner } => { pending.push(*binding); pending.push(*inner); }
+                _ => {}
+            }
+        }
+        whole && part
     }
     fn borrow(&mut self, place: ir::Place, mutable: bool, line: usize) -> Result<(usize, usize)> {
         if mutable {
@@ -2675,8 +2792,10 @@ impl Builder<'_, '_> {
             a::Expr::Index { value, index } => {
                 let receiver = self.hint(value)?;
                 let (_, t) = self.indexed_path(id, receiver);
-                if self.is_range(index) {
-                    let span = self.compiler.source.exprs[id].span;
+                let span = self.compiler.source.exprs[id].span;
+                let range = self.is_range(index);
+                let t = self.indexed_type(t, range, span).ok()?;
+                if range {
                     return self.range_referent(t, span).ok();
                 }
                 match self.compiler.types[t].kind {
@@ -2741,7 +2860,10 @@ impl Builder<'_, '_> {
                 };
                 if !matches!(self.compiler.types[receiver].kind,
                     ir::TypeKind::Ref { .. } | ir::TypeKind::Box { .. } | ir::TypeKind::Rc { .. } | ir::TypeKind::Guard { .. }) {
-                    return self.called_place(place, node.span);
+                    // A written place turns the call into one of deref_mut.
+                    let place = self.called_place(place, node.span)?;
+                    if mutable { self.promote_range_place(&place, node.span)?; }
+                    return Ok(place);
                 }
                 place.projections.push(ir::Projection::Deref);
                 Ok(place)
@@ -2781,69 +2903,10 @@ impl Builder<'_, '_> {
                 let (steps, ty) = self.indexed_path(id, receiver);
                 self.record_indexed_path(id, steps);
                 for _ in 0..steps { place.projections.push(ir::Projection::Deref); }
-                if self.compiler.applications.contains_key(&ty)
-                    || !matches!(self.compiler.types[ty].kind, ir::TypeKind::Vec { .. }
-                        | ir::TypeKind::Slice { .. } | ir::TypeKind::Array { .. }) {
-                    if self.inferred.defaulted_indices.contains(&id) {
-                        let nominal = self.compiler.applications.contains_key(&ty)
-                            || matches!(self.compiler.types[ty].kind, ir::TypeKind::Struct { .. } | ir::TypeKind::Enum { .. });
-                        let (_, owner) = numeric_operators::declaration(self.compiler.source,
-                            &self.compiler.names, numeric_operators::Operator::Index, node.span)?;
-                        let candidates = self.compiler.implementations.candidates(&self.compiler.types,
-                            &self.compiler.applications, ty, &crate::generics::TraitIdentity::Declared(owner));
-                        if nominal && !candidates.is_empty() {
-                            return Err(err(node.span, "E_TYPE", "nominal index type needs an annotation; help: annotate the receiver or key"));
-                        }
-                        return Err(err(node.span, "E_TYPE", &format!("{} has no applicable std::ops::Index implementation",
-                            self.compiler.display_type(ty))));
-                    }
-                    if let Some((output, _)) = self.regional_index(id, &place, ty, index, node.span)? {
-                        let mut place = ir::Place::local(output);
-                        place.projections.push(ir::Projection::Deref);
-                        return Ok(place);
-                    }
-                    // Reserve the shared receiver before evaluating the key, just
-                    // as for an ordinary call. IndexMut is not implied by Index.
-                    let input = self.borrow(place, false, node.span.line)?.0;
-                    let map = self.compiler.names.library_type("hash_map", "HashMap", node.span).ok()
-                        .and_then(|path| path.declaration);
-                    let is_map = map.is_some() && self.compiler.applications.get(&ty).is_some_and(|(name, _)|
-                        self.compiler.declaration_names.get(name).copied() == map);
-                    let expected = if is_map {
-                        match self.inferred.expressions.get(&index).copied() {
-                            Some(key) => match self.compiler.types[key].kind {
-                                ir::TypeKind::Ref { inner, mutable: true } => Some(self.compiler.reference(inner, false)),
-                                _ => None,
-                            },
-                            None => None,
-                        }
-                    } else { None };
-                    let (argument, argument_type) = self.expr(index, expected)?;
-                    let function = self.compiler.index_instance(ty, argument_type, node.span)?;
-                    let result = self.compiler.functions[function].result;
-                    let output = self.temp(result);
-                    self.emit(ir::Op::Call { dst: output, function, args: vec![input, argument] }, node.span.line);
-                    let mut place = ir::Place::local(output);
-                    place.projections.push(ir::Projection::Deref);
-                    return Ok(place);
-                }
-                let projection = if borrowing {
-                    self.literal_array_slot(ty, index)?
-                } else {
-                    None
-                };
-                let projection = match projection {
-                    Some(slot) => ir::Projection::Field(slot),
-                    None => {
-                        let (base, held) = self.hold_base(place, ty, index, node.span.line)?;
-                        place = base;
-                        let position = self.expr(index, Some(ir::U64))?.0;
-                        self.release_base(held, node.span.line)?;
-                        ir::Projection::Index(position)
-                    }
-                };
-                place.projections.push(projection);
-                Ok(place)
+                let (place, ty) = self.indexed_place(place, ty, false, mutable, node.span)?;
+                let choice = place_order::IndexChoice::select(self, id, ty, place, index, mutable, borrowing, node.span)?;
+                let prepared = choice.prepare();
+                prepared.operand(self)
             }
             _ => Err(err(node.span, "E_TYPE", "expression is not a place")),
         }
@@ -2875,6 +2938,10 @@ impl Builder<'_, '_> {
             Ok(place)
         } else {
             let v = self.expr(id, None)?;
+            if borrowing && !mutable {
+                let line = self.compiler.source.exprs[id].span.line;
+                if let Some(place) = self.promoted_place(id, v.1, line) { return Ok(place); }
+            }
             if !mutable { self.keep_constant(id, v.0); }
             // Value expressions create writable temporary storage. This
             // does not change a named binding or permission through a
@@ -2957,7 +3024,7 @@ impl Builder<'_, '_> {
         let mut alternative = false;
         // Only let-else generates a diverging arm. Its scrutinee is the initializer.
         if let a::Expr::Match { value: scrutinee, arms } = &source.exprs[value].kind {
-            if arms.iter().any(|arm| matches!(source.exprs[arm.value].kind, a::Expr::Diverge(_))) {
+            if arms.iter().any(|arm| matches!(source.exprs[arm.value].kind, a::Expr::Otherwise { diverges: true, .. })) {
                 alternative = true;
                 value = *scrutinee;
                 pattern = arms[0usize].pattern;
@@ -2991,11 +3058,25 @@ impl Builder<'_, '_> {
                 }
                 a::Expr::Call { callee, args } if self.extending_constructor(*callee) => todo.extend_from_slice(args),
                 a::Expr::Tuple(items) | a::Expr::Par(items) | a::Expr::Array(items) => todo.extend_from_slice(items),
-                a::Expr::Block(block) => { if let Some(tail) = source.blocks[*block].tail { todo.push(tail); } }
                 a::Expr::Struct { fields, .. } => {
                     for (_, value) in fields {
                         todo.push(*value);
                     }
+                }
+                a::Expr::Cast { value, .. } | a::Expr::Otherwise { value, .. } => todo.push(*value),
+                a::Expr::Block(block) => {
+                    if let Some(tail) = source.blocks[*block].tail { todo.push(tail); }
+                }
+                a::Expr::If { then_block, otherwise, .. } => {
+                    if let Some(tail) = source.blocks[*then_block].tail { todo.push(tail); }
+                    if let Some(otherwise) = otherwise { todo.push(*otherwise); }
+                }
+                a::Expr::Match { arms, .. } => {
+                    for arm in arms { todo.push(arm.value); }
+                }
+                a::Expr::Labeled { label, value } => {
+                    todo.push(*value);
+                    if let Some(chosen) = crate::syntax::let_chain::chosen(source, label, *value) { todo.push(chosen); }
                 }
                 _ => {}
             }
@@ -3037,7 +3118,7 @@ impl Builder<'_, '_> {
         }
     }
     fn cleanup_temporaries(&mut self, start: usize, line: usize) {
-        let locals = live_indices(&self.live, start);
+        let locals = self.leaving(start);
         for local in locals {
             let temporary = {
                 let name = &self.function.locals[local].name;
@@ -3139,10 +3220,12 @@ impl Builder<'_, '_> {
                         let outer = std::mem::replace(&mut self.lasting, lasting);
                         let outer_extended = std::mem::replace(&mut self.extended, BTreeSet::new());
                         let outer_start = std::mem::replace(&mut self.initializer_start, before);
+                        self.enclosing.push((outer_start, outer_extended));
                         self.pattern_initializer(pattern, value, expected, ty, span.line)?;
                         if extends { self.cleanup_unextended(before, span.line); }
                         else { self.cleanup_temporaries(before, span.line); }
                         self.lasting = outer;
+                        let (_, outer_extended) = self.enclosing.pop().unwrap();
                         self.extended = outer_extended;
                         self.initializer_start = outer_start;
                     } else {
@@ -3227,23 +3310,10 @@ impl Builder<'_, '_> {
         } else {
             self.unit(block.span.line)
         };
-        self.leave_block(start, result.0, block.span.line);
+        self.end_scope(start, Some(result.0), block.span.line);
         self.bindings.truncate(bindings);
         self.bindings.leave_imports(&imports);
         Ok(result)
-    }
-    /// End the locals of a block, except the temporaries that its tail extends to
-    /// the let statement around it.
-    fn leave_block(&mut self, start: usize, result: usize, line: usize) {
-        let mut kept = Vec::new();
-        for local in live_indices(&self.live, start) {
-            let name = &self.function.locals[local].name;
-            if local != result && self.extended.contains(&local) && name.starts_with('$')
-                && self.binding(name) != Some(local) { kept.push(local); }
-        }
-        for local in &kept { self.live.set(*local, false); }
-        self.cleanup(start, Some(result), line);
-        for local in &kept { self.live.set(*local, true); }
     }
     // Inferred closure results constrain types without creating a reborrow site.
     // A declared return annotation keeps its ordinary coercion behavior.
@@ -3333,7 +3403,7 @@ impl Builder<'_, '_> {
         // A solved target may require a conversion after evaluation. It does
         // not create the place reborrow above: an inferred &mut value moves.
         let span = self.compiler.source.exprs[id].span;
-        let value = self.coerce_value(value, expected.or(inferred), span)?;
+        let value = self.coerce_operand(value, expected, inferred, (id, generic_check::Walk::Operand), span)?;
         if lasts { self.extended.insert(value.0); }
         Ok(value)
     }
@@ -3345,8 +3415,6 @@ impl Builder<'_, '_> {
         let left = self.expr(args[0], first)?;
         // The first operand gives T; the second coerces to it, as in a call.
         let right = self.expr(args[1], Some(left.1))?;
-        let right_span = self.compiler.source.exprs[args[1]].span;
-        let right = self.coerce_value(right, Some(left.1), right_span)?;
         let inner = match self.compiler.types[left.1].kind {
             ir::TypeKind::Ref { inner, mutable: true } if left.1 == right.1 => inner,
             _ => return Err(err(span, "E_TYPE", "swap requires two &mut T of one type")),
@@ -3392,12 +3460,48 @@ impl Builder<'_, '_> {
         }
         false
     }
+    /// The declared conversion of an operand. A generic definition decides how
+    /// many steps lead to the declared referent, and every instance takes them,
+    /// also where its own type is that referent already.
+    /// An argument is late when only its own type completed the parameter.
+    fn coerce_operand(&mut self, value: (usize, usize), declared: Option<usize>, inferred: Option<usize>,
+        site: (a::ExprId, generic_check::Walk), span: a::Span) -> Result<(usize, usize)> {
+        let expected = declared.or(inferred);
+        if self.compiler.contracts.is_none() {
+            let mut recorded = self.compiler.walks.get(&site).copied();
+            if recorded.is_none() && declared.is_some() { recorded = self.compiler.walks.get(&(site.0, generic_check::Walk::Late)).copied(); }
+            if let Some(steps) = recorded {
+                let exclusive = match expected {
+                    Some(target) => match self.compiler.types[target].kind {
+                        ir::TypeKind::Ref { mutable, .. } => Some(mutable),
+                        _ => None,
+                    },
+                    None => None,
+                };
+                if let Some(exclusive) = exclusive {
+                    if matches!(self.compiler.types[value.1].kind, ir::TypeKind::Ref { .. }) {
+                        let place = ir::Place { local: value.0, projections: vec![ir::Projection::Deref] };
+                        let reached = self.walked_reference(value, place, steps, exclusive, span)?;
+                        return self.coerce_value(reached, expected, None, span);
+                    }
+                }
+            }
+        } else {
+            // Only the last elaboration of an operand counts. A late conversion
+            // follows that of the operand itself, so it starts afresh with it.
+            if site.1 == generic_check::Walk::Operand { self.compiler.walks.remove(&site); }
+            self.compiler.walks.remove(&(site.0, generic_check::Walk::Late));
+        }
+        self.coerce_value(value, expected, Some((site, 0usize)), span)
+    }
     // Apply a declared reference conversion after evaluating its operand once.
     // This does not reborrow a source binding that has already been moved.
+    // `site` is the operand and the reference layers already removed from it.
     fn coerce_value(
         &mut self,
         value: (usize, usize),
         expected: Option<usize>,
+        site: Option<((a::ExprId, generic_check::Walk), usize)>,
         span: a::Span,
     ) -> Result<(usize, usize)> {
         if let Some(target) = expected {
@@ -3428,7 +3532,8 @@ impl Builder<'_, '_> {
                                 projections: vec![ir::Projection::Deref],
                             }, span.line)?;
                             self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, span.line);
-                            return self.coerce_value(inner, expected, span);
+                            let site = site.map(|(operand, removed)| (operand, removed + 1usize));
+                            return self.coerce_value(inner, expected, site, span);
                         }
                         let mut inner = have;
                         let mut place = ir::Place {
@@ -3528,56 +3633,20 @@ impl Builder<'_, '_> {
                             );
                             return Ok(result);
                         }
-                        if !want_mut {
-                            if let Some(calls) = self.dereference_calls(inner, want, span)? {
-                                let mut result = self.borrow(place, false, span.line)?;
-                                self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, span.line);
-                                for function in calls {
-                                    let ty = self.compiler.functions[function].result;
-                                    let dst = self.temp(ty);
-                                    self.emit(ir::Op::Call { dst, function, args: vec![result.0] }, span.line);
-                                    result = (dst, ty);
+                        if let Some(steps) = self.referent_walk(inner, want, want_mut, span)? {
+                            if self.compiler.contracts.is_some() {
+                                if let Some((operand, removed)) = site {
+                                    self.compiler.walks.insert(operand, removed + place.projections.len() - 1usize + steps);
                                 }
-                                return self.coerce_value(result, expected, span);
                             }
+                            let reached = self.walked_reference(value, place, steps, want_mut, span)?;
+                            return self.coerce_value(reached, expected, None, span);
                         }
                     }
                 }
             }
         }
         Ok(value)
-    }
-    /// The Deref calls that lead from a declared type to `want`, or to a type
-    /// whose view is `want`. None when no chain of implementations gets there.
-    /// An array is not such a type: as in Rust, unsizing does not follow a call.
-    fn dereference_calls(&mut self, from: usize, want: usize, span: a::Span) -> Result<Option<Vec<usize>>> {
-        let path = self.compiler.names.library_type("ops", "Deref", span)?;
-        let Some(declaration) = path.declaration else { return Ok(None); };
-        let a::Item::Trait(owner) = self.compiler.source.declarations[declaration].item else { return Ok(None); };
-        let identity = crate::generics::TraitIdentity::Declared(owner);
-        let mut calls = Vec::new();
-        let mut seen = vec![from];
-        let mut at = from;
-        loop {
-            if !self.compiler.applications.contains_key(&at)
-                && !matches!(self.compiler.types[at].kind, ir::TypeKind::Struct { .. } | ir::TypeKind::Enum { .. })
-                || !self.compiler.satisfies_identity(at, &identity) { return Ok(None); }
-            let function = self.compiler.deref_instance(at, span)?;
-            calls.push(function);
-            let result = self.compiler.functions[function].result;
-            let Some(next) = self.compiler.pointee(result) else { return Ok(None); };
-            if next == want { return Ok(Some(calls)); }
-            let viewed = match self.compiler.types[want].kind {
-                ir::TypeKind::Str => self.library_string(next, span),
-                ir::TypeKind::Slice { inner, .. } => !self.compiler.applications.contains_key(&next)
-                    && matches!(self.compiler.types[next].kind, ir::TypeKind::Vec { inner: element } if element == inner),
-                _ => false,
-            };
-            if viewed { return Ok(Some(calls)); }
-            if seen.contains(&next) { return Ok(None); }
-            seen.push(next);
-            at = next;
-        }
     }
     fn integer(
         &mut self,
@@ -3640,9 +3709,13 @@ impl Builder<'_, '_> {
                 }
             }
             let constant = self.compiler.dimension_call(&projection.value, &self.sub, node.scope, node.span)?;
-            let Some(crate::generics::const_arguments::Value::Known(n)) =
-                crate::generics::const_arguments::value(&self.compiler.types, constant) else {
-                return Err(err(node.span, "E_STAGE", "the record projection requires concrete arguments"));
+            let n = match crate::generics::const_arguments::value(&self.compiler.types, constant) {
+                Some(crate::generics::const_arguments::Value::Known(n)) => n,
+                // As for a const parameter, only the disposable definition check
+                // can see a stand-in. Each executable instance needs its answer.
+                Some(crate::generics::const_arguments::Value::Rigid(_)) if self.compiler.contracts.is_some()
+                    && self.compiler.source.across.contains_key(&projection.index) => 0usize,
+                _ => return Err(err(node.span, "E_STAGE", "the record projection requires concrete arguments")),
             };
             self.const_calls.insert(projection.inner, projection.index);
             if let Some(target) = projection.target {
@@ -3941,8 +4014,7 @@ impl Builder<'_, '_> {
                     let right = self.primitive_operand(right, operand, node.span)?;
                     (self.primitive_operand(left, Some(right.1), node.span)?, right)
                 } else {
-                    let left = self.primitive_operand(left, operand, node.span)?;
-                    (left, self.primitive_operand(right, Some(left.1), node.span)?)
+                    self.primitive_pair(left, right, operand, false, node.span)?
                 };
                 if ty != rt {
                     return Err(err(
@@ -3985,7 +4057,10 @@ impl Builder<'_, '_> {
                         return Ok(coerced);
                     }
                 }
-                let (src, _) = self.expr(value, None)?;
+                let (src, from) = self.expr(value, None)?;
+                if matches!(self.compiler.types[from].kind, ir::TypeKind::Enum { .. }) {
+                    return Ok((self.enum_cast(src, from, t, node.span)?, t));
+                }
                 let dst = self.temp(t);
                 self.emit(
                     ir::Op::Intrinsic {
@@ -4177,7 +4252,8 @@ impl Builder<'_, '_> {
                         return self.lent_loop(&authored, node.span);
                     }
                 }
-                self.match_expr(value, &arms, context, node.span)
+                let repeats = crate::resolve::iteration::collection_loop(self.compiler.source, id).is_some();
+                self.match_expr(value, &arms, repeats, context, node.span)
             }
             a::Expr::Return(value) => {
                 let result = if let Some(v) = value {
@@ -4211,7 +4287,10 @@ impl Builder<'_, '_> {
                 } else {
                     None
                 };
-                self.leave_loop(index, value, node.span)?;
+                // A let chain leaves its block with the value of its then block.
+                let ends = self.loops[index].label.as_ref()
+                    .is_some_and(|label| label.starts_with(crate::syntax::let_chain::CHAIN));
+                self.leave_loop(index, value, ends, node.span)?;
                 Ok(self.unit(line))
             }
             a::Expr::Continue => {
@@ -4227,7 +4306,9 @@ impl Builder<'_, '_> {
                 Ok(self.unit(line))
             }
             a::Expr::Try(value) => self.try_expr(value, node.span),
-            a::Expr::Diverge(value) => {
+            a::Expr::Otherwise { value, diverges: false } =>
+                self.expr_with_inference(value, context.expected, context.inferred),
+            a::Expr::Otherwise { value, .. } => {
                 let result = self.expr(value, None)?;
                 if self.reachable {
                     return Err(err(
@@ -4379,7 +4460,7 @@ impl Builder<'_, '_> {
                 },
                 line,
             );
-            self.cleanup(before, Some(result), line);
+            self.end_scope(before, Some(result), line);
         }
         let first_state = self.snapshot();
         self.emit(ir::Op::Else, line);
@@ -4407,7 +4488,7 @@ impl Builder<'_, '_> {
                 },
                 line,
             );
-            self.cleanup(before, Some(result), line);
+            self.end_scope(before, Some(result), line);
         }
         self.emit(ir::Op::End, line);
         if !second_reachable && first_reachable {
@@ -4429,7 +4510,8 @@ impl Builder<'_, '_> {
         None
     }
     /// Store the result of loop `index`, if it has one, and break out of it.
-    fn leave_loop(&mut self, index: usize, value: Option<(usize, usize)>, span: a::Span) -> Result<()> {
+    /// `ends` tells the end of a labeled block from a jump.
+    fn leave_loop(&mut self, index: usize, value: Option<(usize, usize)>, ends: bool, span: a::Span) -> Result<()> {
         let result = self.loops[index].result;
         if let (Some(result), Some(value)) = (result, value) {
             let typed = self.loops[index].result_typed;
@@ -4449,7 +4531,7 @@ impl Builder<'_, '_> {
             );
         }
         let start = self.loops[index].start;
-        self.cleanup(start, result, span.line);
+        if ends { self.end_scope(start, result, span.line); } else { self.cleanup(start, result, span.line); }
         self.loop_transfer(index, false, span.line);
         Ok(())
     }
@@ -4475,7 +4557,7 @@ impl Builder<'_, '_> {
         let value = self.block_with_context(block, context)?;
         if self.reachable {
             let index = self.loops.len() - 1usize;
-            self.leave_loop(index, Some(value), span)?;
+            self.leave_loop(index, Some(value), true, span)?;
         }
         self.emit(ir::Op::End, line);
         self.finish_loop(&entry);
@@ -4584,7 +4666,10 @@ impl Builder<'_, '_> {
             exits: Vec::new(),
         });
         self.emit(ir::Op::Loop, line);
-        if let Some(condition) = condition {
+        // The collection expansion supplies a literal true condition. A
+        // synthetic exit here would bypass the proof of exhaustion by pop.
+        // Preserve every exit from the body, including an early break.
+        if let Some(condition) = condition.filter(|id| !self.inferred.draining.contains(id)) {
             let (c, _) = self.expr(condition, Some(ir::BOOL))?;
             // Condition temporaries finish on both edges, before the body or
             // exit. In particular, index locals and owned method receivers
@@ -4648,6 +4733,7 @@ impl Builder<'_, '_> {
             _ => return Err(err(p.span, "E_UNSUPPORTED", "for requires a name binding")),
         };
         let expected = self.hint(end).or_else(|| self.hint(start));
+        let first = self.live.len();
         let ((s, t), (e, _)) = if self.typed_by_other(start, end) {
             let end = self.expr(end, None)?;
             (self.expr(start, Some(end.1))?, end)
@@ -4672,6 +4758,8 @@ impl Builder<'_, '_> {
             line,
         );
         self.counted_loop((counter, finish, inclusive), None, (name, t, mutable), body, label, line)?;
+        // The temporaries of the bounds end with the loop.
+        self.cleanup(first, None, line);
         Ok(self.unit(line))
     }
     /// Whether a loop lends its elements straight from a Vec, slice or array:
@@ -4946,6 +5034,52 @@ impl Builder<'_, '_> {
         }
         Ok(())
     }
+    fn vector_from_array(&mut self, value: (usize, usize), reverse: bool, span: a::Span) -> Result<(usize, usize)> {
+        let line = span.line;
+        let (inner, len) = match self.compiler.types[value.1].kind {
+            ir::TypeKind::Array { inner, len } => (inner, len),
+            _ => return Err(err(span, "E_TYPE", "Vec::from_array requires one fixed array")),
+        };
+        let ty = self.compiler.intern(String::new(), ir::TypeKind::Vec { inner });
+        let dst = self.local(ty, "$array_items", true);
+        self.emit(ir::Op::Intrinsic { dst, name: ir::IntrinsicOp::VecNew, args: Vec::new() }, line);
+        // This producer expansion carries no ownership authority. Every
+        // slot transfer and the final shell cleanup is checked as ordinary IR.
+        for offset in 0..len {
+            let index = if reverse { len - offset - 1usize } else { offset };
+            let item = self.read(ir::Place { local: value.0,
+                projections: vec![ir::Projection::Field(index)] }, line)?.0;
+            let receiver = self.borrow(ir::Place::local(dst), true, line)?.0;
+            let unit = self.temp(ir::UNIT);
+            self.emit(ir::Op::Intrinsic { dst: unit, name: ir::IntrinsicOp::VecPush,
+                args: vec![receiver, item] }, line);
+            self.emit(ir::Op::Drop { place: ir::Place::local(unit) }, line);
+        }
+        self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, line);
+        Ok((dst, ty))
+    }
+    /// The generated loop owns a reversed vector. A pop from this exact local
+    /// gives the checker its normal emptiness proof only on the None edge.
+    fn drain_sequence(&mut self, expression: usize, argument: usize, span: a::Span) -> Result<(usize, usize)> {
+        let value = self.expr(argument, None)?;
+        match self.compiler.types[value.1].kind {
+            ir::TypeKind::Array { .. } => self.vector_from_array(value, true, span),
+            ir::TypeKind::Vec { inner } => {
+                let mut substitutions = BTreeMap::new();
+                substitutions.insert("T".to_string(), inner);
+                self.source_library_call("iter", "__valvalia_reverse", substitutions, vec![value.0], span)
+            }
+            ir::TypeKind::Ref { mutable: true, .. } => {
+                let Some(&ty) = self.inferred.expressions.get(&expression) else {
+                    return Err(err(span, "E_TYPE", "cannot infer loop item"));
+                };
+                let dst = self.temp(ty);
+                self.emit(ir::Op::Intrinsic { dst, name: ir::IntrinsicOp::VecPop, args: vec![value.0] }, span.line);
+                Ok((dst, ty))
+            }
+            _ => Err(err(span, "E_TYPE", "expected an owned sequence or its cursor")),
+        }
+    }
     fn call(
         &mut self,
         expression: a::ExprId,
@@ -5136,26 +5270,7 @@ impl Builder<'_, '_> {
                 return Err(err(span, "E_TYPE", "Vec::from_array requires one fixed array"));
             }
             let value = self.expr(args[0], None)?;
-            let (inner, len) = match self.compiler.types[value.1].kind {
-                ir::TypeKind::Array { inner, len } => (inner, len),
-                _ => return Err(err(span, "E_TYPE", "Vec::from_array requires one fixed array")),
-            };
-            let ty = self.compiler.intern(String::new(), ir::TypeKind::Vec { inner });
-            let dst = self.local(ty, "$array_items", true);
-            self.emit(ir::Op::Intrinsic { dst, name: ir::IntrinsicOp::VecNew, args: Vec::new() }, line);
-            // This producer expansion carries no ownership authority. Every
-            // slot transfer and the final shell cleanup is checked as ordinary IR.
-            for index in 0..len {
-                let item = self.read(ir::Place { local: value.0,
-                    projections: vec![ir::Projection::Field(index)] }, line)?.0;
-                let receiver = self.borrow(ir::Place::local(dst), true, line)?.0;
-                let unit = self.temp(ir::UNIT);
-                self.emit(ir::Op::Intrinsic { dst: unit, name: ir::IntrinsicOp::VecPush,
-                    args: vec![receiver, item] }, line);
-                self.emit(ir::Op::Drop { place: ir::Place::local(unit) }, line);
-            }
-            self.emit(ir::Op::Drop { place: ir::Place::local(value.0) }, line);
-            return Ok((dst, ty));
+            return self.vector_from_array(value, false, span);
         }
         // The source library's slice::from_ref and from_mut view one value.
         if path.declaration.is_none() && path.name == "Vec::__valvalia_one_element" {
@@ -5331,7 +5446,8 @@ impl Builder<'_, '_> {
                 _ => self.inferred.owner_calls.get(&callee).map(|call| call.receiver),
             };
             let receiver = receiver.ok_or_else(|| err(span, "E_TYPE", "the implementing type of this trait path needs an annotation"))?;
-            return self.builtin_member_call(receiver, method, args, span);
+            let rhs = self.inferred.owner_calls.get(&callee).and_then(|call| call.arguments.first().copied());
+            return self.builtin_member_call(receiver, method, rhs, args, span);
         }
         let mut initial_sub = BTreeMap::new();
         let mut associated = None;
@@ -5365,6 +5481,9 @@ impl Builder<'_, '_> {
                     .is_some_and(|arguments| arguments.1);
             let receiver_arguments = if associated_arguments { Vec::new() } else { path.args.clone() };
             let omitted = receiver_arguments.is_empty();
+            // `Owner::<(_, u8)>::make(value)`: only inference has read what is written.
+            let inferred = omitted || receiver_arguments.iter().any(|ty|
+                qualified_paths::written_hole(self.compiler.source, *ty));
             let written = expected.is_some_and(|t| {
                 self.compiler
                     .applications
@@ -5398,7 +5517,7 @@ impl Builder<'_, '_> {
                     inferred_method = Some(method);
                 }
             }
-            if omitted && target_type.is_none() {
+            if inferred && target_type.is_none() {
                 if let Some(application) = self.inferred.method_applications.get(&expression) {
                     if let Some(receiver) = application.arguments.get(&"Self".to_string()) {
                         if self.compiler.applications.get(receiver).is_some_and(|(name, _)| name == owner) {
@@ -5408,7 +5527,7 @@ impl Builder<'_, '_> {
                     }
                 }
             }
-            if omitted && target_type.is_none() {
+            if inferred && target_type.is_none() {
                 // Inference found the arguments of an owner such as `Vec::from(values)`.
                 target_type = self.inferred.owner_calls.get(&callee).map(|call| call.receiver);
             }
@@ -5422,7 +5541,7 @@ impl Builder<'_, '_> {
                 } else if let Some(method) = generic_check::BuiltinMethod::named(method) { provided = Some((t, method)); }
             }
         }
-        if let Some((receiver, method)) = provided { return self.builtin_member_call(receiver, method, args, span); }
+        if let Some((receiver, method)) = provided { return self.builtin_member_call(receiver, method, None, args, span); }
         let index = if let Some(index) = associated {
             index
         } else {
@@ -5437,6 +5556,9 @@ impl Builder<'_, '_> {
                 }
             }
         };
+        if self.inferred.draining.contains(&expression) {
+            return self.drain_sequence(expression, args[0], span);
+        }
         if self.inferred.direct_iterators.contains(&expression) {
             // Retain the definition's choice across monomorphization. The
             // surrounding match owns this value for the lifetime of the loop.
@@ -5523,7 +5645,8 @@ impl Builder<'_, '_> {
                 parameter = self.compiler.resolve(declared, &sub).ok();
             }
             if static_values::declared(self.compiler.source, declared) { self.note_constants(args[i]); }
-            let value = self.expr(args[i], parameter)?;
+            let known = parameter;
+            let value = self.expr(args[i], known)?;
             if !self
                 .compiler
                 .infer_argument_bindings(declared, value.1, &mut sub)?
@@ -5532,7 +5655,8 @@ impl Builder<'_, '_> {
             }
             let parameter = self.compiler.resolve(declared, &sub).ok();
             let argument_span = self.compiler.source.exprs[args[i]].span;
-            let value = self.coerce_value(value, parameter, argument_span)?;
+            let value = if parameter == known { value }
+                else { self.coerce_operand(value, parameter, None, (args[i], generic_check::Walk::Late), argument_span)? };
             values.push(value.0);
         }
         if let Some(inferred) = context.inferred {
@@ -5585,38 +5709,27 @@ impl Builder<'_, '_> {
         let call = ir::Op::Call { dst, function, args: values };
         if let Some(arms) = deferred {
             if regional.is_some()
-                || !self.compiler.trait_lifetime_requirements(function, index, receiver).is_empty() {
+                || !self.compiler.trait_lifetime_requirements(function, index, receiver, span)?.is_empty() {
                 return Err(err(span, "E_UNSUPPORTED", "par requires direct functions without trait input regions"));
             }
             arms.push((call, span));
         } else {
-            self.emit(call, line);
-            self.record_trait_lifetimes(function, index, receiver);
+            self.emit_source_call(index, call, line);
+            self.record_trait_lifetimes(function, index, receiver, span)?;
         }
         if let Some((owner, region)) = regional {
             self.record_trait_input_region(owner, Some(&region), &target.name);
         }
         Ok((dst, ty))
     }
+    /// Whether an implementation gives this type a method of the name, written
+    /// or provided by its trait.
     fn has_declared_method(&mut self, base: usize, name: &str, span: a::Span) -> Result<bool> {
-        let implementations = self.compiler.implementations.method_candidates(
-            &self.compiler.types,
-            &self.compiler.applications,
-            base,
-            name,
-        );
+        let implementations = self.compiler.implementations.receiver_method_candidates(self.compiler.source,
+            &self.compiler.types, &self.compiler.applications, base, name);
         for index in implementations {
+            if crate::generics::implementation_method(self.compiler.source, index, name).is_none() { continue; }
             let implementation = self.compiler.source.impls[index].clone();
-            let mut has_name = false;
-            for method in &implementation.methods {
-                if self.compiler.source.functions[*method].name == name {
-                    has_name = true;
-                    break;
-                }
-            }
-            if !has_name {
-                continue;
-            }
             let mut substitutions = BTreeMap::new();
             if !self.infer_type_matches(implementation.target, base, &mut substitutions)? {
                 continue;
@@ -6058,17 +6171,11 @@ impl Builder<'_, '_> {
                     _ => return Err(err(span, "E_TYPE", "partition requires a collection")),
                 };
                 let mut operands = vec![0usize];
-                let reserved = self.reserve_builtin(target.clone(), args, span.line)?;
+                let reserved = self.reserve_builtin(target, args, span.line)?;
                 for arg in args {
                     operands.push(self.expr(*arg, Some(ir::U64))?.0);
                 }
-                let target = match reserved {
-                    Some(receiver) => ir::Place {
-                        local: self.claim_receiver(receiver, span.line)?,
-                        projections: vec![ir::Projection::Deref],
-                    },
-                    None => target,
-                };
+                let target = self.partition_place(reserved, span.line)?;
                 let receiver = if matches!(self.compiler.types[base].kind, ir::TypeKind::Slice { .. }) {
                     self.borrow(target, true, span.line)?.0
                 } else {
@@ -6118,12 +6225,9 @@ impl Builder<'_, '_> {
                     ir::TypeKind::Vec { inner } => inner,
                     _ => return Err(err(span, "E_TYPE", "push requires Vec")),
                 };
-                let reserved = self.reserve_builtin(target.clone(), args, span.line)?;
+                let reserved = self.reserve_builtin(target, args, span.line)?;
                 let value = self.expr(args[0], Some(inner))?;
-                let r = match reserved {
-                    Some(receiver) => self.claim_receiver(receiver, span.line)?,
-                    None => self.borrow(target, true, span.line)?.0,
-                };
+                let r = self.claim_receiver(reserved, span.line)?;
                 let dst = self.temp(ir::UNIT);
                 self.emit(
                     ir::Op::Intrinsic {
@@ -6180,6 +6284,7 @@ impl Builder<'_, '_> {
                 let mut iterator_problem = None;
                 let mut providers = vec![reference_methods::NO_TRAIT; 3usize];
                 let mut open = vec![false; 3usize];
+                let mut open_problem: Option<a::Diagnostic> = None;
                 let impls = self.compiler.implementations.receiver_method_candidates(
                     self.compiler.source,
                     &self.compiler.types,
@@ -6238,6 +6343,7 @@ impl Builder<'_, '_> {
                                 self.complete_method_application(expression, index, method, &mut application);
                                 if let Err(problem) = self.compiler.implementation_bounds(index, &application) {
                                     if self.open_application(expression, index, &application) { open[tier] = true; }
+                                    if open_problem.is_none() { open_problem = self.compiler.open_library_problem(index, &application, &problem, name, span); }
                                     prerequisite_problem.get_or_insert(problem);
                                     continue;
                                 }
@@ -6253,7 +6359,9 @@ impl Builder<'_, '_> {
                                     let fallback = methods::library_fallback(self.compiler.source, index, name);
                                     if let Err(problem) = self.compiler.implementation_bounds(index, &application) {
                                         if self.open_application(expression, index, &application) { open[tier] = true; }
-                                        let problem = if fallback && name == "cmp" && problem.code == "E_TRAIT" {
+                                        if open_problem.is_none() { open_problem = self.compiler.open_library_problem(index, &application, &problem, name, span); }
+                                        let ordered = name == "cmp" && methods::standing_order(self.compiler.source, index, name).is_some();
+                                        let problem = if ordered && problem.code == "E_TRAIT" {
                                             err(span, "E_TRAIT", &format!("cannot call cmp: {}", problem.message))
                                         } else { problem };
                                         if methods::keeps_name(self.compiler.source, index, name) { return Err(problem); }
@@ -6288,6 +6396,9 @@ impl Builder<'_, '_> {
                 if contested {
                     return Err(err(span, "E_TRAIT", &format!("method {name} on {} has several implementations that can apply; help: name the trait and its arguments, as in <Type as Trait<Argument>>::{name}(..)",
                         self.compiler.display_type(base))));
+                }
+                if inherent_candidates.is_empty() {
+                    if let Some(problem) = open_problem { return Err(problem); }
                 }
                 if !inherent_candidates.is_empty() {
                     candidates = inherent_candidates;
@@ -6531,12 +6642,20 @@ impl Builder<'_, '_> {
     ) -> Result<(usize, usize)> {
         match name {
             "format_args" => self.format_arguments(args, span),
-            "format" | "write" | "writeln" => self.format_macro(name, args, span),
+            "format" => {
+                let first = self.live.len();
+                let text = self.format_macro(name, args, span)?;
+                self.cleanup(first, Some(text.0), span.line);
+                Ok(text)
+            }
+            "write" | "writeln" => self.format_macro(name, args, span),
             "assert" => {
                 if args.is_empty() {
                     return Err(err(span, "E_TYPE", "assert needs a condition"));
                 }
+                let first = self.live.len();
                 let condition = self.expr(args[0], Some(ir::BOOL))?.0;
+                self.cleanup(first, Some(condition), span.line);
                 let dst = self.temp(ir::UNIT);
                 self.emit(
                     ir::Op::Intrinsic {
@@ -6552,6 +6671,7 @@ impl Builder<'_, '_> {
                 if args.len() < 2 {
                     return Err(err(span, "E_TYPE", "assertion needs two operands"));
                 }
+                let first = self.live.len();
                 let condition = self
                     .equality_expr(
                         if name == "assert_eq" { "==" } else { "!=" },
@@ -6560,6 +6680,7 @@ impl Builder<'_, '_> {
                         span,
                     )?
                     .0;
+                self.cleanup(first, Some(condition), span.line);
                 let dst = self.temp(ir::UNIT);
                 self.emit(
                     ir::Op::Intrinsic {
@@ -6648,19 +6769,34 @@ impl Builder<'_, '_> {
             )),
         }
     }
+    /// The temporaries of the scrutinee, and what the arms leave of its value,
+    /// belong to the scope around the match. An `if let` or a `for` is a scope
+    /// itself: they end with the arm, and before an else.
     fn match_expr(
         &mut self,
         value: usize,
         arms: &[a::Arm],
+        repeats: bool,
         context: ExpressionContext,
         span: a::Span,
     ) -> Result<(usize, usize)> {
         let expected = context.ty();
         let hint = self.hint(value).or_else(|| self.pattern_hint(arms));
+        let tested = self.live.len();
+        let scoped = repeats || arms.iter().any(|arm|
+            matches!(self.compiler.source.exprs[arm.value].kind, a::Expr::Otherwise { diverges: false, .. }));
         let existing = self.names_place(value);
+        let mut ends_with_arm = false;
         let original = if existing { self.place(value)? } else {
-            let (local, _) = self.expr(value, hint)?;
+            let (local, ty) = self.expr(value, hint)?;
             self.function.locals[local].mutable = true;
+            if !scoped && matches!(self.compiler.types[ty].kind, ir::TypeKind::Array { .. }) && self.takes_whole_and_part(arms) {
+                // Where nobody sees the drop, each arm can end what it left.
+                if self.compiler.silent_drop(ty, true) { ends_with_arm = true; }
+                else if self.slots(ty) <= array_drop_order::SHARED_SLOTS {
+                    self.function.locals[local].name = array_drop_order::SHARED.to_string();
+                }
+            }
             ir::Place::local(local)
         };
         let ty = place_type(&self.compiler.types, self.function, &original)
@@ -6708,12 +6844,6 @@ impl Builder<'_, '_> {
         let mut exit_state: Option<Snapshot> = None;
         let mut exhausted = false;
         let mut conditional_arms = 0usize;
-        let extends_scrutinee = arms.iter().any(|arm| {
-            matches!(
-                self.compiler.source.exprs[arm.value].kind,
-                a::Expr::Diverge(_)
-            )
-        });
         for index in 0..arms.len() {
             let arm = &arms[index];
             let pattern = roots[index];
@@ -6752,6 +6882,14 @@ impl Builder<'_, '_> {
                     self.pattern_condition(&plan, pattern, original.clone())?
                 })
             };
+            let mut condition = condition;
+            if flat && condition.is_none() && index > 0usize && index + 1usize == arms.len() {
+                if let Some(variant) = self.linear_remainder(&plan, &roots[..index], ty) {
+                    let dst = self.temp(ir::BOOL);
+                    self.emit(ir::Op::TagTest { dst, place: original.clone(), variant }, arm.span.line);
+                    condition = Some(dst);
+                }
+            }
             if let Some(condition) = condition {
                 self.emit(ir::Op::If { condition }, arm.span.line);
                 conditional_arms += 1;
@@ -6770,10 +6908,15 @@ impl Builder<'_, '_> {
                 )?;
             }
             let inferred = context.inferred.or(result.map(|id| self.ty(id)));
-            // let-else releases its initializer before the alternative runs.
-            if matches!(self.compiler.source.exprs[arm.value].kind, a::Expr::Diverge(_)) {
+            let alternative = match self.compiler.source.exprs[arm.value].kind {
+                a::Expr::Otherwise { diverges, .. } => Some(diverges),
+                _ => None,
+            };
+            if alternative == Some(true) {
                 let start = self.initializer_start;
                 self.cleanup_temporaries(start, arm.span.line);
+            } else if alternative == Some(false) {
+                self.cleanup(tested, None, arm.span.line);
             }
             self.note_constants(arm.value);
             let value = self.expr_with_inference(arm.value, context.expected, inferred)?;
@@ -6792,11 +6935,8 @@ impl Builder<'_, '_> {
                     },
                     span.line,
                 );
-                self.cleanup(start, Some(target), span.line);
-                let extended = extends_scrutinee && self.compiler.has_view(self.ty(target));
-                if !existing && !extended && self.live.at(original.local) {
-                    self.cleanup_place(original.clone(), span.line);
-                }
+                self.end_scope(if scoped { tested } else { start }, Some(target), span.line);
+                if ends_with_arm && self.live.at(original.local) { self.cleanup_place(original.clone(), span.line); }
                 // An arm's new bindings are out of scope here. Preserve the
                 // reassignment history of incoming locals; the match result is
                 // an internal mutable slot and has no source name.
@@ -6880,6 +7020,7 @@ pub(crate) fn assert_reference_capture() {
         assert!(definitions.verifier.contracts.is_some());
         let mut compiler = definitions.compiler;
         compiler.method_selections = definitions.evidence.methods;
+        compiler.walks = definitions.evidence.walks;
         compiler.definition_types = definitions.evidence.types;
         compiler.closures.evidence = definitions.evidence.closures;
         let removed = compiler.definition_types.remove(&target).unwrap();

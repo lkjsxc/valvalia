@@ -1,0 +1,3 @@
+// expect: reject E_CONST_EVAL 2
+const fn pick() -> usize across w in 0..65 choose i in 0..64 { i == w }
+pub fn probe() -> usize { pick() }

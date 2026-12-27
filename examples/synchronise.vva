@@ -1,0 +1,38 @@
+// The voltmeter records every millisecond, the ammeter every two.
+// Both started in the first six milliseconds. A common flash appears
+// at voltage[4] and current[1]. Neither start time was saved.
+mod recorder {
+    const fn fits(w: usize) -> bool { w / 6 + 4 == w % 6 + 2 }
+
+    pub const fn tick(channel: usize, index: usize) -> type across w in 0..36 if channel < 2 && fits(w) {
+        if channel == 0 { w / 6 + index } else { w % 6 + 2 * index }
+    }
+
+    pub struct Volts<At> { value: usize }
+    pub struct Amps<At> { value: usize }
+
+    pub fn voltage<const N: usize>(samples: &[usize]) -> Volts<tick(0, N)> {
+        Volts { value: samples[N] }
+    }
+    pub fn current<const N: usize>(samples: &[usize]) -> Amps<tick(1, N)> {
+        Amps { value: samples[N] }
+    }
+
+    // This operation knows nothing about clocks or the common flash.
+    pub fn watts<At>(v: Volts<At>, i: Amps<At>) -> usize { v.value * i.value }
+}
+
+fn reading() -> usize {
+    let volts = [10usize, 10, 12, 13, 13, 13, 14, 14, 14];
+    let amps = [1usize, 2, 2, 3];
+    let v = recorder::voltage::<8>(&volts);
+    let i = recorder::current::<3>(&amps);
+    recorder::watts(v, i)
+}
+
+#[test]
+fn simultaneous() { assert_eq!(reading(), 42usize); }
+
+fn main(mut world: World) {
+    world.stdout().write(format!("{} W\n", reading()).as_bytes());
+}

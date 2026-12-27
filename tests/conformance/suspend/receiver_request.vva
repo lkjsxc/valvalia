@@ -1,0 +1,17 @@
+// expect: value 17
+// The continuation holds the Vec itself while the last operand waits.
+trait Ask { fn ask(&mut self, n: usize) -> usize; }
+fn fill<A: Ask>(ops: &mut A) -> usize {
+    let mut v = vec![4usize];
+    v.push(ops.ask(v.len()));
+    v[ops.ask(v.len())]
+}
+fn main() -> usize {
+    let mut turn = suspend fill(_);
+    loop {
+        turn = match turn {
+            Ask::ask(n, k) => k.resume(if n == 1 { 17 } else { 1 }),
+            Done(value) => return value,
+        };
+    }
+}

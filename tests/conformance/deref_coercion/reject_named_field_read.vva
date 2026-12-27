@@ -1,0 +1,9 @@
+// expect: reject E_TYPE
+// Reading a part in between does not free the pair: it still holds a &String.
+fn read(pair: (&str, usize)) -> usize { pair.0.len() + pair.1 }
+pub fn probe() -> usize {
+    let name = String::from("ab");
+    let pair = (&name, 1usize);
+    let part = pair.0;
+    part.len() + read(pair)
+}

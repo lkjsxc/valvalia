@@ -1,6 +1,6 @@
 //! `#[unnoticed_by(same, find when x < s.parent.len())]` on a function that makes
-//! a change. The parser writes one ordinary `#[test]` per question over the library
-//! module `std::unnoticed`, and nothing after the parser knows the attribute.
+//! a change. The parser writes one ordinary `#[test]` per question or word
+//! search over `std::unnoticed`. Only the parser knows the attribute.
 //! Conditions keep their authored tokens, so their diagnostics point at the source.
 use super::*;
 
@@ -9,8 +9,8 @@ const CODE: &str = "E_UNNOTICED";
 pub(super) fn unnoticed_attribute(name: &str) -> bool { name == "unnoticed_by" || name == "asked_when" }
 
 /// One name of an attribute and the condition that covers it.
-struct Asked { name: String, span: Span, condition: Option<usize> }
-struct Move { function: usize, target: usize, conditions: Vec<Vec<Token>>, asked: Vec<Asked> }
+struct Asked { function: usize, span: Span, condition: Option<usize> }
+struct Move { function: usize, target: usize, conditions: Vec<Vec<Token>>, asked: Vec<Asked>, depth: usize }
 /// A question and, for each move that names it, the move and its condition.
 struct Question { function: usize, span: Span, target: usize, moves: Vec<(usize, Option<usize>)> }
 
@@ -114,16 +114,34 @@ impl Parser {
 
     /// `f, g when COND, h`: a condition covers the names before it, back to the
     /// condition before that. Here `h` has none.
-    fn unnoticed_list(&self, attribute: &Attribute, change: &mut Move) -> Result<(), Diagnostic> {
+    fn unnoticed_list(&self, items: &[Item], attribute: &Attribute, change: &mut Move) -> Result<(), Diagnostic> {
         let tokens = self.unnoticed_tokens(attribute)?;
         let mut at = 0usize;
         let mut open = change.asked.len();
+        // Keep a question named "words" usable in the ordinary list.
+        if tokens.len() > 1usize && tokens[0].text == "words" && symbol(&tokens[1], "(") {
+            if open != 0usize || tokens.len() < 6usize || tokens[2].kind != TokenKind::Number
+                || !symbol(&tokens[3], ")") || tokens[4].text != "of" {
+                return Err(refusal(attribute.span, "expected one list: words(LENGTH) of OPERATION, ..."));
+            }
+            change.depth = tokens[2].text.parse::<usize>().unwrap_or(0usize);
+            if change.depth == 0usize {
+                return Err(refusal(tokens[2].span, "words needs a positive decimal length"));
+            }
+            at = 5usize;
+        } else if change.depth != 0usize {
+            return Err(refusal(attribute.span, "words needs a single unnoticed_by list"));
+        }
         while at < tokens.len() {
             let token = &tokens[at];
             if token.kind != TokenKind::Ident {
                 return Err(refusal(token.span, "unnoticed_by lists functions of this module, each `name` or `name when CONDITION`"));
             }
-            change.asked.push(Asked { name: identifier_name(&token.text).to_string(), span: token.span, condition: None });
+            let function = self.unnoticed_question(items, token, change.target, change.depth != 0usize)?;
+            if change.asked.iter().any(|entry: &Asked| entry.function == function) {
+                return Err(refusal(token.span, &format!("{} is listed twice", self.program.functions[function].name)));
+            }
+            change.asked.push(Asked { function, span: token.span, condition: None });
             at += 1usize;
             if at < tokens.len() && tokens[at].kind == TokenKind::Ident && tokens[at].text == "when" {
                 let site = tokens[at].span;
@@ -140,6 +158,9 @@ impl Parser {
                 let index = change.conditions.len();
                 change.conditions.push(condition);
                 while open < change.asked.len() { change.asked[open].condition = Some(index); open += 1usize; }
+                if change.depth != 0usize && at + 1usize < tokens.len() {
+                    return Err(refusal(site, "one trailing when covers the whole word"));
+                }
             }
             if at < tokens.len() {
                 if !symbol(&tokens[at], ",") { return Err(refusal(tokens[at].span, "expected `,` or `when`")); }
@@ -184,27 +205,28 @@ impl Parser {
             }
         }
         self.unnoticed_drawable(target)?;
-        let mut change = Move { function: index, target, conditions: Vec::new(), asked: Vec::new() };
+        let mut change = Move { function: index, target, conditions: Vec::new(), asked: Vec::new(), depth: 0usize };
         for attribute in &function.attrs {
-            if attribute.name == "unnoticed_by" { self.unnoticed_list(attribute, &mut change)?; }
+            if attribute.name == "unnoticed_by" { self.unnoticed_list(items, attribute, &mut change)?; }
         }
         Ok(change)
     }
-    fn unnoticed_question(&self, items: &[Item], asked: &Asked, target: usize) -> Result<usize, Diagnostic> {
+    fn unnoticed_question(&self, items: &[Item], asked: &Token, target: usize, word: bool) -> Result<usize, Diagnostic> {
+        let operation = identifier_name(&asked.text);
         let mut found = None;
         for item in items {
-            if let Item::Function(index) = item { if self.program.functions[*index].name == asked.name { found = Some(*index); } }
+            if let Item::Function(index) = item { if self.program.functions[*index].name == operation { found = Some(*index); } }
         }
         let Some(index) = found else {
-            return Err(refusal(asked.span, &format!("no function {} in this module", asked.name)));
+            return Err(refusal(asked.span, &format!("no function {} in this module", operation)));
         };
         let function = &self.program.functions[index];
         let name = &self.program.structs[target].name;
         if !function.generics.is_empty() {
-            return Err(refusal(asked.span, &format!("unnoticed_by cannot ask the generic function {}", asked.name)));
+            return Err(refusal(asked.span, &format!("unnoticed_by cannot ask the generic function {}", operation)));
         }
-        if matches!(&self.program.types[function.result].kind, Type::Tuple(parts) if parts.is_empty()) {
-            return Err(refusal(asked.span, &format!("{} answers nothing, so it cannot notice anything", asked.name)));
+        if !word && matches!(&self.program.types[function.result].kind, Type::Tuple(parts) if parts.is_empty()) {
+            return Err(refusal(asked.span, &format!("{} answers nothing, so it cannot notice anything", operation)));
         }
         let mut values = 0usize;
         for parameter in &function.params {
@@ -214,7 +236,10 @@ impl Parser {
             }
             values += 1usize;
         }
-        if values == 0usize { return Err(refusal(asked.span, &format!("{} has no parameter of type &{name}", asked.name))); }
+        if values == 0usize { return Err(refusal(asked.span, &format!("{} has no parameter of type &{name}", operation))); }
+        if word && (values != 1usize || self.unnoticed_scalar(function.params[0].ty)) {
+            return Err(refusal(asked.span, &format!("a word operation takes one &{name} first, then scalar arguments")));
+        }
         Ok(index)
     }
 
@@ -359,6 +384,95 @@ impl Parser {
                 {root}::unnoticed::trace($out, $arguments, {name}$trial); }}"), span)
     }
 
+    /// The same argument tuple goes to both sides. Only parameters of this
+    /// operation consume digits, so a unary call has no dummy second index.
+    fn word_arguments(&self, function: usize, digits: &str, lib: &str) -> (String, String, String) {
+        let mut draw = String::new();
+        let mut args = String::new();
+        let mut show = String::new();
+        for (at, param) in self.program.functions[function].params.iter().enumerate() {
+            if at == 0usize { continue; }
+            let ty = &self.unnoticed_path(param.ty).unwrap().name;
+            draw.push_str(&format!("let $x{at}: {ty} = {lib}::member(&mut $w.{digits});"));
+            args.push_str(&format!(", $x{at}"));
+            show.push_str(&format!("$w.argument(&$x{at});"));
+        }
+        (draw, args, show)
+    }
+
+    /// One dispatch over the operations, and one enumerator of initial edits.
+    /// The library walks the tree, reusing the dispatch for witness playback.
+    fn unnoticed_write_words(&self, out: &mut Vec<Token>, change: &Move, root: &str) -> Result<(), Diagnostic> {
+        let span = change.asked[0usize].span;
+        let definition = &self.program.structs[change.target];
+        let target = identifier_source(&definition.name);
+        let edit = &self.program.functions[change.function];
+        let name = &edit.name;
+        let call = identifier_source(name);
+        let lib = format!("{root}::unnoticed");
+        let mut text = format!("fn {name}$step($w: &mut {lib}::Words, $a: &{target}, $b: &{target}) -> {lib}::End {{
+            let $op = $w.calls.pick({}usize);", change.asked.len());
+        let mut list = String::new();
+        for (at, asked) in change.asked.iter().enumerate() {
+            let function = &self.program.functions[asked.function];
+            let operation = identifier_source(&function.name);
+            let (draw, args, show) = self.word_arguments(asked.function, "calls", &lib);
+            if at != 0usize { list.push_str(", "); }
+            list.push_str(&operation);
+            text.push_str(&format!("if $op == {at}usize {{ {draw}
+                if $w.telling() {{ $w.call(\"{operation}\"); {show} }}"));
+            if self.unnoticed_condition(&function.attrs, "asked_when")?.is_some() {
+                let guard = &function.name;
+                text.push_str(&format!("if !{guard}$asked($a{args}) || !{guard}$asked($b{args}) {{ return {lib}::End::NotAsked; }}"));
+            }
+            if matches!(&self.program.types[function.result].kind, Type::Tuple(parts) if parts.is_empty()) {
+                text.push_str(&format!("{operation}($a{args}); {operation}($b{args}); return $w.unit(); }}"));
+            } else {
+                text.push_str(&format!("let $left = {operation}($a{args}); let $right = {operation}($b{args});
+                    return $w.reply(&$left, &$right); }}"));
+            }
+        }
+        text.push_str(&format!("{lib}::End::NotAsked }}
+            fn {name}$edits($w: &mut {lib}::Words) {{ while $w.input() {{ let $a = {target} {{"));
+        let mut fields = String::new();
+        let mut vectors = false;
+        for field in &definition.fields {
+            let member = identifier_source(&field.name);
+            text.push_str(&format!("{member}: {lib}::member(&mut $w.inputs),"));
+            fields.push_str(&format!("$w.field(\"{member}\", &$a.{member});"));
+            if matches!(self.unnoticed_path(field.ty).unwrap().name.as_str(), "Vec" | "std::vec::Vec") { vectors = true; }
+        }
+        text.push_str("};");
+        written(out, &text, span)?;
+        if let Some(predicate) = self.unnoticed_condition(&definition.attrs, "valid")? {
+            written(out, "if !", span)?;
+            for token in predicate { out.push(token); }
+            written(out, "(&$a) { continue; }", span)?;
+        }
+        let (draw, args, show) = self.word_arguments(change.function, "inputs", &lib);
+        let guard = if change.conditions.is_empty() { String::new() } else {
+            format!("if !{name}$when0(&$a{args}) {{ continue; }}")
+        };
+        let exclusive = matches!(&self.program.types[edit.params[0].ty].kind, Type::Ref { mutable: true, .. });
+        let borrow = if exclusive { "&mut " } else { "&" };
+        let describe = format!("$w.start(\"{target}\"); {fields} $w.change(\"{call}\", {exclusive}); {show} $w.ready();");
+        let verdict = format!("{{ {lib}::Verdict::Unnoticed => {{}}
+            {lib}::Verdict::Noticed => {{ panic!(\"a client notices {call}\"); }}
+            {lib}::Verdict::TooFew => {{ panic!(\"too few trials for words after {call}\"); }} }}");
+        let search = format!("{lib}::words({}usize, {vectors}, \"{list}\", \"{call}\", {name}$edits", change.depth);
+        written(out, &format!("{draw} {guard}
+            let mut $b: {target} = {lib}::again(&$a);
+            if $w.tracing() {{ {describe} }}
+            {call}({borrow}$b{args});
+            if $w.visit(&$a, &$b, {name}$step) {{ {describe} $w.client(&$a, &$b, {name}$step); }}
+        }} }}
+        #[test] fn {name}$words$unnoticed() {{ match {search}, None, false) {verdict} }}
+        fn {name}$words$unnoticed$report($out: Stdout, $arguments: Arguments) {{
+            match {search}, Some($out), false) {verdict} }}
+        fn {name}$words$unnoticed$trace($out: Stdout, $arguments: Arguments) {{
+            {search}, Some($out), true); }}"), span)
+    }
+
     /// Append the tests that this module's moves ask for.
     pub(super) fn write_unnoticed(&mut self, items: &mut Vec<Item>) -> Result<(), Diagnostic> {
         if self.probing || self.declaration_probe { return Ok(()); }
@@ -374,7 +488,7 @@ impl Parser {
         let mut questions: Vec<Question> = Vec::new();
         for (index, change) in moves.iter().enumerate() {
             for asked in &change.asked {
-                let function = self.unnoticed_question(&items[..], asked, change.target)?;
+                let function = asked.function;
                 let mut known = None;
                 for (at, question) in questions.iter().enumerate() { if question.function == function { known = Some(at); } }
                 let at = match known {
@@ -384,10 +498,7 @@ impl Parser {
                         questions.len() - 1usize
                     }
                 };
-                if questions[at].moves.iter().any(|entry: &(usize, Option<usize>)| entry.0 == index) {
-                    return Err(refusal(asked.span, &format!("{} is listed twice", asked.name)));
-                }
-                questions[at].moves.push((index, asked.condition));
+                if change.depth == 0usize { questions[at].moves.push((index, asked.condition)); }
             }
         }
         let root = self.program.generated_library_root(self.scope);
@@ -409,9 +520,12 @@ impl Parser {
             if let Some(condition) = self.unnoticed_condition(&function.attrs, "asked_when")? {
                 self.unnoticed_write_condition(&mut out, &format!("{}$asked", function.name), question.function, &condition[..])?;
             }
-            self.unnoticed_write_question(&mut out, question, &moves[..], root)?;
+            if !question.moves.is_empty() { self.unnoticed_write_question(&mut out, question, &moves[..], root)?; }
         }
-        let span = questions[0usize].span;
+        for change in &moves {
+            if change.depth != 0usize { self.unnoticed_write_words(&mut out, change, root)?; }
+        }
+        let span = moves[0usize].asked[0usize].span;
         out.push(Token { kind: TokenKind::End, text: String::new(), literal_spelling: String::new(), span, origin: span, context: 0usize });
         let tokens = std::mem::replace(&mut self.tokens, out);
         let documentation = std::mem::replace(&mut self.documentation, BTreeMap::new());

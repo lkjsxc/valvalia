@@ -1,0 +1,45 @@
+// expect: value 111111111
+// witness: {}
+// A call's plain arguments decide its types before the body of a closure
+// literal does, wherever the literal stands among them.
+use std::ops::Deref;
+
+struct Inner(u64);
+struct Outer(Inner);
+impl Deref for Outer {
+    type Target = Inner;
+    fn deref(&self) -> &Inner { &self.0 }
+}
+trait Name { fn name(&self) -> u64; }
+impl Name for Inner { fn name(&self) -> u64 { 1 } }
+impl Name for Outer { fn name(&self) -> u64 { 2 } }
+
+fn read(inner: &Inner) -> u64 { inner.0 }
+fn before<U: Name>(f: impl Fn(&U) -> u64, value: &U) -> u64 { f(value) * 10 + value.name() }
+fn after<U: Name>(value: &U, f: impl Fn(&U) -> u64) -> u64 { f(value) * 10 + value.name() }
+fn both<U: Name>(f: impl Fn(&U) -> u64, g: impl Fn(&U) -> u64, value: &U) -> u64 {
+    (f(value) + g(value)) * 10 + value.name()
+}
+struct Caller;
+impl Caller {
+    fn before<U: Name>(&self, f: impl Fn(&U) -> u64, value: &U) -> u64 { f(value) * 10 + value.name() }
+    fn after<U: Name>(&self, value: &U, f: impl Fn(&U) -> u64) -> u64 { f(value) * 10 + value.name() }
+}
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let outer = Outer(Inner(5));
+    if before(|value| read(value), &outer) == 52 { score += 1; }
+    if after(&outer, |value| read(value)) == 52 { score += 10; }
+    if before(|value| { let kept = value; read(kept) }, &outer) == 52 { score += 100; }
+    let named = &outer;
+    if before(|value| read(value), named) == 52 { score += 1000; }
+    if both(|value| read(value), |value| value.0.0, &outer) == 102 { score += 10000; }
+    if Caller.before(|value| read(value), &outer) == 52 { score += 100000; }
+    if Caller.after(&outer, |value| read(value)) == 52 { score += 1000000; }
+    // A literal inside a literal waits for its own call only.
+    if before(|value| before(|inner| read(inner), value), &outer) == 522 { score += 10000000; }
+    // A function item is a plain argument: it fixes the type first.
+    if before(read, &outer) == 51 { score += 100000000; }
+    score
+}

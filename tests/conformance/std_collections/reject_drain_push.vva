@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0499"}
+// The result of drain still lends the vector.
+pub fn probe() -> usize {
+    let mut v = vec![1i64, 2, 3];
+    let removed = v.drain(..1);
+    v.push(4);
+    removed.count() + v.len()
+}

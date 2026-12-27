@@ -286,6 +286,8 @@ pub struct Trait {
     pub generics: Vec<GenericParam>,
     pub predicates: Vec<WherePredicate>,
     pub bounds: Vec<TypeId>,
+    /// The 'static written among the bounds. It is a region obligation, not a parent.
+    pub statics: Vec<TypeId>,
     pub methods: Vec<usize>,
     pub associated: Vec<AssociatedType>,
     pub constants: Vec<AssociatedConstant>,
@@ -526,8 +528,9 @@ pub enum Expr {
         separator: String,
     },
     Try(ExprId),
-    /// A source obligation introduced by let-else expansion.
-    Diverge(ExprId),
+    /// The else of an `if let` or a let-else. The temporaries of the tested
+    /// value end before it runs. The else of a let-else must diverge.
+    Otherwise { value: ExprId, diverges: bool },
     /// `label` names the loop or block `value`, or is the target of the break
     /// or continue `value`. It keeps the syntax context of its written token.
     Labeled {
@@ -715,6 +718,19 @@ impl Default for BuildConfiguration {
     fn default() -> Self { Self { debug_assertions: true, doctest: false, doc: false, test: false } }
 }
 
+/// A finite family has a world parameter after its authored inputs and
+/// an additional private candidate parameter for a uniform choice.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Across {
+    pub count: usize,
+    pub choices: Option<usize>,
+    pub select: bool,
+}
+
+impl Across {
+    pub fn hidden(&self) -> usize { if self.choices.is_some() { 2usize } else { 1usize } }
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Program {
     pub configuration: BuildConfiguration,
@@ -752,6 +768,8 @@ pub struct Program {
     /// Resolved only. Keys are nominal struct and free function identities.
     pub record_orders: std::collections::BTreeMap<usize, usize>,
     pub record_results: std::collections::BTreeMap<usize, usize>,
+    /// Resolved only. A family is identified by its free function.
+    pub across: std::collections::BTreeMap<usize, Across>,
     /// Resolved only. A copied function keeps the template it came from.
     pub reflected: std::collections::BTreeMap<usize, usize>,
     /// Resolved only. Lifetime parameters leave a trait's generics, and the
@@ -797,7 +815,7 @@ impl Program {
     pub(crate) fn staged(&self, index: usize) -> bool {
         let f = &self.functions[index];
         !f.type_results.is_empty() || !f.comptime.is_empty() || self.record_results.contains_key(&index)
-            || f.attrs.iter().any(|attr| attr.name == "$project")
+            || self.across.contains_key(&index) || f.attrs.iter().any(|attr| attr.name == "$project")
     }
 
     pub fn core_prelude(&self, scope: ModuleId) -> bool {

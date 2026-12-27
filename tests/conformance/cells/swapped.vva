@@ -1,0 +1,11 @@
+// expect: value 42
+// witness: {}
+use std::cell::{Cell, RefCell};
+pub fn probe() -> usize {
+    let (left, right) = (Cell::new(1), Cell::new(2));
+    left.swap(&right);
+    left.swap(&left);
+    let (few, many) = (RefCell::new(vec!["a".to_string()]), RefCell::new(Vec::new()));
+    few.swap(&many);
+    if left.get() == 2 && right.get() == 1 && few.borrow().is_empty() && many.borrow()[0] == "a" { 42 } else { 0 }
+}

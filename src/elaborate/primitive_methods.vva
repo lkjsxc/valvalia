@@ -283,6 +283,7 @@ impl Builder<'_, '_> {
         let mut ambiguous = false;
         let mut source_inherent = None;
         let mut unresolved_rank: Option<usize> = None;
+        let mut open: Option<(usize, a::Diagnostic)> = None;
         let mut variants = Vec::new();
         for depth in 0..owners.len() {
             variants.push((owners[depth], depth, None));
@@ -337,9 +338,13 @@ impl Builder<'_, '_> {
                         continue;
                     }
                     if let Err(problem) = self.compiler.implementation_bounds(index, &application) {
+                        let missing = self.compiler.open_library_problem(index, &application, &problem, name, span);
                         // Equations from this application cannot authorize a different tier.
                         if let Some(inferred) = self.inferred.method_applications.get(&expression) {
-                            if inferred.implementation == index && inferred.method == candidate { return Err(problem); }
+                            if inferred.implementation == index && inferred.method == candidate { return Err(missing.unwrap_or(problem)); }
+                        }
+                        if let Some(missing) = missing {
+                            if !canonical && open.as_ref().is_none_or(|earlier| candidate_rank < earlier.0) { open = Some((candidate_rank, missing)); }
                         }
                         continue;
                     }
@@ -374,6 +379,10 @@ impl Builder<'_, '_> {
             }
         }
         let winning_rank = match &selected { Some((rank, _, _, _)) => *rank, None => inherent_rank };
+        // Rust may have the implementation that only the library rules out.
+        if let Some((rank, problem)) = open {
+            if rank <= winning_rank { return Err(problem); }
+        }
         if let Some(rank) = unresolved_rank {
             if rank <= winning_rank {
                 return Err(err(span, "E_TYPE", if owned_dyn {

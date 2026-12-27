@@ -1,0 +1,10 @@
+// expect: value 4
+// witness: {}
+// Computing a later key may still read the slice and replace a different local.
+pub fn probe() -> i32 {
+    let a = [[1, 2], [3, 4]];
+    let c = [[7, 8]];
+    let s: &[[i32; 2]] = &a;
+    let mut other: &[[i32; 2]] = &c;
+    s[1][{ other = s; other.len() - 1 }]
+}

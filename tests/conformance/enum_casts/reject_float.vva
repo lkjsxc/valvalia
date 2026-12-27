@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0606"}
+enum Plain { First, Second }
+pub fn probe() -> usize { let number = Plain::Second as f64; if number == 1.0 { 1 } else { 0 } }

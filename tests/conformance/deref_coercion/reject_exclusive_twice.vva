@@ -1,0 +1,16 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// Each coercion borrows the whole owner, so there is one mutable way at a time.
+use std::ops::{Deref, DerefMut};
+struct Pair { left: u64, right: u64 }
+struct Wrap(Pair);
+impl Deref for Wrap { type Target = Pair; fn deref(&self) -> &Pair { &self.0 } }
+impl DerefMut for Wrap { fn deref_mut(&mut self) -> &mut Pair { &mut self.0 } }
+pub fn probe() -> u64 {
+    let mut wrap = Wrap(Pair { left: 1, right: 2 });
+    let first: &mut Pair = &mut wrap;
+    let second: &mut Pair = &mut wrap;
+    first.left += 1;
+    second.right += 1;
+    wrap.0.left
+}

@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+struct Pair<T>(T, T);
+trait Size { fn size(&self) -> usize; }
+impl<T: 'static> Size for Pair<T> { fn size(&self) -> usize { 2 } }
+fn need<S: Size>(value: &S) -> usize { value.size() }
+fn pass<T>(pair: &Pair<T>) -> usize { need(pair) }
+fn main() -> usize { pass(&Pair(1u8, 2)) }

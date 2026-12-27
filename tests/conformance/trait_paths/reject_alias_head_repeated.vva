@@ -1,0 +1,7 @@
+// expect: reject E_TYPE 7
+// witness: {"rustCode":"E0308"}
+// Both places of the alias hold one type.
+struct Holder<T> { item: T }
+impl<T> Holder<T> { fn new(item: T) -> Self { Self { item } } }
+type Same<T> = Holder<(T, T)>;
+pub fn probe() -> i64 { let word = 2u16; Same::new((1i64, word)).item.0 }

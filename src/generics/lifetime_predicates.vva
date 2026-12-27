@@ -120,6 +120,15 @@ pub(super) fn method_contract(
     source: &Program, actual: &Function, expected: &Function,
     actual_outer: &[GenericParam], expected_outer: &[GenericParam],
 ) -> Result<(), Diagnostic> {
+    // Neither side may ask more of a type than a call through the other shows.
+    for index in 0usize..actual.generics.len() {
+        if actual.generics[index].lifetime || expected.generics[index].lifetime { continue; }
+        let written = type_outlives::static_bound(source, &actual.generics[index]);
+        if written.is_some() != type_outlives::static_bound(source, &expected.generics[index]).is_some() {
+            return Err(Diagnostic::new(written.unwrap_or(actual.generics[index].span), "E_TRAIT",
+                "implementation method 'static bounds differ from trait signature"));
+        }
+    }
     let bounded = actual.generics.iter().any(|parameter| parameter.lifetime && !parameter.bounds.is_empty())
         || expected.generics.iter().any(|parameter| parameter.lifetime && !parameter.bounds.is_empty());
     if !bounded { return Ok(()); }

@@ -487,6 +487,7 @@ impl Compiler<'_> {
                 index += 1;
             }
         }
+        self.static_item(source, &substitutions, span)?;
         let target = self.instantiate_call(source, substitutions)?;
         // A direct returned reference may have a legacy broad parameter
         // contract. Express the same bound with a leaf so ordinary body
@@ -1621,7 +1622,7 @@ impl Builder<'_, '_> {
                 return_annotated: declared_result.is_some(),
                 scoped_body: super::scoped_locals::Body::default(),
                 typed_bindings: Vec::new(),
-                promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize,
+                promoted: BTreeSet::new(), lasting: BTreeSet::new(), extended: BTreeSet::new(), initializer_start: 0usize, enclosing: Vec::new(),
                 sub: entry.substitutions.clone(),
                 bindings,
                 guard_aliases: BTreeMap::new(),
@@ -1633,9 +1634,9 @@ impl Builder<'_, '_> {
                 const_calls: BTreeMap::new(),
                 const_constructors: BTreeSet::new(),
                 carriers: BTreeMap::new(),
-                dependents: BTreeMap::new(), narrowed: BTreeMap::new(),
+                dependents: BTreeMap::new(), narrowed: BTreeMap::new(), exclusive: None,
                 assignment_types: BTreeMap::new(),
-                range_borrows: BTreeMap::new(),
+                range_borrows: BTreeMap::new(), index_calls: BTreeMap::new(),
                 inferred: self.inferred.clone(),
                 written: live.clone(),
                 definite_live: live.clone(),
@@ -1808,7 +1809,9 @@ impl Builder<'_, '_> {
             }
             scoped_body.remap_places(&remap)?;
         }
-        super::array_drop_order::refuse_optional_drop(&self.compiler.types, &function)?;
+        super::array_drop_order::refuse_optional_drop(self.compiler, &function)?;
+        let moved = super::array_drop_order::lower(self.compiler, &mut function);
+        scoped_body.move_positions(&moved, &function.body);
         scoped_body.environment = Some(crate::check::scoped::Environment {
             prefix: if kind == Kind::Once {
                 Vec::new()
@@ -1817,7 +1820,12 @@ impl Builder<'_, '_> {
             },
         });
         scoped_body.source_scope = Some(entry.source_function);
-        function.return_source = self.compiler.callable_return_source(&function, span)?;
+        // A written static result excludes every captured or argument
+        // origin, even if the caller would use the result only briefly.
+        let fixed = declared_result.is_some_and(|ty| super::static_values::declared(self.compiler.source, ty));
+        function.return_source = if fixed { Some(ir::ReturnSource::Static) } else {
+            self.compiler.callable_return_source(&function, span)?
+        };
         let index = self.compiler.register_closure_function(function, span)?;
         self.compiler.scoped_bodies.insert(index, scoped_body);
         self.compiler.closures.checked_functions.insert(index);
@@ -1832,6 +1840,12 @@ impl Builder<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// A reference that a call returns converts like any other operand.
+    fn both_references(&self, declared: usize, result: usize) -> bool {
+        matches!(self.compiler.types[declared].kind, ir::TypeKind::Ref { .. })
+            && matches!(self.compiler.types[result].kind, ir::TypeKind::Ref { .. })
     }
 
     pub(super) fn callable_call(
@@ -1854,7 +1868,7 @@ impl Builder<'_, '_> {
             if args.len() != params.len() {
                 return Err(err(span, "E_TYPE", "callable argument count differs"));
             }
-            if expected.is_some_and(|ty| ty != result) {
+            if expected.is_some_and(|ty| ty != result && !self.both_references(ty, result)) {
                 return Err(err(span, "E_TYPE", "callable result type differs"));
             }
             let receiver = self.borrow(erased_place, false, span.line)?;
@@ -1907,7 +1921,7 @@ impl Builder<'_, '_> {
         if args.len() != signature.arguments.len() {
             return Err(err(span, "E_TYPE", "callable argument count differs"));
         }
-        if expected.is_some_and(|ty| ty != signature.result) {
+        if expected.is_some_and(|ty| ty != signature.result && !self.both_references(ty, signature.result)) {
             return Err(err(span, "E_TYPE", "callable result type differs"));
         }
         let receiver = match requested {

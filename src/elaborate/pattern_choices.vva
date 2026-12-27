@@ -106,7 +106,7 @@ impl Builder<'_, '_> {
                         pending.push(*child);
                     }
                 }
-                PatternKind::Literal(_) | PatternKind::Range(_) => {
+                PatternKind::Literal(_) | PatternKind::Range(_) | PatternKind::FloatRange { .. } => {
                     let index = slots.len();
                     slots.insert(id, index);
                 }
@@ -162,7 +162,7 @@ impl Builder<'_, '_> {
                 PatternKind::Any | PatternKind::Bind { .. } => {
                     self.pattern_scalar(ir::BOOL, 1, line)
                 }
-                PatternKind::Literal(_) | PatternKind::Range(_) => {
+                PatternKind::Literal(_) | PatternKind::Range(_) | PatternKind::FloatRange { .. } => {
                     self.cached_test(&cache, id, line)?
                 }
                 PatternKind::Deref(inner) | PatternKind::At { inner, .. } => self.cached_possible(&cache, *inner, line)?,
@@ -206,7 +206,7 @@ impl Builder<'_, '_> {
         let node = &plan.nodes[id];
         let line = node.span.line;
         match &node.kind {
-            PatternKind::Literal(_) | PatternKind::Range(_) => {
+            PatternKind::Literal(_) | PatternKind::Range(_) | PatternKind::FloatRange { .. } => {
                 let value = self.pattern_condition(plan, id, place)?;
                 self.cache_test(cache, id, value, line);
             }
@@ -309,7 +309,7 @@ impl Builder<'_, '_> {
             PatternKind::Any | PatternKind::Bind { .. } => {
                 Ok(self.pattern_scalar(ir::BOOL, 1, line))
             }
-            PatternKind::Literal(_) | PatternKind::Range(_) => self.cached_test(cache, id, line),
+            PatternKind::Literal(_) | PatternKind::Range(_) | PatternKind::FloatRange { .. } => self.cached_test(cache, id, line),
             PatternKind::Deref(inner) | PatternKind::At { inner, .. } => {
                 self.cached_pattern_condition(plan, *inner, cache, choices)
             }

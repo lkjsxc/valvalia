@@ -1,0 +1,29 @@
+// expect: value 0
+// witness: {}
+// A reference has an order of its own: max, min and clamp take it by value and
+// give one of the references back.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Mark(i64);
+trait Other { fn max(&self, _other: &Self) -> i64; }
+impl Other for u8 { fn max(&self, _other: &u8) -> i64 { 9 } }
+fn later<'a, T: Ord>(first: &'a T, second: &'a T) -> &'a T { first.max(second) }
+fn longest<'a>(words: &'a [String]) -> &'a String {
+    let mut best = &words[0];
+    for word in words.iter() { best = best.max(word); }
+    best
+}
+fn bound<T: Ord + Other>(first: &T, second: &T) -> i64 { first.max(second) }
+pub fn probe() -> usize {
+    let (low, high) = (&3i64, &5i64);
+    if *low.max(high) != 5 || *low.min(high) != 3 || *(&9i64).clamp(low, high) != 5 { return 1; }
+    let (first, second) = (Mark(1), Mark(2));
+    if later(&first, &second).0 != 2 || (&first).min(&second).0 != 1 { return 2; }
+    if longest(&["b".to_string(), "c".to_string(), "a".to_string()]).as_str() != "c" { return 3; }
+    if "a".max("b") != "b" { return 4; }
+    let (mut left, mut right) = (4i64, 6i64);
+    *(&mut left).max(&mut right) += 1;
+    if left != 4 || right != 7 { return 5; }
+    if bound(&1u8, &2) != 9 { return 6; }
+    if (&2.5f64).max(1.5) != 2.5 { return 7; }
+    0
+}

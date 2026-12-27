@@ -630,6 +630,7 @@ impl Compiler<'_> {
             let mut named = Vec::new();
             for (index, other) in &inputs {
                 if parameter == index && leaf.path == other.path { continue; }
+                if self.only_lends(self.leaf_type(locals[*index].ty, &other.path), self.leaf_type(locals[*parameter].ty, &leaf.path)) { continue; }
                 // A view inside the old referent is a new view only if it
                 // leads to one of the same type, as a list node leads to the
                 // next. A parser's tokens do not become a token's text.
@@ -1102,6 +1103,17 @@ impl Compiler<'_> {
         self.conceals(storage) || self.leads_to(Some(storage), Some(to))
     }
 
+    /// A library iterator over removed elements holds a `&Lent` for the owner that it
+    /// keeps lent. No program can name that type, so no other view comes from there.
+    fn only_lends(&self, from: Option<usize>, to: Option<usize>) -> bool {
+        let lends = |ty: Option<usize>| -> bool {
+            let Some(ty) = ty else { return false; };
+            let ir::TypeKind::Ref { inner, .. } = self.types[ty].kind else { return false; };
+            self.applications.get(&inner).is_some_and(|(name, _)| name.as_str() == "$std::sequence::Lent")
+        };
+        lends(from) && !lends(to)
+    }
+
     fn return_label_matches(&self, source_index: usize, input: &Label, output: &Label) -> bool {
         if self.names_region(source_index, input, output) { return true; }
         if self.label_outlives(source_index, input, output) { return true; }
@@ -1450,6 +1462,8 @@ impl Compiler<'_> {
                         if !member && !self.return_label_matches(source_index, input, label) { continue; }
                         let named = member || self.names_region(source_index, input, label);
                         for candidate in candidates {
+                            if self.only_lends(self.leaf_type(locals[candidate.input.index].ty, &candidate.input.projections),
+                                self.leaf_type(result, &leaf.path)) { continue; }
                             if !named && !self.holds(self.leaf_type(locals[candidate.input.index].ty, &candidate.input.projections),
                                 self.leaf_type(result, &leaf.path)) { continue; }
                             if (!exact || candidate.transport) && (!leaf.mutable || candidate.mutable) {
@@ -1688,6 +1702,8 @@ impl Compiler<'_> {
                     if !member && !self.return_label_matches(source_index, input, &leaf.label) { continue; }
                     let named = member || self.names_region(source_index, input, &leaf.label);
                     for candidate in candidates {
+                        if self.only_lends(self.leaf_type(locals[candidate.input.index].ty, &candidate.input.projections),
+                            self.leaf_type(result, &leaf.path)) { continue; }
                         if !named && !self.holds(self.leaf_type(locals[candidate.input.index].ty, &candidate.input.projections),
                             self.leaf_type(result, &leaf.path)) { continue; }
                         if (!family || candidate.transport) && (!leaf.mutable || candidate.mutable)
@@ -1756,6 +1772,7 @@ impl Compiler<'_> {
                                 continue;
                             }
                         }
+                        if self.only_lends(self.leaf_type(locals[candidate.input.index].ty, &candidate.input.projections), shown) { continue; }
                         if !leaf.mutable && candidate.mutable && families.withholds(label) { continue; }
                         let (supplied, ties) = match &members {
                             Some(members) => {

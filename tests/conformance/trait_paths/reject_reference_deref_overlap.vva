@@ -1,0 +1,10 @@
+// expect: reject E_TRAIT
+// witness: {"rustCode":"E0119"}
+// The library implements Deref for every reference.
+use std::ops::Deref;
+struct Number { value: i64 }
+impl<'a> Deref for &'a Number {
+    type Target = i64;
+    fn deref(&self) -> &i64 { &self.value }
+}
+pub fn probe() -> i64 { let number = Number { value: 42 }; let reference = &number; *<&Number as Deref>::deref(&reference) }

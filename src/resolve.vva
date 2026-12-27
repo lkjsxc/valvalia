@@ -1,4 +1,5 @@
 //! Module and declaration identity. Later phases consume resolved paths, never bare-name guesses.
+mod alias_heads;
 mod associated_constants;
 mod block_items;
 pub(crate) mod constants;
@@ -17,6 +18,7 @@ mod primitive_limits;
 pub(crate) mod reflection;
 mod suspend;
 mod library_crates;
+mod nominal_self;
 use crate::ast::*;
 use crate::names::qualified;
 use block_items::{ItemBoundary, ValueContexts};
@@ -1054,7 +1056,7 @@ impl<'a> Resolver<'a> {
                 current = module;
                 let owner = &self.program.scopes[current].path;
                 if matches!(owner.as_str(), "$std" | "$std::core" | "$std::alloc"
-                    | "$std::alloc::vec" | "$std::alloc::boxed") {
+                    | "$std::vec" | "$std::boxed" | "$std::alloc::vec" | "$std::alloc::boxed") {
                     if let Some(intrinsic) = library_intrinsic(owner, &join_parts(&parts[at..])) {
                         return Ok(Some(intrinsic));
                     }
@@ -1462,8 +1464,8 @@ impl<'a> Resolver<'a> {
             }
             if let Some(target) = target {
                 let container = match self.program.scopes[target].path.as_str() {
-                    "$std::alloc::vec" => Some("Vec"),
-                    "$std::alloc::boxed" => Some("Box"),
+                    "$std::vec" | "$std::alloc::vec" => Some("Vec"),
+                    "$std::boxed" | "$std::alloc::boxed" => Some("Box"),
                     _ => None,
                 };
                 if let Some(name) = container {
@@ -1604,6 +1606,7 @@ fn resolve_names(source: &Program, demand: bool) -> Result<(Program, constants::
     let resolver = Resolver::new(source)?;
     let mut result = source.clone();
     bind_lexical_scopes(&mut result);
+    nominal_self::expand(&mut result);
     resolve_nodes(&mut result, &resolver)?;
     resolver.bind_block_item_names(&mut result);
     let mut staged = false;
@@ -1620,10 +1623,49 @@ fn resolve_names(source: &Program, demand: bool) -> Result<(Program, constants::
         .expect("unresolved source has indexed owners");
     result.resolved = true;
     header_projections::replace(&mut result)?;
+    prepare_across(&mut result)?;
     trait_lifetimes::separate(&mut result)?;
     trait_regions::annotate(&mut result)?;
     let found = if demand { constants::demand(&result, &resolver)? } else { constants::Demand::default() };
     Ok((result, found))
+}
+
+pub(crate) fn prepare_across(program: &mut Program) -> Result<()> {
+    for (index, f) in program.functions.iter().enumerate() {
+        let Some(attr) = f.attrs.iter().find(|attr| attr.name == "$across") else { continue; };
+        if !f.const_qualified || program.function_owners[index] != FunctionOwner::Free {
+            return Err(Diagnostic::new(attr.span, "E_STAGE", "across requires a free const fn"));
+        }
+        for param in &f.params {
+            if !matches!(&program.types[param.ty].kind, Type::Path(p) if p.name == "usize"
+                && p.declaration.is_none() && p.qualification.is_none() && p.args.is_empty() && p.bindings.is_empty()) {
+                return Err(Diagnostic::new(param.span, "E_STAGE", "across requires usize inputs"));
+            }
+        }
+        let Some(body) = f.body else { return Err(Diagnostic::new(attr.span, "E_STAGE", "across requires a body")); };
+        for id in walk::block_expressions(program, body) {
+            if matches!(program.exprs[id].kind, Expr::Return(_)) {
+                return Err(Diagnostic::new(program.exprs[id].span, "E_STAGE", "use the tail expression of an across body instead of return"));
+            }
+        }
+        if attr.args.len() != 4usize || !matches!(attr.args[0].as_str(), "type" | "usize") {
+            return Err(Diagnostic::new(attr.span, "E_STAGE", "invalid across declaration"));
+        }
+        let count = attr.args[1].as_str().parse::<usize>()
+            .map_err(|_| Diagnostic::new(attr.span, "E_STAGE", "invalid across bound"))?;
+        let choices = if attr.args[2].is_empty() { None } else {
+            Some(attr.args[2].as_str().parse::<usize>()
+                .map_err(|_| Diagnostic::new(attr.span, "E_STAGE", "invalid choose bound"))?)
+        };
+        if count == 0usize || choices == Some(0usize) {
+            return Err(Diagnostic::new(attr.span, "E_WORLD_EMPTY", "across requires nonempty ranges"));
+        }
+        if count > 4096usize / choices.unwrap_or(1usize) {
+            return Err(Diagnostic::new(attr.span, "E_CONST_EVAL", "across exceeds 4096 world and candidate pairs"));
+        }
+        program.across.insert(index, Across { count, choices, select: attr.args[0] == "type" });
+    }
+    Ok(())
 }
 
 impl Resolver<'_> {
@@ -1758,7 +1800,44 @@ impl Resolver<'_> {
     }
 }
 
+// Syntax can generate a candidate implementation from a final component.
+// Authenticate each written derive path before recording its short name.
+fn resolve_derives(resolver: &Resolver<'_>, scope: ModuleId, attrs: &mut [Attribute]) -> Result<()> {
+    for entry in 0usize..attrs.len() {
+        let attr = &mut attrs[entry];
+        if attr.name != "derive" { continue; }
+        for index in 0usize..attr.args.len() {
+            let path = &attr.args[index];
+            let Some(at) = path.rfind("::") else { continue; };
+            let name = path[at + 2usize..].to_string();
+            let written = semantic_type_path(resolver, scope, path, attr.span)?;
+            let valid = match name.as_str() {
+                "Default" | "Debug" | "Hash" => {
+                    let module = match name.as_str() { "Default" => "prelude", "Debug" => "fmt", _ => "hash" };
+                    let standard = resolver.library_type(module, &name, attr.span)?;
+                    written.declaration.is_some() && written.declaration == standard.declaration
+                }
+                "Copy" | "Clone" | "PartialEq" | "Eq" | "PartialOrd" | "Ord" =>
+                    written.declaration.is_none() && written.name == name,
+                _ => false,
+            };
+            if !valid {
+                return Err(Diagnostic::new(attr.span, "E_TRAIT", &format!("derive {path} requires the standard {name} trait")));
+            }
+            attr.args[index] = name;
+        }
+    }
+    Ok(())
+}
+
 fn resolve_nodes(result: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
+    for declaration in &resolver.declarations {
+        match declaration.item {
+            Item::Struct(index) => resolve_derives(resolver, declaration.scope, &mut result.structs[index].attrs)?,
+            Item::Enum(index) => resolve_derives(resolver, declaration.scope, &mut result.enums[index].attrs)?,
+            _ => {}
+        }
+    }
     // Validate the written owner before paths are flattened or any constructor
     // bypasses ordinary call selection. Modules never own generic arguments.
     for (argument, (owner, terminal)) in &result.value_argument_lists {
@@ -1851,6 +1930,7 @@ fn resolve_nodes(result: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
             }
         }
     }
+    if !result.resolved { alias_heads::expand(result, resolver); }
     patterns::resolve(result, resolver)?;
     // Expression paths select locals and block imports together during elaboration.
     for id in 0..result.exprs.len() {
@@ -2123,7 +2203,11 @@ impl Resolver<'_> {
         // A no_std crate has the methods of the core prelude only.
         let core_only = self.core_prelude(scope);
         self.trait_names.get(&(*prelude, declaration)).is_some_and(|names|
-            names.iter().any(|name| !core_only || core_prelude_name(name.as_str())))
+            // The library implements part of the core iterator method set
+            // on extension traits. Only the methods belong in this prelude.
+            names.iter().any(|name| !core_only || core_prelude_name(name.as_str())
+                || matches!(name.as_str(), "IterSource" | "SliceIterMut"
+                    | "IteratorExt" | "DoubleEndedIteratorExt" | "IteratorAggregate")))
     }
     /// Declarations reachable by ordinary paths from this unit's siblings.
     /// Walk resolved bindings so aliases and public globs can expose an item

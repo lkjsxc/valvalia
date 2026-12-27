@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0499"}
+// The result of drain still lends the String.
+pub fn probe() -> usize {
+    let mut s = String::from("abc");
+    let removed = s.drain(..1);
+    s.push('d');
+    removed.count() + s.len()
+}

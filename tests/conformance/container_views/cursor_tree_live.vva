@@ -1,4 +1,4 @@
-// expect: reject E_BORROW
+// expect: reject E_BORROW 11
 struct Tree<'a> { text: &'a str, kids: Vec<Tree<'a>> }
 struct Walk<'a> { cur: &'a Tree<'a> }
 impl<'a> Walk<'a> { fn down(&mut self) { self.cur = &self.cur.kids[0]; } }

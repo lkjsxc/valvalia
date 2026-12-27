@@ -5,6 +5,7 @@ mod hash;
 mod unnoticed;
 pub(crate) mod parse_cache;
 pub(crate) mod comptime;
+mod across;
 pub(crate) mod let_chain;
 pub(crate) mod destructure;
 pub(crate) mod suspend;
@@ -2021,6 +2022,23 @@ impl Parser {
         }
         Ok(())
     }
+    // Use the token range so that commas delimit whole paths, including in
+    // selected cfg_attr payloads. Keep the written owner until resolution.
+    fn derive_paths(&mut self, start: usize, end: usize) -> Result<Vec<String>, Diagnostic> {
+        self.at = start;
+        let mut paths = Vec::new();
+        while self.at < end {
+            let mut path = if self.take("::") { "::".to_string() } else { String::new() };
+            path.push_str(&self.ident()?);
+            while self.take("::") {
+                path.push_str("::");
+                path.push_str(&self.ident()?);
+            }
+            paths.push(path);
+            if self.at < end { self.expect(",")?; }
+        }
+        Ok(paths)
+    }
     fn attrs(&mut self, allow_inner: bool) -> Result<Vec<Attribute>, Diagnostic> {
         let at_start = self.at == 0usize;
         let mut attrs = Vec::new();
@@ -2084,8 +2102,19 @@ impl Parser {
                 self.admit_attribute(input, *inner && at_start)?;
             }
             let after = self.at;
+            let mut outer = 0usize;
             for (input, inner) in selected {
                 if !inner && !enabled { continue; }
+                if !inner {
+                    if input.attribute.name == "derive" {
+                        if let Some((start, end)) = input.arguments {
+                            let paths = self.derive_paths(start, end);
+                            self.at = after;
+                            attrs[outer].args = paths?;
+                        }
+                    }
+                    outer += 1usize;
+                }
                 if !inner && lint_attribute(&input.attribute.name) {
                     self.program.attrs.push(input.attribute.clone());
                 }
@@ -3654,7 +3683,7 @@ impl Parser {
         }
         Ok(value)
     }
-    fn function(&mut self, attrs: Vec<Attribute>, public: Visibility, require_body: bool) -> Result<usize, Diagnostic> {
+    fn function(&mut self, mut attrs: Vec<Attribute>, public: Visibility, require_body: bool) -> Result<usize, Diagnostic> {
         let mut bounded = false;
         for attribute in &attrs {
             if attribute.name == "drop_authority" {
@@ -3760,7 +3789,7 @@ impl Parser {
         self.expect(")")?;
         let arrow = self.take("->");
         let type_result = arrow && self.is("type");
-        let result = if type_result {
+        let mut result = if type_result {
             let site = self.token().span;
             if !const_qualified { return Err(Diagnostic::new(site, "E_STAGE", "a type result requires a const fn")); }
             self.at += 1usize;
@@ -3772,7 +3801,15 @@ impl Parser {
         let fields = std::mem::replace(&mut self.fields, Vec::new());
         let previous_self = self.self_context;
         self.self_context = method_context;
-        let body = if self.take(";") { Ok(None) } else { self.block().map(|body: usize| -> Option<usize> { Some(body) }) };
+        let across = self.is("across");
+        let body = if across {
+            if !const_qualified || !generics.is_empty() || !patterns.is_empty() || !predicates.is_empty()
+                || !outlives.is_empty() || bounded || attrs.iter().any(|attr| specification_attribute(&attr.name)) {
+                return Err(Diagnostic::new(span, "E_STAGE", "across requires a plain const fn with usize inputs"));
+            }
+            self.across_body(&mut attrs, &mut params, type_result, &mut result)
+                .map(|body: usize| -> Option<usize> { Some(body) })
+        } else if self.take(";") { Ok(None) } else { self.block().map(|body: usize| -> Option<usize> { Some(body) }) };
         self.self_context = previous_self;
         self.fields = fields;
         let body = body?;
@@ -3813,7 +3850,7 @@ impl Parser {
                 }
             }
         }
-        let type_results = if type_result { self.selector(body, span)? } else { Vec::new() };
+        let type_results = if type_result && !across { self.selector(body, span)? } else { Vec::new() };
         let (body, template) = if comptime.is_empty() { (body, None) } else { (None, body) };
         let id = self.program.functions.len();
         if let Some(form) = self.program.impl_traits.get_mut(&result) {
@@ -3839,11 +3876,45 @@ impl Parser {
         if !patterns.is_empty() { self.program.function_patterns.insert(id, patterns); }
         Ok(id)
     }
+    fn field(&mut self, named: bool, staged: bool, position: usize, span: Span) -> Result<Field, Diagnostic> {
+        let public = self.visibility()?;
+        let name = if named {
+            let n = self.ident()?;
+            self.expect(":")?;
+            n
+        } else {
+            format!("{}", position)
+        };
+        let ty = if staged && self.is("type") { self.classifier()? } else { self.ty()? };
+        Ok(Field {
+            name,
+            ty,
+            public,
+            span: self.finish_span(span),
+        })
+    }
     fn fields(&mut self, named: bool, end: &str, staged: bool) -> Result<Vec<Field>, Diagnostic> {
         let mut fields = Vec::new();
         while !self.is(end) {
             let span = self.token().span;
             let attrs = self.attrs(false)?;
+            if !self.enabled(&attrs)? {
+                // Parse even disabled fields. Roll back speculative types, captures
+                // and token splits before numbering the next visible tuple field.
+                let saved = ParserCheckpoint::new(self);
+                let start = saved.at;
+                self.probing = true;
+                let result = self.field(named, staged, fields.len(), span);
+                let problem = self.diagnostics.get(saved.diagnostics).cloned();
+                let cursor = saved.restored_cursor(self);
+                saved.restore(self);
+                result?;
+                if let Some(problem) = problem { return Err(problem); }
+                self.at = cursor.ok_or_else(|| self.err("field must end at a complete token boundary"))?;
+                self.macro_carriers.push((start, self.at));
+                if !self.take(",") { break; }
+                continue;
+            }
             check_seal_placement(&attrs, false, false)?;
             for attr in attrs {
                 if specification_attribute(&attr.name) {
@@ -3853,29 +3924,9 @@ impl Parser {
                 if attr.name == "authority" || attr.name == "drop_authority" {
                     return Err(Diagnostic::new(attr.span, "E_AUTHORITY", "authority requires a function or implementation method"));
                 }
-                if attr.name == "cfg" {
-                    return Err(Diagnostic::new(
-                        attr.span,
-                        "E_UNSUPPORTED",
-                        "conditional fields are not supported; help: put #[cfg(...)] on the whole struct or enum declaration",
-                    ));
-                }
             }
-            let public = self.visibility()?;
-            let name = if named {
-                let n = self.ident()?;
-                self.expect(":")?;
-                n
-            } else {
-                format!("{}", fields.len())
-            };
-            let ty = if staged && self.is("type") { self.classifier()? } else { self.ty()? };
-            fields.push(Field {
-                name,
-                ty,
-                public,
-                span: self.finish_span(span),
-            });
+            let field = self.field(named, staged, fields.len(), span)?;
+            fields.push(field);
             if !self.take(",") {
                 break;
             }
@@ -4112,6 +4163,12 @@ impl Parser {
             };
             if own { bounds.extend_from_slice(&predicate.bounds); } else { predicates.push(predicate); }
         }
+        let mut statics = Vec::new();
+        let mut parents = Vec::new();
+        for bound in bounds {
+            if matches!(&self.program.types[bound].kind, Type::Path(path) if path.name == "'static") { statics.push(bound); }
+            else { parents.push(bound); }
+        }
         self.expect("{")?;
         let mut methods = Vec::new();
         let mut associated = Vec::new();
@@ -4137,7 +4194,8 @@ impl Parser {
             module: self.module.clone(),
             generics,
             predicates,
-            bounds,
+            bounds: parents,
+            statics,
             methods,
             associated,
             constants,
@@ -4599,7 +4657,7 @@ impl Parser {
                 let block = self.block()?;
                 let block_span = self.program.blocks[block].span;
                 let otherwise = self.add_expr(Expr::Block(block), block_span);
-                let otherwise = self.add_expr(Expr::Diverge(otherwise), block_span);
+                let otherwise = self.add_expr(Expr::Otherwise { value: otherwise, diverges: true }, block_span);
                 // A match produces exactly the bindings exported by the pattern.
                 // Generated tuple bindings do not repeat ref binding modes.
                 let deferred = self.macro_pattern_pending(pattern);
@@ -5243,6 +5301,8 @@ impl Parser {
                     let body = self.add_expr(Expr::Block(then_block), then_span);
                     let fallback =
                         otherwise.unwrap_or_else(|| self.add_expr(Expr::Tuple(Vec::new()), span));
+                    let fallback_span = self.program.exprs[fallback].span;
+                    let fallback = self.add_expr(Expr::Otherwise { value: fallback, diverges: false }, fallback_span);
                     let wild = self.add_pattern(Pattern::Wild, span);
                     Expr::Match {
                         value: condition,
@@ -5653,6 +5713,16 @@ impl Parser {
             if matches!(path.name.as_str(), "format" | "format_args" | "write" | "writeln") {
                 if separator != "," { return Err(Diagnostic::new(span, "E_FORMAT", "format arguments require comma separators")); }
                 self.normalize_format(&path.name, &mut args, span, format_origin)?;
+            }
+            if let Some(checked) = path.name.strip_prefix("debug_") {
+                // As in Rust, `if cfg!(debug_assertions) { assert!(..); }`: the
+                // operands are always checked and run only when it is on.
+                let check = Expr::Macro { name: checked.to_string(), args, separator };
+                let value = self.add_finished_expr(check, span);
+                let enabled = self.configuration().debug_assertions;
+                let condition = self.add_expr(Expr::Bool(enabled), span);
+                let then_block = self.chain_block(vec![Stmt::Expr { value, semicolon: true }], None, span);
+                return Ok(self.add_finished_expr(Expr::If { condition, then_block, otherwise: None }, span));
             }
             return Ok(self.add_finished_expr(
                 Expr::Macro {

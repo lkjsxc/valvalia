@@ -31,9 +31,42 @@ struct Site {
     saved: Vec<usize>,
     /// Locals that end here, latest first.
     ended: Vec<usize>,
+    /// Implicit shared borrows to take again from the restored locals.
+    renew: Vec<ir::Op>,
     line: usize,
     column: usize,
     file: Option<usize>,
+}
+
+/// A reservation exists only to keep a receiver stable through its operands.
+/// Moving the receiver into the continuation already does that while waiting.
+/// End the loan before the move and repeat the borrow before any further work.
+/// Only do this when the very same base and all its index values are saved.
+impl Site {
+    fn save(&mut self, saved: Vec<usize>, ended: Vec<usize>, reservations: &BTreeMap<usize, ir::Place>) {
+        self.ended = ended;
+        if reservations.is_empty() { self.saved = saved; return; }
+        for local in &saved {
+            if let Some(place) = reservations.get(local) {
+                let ready = saved.contains(&place.local) && place.projections.iter().all(|step| match step {
+                    ir::Projection::Index(index) => saved.contains(index),
+                    _ => true,
+                });
+                if ready {
+                    self.ended.push(*local);
+                    self.renew.push(ir::Op::Borrow { dst: *local, place: place.clone(), mutable: false });
+                    continue;
+                }
+            }
+            self.saved.push(*local);
+        }
+        if !self.renew.is_empty() {
+            // End in reverse local order, borrow again in the original order.
+            self.ended.sort();
+            self.ended.reverse();
+            self.renew.reverse();
+        }
+    }
 }
 
 /// The variant of a slot or continuation that is never built.
@@ -691,7 +724,7 @@ impl Compiler<'_> {
             request.op = ir::Op::Call { dst, function: target, args: given.clone() };
             requests.push(body.len());
             body.push(request);
-            sites.push(Site { operation, args: given, reply: dst, saved: Vec::new(), ended: Vec::new(),
+            sites.push(Site { operation, args: given, reply: dst, saved: Vec::new(), ended: Vec::new(), renew: Vec::new(),
                 line: instruction.line, column: instruction.column, file: instruction.file });
         }
         Ok(body)
@@ -713,6 +746,7 @@ impl Compiler<'_> {
         let mut owned = Owned::new(split.function.locals.len(), split.function.params);
         for (local, held) in operations.iter().enumerate() { if *held { owned.set(local, ABSENT); } }
         let mut walk = Walk::new(owned);
+        let mut reservations: BTreeMap<usize, ir::Place> = BTreeMap::new();
         let mut at = 0usize;
         for index in 0usize..split.function.body.len() {
             let requested = at < requests.len() && requests[at] == index;
@@ -720,12 +754,14 @@ impl Compiler<'_> {
                 let state: Option<Owned> = walk.state.clone();
                 if let Some(state) = state {
                     let (saved, ended) = self.divide(&split.function, &next, index, state)?;
-                    split.sites[at].saved = saved;
-                    split.sites[at].ended = ended;
+                    split.sites[at].save(saved, ended, &reservations);
                 }
                 at += 1usize;
             }
             let op = &split.function.body[index].op;
+            if let ir::Op::Borrow { dst, place, mutable: false } = op {
+                if split.function.locals[*dst].name == RESERVATION { reservations.insert(*dst, place.clone()); }
+            }
             if let (Some(state), ir::Op::Loop) = (&mut walk.state, op) {
                 let mut depth = 0usize;
                 for later in &split.function.body[index..] {
@@ -1042,7 +1078,15 @@ impl Compiler<'_> {
     }
 }
 
+const RESERVATION: &str = "$reservation";
+
 impl Builder<'_, '_> {
+    /// The generated name follows the temporary through helper expansion.
+    /// A shared reference written by the program must keep its own lifetime.
+    pub(super) fn mark_reservation(&mut self, local: usize) {
+        if !self.compiler.suspend.active.is_empty() { self.function.locals[local].name = RESERVATION.to_string(); }
+    }
+
     /// A turn of one function where `suspend Trait -> R` is expected.
     pub(super) fn turn_coercion(&mut self, value: (usize, usize), target: usize, span: a::Span) -> Result<Option<(usize, usize)>> {
         let turn = |ty: usize| -> bool {
@@ -1140,6 +1184,11 @@ impl Output<'_> {
             Some(number) => {
                 for local in &split.sites[number].saved { owned.set(*local, PRESENT); }
                 owned.set(split.sites[number].reply, PRESENT);
+                for op in &split.sites[number].renew {
+                    let borrow = remap(op, &self.map);
+                    self.at(&split.sites[number], borrow);
+                    owned.apply(op);
+                }
             }
         }
         let mut walk = Walk::new(owned);

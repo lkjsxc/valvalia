@@ -1,0 +1,7 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0277"}
+// The same bound in a where clause, beside a sized input.
+trait Shape {
+    fn given<F>(&self, call: F) -> i64 where F: Fn(i64, Self) -> i64;
+}
+pub fn probe() -> i64 { 1 }

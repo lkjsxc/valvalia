@@ -170,6 +170,19 @@ impl Compiler<'_> {
         }
     }
 
+    /// `__valvalia_fused::<I>()` is true where `I` is a `FusedIterator`. Rust selects
+    /// the body of `Fuse` by that implementation. The source body answers false.
+    pub(super) fn fused_answer(&mut self, index: usize, instance: &Instance) -> Option<ir::Function> {
+        let source = &self.source.functions[instance.source];
+        if source.name != "__valvalia_fused" || !super::library_definition(self.source, instance.source) { return None; }
+        let span = source.span;
+        let declaration = self.names.library_type("iter", "FusedIterator", span).ok()?.declaration?;
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return None; };
+        let ty = *instance.substitutions.get(&"I".to_string())?;
+        if !self.satisfies_identity(ty, &crate::generics::TraitIdentity::Declared(owner)) { return None; }
+        Some(self.primitive_body(index, span, |dst: usize, _: Vec<usize>| ir::Op::Int { dst, value: 1 }))
+    }
+
     /// A sealed primitive's body is exactly the checked operation it names.
     pub(super) fn library_primitive(&self, index: usize, instance: &Instance) -> Option<ir::Function> {
         if !super::library_definition(self.source, instance.source) {

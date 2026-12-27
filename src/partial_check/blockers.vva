@@ -297,7 +297,7 @@ fn survey_trait_contract(inspector: &Inspector<'_>, facts: &mut Facts, owner: us
         return;
     }
     survey_overlaps(inspector, facts, declaration.span, &contract);
-    if !declaration.generics.is_empty() || !declaration.predicates.is_empty() || !declaration.constants.is_empty() {
+    if !declaration.generics.is_empty() || !declaration.predicates.is_empty() || !declaration.constants.is_empty() || !declaration.statics.is_empty() {
         survey_boundary(inspector, facts, declaration.span, &contract, "trait declaration needs additional contracts");
     }
     let mut plan = nominal_probe();
@@ -547,7 +547,7 @@ fn survey_expression(inspector: &Inspector<'_>, facts: &mut Facts, index: usize,
             }
             for argument in &path.args { survey_ty(inspector, facts, *argument, plan, contract); }
         }
-        a::Expr::Unary { value, .. } | a::Expr::Borrow { value, .. } | a::Expr::Diverge(value)
+        a::Expr::Unary { value, .. } | a::Expr::Borrow { value, .. } | a::Expr::Otherwise { value, .. }
         | a::Expr::Labeled { value, .. } => survey_expression(inspector, facts, *value, locals, plan, contract),
         a::Expr::Try(value) => {
             survey_boundary(inspector, facts, node.span, contract, "try expression inputs");

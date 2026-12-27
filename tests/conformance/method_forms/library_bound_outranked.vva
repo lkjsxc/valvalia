@@ -1,0 +1,28 @@
+// expect: value 0
+// An implementation whose bound only this library fails to meet does not disturb
+// a method that comes before its own: the type's own one or one in an earlier form.
+use std::hash::Hash;
+struct Wrap<W>(W);
+impl<W> Wrap<W> { fn own(&self) -> i32 { 1 } }
+trait Go { fn own(&self) -> i32; fn late(&self) -> i32; }
+impl<W: Hash> Go for Wrap<W> { fn own(&self) -> i32 { 2 } fn late(&self) -> i32 { 2 } }
+trait Early { fn late(self) -> i32; }
+impl<W> Early for Wrap<W> { fn late(self) -> i32 { 1 } }
+
+// A shared reference is no iterator, whatever it leads to.
+trait Extra { fn total(self) -> usize; }
+impl<I: Iterator> Extra for I { fn total(self) -> usize { self.count() } }
+trait Size { fn total(&self) -> usize; }
+impl Size for Vec<i32> { fn total(&self) -> usize { self.len() + 20 } }
+impl Size for String { fn total(&self) -> usize { self.len() + 10 } }
+
+pub fn probe() -> i32 {
+    if Wrap(0i32..=3).own() != 1 { return 1; }
+    if Wrap(0i32..=3).late() != 1 { return 2; }
+    let numbers = vec![1i32];
+    if (&numbers).total() != 21 { return 3; }
+    let text = String::from("ab");
+    if (&text).total() != 12 { return 4; }
+    if (&mut (0i32..3)).total() != 3 { return 5; }
+    0
+}

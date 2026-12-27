@@ -1,0 +1,4 @@
+// expect: value 42
+const fn largest(n: usize) -> usize across w in 0..3 choose i in 0..24 { i >= n + w }
+fn reserve<const N: usize>() -> usize { largest(N) }
+pub fn probe() -> usize { reserve::<18>() + reserve::<20>() }

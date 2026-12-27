@@ -108,14 +108,32 @@ pub(super) struct MethodSelection {
 
 pub(super) type MethodSelections = BTreeMap<a::ExprId, MethodSelection>;
 
+/// An operand walks to the declared referent. An argument is late if its own
+/// type completed the parameter.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Walk { Operand, Late }
+
+/// How many steps a definition takes there. Every instance takes as many.
+pub(super) type Walks = BTreeMap<(a::ExprId, Walk), usize>;
+
 #[derive(Default)]
 pub(super) struct Contracts {
     pub(super) active_scope: usize,
     pub(super) rigid: BTreeMap<usize, BTreeSet<TraitIdentity>>,
     pub(super) member_view_owners: BTreeSet<usize>,
+    // The rigid types that stand for a type parameter or a trait's Self. The
+    // others are opaque results and associated types.
+    pub(super) parameters: BTreeSet<usize>,
+    // A predicate on S<T> supplies trait evidence without making S<T> opaque.
+    pub(super) compound: BTreeMap<usize, BTreeSet<TraitIdentity>>,
     pub(super) type_outlives: BTreeMap<usize, BTreeSet<crate::check::scoped::Region>>,
     // (rigid receiver, trait) -> the regions its lifetime parameters stand for.
     pub(super) trait_lifetimes: BTreeMap<(usize, usize), BTreeMap<String, crate::check::scoped::Region>>,
+    // A fixed item bound uses the type witness plus a scoped input proof.
+    pub(super) item_regions: BTreeMap<(usize, usize), crate::check::scoped::Region>,
+    // An abstract iterator has no representation from which to recover
+    // loans. Retain the Item region supplied by its equality.
+    pub(super) iterable_regions: BTreeMap<usize, BTreeSet<crate::check::scoped::Region>>,
     pub(super) active_where_predicates: BTreeSet<a::TypeId>,
     // (rigid receiver, resolved trait declaration) -> associated-type identities.
     pub(super) traits: BTreeMap<(usize, TraitIdentity), BTreeMap<String, usize>>,
@@ -153,6 +171,7 @@ pub(super) struct DefinitionEvidence {
     pub(super) template_calls: Vec<super::UnitTemplateCall>,
     pub(super) packages: Vec<ir::PackageTemplate>,
     pub(super) methods: MethodSelections,
+    pub(super) walks: Walks,
     pub(super) types: BTreeMap<usize, super::definition_types::DefinitionTypes>,
     pub(super) closures: super::closures::Evidence,
 }
@@ -241,6 +260,7 @@ fn verify_batch(
                 template_calls: Vec::new(),
                 packages: Vec::new(),
                 methods: MethodSelections::default(),
+                walks: Walks::default(),
                 closures: super::closures::Evidence::default(),
                 types: definitions,
             },
@@ -261,6 +281,7 @@ fn verify_batch(
                 template_calls: Vec::new(),
                 packages: Vec::new(),
                 methods: MethodSelections::default(),
+                walks: Walks::default(),
                 closures: super::closures::Evidence::default(),
                 types: std::mem::replace(&mut compiler.definition_types, BTreeMap::new()),
             },
@@ -436,6 +457,7 @@ fn verify_batch(
         problems.push(problem);
     }
     if let Err(problem) = compiler.check_phantom_types() { problems.push(problem); }
+    if let Err(problem) = compiler.check_static_arguments() { problems.push(problem); }
     let mut refinement = compiler.closures.checked_functions.clone();
     for function in &compiler.return_inference {
         refinement.insert(*function);
@@ -521,6 +543,7 @@ fn verify_batch(
             template_calls,
             packages,
             methods: std::mem::replace(&mut compiler.method_selections, BTreeMap::new()),
+            walks: std::mem::replace(&mut compiler.walks, BTreeMap::new()),
             closures: std::mem::replace(
                 &mut compiler.closures.evidence,
                 super::closures::Evidence::default(),
@@ -550,6 +573,7 @@ fn expand_verification_dependencies(
     // specialization must not replace the source definition's dispatch/capture
     // choices that the concrete elaborator later replays.
     let source_methods = compiler.method_selections.clone();
+    let source_walks = compiler.walks.clone();
     let source_closures = compiler.closures.evidence.clone();
     let mut recorded = BTreeSet::<usize>::new();
     for root in roots { recorded.insert(*root); }
@@ -677,6 +701,7 @@ fn expand_verification_dependencies(
         }
     }
     compiler.method_selections = source_methods;
+    compiler.walks = source_walks;
     compiler.closures.evidence = source_closures;
     Ok(())
 }
@@ -696,11 +721,13 @@ impl Compiler<'_> {
         self.written_orders = BTreeMap::new();
         self.instance_names = BTreeMap::new();
         self.applications = BTreeMap::new();
-        self.phantom_spans = BTreeMap::new();
+        self.argument_spans = BTreeMap::new();
+        self.static_types = BTreeMap::new();
         self.destructors = Vec::new();
         self.dyns = super::dyn_traits::Catalog::default();
         self.contracts = None;
         self.method_selections = BTreeMap::new();
+        self.walks = Walks::default();
         self.definition_types = BTreeMap::new();
         self.closures = super::closures::Catalog::default();
         self.opaque = super::opaque::Catalog::default();
@@ -753,6 +780,7 @@ impl Compiler<'_> {
             }
             let ty = if parameter.constant { self.rigid_constant(&parameter.name) }
                 else { self.rigid_type(&parameter.name) };
+            if !parameter.constant { self.contracts.as_mut().unwrap().parameters.insert(ty); }
             if crate::generics::parameter_may_be_linear(self.source, parameter) {
                 if let ir::TypeKind::Struct { must_consume, .. } = &mut self.types[ty].kind {
                     *must_consume = true;
@@ -783,7 +811,8 @@ impl Compiler<'_> {
         substitutions: &mut BTreeMap<String, usize>,
     ) -> Result<()> {
         self.introduce_parameters(parameters, substitutions)?;
-        self.assume_parameter_contract(parameters, predicates, substitutions)
+        self.assume_parameter_contract(parameters, predicates, substitutions)?;
+        self.require_sized_callable_inputs(parameters, predicates, substitutions)
     }
 
     pub(super) fn assume_parameter_bounds(
@@ -840,7 +869,8 @@ impl Compiler<'_> {
             }
             if retained { continue; }
             let contracts = self.contracts.as_mut().unwrap();
-            contracts.rigid.get_mut(&receiver).unwrap().remove(&identity);
+            if let Some(bounds) = contracts.rigid.get_mut(&receiver) { bounds.remove(&identity); }
+            if let Some(bounds) = contracts.compound.get_mut(&receiver) { bounds.remove(&identity); }
             contracts.traits.remove(&(receiver, identity.clone()));
             let mut removed: Vec<(usize, TraitIdentity, String)> = Vec::new();
             for key in contracts.equalities.keys() {
@@ -954,7 +984,9 @@ impl Compiler<'_> {
     ) -> Result<()> {
         let predicates = self.assume_bound_with_equalities(ty, first, substitutions, true)?;
         for (predicates, environment) in predicates { self.assume_where_predicates(&predicates, &environment)?; }
-        let identities = self.contracts.as_ref().unwrap().rigid.get(&ty).unwrap().clone();
+        let contracts = self.contracts.as_ref().unwrap();
+        let identities = if let Some(bounds) = contracts.rigid.get(&ty) { bounds.clone() }
+            else { contracts.compound.get(&ty).unwrap().clone() };
         let span = self.source.types[first].span;
         for identity in identities { self.trait_argument_contract(ty, &identity, span)?; }
         Ok(())
@@ -969,102 +1001,148 @@ impl Compiler<'_> {
     ) -> Result<Vec<(Vec<a::WherePredicate>, BTreeMap<String, usize>)>> {
         let mut pending = vec![(first, substitutions.clone())];
         let mut seen = BTreeSet::<TraitIdentity>::new();
-        let mut bindings: Vec<(a::Path, BTreeMap<String, usize>)> = Vec::new();
+        let mut bindings: Vec<(a::TypeId, a::Path, BTreeMap<String, usize>)> = Vec::new();
         let mut predicates = Vec::new();
         // `trait C: A + B<Self::K>` names a member of another parent. Such a
         // parent waits until one more is established, in whichever order they
         // are written, and keeps its error if none is left to wait for.
         let mut waiting: Vec<(a::TypeId, BTreeMap<String, usize>)> = Vec::new();
-        while let Some((id, inherited_substitutions)) = pending.pop() {
-            if self.source.relaxed_bounds.contains(&id) { continue; }
-            let node = self.source.types[id].clone();
-            if let a::Type::Path(path) = &node.kind {
-                if self.assume_callable(ty, id, path, &inherited_substitutions, node.span)? {
-                    continue;
-                }
-            }
-            let path = match node.kind {
-                a::Type::Path(path) => path,
-                _ => {
-                    return Err(err(
-                        node.span,
-                        "E_UNSUPPORTED",
-                        "definition-site parameterized trait bounds are not implemented",
-                    ));
-                }
-            };
-            if path.name.starts_with('\'') {
-                self.assume_type_outlives(ty, &path.name);
-                continue;
-            }
-            let identity = match self.trait_identity(ty, &path, &inherited_substitutions, node.span) {
-                Ok(identity) => identity,
-                Err(problem) => {
-                    if pending.is_empty() { return Err(problem); }
-                    waiting.push((id, inherited_substitutions));
-                    continue;
-                }
-            };
-            if !seen.insert(identity.clone()) { continue; }
-            pending.extend_from_slice(&waiting);
-            waiting.clear();
-            let inserted = self
-                .contracts
-                .as_mut()
-                .unwrap()
-                .rigid
-                .get_mut(&ty)
-                .unwrap()
-                .insert(identity.clone());
-            if !inserted && !equalities {
-                continue;
-            }
-            let builtin = match &identity {
-                TraitIdentity::Builtin(name) => name.as_str(),
-                _ => "",
-            };
-            if !builtin.is_empty() {
-                self.assume_builtin(ty, builtin);
-            }
-            let trait_index = identity.declaration();
-            if let Some(trait_index) = trait_index {
-                let declaration = self.source.traits[trait_index].clone();
-                let environment = self.trait_environment(ty, &identity);
-                for bound in &declaration.bounds {
-                    pending.push((*bound, environment.clone()));
-                }
-                // Associated projections are introduced lazily. A valid bound
-                // such as A::Next: A must not eagerly create an infinite family.
-                {
-                    let traits = &mut self.contracts.as_mut().unwrap().traits;
-                    let key = (ty, identity.clone());
-                    if !traits.contains_key(&key) {
-                        traits.insert(key, BTreeMap::new());
+        let mut assumed = 0usize;
+        loop {
+            while let Some((id, inherited_substitutions)) = pending.pop() {
+                if self.source.relaxed_bounds.contains(&id) { continue; }
+                let node = self.source.types[id].clone();
+                if let a::Type::Path(path) = &node.kind {
+                    if self.assume_callable(ty, id, path, &inherited_substitutions, node.span)? {
+                        continue;
                     }
                 }
-                if equalities && !path.bindings.is_empty() { bindings.push((path.clone(), inherited_substitutions)); }
-                predicates.push((declaration.predicates.clone(), environment));
-            } else if !matches!(
-                builtin,
-                "Copy"
-                    | "Clone"
-                    | "Sized"
-                    | "Data"
-                    | "Send"
-                    | "Sync"
-                    | "Ord"
-                    | "Eq"
-                    | "PartialOrd"
-                    | "PartialEq"
-            ) {
-                return Err(err(
-                    node.span,
-                    "E_TRAIT",
-                    "unknown declared trait constraint",
-                ));
+                let path = match node.kind {
+                    a::Type::Path(path) => path,
+                    _ => {
+                        return Err(err(
+                            node.span,
+                            "E_UNSUPPORTED",
+                            "definition-site parameterized trait bounds are not implemented",
+                        ));
+                    }
+                };
+                if path.name.starts_with('\'') {
+                    self.assume_type_outlives(ty, &path.name);
+                    continue;
+                }
+                let identity = match self.trait_identity(ty, &path, &inherited_substitutions, node.span) {
+                    Ok(identity) => identity,
+                    Err(problem) => {
+                        if pending.is_empty() { return Err(problem); }
+                        waiting.push((id, inherited_substitutions));
+                        continue;
+                    }
+                };
+                if !seen.insert(identity.clone()) { continue; }
+                pending.extend_from_slice(&waiting);
+                waiting.clear();
+                let rigid = self.contracts.as_ref().unwrap().rigid.contains_key(&ty);
+                if !rigid && identity.declaration().is_none() {
+                    // A builtin supertrait cannot change a compound type's representation.
+                    if equalities { self.check_type_bound(ty, id, &inherited_substitutions, node.span)?; }
+                    continue;
+                }
+                if let Some(owner) = identity.declaration() {
+                    if let Some(region) = self.fixed_item_region(owner, &path) {
+                        let items = &mut self.contracts.as_mut().unwrap().item_regions;
+                        if !rigid || matches!(items.get(&(ty, owner)), Some(known) if *known != region) {
+                            return Err(err(node.span, "E_UNSUPPORTED",
+                                "an iterable bound needs one fixed item region on a type parameter"));
+                        }
+                        items.insert((ty, owner), region);
+                    }
+                }
+                let contracts = self.contracts.as_mut().unwrap();
+                let inserted = if rigid {
+                    contracts.rigid.get_mut(&ty).unwrap().insert(identity.clone())
+                } else {
+                    if !contracts.compound.contains_key(&ty) { contracts.compound.insert(ty, BTreeSet::new()); }
+                    contracts.compound.get_mut(&ty).unwrap().insert(identity.clone())
+                };
+                if !inserted && !equalities {
+                    continue;
+                }
+                let builtin = match &identity {
+                    TraitIdentity::Builtin(name) => name.as_str(),
+                    _ => "",
+                };
+                if !builtin.is_empty() {
+                    self.assume_builtin(ty, builtin);
+                }
+                let trait_index = identity.declaration();
+                if let Some(trait_index) = trait_index {
+                    let declaration = self.source.traits[trait_index].clone();
+                    let environment = self.trait_environment(ty, &identity);
+                    if !declaration.statics.is_empty() { self.assume_type_outlives(ty, "'static"); }
+                    for bound in &declaration.bounds {
+                        pending.push((*bound, environment.clone()));
+                    }
+                    // Associated projections are introduced lazily. A valid bound
+                    // such as A::Next: A must not eagerly create an infinite family.
+                    {
+                        let traits = &mut self.contracts.as_mut().unwrap().traits;
+                        let key = (ty, identity.clone());
+                        if !traits.contains_key(&key) {
+                            traits.insert(key, BTreeMap::new());
+                        }
+                    }
+                    if equalities && !path.bindings.is_empty() { bindings.push((id, path.clone(), inherited_substitutions)); }
+                    predicates.push((declaration.predicates.clone(), environment));
+                } else if !matches!(
+                    builtin,
+                    "Copy"
+                        | "Clone"
+                        | "Sized"
+                        | "Data"
+                        | "Send"
+                        | "Sync"
+                        | "Ord"
+                        | "Eq"
+                        | "PartialOrd"
+                        | "PartialEq"
+                ) {
+                    return Err(err(
+                        node.span,
+                        "E_TRAIT",
+                        "unknown declared trait constraint",
+                    ));
+                }
             }
+            let next = bindings.get(assumed).cloned();
+            let Some((id, path, environment)) = next else { break; };
+            assumed += 1usize;
+            // An equality can settle an argument of a parent: `Item = usize`
+            // makes `Parent<Self::Item, Out = X>` the bound `Parent<usize, Out = X>`.
+            let span = self.source.types[id].span;
+            let settled = self.trait_identity(ty, &path, &environment, span)?;
+            if !seen.contains(&settled) { pending.push((id, environment)); continue; }
+            let declaration = self.source.traits[settled.declaration().unwrap()].clone();
+            let mut own = path.clone();
+            let mut inherited = path.clone();
+            own.bindings = Vec::new();
+            inherited.bindings = Vec::new();
+            for binding in &path.bindings {
+                if declaration.associated.iter().any(|member: &a::AssociatedType| member.name == binding.name) {
+                    own.bindings.push(binding.clone());
+                } else { inherited.bindings.push(binding.clone()); }
+            }
+            if own.bindings.is_empty() || inherited.bindings.is_empty() {
+                self.assume_associated_bindings(ty, &path, &environment)?;
+                continue;
+            }
+            // The members of the trait itself come first. They can settle the
+            // parent whose member the same bound fixes.
+            self.assume_associated_bindings(ty, &own, &environment)?;
+            let parents = self.trait_environment(ty, &settled);
+            for bound in &declaration.bounds { pending.push((*bound, parents.clone())); }
+            bindings.push((id, inherited, environment));
         }
-        for (path, environment) in bindings { self.assume_associated_bindings(ty, &path, &environment)?; }
         let mut applied = false;
         for identity in &seen { if matches!(identity, TraitIdentity::Applied(_, _, _)) { applied = true; break; } }
         if applied {
@@ -1148,6 +1226,7 @@ impl Compiler<'_> {
         let mut substitutions = BTreeMap::new();
         let declaration = self.source.traits[trait_index].clone();
         let self_ty = self.rigid_type("Self");
+        self.contracts.as_mut().unwrap().parameters.insert(self_ty);
         self.contracts.as_mut().unwrap().rigid.get_mut(&self_ty).unwrap()
             .remove(&TraitIdentity::Builtin("Sized".to_string()));
         substitutions.insert("Self".to_string(), self_ty);
@@ -1184,6 +1263,7 @@ impl Compiler<'_> {
         // Introduce every parameter and Self contract before checking a trait
         // argument that names a sibling parameter or Self.
         // A parent such as B<Self::K> waits for the one that declares K.
+        if !declaration.statics.is_empty() { self.assume_type_outlives(self_ty, "'static"); }
         let mut parents = declaration.bounds.clone();
         while !parents.is_empty() {
             let before = parents.len();
@@ -1593,12 +1673,15 @@ impl Compiler<'_> {
         let index = self.functions.len();
         // Two traits may each declare this name.
         let ordinal = self.contracts.as_ref().unwrap().constants.len();
+        // A constant may itself contain a reference, even when its address
+        // is not taken. Its inert initializer can only borrow static storage.
+        let return_source = if self.has_view(ty) { Some(ir::ReturnSource::Static) } else { None };
         self.functions.push(ir::Function { requires: Vec::new(), ensures: Vec::new(), authority: None,
             file: span.file,
             name: format!("$contract:constant:{name}:{receiver}:{ordinal}"),
             params: 0,
             result: ty,
-            return_source: if address { Some(ir::ReturnSource::Static) } else { None },
+            return_source,
             locals: Vec::new(),
             body: Vec::new(),
             test: false,
@@ -2056,7 +2139,10 @@ impl super::Builder<'_, '_> {
         if !self.complete_method_application(expression, owner, index, &mut substitutions) {
             return Err(err(span, "E_TYPE", "method implementation arguments disagree with its receiver"));
         }
-        self.compiler.implementation_bounds(owner, &substitutions)?;
+        if let Err(problem) = self.compiler.implementation_bounds(owner, &substitutions) {
+            let name = self.compiler.source.functions[index].name.clone();
+            return Err(self.compiler.open_library_problem(owner, &substitutions, &problem, &name, span).unwrap_or(problem));
+        }
         if let Some(values) = self.lent_values(expression, index, target, base, span)? { return Ok(values); }
         self.source_method_with_application(
             target,
@@ -2206,7 +2292,7 @@ impl super::Builder<'_, '_> {
         if expected.is_none() || written {
             let parameter = self.compiler.resolve(ty, substitutions).ok();
             let span = self.compiler.source.exprs[argument].span;
-            value = self.coerce_value(value, parameter, span)?;
+            if parameter != expected { value = self.coerce_operand(value, parameter, None, (argument, Walk::Late), span)?; }
         }
         Ok(value.0)
     }
@@ -2299,14 +2385,7 @@ impl super::Builder<'_, '_> {
         self.compiler.record_static_contract(called, index, substitutions, region);
         let result = self.compiler.functions[called].result;
         let dst = self.temp(result);
-        self.emit(
-            ir::Op::Call {
-                dst,
-                function: called,
-                args: values,
-            },
-            span.line,
-        );
+        self.emit_source_call(index, ir::Op::Call { dst, function: called, args: values }, span.line);
         Ok((dst, result))
     }
 
@@ -2321,7 +2400,7 @@ impl super::Builder<'_, '_> {
         start: usize,
     ) -> Result<Option<(usize, usize)>> {
         let span = self.compiler.source.exprs[expression].span;
-        let mut candidates = self.compiler.declared_methods(base, name)?;
+        let mut candidates = self.bound_methods(base, name, span)?;
         if candidates.len() > 1usize {
             self.select_regional_method(&mut candidates, args, span);
         }
@@ -2343,8 +2422,10 @@ impl super::Builder<'_, '_> {
         }
         if let Some(method) = proven {
             // A blanket source implementation can supply another method even
-            // without an explicit bound. Do not silently choose the builtin.
-            if self.has_declared_method(base, name, span)? {
+            // without an explicit bound. Do not silently choose the builtin:
+            // only a parameter's own bound comes before it.
+            if self.has_declared_method(base, name, span)?
+                && !self.own_comparison(start, base, method, expression, span)? {
                 return Err(err(
                     span,
                     "E_TRAIT",
@@ -2443,7 +2524,7 @@ impl super::Builder<'_, '_> {
             span.line,
         );
         self.record_trait_input_region(trait_index, identity.region(), name);
-        self.record_trait_lifetimes(called, index, Some(base));
+        self.record_trait_lifetimes(called, index, Some(base), span)?;
         Ok(Some((dst, result)))
     }
 }

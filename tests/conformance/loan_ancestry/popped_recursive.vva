@@ -1,0 +1,25 @@
+// expect: value 42
+// witness: {}
+// A node of a type that holds an Option of itself is popped, matched and used. What it
+// lent outlives the vector.
+struct Node<'a> { mark: &'a usize, kids: Kids<'a> }
+enum Kids<'a> { Nil, More(Vec<Option<Node<'a>>>) }
+pub fn probe() -> usize {
+    let (far, seven) = (30usize, 7usize);
+    let last;
+    let mut sum = 0usize;
+    {
+        let mut all = vec![Node { mark: &far, kids: Kids::Nil }];
+        all.push(Node { mark: &seven, kids: Kids::More(Vec::new()) });
+        match all.pop() {
+            Some(node) => {
+                sum += *node.mark;
+                if let Kids::More(kids) = &node.kids { sum += kids.len() + 5; }
+            }
+            None => { return 0; }
+        }
+        all.push(Node { mark: &far, kids: Kids::Nil });
+        last = all.pop().unwrap().mark;
+    }
+    sum + *last
+}

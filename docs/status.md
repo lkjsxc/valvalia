@@ -89,6 +89,12 @@
   returned 511 and 42 on both engines. The [llama cursor](../examples/llama/cursor.vva)
   groups a read width and two integer types. General record consumers
   beyond a projected cast remain open.
+- [Finite families](language.md#finite-families) let two readings share a
+  type when they coincide in every possible alignment. The [clock
+  example](../examples/synchronise.vva) prints 42 W on both engines.
+  The [album](../tests/conformance/across/README.md) proves it has one
+  spare. A sale needs one item removable in every reconstruction. The
+  compiler checks up to 4,096 world and candidate pairs per application.
 - [Field reflection](language.md#field-reflection) lets one function read or
   write every record. `f.name`, `f.ty` and `value.(f)` work for any struct whose
   fields are in scope. [Cases](../tests/conformance/reflection/)
@@ -108,8 +114,11 @@
   · [only what one fact changed](language.md#what-one-fact-changed), with `std::turn::interfere`
 - [Changes nobody may notice](language.md#changes-nobody-may-notice): a function
   that rearranges a value lists the questions that must not see it, and the
-  compiler writes the test. It searches 2,000 drawn cases and proves nothing.
-  [Union-find, bag and fraction](../tests/unnoticed/)
+  compiler writes the test. It can draw [single questions](../tests/unnoticed/)
+  or search [sequences of calls](language.md#clients-that-make-several-calls)
+  shortest first. Cutting an edge and then asking about connectivity exposes
+  [120 of 500 edits](../tests/unnoticed/words.txt) on four vertices. Without
+  the cut, [none](../tests/unnoticed/words-find.txt) are noticed in two calls.
 - [Named constants and length expressions](language.md#named-constants-and-length-expressions)
   such as `[T; N + 1]` work as array lengths, repeat counts and const arguments.
   A scalar constant can call a const fn.
@@ -232,6 +241,8 @@
   Both also hold a `dyn Trait`. [Cases](../tests/conformance/rc/)
 - [Let temporaries](../tests/conformance/let_temporaries/) drop when Rust drops them,
   also beside a borrow and in let else, and `let a;` infers its type.
+- [Temporaries](language.md#temporary-scopes) end where Rust's 2024 edition ends them. 229 programs
+  give the drop order of rustc 1.101 on both engines. [Cases](../tests/conformance/temporary_scopes/)
 
 ## Next
 
@@ -245,7 +256,17 @@ Extend the callable input proof to bounded type parameters and multiple inputs.
 
 ## Programs
 
+[QOI](../examples/qoi/README.md) encodes and decodes RGB and RGBA with
+empty authority ceilings. Both engines split 63 opaque black pixels into
+runs of 62 and 1. The [external check](../examples/qoi/check.py) compares
+all eight official pictures with the C encoder and the paired PNGs.
+
 Llama-2 inference: [`examples/llama`](../examples/README.md#llama-2-inference) matches llama2.c token for token at temperature 0 on stories260K and stories15M (128 tokens) natively, and on stories260K in the interpreter; four authority-free units including the [checked byte cursor](../examples/llama/README.md), suite `llama`. Native decode is about 5x slower than llama2.c `-O3` ([ledger](optimization-ledger.md#llama-example-kernels-2026-12-18)).
+
+[puff](../examples/puff/README.md) decodes DEFLATE with an explicit output
+limit or scans without retaining bytes. Its [external check](../examples/puff/check.py)
+compares both engines with C puff on eight gzip files and 24 raw streams,
+including damaged inputs for every negative return code.
 
 History revisions: `examples/history/revision.vva` admits a revision to the guarded history only after its own tree passes `valvalia test --engine interpreter` under ForeignCommand ([section](../examples/README.md#history-revisions-and-the-candidate-gate), suite `history-revision`).
 

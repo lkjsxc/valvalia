@@ -437,7 +437,7 @@ fn unsupported_diagnostics_preserve_specific_existing_errors() {
     for (text, kind) in vec![
         (
             "fn consume(callback: fn(i64) -> i64) {}".to_string(),
-            "unsized values need a borrowed type".to_string(),
+            "by-value function pointers are unsupported. For a shared callback, use &dyn Fn".to_string(),
         ),
         (
             "fn probe() { let v: Vec<i64> = Vec::new(); for x in &v {} }".to_string(),

@@ -138,6 +138,17 @@ array lengths, member types and calls without consulting the source.
 Changing the [selected field type](../tests/conformance/comptime/selector_field_forged.vvair)
 while retaining its original constructor operand fails that check.
 
+For a [finite family](language.md#finite-families), the producer runs an
+isolated checked function for each world and candidate. Its result
+pairs an admission flag with a `usize` projection or a Boolean answer.
+An excluded world skips the body and its value is ignored. A type result
+uses an ordinary empty Copy struct for each distinct column of its
+family. Numeric results use ordinary constants. The checker enforces
+concrete types and moves. The [call test](../tools/const-functions-test.sh)
+changes one parameter in [emitted IR](../tests/conformance/across/identity.vva)
+to the other tag with identical fields. The call fails with `E_TYPE`.
+The source premise and the comparison of columns confer no IR privilege.
+
 All type indices must exist. Recursive by-value layouts reject; introduce Box or
 another indirection. Unsized text cannot be stored by value or as a container
 element. Mutable text references reject. Box, Vec and owned arrays may contain
@@ -1131,6 +1142,15 @@ A shared container class can also gain sources at a backedge. Its first
 store can introduce the class even if the sequence was empty on entry. The
 checker repeats the body and checks earlier conflicts against the union.
 
+A direct indexed read of a local vector of views has no normal successor
+when the checker proves that the vector is still empty. The index and access
+must be valid, and the ordinary runtime bounds trap remains. Only `vec_new`
+establishes this proof. A whole move between locals transfers it. A mutable
+borrow, a possible write or a move into a call or aggregate ends it. Every
+incoming edge must agree, including loop backedges. A push therefore causes
+the loop to be checked again with the sources of the stored views. An empty
+class alone proves nothing about the length.
+
 Enum payload access requires a tag witness that still identifies the same
 storage. Replacing an enum or its witness invalidates that fact, as does replacing
 a pointer that the witness reads on its way, even when the new pointer has the same
@@ -1359,10 +1379,29 @@ The text type shape `struct consume` is a non-Copy struct with exactly one
 scalar or affine payload. It carries an authenticated type flag (binary type
 tag 47). The zero-field form represents an opaque owner. IR cannot construct,
 call with, or drop a live opaque owner. The checker propagates obligations
-through sealed structs, tuples, affine enums and vectors, including direct
-function parameters and results. It refuses unsupported storage edges,
+through sealed structs, tuples, fixed arrays, affine enums and vectors,
+including direct function parameters and results. An array of such values
+can be dropped only after every whole slot has left the array on every
+incoming path. Only distinct, constant field projections count as evidence.
+An empty array needs no moves. The type table may describe an
+[unused slice](../tests/conformance/linear_loans/unused_slice.vvair) of such
+elements. No other type may name that slice, even in a
+[reference](../tests/conformance/linear_loans/borrow_slice.vvair). Unsized
+types cannot be locals or direct results. The checker refuses unsupported storage edges,
 dynamic erasure, custom Drop and intrinsics other than the checked vector
-transfer operations. Indirect signatures and captured environments also
+transfer operations and whole enum exchange. For an affine enum containing
+visible owners and no views, `replace` consumes a new enum of exactly the
+referent type, installs it and returns the old one. Both values retain their
+own obligations. [Repeated exchanges](../tests/conformance/linear_loans/enum_refill.vva)
+on a direct parameter share a variant fact only at its exact entry origin.
+Rebinding the parameter or a [possible write](../tests/conformance/linear_loans/enum_refill_alias.vva)
+to its referent invalidates that fact. The enum loan has the same restrictions on its origin,
+storage and return as a direct owner loan. The type table may describe an
+[unused reference to such a loan](../tests/conformance/linear_loans/unused_nested_loan.vvair).
+No other [type](../tests/conformance/linear_loans/nested_loan_field.vvair),
+[parameter](../tests/conformance/linear_loans/nested_loan_parameter.vvair),
+local or result may name that description, even in unreachable code.
+A direct exchange of a linear owner or a non-Copy owner payload remains forbidden. Indirect signatures and captured environments also
 exclude loans that provide access to a linear owner. A reference
 to a linear owner with a visible payload may live in a direct local or
 parameter. The loan starts from a whole local, or reborrows such a loan. Its
@@ -1422,7 +1461,9 @@ fact, and a `None` tag on the corresponding `vec_pop` result establishes it
 for the resolved local receiver. Writes and possible mutable aliases kill
 the fact and its result association. Joins and loop headers intersect facts.
 A variant payload stays absent at a join when each incoming edge moves it
-or proves that its variant is inactive.
+or proves that its variant is inactive. For a direct linear enum local with
+exactly two variants, the false edge of a still-valid tag test establishes
+the other variant. This also covers a conditional with no explicit else arm.
 The rule uses existing possible/definite ownership at branch
 joins and normal returns, without hidden continuation state. A join may
 conservatively refuse when existing facts cannot prove extraction on every

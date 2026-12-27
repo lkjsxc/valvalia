@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+// The method borrows its self, so the implementation would have to cover the slice.
+trait Pick { fn pick(&self) -> usize; }
+impl<T> Pick for T { fn pick(&self) -> usize { 3 } }
+pub fn probe() -> usize { let words = [7u32, 9]; words[0..1].pick() }

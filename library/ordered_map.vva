@@ -365,10 +365,14 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
         }
     }
     pub fn insert(&mut self, key: IR, value: V) -> Option<V> {
-        self.insert_pair(key, value, false)
+        match self.insert_pair(key, value, false) {
+            Option::Some((_key, old)) => Option::Some(old),
+            Option::None => Option::None,
+        }
     }
-    // Bulk construction retains the last whole pair in each class of equal keys.
-    pub(crate) fn insert_pair(&mut self, key: IR, value: V, replace_key: bool) -> Option<V> {
+    // Returns the old value of an equal key. That key stays and the new one comes back,
+    // but bulk construction retains the last whole pair in each class of equal keys.
+    pub(crate) fn insert_pair(&mut self, key: IR, value: V, replace_key: bool) -> Option<(Option<IR>, V)> {
         let mut parent = 0usize;
         let mut index = self.root;
         let mut left = false;
@@ -384,8 +388,8 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
             } else {
                 match &mut self.nodes[index].entry {
                     Option::Some(entry) => {
-                        if replace_key { entry.key = key; }
-                        return Option::Some(std::mem::replace(&mut entry.value, value));
+                        let refused = if replace_key { entry.key = key; Option::None } else { Option::Some(key) };
+                        return Option::Some((refused, std::mem::replace(&mut entry.value, value)));
                     }
                     Option::None => unreachable!(),
                 }
@@ -467,10 +471,21 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
         RangeMut { inner: IterMut { map: self, next, end, backward: false } }
     }
     /// Moves every entry out of `other`; its values replace those of equal keys.
+    /// As in Rust, a refused key drops right after the old value, but the first key of
+    /// `other` drops after everything else.
     pub fn append(&mut self, other: &mut Self) {
         let taken = std::mem::replace(other, BTreeMap::new());
         if self.count == 0 { *self = taken; return; }
-        for (key, value) in taken { self.insert(key, value); }
+        let mut first = true;
+        let mut held: Option<IR> = Option::None;
+        for (key, value) in taken {
+            if let Option::Some((key, old)) = self.insert_pair(key, value, false) {
+                drop(old);
+                if first { held = key; }
+            }
+            first = false;
+        }
+        drop(held);
     }
     /// Moves the entries at and after the key into a new map.
     pub fn split_off<Q: Ord + ?Sized>(&mut self, key: &Q) -> Self where IR: Borrow<Q> {
@@ -923,6 +938,9 @@ impl<IR, V> crate::iter::DoubleEndedIterator for IntoIter<IR, V> {
     }
 }
 impl<IR, V> crate::iter::ExactSizeIterator for IntoIter<IR, V> { fn len(&self) -> usize { self.map.count } }
+// Rust's has a destructor that counts as a use of the entries, unlike the map's
+// own. So what the entries borrow stays lent until the iterator ends.
+impl<IR, V> Drop for IntoIter<IR, V> { fn drop(&mut self) {} }
 impl<IR, V> crate::iter::IntoIterator for BTreeMap<IR, V> {
     type Item = (IR, V);
     type IntoIter = IntoIter<IR, V>;

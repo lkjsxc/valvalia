@@ -1,0 +1,11 @@
+// expect: value 1
+// witness: {}
+// Every type has TryFrom of itself, a type parameter too. The method behind the
+// Deref bound must not answer instead.
+struct Card;
+impl Card { fn mark(&self) -> i32 { 2 } }
+trait Mark { fn mark(&self) -> i32; }
+impl<X: TryFrom<X>> Mark for X { fn mark(&self) -> i32 { 1 } }
+fn call<T: std::ops::Deref<Target = Card>>(held: &T) -> i32 { held.mark() }
+
+pub fn probe() -> i32 { call(&Box::new(Card)) }

@@ -1,7 +1,37 @@
 //! Source where predicates are producer obligations on resolved source types.
 //! They introduce no checked-IR operation or trusted trait evidence.
 use super::{Compiler, Result, a, err};
+use crate::generics::TraitIdentity;
 use std::collections::BTreeMap;
+
+/// Iterator and the traits that only iterators have.
+pub(super) fn iterator_trait(name: &str) -> bool {
+    matches!(name, "$std::iter::Iterator" | "$std::iter::DoubleEndedIterator" | "$std::iter::ExactSizeIterator"
+        | "$std::iter::FusedIterator")
+}
+
+/// The traits without arguments that Rust implements for tuples.
+pub(super) fn tuple_trait(name: &str) -> bool {
+    matches!(name, "$std::fmt::Debug" | "$std::hash::Hash" | "$std::prelude::Default")
+}
+
+/// The traits with arguments of which the library declares every implementation that
+/// Rust has for the types here, so that a missing one is missing in Rust too.
+pub(super) fn complete_trait(name: &str) -> bool { name == "$std::borrow::Borrow" }
+
+/// Whether the library makes this type an iterator for some arguments. One that is
+/// none here is none in Rust either; `Range<char>` is one there.
+pub(super) fn iterates(source: &a::Program, head: &str) -> bool {
+    source.impls.iter().any(|written| {
+        let Some(bound) = written.trait_ty else { return false; };
+        names(source, bound, "$std::iter::Iterator") && names(source, written.target, head)
+    })
+}
+
+fn names(source: &a::Program, ty: a::TypeId, name: &str) -> bool {
+    matches!(&source.types[ty].kind, a::Type::Path(path)
+        if path.declaration.is_some_and(|declaration| source.declarations[declaration].name == name))
+}
 
 impl Compiler<'_> {
     pub(super) fn implementation_bounds(
@@ -10,6 +40,7 @@ impl Compiler<'_> {
         substitutions: &BTreeMap<String, usize>,
     ) -> Result<()> {
         let implementation = self.source.impls[index].clone();
+        self.select_static(index, substitutions);
         let mut environment = substitutions.clone();
         let receiver = environment.get(&"Self".to_string()).copied();
         if let Some(receiver) = receiver {
@@ -22,6 +53,129 @@ impl Compiler<'_> {
             self.prepare_parameter_associated(&implementation.generics, &mut environment)?;
         }
         self.check_where_predicates(&implementation.predicates, &environment)
+    }
+
+    /// Whether Rust may give the traits that this implementation of the program lacks
+    /// here. The library declares less than Rust: that it has no `Shl<u8>` for i32 says
+    /// nothing about the implementation. One bound that fails in Rust too rules it out.
+    pub(super) fn open_library_bounds(&mut self, index: usize, substitutions: &BTreeMap<String, usize>) -> bool {
+        self.open_bounds(index, substitutions, 0usize)
+    }
+
+    /// The error of a call whose method has only such a bound against it. It stands at
+    /// the call: the implementation may be right, and another method can be named.
+    pub(super) fn open_library_problem(&mut self, index: usize, substitutions: &BTreeMap<String, usize>,
+        problem: &a::Diagnostic, name: &str, span: a::Span) -> Option<a::Diagnostic> {
+        if !self.open_library_bounds(index, substitutions) { return None; }
+        Some(err(span, "E_TRAIT", &format!(
+            "cannot call {name}: {} in this library, though it may in Rust; help: to call another method {name}, name its trait, as in Trait::{name}(..)",
+            problem.message)))
+    }
+
+    fn open_bounds(&mut self, index: usize, substitutions: &BTreeMap<String, usize>, depth: usize) -> bool {
+        let implementation = self.source.impls[index].clone();
+        if depth > 8usize || implementation.module.starts_with("$std") { return false; }
+        let mut environment = substitutions.clone();
+        let receiver = environment.get(&"Self".to_string()).copied();
+        if let Some(receiver) = receiver {
+            environment.insert(format!("$family::implementation:{index}"), receiver);
+        }
+        // What a failed bound leaves unknown is asked by no bound below.
+        let _ = self.prepare_parameter_associated(&implementation.generics, &mut environment);
+        let mut asked: Vec<(usize, a::TypeId)> = Vec::new();
+        for parameter in &implementation.generics {
+            if parameter.lifetime { continue; }
+            let known = environment.get(&parameter.name).copied();
+            if let Some(ty) = known {
+                for bound in &parameter.bounds { asked.push((ty, *bound)); }
+            }
+        }
+        for predicate in &implementation.predicates {
+            if let Ok(ty) = self.resolve(predicate.target, &environment) {
+                for bound in &predicate.bounds { asked.push((ty, *bound)); }
+            }
+        }
+        let mut open = false;
+        for (ty, bound) in asked {
+            if self.check_type_bound(ty, bound, &environment, implementation.span).is_ok() { continue; }
+            if !self.library_gap(ty, bound, &environment, depth) { return false; }
+            open = true;
+        }
+        open
+    }
+
+    /// Whether Rust may give this type the trait of a bound that fails here.
+    fn library_gap(&mut self, ty: usize, bound: a::TypeId, environment: &BTreeMap<String, usize>, depth: usize) -> bool {
+        let node = self.source.types[bound].clone();
+        let a::Type::Path(path) = node.kind else { return false; };
+        let Some(declaration) = path.declaration else { return false; };
+        let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return false; };
+        let name = self.source.declarations[declaration].name.clone();
+        let library = super::library_file(self.source, self.source.traits[owner].span.file);
+        let Ok(identity) = self.trait_identity(ty, &path, environment, node.span) else { return library && !complete_trait(&name); };
+        // The trait is there, so an associated type differs.
+        if self.satisfies_identity(ty, &identity) { return false; }
+        // The program may implement the trait under a bound that is open itself.
+        for candidate in self.implementations.candidates(&self.types, &self.applications, ty, &identity) {
+            let mut substitutions = BTreeMap::new();
+            let target = self.source.impls[candidate].target;
+            if !self.infer_type_bindings(target, ty, &mut substitutions).unwrap_or(false) { continue; }
+            substitutions.insert("Self".to_string(), ty);
+            if self.open_bounds(candidate, &substitutions, depth + 1usize) { return true; }
+        }
+        if !library { return false; }
+        // A type parameter has its bounds and what Rust gives every type. Of that, only
+        // the conversions can be missing here.
+        if self.contracts.as_ref().is_some_and(|contracts| contracts.rigid.contains_key(&ty)) {
+            return matches!(name.as_str(), "$std::convert::Into" | "$std::convert::TryFrom" | "$std::convert::TryInto");
+        }
+        let arguments = identity.arguments();
+        if arguments.is_empty() { return self.undeclared(ty, &name, &identity); }
+        if complete_trait(&name) { return false; }
+        // Rust's library has no implementation that names a type of the program, except
+        // TryFrom and TryInto, which hold for every type. Outside of std::ops a trait
+        // can reach a reference through its referent, as AsRef does.
+        if matches!(name.as_str(), "$std::convert::TryFrom" | "$std::convert::TryInto") { return true; }
+        let operator = name.starts_with("$std::ops::");
+        if (operator || !matches!(self.types[ty].kind, super::ir::TypeKind::Ref { .. })) && self.program_type(ty) { return false; }
+        !arguments.iter().any(|argument: &usize| self.program_type(*argument))
+    }
+
+    /// Whether this is a type of the program, an object of its trait, or a reference to one.
+    fn program_type(&self, ty: usize) -> bool {
+        if self.library_object(ty) == Some(false) { return true; }
+        if let super::ir::TypeKind::Ref { inner, .. } = self.types[ty].kind { return self.program_type(inner); }
+        self.applications.get(&ty).is_some_and(|application| !application.0.starts_with("$std"))
+    }
+
+    /// Whether Rust may have an implementation of this trait without arguments that the
+    /// library lacks. Numbers, bool, char and text have every one that Rust gives them.
+    fn undeclared(&mut self, ty: usize, name: &str, bound: &TraitIdentity) -> bool {
+        let iterator = iterator_trait(name);
+        if self.contracts.as_ref().is_some_and(|contracts| contracts.rigid.contains_key(&ty)) { return false; }
+        // An object has what its trait declares. Rust adds to that only for its own traits, as for Any.
+        if let Some(library) = self.library_object(ty) { return library && !iterator; }
+        let application = self.applications.get(&ty).cloned();
+        if let Some((head, _)) = application {
+            return head.starts_with("$std") && (!iterator || iterates(self.source, &head));
+        }
+        match self.types[ty].kind.clone() {
+            super::ir::TypeKind::Ref { inner, mutable } => {
+                if iterator && !mutable { return false; }
+                if name == "$std::prelude::Default" {
+                    return matches!(self.types[inner].kind, super::ir::TypeKind::Slice { .. } | super::ir::TypeKind::Str);
+                }
+                self.satisfies_identity(inner, bound) || self.undeclared(inner, name, bound)
+            }
+            super::ir::TypeKind::Box { inner } => self.satisfies_identity(inner, bound) || self.undeclared(inner, name, bound),
+            super::ir::TypeKind::Vec { inner } | super::ir::TypeKind::Array { inner, .. } | super::ir::TypeKind::Slice { inner, .. } =>
+                !iterator && self.undeclared(inner, name, bound),
+            // A tuple.
+            super::ir::TypeKind::Struct { .. } => tuple_trait(name),
+            super::ir::TypeKind::Unit | super::ir::TypeKind::Bool | super::ir::TypeKind::Char | super::ir::TypeKind::Int { .. }
+            | super::ir::TypeKind::F32 | super::ir::TypeKind::F64 | super::ir::TypeKind::Str | super::ir::TypeKind::Text => false,
+            _ => !iterator,
+        }
     }
 
     pub(super) fn check_where_predicates(
@@ -202,9 +356,9 @@ impl Compiler<'_> {
             let target = self.resolve(predicate.target, substitutions);
             self.contracts.as_mut().unwrap().active_where_predicates.remove(&predicate.target);
             let receiver = target?;
-            let rigid = self.contracts.as_ref().unwrap().rigid.contains_key(&receiver);
+            let dependent = self.depends_on_rigid(receiver);
             self.contracts.as_mut().unwrap().active_where_predicates.insert(predicate.target);
-            let result = self.assume_where_bounds(predicate, receiver, rigid, substitutions);
+            let result = self.assume_where_bounds(predicate, receiver, dependent, substitutions);
             self.contracts.as_mut().unwrap().active_where_predicates.remove(&predicate.target);
             result?;
         }
@@ -218,9 +372,9 @@ impl Compiler<'_> {
         substitutions: &BTreeMap<String, usize>,
         equalities: bool,
     ) -> Result<()> {
-        if !self.contracts.as_ref().unwrap().rigid.contains_key(&receiver) { return Ok(()); }
+        if !self.depends_on_rigid(receiver) { return Ok(()); }
         for bound in &predicate.bounds {
-            if !self.is_callable_bound(*bound) {
+            if !self.is_callable_bound(*bound) && self.where_assumption(receiver, *bound) {
                 let _ = self.assume_bound_with_equalities(receiver, *bound, substitutions, equalities)?;
             }
         }
@@ -238,15 +392,25 @@ impl Compiler<'_> {
         Ok(())
     }
 
+    // The target of a declared trait premise may be built from a parameter.
+    // Builtin properties and callable shapes of compound types still follow
+    // their actual structure, including field layout and Copy behavior.
+    fn where_assumption(&self, receiver: usize, bound: a::TypeId) -> bool {
+        if self.contracts.as_ref().unwrap().rigid.contains_key(&receiver) { return true; }
+        let a::Type::Path(path) = &self.source.types[bound].kind else { return false; };
+        !self.is_callable_bound(bound)
+            && crate::generics::bound_identity(self.source, path).declaration().is_some()
+    }
+
     fn assume_where_bounds(
         &mut self,
         predicate: &a::WherePredicate,
         receiver: usize,
-        rigid: bool,
+        dependent: bool,
         substitutions: &BTreeMap<String, usize>,
     ) -> Result<()> {
         for bound in &predicate.bounds {
-            if rigid {
+            if dependent && self.where_assumption(receiver, *bound) {
                 self.assume_bound(receiver, *bound, substitutions)?;
             } else {
                 self.check_where_bound(receiver, *bound, substitutions, predicate.span)?;

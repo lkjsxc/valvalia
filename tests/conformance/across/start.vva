@@ -1,0 +1,3 @@
+// expect: reject E_STAGE 2
+const fn shifted() -> usize across w in 1..3 { w }
+pub fn probe() -> usize { shifted() }

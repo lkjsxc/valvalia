@@ -21,13 +21,19 @@ impl<T, S> HashSet<T, S> {
     pub fn hasher(&self) -> &S { self.entries.hasher() }
     pub fn clear(&mut self) { self.entries.clear(); }
     pub fn iter<'a>(&'a self) -> Iter<'a, T> { self.entries.keys() }
-    pub fn drain<'a>(&'a mut self) -> Drain<'a, T, S> { Drain { inner: self.entries.drain() } }
+    pub fn drain<'a>(&'a mut self) -> Drain<'a, T> { Drain { inner: self.entries.drain() } }
     pub fn retain<F: FnMut(&T) -> bool>(&mut self, mut predicate: F) {
         self.entries.retain(|key, _| predicate(key));
     }
 }
 impl<T: Eq + Hash, S: BuildHasher> HashSet<T, S> {
     pub fn insert(&mut self, value: T) -> bool { self.entries.insert(value, ()).is_none() }
+    /// Stores this value in place of an equal one, and returns the old value.
+    pub fn replace(&mut self, value: T) -> Option<T> {
+        let old = self.entries.remove_entry(&value);
+        self.entries.insert(value, ());
+        match old { Some((stored, _)) => Some(stored), None => None }
+    }
     pub fn contains<Q: ?Sized + Hash + Eq>(&self, value: &Q) -> bool where T: Borrow<Q> { self.entries.contains_key(value) }
     pub fn get<Q: ?Sized + Hash + Eq>(&self, value: &Q) -> Option<&T> where T: Borrow<Q> {
         match self.entries.get_key_value(value) { Some((key, _)) => Some(key), None => None }
@@ -72,13 +78,13 @@ impl<T> Iterator for IntoIter<T> {
 }
 impl<T> crate::iter::ExactSizeIterator for IntoIter<T> { fn len(&self) -> usize { self.inner.len() } }
 impl<T, S> IntoIterator for HashSet<T, S> { type Item = T; type IntoIter = IntoIter<T>; fn into_iter(self) -> IntoIter<T> { IntoIter { inner: self.entries.into_iter() } } }
-pub struct Drain<'a, T, S> { inner: crate::hash_map::Drain<'a, T, (), S> }
-impl<'a, T, S> Iterator for Drain<'a, T, S> {
+pub struct Drain<'a, T> { inner: crate::hash_map::Drain<'a, T, ()> }
+impl<'a, T> Iterator for Drain<'a, T> {
     type Item = T;
     fn next(&mut self) -> Option<T> { match self.inner.next() { Some((key, _)) => Some(key), None => None } }
     fn size_hint(&self) -> (usize, Option<usize>) { self.inner.size_hint() }
 }
-impl<'a, T, S> crate::iter::ExactSizeIterator for Drain<'a, T, S> { fn len(&self) -> usize { self.inner.len() } }
+impl<'a, T> crate::iter::ExactSizeIterator for Drain<'a, T> { fn len(&self) -> usize { self.inner.len() } }
 
 pub struct Difference<'a, T, S> { iterator: Iter<'a, T>, other: &'a HashSet<T, S> }
 impl<'a, T: Hash + Eq, S: BuildHasher> Iterator for Difference<'a, T, S> {

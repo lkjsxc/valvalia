@@ -16,6 +16,19 @@ pub trait Deref {
 pub trait DerefMut: Deref {
     fn deref_mut(&mut self) -> &mut Self::Target;
 }
+// A reference reaches what it refers to, so `&x` fits `P: Deref<Target = X>`.
+impl<'a, T: ?Sized> Deref for &'a T {
+    type Target = T;
+    fn deref(&self) -> &T { &**self }
+}
+impl<'a, T: ?Sized> Deref for &'a mut T {
+    type Target = T;
+    fn deref(&self) -> &T { &**self }
+}
+impl<'a, T: ?Sized> DerefMut for &'a mut T {
+    // The result borrows this reference, not what it refers to for all of 'a.
+    fn deref_mut<'s>(&'s mut self) -> &'s mut T { &mut **self }
+}
 impl<T> Deref for Vec<T> {
     type Target = [T];
     fn deref(&self) -> &[T] { self.as_slice() }
@@ -314,6 +327,13 @@ pub trait Index<Idx> {
 }
 pub fn __valvalia_index<'a, T: ?Sized + Index<I>, I>(value: &'a T, index: I) -> &'a T::Output {
     value.index(index)
+}
+/// The exclusive counterpart, for a place that is written or borrowed exclusively.
+pub trait IndexMut<Idx>: Index<Idx> {
+    fn index_mut(&mut self, index: Idx) -> &mut Self::Output;
+}
+pub fn __valvalia_index_mut<'a, T: ?Sized + IndexMut<I>, I>(value: &'a mut T, index: I) -> &'a mut <T as Index<I>>::Output {
+    value.index_mut(index)
 }
 
 impl AddAssign for f32 {

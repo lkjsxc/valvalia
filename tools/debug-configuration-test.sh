@@ -38,12 +38,21 @@ cat > "$work/source/configured.vva" <<'VVA'
 #[cfg(debug_assertions)] fn debug_only() {}
 #[cfg(not(debug_assertions))] fn release_only() {}
 configured_item!(generated);
+struct SelectedField {
+    #[cfg(debug_assertions)] debug: i64,
+    #[cfg(not(debug_assertions))] release: i64,
+}
+#[cfg(debug_assertions)]
+fn selected_field() -> i64 { SelectedField { debug: 29i64 }.debug }
+#[cfg(not(debug_assertions))]
+fn selected_field() -> i64 { SelectedField { release: 12i64 }.release }
 const CONFIGURATION: bool = cfg!(debug_assertions);
 macro_rules! forward_config { ($($tokens:tt)*) => { cfg!($($tokens)*) }; }
 pub fn probe() -> i64 {
     let debug_assertions = 99i64;
     let cfg = 0i64;
     assert_eq!(debug_assertions, 99i64);
+    assert_eq!(selected_field(), selected());
     assert_eq!(cfg, 0i64);
     assert_eq!(CONFIGURATION, cfg!(debug_assertions));
     assert!(cfg!(all()));
@@ -145,6 +154,12 @@ for command in \
 done
 if "$compiler" run "$work/off.vvair" --debug-assertions on > "$work/out" 2> "$work/err"; then fail 'IR accepted a new source configuration'; fi
 grep -q E_USAGE "$work/err"
+# The debug_assert macros evaluate their operands only when the option is on.
+for setting in on off; do
+    for engine in native interpreter; do
+        [[ $("$compiler" run tests/conformance/debug_assert/selected.vva --library-dir "$PWD/library" --entry probe --debug-assertions "$setting" --engine "$engine" --no-store) == 42 ]] || fail "debug_assert $setting/$engine"
+    done
+done
 # Configured statements use ordinary lowering, preserve tails and discard speculative captures.
 for specimen in selection tails capture_rollback attribute; do
     cp "tests/conformance/pass/cfg_statement_$specimen.vva" "$work/source/statement_$specimen.vva"

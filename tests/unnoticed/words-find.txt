@@ -1,0 +1,13 @@
+native: words of same, find / compress (a search)
+  length 1: not noticed in 2474 trials
+    width 1: 0 of 1 edits noticed
+    width 2: 0 of 6 edits noticed
+    width 3: 0 of 48 edits noticed
+    width 4: 0 of 500 edits noticed
+  length 2: not noticed in 26354 trials
+    width 1: 0 of 1 edits noticed
+    width 2: 0 of 6 edits noticed
+    width 3: 0 of 48 edits noticed
+    width 4: 0 of 500 edits noticed
+ok 1 tests
+exit 0

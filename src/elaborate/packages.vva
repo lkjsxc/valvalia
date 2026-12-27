@@ -67,7 +67,7 @@ fn ord_callee(compiler: &Compiler<'_>, function: usize, parameter: usize) -> boo
     let a::FunctionOwner::Implementation(owner) =
         compiler.source.function_owner(a::FunctionId { index: selected.source }) else { return false; };
     compiler.source.functions[selected.source].name == "cmp"
-        && super::methods::library_fallback(compiler.source, owner.index, "cmp")
+        && super::methods::standing_order(compiler.source, owner.index, "cmp").is_some()
         && selected.substitutions.get(&"Self".to_string()).copied() == Some(parameter)
 }
 
@@ -78,6 +78,7 @@ pub(super) fn prepare_helpers(compiler: &mut Compiler<'_>, roots: &[(usize, Stri
     checked: &mut BTreeSet<usize>, prefix: &str) {
     if roots.is_empty() || !compiler.types.iter().any(|ty| ty.sealed()) { return; }
     let methods = compiler.method_selections.clone();
+    let walks = compiler.walks.clone();
     let closures = compiler.closures.evidence.clone();
     for (root, _) in roots {
         let caller = &compiler.functions[*root];
@@ -103,6 +104,7 @@ pub(super) fn prepare_helpers(compiler: &mut Compiler<'_>, roots: &[(usize, Stri
         }
     }
     compiler.method_selections = methods;
+    compiler.walks = walks;
     compiler.closures.evidence = closures;
 }
 

@@ -1,0 +1,13 @@
+// expect: reject E_BORROW 12
+// witness: {}
+// The same key cannot replace the owner that Index borrows.
+use std::ops::Index;
+struct Shelf(i64);
+impl Index<&'static str> for Shelf {
+    type Output = i64;
+    fn index(&self, _: &'static str) -> &i64 { &self.0 }
+}
+pub fn probe() -> i64 {
+    let mut shelf = Shelf(1);
+    shelf[{ shelf = Shelf(7); "key" }]
+}

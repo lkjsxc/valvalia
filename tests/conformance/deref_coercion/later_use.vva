@@ -1,0 +1,52 @@
+// expect: value 111111111
+// witness: {}
+// A use converts a named value at that use. It never decides what the value was
+// made as, so its method stays that of the wrapper, whatever made the value.
+use std::ops::{Deref, DerefMut};
+
+struct Core(u64);
+struct Wrap(Core);
+impl Deref for Wrap { type Target = Core; fn deref(&self) -> &Core { &self.0 } }
+impl DerefMut for Wrap { fn deref_mut(&mut self) -> &mut Core { &mut self.0 } }
+trait Kind { fn kind(&self) -> u64; }
+impl Kind for Core { fn kind(&self) -> u64 { 1 } }
+impl Kind for Wrap { fn kind(&self) -> u64 { 2 } }
+impl Kind for str { fn kind(&self) -> u64 { 3 } }
+impl Kind for String { fn kind(&self) -> u64 { 4 } }
+
+fn same<U>(value: U) -> U { value }
+fn read(core: &Core) -> u64 { core.0 }
+fn bump(core: &mut Core) { core.0 += 1; }
+fn text(value: &str) -> usize { value.len() }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let mut wrap = Wrap(Core(5));
+    let shared = same(&wrap);
+    if read(shared) == 5 && shared.kind() == 2 { score += 1; }
+    let exclusive = same(&mut wrap);
+    bump(exclusive);
+    if exclusive.kind() == 2 { score += 10; }
+    let looped = loop { break &mut wrap; };
+    bump(looped);
+    if looped.kind() == 2 { score += 100; }
+    let matched = match score { 0 => panic!(), _ => &mut wrap };
+    bump(matched);
+    if matched.kind() == 2 { score += 1000; }
+    let unwrapped = Some(&mut wrap).unwrap();
+    bump(unwrapped);
+    if unwrapped.kind() == 2 { score += 10000; }
+    let mut list = Vec::new();
+    list.push(&wrap);
+    if read(list[0]) == 9 && list[0].kind() == 2 { score += 100000; }
+    let make = || &wrap;
+    let made = make();
+    if read(made) == 9 && made.kind() == 2 { score += 1000000; }
+    let name = String::from("abc");
+    let kept = same(&name);
+    if text(kept) == 3 && kept.kind() == 4 { score += 10000000; }
+    let paired = same(&wrap);
+    let pair: (&Core, u64) = (paired, 1);
+    if pair.0.0 == 9 && paired.kind() == 2 { score += 100000000; }
+    score
+}

@@ -1,0 +1,10 @@
+// expect: value 2
+// witness: {}
+fn gather<'a, I: Iterator<Item = &'a str>, V: FromIterator<&'a str>>(input: I) -> V {
+    input.collect()
+}
+pub fn probe() -> usize {
+    let text = String::from("ab c");
+    let rows: Vec<&str> = gather(text.split(' '));
+    rows.len()
+}

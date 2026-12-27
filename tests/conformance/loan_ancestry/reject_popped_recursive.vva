@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// `Node` holds an Option of itself, so the result of `pop` lies in the same recursive
+// component as its element. It still keeps `near` lent.
+struct Wrap<'a> { one: Option<Node<'a>> }
+struct Node<'a> { text: &'a str, kids: Vec<Wrap<'a>> }
+pub fn probe() -> usize {
+    let mut result = "far";
+    {
+        let near = String::from("near");
+        let mut all = vec![Node { text: near.as_str(), kids: Vec::new() }];
+        result = all.pop().unwrap().text;
+    }
+    result.len()
+}

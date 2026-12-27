@@ -1,0 +1,19 @@
+FAIL tests/unnoticed/words-cut.vva compress$words$unnoticed native
+words of same, detach / compress (a search)
+  length 1: not noticed in 17 trials
+    width 4: 0 of 1 edits noticed
+  length 2: NOTICED by this client
+    width 4: 1 of 1 edits noticed
+#[test]
+fn noticed_client() {
+    let before = Sets { parent: vec![std::cell::Cell::new(0usize), std::cell::Cell::new(0usize), std::cell::Cell::new(1usize), std::cell::Cell::new(2usize)], };
+    let mut after = Sets { parent: vec![std::cell::Cell::new(0usize), std::cell::Cell::new(0usize), std::cell::Cell::new(1usize), std::cell::Cell::new(2usize)], };
+    self::compress(&after, 3usize);
+    self::detach(&before, 1usize);
+    self::detach(&after, 1usize);
+    assert!(self::same(&before, 0usize, 2usize) != self::same(&after, 0usize, 2usize)); // false before, true after
+}
+tests/unnoticed/words-cut.vva:19: R0016 a client notices compress
+exit 1
+ok 1 tests
+client exit 0

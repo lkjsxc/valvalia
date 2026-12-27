@@ -1,0 +1,11 @@
+// expect: value 0
+// witness: {}
+struct User(u8);
+impl TryFrom<User> for [u8; 1] {
+    type Error = ();
+    fn try_from(x: User) -> Result<[u8; 1], ()> { Ok([x.0]) }
+}
+pub fn probe() -> i32 {
+    let one: [u8; 1] = User(3).try_into().unwrap();
+    if one[0] == 3 { 0 } else { 1 }
+}

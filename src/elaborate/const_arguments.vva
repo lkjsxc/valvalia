@@ -172,7 +172,7 @@ impl Dimension {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Purpose { Dimension, Constant, Length }
+pub(super) enum Purpose { Dimension, Constant, Length }
 
 pub(super) fn dimension(source: &a::Program, names: &crate::resolve::Resolver<'_>, call: &Call,
     scope: a::ModuleId, span: a::Span, select: bool) -> Result<(Dimension, Option<usize>)> {
@@ -196,6 +196,15 @@ fn callee(source: &a::Program, names: &crate::resolve::Resolver<'_>, call: &Call
     let f = &source.functions[index];
     if !f.const_qualified || source.function_owner(a::FunctionId { index }) != a::FunctionOwner::Free {
         return Err(err(span, "E_TYPE", "dimension call requires a free const fn"));
+    }
+    if let Some(family) = source.across.get(&index) {
+        if !call.field.is_empty() || select != family.select {
+            return Err(err(span, "E_STAGE", "across result does not match its type or value position"));
+        }
+        if call.generics != 0usize || call.arguments.len() + family.hidden() != f.params.len() {
+            return Err(err(span, "E_TYPE", "across requires exactly its declared arguments"));
+        }
+        return Ok((index, None));
     }
     let field = if let Some(owner) = source.record_results.get(&index) {
         Some(field_index(source, *owner, &call.field, select, scope, span)?)
@@ -302,7 +311,9 @@ impl Compiler<'_> {
             return Ok(result);
         };
         let index = *index;
-        let select = if let Some(owner) = self.source.record_results.get(&index) {
+        let family = self.source.across.get(&index).copied();
+        let select = if let Some(model) = family { model.select }
+        else if let Some(owner) = self.source.record_results.get(&index) {
             let Some(Value::Known(i)) = values.last().and_then(|v| const_generics::value(&self.types, *v)) else {
                 return Err(err(span, "E_STAGE", "a record projection requires a field"));
             };
@@ -314,6 +325,8 @@ impl Compiler<'_> {
         let result = if symbolic {
             if self.contracts.is_none() { return Err(err(span, "E_GENERIC", "unresolved dimension call")); }
             if select { self.rigid_type("selector") } else { self.rigid_constant("call") }
+        } else if let Some(model) = family {
+            self.evaluate_across(index, model, &args, span)?
         } else {
             let n = self.interpret_dimension(index, &args, span)?;
             if select {
@@ -339,7 +352,8 @@ impl Compiler<'_> {
         }
     }
 
-    fn interpret(&self, index: usize, args: &[usize], span: a::Span, purpose: Purpose) -> Result<Vec<crate::interpreter::Scalar>> {
+    pub(super) fn prepare_constant(&self, index: usize, args: &[usize], span: a::Span, purpose: Purpose)
+        -> Result<(crate::check::CheckedProgram, usize)> {
         let constant = purpose == Purpose::Constant;
         if self.evaluating.contains(&index) {
             return Err(err(span, "E_CONST_EVAL", "cycle in constant dimension dependencies"));
@@ -363,7 +377,7 @@ impl Compiler<'_> {
             while let Some(ty) = pending.pop() {
                 if !seen.insert(ty) { continue; }
                 match &c.types[ty].kind {
-                    ir::TypeKind::Int { .. } | ir::TypeKind::Bool | ir::TypeKind::Char => {}
+                    ir::TypeKind::Unit | ir::TypeKind::Int { .. } | ir::TypeKind::Bool | ir::TypeKind::Char => {}
                     ir::TypeKind::Struct { sealed: false, must_consume: false, fields, .. } => {
                         for field in fields { pending.push(field.ty); }
                     }
@@ -391,6 +405,13 @@ impl Compiler<'_> {
         }
         let checked = crate::check::check(ir::Program { sources: super::source_paths(self.source),
             types: c.types, functions: c.functions, destructors: c.destructors, dyn_witnesses: c.dyns.witnesses })?;
+        Ok((checked, entry))
+    }
+
+    fn interpret(&self, index: usize, args: &[usize], span: a::Span, purpose: Purpose) -> Result<Vec<crate::interpreter::Scalar>> {
+        let (checked, entry) = self.prepare_constant(index, args, span, purpose)?;
+        let constant = purpose == Purpose::Constant;
+        let declaration = &self.source.functions[index];
         let mut words = Vec::new();
         for value in &args[declaration.generics.len()..] { words.push(*value as u64); }
         let result = crate::interpreter::run_constant(checked.program(), entry, &words)
@@ -443,6 +464,7 @@ fn unsupported_result(span: a::Span) -> a::Diagnostic {
 fn scalar_expression(value: crate::interpreter::Scalar, span: a::Span) -> Result<a::Expr> {
     use crate::interpreter::Scalar;
     match value {
+        Scalar::Unit => Ok(a::Expr::Tuple(Vec::new())),
         Scalar::Bool(value) => Ok(a::Expr::Bool(value)),
         Scalar::Char(value) => Ok(a::Expr::Char(value)),
         Scalar::Int { value, signed: true, .. } => Ok(a::Expr::Int(format!("{}", value as i64))),
@@ -473,13 +495,18 @@ fn constant_expression(program: &mut a::Program, index: usize, mut parts: Vec<cr
             },
             _ => None,
         };
+        // The unit value is a scalar of its own, not a tuple without fields.
+        let tuple = match &kind {
+            a::Type::Tuple(types) if !types.is_empty() => Some(types.clone()),
+            _ => None,
+        };
         let fields = if let Some(owner) = record {
             let definition = &program.structs[owner];
             if !definition.generics.is_empty() { return Err(unsupported_result(span)); }
             let mut types = Vec::new();
             for field in &definition.fields { types.push(field.ty); }
             types
-        } else if let a::Type::Tuple(types) = &kind { types.clone() } else {
+        } else if let Some(types) = tuple { types } else {
             let value = scalar_expression(parts.pop().ok_or_else(|| unsupported_result(span))?, span)?;
             let value = match value {
                 a::Expr::Int(text) if text.starts_with('-') => {
@@ -525,6 +552,10 @@ fn constant_expression(program: &mut a::Program, index: usize, mut parts: Vec<cr
 /// The caller removes these functions before any later stage sees the program.
 fn entry(program: &mut a::Program, index: usize) {
     let constant = program.constants[index].clone();
+    expression_entry(program, index, constant);
+}
+
+fn expression_entry(program: &mut a::Program, index: usize, constant: a::Constant) {
     let node = &program.exprs[constant.value];
     let scope = crate::resolve::module_scope(program, node.scope);
     let block = a::Block { scope, parent: node.block, statements: Vec::new(), tail: Some(constant.value), span: node.span };
@@ -639,7 +670,7 @@ fn function_call(source: &a::Program, names: &crate::resolve::Resolver<'_>, id: 
 /// Share exactly the same applications between inference and lowering. The
 /// producer's signature alone owns its implicit field-index argument.
 pub(super) fn projection(source: &a::Program, names: &crate::resolve::Resolver<'_>, id: usize) -> Result<Option<Projection>> {
-    if source.record_orders.is_empty() { return Ok(None); }
+    if source.record_orders.is_empty() && source.across.is_empty() { return Ok(None); }
     let node = &source.exprs[id];
     match &node.kind {
         a::Expr::Field { value, name } => {
@@ -651,6 +682,11 @@ pub(super) fn projection(source: &a::Program, names: &crate::resolve::Resolver<'
         }
         a::Expr::Call { callee, args } => {
             let Some(consumer) = function_call(source, names, id) else { return Ok(None); };
+            if source.across.contains_key(&consumer) {
+                let value = repeat_call(source, id)?;
+                return Ok(Some(Projection { name: value.name.clone(), inner: id, index: consumer,
+                    value, target: None, consumer: None }));
+            }
             let Some(attr) = source.functions[consumer].attrs.iter().find(|a| a.name == "$project") else { return Ok(None); };
             if args.len() != 1usize { return Err(err(node.span, "E_STAGE", "expected one compile-time record")); }
             let inner = args[0];
@@ -710,5 +746,94 @@ impl Compiler<'_> {
             }
         }
         Ok(())
+    }
+}
+
+// Numeric discriminants are a property of the declaration. IR tags stay dense
+// variant indices so matches, field projections and layouts are unchanged.
+impl Compiler<'_> {
+    // Like integer_bits, the pair is (high, low), sign extended to 128 bits.
+    pub(super) fn enum_discriminants(&self, ty: usize, span: a::Span) -> Result<(usize, Vec<(u64, u64)>)> {
+        let Some(declaration) = self.nominal_declaration(ty) else {
+            return Err(err(span, "E_TYPE", "expected a nominal enum"));
+        };
+        let a::Item::Enum(index) = self.source.declarations[declaration].item else {
+            return Err(err(span, "E_TYPE", "expected an enum"));
+        };
+        let definition = &self.source.enums[index];
+        let mut repr = *self.type_names.get(&"isize".to_string()).unwrap();
+        for attribute in &definition.attrs {
+            if attribute.name != "repr" { continue; }
+            for argument in &attribute.args {
+                if let Some(id) = self.type_names.get(argument) {
+                    if matches!(self.types[*id].kind, ir::TypeKind::Int { .. }) { repr = *id; }
+                }
+            }
+        }
+        let ir::TypeKind::Int { bits, signed } = self.types[repr].kind else { unreachable!(); };
+        let magnitude_bits = bits - signed as u8;
+        let maximum = if magnitude_bits == 128 { (!0u64, !0u64) } else if magnitude_bits >= 64 {
+            ((1u64 << (magnitude_bits - 64)) - 1, !0u64)
+        } else { (0u64, (1u64 << magnitude_bits) - 1) };
+        let mut previous = (0u64, 0u64);
+        let mut values = Vec::new();
+        let mut seen: std::collections::BTreeSet<(u64, u64)> = std::collections::BTreeSet::new();
+        let explicit = definition.variants.iter().any(|v| v.discriminant.is_some());
+        for variant in &definition.variants {
+            let value = if let Some(id) = variant.discriminant {
+                self.discriminant_expression(id, repr, &definition.module)?
+            } else if values.is_empty() {
+                (0u64, 0u64)
+            } else if previous == maximum {
+                return Err(err(variant.span, "E_CONST_EVAL", "enum discriminant exceeds its representation"));
+            } else {
+                let low = previous.1.wrapping_add(1u64);
+                (previous.0.wrapping_add((low == 0) as u64), low)
+            };
+            if explicit && !seen.insert(value) {
+                return Err(err(variant.span, "E_CONST_EVAL", "duplicate enum discriminant"));
+            }
+            values.push(value);
+            previous = value;
+        }
+        Ok((repr, values))
+    }
+
+    fn discriminant_expression(&self, id: a::ExprId, repr: usize, module: &str) -> Result<(u64, u64)> {
+        let node = &self.source.exprs[id];
+        let (operand, negative) = match &node.kind {
+            a::Expr::Unary { op, value } if op == "-" => (*value, true),
+            _ => (id, false),
+        };
+        if let a::Expr::Int(text) = &self.source.exprs[operand].kind {
+            let (value, _) = super::integers::literal_bits(&self.types, &self.type_names,
+                text, Some(repr), negative, node.span)?;
+            return Ok(value);
+        }
+
+        // Other expressions run in the same disposable, checked const arena as
+        // scalar initializers, with the repr as their expected result type.
+        let mut program = (*self.source).clone();
+        let ty = program.types.len();
+        program.types.push(a::TypeNode { scope: node.scope, block: node.block, span: node.span,
+            kind: a::Type::Path(a::Path { name: self.types[repr].name.clone(), declaration: None,
+                qualification: None, args: Vec::new(), bindings: Vec::new() }),
+            higher_ranked: None, lending_input: None, trait_region: None });
+        let index = program.functions.len();
+        expression_entry(&mut program, index, a::Constant { name: "$discriminant".to_string(),
+            ty, value: id, module: module.to_string(), owner: None, image_storage: false,
+            public: a::Visibility::Private, span: node.span });
+        let mut compiler = Compiler::new_with_capture(&program, false)?;
+        compiler.evaluating = self.evaluating.clone();
+        let mut parts = compiler.interpret(index, &[0usize; 0], node.span, Purpose::Constant)?;
+        match parts.pop() {
+            Some(crate::interpreter::Scalar::WideInt { low, high, .. }) => Ok((high, low)),
+            Some(crate::interpreter::Scalar::Int { value, bits, signed }) => {
+                if signed && value & (1u64 << (bits - 1)) != 0 {
+                    Ok((!0u64, value | (!0u64 << (bits - 1))))
+                } else { Ok((0u64, value)) }
+            }
+            _ => Err(err(node.span, "E_TYPE", "enum discriminant must be an integer")),
+        }
     }
 }
