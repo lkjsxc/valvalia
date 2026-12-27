@@ -8,17 +8,34 @@ use crate::answer::Answer;
 use crate::{admission, dispatch, generations, ranges, registry};
 
 struct Server {
+    windows: crate::windows::Windows,
     store: Store,
     table: Table<Action>,
 }
 
 impl Server {
-    fn answer(&mut self, bytes: &[u8]) -> Vec<u8> {
+    fn answer(&mut self, bytes: &[u8], subscriber: &mut String) -> Vec<u8> {
         let Ok(request) = http_protocol::parse_with_methods(bytes, "GET, HEAD, POST") else {
             return ranges::error("400 Bad Request");
         };
         let Some(conditions) = ranges::headers(bytes) else { return ranges::error("400 Bad Request"); };
         if request.body != 0usize { return ranges::error("400 Bad Request"); }
+        if request.raw_path == "/events" && request.method == "GET" {
+            let Some(name) = self.windows.join(&request.query, &request.last_event_id) else {
+                return ranges::error("400 Bad Request");
+            };
+            *subscriber = name;
+            let mut wire = b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\n\r\n".to_vec();
+            let initial = self.windows.after(subscriber, &self.store.feed, true).unwrap();
+            wire.extend_from_slice(&initial);
+            return wire;
+        }
+        if request.raw_path == "/ack" && request.method == "POST" {
+            return self.windows.acknowledge(&request.query).unwrap_or(ranges::error("400 Bad Request"));
+        }
+        if request.raw_path == "/drain" && request.method == "GET" {
+            return self.windows.stats();
+        }
         let Ok(hit) = admission::select(&self.table, &request) else {
             return ranges::error("400 Bad Request");
         };
@@ -50,6 +67,7 @@ impl Server {
 }
 
 struct Client {
+    subscriber: String,
     socket: File,
     request: Vec<u8>,
     output: Vec<u8>,
@@ -60,6 +78,18 @@ struct Client {
 impl Client {
     fn advance(&mut self, server: &mut Server, now: usize) -> Result<bool, i64> {
         if now >= self.expires { return Ok(false); }
+        if self.output.is_empty() && !self.subscriber.is_empty() {
+            let mut byte = [0u8; 1];
+            match self.socket.read(&mut byte) {
+                Err(11i64) => {}
+                _ => return Ok(false),
+            }
+            let Some(data) = server.windows.after(&self.subscriber, &server.store.feed, false) else {
+                return Ok(true);
+            };
+            self.output = data;
+            self.expires = now.saturating_add(15_000_000_000usize);
+        }
         if self.output.is_empty() {
             let mut buffer = [0u8; 1024];
             let n = self.socket.read(&mut buffer)?;
@@ -68,16 +98,24 @@ impl Client {
             if self.request.len() > 8192usize {
                 self.output = ranges::error("400 Bad Request");
             } else if let Some(end) = http_protocol::header_end(&self.request, 0usize) {
-                self.output = server.answer(&self.request[..end]);
+                self.output = server.answer(&self.request[..end], &mut self.subscriber);
             } else {
                 return Ok(true);
             }
             self.expires = now.saturating_add(15_000_000_000usize);
         }
-        let end = (self.sent + 4096usize).min(self.output.len());
+        let quota = if self.subscriber.is_empty() { 4096usize } else { 64usize };
+        let end = (self.sent + quota).min(self.output.len());
         let n = self.socket.write(&self.output[self.sent..end])?;
         self.sent += n;
-        Ok(n != 0usize && self.sent < self.output.len())
+        if n == 0usize { return Ok(false); }
+        if self.sent != self.output.len() { return Ok(true); }
+        if self.subscriber.is_empty() { return Ok(false); }
+        server.windows.written(&self.subscriber);
+        self.output.clear();
+        self.sent = 0usize;
+        self.expires = now.saturating_add(60_000_000_000usize);
+        Ok(true)
     }
 }
 
@@ -85,7 +123,7 @@ pub fn serve(mut output: Stdout, root: ReadDirectory, mut listener: Listener,
     mut clock: Clock, mut ready: Readiness, mut stop: Stop) {
     let Ok(store) = generations::open(root) else { return; };
     if store.current.number == 0usize { return; }
-    let mut server = Server { store, table: registry::build().unwrap() };
+    let mut server = Server { store, windows: crate::windows::open(), table: registry::build().unwrap() };
     listener.set_nonblocking(true).unwrap();
     ready.watch_listener(&mut listener, 0usize).unwrap();
     ready.watch_stop(&mut stop, 1usize).unwrap();
@@ -102,7 +140,7 @@ pub fn serve(mut output: Stdout, root: ReadDirectory, mut listener: Listener,
         if let Ok(mut socket) = listener.accept_nodelay() {
             if clients.len() < 8usize && socket.set_nonblocking(true).is_ok() {
                 clients.push(Client {
-                    socket, request: Vec::new(), output: Vec::new(), sent: 0usize,
+                    subscriber: String::new(), socket, request: Vec::new(), output: Vec::new(), sent: 0usize,
                     expires: now.saturating_add(15_000_000_000usize),
                 });
             }
@@ -111,7 +149,10 @@ pub fn serve(mut output: Stdout, root: ReadDirectory, mut listener: Listener,
         while i < clients.len() {
             match clients[i].advance(&mut server, now) {
                 Ok(true) | Err(11i64) => i += 1usize,
-                _ => { clients.remove(i); }
+                _ => {
+                    let gone = clients.remove(i);
+                    server.windows.remove(&gone.subscriber);
+                }
             }
         }
         let _ = ready.wait(&mut clock, now.saturating_add(5_000_000usize)).unwrap();

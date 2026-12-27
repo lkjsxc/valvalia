@@ -22,14 +22,14 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 20 for snapshots, routing, comparison, publication,
+stage number from 1 to 21 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
 are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 20
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 20
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 21
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 21
 ```
 
 ## Snapshot
@@ -403,3 +403,23 @@ A satisfiable range returns 206 with inclusive endpoints. An empty
 intersection returns 416 with total size. Reversed endpoints, duplicate
 fields and multiple ranges return 400. Other conditions are outside
 this local subset. See [wire checks](check_download.py).
+
+## Acknowledged streams
+
+The download entry accepts GET `/events?subscriber=NAME` with optional
+Last-Event-ID. After consuming each complete batch, POST
+`/ack?subscriber=NAME&id=N` on another connection with the last ID
+in that batch. The current-position comment requires no acknowledgement.
+Wait for the full batch before acknowledging. Wrong IDs, premature
+acknowledgements and duplicate names return 400. Use a private trusted
+loopback network. Names provide no authentication.
+
+Each of four streams holds one batch of at most eight summaries until
+acknowledged. Catch up from the acknowledged cursor or reset. GET
+`/drain` reports active streams, outstanding and peak batches and
+resets. The loop admits eight connections and attempts at most one
+write per client per turn, 64 stream or 4096 ordinary bytes. It scans
+nonblocking sockets every 5 ms with a 15 s request or write limit and
+60 s between complete stream writes. Stop closes every socket. Tests
+stall acknowledgements across 17 updates and trickle a second stream
+one byte at a time. They measure application backlog, not kernel buffers.

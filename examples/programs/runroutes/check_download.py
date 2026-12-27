@@ -81,3 +81,49 @@ def ranges(c, engine, ir):
                            [("If-None-Match", tag(1))]*2]:
                 c.verify(get(c, port, LOG, fields), expected(1, b"", 400))
             c.verify(get(c, port, LOG.replace("log", "caf%C3%A9"), []), expected(1, data, name="café"))
+
+
+def subscriber(c, stack, port, name):
+    conn = stack.enter_context(c.connect(port))
+    stream = stack.enter_context(conn.makefile("rb"))
+    conn.sendall(c.request("/events?subscriber="+name))
+    c.verify(stream.readline(128), b"HTTP/1.1 200 OK\r\n")
+    c.verify(stream.readline(128), b"Connection: close\r\n")
+    c.verify(stream.readline(128), b"Content-Type: text/event-stream\r\n")
+    c.verify(stream.readline(128), b"\r\n")
+    return stream
+
+
+def ack(c, port, name, n):
+    c.verify(get(c, port, f"/ack?subscriber={name}&id={n}", [], "POST"),
+             (204, {"Connection": "close"}, b""))
+
+
+def drain(c, engine, ir):
+    import contextlib
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp, contextlib.ExitStack() as stack:
+        root = Path(tmp)
+        for n in range(1, 19):
+            c.generation(root, n, sample(n))
+        c.publish(root, 1)
+        with c.server(ir, engine, root, publishing=True, download=True) as port:
+            slow = subscriber(c, stack, port, "slow")
+            trickle = subscriber(c, stack, port, "trickle")
+            c.read_event(trickle, c.event_frame(1, 1))
+            ack(c, port, "trickle", 1)
+            c.fetch(port, "/drain", dict(active=2, pending=1, peak=2, resets=0))
+            for n in range(2, 19):
+                c.publish(root, n)
+                c.fetch(port, "/refresh", dict(generation=n), "POST")
+                c.verify(get(c, port, LOG, [("If-None-Match", tag(n))]), expected(n, b"", 304))
+                c.read_event(trickle, c.event_frame(n, len(sample(n))))
+                ack(c, port, "trickle", n)
+            c.fetch(port, "/drain", dict(active=2, pending=1, peak=2, resets=0))
+            c.read_event(slow, c.event_frame(1, 1))
+            c.verify(get(c, port, "/ack?subscriber=slow&id=2", [], "POST"), expected(1, b"", 400))
+            ack(c, port, "slow", 1)
+            c.read_event(slow, c.event_frame(18, 2, "reset"))
+            ack(c, port, "slow", 18)
+            c.fetch(port, "/drain", dict(active=2, pending=0, peak=2, resets=1))
+        for stream in (slow, trickle):
+            c.verify(stream.read(1), b"")

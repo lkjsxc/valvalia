@@ -33,7 +33,7 @@ pub fn headers(bytes: &[u8]) -> Option<Conditions> {
 
 pub fn message(status: &str, fields: &str, body: &[u8], head: bool) -> Vec<u8> {
     let mut text = format!("HTTP/1.1 {status}\r\nConnection: close\r\n{fields}");
-    if !status.starts_with("304 ") {
+    if !status.starts_with("304 ") && !status.starts_with("204 ") {
         text.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
     text.push_str("\r\n");

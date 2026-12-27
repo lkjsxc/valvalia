@@ -1,0 +1,99 @@
+//! One acknowledged delivery window per active stream. Acknowledgement
+//! means the reader consumed the entire batch, including its final ID.
+use crate::fields;
+use crate::feed::Feed;
+use crate::names;
+use crate::ranges;
+
+struct Window {
+    name: String,
+    cursor: String,
+    ready: bool,
+    awaiting: bool,
+}
+
+pub struct Windows {
+    items: Vec<Window>,
+    peak: usize,
+    resets: usize,
+}
+
+pub fn open() -> Windows {
+    Windows { items: Vec::new(), peak: 0usize, resets: 0usize }
+}
+
+impl Windows {
+    pub fn stats(&self) -> Vec<u8> {
+        let mut pending = 0usize;
+        for item in &self.items {
+            if item.awaiting { pending += 1usize; }
+        }
+        let text = format!("{{\"active\":{},\"pending\":{pending},\"peak\":{},\"resets\":{}}}",
+            self.items.len(), self.peak, self.resets);
+        ranges::message("200 OK", "Content-Type: application/json\r\n", text.as_bytes(), false)
+    }
+
+    pub fn join(&mut self, query: &str, last: &Option<String>) -> Option<String> {
+        let name = query.strip_prefix("subscriber=")?;
+        if !names::token(name) || self.items.len() >= 4usize { return None; }
+        for item in &self.items {
+            if item.name == name { return None; }
+        }
+        let cursor = match last {
+            Some(id) => id.clone(),
+            None => String::new(),
+        };
+        self.items.push(Window { name: name.to_string(), cursor, ready: false, awaiting: false });
+        Some(name.to_string())
+    }
+
+    pub fn after(&mut self, name: &str, feed: &Feed, first: bool) -> Option<Vec<u8>> {
+        let mut pending = 0usize;
+        for item in &self.items {
+            if item.awaiting { pending += 1usize; }
+        }
+        for item in &mut self.items {
+            if item.name != name || item.awaiting { continue; }
+            if !first && item.cursor == feed.revision().to_string() { return None; }
+            let (text, next) = feed.after(&item.cursor);
+            if text.contains("\nevent: reset\n") {
+                self.resets = self.resets.saturating_add(1usize);
+            }
+            item.cursor = next;
+            item.awaiting = !text.starts_with(":");
+            if item.awaiting { self.peak = self.peak.max(pending + 1usize); }
+            item.ready = false;
+            return Some(text.as_bytes().to_vec());
+        }
+        None
+    }
+
+    pub fn written(&mut self, name: &str) {
+        for item in &mut self.items {
+            if item.name == name { item.ready = true; }
+        }
+    }
+
+    pub fn acknowledge(&mut self, query: &str) -> Option<Vec<u8>> {
+        let mut fields = fields::parse(query).ok()?;
+        let name = fields.take("subscriber")?.text;
+        let id = fields.take("id")?.text;
+        fields.finish().ok()?;
+        for item in &mut self.items {
+            if item.name == name && item.ready && item.awaiting && item.cursor == id {
+                item.awaiting = false;
+                return Some(ranges::message("204 No Content", "", b"", true));
+            }
+        }
+        None
+    }
+
+    pub fn remove(&mut self, name: &str) {
+        for i in 0usize..self.items.len() {
+            if self.items[i].name == name {
+                self.items.remove(i);
+                return;
+            }
+        }
+    }
+}
