@@ -15,6 +15,7 @@ pub enum Command<'a> {
     Get(&'a [u8]),
     Many(Vec<&'a [u8]>),
     Observe(Vec<&'a [u8]>),
+    Receipt(&'a [u8], &'a [u8]),
     Once(crate::receipt::Request),
     Write(Change<'a>),
     Stop,
@@ -69,6 +70,12 @@ fn validate<'a>(parts: &[&'a [u8]], wire: &[u8]) -> Command<'a> {
             Some(request) => Command::Once(request),
             None => Command::Invalid,
         };
+    }
+    if name == "RECEIPT" {
+        if parts.len() != 3 || parts[1].len() != 8 || parts[2].is_empty() || parts[2].len() > 32 {
+            return Command::Invalid;
+        }
+        return Command::Receipt(parts[1], parts[2]);
     }
     if name == "OBSERVE" {
         if parts.len() > 8 { return Command::Invalid; }

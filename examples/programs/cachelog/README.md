@@ -8,8 +8,8 @@ They export Build Mill at
 including both licenses, into a temporary directory under target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 25
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 25
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 26
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 26
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -27,7 +27,7 @@ STOP is a test hook that sends OK and exits, closing all peers.
 Eight clients share a 64-key table. The [readiness loop](service.vva) uses
 30-second deadlines per receive and reply phase, 8192 queued bytes per peer,
 up to eight requests per borrowed batch and four digits per RESP length.
-Framing errors close a peer after an error. A complete invalid command
+Framing errors close a peer after an error. A complete invalid ordinary command
 returns an error and leaves later requests usable. Earlier accepted commands
 stand. The [decoder](resp.vva) and [visitor](command.vva) release all borrowed
 slices before [compaction](peer.vva). The implementation uses the readiness
@@ -358,7 +358,8 @@ small trusted directory. [Checks](restore.py) interrupt after the first file.
 ## Stream-bound resume
 
 `RESUME stream cursor count` uses the same finite connection as SUBSCRIBE
-with an extra eight-byte big-endian nonzero stream. A mismatched stream,
+with an extra eight-byte big-endian nonzero stream. Use uppercase names
+for SUBSCRIBE, RESUME, WATCH and TOUCHES. A mismatched stream,
 a frozen writer or a bad cursor or count gets a subscription error.
 Advance a local cursor only after consuming the entire frame. [Checks](resume.py)
 disconnect without reading the batch reply, compact, reopen and compare
@@ -376,6 +377,7 @@ values give `untracked` and must be removed before enrollment. Every
 successful mutation of an enrolled key increments its counter, including
 ordinary writes and deletes. A tombstone keeps the counter. Enrollment
 stops at 64 distinct keys, and exhausted counters refuse further writes.
+Each ONCE mode name (BATCH, CAS or JOIN) must be uppercase.
 
 CLS version 3 adds the [version table](revision.vva) between receipts and
 rows. A u8 count precedes entries in enrollment order, each with u8 key
@@ -514,3 +516,20 @@ across two writer rotations. They compare each old or new view with the
 observed commit ID and check both persisted files against the same model
 when the replacement snapshot and retained suffix coincide. Replicas
 at the same ID can otherwise retain different duplicate evidence.
+
+## Inspect a retry before sending
+
+`RECEIPT stream client` on either role takes exactly eight big-endian stream
+bytes (zero for a local root) and 1..32 raw client bytes. The two RESP
+bulks are the observed decimal cursor and the latest [receipt](receipt.vva)
+packet or null for an unknown client. The packet contains a big-endian
+u32 byte length and original ONCE array, then a big-endian u32 byte length
+and original reply. Compare the full request before accepting a replay.
+A stream mismatch or uncertain write returns an error.
+
+A follower can lag. Its null or older packet does not establish that the
+writer missed a request. Check with the writer or retry identical bytes
+under the current generation. This command exposes values to any peer,
+so use trusted clients. [Checks](lookup.py) also send a replacement with
+a newer receipt and a regressed key version, then verify that only a
+valid replacement becomes visible.

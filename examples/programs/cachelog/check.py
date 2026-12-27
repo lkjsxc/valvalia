@@ -378,6 +378,7 @@ def durable(suite):
         c.get(b"n", None)
         c.ask(b"-ERR uncertain 0 0\r\n", b"INCR", b"n")
         second.get(b"n", None)
+        second.ask(b"-ERR uncertain\r\n", b"RECEIPT", u64(0), b"absent")
         status(second, 0, 0)
         same((root / "tail").read_bytes(), first)
     with suite.server(root) as port, client(port) as c:
@@ -846,6 +847,11 @@ def two_replicas(suite):
     exercise(suite)
 
 
+def lookup(suite):
+    from lookup import lookup as exercise
+    exercise(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
@@ -862,6 +868,7 @@ STAGES = [
     publication,
     touches,
     two_replicas,
+    lookup,
 ]
 
 

@@ -127,6 +127,16 @@ impl Book {
         Ok(None)
     }
 
+    pub fn inspect(&self, client: &[u8], out: &mut Vec<u8>) {
+        for saved in &self.entries {
+            if saved.client.as_slice() == client {
+                resp::bulk(out, &saved.encode());
+                return;
+            }
+        }
+        out.extend_from_slice(b"$-1\r\n");
+    }
+
     pub fn remember(&mut self, ticket: Receipt) {
         for i in 0..self.entries.len() {
             if self.entries[i].client == ticket.client {

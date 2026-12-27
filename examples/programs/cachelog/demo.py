@@ -5,8 +5,9 @@ import tempfile
 
 from continuous import at, polling
 from rotate import budget
-from check import Suite, client, replicated, request, same, manifest, OK, status
+from check import STREAM, u64, Suite, client, replicated, request, same, manifest, OK, status
 from compare import cas
+from receipts import packet
 from touches import notice, subscribe
 from two_replicas import observed
 
@@ -66,6 +67,8 @@ def demo(suite):
         with suite.follow(follower, port) as rp, client(rp) as reader:
             at(reader, 8)
             for conn in (writer, reader):
+                saved = packet(pair, b"*2\r\n:1\r\n:1\r\n")
+                conn.ask(request(b"8", saved), b"RECEIPT", u64(STREAM), b"cas")
                 conn.ask(observed(8, b"1", b"1"), b"OBSERVE", b"x", b"y")
             suite.passed("generation 3 replayed both ones, follower recovered at cursor 8")
 
