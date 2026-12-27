@@ -725,6 +725,7 @@ STAGES = (
     'frozen',  # 40
     'retry_export',  # 41
     'project',  # 42
+    'chosen',  # 43
 )
 
 
@@ -752,6 +753,7 @@ def inventory():
         frozen
         retry_export
         project
+        chosen
     """.split())
     for n, name in enumerate(STAGES, 1):
         assert scope(n, None) == SAMPLE + (name,)
@@ -912,6 +914,9 @@ def run_case(name, engine):
     elif name == 'project':
         from specimen_check import project
         project(engine)
+    elif name == 'chosen':
+        from specimen_check import chosen
+        chosen(engine)
     else:
         raise AssertionError(name)
 

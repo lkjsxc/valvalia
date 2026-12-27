@@ -46,3 +46,32 @@ def project(engine):
         escape = text.replace('    let data', '    let rows = { let data').replace(
             'let rows = { let plan', 'let plan')
         probe(engine, source, escape, None, 'E_BORROW', 'escape.vva')
+
+
+def chosen(engine):
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        source = Path(d)/'chosen.vva'
+        (source.parent/'piece.vva').write_bytes((FIX/'piece.vva').read_bytes())
+        text = (FIX/source.name).read_text()
+        source.write_text(text)
+        expected = b'\0bcd'
+        run(engine, source, expected)
+        dyn = text.replace('Selector<F> { pick: F }',
+                           "Selector { pick: Box<dyn Fn(usize) -> Result<&'static [u8], ()>> }")
+        dyn = dyn.replace('pick: |i: usize| piece::pick(data, i)',
+                          'pick: Box::new(move |i: usize| piece::pick(data, i))')
+        probe(engine, source, dyn, expected, 'E_UNSUPPORTED static lifetime constraint', 'erased.vva')
+        moved = text.replace('match Piece::select(data, first) { Ok(v) => v, Err(_) => return None }',
+                             'Piece::select(data, first).ok()?')
+        probe(engine, source, moved, expected, 'E_SEAL', 'moved.vva')
+        for name, expr in [('forge', 'Piece { data }'), ('inspect', 'v.data')]:
+            probe(engine, source, text.replace('Some(v.read().len())', f'let bad = {expr}; Some(v.read().len())'),
+                  None, 'E_SEAL', name+'.vva')
+        nominal = dyn.replace("Result<&'static [u8], ()>", 'Result<Part, ()>')
+        nominal = nominal.replace('struct Selector', "struct Part { bytes: &'static [u8] }\nstruct Selector")
+        nominal = nominal.replace('piece::pick(data, i)', 'piece::pick(data, i).map(|bytes| Part { bytes })')
+        nominal = nominal.replace('out.write(v);', 'out.write(v.bytes);').replace('unwrap().is_empty()', 'unwrap().bytes.is_empty()')
+        probe(engine, source, nominal, expected, 'E_UNSUPPORTED dyn closures returning views', 'nominal.vva')
+        run(engine, FIX/'match.vva', b'42\n')
+        for name in ('closure.vva', 'unwrap.vva'):
+            probe(engine, source, (FIX/name).read_text(), b'42\n', 'E_SEAL', name)
