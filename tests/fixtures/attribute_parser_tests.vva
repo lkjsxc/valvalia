@@ -246,17 +246,16 @@ pub fn cfg_attributes() -> usize {
     count + 1usize
 }
 
-// The canonical source suite also exercises both limits. Running this deep
-// parser stress natively keeps the routine interpreter rollback fixture focused.
+// Check both sides of the former nesting limit, including token restoration.
 pub fn cfg_depth() -> usize {
     let mut count = 0usize;
     for depth in vec![64usize, 65usize] {
         let text = format!("#[{}] fn sentinel() {{}}", nested_attributes(depth, "all()", "inline"));
         let mut parser = self::parser(&text);
         let tokens = parser.tokens.clone();
-        let result = parser.attrs(true);
-        if depth == 64usize { assert_eq!(result.unwrap()[0usize].name, "inline"); }
-        else { assert_eq!(result.unwrap_err().code, "E_UNSUPPORTED"); }
+        let attributes = parser.attrs(true).unwrap();
+        assert_eq!(attributes.len(), 1usize);
+        assert_eq!(attributes[0usize].name, "inline");
         assert!(parser.is("fn"));
         unchanged(&parser, &tokens);
         count += 1usize;

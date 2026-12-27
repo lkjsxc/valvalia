@@ -358,9 +358,6 @@ impl Compiler<'_> {
         if self.evaluating.contains(&index) {
             return Err(err(span, "E_CONST_EVAL", "cycle in constant dimension dependencies"));
         }
-        if self.evaluating.len() >= 32usize {
-            return Err(err(span, "E_CONST_EVAL", "constant evaluation exceeds 32 nested dimension dependencies"));
-        }
         let mut c = Compiler::new_with_capture(self.source, false)?;
         c.evaluating = self.evaluating.clone();
         c.evaluating.push(index);

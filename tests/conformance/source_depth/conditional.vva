@@ -1,0 +1,19 @@
+// expect: value 42
+#[    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),
+    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),
+    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),
+    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),
+    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),
+    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),
+    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),
+    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),
+    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),
+    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),
+    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),
+    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),
+    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),
+    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),
+    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),
+    cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(),     cfg_attr(all(), cfg_attr(all(), cfg(any()))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))]
+fn excluded() { unbound(); }
+pub fn probe() -> usize { 42 }

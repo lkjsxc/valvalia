@@ -21,6 +21,9 @@ trap cleanup EXIT
 trap 'exit 130' HUP INT TERM
 mkdir "$fixture/source" "$fixture/store"
 head -c 32 /dev/urandom > "$fixture/key"
+# Each level compiles its dependency in a fresh arena. Keep this fixture
+# independent of the size of the standard library.
+"$compiler" test tests/fixtures/const_dependencies.vva --no-library --no-store --jobs 1 --also-default --inline-limit 64
 cat > "$fixture/source/main.vva" <<'SOURCE'
 const fn make(value: i64) -> i64 { value + 1i64 }
 const fn answer() -> i64 { make(40i64) }

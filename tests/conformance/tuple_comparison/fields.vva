@@ -1,0 +1,12 @@
+// expect: value 7
+fn largest<T: Ord>(a: T, b: T) -> T { if a > b { a } else { b } }
+fn same<T: Eq>(a: T, b: T) -> bool { a == b }
+
+pub fn probe() -> u8 {
+    let a = (1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 5u8);
+    let b = (1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 7u8);
+    let c = (2u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 1u8);
+    assert!(a != b && a == a && a < b && c > b);
+    assert!(same(b, b) && !same(a, b));
+    largest(a, b).12
+}
