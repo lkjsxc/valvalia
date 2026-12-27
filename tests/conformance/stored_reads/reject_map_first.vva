@@ -1,0 +1,14 @@
+// expect: reject E_BORROW 8
+// The reference that a key names ends before the item.
+use std::collections::BTreeMap;
+pub fn probe() -> usize {
+    let low = 3usize;
+    let mut map: BTreeMap<&&usize, usize> = BTreeMap::new();
+    let item;
+    {
+        let first = &low;
+        map.insert(&first, 5);
+        item = map.iter().next().unwrap().0;
+    }
+    ***item
+}

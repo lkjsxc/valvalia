@@ -1,0 +1,14 @@
+// expect: reject E_BORROW 12
+// The item can come from either map, and one of them ends.
+use std::collections::BTreeMap;
+pub fn probe() -> usize {
+    let low = 3usize;
+    let first = &low;
+    let mut left: BTreeMap<&&usize, usize> = BTreeMap::new();
+    left.insert(&first, 5);
+    let mut right: BTreeMap<&&usize, usize> = BTreeMap::new();
+    right.insert(&first, 6);
+    let item = if low == 3 { left.iter().next().unwrap() } else { right.iter().next().unwrap() };
+    drop(right);
+    ***item.0 + *item.1
+}

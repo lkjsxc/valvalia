@@ -1,0 +1,54 @@
+// expect: value 0
+// A map lends its entries, and an entry holds a reference to a reference. The view
+// behind that reference has no storage of its own in the map.
+use std::collections::{BTreeMap, HashMap};
+fn step<I: Iterator>(it: &mut I) -> Option<I::Item> { it.next() }
+fn keys(first: &&usize) -> usize {
+    let mut map: BTreeMap<&&usize, usize> = BTreeMap::new();
+    map.insert(first, 5);
+    let mut sum = 0;
+    for (_, value) in &map { sum += *value; }
+    for (key, _) in map.iter() { sum += ***key; }
+    sum
+}
+fn values(first: &&usize) -> usize {
+    let mut map: HashMap<usize, &&usize> = HashMap::new();
+    map.insert(5, first);
+    let mut sum = 0;
+    for value in map.values() { sum += ***value; }
+    for (key, _) in &map { sum += *key; }
+    sum
+}
+fn parts(first: &&usize) -> usize {
+    let mut pairs: BTreeMap<(&&usize, usize), usize> = BTreeMap::new();
+    pairs.insert((first, 1), 5);
+    let mut arrays: BTreeMap<usize, [&&usize; 1]> = BTreeMap::new();
+    arrays.insert(5, [first]);
+    let mut sum = 0;
+    for (key, value) in &pairs { sum += **key.0 + *value; }
+    for (key, value) in &arrays { sum += **value[0] + *key; }
+    sum
+}
+fn stepped(first: &&usize) -> usize {
+    let mut map: BTreeMap<&&usize, usize> = BTreeMap::new();
+    map.insert(first, 5);
+    let mut it = map.iter();
+    match step(&mut it) { Some((key, value)) => ***key + *value, None => 0 }
+}
+fn kept(first: &&usize) -> usize {
+    let mut map: BTreeMap<&&usize, usize> = BTreeMap::new();
+    map.insert(first, 5);
+    let mut inner: Vec<&&usize> = Vec::new();
+    for (key, _) in &map { inner.push(*key); }
+    **inner[0]
+}
+pub fn probe() -> i32 {
+    let low = 3usize;
+    let first = &low;
+    if keys(&first) != 8 { return 1; }
+    if values(&first) != 8 { return 2; }
+    if parts(&first) != 16 { return 3; }
+    if stepped(&first) != 8 { return 4; }
+    if kept(&first) != 3 { return 5; }
+    0
+}

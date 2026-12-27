@@ -1,0 +1,12 @@
+// expect: reject E_BORROW 10
+// The same, inside the loop over the map.
+use std::collections::BTreeMap;
+pub fn probe() -> usize {
+    let mut low = 3usize;
+    let first = &low;
+    let mut map: BTreeMap<&&usize, usize> = BTreeMap::new();
+    map.insert(&first, 5);
+    let mut sum = 0;
+    for (key, _) in &map { low = 4; sum += ***key; }
+    sum
+}

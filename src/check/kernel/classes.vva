@@ -221,6 +221,17 @@ pub(super) fn crosses(types: &[Type], mut ty: usize, path: &[Projection]) -> boo
 pub(super) fn addresses(
     state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
 ) -> Result<Vec<Origin>, Diagnostic> {
+    let (results, unmatched) = below(state, types, function, place, line)?;
+    if !unmatched.is_empty() { return Err(no_class(line)); }
+    Ok(results)
+}
+fn no_class(line: usize) -> Diagnostic {
+    error(line, "E_BORROW", "stored view has no matching class under its bound")
+}
+// Those classes, and each bound that has none of them below it.
+fn below(
+    state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
+) -> Result<(Vec<Origin>, Vec<SourceBound>), Diagnostic> {
     let mut ty = function.locals[place.local].ty;
     let mut through = 0usize;
     for (i, projection) in place.projections.iter().enumerate() {
@@ -231,8 +242,9 @@ pub(super) fn addresses(
     let prefix = Place { local: place.local, projections: place.projections[..through].to_vec() };
     let resolved = resolve_place(state, types, function, &prefix);
     let mut results = Vec::new();
+    let mut unmatched = Vec::new();
     for bound in resolved.sources {
-        let mut owner = bound.origin;
+        let mut owner = bound.origin.clone();
         let Some(root) = base(types, function, &owner.root) else { results.push(owner); continue; };
         if bound.exact {
             owner.projections.extend_from_slice(&place.projections[through..]);
@@ -255,10 +267,10 @@ pub(super) fn addresses(
                 results.push(Origin { root: owner.root.clone(), projections });
                 matched = true;
             }
-            if !matched { return Err(error(line, "E_BORROW", "stored view has no matching class under its bound")); }
+            if !matched { unmatched.push(bound); }
         }
     }
-    Ok(results)
+    Ok((results, unmatched))
 }
 
 // Whether each bound that a place is reached through stores views of the type
@@ -406,7 +418,12 @@ pub(super) fn read(
     state: &State, types: &[Type], function: &Function, place: &Place, holder: &Place, line: usize,
 ) -> Result<Option<Loan>, Diagnostic> {
     let mut result: Option<Loan> = None;
-    for address in addresses(state, types, function, place, line)? {
+    // A bound without such a class can still lead to the view, through a
+    // reference stored in it. Then the whole bound is kept below.
+    let passed = passed_bounds(state, types, function, place, false, line)?;
+    let (found, unmatched) = below(state, types, function, place, line)?;
+    if unmatched.iter().any(|bound| !passed.contains(bound)) { return Err(no_class(line)); }
+    for address in found {
         let mut next = if let Root::Local(local) = address.root {
             let slot = Place { local, projections: address.projections };
             let Some(loan) = state.loans.get(&slot) else {
@@ -431,7 +448,6 @@ pub(super) fn read(
     }
     // The classes above are not all this read can find. Keep the whole bound
     // and its links as well, with every store declared below it.
-    let passed = passed_bounds(state, types, function, place, false, line)?;
     if !passed.is_empty() {
         let mut referent = place.clone();
         referent.projections.push(Projection::Deref);

@@ -1,0 +1,12 @@
+// expect: reject E_BORROW 10
+// The same, with the reference as the value of the map.
+use std::collections::HashMap;
+pub fn probe() -> usize {
+    let mut low = 3usize;
+    let first = &low;
+    let mut map: HashMap<usize, &&usize> = HashMap::new();
+    map.insert(5, &first);
+    let item = map.values().next().unwrap();
+    low = 4;
+    ***item
+}

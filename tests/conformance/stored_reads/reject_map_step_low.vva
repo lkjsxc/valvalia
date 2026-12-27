@@ -1,0 +1,14 @@
+// expect: reject E_BORROW 12
+// The same, with an item that a generic function returned.
+use std::collections::BTreeMap;
+fn step<I: Iterator>(it: &mut I) -> Option<I::Item> { it.next() }
+pub fn probe() -> usize {
+    let mut low = 3usize;
+    let first = &low;
+    let mut map: BTreeMap<&&usize, usize> = BTreeMap::new();
+    map.insert(&first, 5);
+    let mut it = map.iter();
+    let item = step(&mut it).unwrap();
+    low = 4;
+    ***item.0 + *item.1
+}
