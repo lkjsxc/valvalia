@@ -1,0 +1,87 @@
+use crate::time::{Span, timing};
+use crate::{Error, Reason};
+
+const MAX_CUES: usize = 256;
+
+pub struct Cue<'a> {
+    pub number: &'a str,
+    pub interval: Span,
+    pub lines: Vec<&'a str>,
+}
+
+pub fn line_at(bytes: &[u8]) -> usize {
+    1 + bytes.iter().filter(|b| **b == b'\n').count()
+}
+
+pub fn decode(bytes: &[u8], edits: bool) -> Result<&str, Error> {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(bad) => {
+            let line = line_at(&bytes[..bad.valid_up_to()]);
+            Err(Error { edits, line, reason: Reason::Encoding })
+        }
+    }
+}
+
+fn blank(line: &str) -> bool {
+    line.trim().is_empty()
+}
+
+fn source_error(line: usize, reason: Reason) -> Error {
+    Error { edits: false, line, reason }
+}
+
+fn check_line(line: &str, at: usize) -> Result<(), Error> {
+    // lines() consumes CRLF and LF. Any remaining CR is unpaired.
+    if line.contains('\r') {
+        return Err(source_error(at, Reason::LineEnding));
+    }
+    Ok(())
+}
+
+pub fn parse<'a>(bytes: &'a [u8]) -> Result<Vec<Cue<'a>>, Error> {
+    let text = decode(bytes, false)?;
+    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut rows = body.lines();
+    let mut at = 0usize;
+    let mut cues = Vec::new();
+    while let Some(number) = rows.next() {
+        at += 1;
+        check_line(number, at)?;
+        if blank(number) {
+            continue;
+        }
+        if cues.len() == MAX_CUES {
+            return Err(source_error(at, Reason::Count));
+        }
+        // Numbers are labels. Preserve leading zeroes and allow duplicates.
+        if !number.as_bytes().iter().all(|b| b.is_ascii_digit()) {
+            return Err(source_error(at, Reason::Number));
+        }
+
+        at += 1;
+        let Some(header) = rows.next() else {
+            return Err(source_error(at, Reason::Timing));
+        };
+        check_line(header, at)?;
+        let Some(interval) = timing(header) else {
+            return Err(source_error(at, Reason::Timing));
+        };
+
+        let first = at + 1;
+        let mut lines = Vec::new();
+        while let Some(row) = rows.next() {
+            at += 1;
+            check_line(row, at)?;
+            if blank(row) {
+                break;
+            }
+            lines.push(row);
+        }
+        if lines.is_empty() {
+            return Err(source_error(first, Reason::Payload));
+        }
+        cues.push(Cue { number, interval, lines });
+    }
+    Ok(cues)
+}
