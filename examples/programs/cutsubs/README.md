@@ -16,7 +16,7 @@ mkdir -p target
 d=examples/programs/cutsubs
 "$VALVALIA_COMPILER" run "$d/main.vva" --engine interpreter \
   --grant files="$d/demo" --grant input --grant out --grant err --grant status \
-  < "$d/edits.txt" > target/cutsubs.srt 2> target/cutsubs.map
+  < "$d/demo/edits.txt" > target/cutsubs.srt 2> target/cutsubs.map
 ```
 
 Use `--engine native` for the other engine. The grants supply a
