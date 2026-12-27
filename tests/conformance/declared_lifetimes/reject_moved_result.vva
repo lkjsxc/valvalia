@@ -1,0 +1,16 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The result reads the label that entered through the new name, after its text is freed.
+struct Row<'r> { label: &'r str }
+fn put<'v, 'r, 'b>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>) -> &'r str { let next = rows; next.push(row); next[0].label }
+pub fn probe() -> usize {
+    let kept;
+    {
+        let text = String::from("freed text here");
+        let row = Row { label: &text };
+        let mut rows = Vec::new();
+        kept = put(&mut rows, &row);
+    }
+    let other = String::from("XXXXXXXXXXXXXXX");
+    if kept == "freed text here" { other.len() } else { 0 }
+}

@@ -1,5 +1,5 @@
 // A closure may exchange captured descriptors. The guard then proves nothing about `s`, so s[3] traps.
-fn exchanged(mut s: &[i64], other: &[i64]) -> i64 {
+fn exchanged<'a>(mut s: &'a [i64], other: &'a [i64]) -> i64 {
     if s.len() >= 4usize {
         {
             let mut action = || { let _ = std::mem::replace(&mut s, other); 0i64 };

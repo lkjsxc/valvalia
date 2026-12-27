@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The closure asks a region of an element that it reads.
+struct Row<'r> { label: &'r str }
+fn read<'b, 'c>(rows: &[Row<'b>], other: &'c str) -> usize {
+    let labels = vec![rows[0].label];
+    let get = || { let label: &'c str = labels[0]; label.len() };
+    get() + other.len()
+}
+pub fn probe() -> usize { let text = String::from("oak"); read(&[Row { label: &text }], "maple") }
