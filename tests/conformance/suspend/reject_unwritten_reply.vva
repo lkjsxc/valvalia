@@ -1,0 +1,8 @@
+// expect: reject E_SUSPEND
+// Without a written lifetime, a reply that holds a view borrows the operations, as `Cue<'_>` does.
+struct Cue<'a> { text: &'a str }
+trait Read { fn next(&mut self) -> Cue; }
+fn walk<R: Read>(ops: &mut R) -> usize { ops.next().text.len() }
+fn main() -> usize {
+    match suspend walk(_) { Read::next(k) => { k.resume(Cue { text: "ab" }); 1 } Done(value) => value }
+}

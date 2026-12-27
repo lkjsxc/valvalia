@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// The unwritten lifetime is still the turn's own: the cue cannot die before it.
+struct Cue<'a> { text: &'a str }
+trait Emit { fn send(&mut self, cue: &Cue) -> usize; }
+fn walk<E: Emit>(ops: &mut E, cue: &Cue) -> usize { ops.send(cue) }
+fn main() -> usize {
+    let turn = { let word = String::from("one"); let cue = Cue { text: word.as_str() }; suspend walk(_, &cue) };
+    match turn { Emit::send(got, k) => got.text.len(), Done(value) => value }
+}

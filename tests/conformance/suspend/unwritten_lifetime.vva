@@ -1,0 +1,28 @@
+// expect: value 1233
+// A request, a parameter and the result can leave out the lifetime of a named type.
+struct Cue<'a> { text: &'a str }
+type Line<'a> = Cue<'a>;
+enum Mark<'a> { Shown(&'a str), Hidden }
+trait Emit { fn send(&mut self, cue: &Cue, mark: Mark) -> usize; fn all(&mut self, cues: &[Line]) -> usize; }
+fn walk<'a, E: Emit>(ops: &mut E, cue: &'a Cue<'a>, rest: &[Cue]) -> Cue<'a> {
+    let sent = ops.send(cue, Mark::Shown(cue.text)) + ops.send(cue, Mark::Hidden);
+    if sent + ops.all(rest) == 0 { return Cue { text: "" }; }
+    Cue { text: cue.text }
+}
+fn main() -> usize {
+    let word = String::from("one");
+    let cue = Cue { text: word.as_str() };
+    let rest = [Cue { text: "ab" }, Cue { text: "cd" }];
+    let mut turn = suspend walk(_, &cue, &rest);
+    let mut total = 0;
+    loop {
+        turn = match turn {
+            Emit::send(got, mark, k) => {
+                total = total * 10 + match mark { Mark::Shown(text) => text.len() - 2, Mark::Hidden => got.text.len() - 1 };
+                k.resume(got.text.len())
+            }
+            Emit::all(cues, k) => { total = total * 10 + cues.len() + 1; k.resume(cues.len()) }
+            Done(last) => return total * 10 + last.text.len(),
+        };
+    }
+}

@@ -4735,7 +4735,10 @@ of an argument if the function does not use that argument again. If the
 function never calls an operation that takes an exclusive view, match that view
 [with `_`](../tests/conformance/suspend/exclusive_uncalled.vva). When `f` has
 several exclusive arguments of one type and passes one of them to an operation,
-its turns can be refused, above all in a loop.
+its turns can be refused, above all in a loop. A lifetime that `f` or an
+operation leaves out, as in `&Cue` for `Cue<'_>`, is the region of the turn
+([cases](../tests/conformance/suspend/unwritten_lifetime.vva)). A reply cannot
+leave one out, because it would borrow the operations.
 
 `f` can pass its operations on to [helpers](../tests/conformance/suspend/helpers.vva),
 which take them as `f` does, in any argument position. A helper becomes part of

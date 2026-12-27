@@ -165,6 +165,9 @@ impl Expansion<'_> {
                         path.qualification = Some(qualification);
                     }
                     let mut args = Vec::new();
+                    if declared.is_none() {
+                        for _ in 0usize..self.unwritten(id) { args.push(self.named(REGION, Vec::new(), node.scope, node.span)); }
+                    }
                     for argument in &path.args { args.push(self.copy_in(*argument, map, declared)?); }
                     path.args = args;
                     for index in 0usize..path.bindings.len() {
@@ -196,6 +199,26 @@ impl Expansion<'_> {
         let found = self.p.array_length_spans.get(&id).copied();
         if let Some(span) = found { self.p.array_length_spans.insert(copy, span); }
         Ok(copy)
+    }
+
+    /// How many lifetimes of the named type a written path leaves out: one for `&Cue`
+    /// with `struct Cue<'a>`. In a generated item they would have no meaning.
+    fn unwritten(&self, id: TypeId) -> usize {
+        let node = &self.p.types[id];
+        let Type::Path(path) = &node.kind else { return 0usize; };
+        if path.qualification.is_some() || path.args.iter().any(|argument: &TypeId|
+            matches!(&self.p.types[*argument].kind, Type::Path(path) if path.name.starts_with('\''))) { return 0usize; }
+        let scope = match node.block { Some(block) => self.p.scopes.len() + block, None => node.scope };
+        // A name that does not resolve is reported where the type itself is resolved.
+        let Ok(Some(found)) = self.names.path(scope, &path.name, Namespace::Type, node.span, true) else { return 0usize; };
+        let Some(binding) = found.binding else { return 0usize; };
+        let generics = match self.names.declarations[binding.declaration].item {
+            Item::Struct(index) => &self.p.structs[index].generics,
+            Item::Enum(index) => &self.p.enums[index].generics,
+            Item::Alias(index) => &self.p.aliases[index].generics,
+            _ => return 0usize,
+        };
+        generics.iter().filter(|parameter| parameter.lifetime).count()
     }
 
     fn parameter(name: &str, span: Span) -> GenericParam {
@@ -537,7 +560,7 @@ impl Expansion<'_> {
                 Type::Slice(inner) | Type::Array { inner, .. } => pending.push(*inner),
                 Type::Tuple(parts) => pending.extend_from_slice(parts),
                 Type::Path(path) => {
-                    refused = path.name.starts_with('\'') && borrowed(&path.name);
+                    refused = if path.name.starts_with('\'') { borrowed(&path.name) } else { self.unwritten(id) != 0usize };
                     pending.extend_from_slice(&path.args);
                 }
                 _ => {}
