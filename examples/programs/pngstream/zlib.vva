@@ -80,3 +80,10 @@ pub fn expand(stream: &[u8], expected: usize) -> Result<Vec<u8>, Error> {
     }
     Ok(report.bytes)
 }
+
+/// A nonempty stream has a two-byte header, five bytes per block and a
+/// four-byte trailer. The final full block needs no empty successor.
+pub fn stored_size(length: usize) -> usize {
+    let blocks = 1 + (length - 1) / BLOCK;
+    2 + 5 * blocks + length + 4
+}

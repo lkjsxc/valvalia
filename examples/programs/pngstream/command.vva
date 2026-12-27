@@ -5,6 +5,7 @@ use crate::{encode, scanlines};
 pub enum Command {
     Read(usize, bool),
     Encode(Layout),
+    Repack(usize),
 }
 
 fn number(bytes: &[u8], index: usize) -> Result<usize, Error> {
@@ -19,6 +20,13 @@ fn number(bytes: &[u8], index: usize) -> Result<usize, Error> {
 
 pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
     if args.len() == 1 || args.len() == 2 {
+        if args[0].as_slice() == b"repack" {
+            let split = if args.len() == 2 { number(&args[1], 1)? } else { 32768 };
+            if split == 0 || split > crate::raw::MAX_INPUT {
+                return Err(fail("idat.split", split));
+            }
+            return Ok(Command::Repack(split));
+        }
         let listing = args[0].as_slice() == b"inspect";
         if listing || args[0].as_slice() == b"decode" {
             let mut width = 0;
@@ -49,6 +57,7 @@ pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
 #[authority()]
 pub fn execute(task: Command, bytes: &[u8]) -> Result<Vec<u8>, Error> {
     match task {
+        Command::Repack(split) => crate::repack::file(bytes, split),
         Command::Read(width, listing) => {
             let image = crate::decode::read(bytes, width, listing)?;
             if listing { Ok(image.report) } else { Ok(image.frame.pixels) }
@@ -56,7 +65,8 @@ pub fn execute(task: Command, bytes: &[u8]) -> Result<Vec<u8>, Error> {
         Command::Encode(layout) => {
             layout.validate(bytes)?;
             let rows = scanlines::plain(layout, bytes);
-            Ok(encode::file(layout, &rows))
+            let plan = encode::plan(layout, crate::raw::MAX_INPUT)?;
+            Ok(encode::file(layout, &rows, plan))
         }
     }
 }

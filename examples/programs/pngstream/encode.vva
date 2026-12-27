@@ -1,6 +1,7 @@
 use std::antivalue::{Be, Draft, Hole};
 use crate::checksum::Crc;
-use crate::raw::Layout;
+use crate::error::{Error, fail};
+use crate::raw::{Layout, MAX_INPUT};
 use crate::zlib;
 
 fn header(layout: Layout) -> [u8; 13] {
@@ -26,17 +27,48 @@ fn chunk(out: &mut Draft, crc: &Crc, holes: &mut Vec<Hole<Be<u32>>>,
     out.put(Be(crc.chunk(name, payload)));
 }
 
-pub fn file(layout: Layout, rows: &[u8]) -> Vec<u8> {
+pub struct Plan {
+    split: usize,
+    stream: usize,
+    total: usize,
+}
+
+/// Check the output limit before reserving any lengths. A successful repack
+/// must itself be readable by this program, even at very small chunk sizes.
+pub fn plan(layout: Layout, split: usize) -> Result<Plan, Error> {
+    if split == 0 || split > MAX_INPUT {
+        return Err(fail("idat.split", split));
+    }
+    let stream = zlib::stored_size(layout.filtered);
+    let count = 1 + (stream - 1) / split;
+    // 8-byte signature, 25-byte IHDR and 12-byte IEND. There are at most
+    // 65680 IDATs, so 12 * count fits before the size comparison.
+    let total = 45 + stream + 12 * count;
+    if total > MAX_INPUT {
+        return Err(fail("output.limit", total));
+    }
+    Ok(Plan { split, stream, total })
+}
+
+pub fn file(layout: Layout, rows: &[u8], plan: Plan) -> Vec<u8> {
     let crc = Crc::new();
-    let mut out = Draft::new();
+    let stream = zlib::wrap(rows);
+    assert!(stream.len() == plan.stream);
+    let mut out = Draft::after(Vec::with_capacity(plan.total));
     let mut holes: Vec<Hole<Be<u32>>> = Vec::new();
     let mut sizes = Vec::new();
     out.write(b"\x89PNG\r\n\x1a\n");
     chunk(&mut out, &crc, &mut holes, &mut sizes, b"IHDR", &header(layout));
-    chunk(&mut out, &crc, &mut holes, &mut sizes, b"IDAT", &zlib::wrap(rows));
+    let mut at = 0;
+    while at < stream.len() {
+        let end = (at + plan.split).min(stream.len());
+        chunk(&mut out, &crc, &mut holes, &mut sizes, b"IDAT", &stream[at..end]);
+        at = end;
+    }
     chunk(&mut out, &crc, &mut holes, &mut sizes, b"IEND", b"");
     while let Some(hole) = holes.pop() {
         hole.fill(&mut out, Be(sizes.pop().unwrap()));
     }
+    assert!(out.len() == plan.total);
     out.finish().unwrap()
 }

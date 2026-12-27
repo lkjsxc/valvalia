@@ -11,6 +11,7 @@ and Python 3 with Pillow, run the following in Bash.
 ```sh
 export VALVALIA_COMPILER=target/valvalia
 p=examples/programs/pngstream
+nice -n 19 ionice -c 3 "$p/demo.sh"
 mkdir -p target
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" ir "$p/main.vva" -o target/pngstream.vvair
 pngstream() {
@@ -39,6 +40,10 @@ cmp target/pair.rgb target/decoded.rgb
   inflated bytes and packed source bytes. Each `row` gives the zero-based row
   index, filter-byte offset in the inflated stream, packed offset and filter
   number. `filters` counts rows using filters 0 through 4 in that order.
+- `repack [SPLIT]` emits a canonical RGB or RGBA PNG. Indexed samples
+  become RGBA. SPLIT (1..262144, default 32768) limits each IDAT payload.
+  All IDATs belong to one zlib stream. A split that would exceed the
+  256 KiB file limit produces `output.limit` with the projected file size.
 - Optional FRAGMENT (1..262144) splits the input into borrowed slices that
   the reader must traverse separately, including across lengths and CRCs.
   Omit it for a contiguous borrow. Both modes buffer the bounded input.
@@ -63,6 +68,29 @@ pngstream decode 1 < "$p/fixtures/indices.png" > target/indices.rgba
 cmp target/indices.rgba "$p/fixtures/samples.rgba"
 ```
 
+## Determinism
+
+[The workers](candidates.vva) write five sets of residuals per row at
+constant strides 3 and 4. They read original samples on both sides of the
+join. Each returns borrowed candidates from its own part of a buffer of
+at most 327,680 bytes. [The scoring rule](costs.vva) captures a table of
+256 weights in an owned closure. It runs after the join and sums absolute
+signed byte values widened before taking the magnitude. The lowest filter
+number wins ties. The resulting rows go through the same stored-block
+encoder as `encode`. This policy gives reproducible bytes without trying to
+minimize the compressed file length.
+
+[The chunk writer](encode.vva) places big-endian lengths with
+`std::antivalue`, passes its vector of unfinished holes to a helper and
+settles them after IEND. A return before settlement is a compile-time
+error. Byte comparisons separately check the arithmetic and chunk order.
+
+```sh
+pngstream repack 13 < "$p/fixtures/indices.png" > target/canonical.png
+pngstream repack 13 < target/canonical.png > target/again.png
+cmp target/canonical.png target/again.png
+```
+
 ## Failure positions
 
 All positions start at zero. Container errors give file offsets, usually
@@ -72,6 +100,25 @@ prefix length. Row errors refer to the filtered stream. A bad palette index
 names a packed pixel position. Size and dimension errors give the observed
 value or the first excess byte. Argument errors give the argument index or
 argument count. No partial pixel buffer or listing escapes on a parse error.
+
+## Verification
+
+From the root, set `VALVALIA_COMPILER` as above. The harness needs Python
+3 and Pillow. Run sequentially. It caches emitted valvalia IR in
+`target/pngstream` by compiler and source contents. All program calls use
+the grants above, repeating small repacks with `threads=2`.
+
+```sh
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 4 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 4 --controls
+```
+
+`--through` selects encoding (1), reading (2), palettes and failures (3)
+or deterministic repacking (4), cumulatively. `--controls` makes two scratch
+edits. The wrong RGB Sub stride must reconstruct 10,30,60,61,63,66 where
+the valid decoder gives 10,20,30,11,22,33. Skipping a length on early
+return must produce `E_OBLIGATION`. The checks use numeric fixtures,
+independent Python chunk and filter calculations, zlib and Pillow.
 
 ## Provenance
 

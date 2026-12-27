@@ -1,0 +1,58 @@
+//! Keep the owned scoring policy on the joining thread. Workers have only
+//! direct calls and can be scheduled without exposing an erased interface.
+use crate::candidates::{Candidates, FILTERS, Groups};
+use crate::raw::Layout;
+
+pub struct Rule {
+    score: Box<dyn Fn(&[u8]) -> u32>,
+}
+
+/// Interpret residuals as signed bytes, then widen before taking magnitude.
+/// In particular 0x80 contributes 128. One row costs at most 512 * 128.
+pub fn signed() -> Rule {
+    let mut weights = Vec::with_capacity(256);
+    for code in 0usize..256 {
+        let value = code as u8 as i8 as i32;
+        weights.push(value.abs() as u32);
+    }
+    Rule {
+        score: Box::new(move |bytes| {
+            let mut total = 0u32;
+            for byte in bytes {
+                total += weights[*byte as usize];
+            }
+            total
+        }),
+    }
+}
+
+impl Rule {
+    fn best(&self, row: &Candidates) -> usize {
+        let mut winner = 0;
+        let mut cost = (self.score)(row.filter(0));
+        for kind in 1..FILTERS {
+            let candidate = (self.score)(row.filter(kind));
+            // Strict improvement gives the lowest filter number on a tie.
+            if candidate < cost {
+                cost = candidate;
+                winner = kind;
+            }
+        }
+        winner
+    }
+
+    fn append(&self, output: &mut Vec<u8>, rows: &[Candidates]) {
+        for row in rows {
+            let kind = self.best(row);
+            output.push(kind as u8);
+            output.extend_from_slice(row.filter(kind));
+        }
+    }
+
+    pub fn select(&self, layout: Layout, groups: &Groups) -> Vec<u8> {
+        let mut filtered = Vec::with_capacity(layout.filtered);
+        self.append(&mut filtered, &groups.top);
+        self.append(&mut filtered, &groups.bottom);
+        filtered
+    }
+}

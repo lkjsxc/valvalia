@@ -370,7 +370,86 @@ def stage_three(run):
     yield from failures(run)
 
 
-STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68)]
+def choose(data, w, mode):
+    stride = len(mode)
+    step = w * stride
+    prev = b""
+    result = bytearray()
+    kinds = []
+    for pos in range(0, len(data), step):
+        row = data[pos:pos + step]
+        alternatives = [residuals(row, prev, stride, k) for k in range(5)]
+        # This identity avoids any language-dependent signed-byte conversion.
+        best = min(alternatives, key=lambda line: sum(min(b, 256 - b) for b in line[1:]))
+        kinds.append(best[0])
+        result.extend(best)
+        prev = row
+    return bytes(result), kinds
+
+
+def repack_cases():
+    # Two repeated rows straddle the worker boundary. Up ties with Paeth,
+    # and both beat None, Sub and Average. Dropping the previous row is visible.
+    pair = bytes([11, 127, 128, 241, 39, 173]) * 2
+    yield "RGB", 2, 2, pair, 1, [0, 2]
+    yield "RGBA", 1, 2, bytes([128, 1, 9, 0]) * 2, 5, [0, 2]
+    yield "RGB", 1, 1, bytes(3), 32768, [0]
+    yield "RGBA", 2, 3, bytes(24), 7, [0, 0, 0]
+    # Numeric buffers chosen for a unique set of five winners in each mode.
+    triples = bytes([219, 217, 151, 174, 57, 242, 149, 155, 163, 68, 115, 23,
+                     192, 180, 112, 239, 65, 54, 41, 158, 30, 206, 89, 170,
+                     3, 16, 136, 215, 46, 191])
+    yield "RGB", 2, 5, triples, 23, [0, 4, 2, 3, 1]
+    quads = bytes([15, 46, 87, 62, 190, 77, 167, 214, 189, 196, 144, 128,
+                   119, 215, 98, 141, 182, 188, 116, 41, 28, 17, 255, 62,
+                   105, 158, 59, 210, 117, 71, 93, 254, 146, 255, 60, 59,
+                   15, 53, 37, 213, 226, 104, 101, 141, 175, 147, 126, 65,
+                   130, 194, 37, 237, 113, 55, 5, 222, 57, 157, 186, 101])
+    yield "RGBA", 3, 5, quads, 19, [1, 4, 2, 3, 0]
+
+
+def verify_repack(run, png, w, h, mode, data, split, want):
+    assert pillow(png, mode) == data
+    filtered, kinds = choose(data, w, mode)
+    assert kinds == want, (kinds, want)
+    args = ["repack", split] if split != 32768 else ["repack"]
+    outputs = []
+    for threads in (1, 2):
+        packed = run(png, *args, threads=threads)
+        verify(packed, w, h, mode, data, filtered, split)
+        assert run(packed, *args, threads=threads) == packed
+        assert run(packed, "decode", threads=threads) == data
+        outputs.append(packed)
+    assert outputs[0] == outputs[1]
+    assert run(outputs[0], "inspect") == listing(outputs[0], w, h, 2 if mode == "RGB" else 6, kinds)
+
+
+def repacks(run):
+    for mode, w, h, data, split, want in repack_cases():
+        color = 2 if mode == "RGB" else 6
+        rows = force(data, w * len(mode), len(mode), [4] * h)
+        before = chunk(b"tEXt", b"source\0numeric")
+        stream = zlib.compress(rows)
+        png = fixture(w, h, color, [stream[:1], stream[1:]], before)
+        verify_repack(run, png, w, h, mode, data, split, want)
+        yield f"repack {mode} {w}x{h} split {split} filters {want} widths 1,2"
+    png, raw, _ = indexed_fixture()
+    _, kinds = choose(raw, 3, "RGBA")
+    verify_repack(run, png, 3, 3, "RGBA", raw, 13, kinds)
+    yield "indexed to RGBA, hidden color, widths 1,2"
+    for n in [0, 262145]:
+        run(png, "repack", n, error=f"idat.split {n}")
+        yield f"split range {n}"
+    # This input is tiny on disk, but one-byte IDATs would exceed the limit.
+    rows = bytes(88 * (57 * 4 + 1))
+    png = fixture(57, 88, 6, [zlib.compress(rows)])
+    run(png, "repack", 1, error="output.limit 262164")
+    yield "repacked size limit"
+    run(png[:-1], "repack", 2, error=f"chunk.crc.short {len(png) - 4}")
+    yield "invalid input produces no repacked output"
+
+
+STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11)]
 
 
 def main():

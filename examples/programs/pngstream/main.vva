@@ -1,4 +1,7 @@
 //! PNG Stream. The entry alone owns the process streams.
+mod candidates;
+mod costs;
+mod repack;
 mod palette;
 mod predictors;
 mod inspect;
