@@ -335,6 +335,50 @@ if "$compiler" check "$fixture/forged.vvair" --no-store > "$fixture/forged.log" 
 fi
 grep -Fq 'E_TYPE call read argument 1 expects Tag<' "$fixture/forged.log"
 
+# The defining unit provides an ordinary runtime entry and a family
+# whose result crosses the boundary. Keep the private helper's source
+# available for evaluation, with the same published runtime linkage.
+mkdir "$fixture/units"
+cat > "$fixture/units/units.vva" <<'SOURCE'
+const UNITS: &[&str] = &["provider=provider.vva", "app=app.vva"];
+const DEPENDS: &[&str] = &["app=provider"];
+const ENTRY: &str = "app::main";
+SOURCE
+cat > "$fixture/units/provider.vva" <<'SOURCE'
+const fn parity(n: usize) -> usize { n % 2 }
+pub const fn phase(n: usize) -> usize { parity(n) }
+pub const fn tag(n: usize) -> type across w in 0..3 { w + phase(n) }
+pub struct Sample<P> { pub n: usize }
+pub fn read(s: Sample<tag(0)>) -> usize { s.n }
+SOURCE
+cat > "$fixture/units/app.vva" <<'SOURCE'
+use crate::provider::{tag, Sample, read, phase};
+pub fn main() -> usize {
+    let item: Sample<tag(2)> = Sample { n: 42 };
+    let answer = read(item) + phase(2);
+    assert!(answer == 42);
+    answer
+}
+SOURCE
+unit_build() {
+    "$compiler" build-units units.vva --source-dir "$fixture/units" --no-library \
+        --store "$fixture/store" --store-key "$fixture/key" --stats -o "$fixture/group" > "$fixture/$1.log" 2>&1
+}
+unit_build units
+grep -Fq 'checked=2 reused=0 emitted=2' "$fixture/units.log"
+"$fixture/group"
+cp "$fixture/group" "$fixture/group.before"
+unit_build units-warm
+grep -Fq 'checked=0 reused=2 emitted=0' "$fixture/units-warm.log"
+cmp "$fixture/group.before" "$fixture/group"
+sed -i 's/n % 2/n % 3/' "$fixture/units/provider.vva"
+if unit_build units-change; then
+    echo 'reused a column computed with an obsolete private helper' >&2
+    exit 1
+fi
+grep -Fq 'E_WORLD provider::tag differs in world 0' "$fixture/units-change.log"
+cmp "$fixture/group.before" "$fixture/group"
+
 # The same wide operation must use the selected overflow mode when the
 # interpreter computes a dimension and when the ordinary program runs.
 cat > "$fixture/source/main.vva" <<'SOURCE'

@@ -386,10 +386,15 @@ pub fn project(name: &str, program: &ast::Program, inputs: &[(String, Vec<u8>)],
                 if end > through { return Err(error("function projection ranges overlap")); }
                 continue;
             }
-            replacements.get_mut(&path).unwrap().push((start, end, replacement(&text[start..end])));
+            // A const fn has two uses. A dependent may evaluate this body,
+            // including through a retained selector or family. Runtime calls
+            // still bind the defining unit's independently checked instance.
+            if !program.functions[index].const_qualified {
+                replacements.get_mut(&path).unwrap().push((start, end, replacement(&text[start..end])));
+                through = end;
+            }
             if instances[index].is_empty() { return Err(error("nongeneric declaration has no independently lowered implementation")); }
             for identity in &instances[index] { opaque.push(identity.clone()); }
-            through = end;
         }
     }
     sort_ranges(&mut replacements);
@@ -670,7 +675,7 @@ pub(crate) fn review_source(name: &str, entry: &str, source: &ast::Program,
     }
     for index in opaque_candidates(name, source) {
         let function = &source.functions[index];
-        erased.insert(function.body.unwrap());
+        if !function.const_qualified { erased.insert(function.body.unwrap()); }
         if function.public != ast::Visibility::Private
             || source.function_owner(ast::FunctionId { index }) != ast::FunctionOwner::Free { continue; }
         let mut names = Vec::new();

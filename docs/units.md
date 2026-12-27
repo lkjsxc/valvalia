@@ -477,10 +477,14 @@ exporting a sealed owner additionally withholds its private operations from
 consumer-emitted templates. Such an adapter must call a published owner
 operation. Internal linkage alone does not grant source or seal access.
 
-Compile-time selectors, record producers and projection consumers have no
-runtime linkage. Projections retain their source bodies so a dependent can
-evaluate them in types. Changing such a body changes the interface even when
-the written signatures stay the same.
+Compile-time selectors, record producers, projection consumers and
+[finite families](language.md#finite-families) have no runtime linkage.
+Projections retain their source bodies so a dependent can evaluate them.
+An ordinary `const fn` also retains its source, including when it is a
+private helper called by another `const fn`. Runtime calls to nongeneric
+helpers still link to the defining unit. Editing a retained body changes
+the source projection. A dependent can then fail to check even when the
+defining unit's checked interface stays the same.
 
 Generic functions outside the checked package fragment remain untrusted source
 templates. The dependent elaborates and independently checks each demanded
