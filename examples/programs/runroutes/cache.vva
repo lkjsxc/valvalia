@@ -1,0 +1,150 @@
+//! Remote bytes are speculative. Every hit is matched against the selected
+//! immutable object before delivery. A refresh invalidates work in flight.
+use crate::resp::{self, Job, Reply};
+
+const TIMEOUT: usize = 8_000_000_000usize;
+const MAX_PENDING: usize = 1usize;
+
+struct Object {
+    key: String,
+    generation: usize,
+    bytes: Vec<u8>,
+}
+
+struct Pending {
+    object: Object,
+    job: Job,
+    deadline: usize,
+    filling: bool,
+}
+
+pub struct Cache {
+    peer: Connector,
+    clock: Clock,
+    pending: Vec<Pending>,
+    verified: Option<Object>,
+    hits: usize,
+    misses: usize,
+    fills: usize,
+    served: usize,
+    conflicts: usize,
+    failed: usize,
+    bypass: usize,
+    cancelled: usize,
+}
+
+pub fn open(peer: Connector, clock: Clock) -> Cache {
+    Cache {
+        peer, clock,
+        pending: Vec::new(),
+        verified: None,
+        hits: 0usize,
+        misses: 0usize,
+        fills: 0usize,
+        served: 0usize,
+        conflicts: 0usize,
+        failed: 0usize,
+        bypass: 0usize,
+        cancelled: 0usize,
+    }
+}
+
+// The ID and basename grammars both exclude '/'. Flat roots have no
+// durable generation identity and must bypass the shared table.
+fn identity(generation: usize, run: &str, file: &str) -> String {
+    format!("{generation}/{run}/{file}")
+}
+
+impl Cache {
+    pub fn stats(&self) -> String {
+        format!("{{\"pending\":{},\"hits\":{},\"misses\":{},\"fills\":{},\"served\":{},\"conflicts\":{},\"failed\":{},\"bypass\":{},\"cancelled\":{}}}",
+            self.pending.len(), self.hits, self.misses, self.fills, self.served,
+            self.conflicts, self.failed, self.bypass, self.cancelled)
+    }
+
+    fn schedule(&mut self, key: &str, generation: usize, bytes: &[u8]) -> Result<(), i64> {
+        for item in &self.pending {
+            if item.object.key == key {
+                return Ok(());
+            }
+        }
+        if self.pending.len() == MAX_PENDING {
+            self.bypass = self.bypass.saturating_add(1usize);
+            return Ok(());
+        }
+        let deadline = self.clock.nanoseconds()?.saturating_add(TIMEOUT);
+        let job = resp::start(key, None, deadline)?;
+        let object = Object { key: key.to_string(), generation, bytes: bytes.to_vec() };
+        self.pending.push(Pending { object, job, deadline, filling: false });
+        Ok(())
+    }
+
+    pub fn retrieve(&mut self, generation: usize, run: &str, file: &str, bytes: Vec<u8>) -> Vec<u8> {
+        let key = identity(generation, run, file);
+        if generation == 0usize || key.len() > 64usize || bytes.len() > 4096usize {
+            self.bypass = self.bypass.saturating_add(1usize);
+            return bytes;
+        }
+        if self.schedule(&key, generation, &bytes).is_err() {
+            self.failed = self.failed.saturating_add(1usize);
+        }
+        if let Some(hit) = self.verified.take() {
+            if hit.generation == generation && hit.key == key && hit.bytes == bytes {
+                self.served = self.served.saturating_add(1usize);
+                return hit.bytes;
+            }
+        }
+        bytes
+    }
+
+    pub fn invalidate(&mut self) {
+        self.cancelled = self.cancelled.saturating_add(self.pending.len());
+        self.pending.clear();
+        self.verified = None;
+    }
+
+    fn advance(&mut self, mut item: Pending) -> Result<(), i64> {
+        match item.job.step(&mut self.peer, &mut self.clock)? {
+            None => self.pending.push(item),
+            Some(Reply::Null) => {
+                self.misses = self.misses.saturating_add(1usize);
+                if item.filling { return Err(71i64); }
+                item.job = resp::start(&item.object.key, Some(&item.object.bytes), item.deadline)?;
+                item.filling = true;
+                self.pending.push(item);
+            }
+            Some(Reply::Stored) => {
+                self.fills = self.fills.saturating_add(1usize);
+                // Read back the stored record on a fresh connection.
+                item.job = resp::start(&item.object.key, None, item.deadline)?;
+                self.pending.push(item);
+            }
+            Some(Reply::Bulk(bytes)) => {
+                if bytes == item.object.bytes {
+                    self.hits = self.hits.saturating_add(1usize);
+                    self.verified = Some(Object {
+                        key: item.object.key,
+                        generation: item.object.generation,
+                        bytes,
+                    });
+                } else {
+                    // Never overwrite an unexpected existing value.
+                    self.conflicts = self.conflicts.saturating_add(1usize);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn tick(&mut self, generation: usize) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let item = self.pending.remove(0usize);
+        if item.object.generation != generation {
+            self.cancelled = self.cancelled.saturating_add(1usize);
+        } else if self.advance(item).is_err() {
+            self.failed = self.failed.saturating_add(1usize);
+        }
+    }
+}

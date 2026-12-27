@@ -10,6 +10,7 @@ use crate::{admission, bytes_reply, dispatch};
 
 pub struct Archive {
     pub store: Store,
+    pub cache: Option<crate::cache::Cache>,
     pub scratch: TemporaryFiles,
     pub table: Table<Action>,
 }
@@ -63,7 +64,12 @@ impl Handler for Archive {
             Ok(hit) => hit,
             Err(answer) => return Ok(self.reply(answer)),
         };
+        let generation_before = self.store.current.number;
         let answer = match hit.route.id {
+            Action::Cache => match &self.cache {
+                Some(cache) => Answer::Json(cache.stats()),
+                None => Answer::Error(404u16),
+            },
             Action::Events => return Ok(self.store.feed.join(&request.last_event_id)),
             Action::Prepare => generation(self.store.prepare().ok()),
             Action::Commit => generation(self.store.commit().ok()),
@@ -77,6 +83,19 @@ impl Handler for Archive {
             Action::Generation => generation(Some(self.store.current.number)),
             _ => dispatch::respond(&hit, &self.store, request, &body),
         };
+        if let Some(cache) = self.cache.as_mut() {
+            let current = self.store.current.number;
+            if current != generation_before {
+                cache.invalidate();
+            }
+            if !request.head && matches!(hit.route.id, Action::Artifact)
+                && admission::pin(&request.query).unwrap_or(current) == current {
+                if let Answer::Bytes(bytes) = answer {
+                    let data = cache.retrieve(current, hit.captures[0usize], hit.captures[1usize], bytes);
+                    return Ok(bytes_reply::reply(&mut self.scratch, &data));
+                }
+            }
+        }
         Ok(self.reply(answer))
     }
 
@@ -85,6 +104,9 @@ impl Handler for Archive {
     fn event_revision(&self) -> usize { self.store.feed.revision() }
 
     fn event_refresh(&mut self, _now: i64) -> Result<bool, String> {
+        if let Some(cache) = self.cache.as_mut() {
+            cache.tick(self.store.current.number);
+        }
         Ok(self.store.feed.changed())
     }
 

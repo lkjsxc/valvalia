@@ -1,8 +1,9 @@
 # Run Routes
 
 From the repository root, select a built valvalia compiler. The demo starts
-a private instance, prints three JSON responses and stops it. It needs
-Python 3 and a Linux loopback interface.
+a private archive and Cache Log, prints two build records with hit counts
+and stops both. It needs
+Python 3, Git with the pinned writer commit, tar and Linux loopback.
 
 ```sh
 export VALVALIA_COMPILER="$PWD/target/valvalia"
@@ -21,13 +22,13 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 8 to run through snapshots, routing, comparison or
-sustained use. The runner uses a 20-second I/O timeout and a 55-second IR
+stage number from 1 to 9 for snapshots, routing, comparison, publication,
+events and cache checks. The runner uses a 20-second I/O timeout and a 120-second IR
 emission timeout. These are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 8
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 8
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 9
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 9
 ```
 
 ## Snapshot
@@ -45,7 +46,7 @@ The file for each name is `ID/basename` under the grant. The manifest and declar
 files together can occupy at most 256 KiB across up to 64 runs. The loader reads one
 regular descriptor per file, verifies exact artifact lengths and checks each mtime
 before and after reading. This assumes stable input and cannot detect a concurrent
-writer restoring mtime. Ordinary reads use only memory. Catalog errors
+writer restoring mtime. Ordinary requests read the owned snapshot. Catalog errors
 print a row and operation instead of publishing a port. The runtime acquires the
 listener grant at entry, before application validation.
 
@@ -211,3 +212,40 @@ one connect, one write or one read of at most 512 bytes. The runtime's
 nonblocking connect may wait up to 100 ms within the fixed overall
 monotonic deadline (one second in the probe). No read or write extends
 that deadline. The probe waits for readiness between steps.
+
+## Optional Cache Log
+
+Use a private, empty store and a separate local Cache Log writer per archive.
+The integration test uses Git to export only the writer source, LICENSE and
+NOTICE at `d11c4e245c7a12caa549cf6f5074abf4c3cdbfc5` under its own
+temporary directory. The writer runs with `--grant listener=127.0.0.1:0
+--grant clock --grant ready --grant out --grant store=PATH`. Supply its
+printed port at startup. Keep the endpoint and files private.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --entry cached --engine native \
+  --grant output --grant root="$ROOT" --grant listener=127.0.0.1:0 \
+  --grant clock --grant ready --grant stop --grant scratch \
+  --grant timer --grant peer="127.0.0.1:$PORT"
+```
+
+Set ROOT to the live archive and PORT to the writer port. Artifact GETs
+use keys `N/ID/basename` with canonical decimal generation N. Neither
+name may contain a slash. Skip generation zero, previous views, HEAD,
+keys over 64 UTF-8 bytes and objects over 4096 bytes. Cache Log holds
+32 keys. A full table, bad response or unreachable writer leaves the owned
+snapshot available.
+
+A request schedules an asynchronous GET. A miss causes SET followed by
+a verifying GET. The three operations share an eight-second deadline.
+A single verified response can serve the next matching request. Check
+both its identity and every byte against the selected object. Discard
+mismatches without overwriting the remote value. A refresh cancels old
+jobs and discards verified bytes. A SET already sent can still complete
+under its old immutable key.
+
+GET `/cache` reports pending operations, verified remote hits, misses,
+acknowledged fills, responses served from verified bytes, conflicts,
+failures, bypasses and cancellations. The ordinary entry returns 404.
+The [test](check_cache.py) forwards raw frames, inspects both writer
+keys independently and repeats with generation omitted in a scratch copy.

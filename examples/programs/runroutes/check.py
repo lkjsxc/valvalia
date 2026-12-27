@@ -66,12 +66,12 @@ def listing(keys=ORDER, cursor=None):
     return dict(runs=[record(key) for key in keys], next=cursor)
 
 
-def emit(folder, entry="main.vva"):
+def emit(folder, entry="main.vva", function="main"):
     h = hashlib.sha256(COMPILER.read_bytes())
     h.update(entry.encode())
+    if function != "main":
+        h.update(b"\0" + function.encode())
     sources = sorted(folder.glob("*.vva"))
-    if entry == "main.vva" and "mod resp;" not in (folder / entry).read_text():
-        sources = [file for file in sources if file.name not in ("resp.vva", "client_probe.vva")]
     if entry in ("authority_probe.vva", "matcher_probe.vva"):
         sources = [folder / entry]
     elif entry == "client_probe.vva":
@@ -84,8 +84,9 @@ def emit(folder, entry="main.vva"):
     if not ir.exists():
         with tempfile.TemporaryDirectory(dir=WORK) as tmp:
             output = Path(tmp) / "checked.vvair"
-            subprocess.run([COMPILER, "ir", folder / entry, "--no-store", "-o", output],
-                           check=True, timeout=55)
+            extra = ["--entry", function] if function != "main" else []
+            subprocess.run([COMPILER, "ir", folder / entry, "--no-store", "-o", output, *extra],
+                           check=True, timeout=120)
             output.replace(ir)
     return ir
 
@@ -112,9 +113,12 @@ def startup(proc):
 
 
 @contextlib.contextmanager
-def server(ir, engine, root, *, publishing=False):
+def server(ir, engine, root, *, publishing=False, peer=None):
     before = contents(root)
-    with subprocess.Popen(command(ir, engine, root), stdout=subprocess.PIPE,
+    args = command(ir, engine, root)
+    if peer is not None:
+        args.extend(["--entry", "cached", "--grant", f"peer=127.0.0.1:{peer}", "--grant", "timer"])
+    with subprocess.Popen(args, stdout=subprocess.PIPE,
                           start_new_session=True) as proc:
         try:
             port, target = startup(proc)
@@ -862,12 +866,18 @@ def run(engine, stage):
     if stage >= 8:
         import check_client
         check_client.check(sys.modules[__name__], engine)
+    if stage >= 9:
+        import check_cache
+        c = sys.modules[__name__]
+        archive = emit(HERE, function="cached")
+        peer = check_cache.writer_ir(c)
+        check_cache.check(c, engine, archive, peer)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

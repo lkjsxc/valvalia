@@ -13,6 +13,7 @@ pub enum Action {
     Refresh,
     Generation,
     Events,
+    Cache,
 }
 
 fn reads(table: &mut Table<Action>, path: &str, action: Action) -> Result<(), String> {
@@ -34,5 +35,6 @@ pub fn build() -> Result<Table<Action>, String> {
     add(&mut table, "POST", "/refresh", Action::Refresh)?;
     reads(&mut table, "/generation", Action::Generation)?;
     add(&mut table, "GET", "/events", Action::Events)?;
+    reads(&mut table, "/cache", Action::Cache)?;
     Ok(table)
 }

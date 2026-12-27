@@ -1,21 +1,41 @@
-"""Run three real requests against the bundled read-only sample."""
+"""Run a private archive and show artifact bytes before and after publication."""
 import argparse
-from check import HERE, WORK, emit, server, connect, request, response
+from pathlib import Path
+import tempfile
+import time
+
+import check as c
+import check_cache as cache
 
 
 def demo(engine):
-    WORK.mkdir(exist_ok=True, parents=True)
-    ir = emit(HERE)
-    with server(ir, engine, HERE / "fixture") as port:
-        with connect(port) as client, client.makefile("rb") as stream:
-            client.sendall(request("/runs?project=core&limit=1") +
-                           request("/runs/latest") +
-                           request("/compare", "POST", True, b"left=r7&right=r8"))
-            for _ in range(3):
-                status, _, body = response(stream)
-                assert status == b"HTTP/1.1 200 OK\r\n"
-                print(body.decode())
-            assert stream.read(1) == b""
+    c.WORK.mkdir(exist_ok=True, parents=True)
+    archive = c.emit(c.HERE, function="cached")
+    writer = cache.writer_ir(c)
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp) / "archive"
+        store = Path(tmp) / "cache"
+        root.mkdir()
+        store.mkdir()
+        for n, data in enumerate([b"old", b"new"], 1):
+            c.generation(root, n, {"r7": ("core", n, "success", {"log": data})})
+        c.publish(root, 1)
+        with cache.writer(c, writer, engine, store) as peer, c.server(
+                archive, engine, root, publishing=True, peer=peer) as port:
+            for n, data in enumerate([b"old", b"new"], 1):
+                if n > 1:
+                    c.publish(root, n)
+                    c.fetch(port, "/refresh", {"generation": n}, "POST")
+                for _ in range(2):
+                    c.fetch(port, cache.LOG, data)
+                    deadline = time.monotonic()+c.TIMEOUT
+                    while cache.stats(c, port)["pending"]:
+                        assert time.monotonic() < deadline
+                        time.sleep(0.04)
+                wire = cache.raw(c, peer, cache.command(b"GET", f"{n}/r7/log".encode()))
+                c.verify(wire, cache.bulk(data))
+                print(n, wire, cache.stats(c, port))
+            c.fetch(port, cache.LOG+"?generation=1", b"old")
 
 
 if __name__ == "__main__":

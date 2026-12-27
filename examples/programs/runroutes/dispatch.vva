@@ -58,7 +58,7 @@ pub fn respond(hit: &Hit<Action>, store: &Store, request: &Request, body: &[u8])
     let Some(view) = store.get(id) else { return Answer::Error(404u16); };
     let runs = &view.runs;
     match hit.route.id {
-        Action::Events | Action::Prepare | Action::Commit | Action::Refresh | Action::Generation => Answer::Error(400u16),
+        Action::Cache | Action::Events | Action::Prepare | Action::Commit | Action::Refresh | Action::Generation => Answer::Error(400u16),
         Action::Batch => lookup(runs, body),
         Action::List => Answer::Error(400u16),
         Action::Compare => compare(runs, body),
