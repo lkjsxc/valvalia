@@ -350,3 +350,7 @@ two_crops trailer
 two_crops occupied
 tail_control twin
 tail_control published-invalid
+borrowed_samples two
+borrowed_samples four
+borrowed_samples eight
+issuer_control foreign

@@ -1822,6 +1822,36 @@ def tail_control(run):
             raise AssertionError("missed unchecked tail")
 
 
+def borrowed_samples(run):
+    values = [i % 3 for i in range(27)]
+    with stage_fixture(run) as (cmd, work):
+        for depth, label in [(2, "two"), (4, "four"), (8, "eight")]:
+            png = indexed_input(9, 3, values, depth=depth)
+            raw = pillow(png, "RGBA")
+            answer = raw[4:20] + raw[56:72]
+            data = staged(cmd, [5, 102, 102, "crop", 1, 0, 4, 1, 5, 1, 4, 1], png)
+            verify(data, 4, 2, "RGBA", answer, force(answer, 16, 4, [0, 0]))
+            assert not list(work.iterdir())
+            yield label
+
+
+def issuer_control(run):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp)
+        for path in HERE.glob("*.vva"):
+            (root/path.name).write_bytes(path.read_bytes())
+        path = root/"encode.vva"
+        original = path.read_text()
+        assert original.count("hole.fill(out, Be(size));") == 1
+        text = original.replace("hole.fill(out,", "let mut other = Draft::new();\n    hole.fill(&mut other,")
+        path.write_text(text)
+        proc = subprocess.run([run.compiler, "check", root/"stage.vva"],
+                              capture_output=True, text=True, timeout=55)
+        line = text[:text.index("hole.fill(")].count("\n")+1
+        assert proc.returncode and f"encode.vva:{line}:5: E_BRAND foreign arena handle" in proc.stderr, proc
+        yield "foreign"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -1857,12 +1887,14 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (fragmented_regions, 7),
           (staged_regions, 5), (inventory, 2),
           (live_palette, 7),
-          (two_crops, 9)]
+          (two_crops, 9),
+          (borrowed_samples, 3)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
             (7, reuse_control, 1), (13, region_control, 1), (13, generic_control, 2),
-            (28, tail_control, 2)]
+            (28, tail_control, 2),
+            (29, issuer_control, 1)]
 
 
 def selection(number, focused, controls_enabled):

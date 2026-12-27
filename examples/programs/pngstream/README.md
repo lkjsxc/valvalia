@@ -140,8 +140,8 @@ Stage 16 adds `squared`. It ranks the same predictors by sum of squared
 signed residuals, with the same tie rule, stored blocks and 32,768-byte split.
 
 [The chunk writer](encode.vva) places big-endian lengths with
-`std::antivalue`, passes its vector of unfinished holes to a helper and
-settles them after IEND. A return before settlement is a compile-time
+`std::antivalue` and settles each on the issuing draft immediately after
+its payload. A return before settlement is a compile-time
 error. Byte comparisons separately check the arithmetic and chunk order.
 
 ```sh
@@ -394,3 +394,7 @@ second. The row ceiling covers both heights plus three. For example,
 export a 6 77 77 crop 3 1 2 2 0 0 2 1 publishes a 2 × 3 gray8
 image from wide.png. Overlap reports crop.overlap, unequal widths
 crop.width. A bad discarded row or trailer prevents publication.
+
+Stage 29 maps packed samples from a borrowed pass row straight into
+the indexed sink. A changed writer that settles on a different draft
+must fail with E_BRAND.

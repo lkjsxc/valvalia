@@ -77,10 +77,11 @@ pub fn indexed(pass: Pass, line: usize, width: usize, row: &[u8], palette: &[[u8
     let y = pass.y + pass.dy * line;
     let depth = pass.layout.depth;
     let mask = 255u8 >> (8 - depth);
-    for i in 0..pass.layout.width {
-        let x = pass.x + i * pass.dx;
+    for (i, index) in (0..pass.layout.width).map(|i| {
         let bit = i * depth;
-        let index = ((row[bit/8] >> (8 - depth - bit%8)) & mask) as usize;
+        ((row[bit/8] >> (8 - depth - bit%8)) & mask) as usize
+    }).enumerate() {
+        let x = pass.x + i * pass.dx;
         if index >= palette.len() {
             return Err(crate::error::fail("palette.index", y * width + x));
         }
