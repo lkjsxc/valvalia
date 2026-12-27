@@ -72,6 +72,11 @@ def cases(stage):
             yield ["groups", p, t], span(m) + "".join("|" + ("~" if x is None else x) for x in groups)
 
 
+    if stage >= 4:
+        for p, t in SPANS + [("[a-z]+", "a123bcd  xx"), ("a*", "aaba"), ("..", "abcde")]:
+            yield ["find", p, t], "".join("|" + m[0] for m in re.finditer(p, t) if m[0])
+
+
 def run(engine, stage):
     rows = list(cases(stage))
     cmd = [os.environ["VALVALIA_COMPILER"], "run", str(HERE / "main.vva"),

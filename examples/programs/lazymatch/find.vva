@@ -1,0 +1,29 @@
+use crate::nfa::Program;
+use crate::simulation;
+
+pub struct Span<'t> {
+    pub start: usize,
+    pub end: usize,
+    pub bytes: &'t [u8],
+}
+
+pub struct Matches<'p, 't> {
+    program: &'p Program,
+    text: &'t [u8],
+    cursor: usize,
+}
+
+pub fn find_iter<'p, 't>(program: &'p Program, text: &'t [u8]) -> Matches<'p, 't> {
+    Matches { program, text, cursor: 0 }
+}
+
+impl<'p, 't> Iterator for Matches<'p, 't> {
+    type Item = Span<'t>;
+
+    fn next(&mut self) -> Option<Span<'t>> {
+        if self.cursor > self.text.len() { return None; }
+        let (start, end) = simulation::search(self.program, self.text, self.cursor, false)?;
+        self.cursor = if start == end { end + 1 } else { end };
+        Some(Span { start, end, bytes: &self.text[start..end] })
+    }
+}

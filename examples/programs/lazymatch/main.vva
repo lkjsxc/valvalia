@@ -1,3 +1,4 @@
+mod find;
 mod capture;
 mod syntax;
 mod parser;
@@ -10,6 +11,18 @@ fn execute(mode: &[u8], pattern: &[u8], text: &[u8]) -> String {
         Err(e) => return format!("error {} {}", e.at, e.reason),
     };
     let program = nfa::compile(tree);
+    if mode == b"find" {
+        let hits: Vec<&[u8]> = find::find_iter(&program, text)
+            .filter(|m| m.start != m.end)
+            .map(|m| m.bytes)
+            .collect();
+        let mut result = String::new();
+        for hit in hits {
+            result.push('|');
+            result.push_str(std::str::from_utf8(hit).unwrap());
+        }
+        return result;
+    }
     if mode == b"groups" {
         if let Some(g) = capture::captures(&program, text, 0) {
             let mut result = format!("{}-{}", g.start, g.end);
