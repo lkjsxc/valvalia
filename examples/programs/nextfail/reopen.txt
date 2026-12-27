@@ -1,0 +1,7 @@
+open a
+fail a
+close a
+open a
+next
+fail a
+next
