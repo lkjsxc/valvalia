@@ -79,3 +79,94 @@ def frozen(engine):
                 model.page(c, name, 1)
             c.expect('resume a 1 131073', ['reject'])
     print('frozen ends', model.ends, 'confirmed', model.positions)
+
+
+def restart_page(engine, ir, path, model, wrong=False):
+    with channels(engine, ir, grants(path)) as (c, _, _):
+        # Fresh reader legitimately gets the sentinel on either implementation.
+        c.expect('resume b 2 99', reply('docs', 4, model.data[4], 0, 99))
+        expected = reply('docs', 4, b''.join(FIRST), 3, 99)
+        got = c.run('resume a 1 99')
+        if wrong:
+            assert got == reply('docs', 4, model.data[4], 3, 99) and got != expected
+            assert got[0][1] == expected[0][1] + TAIL
+        else:
+            assert got == expected
+            model.verify()
+
+
+def retry_export(engine):
+    import fcntl
+    import time
+    from check import TIMEOUT, record
+    from recovery_check import barriers
+
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        root = Path(d)
+        seed = root/'seed'
+        seed.mkdir()
+        model = Exports(seed)
+        with channels(engine, ir, grants(seed)) as (c, _, _):
+            model.start(c)
+        image = validate(seed/'sealed')
+        scratch = root/'cut'
+        scratch.mkdir()
+        cut = barriers(scratch)
+        # Block between primary rename and directory sync, then SIGKILL.
+        with (seed/'gate').open('wb') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with channels(engine, cut, grants(seed), crash=True) as (c, _, _):
+                c.expect('atbyte a', ['atbyte a 4 1 3'])
+                before = validate(seed/'sealed')
+                (seed/'cut2').hardlink_to(seed/'gate')
+                c.channel.sendall(record('ackbytes a', receipt(4, 1, 5)))
+                deadline = time.monotonic()+TIMEOUT
+                while not (seed/'paused').exists() or not (seed/'paused').stat().st_size:
+                    assert time.monotonic() < deadline
+                    time.sleep(.01)
+        assert validate(seed/'standby') == before
+        model.positions['a'] = 5
+        model.verify()
+        with channels(engine, ir, grants(seed)) as (c, _, _):
+            c.expect('ackbytes a', [], receipt(4, 1, 5))
+            model.page(c, 'a', 2)
+            c.expect('replay docs', ['open docs 2'])
+            feed(c, 'docs', 2, [b'late\n.\n']*7, 4)
+            c.expect('resume a 1 4', [f'bytegap docs 7 {len(model.data[4])-len(TAIL)}'])
+            model.verify()
+            c.expect('close docs', ['closed docs 2'])
+            c.expect('retireif docs 4', ['retired docs 3'])
+            c.expect('register docs docs', ['registered docs 3'])
+            c.expect('follow a docs 0 0', [])
+            c.expect('resume a 1 4', ['expired receipt'])
+            c.expect('ackbytes a', ['expired receipt'], receipt(4, 3, 0))
+            c.expect('freeze a 3', ['frozen a 5 3 0 0'])
+            c.expect('resume a 3 1', [('bytes docs 5 0', b'')])
+        # Independent loss model discards the unsynced rename.
+        model.positions['a'] = 3
+        loss = root/'loss'
+        loss.mkdir()
+        model.path = loss
+        (loss/'sealed').write_bytes(before)
+        restart_page(engine, ir, loss, model)
+        with channels(engine, ir, grants(loss)) as (c, _, _):
+            c.expect('atbyte a', ['atbyte a 4 1 3'])
+            (loss/'pending').mkdir()
+            c.channel.sendall(record('ackbytes a', receipt(4, 1, 5)))
+            assert c.get() == 'store write 21'
+        (loss/'pending').rmdir()
+        restart_page(engine, ir, loss, model)
+        mutant = root/'mutant'
+        mutant.mkdir()
+        for source in HERE.glob('*.vva'):
+            text = source.read_text()
+            if source.name == 'cursors.vva':
+                assert text.count('cursor.end = end;') == 1
+                text = text.replace('cursor.end = end;', 'cursor.end = logs[i].bytes;')
+            (mutant/source.name).write_text(text)
+        wrong = compile_ir(mutant/'stored.vva', 'live-end')
+        for program in (ir, wrong):
+            (loss/'sealed').write_bytes(image)
+            restart_page(engine, program, loss, model, program == wrong)
+    print('rename cut, loss model, failed create, exact gap, stale ID and live-end sentinel')

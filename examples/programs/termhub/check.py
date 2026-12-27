@@ -723,6 +723,7 @@ STAGES = (
     'resumed',  # 38
     'exhaustion',  # 39
     'frozen',  # 40
+    'retry_export',  # 41
 )
 
 
@@ -748,6 +749,7 @@ def inventory():
         limits recording reattach chunks worst inventory identity slices windows policies
         paused receipts scans sealed obligations compaction retirement resumed exhaustion
         frozen
+        retry_export
     """.split())
     for n, name in enumerate(STAGES, 1):
         assert scope(n, None) == SAMPLE + (name,)
@@ -902,6 +904,9 @@ def run_case(name, engine):
     elif name == 'frozen':
         from freeze_check import frozen
         frozen(engine)
+    elif name == 'retry_export':
+        from freeze_check import retry_export
+        retry_export(engine)
     else:
         raise AssertionError(name)
 

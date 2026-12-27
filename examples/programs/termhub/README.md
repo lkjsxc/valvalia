@@ -18,12 +18,12 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 40
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 40
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 41
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 41
 ```
 
 [The check](check.py) accepts either `--through N` for all stages up to N or
-`--stage N` for one stage (1 to 40). Both run three fixed cases first,
+`--stage N` for one stage (1 to 41). Both run three fixed cases first,
 `brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
 selection, including the refusal of an incomplete result set.
 
@@ -140,6 +140,7 @@ selection, including the refusal of an incomplete result set.
 38. Resume independent byte positions across restart and reader reuse.
 39. Issue the last member ID and check exhaustion across restart.
 40. Freeze two independent byte exports while the same member appends.
+41. Restart a frozen transfer after rename and reject the live-end mutant.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -560,3 +561,10 @@ Use unfollow and a new reader epoch for a new export. Unfrozen readers
 continue following live data. HUBA stores member ID and end after each
 byte position as little-endian u64 words. The maximum end denotes live
 mode. Start with a fresh store. Checkpoint 40 uses the stored grants above.
+
+Checkpoint 41 kills the publisher after primary rename during a byte
+acknowledgement. Process restart sees the new position. A separate loss
+model restores the old name before directory sync. Failed pending creation
+leaves the old position. Both positions use the same end. The live-length
+mutation must leak only the new sentinel to the older reader. Eviction
+before completion gives the normal byte gap with the actual retained floor.
