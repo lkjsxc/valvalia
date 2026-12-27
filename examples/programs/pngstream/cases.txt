@@ -400,3 +400,8 @@ retained_gray four
 retained_gray format
 cleanup_sync uncertain
 cleanup_sync retry
+live_keys gray2
+live_keys gray8
+live_keys gray16
+live_keys rgb8
+live_keys rgb16

@@ -54,14 +54,14 @@ fn run(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
         size = value;
     }
     let mut cursor = wire::Cursor::new(input, size);
-    let (plan, palette) = cursor.start()?;
+    let (plan, palette, key) = cursor.start()?;
     let area = crop.unwrap_or(region::Rect {
         x: 0, y: 0, width: plan.image.width, height: plan.image.height,
     });
     area.validate(plan.image)?;
     let mut areas = Vec::new();
     areas.push(area);
-    let output = window::Output::new(plan, areas, palette, false);
+    let output = window::Output::new(plan, areas, palette, key, false);
     match validation::check(&mut cursor, output) {
         Ok(checked) => Ok(checked.pixels()),
         Err(problem) => {

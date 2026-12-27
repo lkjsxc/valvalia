@@ -145,3 +145,26 @@ pub fn indexed(pass: Pass, line: usize, width: usize, row: &[u8], palette: &[[u8
     }
     Ok(())
 }
+
+/// tRNS compares complete, unscaled source tuples, including every low byte.
+pub fn keyed(pass: Pass, line: usize, row: &[u8], key: &[u8], area: &Rect, dest: &mut [u8]) {
+    let layout = pass.layout;
+    let y = pass.y + line * pass.dy;
+    if y < area.y || y >= area.y + area.height { return; }
+    let stride = layout.stride + layout.depth.max(8) / 8;
+    for i in 0..layout.width {
+        let x = pass.x + i * pass.dx;
+        if x < area.x || x >= area.x + area.width { continue; }
+        let at = ((y - area.y) * area.width + x - area.x) * stride;
+        let transparent = if layout.depth < 8 {
+            let level = samples(row, layout, i, true).next().unwrap();
+            dest[at] = level * (255 / ((1u8 << layout.depth) - 1));
+            level == key[0]
+        } else {
+            let src = &row[i * layout.stride..(i + 1) * layout.stride];
+            dest[at..at + layout.stride].copy_from_slice(src);
+            src == key
+        };
+        dest[at + layout.stride..at + stride].fill(if transparent { 0 } else { 255 });
+    }
+}

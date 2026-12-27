@@ -2221,6 +2221,44 @@ def cleanup_sync(run):
         yield "retry"
 
 
+def key_image(channels, depth):
+    unit = max(1, depth // 8)
+    low = {2: 1, 8: 91, 16: 0x1234}[depth]
+    key = tuple(low + i for i in range(channels))
+    other = (*key[:-1], key[-1] + 1)
+    colors = [other, key, key, other, key, other, other, key, other]
+    pixels = [b"".join(n.to_bytes(unit, "big") for n in color) for color in colors]
+    rows, _ = adam_rows(3, 3, depth, channels, pixels)
+    trns = chunk(b"tRNS", struct.pack(">" + "H"*channels, *key))
+    png = source(3, 3, channels-1, depth, rows, trns, 1, True)
+    expected = bytearray()
+    for i in (1, 2, 4, 5):
+        expected.extend(pixels[i] if depth >= 8 else bytes([colors[i][0]*85]))
+        expected.extend((b"\0" if colors[i] == key else b"\xff") * unit)
+    return png, bytes(expected)
+
+
+def live_keys(run):
+    read = Runner(run.engine, entry="stream.vva")
+    crop = ["crop", 1, 0, 2, 2]
+    with stage_fixture(run) as (cmd, work):
+        for count, depth in [(1, 2), (1, 8), (1, 16), (3, 8), (3, 16)]:
+            png, expected = key_image(count, depth)
+            assert read(png, *crop, 1) == expected
+            result = staged(cmd, [5, 256, 256, *crop], png)
+            header, body, rows = stream_bytes(result)
+            assert header == struct.pack(">IIBBBBB", 2, 2, max(8, depth), count+3, 0, 0, 0)
+            pitch = len(expected)//2
+            assert rows == b"\0"+expected[:pitch]+b"\0"+expected[pitch:]
+            assert body == stored(rows) and not list(work.iterdir())
+            with Image.open(io.BytesIO(result)) as image:
+                high = expected[::2] if depth == 16 else expected
+                rgba = high if count == 3 else b"".join(
+                    bytes([v, v, v, a]) for v, a in zip(high[::2], high[1::2]))
+                assert image.convert("RGBA").tobytes() == rgba
+            yield ("gray" if count == 1 else "rgb") + str(depth)
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2269,7 +2307,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (race_recovery, 5),
           (slot_names, 3),
           (retained_gray, 4),
-          (cleanup_sync, 2)]
+          (cleanup_sync, 2),
+          (live_keys, 5)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

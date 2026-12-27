@@ -86,10 +86,10 @@ cmp target/indices.rgba "$p/fixtures/samples.rgba"
 ## Live input
 
 [stream.vva](stream.vva) accepts ordinary and Adam7 grayscale,
-grayscale-alpha, RGB and RGBA images without tRNS. The default output
+grayscale-alpha, indexed, RGB and RGBA images. The default output
 is the whole image. Pass a maximum read size (1..4096, default 4096) or
 `crop X Y WIDTH HEIGHT [READ]` to output just
-a rectangle as raw bytes. Grayscale stays single-channel, scaled to 8 bits
+a rectangle as raw bytes. Unkeyed grayscale stays single-channel, scaled to 8 bits
 for depths 1/2/4. Channels at depth 16 retain network byte order. Input
 limits are 270,336 bytes, width 1..256, height 1..128. No thread grant.
 
@@ -492,4 +492,15 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stream.vva" --engine native 
 cmp "$work/result" "$work/want"
 rm "$work/image.png" "$work/result" "$work/want"
 rmdir "$work"
+~~~
+
+Stage 42 compares grayscale and truecolor tRNS keys before scaling or
+narrowing. Live and staged output adds an alpha channel (gray-alpha or
+RGBA), preserving hidden color and both bytes at depth 16. Packed gray
+expands to gray-alpha at depth 8. The packed output mode rejects a key
+with packed.format to avoid losing transparency. Reproduce the one-byte
+Adam7 reads and verify staged exports with the same compiler as above.
+
+~~~sh
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --stage 42 --controls
 ~~~
