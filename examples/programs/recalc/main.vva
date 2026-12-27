@@ -1,5 +1,6 @@
 //! One input stream holds a sequence of framed requests.
 mod carry;
+mod groups;
 mod address;
 mod reconcile;
 mod reversals;
@@ -247,6 +248,12 @@ fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Resu
             "VARIANCE" if args.len() == 3 => {
                 out = match subtotal::variance(&book, &args) {
                     Ok(n) => format!("VARIANCE,{}\n", n),
+                    Err(reason) => format!("ERR,{}\n", reason),
+                };
+            }
+            "MOVEMENTS" => {
+                out = match reconcile::movements(&book, &args[1..]) {
+                    Ok(data) => data,
                     Err(reason) => format!("ERR,{}\n", reason),
                 };
             }

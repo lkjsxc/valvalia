@@ -533,3 +533,13 @@ names still fail. A forced-text key must fit the 1024-byte cell limit.
 `VARIANCE,B1:B2,7` returns the absolute distance of a numeric sum
 from 7. Blanks contribute zero. At most 512 cells are accepted.
 An unrepresentable magnitude or intermediate sum fails with OVERFLOW.
+
+## Grouped movements
+
+`MOVEMENTS,A1:C2,A3:C5` partitions up to 128 inventory rows by
+first key appearance, keeping every signed quantity in page order.
+`MOVEMENTS` alone returns zero groups. Run `--stage 33` on either engine
+to export Row Query at `394a50339cc6136dc472e6f3316dfa807c227b21` with
+LICENSE and NOTICE, copy [Groups](groups.vva) unchanged and run the
+[second entry](peer/movements.vva) with input and out. The adapter
+expects the test subset of simple keys and non-null quantities.

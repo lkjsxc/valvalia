@@ -1836,6 +1836,40 @@ def range_delta(ir, engine):
     return compare(ir, engine, [(data, f"OK,0\nOK,1\nSTOCK,{MIN}\nSTOCK,0\n"
                                        "VARIANCE,0\nERR,OVERFLOW\nVARIANCE,3\nSUM,2,5\n")])
 
+GROUP_PEER = "394a50339cc6136dc472e6f3316dfa807c227b21"
+
+
+def shared_groups(ir, engine):
+    import sqlite3
+    path = "examples/programs/rowquery"
+    archive = subprocess.check_output(["git", "archive", GROUP_PEER, path, "LICENSE", "NOTICE"], timeout=30)
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        subprocess.run(["tar", "-x", "-C", folder], input=archive, check=True, timeout=30)
+        peer = Path(folder)/path
+        shutil.copyfile(HERE/"groups.vva", peer/"groups.vva")
+        assert (peer/"groups.vva").read_bytes() == (HERE/"groups.vva").read_bytes()
+        shutil.copyfile(HERE/"peer/movements.vva", peer/"movements.vva")
+        entry = peer/"movements.vva"
+        count = 0
+        for rows in [[], [("X", 8), ("B", -1), ("X", -4), ("B", 3), ("X", -2)]]:
+            db = sqlite3.connect(":memory:")
+            db.execute("create table moves(sku, qty)")
+            db.executemany("insert into moves values (?,?)", rows)
+            expected = ""
+            keys = list(db.execute("select sku,sum(qty) from moves group by sku order by min(rowid)"))
+            for key, total in keys:
+                values = [n for k, n in rows if k == key]
+                assert sum(values) == total
+                expected += line(key, *values)
+            db.close()
+            expected += line("GROUPS", len(keys))
+            data = "".join(line(*row) for row in rows)
+            req = line("IMPORT", len(rows)) + data + ("MOVEMENTS,A1:C2,A3:C5\n" if rows else "MOVEMENTS\n")
+            count += compare(ir, engine, [(req, "OK,0\n" + expected)])
+            count += assert_equal(expected, invoke("run", entry, "--engine", engine,
+                                                   "--grant", "input", "--grant", "out", data=data))
+        return count
+
 # Case IDs are the original generator name and one-based yield number.
 # Freeze the old population independently of the generators' current lengths.
 GENERATORS = [
@@ -1893,8 +1927,9 @@ CONTROLS = [
     (30, restart_feed),
     (31, opening),
     (32, range_delta),
+    (33, shared_groups),
 ]
-LAST = 32
+LAST = 33
 
 
 def batches(stages, focused):
