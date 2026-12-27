@@ -229,6 +229,31 @@ fn no_class(line: usize) -> Diagnostic {
     error(line, "E_BORROW", "stored view has no matching class under its bound")
 }
 
+/// Whether a view of `wanted` can show something of type `from`, or something
+/// stored in it. A dynamic or callable value hides its contents.
+fn shows(types: &[Type], from: usize, wanted: usize) -> bool {
+    let mut pending = vec![from];
+    let mut seen = BTreeSet::new();
+    while let Some(ty) = pending.pop() {
+        if !seen.insert(ty) { continue; }
+        if ty == wanted { return true; }
+        match (&types[ty].kind, &types[wanted].kind) {
+            (TypeKind::Dyn { .. } | TypeKind::Function { .. } | TypeKind::Guard { .. }
+                | TypeKind::Cell { .. } | TypeKind::RefCell { .. }, _) => return true,
+            (TypeKind::Vec { inner } | TypeKind::Array { inner, .. } | TypeKind::Slice { inner, .. },
+                TypeKind::Slice { inner: element, .. }) => if inner == element { return true; },
+            // One value can be viewed as a slice of its own type.
+            (_, TypeKind::Slice { inner: element, .. }) => if ty == *element { return true; },
+            _ => {}
+        }
+        match &types[ty].kind {
+            TypeKind::Ref { inner, .. } => pending.push(*inner),
+            kind => pending.extend_from_slice(&children(kind)),
+        }
+    }
+    false
+}
+
 /// Where a view of `wanted` can point inside `root`, by class. None when a type
 /// that views itself gives no finite answer, or a referent hides its contents.
 /// With `exclusive`, only what an exclusive reference can show: nothing behind
@@ -236,9 +261,9 @@ fn no_class(line: usize) -> Diagnostic {
 pub(super) fn occurrences(types: &[Type], root: usize, wanted: usize, exclusive: bool) -> Option<Vec<Vec<Projection>>> {
     let mut pending: Vec<(usize, Vec<Projection>)> = vec![(root, Vec::new())];
     let mut seen: BTreeSet<(usize, Vec<Projection>)> = BTreeSet::new();
+    let mut useful: BTreeMap<usize, bool> = BTreeMap::new();
     let mut result = Vec::new();
     while let Some((ty, path)) = pending.pop() {
-        let path = class_path(types, root, &path)?;
         if !seen.insert((ty, path.clone())) { continue; }
         if seen.len() > 256usize || path.len() > 32usize { return None; }
         let fits = match (&types[ty].kind, &types[wanted].kind) {
@@ -248,7 +273,12 @@ pub(super) fn occurrences(types: &[Type], root: usize, wanted: usize, exclusive:
             (_, TypeKind::Slice { inner: element, .. }) if ty == *element && path.last() != Some(&Projection::Each) => return None,
             _ => ty == wanted,
         };
-        if fits && !result.contains(&path) { result.push(path.clone()); }
+        if fits {
+            // A class path names no position inside a recursive component.
+            let mut place = path.clone();
+            if projected_type(types, root, &place) != Some(ty) { place.push(Projection::Knot(ty)); }
+            if !result.contains(&place) { result.push(place); }
+        }
         let mut children: Vec<(Projection, usize)> = Vec::new();
         match &types[ty].kind {
             TypeKind::Ref { mutable: false, .. } if exclusive => {}
@@ -271,8 +301,14 @@ pub(super) fn occurrences(types: &[Type], root: usize, wanted: usize, exclusive:
         }
         for (projection, child) in children {
             if !is_view(types, child) { continue; }
+            if !useful.contains_key(&child) { useful.insert(child, shows(types, child, wanted)); }
+            if let Some(false) = useful.get(&child) { continue; }
+            // The path is a class already, so only this step is named.
             let mut next = path.clone();
-            next.push(projection);
+            if !same_knot(types, ty, child) {
+                if same_knot(types, ty, ty) { next.push(Projection::Knot(ty)); }
+                next.push(projection);
+            }
             pending.push((child, next));
         }
     }
@@ -283,10 +319,11 @@ fn unknown(line: usize) -> Diagnostic {
 }
 /// The storage that a place behind returned exclusive references stands for.
 /// A bound names what the reference was made from, and the reference shows
-/// something of its own type there. One list holds the places of one bound.
+/// something of its own type there. One entry holds the root of one bound and
+/// its places, or None if they cannot be listed.
 pub(super) fn stands_for(
     state: &State, types: &[Type], function: &Function, place: &Place, line: usize,
-) -> Result<Vec<Vec<Origin>>, Diagnostic> {
+) -> Result<Vec<(Root, Option<Vec<Origin>>)>, Diagnostic> {
     let mut ty = function.locals[place.local].ty;
     let mut wanted = ty;
     let mut through = 0usize;
@@ -300,23 +337,30 @@ pub(super) fn stands_for(
     for bound in resolve_place(state, types, function, &prefix).sources {
         let owner = bound.origin;
         let Some(root) = base(types, function, &owner.root) else { continue; };
-        let mut found = vec![Vec::new()];
-        if !bound.exact {
-            let mut storage = root;
-            for step in &owner.projections { storage = concrete_step(types, storage, step).ok_or_else(|| unknown(line))?; }
-            found = occurrences(types, storage, wanted, true).ok_or_else(|| unknown(line))?;
-        }
-        let mut places = Vec::new();
-        for path in found {
-            let mut projections = owner.projections.clone();
-            projections.extend_from_slice(&path);
-            projections.extend_from_slice(&place.projections[through..]);
-            let projections = class_path(types, root, &projections).ok_or_else(|| unknown(line))?;
-            places.push(Origin { root: owner.root.clone(), projections });
-        }
-        results.push(places);
+        let places = shown(types, root, &owner, bound.exact, wanted, &place.projections[through..]);
+        results.push((owner.root.clone(), places));
     }
     Ok(results)
+}
+/// The places at `suffix` in what a reference to `wanted`, made from `owner`, shows.
+fn shown(
+    types: &[Type], root: usize, owner: &Origin, exact: bool, wanted: usize, suffix: &[Projection],
+) -> Option<Vec<Origin>> {
+    let mut found = vec![Vec::new()];
+    if !exact {
+        let mut storage = root;
+        for step in &owner.projections { storage = concrete_step(types, storage, step)?; }
+        found = occurrences(types, storage, wanted, true)?;
+    }
+    if found.is_empty() { return None; }
+    let mut places = Vec::new();
+    for path in found {
+        let mut projections = owner.projections.clone();
+        projections.extend_from_slice(&path);
+        projections.extend_from_slice(suffix);
+        places.push(Origin { root: owner.root.clone(), projections: class_path(types, root, &projections)? });
+    }
+    Some(places)
 }
 
 struct Found {

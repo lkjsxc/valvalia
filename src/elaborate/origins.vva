@@ -706,7 +706,7 @@ impl Compiler<'_> {
     }
 
     /// Append store leaves to a result contract, restating it leaf by leaf.
-    fn parameter_leaves(&self, locals: &[ir::Local], result: usize, index: usize, projections: &[ir::Projection]) -> Vec<ir::ReturnLeaf> {
+    pub(super) fn parameter_leaves(&self, locals: &[ir::Local], result: usize, index: usize, projections: &[ir::Projection]) -> Vec<ir::ReturnLeaf> {
         let mut ty = locals[index].ty;
         for _ in projections {
             if let ir::TypeKind::Ref { inner, .. } = self.types[ty].kind { ty = inner; }

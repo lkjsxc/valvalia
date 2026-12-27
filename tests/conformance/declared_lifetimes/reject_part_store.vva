@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// A function that returns one part of a pair keeps the regions of that part.
+struct Row<'r> { label: &'r str }
+fn first<A, B>(pair: &mut (A, B)) -> &mut A { &mut pair.0 }
+fn add<'v, 'r, 'b>(pair: &mut (Vec<&'v Row<'r>>, Vec<&'v Row<'b>>), row: &'v Row<'b>) {
+    first(pair).push(row);
+}
+pub fn probe() -> usize {
+    let old = String::from("old");
+    let row = Row { label: &old };
+    let mut pair = (vec![&row], vec![&row]);
+    add(&mut pair, &row);
+    pair.0.len()
+}

@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The items of an iterator enter a list with the regions of the list.
+struct Row<'r> { label: &'r str }
+fn add<'v, 'r, 'b>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>) { rows.extend(vec![row]); }
+pub fn probe() -> usize {
+    let (old, new) = (String::from("oak"), String::from("birch"));
+    let (one, two) = (Row { label: &old }, Row { label: &new });
+    let mut rows = vec![&one];
+    add(&mut rows, &two);
+    rows.len()
+}
