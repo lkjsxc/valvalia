@@ -1,0 +1,11 @@
+// expect: value 14
+// witness: {}
+trait Shape { fn area(&self) -> i64; }
+struct Square(i64);
+impl Shape for Square { fn area(&self) -> i64 { self.0 * self.0 } }
+struct Own<T: ?Sized> { item: Box<T> }
+pub fn probe() -> i64 {
+    let stored = Own { item: Box::new(Square(5)) };
+    let x: Own<Box<dyn Shape>> = Own { item: Box::new(Box::new(Square(3))) };
+    stored.item.0 + x.item.area()
+}
