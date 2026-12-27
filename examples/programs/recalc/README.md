@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 22
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 22
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 23
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 23
 ```
 
 ## Records and cells
@@ -205,7 +205,7 @@ names rebuilds the book, so VISITS lists every occupied cell.
 
 ## Durable sessions
 
-Use a private, single-writer Directory. `CHECKPOINT,v` overwrites `session`
+Use a private Directory shared only by cooperating writers. `CHECKPOINT,v` overwrites `session`
 with the current state. `RESUME,v` replaces the live book only when the
 stored revision is v and every record replays. A session starts with
 `SESSION,1,revision,bytes,checksum` and LF. The body contains a base SAVE
@@ -216,8 +216,7 @@ until a reset. A new process recreates arena identities, edges and values.
 Publication removes abandoned `session.next`, exclusively creates that
 private file, writes and syncs it, renames over `session`, then syncs
 the directory. A SYNC error means rename succeeded and durability is
-uncertain. The tests inject returns on both sides of rename. Power loss
-and competing writers are outside these checks.
+uncertain. The tests inject returns on both sides of rename. The competing-writer checks below use separate processes.
 
 ## Inventory audit
 
@@ -400,3 +399,21 @@ receipt row. Choose 1–42 distinct MISMATCH keys. Missing or extra rows
 need explicit edits. Occupied receipts or writes to formula inputs refuse
 publication. One validated BATCH supplies history, checkpoint replay and
 undo for all accepted rows. Reviews themselves stay in memory.
+
+## Competing writers
+
+Keep a stable session.lock in the private root. Every writer takes a
+nonblocking exclusive file lock across comparison, staging, rename
+and sync. BUSY leaves the file untouched. CHECKPOINT requires exact
+session bytes from the last RESUME or successful save. A fresh import
+can only create a new session. STALE leaves the live workbook intact.
+
+For a stale save, `RETRY,v` checks both journals against the exact saved
+base under the same lock. Only nonempty SET suffixes qualify. A changed
+base, structural operations or a BATCH require manual reconciliation
+(DIVERGED). The conflict key is the destination cell after address
+resolution. For each overlap CONFLICT gives the address, then local and
+saved type, displayed value and raw spelling. No edits are saved on
+conflict. Disjoint destinations reapply as one batch on the latest
+book, so formulas can see new inputs. Reopen after a SYNC error before
+attempting further publication.

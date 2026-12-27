@@ -1385,10 +1385,81 @@ def stage22():
            "OK,0\nOK,1\nOK,2\n" + diff + "REVIEW,2\nERR,REFERENCED\n" + old + "OK,2\n")
 
 
+def stage23():
+    yield ("IMPORT,1\n4\nCHECKPOINT,0\nIMPORT,1\n5\nCHECKPOINT,0\nRESUME,0\nCSV,A1\n",
+           "OK,0\nOK,0\nOK,0\nERR,STALE\nOK,0\n4\n")
+
+
+def interactive(ir, engine, root):
+    return subprocess.Popen([COMPILER, "run", ir, "--engine", engine, "--grant", "input",
+                             "--grant", "out", "--grant", f"root={root}", "--grant", "threads=1"],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0, start_new_session=True)
+
+
+def stop_client(proc):
+    import signal
+    if proc.poll() is None:
+        os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait(timeout=30)
+    proc.stdin.close()
+    proc.stdout.close()
+
+
+def exchange(client, request, expected):
+    import select
+    import time
+    client.stdin.write(request.encode())
+    received = b""
+    end = time.monotonic() + 120
+    while len(received) < len(expected.encode()):
+        assert select.select([client.stdout], [], [], max(0, end-time.monotonic()))[0], request
+        part = os.read(client.stdout.fileno(), 8192)
+        assert part, request
+        received += part
+        assert expected.encode().startswith(received), (expected, received)
+    assert_equal(expected, received.decode())
+
+
+def competing(ir, engine):
+    import fcntl
+    for overlap in (False, True):
+        with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+            root = Path(folder)
+            assert_equal("OK,0\nOK,0\n", execute(ir, engine, "IMPORT,1\n2,3,=A1+B1\nCHECKPOINT,0\n", root))
+            client = interactive(ir, engine, root)
+            try:
+                mine = "STOCK!$A$1,=B1+7" if overlap else "B1,7"
+                exchange(client, "RESUME,0\nSET,0," + mine + "\n", "OK,0\nOK,1\n")
+                with (root / "session.lock").open() as guard:
+                    fcntl.flock(guard, fcntl.LOCK_EX)
+                    exchange(client, "CHECKPOINT,1\n", "ERR,BUSY\n")
+                assert_equal("OK,0\nOK,1\nOK,1\n", execute(ir, engine,
+                             "RESUME,0\nSET,0,A1,=B1*2\nCHECKPOINT,1\n", root))
+                committed = (root / "session").read_bytes()
+                assert_equal("OK,1\n6,3,9\nOK,1\n", execute(ir, engine, "RESUME,1\nCSV,A1:C1\nVERIFY\n", root))
+                exchange(client, "CHECKPOINT,1\n", "ERR,STALE\n")
+                if overlap:
+                    exchange(client, "RETRY,1\nCSV,A1:C1\n",
+                             "CONFLICT,A1,N,10,=B1+7,N,6,=B1*2\nERR,CONFLICT\n10,3,13\n")
+                    assert (root / "session").read_bytes() == committed
+                else:
+                    exchange(client, "RETRY,1\nCSV,A1:C1\n", "OK,2\n14,7,21\n")
+                client.stdin.close()
+                assert client.wait(timeout=30) == 0 and client.stdout.read() == b""
+            finally:
+                stop_client(client)
+            if overlap:
+                assert_equal("OK,1\n6,3,9\n", execute(ir, engine, "RESUME,1\nCSV,A1:C1\n", root))
+            else:
+                assert_equal("OK,2\n14,7,21\nOK,3\n6,3,9\nOK,3\n", execute(
+                    ir, engine, "RESUME,2\nCSV,A1:C1\nUNDO,2\nCSV,A1:C1\nVERIFY\n", root))
+    print(f"{engine} two writers, locked and stale refusals, disjoint retry and aliased conflict")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 23), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 24), required=True)
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
@@ -1406,7 +1477,7 @@ def main():
             cases.extend(extra)
             batches.append(extra)
         generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21, stage22]
+                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21, stage22, stage23]
         for generate in generators[:max(0, args.through - 3)]:
             # Share one startup for a sequence of small resetting imports.
             # Keep separate roots for file cases and process-local state.
@@ -1428,7 +1499,7 @@ def main():
             named_brand(args.engine)
         for stage, control in [(2, mutation), (6, movement), (9, recovery),
                                (10, peer_export), (12, paired_width), (16, adjacency), (17, subtotal_brand), (19, restore_rules),
-                               (20, paired_summary), (21, ledgers)]:
+                               (20, paired_summary), (21, ledgers), (23, competing)]:
             if args.through >= stage:
                 control(ir, args.engine)
         brand(args.engine)
