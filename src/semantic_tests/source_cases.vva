@@ -6585,11 +6585,11 @@ source_file("$std/io.vva", None),
 source_file("$std/ordered_map.vva", None),
 source_file("$std/ordered_set.vva", None),
 source_file("text_probe.vva", Some("fn local(value:&str){let claimed:&'static str=value;}")),
-], "E_UNSUPPORTED"), errors);
+], "E_BORROW"), errors);
         count += 1;
     }
     if 448usize % workers == shard {
-        record(source_case("source_static_constraints_without_leaf_contracts_are_named_unsupported_0007", "text_probe.vva", Some("$std/lib.vva"), vec![
+        record(source_case("source_static_local_binding_of_a_literal_is_accepted_0001", "text_probe.vva", Some("$std/lib.vva"), vec![
 source_file("$std/lib.vva", None),
 source_file("$std/prelude.vva", None),
 source_file("$std/sequence.vva", None),
@@ -6612,7 +6612,7 @@ source_file("$std/io.vva", None),
 source_file("$std/ordered_map.vva", None),
 source_file("$std/ordered_set.vva", None),
 source_file("text_probe.vva", Some("fn dead<T>(value:T){return;let claimed:&'static str=\"literal\";}")),
-], "E_UNSUPPORTED"), errors);
+], ""), errors);
         count += 1;
     }
     if 449usize % workers == shard {
