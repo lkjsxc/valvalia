@@ -1,6 +1,7 @@
 mod lookup;
 mod runs;
 mod stage;
+mod merge;
 mod hunks;
 mod line_diff;
 mod multi;

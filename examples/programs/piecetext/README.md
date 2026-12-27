@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 15
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 15
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 16
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 16
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -352,3 +352,15 @@ and a retained head. Give zero-based hunk numbers in strictly increasing
 order. An empty list leaves history unchanged. Version, branch, selection,
 overlap and capacity checks precede the single transaction. Stage 15 tests
 all eight subsets of a three-hunk fork and one undo per nonempty subset.
+
+## Three-way merge
+
+`merge KEY base left right policy` takes three retained revision numbers.
+The current revision must be the base and both heads must descend from it.
+The merge uses physical lines. Identical changes appear once. Intersecting
+deleted ranges, insertions inside a deletion and edits sharing a start
+conflict when the changes differ. Insertion at the far end is disjoint.
+`stop` refuses at the first conflict. `left` or `right` keeps every hunk
+on that side and only nonoverlapping hunks from the other. A losing
+multi-line hunk is dropped whole. Stage 16 checks a missing line against
+a blank one, coincident insertions, disjoint changes and undo.

@@ -175,3 +175,46 @@ def subsets(suite, tree):
             f.check(cmd, len(doc.text.encode()))
         f.check(f"do {f.key(1)} audit", len(doc.nodes))
     f.run(suite)
+
+
+def merges(suite, tree):
+    # A line key may be absent, deleted, blank, or an insertion before a row.
+    # Each side edits isolated keys with unique unchanged separators.
+    base = ["A\n", "B\n", "C\n", "D\n", "E\n"]
+    cases = [
+        ({0: "α\n"}, {4: "Y\n"}),
+        ({2: ""}, {2: "\n"}),
+        ({0: "X\n", 4: "Z\n"}, {0: "Y\n", 2: ""}),
+        ({2: "X\n"}, {2: "X\n"}),
+        ({1: "i\n"}, {1: "j\n"}),
+        ({1: "i\n"}, {1: "i\n"}),
+    ]
+    for a, b in cases:
+        f = Family(tree, {"a": "".join(base)})
+        f.open("a")
+        doc = f.docs[1]
+
+        def edits(table):
+            return [(2*i, 2*i if i == 1 else 2*i+2, text) for i, text in table.items()]
+
+        for branch in (a, b):
+            doc.batch(edits(branch))
+            f.update(1)
+            doc.travel()
+            f.update(1)
+        for choice in ("stop", "left", "right"):
+            cmd = f"merge {f.key(1)} 0 1 2 {choice}"
+            conflicts = [i for i in a.keys() & b.keys() if a[i] != b[i]]
+            if choice == "stop" and conflicts:
+                f.check(cmd, f"merge conflict {min(conflicts)}", True)
+                continue
+            merged = a | b if choice == "right" else b | a
+            doc.batch(edits(merged))
+            f.update(1, cmd)
+            doc.travel()
+            f.update(1)
+        f.check(f"merge {f.key(1)} 0 1 2 both", "merge syntax 6", True)
+        doc.travel(1)
+        f.update(1)
+        f.check(f"merge {f.key(1)} 1 1 2 left", "merge branch 2", True)
+        f.run(suite)
