@@ -1,0 +1,86 @@
+//! mini-redis SET and GET over TCP. One readiness loop owns the database.
+mod db;
+mod resp;
+use db::{Db, Policy};
+use std::collections::HashMap;
+
+const MAX_CONNECTIONS: usize = 250;
+const MAX_REQUEST: usize = 65536;
+
+struct Client {
+    socket: File,
+    pending: Vec<u8>,
+    reply: Vec<u8>,
+    sent: usize,
+}
+
+impl Client {
+    // One nonblocking transfer and at most one command per ready event.
+    // Keep the next request buffered until the prior reply has been sent.
+    fn step(&mut self, db: &mut Db, clock: &mut Clock) -> Result<bool, i64> {
+        if self.sent < self.reply.len() {
+            let count = self.socket.write(&self.reply[self.sent..])?;
+            if count == 0 { return Ok(false); }
+            self.sent += count;
+            if self.sent < self.reply.len() { return Ok(true); }
+            self.reply.clear();
+            self.sent = 0;
+        } else {
+            let mut bytes = [0u8; 4096];
+            let room = (MAX_REQUEST - self.pending.len()).min(bytes.len());
+            let count = self.socket.read(&mut bytes[..room])?;
+            if count == 0 { return Ok(false); }
+            self.pending.extend_from_slice(&bytes[..count]);
+        }
+        match resp::parse(&self.pending) {
+            Err(resp::Error::Incomplete) => Ok(self.pending.len() < MAX_REQUEST),
+            Err(resp::Error::Invalid) => Ok(false),
+            Ok((cmd, used)) => {
+                self.pending.drain(..used);
+                let now = clock.nanoseconds()?;
+                db.purge(now);
+                Ok(resp::apply(db, cmd, now, &mut self.reply).is_ok())
+            }
+        }
+    }
+}
+
+pub fn main(mut listener: Listener, mut clock: Clock, mut ready: Readiness, mut out: Stdout) {
+    listener.set_nonblocking(true).unwrap();
+    ready.watch_listener(&mut listener, 0).unwrap();
+    out.write(format!("{}\n", listener.port().unwrap()).as_bytes());
+    let mut db = Db::new(Policy::Eager);
+    let mut clients: HashMap<usize, Client> = HashMap::new();
+    let mut next = 1usize;
+    loop {
+        let until = db.next_expiration().unwrap_or(!0usize);
+        let events = ready.wait(&mut clock, until).unwrap();
+        db.purge(clock.nanoseconds().unwrap());
+        for (token, _flags) in events {
+            if token == 0 {
+                let mut socket = match listener.accept_nodelay() {
+                    Ok(socket) => socket,
+                    Err(11i64) | Err(4i64) => continue,
+                    Err(errno) => panic!("accept failed with errno {errno}"),
+                };
+                if clients.len() == MAX_CONNECTIONS { continue; }
+                socket.set_nonblocking(true).unwrap();
+                ready.watch_file(&mut socket, next, 1u8).unwrap();
+                clients.insert(next, Client { socket, pending: Vec::new(), reply: Vec::new(), sent: 0 });
+                next += 1;
+            } else if let Some(client) = clients.get_mut(&token) {
+                match client.step(&mut db, &mut clock) {
+                    Ok(true) => {
+                        let interest = if client.reply.is_empty() { 1u8 } else { 2u8 };
+                        ready.watch_file(&mut client.socket, token, interest).unwrap();
+                    }
+                    Err(11i64) | Err(4i64) => {}
+                    _ => {
+                        let _ = ready.unwatch_file(&mut client.socket);
+                        clients.remove(&token);
+                    }
+                }
+            }
+        }
+    }
+}
