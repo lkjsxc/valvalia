@@ -1,3 +1,4 @@
+mod transfer;
 mod bracket;
 mod archive;
 mod exchange;
@@ -71,6 +72,7 @@ fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, P
         "challenge" => challenge::generate(row),
         "patch" | "splice" | "branch" | "compare" => editor::command(pack, store, row),
         "bracket" | "redraw" => bracket::command(pack, store, row),
+        "import" => transfer::command(pack, store, row),
         "league" => standings::league(pack, store, row),
         "export" => standings::export(pack, store, row),
         "begin" | "record" | "show" | "audit" => history::command(pack, store, row),

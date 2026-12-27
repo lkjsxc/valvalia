@@ -239,7 +239,7 @@ def main():
     sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 24))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 25))
     args = parser.parse_args()
     print(args.engine, "expected cumulative stages 1 through", args.through, flush=True)
     TARGET.mkdir(parents=True, exist_ok=True)
@@ -252,6 +252,9 @@ def main():
                             "--grant", f"levels={root}", "--grant", f"store={root}",
                             data="\n".join(commands) + "\n").splitlines()
 
+        if args.through >= 24:
+            from transfer_check import transfers
+            transfers(TARGET, invoke)
         if args.through >= 23:
             from bracket_check import brackets
             brackets(TARGET, invoke)

@@ -536,3 +536,23 @@ and winner. `redraw` recomputes the latest draw and requires the
 entire draw1 file including the campaign to agree. A later append
 therefore needs a new draw. Stage 23 reopens three sizes and tests
 a changed champion.
+
+### Partial campaign transfer
+
+Place a stable copy of another season's pack and history in store as
+`guest.pack` and `guest.campaign`. Use `import generation attempt ID ...`
+with one to eight distinct guest attempts, each followed by its
+destination mission ID. The full guest file must validate. Names, IDs
+and prerequisites can differ. Effective board, starts, cargo and turn
+budget must match. Each new attempt must unlock in the given order.
+A single publication commits the batch. The reply maps guest attempts
+to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
+to test remapping, mismatched terrain and late refusal.
+
+Run every stage on both engines from the repository root.
+
+```sh
+for engine in interpreter native; do
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 24
+done
+```
