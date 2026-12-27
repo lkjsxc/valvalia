@@ -7,7 +7,7 @@ use crate::transactions;
 
 /// Adler-32 over canonical records, including each LF. Accidental corruption
 /// check only. Every loaded field still goes through normal validation.
-fn checksum(data: &str) -> u32 {
+pub fn checksum(data: &str) -> u32 {
     let mut a = 1u32;
     let mut b = 0u32;
     for byte in data.as_bytes() {

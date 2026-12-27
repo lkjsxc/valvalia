@@ -8,6 +8,7 @@ from pathlib import Path
 import random
 import shutil
 import subprocess
+import tempfile
 import zlib
 
 HERE = Path(__file__).resolve().parent
@@ -42,9 +43,12 @@ def emit(root, key):
     return ir
 
 
-def execute(ir, engine, data):
+def execute(ir, engine, data, root=None):
+    if root is None:
+        with tempfile.TemporaryDirectory(dir=TARGET) as private:
+            return execute(ir, engine, data, private)
     return invoke("run", ir, "--engine", engine, "--grant", "input",
-                  "--grant", "out", data=data)
+                  "--grant", "out", "--grant", f"root={root}", data=data)
 
 
 def scratch(key):
@@ -763,10 +767,65 @@ def eighth():
            "OK,0\nOK,1\nOK,2\nOK,3\nOK,4\n8\nUSERS,ORDERS!A1\nERR,SHEET\nOK,4\n")
 
 
+def recovery(ir, engine):
+    def encode(version, body):
+        return line("SESSION", 1, version, len(body), zlib.adler32(body)).encode() + body
+
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        root = Path(folder)
+        file = root / "session"
+
+        def run(commands, answer, source=ir):
+            assert_equal(answer, execute(source, engine, commands, root))
+
+        edits = ("NAME,0,*,QTY,A1:A2\nSET,1,PLAN!B1,=SUM(@QTY)\nINSERT,2,ROW,A2\n"
+                 "BATCH,3,2\nA2,4\nB2,delivery\nUNDO,4\n")
+        run("IMPORT,2\n2\n3\n" + edits + "CHECKPOINT,5\n",
+            "".join(line("OK", i) for i in range(6)) + "OK,5\n")
+        body = (saved({"A1": 2, "A2": 3}) + edits).encode()
+        good = encode(5, body)
+        assert file.read_bytes() == good and file.stat().st_mode & 0o077 == 0
+        run("RESUME,4\nVERIFY\n", "ERR,STALE\nOK,0\n")
+        for broken in [good[:-1], encode(5, body.replace(b"UNDO,4", b"UNDO,3")),
+                       encode(5, body.replace(b"UNDO,4", b"UNDO,4,bad"))]:
+            file.write_bytes(broken)
+            run("IMPORT,1\n8\nRESUME,5\nCSV,A1\nVERIFY\n", "OK,0\nERR,SESSION\n8\nOK,0\n")
+        file.write_bytes(good)
+        resume = ("RESUME,5\nCSV,PLAN!B1\nNAMES\nREDO,5\nCSV,PLAN!B1\n"
+                  "PATH,PLAN!B1,A2\nUNDO,6\nREDO,7\nSET,8,A2,9\nCSV,PLAN!B1\nCHECKPOINT,9\n")
+        expected = ("OK,5\n5\nBIND,*,QTY,A1:A3\nOK,6\n9\nPATH,PLAN!B1,A2\n"
+                    "OK,7\nOK,8\nOK,9\n14\nOK,9\n")
+        run(resume, expected)
+        last = file.read_bytes()
+        run("RESUME,9\nUNDO,9\nCSV,PLAN!B1\nVERIFY\n", "OK,9\nOK,10\n9\nOK,10\n")
+        # Inject an early return immediately adjacent to the atomic operation.
+        for after in (False, True):
+            directory = scratch("interrupt")
+            source = directory / "snapshot.vva"
+            original = source.read_text()
+            rename = '    root.rename("session.next", "session").map_err(io)?;'
+            assert original.count(rename) == 1
+            stop = '    if revision == 9 { return Err(String::from("STOP")); }'
+            point = [rename, stop] if after else [stop, rename]
+            source.write_text(original.replace(rename, "\n".join(point)))
+            file.write_bytes(good)
+            run(resume, expected[:-5] + "ERR,STOP\n", emit(directory, "interrupt"))
+            assert file.read_bytes() == (last if after else good)
+            assert (root / "session.next").exists() != after
+            v = 9 if after else 5
+            run(line("RESUME", v) + "CSV,PLAN!B1\n", line("OK", v) + line(14 if after else 5))
+        print(f"{engine} replay and interruption controls, two rename boundaries")
+
+
+def ninth():
+    yield ("IMPORT,1\n7\nCHECKPOINT,1\nCHECKPOINT,0\nSET,0,A1,9\nRESUME,0\nCSV,A1\n",
+           "OK,0\nERR,VERSION,0\nOK,0\nOK,1\nOK,0\n7\n")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 10), required=True)
     args = cli.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE, "recalc")
@@ -802,6 +861,11 @@ def main():
     if args.through >= 8:
         named_brand(args.engine)
         for case in eighth():
+            count += compare(ir, args.engine, [case])
+            cases.append(case)
+    if args.through >= 9:
+        recovery(ir, args.engine)
+        for case in ninth():
             count += compare(ir, args.engine, [case])
             cases.append(case)
     brand(args.engine)

@@ -9,14 +9,16 @@ the new total across sheets, undoes and redoes the change and saves the result.
 
 From the repository root, set `VALVALIA_COMPILER` to a built valvalia
 executable. A compiler with the embedded library is sufficient.
-The program uses only `input` (Stdin) and `out` (Stdout).
+The program uses `input` (Stdin), `out` (Stdout) and a private `root` (Directory).
 
 ```sh
 p=examples/programs/recalc
-"$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out < "$p/demo.txt"
-"$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 8
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 8
+mkdir -p target
+state=$(mktemp -d target/recalc-demo.XXXXXXXX)
+"$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" < "$p/demo.txt"
+"$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" < "$p/fixtures/revise.txt"
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 9
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 9
 ```
 
 ## Records and cells
@@ -191,3 +193,19 @@ in definition order, also stored after SHEETS in version 3. `ROWS,PLAN,QTY`
 returns source labels and raw field spellings. PATH and USERS operate on
 expanded cells. Changing the namespace or moving rows or columns with
 names rebuilds the book, so VISITS lists every occupied cell.
+
+## Durable sessions
+
+Use a private, single-writer Directory. `CHECKPOINT,v` overwrites `session`
+with the current state. `RESUME,v` replaces the live book only when the
+stored revision is v and every record replays. A session starts with
+`SESSION,1,revision,bytes,checksum` and LF. The body contains a base SAVE
+and successful edits in order, including undo and redo. The checksum covers
+all body bytes using the SAVE algorithm. Exceeding 4 MiB disables checkpoint
+until a reset. A new process recreates arena identities, edges and values.
+
+Publication removes abandoned `session.next`, exclusively creates that
+private file, writes and syncs it, renames over `session`, then syncs
+the directory. A SYNC error means rename succeeded and durability is
+uncertain. The tests inject returns on both sides of rename. Power loss
+and competing writers are outside these checks.

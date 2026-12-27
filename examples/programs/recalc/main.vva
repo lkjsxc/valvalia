@@ -1,5 +1,6 @@
 //! One input stream holds a sequence of framed requests.
 mod address;
+mod snapshot;
 mod names;
 mod views;
 mod reshape;
@@ -74,6 +75,7 @@ fn reset(book: &mut Book, result: Result<Book, String>, out: &mut String) {
     }
 }
 
+#[authority()]
 fn command(book: &mut Book, args: &[String], out: &mut String) {
     let op = args[0].as_str();
     let result = match op {
@@ -115,6 +117,7 @@ fn query(book: &Book, args: &[String], out: &mut String) {
     }
 }
 
+#[authority()]
 fn frame(book: &mut Book, args: &[String], body: &[&str], out: &mut String) {
     match args[0].as_str() {
         "IMPORT" => reset(book, import(body), out),
@@ -127,14 +130,16 @@ fn frame(book: &mut Book, args: &[String], body: &[&str], out: &mut String) {
     }
 }
 
-fn dispatch(book: &mut Book, lines: &mut stream::Lines, input: &mut Stdin,
+fn dispatch(book: &mut Book, journal: &mut snapshot::Journal, lines: &mut stream::Lines, input: &mut Stdin,
             args: &[String], out: &mut String) -> Result<(), String> {
     let (required, index) = match args[0].as_str() {
         "IMPORT" | "SPARSE" => (2usize, 1usize),
         "BATCH" => (3usize, 2usize),
         "WORKBOOK" => (4usize, 2usize),
         _ => {
+            let before = book.version;
             command(book, args, out);
+            if before != book.version { journal.append(args, &[]); }
             return Ok(());
         }
     };
@@ -143,12 +148,20 @@ fn dispatch(book: &mut Book, lines: &mut stream::Lines, input: &mut Stdin,
     let rows = lines.body(input, count)?;
     let body: Vec<&str> = rows.iter().map(|row| row.as_str()).collect();
     frame(book, args, &body, out);
+    if out.starts_with("OK,") {
+        if args[0] == "BATCH" {
+            journal.append(args, &body);
+        } else {
+            *journal = snapshot::start(book);
+        }
+    }
     Ok(())
 }
 
-fn session(input: &mut Stdin, output: &mut Stdout) -> Result<(), String> {
+fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Result<(), String> {
     let mut lines = stream::start();
     let mut book = book::new();
+    let mut journal = snapshot::start(&book);
     while let Some(line) = lines.next(input)? {
         if line.is_empty() { continue; }
         let Ok(args) = csv::record(&line) else {
@@ -156,14 +169,36 @@ fn session(input: &mut Stdin, output: &mut Stdout) -> Result<(), String> {
             continue;
         };
         let mut out = String::new();
-        dispatch(&mut book, &mut lines, input, &args, &mut out)?;
+        match args[0].as_str() {
+            "CHECKPOINT" if args.len() == 2 => {
+                let result = if args[1] == book.version.to_string() {
+                    snapshot::publish(root, &journal, book.version)
+                } else { Err(format!("VERSION,{}", book.version)) };
+                response(&mut out, book.version, result);
+            }
+            "RESUME" if args.len() == 2 => {
+                let result = match args[1].parse::<usize>() {
+                    Ok(expected) => snapshot::reopen(root, expected),
+                    Err(_) => Err(String::from("STALE")),
+                };
+                match result {
+                    Ok((next, log)) => {
+                        book = next;
+                        journal = log;
+                        response(&mut out, book.version, Ok(()));
+                    }
+                    Err(reason) => response(&mut out, book.version, Err(reason)),
+                }
+            }
+            _ => dispatch(&mut book, &mut journal, &mut lines, input, &args, &mut out)?,
+        }
         output.write(out.as_bytes());
     }
     Ok(())
 }
 
-pub fn main(mut input: Stdin, mut out: Stdout) {
-    if let Err(reason) = session(&mut input, &mut out) {
+pub fn main(mut root: Directory, mut input: Stdin, mut out: Stdout) {
+    if let Err(reason) = session(&mut root, &mut input, &mut out) {
         out.write(format!("ERR,{}\n", reason).as_bytes());
     }
 }

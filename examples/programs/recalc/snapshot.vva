@@ -1,0 +1,120 @@
+//! The base is an ordinary portable workbook. Replay successful revisions
+//! through the same transactions, including undo, redo and redo truncation.
+use crate::book::{self, Book};
+use crate::{csv, workbook};
+
+const LIMIT: usize = 4194304;
+
+pub struct Journal {
+    base: String,
+    edits: String,
+    full: bool,
+}
+
+pub fn start(book: &Book) -> Journal {
+    let mut base = String::new();
+    workbook::save(book, &mut base);
+    Journal { base, edits: String::new(), full: false }
+}
+
+impl Journal {
+    pub fn append(&mut self, args: &[String], body: &[&str]) {
+        if self.full { return; }
+        for (i, field) in args.iter().enumerate() {
+            if i > 0 { self.edits.push(','); }
+            csv::write(&mut self.edits, field);
+        }
+        self.edits.push('\n');
+        for line in body {
+            self.edits.push_str(line);
+            self.edits.push('\n');
+        }
+        if self.edits.len() + self.base.len() > LIMIT {
+            self.full = true;
+            self.edits.clear();
+        }
+    }
+
+    pub fn encode(&self, revision: usize) -> Result<String, String> {
+        if self.full { return Err(String::from("SESSION_SIZE")); }
+        let body = format!("{}{}", self.base, self.edits);
+        Ok(format!("SESSION,1,{},{},{}\n{}", revision, body.len(), workbook::checksum(&body), body))
+    }
+}
+
+fn invalid() -> String { String::from("SESSION") }
+
+fn decode(text: &str, expected: usize) -> Result<(Book, Journal), String> {
+    let (header, body) = text.split_once('\n').ok_or(invalid())?;
+    let fields: Vec<&str> = header.split(',').collect();
+    if fields.len() != 5 || fields[0] != "SESSION" || fields[1] != "1"
+        || fields[3] != body.len().to_string() || fields[4] != workbook::checksum(body).to_string()
+        || body.len() > LIMIT || !body.ends_with('\n') || body.contains('\r') {
+        return Err(invalid());
+    }
+    let version = fields[2].parse::<usize>().map_err(|_| invalid())?;
+    if version != expected { return Err(String::from("STALE")); }
+    let lines: Vec<&str> = body.lines().collect();
+    if lines.is_empty() { return Err(invalid()); }
+    let args = csv::record(lines[0]).map_err(|_| invalid())?;
+    if args.len() != 4 || args[0] != "WORKBOOK" { return Err(invalid()); }
+    let count = args[2].parse::<usize>().map_err(|_| invalid())?;
+    if count >= lines.len() { return Err(invalid()); }
+    let mut first = count + 1;
+    let mut next = workbook::open(&args, &lines[1..first])?;
+    let mut journal = start(&next);
+    while first < lines.len() {
+        let args = csv::record(lines[first]).map_err(|_| invalid())?;
+        first += 1;
+        let mut out = String::new();
+        let before = next.version;
+        if args[0] == "BATCH" && args.len() == 3 {
+            let n = args[2].parse::<usize>().map_err(|_| invalid())?;
+            if n > lines.len() - first { return Err(invalid()); }
+            crate::frame(&mut next, &args, &lines[first..first+n], &mut out);
+            journal.append(&args, &lines[first..first+n]);
+            first += n;
+        } else {
+            match args[0].as_str() {
+                "SET" | "COPY" | "UNDO" | "REDO" | "INSERT" | "DELETE" |
+                "NAME" | "UNNAME" | "RENAME" => {}
+                _ => return Err(invalid()),
+            }
+            crate::command(&mut next, &args, &mut out);
+            journal.append(&args, &[]);
+        }
+        if next.version != before + 1 { return Err(invalid()); }
+    }
+    if next.version != version || journal.encode(version)? != text { return Err(invalid()); }
+    Ok((next, journal))
+}
+
+fn io(_: i64) -> String { String::from("IO") }
+
+pub fn publish(root: &mut Directory, journal: &Journal, revision: usize) -> Result<(), String> {
+    let data = journal.encode(revision)?;
+    // A private, single-writer directory owns these two fixed basenames.
+    match root.remove("session.next") {
+        Ok(()) | Err(2) => {}
+        Err(_) => return Err(String::from("IO")),
+    }
+    let mut file = root.create_private("session.next").map_err(io)?;
+    file.write_all(data.as_bytes()).map_err(io)?;
+    file.sync().map_err(io)?;
+    root.rename("session.next", "session").map_err(io)?;
+    root.sync().map_err(|_| String::from("SYNC"))?;
+    Ok(())
+}
+
+pub fn reopen(root: &mut Directory, expected: usize) -> Result<(Book, Journal), String> {
+    let mut file = root.open_regular("session").map_err(io)?;
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let n = file.read(&mut block).map_err(io)?;
+        if n == 0 { break; }
+        if bytes.len() + n > LIMIT + 128 { return Err(String::from("SESSION_SIZE")); }
+        bytes.extend_from_slice(&block[..n]);
+    }
+    decode(std::str::from_utf8(&bytes).map_err(|_| invalid())?, expected)
+}
