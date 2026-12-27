@@ -1,0 +1,22 @@
+inspect A
+receive A
+receive B
+send-hex 6275696c640a
+focus B
+send-hex 746573740a
+resize A 4 12
+receive B
+receive A
+inspect B
+inspect A
+receive B
+receive A
+inspect A
+receive A
+inspect B
+receive B
+inspect A
+receive A
+receive A
+send-hex 000aff
+inspect A

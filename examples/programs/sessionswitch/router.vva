@@ -1,0 +1,107 @@
+use super::frame::{Event, Inspect};
+use super::packet::Failure;
+use super::script::{Command, Id};
+use super::session::{self, Session};
+
+pub struct Router {
+    a: Session,
+    b: Session,
+    focus: Id,
+}
+
+fn failure(out: &mut Stdout, id: Id, e: Failure) {
+    out.write(format!("error {:?} {:?} {}\n", id, e.fault, e.offset).as_bytes());
+}
+
+fn attach(out: &mut Stdout, id: Id, file: File) -> Session {
+    let (session, error) = session::start(file);
+    match error {
+        Some(e) => failure(out, id, e),
+        None => out.write(format!("ready {:?}\n", id).as_bytes()),
+    }
+    session
+}
+
+pub fn start(a: File, b: File, out: &mut Stdout) -> Router {
+    let left = attach(out, Id::A, a);
+    let right = attach(out, Id::B, b);
+    Router { a: left, b: right, focus: Id::A }
+}
+
+// The length-delimited payload can itself contain line breaks and NULs.
+fn snapshot<T: Inspect>(out: &mut Stdout, tag: &str, id: Id, owner: &T) {
+    match owner.last() {
+        Some(frame) => {
+            out.write(format!("{} {:?} {} {}\n", tag, id, frame.consumed, frame.text.len()).as_bytes());
+            out.write(frame.text.as_bytes());
+        }
+        None => out.write(format!("empty {:?}\n", id).as_bytes()),
+    }
+}
+
+impl Router {
+    fn session(&mut self, id: Id) -> &mut Session {
+        match id {
+            Id::A => &mut self.a,
+            Id::B => &mut self.b,
+        }
+    }
+
+    fn stop(&mut self, id: Id, e: Failure, out: &mut Stdout) {
+        self.session(id).close();
+        failure(out, id, e);
+    }
+
+    fn receive(&mut self, origin: Id, out: &mut Stdout) {
+        match self.session(origin).receive() {
+            Err(e) => self.stop(origin, e, out),
+            Ok(Event::Pending(n)) => {
+                out.write(format!("pending {:?} {}\n", origin, n).as_bytes());
+            }
+            Ok(Event::Published) => {
+                snapshot(out, "frame", origin, self.session(origin));
+            }
+            Ok(Event::Exit(code)) => {
+                // Even an interrupted frame must not suppress the reply.
+                let reply = origin;
+                let result = self.session(reply).acknowledge(code);
+                self.session(origin).close();
+                out.write(format!("exit {:?} {}\n", origin, code).as_bytes());
+                if let Some(e) = self.session(origin).interrupted() {
+                    failure(out, origin, e);
+                }
+                if let Err(e) = result { failure(out, reply, e); }
+            }
+        }
+    }
+
+    pub fn route(&mut self, command: Command, out: &mut Stdout) {
+        match command {
+            Command::Focus(id) => {
+                self.focus = id;
+                out.write(format!("focus {:?}\n", id).as_bytes());
+            }
+            Command::Send(bytes) => {
+                let id = self.focus;
+                match self.session(id).send(&bytes) {
+                    Ok(()) => out.write(format!("sent {:?} {}\n", id, bytes.len()).as_bytes()),
+                    Err(e) => self.stop(id, e, out),
+                }
+            }
+            Command::Resize(id, rows, cols) => {
+                match self.session(id).resize(rows, cols) {
+                    Ok(()) => out.write(format!("resized {:?} {} {}\n", id, rows, cols).as_bytes()),
+                    Err(e) => self.stop(id, e, out),
+                }
+            }
+            Command::Receive(id) => self.receive(id, out),
+            Command::Inspect(id) => snapshot(out, "last", id, self.session(id)),
+            Command::Detach(id) => {
+                match self.session(id).detach() {
+                    Ok(()) => out.write(format!("detached {:?}\n", id).as_bytes()),
+                    Err(e) => self.stop(id, e, out),
+                }
+            }
+        }
+    }
+}
