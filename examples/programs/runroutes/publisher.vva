@@ -82,6 +82,10 @@ pub fn publish(root: ReadDirectory, state: &mut Directory, args: Vec<Vec<u8>>,
         return Err(Failure::Catalog(invalid(0usize, "parent", "CURRENT")));
     }
     let history = store.checkpoint(next)?;
+    // Bind the optional index to the complete window before advancing HISTORY.
+    let index = store.feed.project_index();
+    let quiet = Barrier { enabled: false };
+    quiet.replace(state, "PROJECTS", &index, input, output)?;
     barrier.replace(state, "HISTORY", &history, input, output)?;
     barrier.replace(state, "CURRENT", &format!("{next}\n"), input, output)?;
     drop(lock);

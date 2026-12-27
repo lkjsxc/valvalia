@@ -68,7 +68,7 @@ def listing(keys=ORDER, cursor=None):
 
 def emit(folder, entry="main.vva", function="main"):
     h = hashlib.sha256(COMPILER.read_bytes())
-    h.update(entry.encode())
+    h.update(os.fsencode((folder / entry).resolve()))
     if function != "main":
         h.update(b"\0" + function.encode())
     sources = sorted(folder.glob("*.vva"))
@@ -978,99 +978,226 @@ def triples(ir, engine):
                 fetch(port, "/triple", three_builds(newer, *ids), "POST", body)
 
 
-def run(engine, stage):
-    WORK.mkdir(exist_ok=True, parents=True)
-    ir = emit(HERE)
-    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
-        malformed(ir, engine, Path(tmp))
-    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
-        root = Path(tmp)
-        fixture(root, RUNS)
-        assert contents(root) == contents(HERE / "fixture")
-        with server(ir, engine, root) as port:
-            snapshots(port)
-            if stage >= 2:
-                artifacts(port)
-            if stage >= 3:
-                filters(port)
-                comparisons(port)
-            if stage >= 4:
-                batches(port)
-                methods(port)
-                pause(port)
-                pipeline(port)
-        if stage >= 2:
-            permutations(engine)
-            authority(engine)
-            mutant(ir, engine, root)
-        if stage >= 4:
-            idle_stop(ir, engine, root)
-            limits(ir, engine)
-            byte_limit(ir, engine)
-    if stage >= 5:
-        reloads(ir, engine)
-    if stage >= 6:
-        matcher_control(engine)
-        retained(ir, engine)
-    if stage >= 7:
-        events(ir, engine)
-    if stage >= 8:
-        import check_client
-        check_client.check(sys.modules[__name__], engine)
-    if stage >= 9:
-        import check_cache
-        c = sys.modules[__name__]
+# The old driver had no case names. Keep its result ordinals within each
+# checkpoint, with explicit names for the three selected permutation cases.
+# Later revisions added the 76-byte comparison to 3 and the 33- and 64-row
+# acceptances to 4. Count their actual owners at the inherited tip.
+OLD_TOTALS = (0, 18, 296, 384, 467, 522, 542, 569, 584, 602, 638, 667, 705,
+              903, 966, 1025, 1043, 1061, 1183, 1209, 1239, 1327, 1536, 1547, 1559, 1670)
+SAMPLE = {35: "runs/r7", 40: "runs/r8/artifacts/café", 44: "runs//artifacts/name"}
+EXTRA = {26: ("selection", "omission", "inventory")}
+EXTRA[27] = ('publish', 'retired', 'filtered', 'damage', 'unfiltered', 'legacy')
+EXTRA[28] = ('replay', 'joined', 'bypass', 'mutant')
+EXTRA[29] = ('borrowed', 'duplicate')
+EXTRA[30] = ('publications', 'identical', 'receipts')
+EXTRA[31] = ('stale', 'current')
+EXTRA[32] = ('short', 'crossing', 'empty')
+EXTRA[33] = ('syntax', 'expired', 'untouched')
+EXTRA[34] = ('width1', 'width2', 'overlap')
+EXTRA[35] = ('allowed', 'expired', 'splice')
+EXTRA[36] = ('one', 'static', 'pre', 'post', 'external')
+EXTRA[37] = ('parts', 'mixed', 'unsatisfied', 'invalid', 'limits')
+EXTRA[38] = ('hold', 'swaps', 'restart', 'obsolete', 'conflict', 'current')
+EXTRA[39] = ('missing', 'verified', 'cancelled')
+
+
+def identity(stage, number):
+    if stage == 2 and number in SAMPLE:
+        return "0123/" + SAMPLE[number]
+    if stage in EXTRA:
+        return f"{stage}/{EXTRA[stage][number-1]}"
+    return f"{stage}/{number}"
+
+
+def inventory(stage):
+    length = len(EXTRA[stage]) if stage in EXTRA else OLD_TOTALS[stage] - OLD_TOTALS[stage-1]
+    return {identity(stage, i+1) for i in range(length)}
+
+
+SMOKE = {"0123/" + path for path in SAMPLE.values()}
+
+
+def selected(stages, focused):
+    return set().union(*(inventory(stage) for stage in stages)) | (SMOKE if focused else set())
+
+
+def account(want, got):
+    if set(got) != want or len(got) != len(want):
+        raise AssertionError((sorted(want-set(got)), sorted(set(got)-want), len(got)))
+
+
+def selection():
+    want = SMOKE | {"26/selection", "26/omission", "26/inventory"}
+    verify(selected([26], True), want)
+    try:
+        account(want, want - {"0123/runs/r7"})
+    except AssertionError as error:
+        verify(error.args[0], (["0123/runs/r7"], [], 5))
+    else:
+        raise AssertionError("omission accepted")
+    all_ids = selected(range(1, max(EXTRA)+1), False)
+    old = {identity(n, i) for n in range(1, 26)
+           for i in range(1, OLD_TOTALS[n]-OLD_TOTALS[n-1]+1)}
+    assert len(old) == 1670 and SMOKE <= old
+    verify(all_ids, old | {f"{n}/{name}" for n, names in EXTRA.items() for name in names})
+
+
+def smoke(engine):
+    patterns = ["runs/{key}", "runs/latest", "runs/{key}/artifacts/{file}",
+                "runs/latest/report/{item}"]
+    ir = emit(HERE, "route_probe.vva", "smoke")
+    result = subprocess.run([COMPILER, "run", ir, "--entry", "smoke", "--engine", engine,
+                             "--grant", "output"], check=True, capture_output=True, timeout=TIMEOUT)
+    for path, line in zip(SAMPLE.values(), result.stdout.decode().splitlines(), strict=True):
+        verify(line, flat(list(enumerate(patterns)), path))
+        DONE.append("0123/" + path)
+
+
+def checkpoint(c, engine, stage, writer):
+    import check_cache
+    import check_client
+    import check_feed
+    import check_publish
+    import check_download
+    import check_deploy
+
+    if stage == 27:
+        import check_resume
+        return check_resume.membership(c, engine)
+    if stage == 28:
+        import check_resume
+        return check_resume.race(c, engine)
+    if stage == 29:
+        import check_resume
+        return check_resume.direct(c, engine)
+    if stage == 30:
+        import check_resume
+        return check_resume.reconcile(c, engine)
+    if stage == 31:
+        import check_resume
+        return check_resume.closures(c, engine)
+    if stage == 32:
+        import check_resume
+        return check_resume.chunks(c, engine)
+    if stage == 33:
+        import check_resume
+        return check_resume.errors(c, engine)
+    if stage == 34:
+        import check_resume
+        return check_resume.threads(c, engine)
+    if stage == 35:
+        import check_resume
+        return check_resume.seal(c, engine)
+    if stage == 36:
+        import check_resume
+        return check_resume.contracts(c, engine)
+    if stage == 37:
+        import check_resume
+        return check_resume.multipart(c, engine)
+    if stage == 38:
+        import check_resume
+        return check_resume.late_fill(c, engine, writer())
+    if stage == 39:
+        import check_resume
+        return check_resume.phases(c, engine)
+    if stage == 26:
+        return selection()
+    if stage == 8:
+        return check_client.check(c, engine)
+    if stage in (9, 10, 13, 22, 24, 25):
+        peer = writer()
+    if stage in (9, 10, 13, 22):
         archive = emit(HERE, function="cached")
-        peer = check_cache.writer_ir(c)
-        check_cache.check(c, engine, archive, peer)
-    if stage >= 10:
-        check_cache.resilience(c, engine, archive, peer)
-    if stage >= 11:
-        exports(ir, engine)
-    if stage >= 12:
-        triples(ir, engine)
-    if stage >= 13:
-        import check_feed
-        check_feed.rollover(c, engine, ir, archive, peer)
-    if stage >= 14:
-        check_feed.classify(c, engine, ir)
-    if stage >= 15:
-        check_feed.pages(c, engine, ir)
-    if stage >= 16:
-        check_feed.subscriptions(c, engine, ir)
-    if stage >= 17:
-        check_feed.review(c, engine, ir)
-    if stage >= 18:
-        import check_publish
-        check_publish.check(c, engine, ir)
-    if stage >= 19:
-        check_publish.race(c, engine, ir)
-    if stage >= 20:
-        import check_download
-        download = emit(HERE, function="download")
-        check_download.ranges(c, engine, download)
-    if stage >= 21:
-        check_download.drain(c, engine, download)
-    if stage >= 22:
-        import check_deploy
-        check_deploy.deployment(c, engine, archive, peer)
-    if stage >= 23:
-        check_download.resume(c, engine, download)
-    if stage >= 24:
-        transfers = emit(HERE, function="cached_download")
-        check_download.partial(c, engine, transfers, peer)
-    if stage >= 25:
-        check_download.pressure(c, engine, transfers, peer)
+        if stage == 9:
+            return check_cache.check(c, engine, archive, peer)
+        if stage == 10:
+            return check_cache.resilience(c, engine, archive, peer)
+        if stage == 22:
+            return check_deploy.deployment(c, engine, archive, peer)
+        return check_feed.rollover(c, engine, emit(HERE), archive, peer)
+    if stage in (20, 21, 23):
+        test = {20: check_download.ranges, 21: check_download.drain, 23: check_download.resume}[stage]
+        return test(c, engine, emit(HERE, function="download"))
+    if stage in (24, 25):
+        test = check_download.partial if stage == 24 else check_download.pressure
+        return test(c, engine, emit(HERE, function="cached_download"), peer)
+
+    ir = emit(HERE)
+    if stage <= 4:
+        if stage == 1:
+            with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+                malformed(ir, engine, Path(tmp))
+        with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+            root = Path(tmp)
+            fixture(root, RUNS)
+            assert contents(root) == contents(HERE / "fixture")
+            with server(ir, engine, root) as port:
+                for test in {1: [snapshots], 2: [artifacts], 3: [filters, comparisons],
+                             4: [batches, methods, pause, pipeline]}[stage]:
+                    test(port)
+            if stage == 2:
+                permutations(engine)
+                authority(engine)
+                mutant(ir, engine, root)
+            if stage == 4:
+                idle_stop(ir, engine, root)
+                limits(ir, engine)
+                byte_limit(ir, engine)
+    elif stage in (5, 6, 7, 11, 12):
+        if stage == 6:
+            matcher_control(engine)
+        {5: reloads, 6: retained, 7: events, 11: exports, 12: triples}[stage](ir, engine)
+    else:
+        test = {14: check_feed.classify, 15: check_feed.pages, 16: check_feed.subscriptions,
+                17: check_feed.review, 18: check_publish.check, 19: check_publish.race}[stage]
+        test(c, engine, ir)
+
+
+DONE = []
+
+
+def mark(name):
+    # Called only after the complete named group, including its assertions.
+    DONE.append(f"{ACTIVE}/{name}")
+
+
+def run(engine, stages, focused):
+    import functools
+    import check_cache
+    WORK.mkdir(exist_ok=True, parents=True)
+    c = sys.modules[__name__]
+    writer = functools.cache(lambda: check_cache.writer_ir(c))
+    if focused and 2 not in stages:
+        smoke(engine)
+    global ACTIVE
+    for n in stages:
+        ACTIVE = n
+        start = len(DONE)
+        before = COUNT
+        checkpoint(c, engine, n, writer)
+        if n > 26:
+            assert COUNT > before
+            account(inventory(n), DONE[start:])
+            continue
+        ids = [identity(n, i+1) for i in range(COUNT-before)]
+        account(inventory(n), ids)
+        DONE.extend(ids)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 26))
+    group = parser.add_mutually_exclusive_group(required=True)
+    for flag in ("--through", "--stage"):
+        group.add_argument(flag, type=int, choices=range(1, max(EXTRA)+1))
     args = parser.parse_args()
+    stages = [args.stage] if args.stage else range(1, args.through+1)
+    want = selected(stages, bool(args.stage))
+    scope = f"{args.stage}+sample" if args.stage else f"1..{args.through}"
     try:
-        run(args.engine, args.through)
+        run(args.engine, stages, bool(args.stage))
+        account(want, DONE)
     except BaseException as error:
-        print(f"{args.engine} expected=1..{args.through} completed=partial results={COUNT} failed {error!r}")
+        print(f"{args.engine} expected={scope} completed={len(DONE)}/{len(want)} results={COUNT} failed {error!r}")
         raise
-    print(f"{args.engine} expected=1..{args.through} completed=1..{args.through} results={COUNT} complete")
+    print(f"{args.engine} expected={scope} completed={scope} results={COUNT} complete")

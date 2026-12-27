@@ -1,0 +1,32 @@
+//! Staged beside Cache Log packet.vva in a private export.
+mod packet;
+mod ledger;
+use ledger::{Ledger, Versioned};
+
+struct Receipt {
+    client: usize,
+    sequence: usize,
+    packet: Vec<u8>,
+}
+
+impl Versioned for Receipt {
+    type Key = usize;
+    fn key(&self) -> usize { self.client }
+    fn version(&self) -> usize { self.sequence }
+    fn same(&self, other: &Self) -> bool { self.packet == other.packet }
+}
+
+pub fn main(mut output: Stdout) {
+    let mut ledger = Ledger::<Receipt>::new();
+    for (client, sequence, request, reply) in [
+        (1usize, 1usize, "INCR x", ":1"), (1, 1, "INCR x", ":1"),
+        (1, 1, "INCR x", ":2"), (1, 1, "INCR y", ":1"),
+        (1, 1, "INCR x", ":1"), (2, 1, "INCR x", ":2"),
+        (1, 2, "INCR x", ":3"), (1, 1, "INCR x", ":1"),
+    ] {
+        let packet = packet::encode(request.as_bytes(), reply.as_bytes()).unwrap();
+        output.write(&packet);
+        let decision = ledger.accept(Receipt { client, sequence, packet });
+        output.write(format!("{decision}\n").as_bytes());
+    }
+}

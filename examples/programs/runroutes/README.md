@@ -22,15 +22,17 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 25 for snapshots, routing, comparison, publication,
+stage number from 1 to 39 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. Stages 13–25 add replay,
 publication recovery, conditional transfers and subscriber pressure. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
-are local test limits.
+are local test limits. Use `--stage N` for one checkpoint plus three
+route cases (ordinary capture, UTF-8 basename and empty segment).
+Checkpoint 26 checks inventory and the missing-case control.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 25
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 25
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 39
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 39
 ```
 
 ## Snapshot
@@ -359,7 +361,7 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --entry publish --
 ```
 
 It validates the target, writes and syncs `.pending`, renames it to
-`HISTORY`, syncs the directory, then repeats for `CURRENT`. A gap
+`PROJECTS`, syncs the directory, then repeats for `HISTORY` and `CURRENT`. A gap
 starts a new history. The successful selector rename makes the new
 build visible. Check stdout for `published N` before relying on success.
 The publisher also returns normally on a reported error. A failed sync leaves the outcome uncertain. Reopen the
@@ -399,11 +401,11 @@ bytes and no body. It supports POST /refresh and GET or HEAD on
 ETags quote the generation, run ID and lowercase hex UTF-8 basename,
 separated by slashes. Never reuse IDs within the same archive.
 If-None-Match accepts one tag, its weak form or `*`. A match returns
-304 before range selection. HEAD ignores Range. GET accepts a single
+304 before range selection. HEAD ignores Range. By default GET accepts a single
 `bytes=A-B`, `bytes=A-` or `bytes=-N` with canonical unsigned decimals.
 A satisfiable range returns 206 with inclusive endpoints. An empty
 intersection returns 416 with total size. Reversed endpoints, duplicate
-fields and multiple ranges return 400. Other conditions are outside
+fields and unnegotiated multiple ranges return 400. Other conditions are outside
 this local subset. See [wire checks](check_download.py).
 
 ## Acknowledged streams
@@ -467,3 +469,134 @@ nothing. Read a complete batch before acknowledging even if the
 server already reports its cursor. The final test holds four streams
 open during publication with the writer full and compares these
 predictions with the actual events.
+
+## Project membership after restart
+
+Checkpoint 27 publishes an optional `PROJECTS` index (18,000 bytes maximum)
+before the two-column journal. Its first line is a decimal rolling checksum
+of the remaining LF-terminated lines, multiplying by 257 and adding each
+byte modulo 2^64. Each line repeats the exact journal number and count,
+followed by space-separated distinct project tokens. An empty set means
+unknown. The checksum detects accidental changes under the trusted-writer
+assumption. Missing, damaged or out-of-window indexes leave unfiltered
+history available. A filtered page crossing unknown membership returns
+404. A valid summary remains selectable even after removing its object
+directory. An interruption before journal replacement can leave an index
+ahead of the old window. Readers discard that index.
+
+Checkpoint 28 joins replay to a read. Send the delivered ID both as
+`Last-Event-ID: N` and as `?generation=N` on an artifact GET. A cursor
+that disagrees with the chosen generation gets 409. Missing views still
+give 404. The [race](check_resume.py) stops the archive after replay,
+reopens the selected build and holds four requests at their final CRLF
+across a selector swap. Its local peer refuses the current fill as full.
+The single-change control substitutes current bytes under the old tag.
+
+Checkpoint 29 borrows field values from the validated request text.
+The [selector](ranges.vva) collects borrowed pairs and examines up to
+two matching entries for each condition, ignoring ASCII case. An empty
+condition or second occurrence fails before artifact lookup.
+
+## Reconcile build events
+
+At checkpoint 30 run the [consumer](reconcile.vva) with pairs of
+archive tokens and complete build frames as arguments. Grant only
+`args` and `output`. Frames are bounded to 256 bytes. Reset and current
+messages require separate handling. One process keeps the latest event
+for up to 16 sources. Equal versions must carry identical run counts.
+A conflict, older version or full ledger leaves accepted rows intact.
+The [same ledger](ledger.vva) also checks Cache Log receipts by client
+and sequence. The checker exports Cache Log at
+`8128fa4dc692bdbe6207865660bbb9dc401ce10e` with LICENSE and NOTICE,
+copies and compares the library and runs the [adapter](peer/receipts.vva)
+with that export's packet encoder. The original writer pin is unchanged.
+
+```sh
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --stage 30
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --stage 30
+```
+
+Checkpoint 31 saves a policy closure and an owned object per ranged
+request. The next service turn checks the candidate against the strong
+tag captured at selection. A stale client receives the complete bytes
+while a second client can resume with the current validator.
+
+Checkpoint 32 keeps a [lazy iterator](sender.vva) over the selected
+object. A short write advances the current slice only by bytes accepted.
+The [probe](sender_probe.vva) accepts 1021, 2 and 1 bytes before the
+next 1024-byte chunk starts. It also checks an empty sender. This is
+a controlled short write, with a separate loopback range check.
+
+Checkpoint 33 converts header syntax and missing archive views into
+one request error with separate 400 and 404 responses. Duplicate fields,
+reversed unconditional ranges and expired pins leave the cache idle.
+
+## Paired range plans
+
+Checkpoint 34 runs the offline `plan` entry with `--grant threads=1`
+and `--grant threads=2`. For example, use the checked fixture as follows.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --entry plan --engine native \
+  --grant "root=$D/fixture" --grant output --grant args --grant threads=2 \
+  -- r7 log bytes=0-2 bytes=-0
+```
+
+The output is a planning marker and two HTTP frames in argument order.
+Both arms read one view and write separate slots. The Linux check samples
+the native child's tasks under /proc and requires a second task during at
+least one width-two plan. If both original plans finish between samples,
+the checker runs up to six more overlapping plans and compares every
+complete answer. No second task observed across that bound fails the check. The interpreter supplies serial reference semantics.
+
+Checkpoint 35 seals the [selected generation and strong tag](selected.vva).
+The constructor accepts retained generations only. The response helper
+can consume the tag and the cache can query the number. A helper building
+a pair with an unrelated tag fails the representation check even when
+the fields are declared public. The seal alone does not verify file bytes.
+
+Checkpoint 36 derives single-range Content-Length from a
+[contracted function](span.vva). Reversing constant endpoints fails
+the static precondition check. The dynamic call traps at the requires
+clause and a length increased by one traps at the ensures clause.
+Ordinary clients get 400 for reversed endpoints and a one-byte 206
+for equal inclusive endpoints.
+
+## Fetch several ranges
+
+Checkpoint 37 enables two to four comma-separated byte ranges with
+`Accept: multipart/byteranges`. Use no spaces in the list. The server
+keeps request order and overlaps. It skips unsatisfiable members,
+returns 416 if none remain and limits selected bytes to 8192 including
+repeats. Invalid members, excess bytes or a part containing the reserved
+delimiter `--rr-parts` yield 400. Each part has its own Content-Range
+and binary Content-Type. A stale If-Range still returns the full object.
+The client fragments requests and reads into three-byte pieces and
+checks headers and payloads with Python's MIME parser.
+
+## Delayed cache writes
+
+Checkpoint 38 pauses a full generation 1 SET at a loopback proxy.
+Two refreshes retire the view and the archive stops via SIGTERM.
+After restart, the subscriber replays 2 and 3 from Last-Event-ID 1.
+Only then does the proxy send the old command to Cache Log. Its value
+is visible under the original key. The test also deliberately supplies
+that value for generation 3. Neither request can turn it into a hit or
+an acknowledgement. The cached download entry adds `abandoned_fills`
+to GET /cache to count local fills discarded on refresh. A disconnected
+socket does not undo a command at the writer. This is a process restart
+with a controlled transport delay on a stable filesystem.
+
+Checkpoint 39 distinguishes lookup, fill and verification with an enum.
+Only a missing lookup may start a SET. An absent verification result
+fails once. Cancelling verification counts as a cancelled operation,
+and leaves abandoned_fills unchanged because the SET already completed.
+
+Use the smaller resume demo to inspect a one-byte response, its pinned
+continuation and a full replacement for a client with an old validator.
+
+```sh
+nice -n 19 ionice -c 3 python3 -B "$D/demo.py" native --resume
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --stage 38
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --stage 39
+```
