@@ -262,6 +262,7 @@ CASES = {
     41: ("windows",),
     42: ("branch_loans",),
     43: ("frames",),
+    44: ("batches",),
 }
 SAMPLE = ("rescue/no-mission", "rescue/demo-start", "rescue/limit40")
 
@@ -281,7 +282,7 @@ def selection():
         partners history audit edits challenges full_season races journal slices policies duet
         segments writers recovery exchange league brackets transfers""".split()
     continuation = """selection sync_errors interrupted_delivery ranked_pages roster expansion
-        turn_errors shared_search sealed_scores spend_checks rejoin rebuild award origins lost_reply views windows branch_loans frames""".split()
+        turn_errors shared_search sealed_scores spend_checks rejoin rebuild award origins lost_reply views windows branch_loans frames batches""".split()
     inventory = SAMPLE + tuple(legacy + continuation)
     account(inventory, selected(max(CASES), True))
     assert list(CASES) == list(range(1, max(CASES) + 1))
@@ -403,6 +404,9 @@ def execute(stage, name, engine):
     elif name == "frames":
         from frame_check import frames
         frames(*common, invoke)
+    elif name == "batches":
+        from frame_check import batches
+        batches(*common, invoke)
     elif name == "selection":
         selection()
     else:

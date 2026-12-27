@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 43` with `--stage N`. Each stage includes the three frozen
+replace `--through 44` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 43
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 44
 done
 ```
 
@@ -716,3 +716,8 @@ against the pin and uses its unmodified frame.vva alongside ranked.vva.
 The [entry](fixtures/frames.vva) reads at most 4096 bytes of trusted score
 fixtures with input and out grants. It compares every score and energy
 window of width three across two leagues, including ties and eviction.
+
+Stage 44 keeps a [lazy iterator](fixtures/adapter.vva) across a page cut
+and checks empty and partial pages. The last invalid slot must surface on
+the second page through From and `?`. Changing only the required partition
+key type must fail at the generic boundary.

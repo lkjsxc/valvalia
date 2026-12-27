@@ -54,3 +54,21 @@ def frames(here, target, compiler, emit, engine, timeout, invoke):
         data, expected = sample()
         compare(execute(compiler, emit(root), engine, timeout, data), expected)
         print(PIN, "two ordered types, nine complete windows with ties and eviction")
+
+
+def batches(here, target, compiler, emit, engine, timeout, invoke):
+    with TemporaryDirectory(dir=target) as tmp:
+        root = Path(tmp)
+        stage(root, here, "lazy", "adapter")
+        data, expected = sample()
+        lines = [row.split(" /")[0] for row in expected]
+        ir = emit(root)
+        for records, rows in [("", []), (data, lines),
+                              (data + "2 0 0 40 0\n", lines + ["error 2"])]:
+            compare(execute(compiler, ir, engine, timeout, records),
+                    [*rows[:4], ".", *rows[4:], ".", "."])
+        path = root / "adapter.vva"
+        text = path.read_text()
+        path.write_text(text.replace("pub fn windows<T: Ordered<Key = usize>",
+                                     "pub fn windows<T: Ordered<Key = u32>"))
+        refuse(compiler, root / "main.vva", timeout, "E_TRAIT associated-type equality binding")
