@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 19
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 19
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 20
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 20
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -332,3 +332,16 @@ answer. A disconnected worker loses the preview. The retry uses a fresh
 attempt on the surviving session under the original deadline.
 The checks terminate only a private fixture worker after send and after
 preview receipt, then check the installed bytes and a stale attempt echo.
+
+## Guarded discovery
+
+With an externally supplied guarded manifest on stdin, the producer must
+atomically replace .epoch with a strictly increasing odd decimal number
+before changing any source and the next even number afterwards. Start at
+2. Use canonical nonzero usize digits without LF. Never reuse a number.
+The builder reads a stable even value before discovery, after evaluating
+the graph and after worker shutdown just before deciding publication.
+A changed or invalid marker refuses the build. Retry from a fresh request.
+The result identifies a consistent past snapshot. A later edit during
+staging can make it stale by publication. An uncooperative writer can
+defeat this convention. The manifest itself must remain stable.

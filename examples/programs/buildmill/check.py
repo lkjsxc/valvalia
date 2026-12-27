@@ -579,6 +579,80 @@ class Suite:
         self.run(text, reasons=changed)
         assert (self.work / "current").read_bytes() == b"\x00\x01"
 
+    def epochs(self):
+        self.reset()
+        text = "guarded *\na out expand - root\n"
+        self.put("root", b"!include epoch-leaf\n")
+        self.put("epoch-leaf", b"xy")
+        self.put(".epoch", b"1")
+        self.run(text, error="epoch 0")
+        self.put(".epoch", b"2")
+        self.run(text)
+        # Add two stdin barriers in the private copy. Keep both production
+        # validation calls, then replace files only while the child is stopped.
+        dest = self.root / "epochs"
+        dest.mkdir()
+        for file in HERE.glob("*.vva"):
+            shutil.copyfile(file, dest / file.name)
+        main = dest / "main.vva"
+        main.write_text(main.read_text().split("    let batch =")[0] + r"""
+    let mut engine = local::Direct;
+    let result = build::execute(&mut src, &mut work, "guarded *\na out expand - root\n",
+                                &mut engine, &mut input, &mut out);
+    build::report(&mut out, result);
+}
+""")
+        build = dest / "build.vva"
+        source = build.read_text().replace("text: &str, engine: &mut E)",
+            "text: &str, engine: &mut E, pause: &mut Stdin, log: &mut Stdout)")
+        gate = r'''
+    log.write(b"pause\n");
+    let mut ack = [0u8; 1];
+    assert_eq!(pause.read(&mut ack).unwrap(), 1);
+'''
+        for anchor in ("    let mut sources = snapshot();", "    crate::source::validate(src, epoch)?;\n    engine.finish()?;", "    engine.finish()?;"):
+            assert source.count(anchor) == 1
+            source = source.replace(anchor, gate + anchor)
+        build.write_text(source)
+        ir = emit(main, dest)
+        def swap(path, data):
+            self.put("swap", data)
+            (self.src / "swap").replace(self.src / path)
+
+        for point in (0, 1, 2):
+            before = snapshot(self.work)
+            with subprocess.Popen([COMPILER, "run", ir, "--engine", self.engine,
+                    "--grant", f"src={self.src}", "--grant", f"work={self.work}",
+                    "--grant", "input", "--grant", "out"], stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE, bufsize=0) as proc:
+                try:
+                    for step in range(point + 1):
+                        assert select.select([proc.stdout], [], [], TIMEOUT)[0]
+                        assert proc.stdout.readline() == b"pause\n"
+                        if step == point:
+                            swap(".epoch", str(5 + point*4).encode())
+                            if point == 0:
+                                (self.src / "epoch-leaf").unlink()
+                            else:
+                                swap("epoch-leaf", b"xz" if point == 1 else b"yz")
+                            swap(".epoch", str(6 + point*4).encode())
+                        proc.stdin.write(b"\n")
+                    result, _ = proc.communicate(timeout=TIMEOUT)
+                    assert proc.returncode == 0 and result == (
+                        b"error open 1\n" if point == 0 else b"error mixed 0\n"), result
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=TIMEOUT)
+            assert snapshot(self.work) == before
+            self.count += 1
+            if point == 0:
+                swap(".epoch", b"7")
+                swap("epoch-leaf", b"xy")
+                swap(".epoch", b"8")
+        self.run(text, reasons={"a": "dependencies"})
+        self.reset()
+
     def wide(self):
         self.reset()
         self.put("s", b"v")
@@ -1073,9 +1147,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 20))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 21))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220, 19: 226}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220, 19: 226, 20: 232}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -1083,6 +1157,8 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 20:
+                suite.epochs()
             if args.through >= 18:
                 suite.wide()
             if args.through >= 17:

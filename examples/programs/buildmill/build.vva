@@ -117,6 +117,7 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     let writer = crate::publication::lock(work)?;
     let current = selected(work)?;
     let mut staged = Vec::new();
+    let epoch = if manifest.guarded { crate::source::epoch(src)? } else { 0 };
     let mut sources = snapshot();
     let mut trace = explain::start(manifest.dry, manifest.why);
     // Drain the longest ready prefix that fits. Later jobs stay queued
@@ -150,7 +151,9 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
         let result = if left.cached.is_some() { Vec::new() } else { engine.run(&first)? };
         staged.push(complete(left, node, result));
     }
+    crate::source::validate(src, epoch)?;
     engine.finish()?;
+    crate::source::validate(src, epoch)?;
     let generation = if manifest.dry || (!trace.changed && cache::exact_set(work, current, staged.len())) {
         current
     } else {

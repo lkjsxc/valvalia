@@ -26,6 +26,23 @@ fn load(src: &mut ReadDirectory, path: &str, line: usize) -> Result<Vec<u8>, Fau
     }
 }
 
+// A cooperating producer replaces .epoch atomically. Even values mark
+// stable contents. Odd values cover the entire mutation interval.
+pub fn epoch(src: &mut ReadDirectory) -> Result<usize, Fault> {
+    let bytes = load(src, ".epoch", 0)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| fault("epoch", 0))?;
+    let id = text.parse::<usize>().map_err(|_| fault("epoch", 0))?;
+    if id == 0 || id % 2 != 0 || text != format!("{}", id).as_str() {
+        return Err(fault("epoch", 0));
+    }
+    Ok(id)
+}
+
+pub fn validate(src: &mut ReadDirectory, start: usize) -> Result<(), Fault> {
+    if start != 0 && epoch(src)? != start { return Err(fault("mixed", 0)); }
+    Ok(())
+}
+
 impl Snapshot {
     pub fn fetch(&mut self, src: &mut ReadDirectory, path: &str, line: usize) -> Result<Vec<u8>, Fault> {
         for file in &self.files {
