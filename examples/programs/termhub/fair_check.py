@@ -76,3 +76,58 @@ def fair(engine, ir):
         events(c, 'timeout docs read', 'truncated docs 3 0', 'closed docs 1')
         assert not drain(peers['docs'])
     print('3 busy streams, 9 frames, 3 complete writes, 1 withdrawal, stalled header expired', flush=True)
+
+
+def worst(engine):
+    import os
+    import signal
+    import time
+    from check import TIMEOUT
+    ir = compile_ir(HERE/'main.vva', 'hub')
+    with program(engine, ir) as (c, root), ExitStack() as stack:
+        names = ['build', 'test', 'lint']
+        peers = []
+        before = []
+        for name in names:
+            sock = stack.enter_context(listener(root, name))
+            peers.append(stack.enter_context(attach(c, sock, name)))
+            before.append(list(map(int, c.run('wait '+name)[0].split()[2:])))
+        # This hub alone is in its own process group. Queue three complete
+        # backlogs before any descriptor can consume its first read grant.
+        text = b'busy'*3000 + b'\n.\n'
+        message = snapshot(3, text)
+        os.killpg(c.group, signal.SIGSTOP)
+        try:
+            end = time.monotonic() + TIMEOUT
+            while True:
+                pid, status = os.waitpid(c.group, os.WUNTRACED | os.WNOHANG)
+                if pid:
+                    assert os.WIFSTOPPED(status)
+                    break
+                assert time.monotonic() < end
+                time.sleep(.01)
+            for peer in peers:
+                peer.sendall(message*2)
+        finally:
+            os.killpg(c.group, signal.SIGCONT)
+        counts = dict.fromkeys(names, 0)
+        for _ in range(6):
+            header, data = c.get()
+            name = header.split()[1]
+            counts[name] += 1
+            assert data == text and header == f'frame {name} 1 {counts[name]} 3'
+        assert set(counts.values()) == {2}
+        seen = []
+        for i, name in enumerate(names):
+            due, grants, pending, peak = map(int, c.run('wait '+name)[0].split()[2:])
+            turns = grants - before[i][1]
+            missed = due - before[i][0] - turns
+            assert turns == (2*len(message)+4095)//4096
+            assert pending == 0 and peak == 1 and missed in (2, 3)
+            seen.append((turns, missed, peak))
+            c.expect('service '+name, [f'service {name} {grants} {due-grants}'])
+        assert sorted(seen) == [(6, 2, 1), (6, 3, 1), (6, 3, 1)], seen
+        for name, peer in zip(names, peers):
+            peer.shutdown(1)
+            events(c, f'closed {name} 1')
+    print('3 queued sessions, (grants, skipped eligible, worst consecutive)', seen, flush=True)

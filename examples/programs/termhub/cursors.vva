@@ -2,19 +2,38 @@
 // the predicate capture. A missed frame may or may not have passed it.
 use super::{history::History, membership::{self, Book, Key}, segment, sinks::Records};
 
+use super::delivery::{Live, Stored, Stamp, Subscriber};
+
 struct Cursor {
+    epoch: usize,
     label: String,
     key: Key,
+    // Through after, records are either confirmed or known nonmatches.
     after: usize,
-    minimum: u32,
-    accepts: Box<dyn Fn(u32) -> bool>,
+    pending: usize,
+    confirmed: usize,
+    predicate: super::predicate::Predicate,
+}
+
+impl Cursor {
+    fn confirm<S: Subscriber>(&mut self, reader: S, receipt: S::Receipt) -> Option<()> {
+        let seq = reader.resolve(receipt)?;
+        if seq == 0 { return None; }
+        if seq == self.confirmed { return Some(()); }
+        if seq != self.pending { return None; }
+        self.after = seq;
+        self.confirmed = seq;
+        self.pending = 0;
+        Some(())
+    }
 }
 
 pub struct Readers {
+    high: usize,
     cursors: Vec<Cursor>,
 }
 
-pub fn readers() -> Readers { Readers { cursors: Vec::new() } }
+pub fn readers() -> Readers { Readers { high: 0, cursors: Vec::new() } }
 
 impl Readers {
     pub fn add(&mut self, label: &str, key: Key, after: usize, minimum: u32) -> Option<()> {
@@ -22,8 +41,9 @@ impl Readers {
         for cursor in &self.cursors {
             if cursor.label.as_str() == label { return None; }
         }
-        self.cursors.push(Cursor { label: label.to_string(), key, after, minimum,
-            accepts: Box::new(move |count| count >= minimum) });
+        self.high = self.high.checked_add(1)?;
+        self.cursors.push(Cursor { epoch: self.high, label: label.to_string(), key, after, pending: 0, confirmed: after,
+            predicate: super::predicate::create(minimum, String::new()) });
         Some(())
     }
 
@@ -45,50 +65,130 @@ impl Readers {
         }
     }
 
+    pub fn confirm(&mut self, label: &str, epoch: usize, seq: usize,
+                   book: &Book, logs: &[History]) -> Option<()> {
+        for cursor in &mut self.cursors {
+            if cursor.label.as_str() != label { continue; }
+            let log = &logs[book.session(cursor.key).slot];
+            let id = cursor.epoch;
+            if log.archive {
+                return cursor.confirm(Stored { epoch: id, count: log.count }, Stamp { epoch, seq });
+            }
+            return cursor.confirm(Live { epoch: id }, (epoch, seq));
+        }
+        None
+    }
+
+    pub fn position(&self, label: &str, out: &mut Records) -> Option<()> {
+        for c in &self.cursors {
+            if c.label.as_str() == label {
+                out.write(format!("position {} {} {} {} {}\n", label, c.epoch, c.confirmed, c.after, c.pending).as_bytes());
+                return Some(());
+            }
+        }
+        None
+    }
+
+    pub fn filter(&mut self, label: &str, minimum: u32, literal: &str) -> Option<()> {
+        for cursor in &mut self.cursors {
+            if cursor.label.as_str() == label {
+                cursor.predicate = super::predicate::create(minimum, literal.to_string());
+                return Some(());
+            }
+        }
+        None
+    }
+
+    pub fn preview(&self, label: &str, first: usize, book: &Book, logs: &[History],
+                   out: &mut Records) -> Option<()> {
+        for c in &self.cursors {
+            if c.label.as_str() != label { continue; }
+            let session = book.session(c.key);
+            return super::preview::page(&session.name, &logs[session.slot], first, &*c.predicate.matches, out);
+        }
+        None
+    }
+
     pub fn next(&mut self, label: &str, book: &Book, logs: &[History], out: &mut Records) -> Option<()> {
         for cursor in &mut self.cursors {
             if cursor.label.as_str() != label { continue; }
             let session = book.session(cursor.key);
             let log = &logs[session.slot];
             let omitted = log.count - log.entries.len() - log.cold.len();
-            if cursor.after < omitted {
+            let gap = cursor.after < omitted;
+            if gap {
                 out.write(format!("gap {} frame {} {}\n", session.name, cursor.after+1, omitted).as_bytes());
-                cursor.after = omitted;
             }
-            while cursor.after < log.count {
-                cursor.after += 1;
-                let (generation, frame) = log.retained(cursor.after)?;
-                if (cursor.accepts)(frame.consumed) {
-                    super::history::emit(&session.name, generation, cursor.after, frame, out);
-                    break;
+            // An evicted offer becomes an explicit gap. Never apply a
+            // changed predicate to a still retained outstanding delivery.
+            if cursor.pending < omitted { cursor.pending = 0; }
+            let mut through = cursor.after.max(omitted);
+            if cursor.pending == 0 {
+                while through < log.count {
+                    through += 1;
+                    let (_, frame) = log.retained(through)?;
+                    if (cursor.predicate.matches)(frame) {
+                        cursor.pending = through;
+                        break;
+                    }
+                    if !gap { cursor.after = through; }
+                }
+                if gap && cursor.pending == 0 { cursor.pending = omitted; }
+            }
+            if cursor.pending != 0 {
+                through = cursor.pending;
+                if through > omitted {
+                    let (generation, frame) = log.retained(through)?;
+                    super::history::emit(&session.name, generation, through, frame, out);
                 }
             }
-            out.write(format!("cursor {} {} {}\n", label, session.name, cursor.after).as_bytes());
+            out.write(format!("cursor {} {} {}\n", label, session.name, through).as_bytes());
             return Some(());
         }
         None
     }
 
     pub fn save(&self, book: &Book, w: &mut segment::Writer) {
+        w.number(self.high);
         w.number(self.cursors.len());
         for c in &self.cursors {
+            w.number(c.epoch);
             w.string(&c.label);
             w.number(book.session(c.key).slot);
-            w.number(c.after);
-            w.number(c.minimum as usize);
+            let (after, pending, confirmed) = (c.after, c.pending, c.confirmed);
+            w.number(after);
+            w.number(pending);
+            w.number(confirmed);
+            w.number(c.predicate.minimum as usize);
+            w.string(&c.predicate.literal);
         }
     }
 
     pub fn load(&mut self, book: &Book, logs: &[History], r: &mut segment::Reader) -> Option<()> {
+        let high = r.number()?;
+        let mut previous = 0;
         let size = r.limited(16)?;
         for _ in 0..size {
+            let epoch = r.limited(high)?;
+            if epoch <= previous { return None; }
+            previous = epoch;
             let label = r.string(24)?;
             let i = r.limited(7)?;
             let key = book.at(i)?;
             let after = r.limited(logs[i].count)?;
+            let pending = r.limited(logs[i].count)?;
+            let confirmed = r.limited(after)?;
+            if pending != 0 && pending <= after { return None; }
             let minimum = r.limited(u32::MAX as usize)? as u32;
+            let literal = r.string(256)?;
             self.add(&label, key, after, minimum)?;
+            let cursor = self.cursors.last_mut()?;
+            cursor.predicate = super::predicate::create(minimum, literal);
+            cursor.epoch = epoch;
+            cursor.pending = pending;
+            cursor.confirmed = confirmed;
         }
+        self.high = high;
         Some(())
     }
 }

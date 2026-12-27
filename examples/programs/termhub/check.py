@@ -71,7 +71,7 @@ class Client:
         e = self.buf.index(10)
         line = self.buf[:e].decode()
         del self.buf[:e+1]
-        if line.startswith(('tx ', 'frame ', 'excerpt ', 'range ')):
+        if line.startswith(('tx ', 'frame ', 'excerpt ', 'range ', 'cast ')):
             head, size = line.rsplit(' ', 1)
             n = int(size)
             while len(self.buf) < n:
@@ -105,11 +105,12 @@ def program(engine, ir):
         cmd = [COMPILER, 'run', ir, '--engine', engine, '--grant', f'root={root}',
                '--grant', f'control=unix:{path}', '--grant', 'ready', '--grant', 'clock',
                '--grant', 'out']
-        p = sp.Popen(cmd, stdout=sp.PIPE)
+        p = sp.Popen(cmd, stdout=sp.PIPE, start_new_session=True)
         try:
             with listener.accept()[0] as control:
                 control.settimeout(TIMEOUT)
                 client = Client(control, p.stdout)
+                client.group = p.pid
                 yield client, root
                 control.shutdown(socket.SHUT_WR)
                 p.wait(TIMEOUT)
@@ -678,7 +679,7 @@ def borrowed(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 14))
+    parser.add_argument('--through', required=True, type=int, choices=range(1, 26))
     args = parser.parse_args()
     completed = 0
     try:
@@ -744,6 +745,54 @@ def main():
         if args.through >= 13:
             from journal_check import paging
             paging(args.engine)
+            completed += 1
+        if args.through >= 14:
+            from delivery_check import deliveries
+            deliveries(args.engine)
+            completed += 1
+        if args.through >= 15:
+            from delivery_check import epochs
+            epochs(args.engine)
+            completed += 1
+        if args.through >= 16:
+            from delivery_check import gaps
+            gaps(args.engine)
+            completed += 1
+        if args.through >= 17:
+            from delivery_check import filters
+            filters(args.engine)
+            completed += 1
+        if args.through >= 18:
+            from delivery_check import paired
+            paired(args.engine)
+            completed += 1
+        if args.through >= 19:
+            from recovery_check import contention
+            contention(args.engine)
+            completed += 1
+        if args.through >= 20:
+            from recovery_check import cuts
+            cuts(args.engine)
+            completed += 1
+        if args.through >= 21:
+            from flow_check import limits
+            limits(args.engine)
+            completed += 1
+        if args.through >= 22:
+            from cast_check import recording
+            recording(args.engine)
+            completed += 1
+        if args.through >= 23:
+            from mill_check import reattach
+            reattach(args.engine)
+            completed += 1
+        if args.through >= 24:
+            from delivery_check import chunks
+            chunks(args.engine)
+            completed += 1
+        if args.through >= 25:
+            from fair_check import worst
+            worst(args.engine)
             completed += 1
     except Exception as exc:
         print(args.engine, 'expected', args.through, 'completed', completed,

@@ -1,7 +1,7 @@
-// One checkpoint segment and one staging segment. The rename publishes
-// the sealed prefix and reclaims the previous segment in the same step.
+// Publish sealed first. A second durable name gets identical bytes
+// before success reaches the controller. Never recover pending.
 const MAX: usize = 9 * 1024 * 1024;
-const TAG: u32 = 0x33425548;
+const TAG: u32 = 0x38425548;
 
 fn sum(bytes: &[u8]) -> u32 {
     let mut a = 1u32;
@@ -33,16 +33,23 @@ impl Writer {
 
     pub fn commit(&self, root: &mut Directory) -> Result<(), i64> {
         if self.bytes.len() + 16 > MAX { return Err(27); }
+        let digest = sum(&self.bytes);
+        self.publish(root, "sealed", digest)?;
+        self.publish(root, "standby", digest)
+    }
+
+    fn publish(&self, root: &mut Directory, name: &str, digest: u32) -> Result<(), i64> {
         let mut f = root.create("pending")?;
         f.write_all(&TAG.to_le_bytes())?;
         let n = self.bytes.len() as u32;
         f.write_all(&n.to_le_bytes())?;
         f.write_all(&(!n).to_le_bytes())?;
         f.write_all(&self.bytes)?;
-        f.write_all(&sum(&self.bytes).to_le_bytes())?;
+        f.write_all(&digest.to_le_bytes())?;
         f.sync()?;
-        root.rename("pending", "sealed")?;
-        root.sync()
+        root.rename("pending", name)?;
+        root.sync()?;
+        Ok(())
     }
 }
 
@@ -87,7 +94,18 @@ impl Reader {
 }
 
 pub fn open(root: &mut Directory) -> Result<Option<Reader>, i64> {
-    let mut f = match root.open_regular("sealed") {
+    read(root, "sealed")
+}
+
+pub fn recover(root: &mut Directory) -> Result<Option<Reader>, i64> {
+    match open(root)? {
+        Some(reader) => Ok(Some(reader)),
+        None => read(root, "standby"),
+    }
+}
+
+fn read(root: &mut Directory, name: &str) -> Result<Option<Reader>, i64> {
+    let mut f = match root.open_regular(name) {
         Ok(f) => f,
         Err(2) => return Ok(None),
         Err(e) => return Err(e),
@@ -109,4 +127,47 @@ pub fn open(root: &mut Directory) -> Result<Option<Reader>, i64> {
             || length as usize > MAX || tail.len() >= 16 + length as usize { return Err(22); }
     }
     Ok(Some(Reader { bytes, at: 12, end }))
+}
+
+// The frame boundary belongs to the checked grammar. During paging we
+// reuse offsets established by this writer, never untrusted file offsets.
+fn halves(bytes: &[u8], middle: usize) -> (u32, u32) {
+    par { sum(&bytes[..middle]), sum(&bytes[middle..]) }
+}
+
+impl Writer {
+    pub fn protect(&mut self, first: usize, split: usize) {
+        let (old, hot) = halves(&self.bytes[first-12..], split-first);
+        self.number(old as usize);
+        self.number(hot as usize);
+    }
+}
+
+pub enum Damage { Bounds, Older, Indexed }
+struct InvalidWord;
+
+impl From<InvalidWord> for Damage {
+    fn from(_invalid: InvalidWord) -> Damage { Damage::Bounds }
+}
+
+impl Reader {
+    pub fn position(&self) -> usize { self.at }
+
+    fn checksum(&mut self) -> Result<u32, InvalidWord> {
+        let n = self.limited(u32::MAX as usize).ok_or(InvalidWord)?;
+        Ok(n as u32)
+    }
+
+    pub fn verify(&mut self, first: usize, split: usize, end: usize) -> Result<(), Damage> {
+        if first < 12 || first > split || split > end || end > self.end {
+            return Err(Damage::Bounds);
+        }
+        self.at = end;
+        let old = self.checksum()?;
+        let hot = self.checksum()?;
+        let (left, right) = halves(&self.bytes[first..end], split-first);
+        if left != old { return Err(Damage::Older); }
+        if right != hot { return Err(Damage::Indexed); }
+        Ok(())
+    }
 }
