@@ -28,6 +28,7 @@ mod scheduler;
 
 mod sinks;
 mod segment;
+mod export;
 mod cursors;
 mod recovery;
 mod journal;

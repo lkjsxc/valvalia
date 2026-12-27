@@ -71,7 +71,7 @@ class Client:
         e = self.buf.index(10)
         line = self.buf[:e].decode()
         del self.buf[:e+1]
-        if line.startswith(('tx ', 'frame ', 'excerpt ')):
+        if line.startswith(('tx ', 'frame ', 'excerpt ', 'range ')):
             head, size = line.rsplit(' ', 1)
             n = int(size)
             while len(self.buf) < n:
@@ -678,7 +678,7 @@ def borrowed(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 12))
+    parser.add_argument('--through', required=True, type=int, choices=range(1, 13))
     args = parser.parse_args()
     completed = 0
     try:
@@ -736,6 +736,10 @@ def main():
         if args.through >= 11:
             from journal_check import cursors
             cursors(args.engine)
+            completed += 1
+        if args.through >= 12:
+            from journal_check import ranges
+            ranges(args.engine)
             completed += 1
     except Exception as exc:
         print(args.engine, 'expected', args.through, 'completed', completed,

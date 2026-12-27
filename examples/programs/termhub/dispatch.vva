@@ -135,6 +135,12 @@ impl Hub {
 
     pub fn command(&mut self, c: &Command, out: &mut Records) -> Option<()> {
         let n = c.args.len();
+        if c.verb == "range" {
+            let i = self.book.slot(c.args[0])?;
+            let first = c.args[1].parse::<usize>().ok()?;
+            let end = c.args[2].parse::<usize>().ok()?;
+            return super::export::range(c.args[0], &self.logs[i], first, end, out);
+        }
         if c.verb == "follow" {
             let i = self.book.slot(c.args[1])?;
             let minimum = c.args[2].parse::<u32>().ok()?;

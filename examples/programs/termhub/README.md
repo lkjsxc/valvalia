@@ -13,15 +13,16 @@ Use the repository root on Linux x86-64 with Python 3.11+, Git, tar and
 a valvalia compiler with its embedded library. Set `VALVALIA_COMPILER` to
 its absolute path. The [demo](demo.py) uses a private control socket and
 two recorded streams. It prints JSON lines with binary fields in hex.
+Add --workspace for a filtered reader, binary export and slot reuse.
 
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 11
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 11
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 12
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 12
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 11.
+[The check](check.py) accepts a cumulative stage from 1 to 12.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -76,6 +77,9 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 11
 11. Resume independent filtered readers after replacing the hub. Check
     different thresholds, cursor gaps, idempotent empty pulls and retirement.
 
+12. Decode [range exports](export.vva) independently, including a page
+    spanning connections, a gap-only result and a continuation.
+
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
 socket paths must fit in 107 bytes. With `root` and `control` set to absolute
@@ -89,10 +93,11 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/termhub/main.v
 
 The File grant connects once to the controller. Directory access is used
 only to connect to the fixed basenames `build`, `test`, `lint` and `docs`
-(slots 0 through 3), and `peer4` through `peer7` (slots 4 through 7). The script cannot supply a path. Provide a trusted
+(slots 0 through 3), and `peer4` through `peer7` (slots 4 through 7).
+The script cannot supply a path. Provide a trusted
 peer and drain stdout continuously. Standard output is synchronous and
 a blocked consumer stalls the hub. There is no authentication or durable
-storage. Reconnect refers to a viewer during this hub process's lifetime.
+storage in this entry. Use the stored entry below to resume across processes.
 
 ## Protocol
 
@@ -137,7 +142,7 @@ hyphens. Up to 16 groups persist for the lifetime of the hub.
 
 ## Machine records and limits
 
-Stdout uses LF-terminated records with space-separated fields. Three records
+Stdout uses LF-terminated records with space-separated fields. Four records
 have a final byte count followed immediately after LF by that many bytes,
 without an extra separator. Each command ends in `done`. Live records can
 arrive between commands. The controller should synchronize on stream name,
@@ -147,6 +152,7 @@ generation and event, without assuming a global order between peers.
 frame NAME GEN SEQ PTY_BYTES LENGTH
 tx NAME GEN LENGTH
 excerpt ID NAME SEQ LENGTH
+range NAME FIRST NEXT LENGTH
 open NAME GEN
 closed NAME GEN
 exit NAME GEN STATUS
@@ -176,7 +182,8 @@ through focus changes and detach. Flush cancels stale events. A maximum of
 plus a final detach. At control EOF deferred events are cancelled and live
 streams close. The [scheduler](scheduler.vva) processes one control record
 per turn, grants at most two ready peers in rotating order with at most
-4096 bytes read and 1024 bytes written per turn. A continuously ready peer can wait behind at most seven other
+4096 bytes read and 1024 bytes written per turn.
+A continuously ready peer can wait behind at most seven other
 grants. Each writable reader gets one turn per batch. The explicit poll
 command probes all sockets. Idle waits refresh after 60 seconds. Unix connect
 is nonblocking and fails immediately on backlog exhaustion. Incomplete reads
@@ -191,7 +198,7 @@ content prefix. `io NAME OP OFFSET ERRNO` uses direction-specific stream
 offsets. A snapshot with valid framing but invalid cell syntax is retained
 for inspection and emits `unindexed` during search.
 
-Each session retains four complete frames up to 131072 bytes each, including
+Each session indexes four complete frames up to 131072 bytes each, including
 the dot line. Sequence numbers start at one and span reattachments. Search
 uses the active buffer including history, preserves spaces, joins soft wraps
 and ignores pen changes. Wide characters contribute one scalar and two cells.
@@ -281,3 +288,18 @@ or retiring the member removes it. Stored hubs checkpoint these cursors
 before writing replies. An interrupted pull can advance before delivery.
 A reader that needs repeat delivery can reopen at its last received sequence
 while the relevant frames remain retained.
+
+## Frame ranges
+
+`range NAME FIRST LAST` requests an inclusive interval, starting at one
+and ending at or before the latest complete sequence. Each reply gives
+FIRST and NEXT followed by the byte count and the binary payload. Repeat
+with FIRST set to NEXT and the same LAST until NEXT is zero. New evictions
+between calls can produce new gaps. A page contains at most four snapshots
+and 147456 payload bytes.
+
+The payload starts with ASCII THR1. Read records until the end of the
+payload, using little endian integers. A u8 tag of zero precedes an
+inclusive pair of u64 missing sequence numbers. A tag of one precedes
+u64 sequence, u64 connection generation, u32 consumed PTY bytes, u32
+length and the exact UTF-8 snapshot bytes. Embedded zeros are data.

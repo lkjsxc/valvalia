@@ -3,8 +3,8 @@ import tempfile
 from pathlib import Path
 import zlib
 
-from check import HERE, TARGET, compile_ir, exit_packet, fixtures, packet, snapshot
-from sink_check import channels, exact
+from check import HERE, TARGET, compile_ir, exit_packet, fixtures, snapshot
+from sink_check import channels
 
 
 def validate(path):
@@ -97,3 +97,53 @@ def cursors(engine):
             c.expect('register new docs', ['registered new 3'])
             c.expect('pull two', ['reject'])
     print('two independent filters and cursors, gap 1..2, resume at 3 and 8, retirement', flush=True)
+
+
+def decode_range(data):
+    assert data[:4] == b'THR1'
+    pos = 4
+    result = []
+    while pos < len(data):
+        kind, low, high = struct.unpack_from('<BQQ', data, pos)
+        pos += 17
+        if kind == 0:
+            result.append(('gap', low, high))
+        else:
+            assert kind == 1
+            count, n = struct.unpack_from('<II', data, pos)
+            pos += 8
+            assert pos+n <= len(data)
+            result.append(('frame', low, high, count, data[pos:pos+n]))
+            pos += n
+    assert pos == len(data)
+    return result
+
+
+def ranges(engine):
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    with tempfile.TemporaryDirectory(dir=TARGET) as directory:
+        grant = ['--grant', f'store={directory}']
+        frames = []
+        with channels(engine, ir, grant) as (c, _, _):
+            for gen in (1, 2):
+                c.expect('replay lint', [f'open lint {gen}'])
+                for _ in range(5):
+                    seq = len(frames)+1
+                    text = f'line {seq}\x00界\n.\n'.encode()
+                    frames.append(('frame', seq, gen, seq*7, text))
+                    c.expect('feed lint', [(f'frame lint {gen} {seq} {seq*7}', text)],
+                             snapshot(seq*7, text))
+                c.expect('close lint', [f'closed lint {gen}'])
+        with channels(engine, ir, grant) as (c, _, _):
+            for invalid in ('0 10', '5 4', '1 11'):
+                c.expect('range lint '+invalid, ['reject'])
+            for lo, hi, next_seq, expected in (
+                (1, 2, 0, [('gap', 1, 2)]),
+                (2, 6, 0, [('gap', 2, 2), *frames[2:6]]),
+                (1, 10, 7, [('gap', 1, 2), *frames[2:6]]),
+                (7, 10, 0, frames[6:]), (10, 10, 0, frames[-1:]),
+            ):
+                [(header, data)] = c.run(f'range lint {lo} {hi}')
+                assert header == f'range lint {lo} {next_seq}'
+                assert decode_range(data) == expected
+    print('5 independently decoded ranges, 2 generations, gap-only, mixed, continuation, 3 refusals', flush=True)

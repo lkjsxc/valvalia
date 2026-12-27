@@ -42,8 +42,7 @@ pub fn book() -> Book {
         let name = script::socket(slot).to_string();
         keys.push(Some(sessions.insert(Session { name, slot })));
     }
-    for _ in 4..8 { keys.push(None);
-    }
+    for _ in 4..8 { keys.push(None); }
     Book { sessions, keys, groups: Vec::new(), current: None, previous: None }
 }
 
