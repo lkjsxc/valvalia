@@ -136,6 +136,63 @@ def wrong_counts(here, root, engine, witnesses, emit, run):
     print("split x,y,x,NULL caught (3,3) vs (2,3), serial (2,3), both disjoint (3,3)")
 
 
+def pages(s):
+    start = len(s.cases)
+    values = [None, 'z', '旅', 'x', 'x', '', 'X', 'x', None, 'a', 'x', 'x', 'x']
+    rows = [(i, v, 4) for i, v in enumerate(values)]
+    s.dataset("pages", D=("id:i64 v:text k:i64", rows))
+    for order in ["v,id", "v desc,id", "k desc", "k"]:
+        for suffix in ["", " limit 5 offset 2", " limit 0", " limit 2 offset 4096"]:
+            s.query("pages", f"select id,v from D order by {order}{suffix}", ordered=True)
+            if order.startswith("k"):
+                expected = rows if not suffix else rows[2:7] if "offset 2" in suffix else []
+                assert [int(row[0][1:]) for row in s.cases[-1].rows] == [i for i, _, _ in expected]
+    s.query("pages", "select id from D order by id limit 1")
+    batch = s.cases[start:]
+    s.refuse("pages", "select id from D order by id limit 1 offset 4097", "offset")
+    return batch
+
+
+def spills(here, root, engine, batch, emit, command, check_frame):
+    import shutil
+
+    def invoke(program, cases, size):
+        before = snapshot(root)
+        text = command("run", program, "--engine", engine, "--grant", f"tables={root}",
+                       "--grant", "input", "--grant", "out", "--grant", "threads=1",
+                       "--grant", "scratch", "--grant", "options", "--", str(size),
+                       stdin="".join(c.line + "\n" for c in cases))
+        assert before == snapshot(root)
+        return text
+
+    program = emit(here / "spill.vva", root / "spill.vvair")
+    for size in [1, 3, 128]:
+        result = invoke(program, batch, size)
+        lines = iter(result.rstrip("\n").split("\n"))
+        for case in batch:
+            check_frame(case, lines)
+        assert next(lines, None) is None
+        for line in result.splitlines():
+            if line.startswith("E\t"):
+                if size == 128:
+                    assert "runs=" not in line
+                else:
+                    assert f"\truns={(13+size-1)//size}\tbytes=26\t" in line, line
+    for size in [0, 129]:
+        assert invoke(program, batch[:1], size) == "!\trun_size\t0\n"
+    scratch = root / "incomplete"
+    scratch.mkdir()
+    for source in here.glob("*.vva"):
+        shutil.copyfile(source, scratch / source.name)
+    path = scratch / "runs.vva"
+    source = path.read_text()
+    assert source.count("file.write_all(&bytes)") == 1
+    path.write_text(source.replace("file.write_all(&bytes)", "file.write_all(&bytes[..bytes.len() - 1])"))
+    bad = emit(scratch / "spill.vva", root / "incomplete.vvair")
+    assert invoke(bad, batch[:3], 3) == "!\tincomplete\t21\n" * 3
+    print(f"complete {3*len(batch)} page comparisons, two run bounds, three incomplete refusals")
+
+
 def ceiling(command, here, root, engine):
     pure = here / "ceiling.vva"
     assert command("run", pure, "--engine", engine, "--grant", "out") == "2\n"

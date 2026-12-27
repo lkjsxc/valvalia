@@ -24,14 +24,15 @@ fn encode(out: &mut String, cell: &Cell) {
     }
 }
 
-pub fn render(plan: &Plan, rows: &Rows, params: &[Cell]) -> Result<String, Error> {
+pub fn render(plan: &Plan, rows: &Rows, indices: &[usize], params: &[Cell]) -> Result<String, Error> {
     let mut result = String::from("C");
     for name in &plan.names {
         result.push('\t');
         result.push_str(name);
     }
     result.push('\n');
-    for row in rows.iter().take(plan.limit) {
+    for index in indices {
+        let row = &rows[*index];
         result.push('R');
         let layout = &plan.layout;
         let view = project::project(&crate::source::Columns {},

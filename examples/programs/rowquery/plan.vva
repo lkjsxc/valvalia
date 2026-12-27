@@ -45,5 +45,6 @@ pub struct Plan {
     pub layout: crate::project::Layout,
     pub filter: Vec<Instruction>,
     pub keys: Vec<SortKey>,
+    pub offset: usize,
     pub limit: usize,
 }

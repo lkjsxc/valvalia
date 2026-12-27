@@ -1,0 +1,95 @@
+//! Spill references as little-endian source ordinals. The relation stays
+//! immutable until the page has been emitted. All runs share one file.
+use crate::error::{Error, fail};
+use crate::order::{self, Sorter};
+use crate::scan::Rows;
+use crate::plan::{Plan, SortKey};
+use crate::explain::Counts;
+
+pub struct External {
+    pub scratch: TemporaryFiles,
+    pub size: usize,
+}
+
+struct Cursor {
+    first: usize,
+    end: usize,
+    next: usize,
+    head: usize,
+}
+
+fn advance(file: &mut File, run: &mut Cursor) -> Result<(), Error> {
+    let pos = run.next * 2;
+    if file.seek(pos as i64, 0).is_err() { return Err(fail("seek", pos)); }
+    let mut pair = [0u8; 2];
+    let mut n = 0usize;
+    while n < 2 {
+        match file.read(&mut pair[n..]) {
+            Ok(0) => return Err(fail("incomplete", pos + n)),
+            Ok(size) => n += size,
+            Err(_) => return Err(fail("scratch_read", pos + n)),
+        }
+    }
+    let id = u16::from_le_bytes(pair) as usize;
+    if id < run.first || id >= run.end { return Err(fail("ordinal", pos)); }
+    run.head = id;
+    run.next += 1;
+    Ok(())
+}
+
+fn write_runs(file: &mut File, rows: &Rows, keys: &[SortKey], size: usize) -> Result<Vec<Cursor>, Error> {
+    let mut cursors: Vec<Cursor> = Vec::new();
+    let mut first = 0usize;
+    while first < rows.len() {
+        let end = (first + size).min(rows.len());
+        let ids = order::range(rows, keys, first, end);
+        let mut bytes: Vec<u8> = Vec::with_capacity(2 * ids.len());
+        for id in ids { bytes.extend_from_slice(&(id as u16).to_le_bytes()); }
+        if file.write_all(&bytes).is_err() { return Err(fail("scratch_write", first * 2)); }
+        cursors.push(Cursor { first, end, next: first, head: 0 });
+        first = end;
+    }
+    let actual = match file.seek(0, 2) {
+        Ok(n) => n,
+        Err(_) => return Err(fail("seek", 0)),
+    };
+    // Validate all runs even for LIMIT 0 and early-return pages.
+    if actual != rows.len() * 2 { return Err(fail("incomplete", actual)); }
+    Ok(cursors)
+}
+
+fn merge(file: &mut File, cursors: &mut Vec<Cursor>, rows: &Rows, keys: &[SortKey], offset: usize, limit: usize) -> Result<Vec<usize>, Error> {
+    let mut page: Vec<usize> = Vec::new();
+    for cursor in &mut *cursors { advance(file, cursor)?; }
+    let mut seen = 0usize;
+    while !cursors.is_empty() && page.len() < limit {
+        let mut best = 0usize;
+        for i in 1..cursors.len() {
+            if order::before(rows, keys, cursors[i].head, cursors[best].head) { best = i; }
+        }
+        if seen >= offset { page.push(cursors[best].head); }
+        seen += 1;
+        if cursors[best].next == cursors[best].end {
+            cursors.swap_remove(best);
+        } else {
+            advance(file, &mut cursors[best])?;
+        }
+    }
+    Ok(page)
+}
+
+impl Sorter for External {
+    fn page(&mut self, rows: &Rows, plan: &Plan, counts: &mut Counts) -> Result<Vec<usize>, Error> {
+        if rows.len() <= self.size || plan.keys.is_empty() {
+            return order::Memory {}.page(rows, plan, counts);
+        }
+        let mut file = match self.scratch.temporary_file() {
+            Ok(f) => f,
+            Err(_) => return Err(fail("temporary", 0)),
+        };
+        let mut cursors = write_runs(&mut file, rows, &plan.keys, self.size)?;
+        counts.runs = cursors.len();
+        counts.spilled = rows.len() * 2;
+        merge(&mut file, &mut cursors, rows, &plan.keys, plan.offset, plan.limit)
+    }
+}

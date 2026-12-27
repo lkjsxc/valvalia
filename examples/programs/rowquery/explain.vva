@@ -5,6 +5,8 @@ use crate::prepare::Prepared;
 
 #[derive(Default)]
 pub struct Counts {
+    pub runs: usize,
+    pub spilled: usize,
     pub steps: usize,
     pub first: usize,
     pub third: usize,
@@ -63,6 +65,10 @@ pub fn footer(query: &Prepared, c: &Counts, reused: bool) -> String {
     }
     s.push_str(&format!("\tjoined={}\tkept={}", c.joined, c.kept));
     s.push_str(&format!("\tgroups={}\tvisible={}", c.groups, c.visible));
-    s.push_str(&format!("\temitted={}\n", c.visible.min(plan.limit)));
+    if c.runs != 0 {
+        s.push_str(&format!("\truns={}\tbytes={}", c.runs, c.spilled));
+    }
+    let emitted = c.visible.saturating_sub(plan.offset).min(plan.limit);
+    s.push_str(&format!("\temitted={}\n", emitted));
     s
 }

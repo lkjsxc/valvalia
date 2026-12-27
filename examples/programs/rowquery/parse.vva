@@ -64,6 +64,7 @@ pub struct Query {
     pub joins: Vec<Join>,
     pub tests: Vec<Predicate>,
     pub sorts: Vec<Sort>,
+    pub offset: usize,
     pub limit: usize,
 }
 
@@ -263,6 +264,7 @@ pub fn parse(sql: &str) -> Result<Query, Error> {
     }
     let sorts = ordering(&mut t)?;
     let mut limit = 4096usize;
+    let mut offset = 0usize;
     if t.eat("limit") {
         let n = t.take();
         if n.kind != tokens::NUMBER { return Err(fail("limit", n.at)); }
@@ -270,8 +272,16 @@ pub fn parse(sql: &str) -> Result<Query, Error> {
             Ok(count) if count <= 4096 => count,
             _ => return Err(fail("limit", n.at)),
         };
+        if t.eat("offset") {
+            let n = t.take();
+            if n.kind != tokens::NUMBER { return Err(fail("offset", n.at)); }
+            offset = match n.text.parse::<usize>() {
+                Ok(count) if count <= 4096 => count,
+                _ => return Err(fail("offset", n.at)),
+            };
+        }
     }
     t.eat(";");
     if t.peek().kind != tokens::END { return Err(fail("syntax", t.at())); }
-    Ok(Query { distinct, items, from, joins, tests, groups, having, sorts, limit })
+    Ok(Query { distinct, items, from, joins, tests, groups, having, sorts, limit, offset })
 }

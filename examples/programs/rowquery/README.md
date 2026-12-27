@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 7
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 7
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 8
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 8
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -22,7 +22,7 @@ The first project has three runs, two successful, using 23 seconds in all.
 The left join emits five pairs for three projects. Two extra matches come
 from the first project. The last project's unmatched row makes `COUNT(*)`
 one, `COUNT(r.project)` zero and `SUM(r.seconds)` NULL. Two frames reuse a split hash plan with different labels and thresholds.
-The final query finds the project without a release.
+An anti-join finds the project without a release.
 
 ## Files and framing
 
@@ -83,7 +83,7 @@ A batch read or decoding failure replaces the whole batch with one error.
 ```text
 query     = SELECT [DISTINCT] item {, item} FROM table [join [join]] [WHERE expr]
             [GROUP BY column [, column]] [HAVING test]
-            [ORDER BY key [ASC|DESC] {, key [ASC|DESC]}] [LIMIT uint] [;]
+            [ORDER BY key [ASC|DESC] {, key [ASC|DESC]}] [LIMIT uint [OFFSET uint]] [;]
 item      = (column | aggregate | ?) [AS name]
 table     = name [[AS] name]
 join      = [INNER|LEFT] JOIN table ON column = column
@@ -116,7 +116,7 @@ NULLs form one grouping key. Aggregates except `COUNT(*)` skip NULL.
 An empty ungrouped aggregate has one row before HAVING, counts of zero
 and other values NULL. SUM requires i64 and checks each addition in
 input order. Other syntax such as arithmetic, subqueries, quoted names,
-comments, third joins and coercions is outside this subset.
+comments, a third join and coercions is outside this subset.
 
 ## Bounds and checks
 
@@ -129,7 +129,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–7. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–8. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -139,7 +139,7 @@ emitted IR. Each checker subprocess has a 900-second deadline.
 
 [authority.vva](authority.vva) and a temporary write-enabled twin check
 the generic authority ceiling. [views.vva](views.vva) uses the real
-projection and aggregation code with two table borrows and a shorter
+projection and aggregation code with two and three table borrows and a shorter
 binding. After the plan and bindings drop, the test compares table views
 and owned sums from serial and split scans. Parallel arms run concrete
 scanners. Captured comparisons run after merging. The language checks
@@ -178,3 +178,23 @@ ordinary counts. SUM and text extrema keep a single ordered fold for
 overflow and byte accounting. Both plans use the same split scan when
 requested. Only the scan arms use `par`. The Threads grant allows
 scheduling up to its width, without measuring overlap.
+
+## Anonymous runs
+
+For a bounded sort run use the [spill entry](spill.vva). Its one decimal
+argument is the run size (1–128 rows). OFFSET, like LIMIT, is 0–4,096.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/spill.vva" --engine native \
+  --grant tables="$p/fixtures" --grant input --grant out --grant threads=1 \
+  --grant scratch --grant options -- 2 < "$p/demo.tsv"
+```
+
+The input and projected views remain resident. For ordered relations
+larger than the run size the sorter writes stable source ordinals to one
+anonymous file (two bytes each), validates its length before returning
+any page and merges one head per run. OFFSET and LIMIT apply to this
+merged order. A page holds at most 4,096 indices. The file closes on
+return, including early termination and errors. The explanation includes
+`runs` and `bytes` when the sort writes a file. The regular entry has
+no temporary storage grant.

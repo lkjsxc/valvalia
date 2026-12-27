@@ -55,9 +55,9 @@ impl Tokens {
         match token.text.to_ascii_lowercase().as_str() {
             "select" | "from" | "as" | "where" | "is" | "not"
             | "null" | "and" | "or" | "order" | "by" | "asc"
-            | "desc" | "limit" | "join" | "inner" | "left" | "on"
-            | "having" | "group" | "distinct" | "union" | "cross" | "right"
-            | "full" | "outer" | "natural" => {
+            | "desc" | "limit" | "offset" | "join" | "inner" | "left"
+            | "on" | "having" | "group" | "distinct" | "union" | "cross"
+            | "right" | "full" | "outer" | "natural" => {
                 return Err(Syntax { at: token.at });
             }
             _ => {}

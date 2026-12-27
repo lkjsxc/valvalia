@@ -126,7 +126,13 @@ def check_frame(case, lines):
         rows, expected = Counter(rows), Counter(expected)
     assert rows == expected, (case.line, rows, expected)
     counters = dict(field.split("=", 1) for field in record[1:])
-    assert len(counters) == (18 if "+" in counters["join"] else 14) and int(counters["emitted"]) == len(case.rows), counters
+    keys = set("scan join reduce order reuse left right unmatched extra joined kept groups visible emitted".split())
+    if "+" in counters["join"]:
+        keys.update(("first", "third", "unmatched2", "extra2"))
+    if "runs" in counters:
+        keys.update(("runs", "bytes"))
+    assert set(counters) == keys and len(record) == len(keys) + 1, (case.line, counters)
+    assert int(counters["emitted"]) == len(case.rows), counters
     mode = case.line.split("\t")[1].removeprefix("large-")
     assert counters["scan"] == ("split" if mode.startswith("split-") else "serial")
     join = mode.removeprefix("split-")
@@ -421,7 +427,7 @@ def emit(source, dest):
 def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 9), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -447,6 +453,8 @@ def main(progress):
         if opt.through >= 7:
             counts = more.distinct(suite)
             small.extend(counts)
+        if opt.through >= 8:
+            pages = more.pages(suite)
         progress["expected"] = len(suite.cases) + len(small)
         print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames, "
               f"{len(small)} threads=2 frames, authority pair, mutant={opt.through >= 2}, "
@@ -464,6 +472,8 @@ def main(progress):
             wrong_version(root, opt.engine, witness)
         if opt.through >= 7:
             more.wrong_counts(HERE, root, opt.engine, counts, emit, run)
+        if opt.through >= 8:
+            more.spills(HERE, root, opt.engine, pages, emit, command, check_frame)
         print(f"complete {progress['frames']}/{progress['expected']} frames, "
               f"{len(small)} with threads=2, authority pair, mutant={opt.through >= 2}, "
               f"views={bool(small)}")

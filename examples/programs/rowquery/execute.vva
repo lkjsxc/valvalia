@@ -18,16 +18,16 @@ pub fn filtered<'a>(query: &Prepared, tables: &'a [Table], params: &[Cell], coun
     Ok(rows)
 }
 
-fn finish(query: &Prepared, params: &[Cell], rows: &mut Rows, counts: &mut Counts, reused: bool) -> Result<String, Error> {
+fn finish<S: order::Sorter>(sorter: &mut S, query: &Prepared, params: &[Cell], rows: &mut Rows, counts: &mut Counts, reused: bool) -> Result<String, Error> {
     if query.plan.distinct { group::unique(rows, &query.plan.slots); }
     counts.visible = rows.len();
-    order::sort(rows, &query.plan.keys);
-    let mut body = output::render(&query.plan, rows, params)?;
+    let indices = sorter.page(rows, &query.plan, counts)?;
+    let mut body = output::render(&query.plan, rows, &indices, params)?;
     body.push_str(&explain::footer(query, counts, reused));
     Ok(body)
 }
 
-pub fn execute(query: &Prepared, tables: &[Table], params: &[Cell], reused: bool) -> Result<String, Error> {
+pub fn execute<S: order::Sorter>(sorter: &mut S, query: &Prepared, tables: &[Table], params: &[Cell], reused: bool) -> Result<String, Error> {
     let mut counts = Counts::default();
     let mut rows = filtered(query, tables, params, &mut counts)?;
     let r = &query.plan.reduction;
@@ -36,7 +36,7 @@ pub fn execute(query: &Prepared, tables: &[Table], params: &[Cell], reused: bool
         let groups = group::summarize(r, &rows, missing, query.split)?;
         counts.groups = groups.len();
         let mut reduced = group::visible(r, &groups, params);
-        return finish(query, params, &mut reduced, &mut counts, reused);
+        return finish(sorter, query, params, &mut reduced, &mut counts, reused);
     }
-    finish(query, params, &mut rows, &mut counts, reused)
+    finish(sorter, query, params, &mut rows, &mut counts, reused)
 }

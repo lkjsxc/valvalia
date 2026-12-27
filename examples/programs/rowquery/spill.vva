@@ -1,0 +1,41 @@
+//! One tab-separated request per line on stdin.
+mod error;
+mod value;
+mod source;
+mod table;
+mod csv;
+mod load;
+mod tokens;
+mod parse;
+mod expr;
+mod plan;
+mod bind;
+mod scan;
+mod join;
+mod order;
+mod group;
+mod output;
+mod project;
+mod execute;
+mod parameter;
+mod prepare;
+mod explain;
+
+mod session;
+mod runs;
+
+pub fn main(tables: ReadDirectory, input: Stdin, mut out: Stdout, threads: Threads, scratch: TemporaryFiles, mut options: Arguments) {
+    let args = options.args();
+    if args.len() == 1 {
+        if let Ok(s) = std::str::from_utf8(&args[0]) {
+            if let Ok(size) = s.parse::<usize>() {
+                if size > 0 && size <= 128 {
+                    let mut sorter = runs::External { scratch, size };
+                    session::run(&mut sorter, tables, input, out);
+                    return;
+                }
+            }
+        }
+    }
+    out.write(b"!\trun_size\t0\n");
+}
