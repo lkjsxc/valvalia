@@ -651,3 +651,14 @@ not authenticate a hostile file. Use RECEIPT for live readers.
 host. Checkpoint 37 rejects a direct 5-of-4 call, traps a counted replay
 on the result clause, and checks zero and one pending. An ahead file
 gets a normal input error before either arm starts.
+
+## Retain batches for a lagging follower
+
+Before opening a replicated writer, optionally set `pin` to one follower's
+last applied ID as eight big-endian bytes. PULL1 can then replay the last
+32 rotated frames after that ID plus the live suffix. A missing predecessor,
+restart, or combined count or size over the existing transfer limits falls
+back to the checkpoint plus suffix. The extra window is process-local,
+bounded by 32 times MAX_FRAME and available to all matching readers.
+It never blocks rotation. TOUCHES and WATCH still use the checkpoint
+boundary. Checkpoint 38 tests the oldest serviceable cursor and one before it.

@@ -927,6 +927,11 @@ def contracts(suite):
     exercise(suite)
 
 
+def retained(suite):
+    from retained import retained as exercise
+    exercise(suite)
+
+
 SAMPLE = {"2.length", "2.unsettled", "6.packet"}
 CASES = [
     "carry pipeline capacity framing",  # 1
@@ -966,6 +971,7 @@ CASES = [
     "workers alias",  # 35
     "reopen seal",  # 36
     "pre post",  # 37
+    "rotation",  # 38
 ]
 
 
@@ -1028,6 +1034,7 @@ STAGES = [
     overlap,
     sealed_ticket,
     contracts,
+    retained,
 ]
 
 

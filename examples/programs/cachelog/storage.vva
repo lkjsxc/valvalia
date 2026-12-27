@@ -10,6 +10,8 @@ pub struct Storage {
     pub log: File,
     lock: File,
     pub records: Vec<Record>,
+    pin: Option<u64>,
+    pub retained: Vec<Record>,
     pub last: u64,
     pub generation: u64,
     pub base: u64,
@@ -45,12 +47,34 @@ impl Storage {
         let budget = crate::rotation::load(&mut root)?;
         let quota = crate::quota::read(&mut root)?;
         let stream = crate::identity::configure(&mut root, replica)?;
+        let pin = if replica || stream == 0 { None } else {
+            match crate::files::load(&mut root, "pin", 8)? {
+                Some(bytes) => {
+                    let mut pos = 0usize;
+                    Some(crate::binary::wide(&bytes, &mut pos)?)
+                }
+                None => None,
+            }
+        };
         let log = io(root.open_append("tail"), "tail-open", 0)?;
         io(root.sync(), "directory-sync", 0)?;
         Ok(Storage {
             stream, replica, outcome: "idle".to_string(), quota, budget, base: 0, snapshot: Vec::new(),
-            root, log, lock, generation: 0, records: Vec::new(), last: 0, end: 0, uncertain: false,
+            pin, retained: Vec::new(), root, log, lock, generation: 0, records: Vec::new(), last: 0, end: 0, uncertain: false,
         })
+    }
+
+    // Keep only the contiguous suffix after the pin, for this process.
+    // Rotation and writer progress never depend on a reader.
+    pub fn retain_rotation(&mut self) {
+        if let Some(pin) = self.pin {
+            for row in &self.records {
+                if row.id > pin && row.id > self.base {
+                    if self.retained.len() == 32 { self.retained.remove(0); }
+                    self.retained.push(row.clone());
+                }
+            }
+        }
     }
 
     pub fn remember(&mut self, record: Record) {
