@@ -1,0 +1,4 @@
+// expect: value 3
+// witness: {}
+fn name(s: &'static str, b: bool) -> &'static str { if b { s } else { "" } }
+pub fn probe() -> usize { name("abc", true).len() }

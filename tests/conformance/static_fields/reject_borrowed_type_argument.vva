@@ -1,0 +1,9 @@
+// expect: reject E_UNSUPPORTED 4
+// witness: {"rustCode":"E0597"}
+struct Both<'a, T> { direct: T, other: &'a T }
+fn use_both<'a>(x: Both<'a, &'static str>) -> usize { x.direct.len() + x.other.len() }
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    let slice = text.as_str();
+    use_both(Both { direct: "", other: &slice })
+}

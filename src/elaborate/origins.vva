@@ -26,6 +26,7 @@ enum LeafPurpose {
     Outputs,
     Inputs,
     Regions,
+    StoredPromises,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BorrowAccess {
@@ -270,13 +271,14 @@ impl Compiler<'_> {
     // An explicitly written field promise is independent of the generic
     // parameters and Self of whatever function happens to construct it.
     pub(super) fn stored_regions(&self, syntax: usize, concrete: usize) -> Vec<RegionLeaf> {
-        let (leaves, exchanged) = self.walk_with_environment(syntax, concrete, LeafPurpose::Regions,
+        let (leaves, exchanged) = self.walk_with_environment(syntax, concrete, LeafPurpose::StoredPromises,
             Environment::default(), BTreeSet::new());
         region_labels(if exchanged { join_occurrences(leaves) } else { leaves })
     }
 
     fn walk_with_environment(&self, syntax: usize, concrete: usize, purpose: LeafPurpose,
         root: Environment, parameters: BTreeSet<String>) -> (Vec<Leaf>, bool) {
+        let all_regions = matches!(purpose, LeafPurpose::Regions | LeafPurpose::StoredPromises);
         let root_ty = concrete;
         let mut visited: BTreeMap<(usize, usize, Vec<ir::Projection>), Vec<usize>> = BTreeMap::new();
         let mut exchanged = false;
@@ -306,7 +308,7 @@ impl Compiler<'_> {
             if let Some(name) = super::opaque::result_lifetime(self.source, syntax) {
                 let label = lifetime(self.source, &environments, environment, &name, syntax, 0);
                 for (relative, mutable) in crate::check::reference_paths(&self.types, concrete) {
-                    if borrowed && mutable && purpose != LeafPurpose::Regions { continue; }
+                    if borrowed && mutable && !all_regions { continue; }
                     let mut leaf_path = path.clone(); leaf_path.extend_from_slice(&relative);
                     result.push(Leaf { borrowed, mutable_storage: access == BorrowAccess::Mutable,
                         path: leaf_path, label: label.clone(), transport: false, mutable });
@@ -318,7 +320,7 @@ impl Compiler<'_> {
                 Projected::Unknown => (syntax, environment),
                 Projected::Family(name) => {
                     for (relative, mutable) in crate::check::reference_paths(&self.types, concrete) {
-                        if borrowed && mutable && purpose != LeafPurpose::Regions { continue; }
+                        if borrowed && mutable && !all_regions { continue; }
                         let mut leaf_path = path.clone();
                         leaf_path.extend_from_slice(&relative);
                         result.push(Leaf { borrowed, mutable_storage: access == BorrowAccess::Mutable, path: leaf_path,
@@ -331,7 +333,7 @@ impl Compiler<'_> {
             if let Some(name) = self.suspended_region(syntax) {
                 let label = lifetime(self.source, &environments, environment, &name, syntax, 0);
                 for (relative, mutable, nested) in self.view_leaves(concrete) {
-                    if nested && purpose == LeafPurpose::Outputs || borrowed && mutable && purpose != LeafPurpose::Regions { continue; }
+                    if nested && purpose == LeafPurpose::Outputs || borrowed && mutable && !all_regions { continue; }
                     let mut leaf_path = path.clone();
                     leaf_path.extend_from_slice(&relative);
                     result.push(Leaf { borrowed: borrowed || nested, mutable_storage: access == BorrowAccess::Mutable,
@@ -349,7 +351,13 @@ impl Compiler<'_> {
                     ir::TypeKind::Ref { inner, mutable },
                 ) => {
                     let label = lifetime(self.source, &environments, environment, name, syntax, 0);
-                    if !borrowed || !mutable || purpose == LeafPurpose::Regions {
+                    // Behind a borrow, a static reference written on a field
+                    // is checked at that field's own declaration. A type
+                    // argument substituted from our declaration returns to
+                    // environment zero and still needs a stored position here.
+                    let inherited = purpose == LeafPurpose::StoredPromises && borrowed
+                        && environment != 0usize && name == "'static";
+                    if !inherited && (!borrowed || !mutable || all_regions) {
                         result.push(Leaf {
                             borrowed,
                             mutable_storage: access == BorrowAccess::Mutable,
@@ -401,7 +409,7 @@ impl Compiler<'_> {
                 {
                     for (relative, mutable) in crate::check::reference_paths(&self.types, concrete)
                     {
-                        if borrowed && mutable && purpose != LeafPurpose::Regions {
+                        if borrowed && mutable && !all_regions {
                             continue;
                         }
                         let mut leaf_path = path.clone();
@@ -422,7 +430,7 @@ impl Compiler<'_> {
                 {
                     for (relative, mutable) in crate::check::reference_paths(&self.types, concrete)
                     {
-                        if borrowed && mutable && purpose != LeafPurpose::Regions {
+                        if borrowed && mutable && !all_regions {
                             continue;
                         }
                         let mut leaf_path = path.clone();

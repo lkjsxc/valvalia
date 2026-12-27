@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+struct S { n: &'static str }
+fn name(s: &'static S) -> &'static str { s.n }
+pub fn probe() -> usize {
+    let row = S { n: "abc" };
+    name(&row).len()
+}

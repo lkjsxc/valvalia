@@ -1,0 +1,6 @@
+// expect: value 3
+// witness: {}
+struct S { n: usize }
+fn name(s: &'static S) -> &'static usize { &s.n }
+static ROW: S = S { n: 3 };
+pub fn probe() -> usize { *name(&ROW) }

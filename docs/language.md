@@ -1386,6 +1386,14 @@ fn need(s: &str, token: &'static str) -> Result<(), Fault> {
 A derived `Default` gives a `&'static str` field
 [the empty literal](../tests/conformance/static_fields/default.vva).
 
+Given `struct S { n: &'static str }`, a function can return `s.n` as
+`&'static str` through either [`&S`](../tests/conformance/static_fields/borrowed_record_field.vva)
+or [`&'static S`](../tests/conformance/static_fields/record_field.vva).
+The latter also requires [the record itself](../tests/conformance/static_fields/reject_local_record.vva)
+to live for `'static`. When the field has a
+[shorter lifetime](../tests/conformance/static_fields/reject_record_field.vva),
+reading it through `&S` cannot extend it to `'static`.
+
 A static reference can also occur inside a tuple, variant, array, box or
 collection. For example, `Vec<(usize, &'static str)>` requires the second
 component of each element to be static. The vector itself may be local.
