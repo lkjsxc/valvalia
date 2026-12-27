@@ -147,3 +147,16 @@ def resolvers(suite, tree):
         f.docs[i].travel()
         f.update(i)
     f.run(suite)
+
+
+def cursor(suite, tree):
+    f = Family(tree, {"a": "雪β\n"})
+    f.open("a")
+    f.docs[1].batch([(3, 3, "😀")])
+    f.update(1)
+    for i, prefix in enumerate(("", "雪", "雪😀", f.docs[1].text)):
+        def offsets(text):
+            return f"{len(text.encode())} {len(text.encode('utf-16-le'))//2}"
+        f.check(f"cursor 1 1 {i}", offsets(prefix) + " " + offsets(f.docs[1].text))
+    f.check("cursor 1 1 4", "cursor run 4", True)
+    f.run(suite)

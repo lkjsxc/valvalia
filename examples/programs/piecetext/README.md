@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 32
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 32
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 33
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 33
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -547,3 +547,7 @@ start then end and reject intersections. A seam admits an empty insertion.
 `prefer ID VERSION left|right|stop` stores a per-document choice for
 `merge ID VERSION BASE LEFT RIGHT`. An explicit final choice overrides it
 for one merge. Preferences last until close or reopen and are never saved.
+
+`cursor ID VERSION N` pauses a borrowed iterator after N piece runs,
+then resumes it. Both positions are absolute byte and UTF-16 unit counts,
+including line endings. A missing run reports `run N`.

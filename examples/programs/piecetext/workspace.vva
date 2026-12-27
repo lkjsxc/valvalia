@@ -197,6 +197,7 @@ impl Space {
             "import" if n == 4 => crate::patch::read(&mut self.docs[i], source, w[3]),
             "pause" if n >= 5 => crate::ticket::pause(&self.docs[i], dest, w),
             "continue" if n == 4 => crate::ticket::resume(&mut self.docs[i], dest, w[3]),
+            "cursor" if n == 4 => crate::runs::inspect(&self.docs[i], number(w, 3)?),
             "sparse" if n == 4 => crate::hunks::review(&self.docs[i], dest, w),
             "hunks" if n == 4 || n == 5 => crate::hunks::review(&self.docs[i], dest, w),
             "preview" if n == 6 => crate::hunks::review(&self.docs[i], dest, w),

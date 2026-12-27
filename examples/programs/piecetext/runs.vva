@@ -74,3 +74,35 @@ pub fn clip(dest: &mut Document, a: &Document, b: &Document) -> Result<String, F
     }
     Ok(result)
 }
+
+// Keep the borrow on the frozen run descriptors while the reviewer pauses.
+struct Cursor<'a> {
+    pending: core::slice::Iter<'a, Span>,
+    seen: usize,
+    bytes: usize,
+    units: usize,
+}
+
+fn remaining<'a>(runs: &'a [Span]) -> core::slice::Iter<'a, Span> { runs.iter() }
+
+impl<'a> Cursor<'a> {
+    fn advance(&mut self, doc: &Document, limit: usize) {
+        while self.seen < limit {
+            let Some(run) = self.pending.next() else { break; };
+            let data = doc.bytes(*run);
+            self.bytes += data.len();
+            for b in data { self.units += crate::utf8::units(*b); }
+            self.seen += 1;
+        }
+    }
+}
+
+pub fn inspect(doc: &Document, pause: usize) -> Result<String, Fault> {
+    let runs = doc.runs(0, doc.size());
+    if pause > runs.len() { return Err(Fault { reason: "run", at: pause }); }
+    let mut state = Cursor { pending: remaining(&runs), seen: 0, bytes: 0, units: 0 };
+    state.advance(doc, pause);
+    let first = format!("{} {}", state.bytes, state.units);
+    state.advance(doc, runs.len());
+    Ok(format!("{first} {} {}", state.bytes, state.units))
+}
