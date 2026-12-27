@@ -8,6 +8,7 @@ mod budget;
 mod generation;
 mod rebase;
 mod ticket;
+mod lsp;
 mod hunks;
 mod line_diff;
 mod multi;

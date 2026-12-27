@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 23
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 23
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 24
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 24
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -482,3 +482,21 @@ revision and index count, followed by those u32 indices and length-prefixed
 name, base bytes and head bytes. A final little-endian Adler-32 covers all
 preceding bytes. Retaining both texts lets the reader check exact content
 after storage remapping. Review files contain private document content.
+
+### 24. Versioned LSP workspace edits
+
+`lsp NAME` reads a raw UTF-8 WorkspaceEdit object from the source grant
+(up to 131072 bytes). Use the following field order. The bounded subset
+takes 1–4 distinct open documents, 1–64 edits per document, exact unsigned
+versions up to 2147483647 and literal `file:///BASENAME` URIs.
+
+```json
+{"documentChanges":[{"textDocument":{"uri":"file:///a","version":0},"edits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"newText":"😀"}]}]}
+```
+
+All UTF-16 positions refer to the frozen input. Ranges may arrive in any
+order. Equal starts, overlaps, split scalars, out-of-bounds positions,
+duplicate destinations, null versions and resource operations refuse the
+whole request. One success returns total live bytes and advances each
+affected version once. Undo each document separately. This command has
+no JSON-RPC or Content-Length envelope.

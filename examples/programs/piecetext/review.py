@@ -666,3 +666,69 @@ def resume_review(suite, tree):
                   ["ok 1", "err continue ticket 0", "err continue ticket 24", "ok 5",
                    "ok " + encoded(b"A\nB\nY"), "ok 1", "err continue ticket 4",
                    "ok " + encoded(before), "ok 3", "ok " + encoded(after)])
+
+
+def workspace_edits(suite, tree):
+    import copy
+    import json
+    from check import positions
+
+    def edit(line, start, end, text):
+        return {"range": {"start": {"line": line, "character": start},
+                          "end": {"line": line, "character": end}}, "newText": text}
+
+    def event(name, edits):
+        return {"textDocument": {"uri": "file:///" + name, "version": 1}, "edits": edits}
+
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        src, out = Path(folder) / "inputs", Path(folder) / "out"
+        src.mkdir()
+        out.mkdir()
+        f = Family(tree, {"a": "Q😀R\r\n雪!", "b": "😀beta\nend"})
+        for i, name in enumerate("ab", 1):
+            (src / name).write_text(f.files[name])
+            f.open(name)
+            f.docs[i].mark("all", 0, "L", len(f.files[name].encode()), "R")
+            f.update(i)
+        events = [event("a", [edit(1, 1, 2, "😀"), edit(0, 0, 1, "big"), edit(0, 3, 4, "R!<")]),
+                  event("b", [edit(0, 0, 2, "x"), edit(0, 2, 6, "🪐")])]
+        for kind, fault in [("version", "version 0"), ("unknown", "uri 1"),
+                            ("duplicate", "duplicate 1"), ("surrogate", "position 1"),
+                            ("overlap", "overlap 4"), ("extra", None)]:
+            bad = copy.deepcopy(events)
+            second = bad[1]
+            if kind == "version":
+                second["textDocument"]["version"] = 0
+            elif kind == "unknown":
+                second["textDocument"]["uri"] = "file:///c"
+            elif kind == "duplicate":
+                bad[1] = bad[0]
+            elif kind == "surrogate":
+                second["edits"] = [edit(0, 1, 2, "x")]
+            elif kind == "overlap":
+                second["edits"] = [edit(0, 0, 4, "X"), edit(0, 2, 6, "Y")]
+            data = json.dumps({"documentChanges": bad}).encode()
+            if kind == "extra":
+                fault = f"json {len(data)}"
+                data += b"{}"
+            (src / kind).write_bytes(data)
+            f.check("lsp " + kind, "lsp " + fault, True)
+        wire = json.dumps({"documentChanges": events}, indent=1).encode()
+        (src / "valid").write_bytes(wire)
+        for i, row in enumerate(json.loads(wire)["documentChanges"], 1):
+            doc = f.docs[i]
+            table = {value: key for key, value in positions(doc.text).items()}
+            batch = []
+            for item in row["edits"]:
+                points = [item["range"][k] for k in ("start", "end")]
+                a, b = [table[p["line"], p["character"]] for p in points]
+                batch.append((a, b, item["newText"]))
+            doc.batch(sorted(batch))
+            f.version[i] += 1
+        assert f.docs[1].text == "big😀R!<\r\n雪😀" and f.docs[2].text == "x🪐\nend"
+        f.check("lsp valid", sum(len(doc.text.encode()) for doc in f.docs.values()))
+        f.check("lsp valid", "lsp version 1", True)
+        for i in (2, 1):
+            f.docs[i].travel()
+            f.update(i)
+        suite.run(src, out, script(f.commands), f.expected)
