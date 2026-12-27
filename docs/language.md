@@ -3474,6 +3474,8 @@ counted loop as `for x in &mut xs`, so such loops
 If a variable declared before the loop could keep an item, the loop calls `next`
 instead, so [an item may outlive its pass](../tests/conformance/taken/kept_for.vva).
 That variable may [name the lifetime](../tests/conformance/taken/kept_named.vva) of the items.
+Where the item's type names the borrow of the receiver itself, as `type Out = &'b mut T` for
+`&'b mut Rows<'a>`, the item [keeps the receiver lent](../tests/conformance/taken/reject_receiver_region.vva).
 You can write such an iterator yourself. Keep the rest in a field of type
 `Option<&'a mut [T]>`, take it, split it, and put one part back:
 

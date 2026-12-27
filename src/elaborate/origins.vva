@@ -1217,6 +1217,20 @@ impl Compiler<'_> {
         Ok(Some(leaves))
     }
 
+    /// Whether an input is itself a view of the region that the implementation gives to
+    /// this associated type, as `&'b mut self` is for `type Out = &'b T`. The result then
+    /// keeps that input lent, wherever it comes from.
+    fn lent_region(&self, source_index: usize, source: &a::Function, locals: &[ir::Local], result: usize, output: &Leaf) -> bool {
+        let defined = self.defined_label(source_index, source, result, output);
+        if matches!(defined, Label::Parameter(_, _) | Label::Associated(_, _)) { return false; }
+        for (index, parameter) in source.params.iter().enumerate() {
+            for input in self.signature_leaves(source, source_index, parameter.ty, locals[index].ty, true) {
+                if self.return_label_matches(source_index, &input.label, &defined) { return true; }
+            }
+        }
+        false
+    }
+
     /// Whether the result has views and each of them is written as static.
     pub(super) fn static_leaves(&self, source_index: usize, source: &a::Function, result: usize) -> bool {
         let outputs = self.signature_leaves(source, source_index, source.result, result, false);
@@ -1582,7 +1596,7 @@ impl Compiler<'_> {
                             origin: ir::LeafOrigin::Taken(slot) });
                     }
                 }
-                let slot = if leaf.mutable && matching.is_empty() && !elided {
+                let slot = if leaf.mutable && matching.is_empty() && !elided && !self.lent_region(source_index, source, locals, result, &leaf) {
                     self.taken_slot(source_index, source, locals, result, &leaf)
                 } else { None };
                 if let Some(slot) = slot {

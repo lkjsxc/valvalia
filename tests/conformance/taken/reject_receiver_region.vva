@@ -1,0 +1,22 @@
+// expect: reject E_BORROW
+// The associated type names the region of the borrow of the receiver, so the first exclusive
+// result keeps the receiver lent, although the body takes it from the longer region.
+struct Keys<'a> { rest: Option<&'a mut [usize]> }
+trait Step { type Out; fn step(self) -> Self::Out; }
+impl<'b, 'a> Step for &'b mut Keys<'a> {
+    type Out = Option<&'b mut usize>;
+    fn step(self) -> Self::Out {
+        let Some(rest) = self.rest.take() else { return None; };
+        let (head, tail) = rest.split_at_mut(1);
+        self.rest = Some(tail);
+        Some(&mut head[0])
+    }
+}
+pub fn probe() -> usize {
+    let mut v = [1usize, 2];
+    let mut keys = Keys { rest: Some(&mut v) };
+    let first = (&mut keys).step();
+    let second = (&mut keys).step();
+    *first.unwrap() + *second.unwrap()
+}
+// diagnostic: 19:19: E_BORROW keys conflicts with exclusive borrow held by first::Some.0 (created at 18:18)
