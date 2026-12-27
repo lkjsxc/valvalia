@@ -163,3 +163,58 @@ def origins(here, target, compiler, emit, engine, timeout, invoke):
             path.write_text(text.replace("source 9 1", suffix))
             compare(invoke(root, ["league"]), ["E campaign 0 source"])
         print("three tied slots, distinct and identical tracks, three malformed bindings refused")
+
+
+def lost_reply(here, target, compiler, emit, engine, timeout, invoke):
+    from publication_check import interrupted, probes, season_args
+    from subprocess import run
+
+    for mutant in (False, True):
+        with TemporaryDirectory(dir=target) as temp:
+            root = Path(temp)
+            probes(here, root)
+            if mutant:
+                path = root / "transfer.vva"
+                old = "if prior.origin == Some(key)"
+                assert path.read_text().count(old) == 1
+                path.write_text(path.read_text().replace(old, "if prior.id == slot"))
+            args = season_args(root, compiler, emit(root, "season.vva"), engine)
+
+            def call(folder, commands):
+                assert folder == root
+                return run(args, input="\n".join(commands) + "\n", check=True, timeout=timeout,
+                           capture_output=True, text=True).stdout.splitlines()
+
+            (root / "pack").write_text(SOURCE)
+            guest = root / "guest.campaign"
+            guest.write_text(saved(RUNS[:1])[0])
+            compare(call(root, ["begin"]), ["open 11"])
+            cut = root / "cut6"
+            cut.touch()
+            with interrupted(root, args, "rebuild 1 1 7\n", timeout):
+                assert (root / "campaign").read_text() == image(RUNS[:1], [(7, 1)])
+            cut.unlink()
+            model = League()
+            model.admit(1, 7, 1, RUNS[0])
+            model.check(root, call)
+            # Same slot is the nearby control for both implementations.
+            for slot in (1, 2):
+                want = model.admit(slot, 7, 1, RUNS[0])
+                got = call(root, [f"rebuild {slot} 1 7"])
+                try:
+                    compare(got, [want])
+                except AssertionError as error:
+                    assert mutant and slot == 2 and error.args == ((0, "rebuilt 2", "duplicate 1"),)
+                    assert (root / "campaign").read_text() == image([RUNS[0]] * 2, [(7, 1)] * 2)
+                    compare(call(root, ["league"]), ["E campaign 0 source"])
+                    print("slot-only retry wrote two awards, expected duplicate 1, got rebuilt 2")
+                    break
+                model.check(root, call)
+            else:
+                assert not mutant, "slot-only mutant survived"
+                guest.write_text(saved([RUNS[1]])[0])
+                for campaign in (7, 8):
+                    want = model.admit(2, campaign, 1, RUNS[1])
+                    compare(call(root, [f"rebuild 2 1 {campaign}"]), [want])
+                    model.check(root, call)
+                print("killed after rename, duplicate 1, changed track refused, two distinct ties")

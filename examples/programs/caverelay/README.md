@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 38` with `--stage N`. Each stage includes the three frozen
+replace `--through 39` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 38
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 39
 done
 ```
 
@@ -674,3 +674,15 @@ The sealed value binds both tracks and the score to one validated read.
 Pending, empty and unfinished games cannot earn awards. Stage 37 fails
 directory sync at publication and again at reopen, checks that the peer
 receives no status or award, and reopens successfully to verify the win.
+
+### Lost import reply
+
+Run the focused check with `--stage 39` on both engines. It stops a private
+season process at a Unix socket barrier after rename and before directory
+sync. A new process reads the row, retries at another free slot and
+checks the original slot and unchanged standings. A slot-only lookup
+writes two rows in this test. The test also changes one track without
+changing the score. On actual storage loss before directory sync either
+complete image may survive. If the old one survives, use its next free
+slot. After a sync error reopen and retry before relying on the reply.
+The separate loss model in stage 20 covers disappearing names and bytes.
