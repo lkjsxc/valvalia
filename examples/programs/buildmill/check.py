@@ -1281,7 +1281,7 @@ class Suite:
         log.write(b"scanned\n");
         let mut ack = [0u8; 1];
         assert_eq!(gate.read(&mut ack).unwrap(), 1);
-        sources.recheck(src)?;"""))
+        sources.recheck(src)?;""", 1))
             if mutant:
                 build = dest / "source.vva"
                 guard = "live != rule.bytes"
@@ -2223,6 +2223,108 @@ fn barrier(work: &mut Directory, point: u8) {
         self.reset()
 
 
+    def pair_records(self, generation, rows, outputs):
+        assert (self.work / "current").read_bytes() == (self.work / f"sealed{generation}").read_bytes() == bytes([generation])
+        assert snapshot(self.active("files")) == outputs
+        jobs = {"object": "unit", "second": "other", "bundle": "link"}
+
+        def field(data):
+            return len(data).to_bytes(4, "little") + data
+
+        records = {}
+        for output, inputs in rows.items():
+            order = len(inputs).to_bytes(4, "little")
+            for path in inputs:
+                identity = "@" + jobs[path] if path in jobs else path
+                data = outputs[path] if path in jobs else (self.src / path).read_bytes()
+                order += field(identity.encode()) + field(data)
+            body = b"MILL03\x02" + field(output.encode()) + field(b"") + field(order) + field(b"") + field(outputs[output])
+            records[jobs[output]] = body + zlib.adler32(body).to_bytes(4, "little")
+        assert snapshot(self.active("cache")) == records
+
+    def pair_recovery(self):
+        import fcntl
+        self.pair_setup()
+        direct = self.pair_program("reopen")
+        paused = self.pair_program("synced", ("build.vva", "        if sources.rule_count() > 0 { sources.recheck(src)?; }"))
+        self.put("other.d", b"second: other.c #")
+        self.pair_log(direct, b"input dep-syntax 17 other.d\n")
+        assert snapshot(self.work) == {"writer": b""}
+        self.pair_source("b.h")
+        self.pair_log(direct, b"run other cold\nrun unit cold\nrun link cold\ngeneration 1\n")
+        old, outputs, _ = self.pair_oracle()
+        self.pair_records(1, old, outputs)
+        self.passed()
+        self.pair_source("a.h")
+        with (self.work / "sealed1").open("rb") as gate, self.pair_start(paused, gate) as proc:
+            try:
+                assert (self.work / "pending").read_bytes() == (self.work / "sealed2").read_bytes() == b"\x02"
+                assert (self.work / "files2/bundle").read_bytes() == b"LHRHA"
+                self.pair_records(1, old, outputs)
+            finally:
+                proc.kill()
+                proc.wait(timeout=TIMEOUT)
+            assert proc.returncode == -9 and not proc.stdout.read()
+        self.pair_records(1, old, outputs)
+        self.passed()
+        # Distinguish a malformed ownership marker from lost pending name.
+        original = self.work
+        for case in ("damaged", "loss"):
+            self.work = self.root / ("paired-" + case)
+            shutil.copytree(original, self.work)
+            if case == "damaged":
+                (self.work / "claim2").write_bytes(b"\x01")
+                self.pair_log(direct, b"error claim 2\n")
+                self.pair_records(1, old, outputs)
+            else:
+                (self.work / "pending").unlink()
+                self.pair_source("c.h")
+                self.pair_log(direct, b"run other inputs\nhit unit exact\nrun link inputs\ngeneration 2\n")
+                self.pair_records(2, *self.pair_oracle(old)[:2])
+            self.passed()
+        self.work = original
+        # A shared input can also change during staging. Refuse at selection.
+        with (self.work / "sealed1").open("rb") as gate, self.pair_start(paused, gate) as proc:
+            try:
+                self.put("replacement", b"J")
+                (self.src / "replacement").replace(self.src / "shared.h")
+                fcntl.flock(gate, fcntl.LOCK_UN)
+                log, _ = proc.communicate(timeout=TIMEOUT)
+                assert proc.returncode == 0 and log == b"error changed-source 0\n", log
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        self.put("shared.h", b"H")
+        self.pair_records(1, old, outputs)
+        self.passed()
+        self.pair_source("a.h")
+        other = self.root / "competing"
+        shutil.copytree(self.src, other)
+        self.pair_source("c.h")
+        with (self.work / "sealed1").open("rb") as gate, self.pair_start(paused, gate) as proc:
+            try:
+                assert (self.work / "files2/bundle").read_bytes() == b"LHRHC"
+                self.src, saved = other, self.src
+                self.pair_log(direct, b"error busy 0\n")
+                self.src = saved
+                self.pair_records(1, old, outputs)
+                fcntl.flock(gate, fcntl.LOCK_UN)
+                log, _ = proc.communicate(timeout=TIMEOUT)
+                assert proc.returncode == 0 and log == b"run other inputs\nhit unit exact\nrun link inputs\ngeneration 2\n", log
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        new, wanted, dirty = self.pair_oracle(old)
+        assert dirty == {"other", "link"}
+        self.pair_records(2, new, wanted)
+        assert not list(self.work.glob("claim*")) and not (self.work / "pending").exists()
+        self.passed()
+        self.pair_log(direct, b"hit other exact\nhit unit exact\nhit link exact\ngeneration 2\n")
+        self.pair_records(2, new, wanted)
+        self.passed()
+        self.reset()
+
+
 # Group and ordinal identify legacy requests in their original local order.
 LEGACY = {
     1: dict(bundles=16), 2: dict(history=12, mutation=6), 3: dict(fragments=15),
@@ -2246,6 +2348,7 @@ LEGACY = {
     38: dict(interrupted_graph=6),
     39: dict(obligations=3),
     40: dict(paired=6),
+    41: dict(pair_recovery=7),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

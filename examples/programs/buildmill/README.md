@@ -618,3 +618,18 @@ cat "$demo/work/files1/bundle"
 The result is LHRH. Stage 40 switches an extra edge in other.d while
 bundle waits. GNU Make checks all outputs in a fresh tree. A length-only
 comparison incorrectly reports three hits after the swap.
+
+### Recheck before selection (41)
+
+The generated builder checks source and rule bytes again after syncing
+pending, before renaming it to current. A late change leaves the old
+selection and a claim. A fresh request recovers under the same writer
+lock. Keep inputs stable during that last comparison and rename. Changes
+reversed between reads remain undetectable.
+
+Stage 41 stops a process with a synced output, sealed graph and pending
+selector. Another request competes with the retry. The loser sees busy.
+The check reconstructs all selected records, including ordered names,
+bytes and checksums. A separate copy drops the unsynced pending directory
+entry, and another injects an invalid claim. The local filesystem and
+sync assumptions above apply. Only a process is killed.

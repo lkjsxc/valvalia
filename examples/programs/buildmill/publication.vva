@@ -104,6 +104,13 @@ pub fn publish(work: &mut Directory, current: usize, outputs: &[Artifact],
         Err(_) => return Err(fault("pending", 0)),
     }
     write(work, "pending", &encoded(next))?;
+    Ok(next)
+}
+
+// The caller still holds writer. A failed recheck leaves a durable claim
+// for the next generated request to reclaim, without moving current.
+pub fn select(work: &mut Directory, next: usize) -> Result<usize, Fault> {
+    let claim = format!("claim{}", next);
     work.rename("pending", "current").map_err(|_| fault("commit", 0))?;
     work.sync().map_err(|_| fault("commit-sync", next))?;
     work.remove(claim.as_str()).map_err(|_| fault("release", next))?;

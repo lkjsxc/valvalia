@@ -171,7 +171,9 @@ pub fn run_plan<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     let generation = if manifest.dry || (!trace.changed && cache::exact_set(work, current, staged.len())) {
         current
     } else {
-        publish(work, current, &staged, trace.history())?
+        let next = publish(work, current, &staged, trace.history())?;
+        if sources.rule_count() > 0 { sources.recheck(src)?; }
+        crate::publication::select(work, next)?
     };
     drop(writer);
     Ok(trace.complete(generation))
