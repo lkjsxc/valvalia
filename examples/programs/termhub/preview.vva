@@ -8,20 +8,20 @@ pub struct Row<'a> {
     pub frame: &'a Snapshot,
 }
 
-fn select<'a>(log: &'a History, first: usize, accept: &dyn Fn(u32) -> bool) -> Vec<Vec<Row<'a>>> {
+fn select<'a>(log: &'a History, first: usize, accept: &dyn Fn(&Snapshot) -> bool) -> Vec<Vec<Row<'a>>> {
     let base = log.count - log.entries.len() - log.cold.len();
     let cold: Vec<Row<'a>> = log.cold.iter().enumerate()
-        .filter(|pair| base + pair.0 + 1 >= first && accept(pair.1.frame.consumed))
+        .filter(|pair| base + pair.0 + 1 >= first && accept(&pair.1.frame))
         .map(|pair| Row { seq: base + pair.0 + 1, generation: pair.1.generation, frame: &pair.1.frame })
         .collect();
     let hot: Vec<Row<'a>> = log.entries.iter()
-        .filter(|e| e.seq >= first && accept(e.frame.consumed))
+        .filter(|e| e.seq >= first && accept(&e.frame))
         .map(|e| Row { seq: e.seq, generation: e.generation, frame: &e.frame })
         .collect();
     vec![cold, hot]
 }
 
-pub fn page(name: &str, log: &History, first: usize, accept: &dyn Fn(u32) -> bool,
+pub fn page(name: &str, log: &History, first: usize, accept: &dyn Fn(&Snapshot) -> bool,
             out: &mut Records) -> Option<()> {
     if first == 0 || first > log.count { return None; }
     let rows = select(log, first, accept);

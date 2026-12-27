@@ -30,6 +30,7 @@ mod sinks;
 mod segment;
 mod export;
 mod preview;
+mod predicate;
 mod delivery;
 mod cursors;
 mod recovery;

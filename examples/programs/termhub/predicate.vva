@@ -1,0 +1,19 @@
+use super::frame::Snapshot;
+
+// Persist only the language of the filter. Rebuild the callable on load.
+pub struct Predicate {
+    pub minimum: u32,
+    pub literal: String,
+    pub matches: Box<dyn Fn(&Snapshot) -> bool>,
+}
+
+pub fn create(minimum: u32, literal: String) -> Predicate {
+    let needle = literal.clone();
+    Predicate {
+        minimum,
+        literal,
+        matches: Box::new(move |frame| {
+            frame.consumed >= minimum && frame.text.contains(needle.as_str())
+        }),
+    }
+}

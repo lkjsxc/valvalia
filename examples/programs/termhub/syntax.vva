@@ -114,6 +114,13 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         if c.args.len() == 2 { number(c, 1, usize::MAX)?; }
         return literal(c, start);
     }
+    if v == "filter" {
+        arity(c, 2, 2)?;
+        group(c)?;
+        number(c, 1, u32::MAX as usize)?;
+        if c.data.is_empty() { return Ok(()); }
+        return literal(c, start);
+    }
     if v == "range" {
         arity(c, 3, 3)?;
         name(c, 0)?;

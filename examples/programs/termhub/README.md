@@ -18,11 +18,11 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 16
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 16
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 17
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 17
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 16.
+[The check](check.py) accepts a cumulative stage from 1 to 17.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -93,6 +93,9 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 16
 
 16. Decode filtered THR1 pages across the index boundary, lose nine
     frames and check the unresolved gap through rotation and restart.
+
+17. Change one of two overlapping [predicates](predicate.vva) during
+    delivery and repeat both offers across two process replacements.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -266,7 +269,7 @@ protection as the terminal. Unregistered viewers and retired targets are
 excluded when restoring marks. Focus, watches and recurring group thresholds are local
 to one process.
 
-A [segment](segment.vva) starts with HUB5 and two u32 words for payload
+A [segment](segment.vva) starts with HUB6 and two u32 words for payload
 length and its bitwise complement. A final u32 Adler-32 covers the payload.
 All payload counts and integers use u64, strings use byte count and UTF-8.
 All fields are little endian. One sealed and one pending segment of at most
@@ -339,3 +342,9 @@ predicate without offering or confirming them. Read the THR1 range reply
 and repeat at NEXT (the first qualifying frame that did not fit). FIRST
 must be in 1..latest. Missing ranges include all unknown sequences, even
 those that would have failed the filter. A gap can grow as frames expire.
+
+`filter READER MIN` replaces the threshold and an optional literal UTF-8
+payload of up to 256 bytes. The literal matches raw snapshot text including
+line markers. Empty payload clears the literal. The predicate takes effect
+on previews and new offers. It cannot withdraw a pending delivery or
+recover skipped frames. Journal access also exposes saved filter text.

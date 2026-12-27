@@ -231,3 +231,40 @@ def gaps(engine):
                 reader.confirm(c)
                 reader.pull(c, 18)
     print('9 lost including nonmatches, mixed views through gap, rollover to 10, gap-only ack', flush=True)
+
+
+def filters(engine):
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        grant = ['--grant', f'store={d}']
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('replay docs', ['open docs 1'])
+            publish(c, 1, 12)
+            c.expect('follow left docs 0 4', [])
+            c.expect('follow right docs 0 4', [])
+            c.expect('filter left 7', [], b'row ')
+            c.expect('filter right 8', [], '\x00界'.encode())
+            c.expect('filter left 0', ['syntax Literal 270'], b'x'*257)
+            c.expect('filter left 0', ['syntax Utf8 14'], b'\xff')
+            c.expect('pull left', [item(7), 'cursor left docs 7'])
+            c.expect('pull right', [item(8), 'cursor right docs 8'])
+            preview(c, 'left', 5, 11, 7, 8, 9, 10)
+            preview(c, 'right', 5, 12, 8, 9, 10, 11)
+        with channels(engine, ir, grant) as (c, _, _):
+            preview(c, 'left', 5, 11, 7, 8, 9, 10)
+            preview(c, 'right', 5, 12, 8, 9, 10, 11)
+            c.expect('filter left 10', [], b'row 11\0')
+            c.expect('pull left', [item(7), 'cursor left docs 7'])
+            preview(c, 'left', 5, 0, 11)
+        with channels(engine, ir, grant) as (c, _, _):
+            preview(c, 'left', 5, 0, 11)
+            preview(c, 'right', 5, 12, 8, 9, 10, 11)
+            for label, epoch, old, new in [('left', 1, 7, 11), ('right', 2, 8, 9)]:
+                c.expect('pull '+label, [item(old), f'cursor {label} docs {old}'])
+                c.expect(f'confirm {label} {epoch} {old}', [])
+                c.expect('pull '+label, [item(new), f'cursor {label} docs {new}'])
+            c.expect('filter left 0', [], b'x'*256)
+            preview(c, 'left', 5, 0)
+            c.expect('filter left 0', [])
+            preview(c, 'left', 5, 9, 5, 6, 7, 8)
+    print('owned filters through 2 restarts, pending 7 and 8 then 11 and 9, literal 256/257', flush=True)

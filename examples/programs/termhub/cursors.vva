@@ -12,8 +12,7 @@ struct Cursor {
     after: usize,
     pending: usize,
     confirmed: usize,
-    minimum: u32,
-    accepts: Box<dyn Fn(u32) -> bool>,
+    predicate: super::predicate::Predicate,
 }
 
 impl Cursor {
@@ -43,8 +42,8 @@ impl Readers {
             if cursor.label.as_str() == label { return None; }
         }
         self.high = self.high.checked_add(1)?;
-        self.cursors.push(Cursor { epoch: self.high, label: label.to_string(), key, after, minimum, pending: 0, confirmed: after,
-            accepts: Box::new(move |count| count >= minimum) });
+        self.cursors.push(Cursor { epoch: self.high, label: label.to_string(), key, after, pending: 0, confirmed: after,
+            predicate: super::predicate::create(minimum, String::new()) });
         Some(())
     }
 
@@ -90,12 +89,22 @@ impl Readers {
         None
     }
 
+    pub fn filter(&mut self, label: &str, minimum: u32, literal: &str) -> Option<()> {
+        for cursor in &mut self.cursors {
+            if cursor.label.as_str() == label {
+                cursor.predicate = super::predicate::create(minimum, literal.to_string());
+                return Some(());
+            }
+        }
+        None
+    }
+
     pub fn preview(&self, label: &str, first: usize, book: &Book, logs: &[History],
                    out: &mut Records) -> Option<()> {
         for c in &self.cursors {
             if c.label.as_str() != label { continue; }
             let session = book.session(c.key);
-            return super::preview::page(&session.name, &logs[session.slot], first, &*c.accepts, out);
+            return super::preview::page(&session.name, &logs[session.slot], first, &*c.predicate.matches, out);
         }
         None
     }
@@ -118,7 +127,7 @@ impl Readers {
                 while through < log.count {
                     through += 1;
                     let (_, frame) = log.retained(through)?;
-                    if (cursor.accepts)(frame.consumed) {
+                    if (cursor.predicate.matches)(frame) {
                         cursor.pending = through;
                         break;
                     }
@@ -150,7 +159,8 @@ impl Readers {
             w.number(after);
             w.number(pending);
             w.number(confirmed);
-            w.number(c.minimum as usize);
+            w.number(c.predicate.minimum as usize);
+            w.string(&c.predicate.literal);
         }
     }
 
@@ -170,8 +180,10 @@ impl Readers {
             let confirmed = r.limited(after)?;
             if pending != 0 && pending <= after { return None; }
             let minimum = r.limited(u32::MAX as usize)? as u32;
+            let literal = r.string(256)?;
             self.add(&label, key, after, minimum)?;
             let cursor = self.cursors.last_mut()?;
+            cursor.predicate = super::predicate::create(minimum, literal);
             cursor.epoch = epoch;
             cursor.pending = pending;
             cursor.confirmed = confirmed;
