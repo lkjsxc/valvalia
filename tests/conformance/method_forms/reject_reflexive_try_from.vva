@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+// Every type converts to itself already, as in Rust.
+struct Own(u8);
+impl TryFrom<Own> for Own { type Error = u8; fn try_from(value: Own) -> Result<Own, u8> { Ok(value) } }
+pub fn probe() -> usize { 0 }

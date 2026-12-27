@@ -15,8 +15,9 @@ pub trait From<T>: Sized {
 pub trait Into<T>: Sized {
     fn into(self) -> T;
 }
-/// Conversions that can fail. Rust also derives an infallible TryFrom from every
-/// Into; here that blanket would overlap the integer implementations below.
+/// Conversions that can fail. Rust derives an infallible TryFrom from every Into.
+/// Here that blanket would overlap the integer implementations below, so only
+/// its reflexive part is general: every type converts to itself.
 pub trait TryFrom<T>: Sized {
     type Error;
     fn try_from(value: T) -> crate::Result<Self, Self::Error>;
@@ -254,13 +255,9 @@ impl<T> AsRef<T> for Box<T> { fn as_ref(&self) -> &T { &**self } }
 impl<T> AsMut<T> for Box<T> { fn as_mut(&mut self) -> &mut T { &mut **self } }
 
 // Integer conversions between every pair of widths. The pairs with a lossless
-// From (and each type with itself) cannot fail, as in Rust. The others succeed
+// From cannot fail, as in Rust. The others succeed
 // when the cast keeps both the value and its sign. They are written out because
 // a macro for them took 125 MB more memory in every compilation.
-impl TryFrom<u8> for u8 {
-    type Error = Infallible;
-    fn try_from(value: u8) -> Result<u8, Infallible> { Ok(value as u8) }
-}
 impl TryFrom<u8> for u16 {
     type Error = Infallible;
     fn try_from(value: u8) -> Result<u16, Infallible> { Ok(value as u16) }
@@ -301,10 +298,6 @@ impl TryFrom<u8> for isize {
     type Error = Infallible;
     fn try_from(value: u8) -> Result<isize, Infallible> { Ok(value as isize) }
 }
-impl TryFrom<u16> for u16 {
-    type Error = Infallible;
-    fn try_from(value: u16) -> Result<u16, Infallible> { Ok(value as u16) }
-}
 impl TryFrom<u16> for u32 {
     type Error = Infallible;
     fn try_from(value: u16) -> Result<u32, Infallible> { Ok(value as u32) }
@@ -333,10 +326,6 @@ impl TryFrom<u16> for i128 {
     type Error = Infallible;
     fn try_from(value: u16) -> Result<i128, Infallible> { Ok(value as i128) }
 }
-impl TryFrom<u32> for u32 {
-    type Error = Infallible;
-    fn try_from(value: u32) -> Result<u32, Infallible> { Ok(value as u32) }
-}
 impl TryFrom<u32> for u64 {
     type Error = Infallible;
     fn try_from(value: u32) -> Result<u64, Infallible> { Ok(value as u64) }
@@ -353,10 +342,6 @@ impl TryFrom<u32> for i128 {
     type Error = Infallible;
     fn try_from(value: u32) -> Result<i128, Infallible> { Ok(value as i128) }
 }
-impl TryFrom<u64> for u64 {
-    type Error = Infallible;
-    fn try_from(value: u64) -> Result<u64, Infallible> { Ok(value as u64) }
-}
 impl TryFrom<u64> for u128 {
     type Error = Infallible;
     fn try_from(value: u64) -> Result<u128, Infallible> { Ok(value as u128) }
@@ -364,18 +349,6 @@ impl TryFrom<u64> for u128 {
 impl TryFrom<u64> for i128 {
     type Error = Infallible;
     fn try_from(value: u64) -> Result<i128, Infallible> { Ok(value as i128) }
-}
-impl TryFrom<u128> for u128 {
-    type Error = Infallible;
-    fn try_from(value: u128) -> Result<u128, Infallible> { Ok(value as u128) }
-}
-impl TryFrom<usize> for usize {
-    type Error = Infallible;
-    fn try_from(value: usize) -> Result<usize, Infallible> { Ok(value as usize) }
-}
-impl TryFrom<i8> for i8 {
-    type Error = Infallible;
-    fn try_from(value: i8) -> Result<i8, Infallible> { Ok(value as i8) }
 }
 impl TryFrom<i8> for i16 {
     type Error = Infallible;
@@ -397,10 +370,6 @@ impl TryFrom<i8> for isize {
     type Error = Infallible;
     fn try_from(value: i8) -> Result<isize, Infallible> { Ok(value as isize) }
 }
-impl TryFrom<i16> for i16 {
-    type Error = Infallible;
-    fn try_from(value: i16) -> Result<i16, Infallible> { Ok(value as i16) }
-}
 impl TryFrom<i16> for i32 {
     type Error = Infallible;
     fn try_from(value: i16) -> Result<i32, Infallible> { Ok(value as i32) }
@@ -417,10 +386,6 @@ impl TryFrom<i16> for isize {
     type Error = Infallible;
     fn try_from(value: i16) -> Result<isize, Infallible> { Ok(value as isize) }
 }
-impl TryFrom<i32> for i32 {
-    type Error = Infallible;
-    fn try_from(value: i32) -> Result<i32, Infallible> { Ok(value as i32) }
-}
 impl TryFrom<i32> for i64 {
     type Error = Infallible;
     fn try_from(value: i32) -> Result<i64, Infallible> { Ok(value as i64) }
@@ -429,21 +394,9 @@ impl TryFrom<i32> for i128 {
     type Error = Infallible;
     fn try_from(value: i32) -> Result<i128, Infallible> { Ok(value as i128) }
 }
-impl TryFrom<i64> for i64 {
-    type Error = Infallible;
-    fn try_from(value: i64) -> Result<i64, Infallible> { Ok(value as i64) }
-}
 impl TryFrom<i64> for i128 {
     type Error = Infallible;
     fn try_from(value: i64) -> Result<i128, Infallible> { Ok(value as i128) }
-}
-impl TryFrom<i128> for i128 {
-    type Error = Infallible;
-    fn try_from(value: i128) -> Result<i128, Infallible> { Ok(value as i128) }
-}
-impl TryFrom<isize> for isize {
-    type Error = Infallible;
-    fn try_from(value: isize) -> Result<isize, Infallible> { Ok(value as isize) }
 }
 impl TryFrom<u8> for i8 {
     type Error = TryFromIntError;
@@ -1142,14 +1095,9 @@ impl<T> From<T> for Option<T> { fn from(value: T) -> Option<T> { Option::Some(va
 impl<T> From<T> for Box<T> { fn from(value: T) -> Box<T> { Box::new(value) } }
 impl<T> From<crate::vec_deque::VecDeque<T>> for Vec<T> { fn from(value: crate::vec_deque::VecDeque<T>) -> Vec<T> { value.into_iter().collect() } }
 impl<T> From<crate::binary_heap::BinaryHeap<T>> for Vec<T> { fn from(value: crate::binary_heap::BinaryHeap<T>) -> Vec<T> { value.into_vec() } }
-// Every conversion that cannot fail is also one that can: the reflexive ones, and those into f64.
-impl TryFrom<bool> for bool { type Error = Infallible; fn try_from(value: bool) -> Result<bool, Infallible> { Ok(value) } }
-impl TryFrom<char> for char { type Error = Infallible; fn try_from(value: char) -> Result<char, Infallible> { Ok(value) } }
+// Every conversion that cannot fail is also one that can: each type into itself, and those into f64.
 impl TryFrom<u8> for char { type Error = Infallible; fn try_from(value: u8) -> Result<char, Infallible> { Ok(value as char) } }
-impl TryFrom<f32> for f32 { type Error = Infallible; fn try_from(value: f32) -> Result<f32, Infallible> { Ok(value) } }
-impl TryFrom<f64> for f64 { type Error = Infallible; fn try_from(value: f64) -> Result<f64, Infallible> { Ok(value) } }
-impl TryFrom<crate::String> for crate::String { type Error = Infallible; fn try_from(value: crate::String) -> Result<crate::String, Infallible> { Ok(value) } }
-impl<T> TryFrom<Vec<T>> for Vec<T> { type Error = Infallible; fn try_from(value: Vec<T>) -> Result<Vec<T>, Infallible> { Ok(value) } }
+impl<T> TryFrom<T> for T { type Error = Infallible; fn try_from(value: T) -> Result<T, Infallible> { Ok(value) } }
 impl<T, const N: usize> TryFrom<Vec<T>> for [T; N] {
     type Error = Vec<T>;
     fn try_from(value: Vec<T>) -> Result<[T; N], Vec<T>> { if value.len() == N { Ok(Vec::__valvalia_into_array(value)) } else { Err(value) } }

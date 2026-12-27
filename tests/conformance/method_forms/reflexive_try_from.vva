@@ -1,0 +1,29 @@
+// expect: value 61121426
+// Every type converts to itself, also one of the program, a box and a type
+// parameter. So a method under that bound comes before the one of the target.
+use std::convert::Infallible;
+struct Even(u32);
+impl TryFrom<u32> for Even {
+    type Error = String;
+    fn try_from(v: u32) -> Result<Even, String> { if v % 2 == 0 { Ok(Even(v)) } else { Err(String::from("odd")) } }
+}
+fn converts<T, U: TryFrom<T>>(value: T) -> bool { U::try_from(value).is_ok() }
+struct Target;
+impl Target { fn by_from(&self) -> usize { 2 } fn by_into(&self) -> usize { 3 } }
+trait ByFrom { fn by_from(&self) -> usize; }
+impl<X: TryFrom<X>> ByFrom for X { fn by_from(&self) -> usize { 5 } }
+trait ByInto { fn by_into(&self) -> usize; }
+impl<X: TryInto<X>> ByInto for X { fn by_into(&self) -> usize { 6 } }
+fn behind<T: std::ops::Deref<Target = Target>>(value: &T) -> usize { value.by_from() + value.by_into() }
+pub fn probe() -> usize {
+    let same: Result<u8, Infallible> = u8::try_from(5u8);
+    let lost: Result<u8, _> = u8::try_from(300i32);
+    let even: Result<Even, String> = 4u32.try_into();
+    let odd = Even::try_from(3u32);
+    let text: Result<String, Infallible> = String::try_from(String::from("ab"));
+    let pair: Result<[i32; 2], _> = vec![1, 2].try_into();
+    let again = Even::try_from(Even(6)).unwrap().0 as usize;
+    behind(&Box::new(Target)) + same.unwrap() as usize + lost.is_err() as usize * 10 + even.unwrap().0 as usize * 100
+        + odd.is_err() as usize * 1000 + text.unwrap().len() * 10000 + pair.is_ok() as usize * 100000
+        + converts::<Even, Even>(Even(1)) as usize * 1000000 + again * 10000000
+}

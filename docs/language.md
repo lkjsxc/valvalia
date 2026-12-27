@@ -306,8 +306,10 @@ matching `try_into`. All pairs of integer types convert: pairs with a lossless
 text names the direction as in rustc 1.101
 ([cases](../tests/conformance/library_slice5/integer_try_from.vva)). Rust also
 derives an infallible `TryFrom` from every `Into`. That blanket would overlap the
-integer implementations here, so a type with only `From` has no `try_into`.
-Conversions between `char` and integers with `try_from` are not provided.
+integer implementations here, so a type with only `From` has no `try_into`. Only
+[a type into itself](../tests/conformance/method_forms/reflexive_try_from.vva) is
+general, and a program [cannot write it again](../tests/conformance/method_forms/reject_reflexive_try_from.vva).
+`char` converts from `u32` and `u8` with `try_from`.
 
 The source operator family in `std::ops` provides these contracts:
 

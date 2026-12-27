@@ -1,8 +1,6 @@
-// expect: reject E_TYPE 10
-// witness: {"rustAccept":true}
-// The library declares less than Rust does. Rust has TryFrom<T> for every T, so
-// there the first implementation counts too and i32 selects it. The other one
-// must not be chosen here because the library leaves that out.
+// expect: value 2
+// Every type has TryFrom<T> for itself, so the first implementation counts too
+// and an untyped number is its i32.
 use std::ops::Add;
 struct Plain;
 struct Card<T>(T);
