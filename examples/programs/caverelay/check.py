@@ -245,6 +245,7 @@ CASES = {
     18: ("segments",), 19: ("writers",), 20: ("recovery",), 21: ("exchange",),
     22: ("league",), 23: ("brackets",), 24: ("transfers",), 25: ("selection",),
     26: ("sync_errors",),
+    27: ("interrupted_delivery",),
 }
 SAMPLE = ("rescue/no-mission", "rescue/demo-start", "rescue/limit40")
 
@@ -334,6 +335,9 @@ def execute(stage, name, engine):
     elif name == "sync_errors":
         from sync_check import sync_errors
         sync_errors(*common)
+    elif name == "interrupted_delivery":
+        from sync_check import interrupted_delivery
+        interrupted_delivery(*common)
     elif name == "selection":
         selection()
     else:

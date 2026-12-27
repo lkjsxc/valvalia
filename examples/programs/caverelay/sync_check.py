@@ -84,3 +84,34 @@ def sync_errors(here, target, compiler, emit, engine, timeout):
                         [pending if retry else done, reply, done, "closed"])
                 assert turn.read_text() == new and not stage.exists()
     print("file and directory errors, restart, exactly one successful receipt, mutant detected")
+
+
+def interrupted_delivery(here, target, compiler, emit, engine, timeout):
+    pending, done, reply, old, new = states()
+    with TemporaryDirectory(dir=target) as tmp:
+        root = Path(tmp)
+        (root / "pack").write_text(SOURCE)
+        turn = root / "turn"
+        for src in here.glob("*.vva"):
+            shutil.copyfile(src, root / src.name)
+        path = root / "duo.vva"
+        body = path.read_text()
+        marker = "                    send(&mut seat.peer, &answer)?;"
+        assert body.count(marker) == 1
+        # The unconditional return still rejects. Keep the borrowed row
+        # through this exact frame decision, including the early return.
+        stop = """                    if row.len() == 5 && row[0] == "order" && row[3] == "2" {
+                        return Ok(None);
+                    }
+"""
+        path.write_text(body.replace(marker, stop + marker))
+        for cut in (True, False):
+            turn.write_text(old)
+            ir = emit(root if cut else here, "duo.vva")
+            got = publish(root, compiler, ir, engine, timeout, pending)
+            assert got == ([] if cut else [reply, "closed"], ""), got
+            assert turn.read_text() == new
+            compare(session(root, compiler, ir, engine, timeout, [REOPEN, RECEIPT]),
+                    [done, reply, "closed"])
+            assert turn.read_text() == new
+    print("held row exit and delivered turn, identical image and recovered receipt")

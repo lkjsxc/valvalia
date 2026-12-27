@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 26` with `--stage N`. Each stage includes the three frozen
+replace `--through 27` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 26
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 27
 done
 ```
 
@@ -571,3 +571,8 @@ missing order only if its tick is still pending. Otherwise request its
 receipt. Stage 26 substitutes an I/O error at each sync call in a private
 build and catches a premature reply before reopening. This simulates
 errors separately from the stage 20 interruption and loss model.
+
+Stage 27 cuts the second turn before delivery using a direct return
+conditional on the borrowed order row. The unconditional substitution
+still causes E_BORROW at the earlier shared read. Both the cut and the
+normal path must reopen the same turn and return the same receipt.
