@@ -1,0 +1,114 @@
+[[task]]
+name = "reply"
+request = "Add drive(n: i64) -> i64 using suspend ask with n. Resume every request with its argument plus two and return the final result."
+base = '''
+trait Ask { fn number(&mut self, x: i64) -> i64; }
+struct Echo {}
+impl Ask for Echo { fn number(&mut self, x: i64) -> i64 { x } }
+fn ask<A: Ask>(ops: &mut A, n: i64) -> i64 { let a = ops.number(n); a * 2 }
+@
+'''
+old = "ask(&mut Echo {}, 3)"
+was = 6
+probe = "drive(3) + drive(-2)"
+want = 10
+reference = '''
+fn drive(n: i64) -> i64 { let mut t = suspend ask(_, n);
+    loop { t = match t { Ask::number(x, k) => k.resume(x + 2), Done(y) => return y }; }
+}
+'''
+fault = ["x + 2", "x + 1", "R0005"]
+form = ["suspendask(", ".resume("]
+library = true
+
+[[task]]
+name = "chain"
+request = "Add drive(n: i64) -> i64 using suspend ask with n. Reply with the square of each request and return the final result."
+base = '''
+trait Ask { fn number(&mut self, x: i64) -> i64; }
+struct Echo {}
+impl Ask for Echo { fn number(&mut self, x: i64) -> i64 { x } }
+fn ask<A: Ask>(ops: &mut A, n: i64) -> i64 { let a = ops.number(n); let b = ops.number(a + 1); b - a }
+@
+'''
+old = "ask(&mut Echo {}, 3)"
+was = 1
+probe = "drive(2) + drive(0)"
+want = 22
+reference = '''
+fn drive(n: i64) -> i64 { let mut t = suspend ask(_, n);
+    loop { t = match t { Ask::number(x, k) => k.resume(x * x), Done(y) => return y }; }
+}
+'''
+fault = ["x * x", "x + x", "R0005"]
+form = ["suspendask(", ".resume("]
+library = true
+
+[[task]]
+name = "count"
+request = "Add drive(n: i64) -> i64 using suspend ask with n. Echo each request and return 100 times the number of requests plus the final value."
+base = '''
+trait Ask { fn number(&mut self, x: i64) -> i64; }
+struct Echo {}
+impl Ask for Echo { fn number(&mut self, x: i64) -> i64 { x } }
+fn ask<A: Ask>(ops: &mut A, n: i64) -> i64 { let mut i = 0; let mut sum = 0; while i < n { sum += ops.number(i); i += 1; } sum }
+@
+'''
+old = "ask(&mut Echo {}, 3)"
+was = 3
+probe = "drive(4) + drive(0)"
+want = 406
+reference = '''
+fn drive(n: i64) -> i64 { let mut count = 0i64; let mut t = suspend ask(_, n);
+    loop { t = match t { Ask::number(x, k) => { count += 1; k.resume(x) }, Done(y) => return count * 100 + y }; }
+}
+'''
+fault = ["count += 1", "count += 2", "R0005"]
+form = ["suspendask(", ".resume("]
+library = true
+
+[[task]]
+name = "cancel"
+request = "Add drive(n: i64) -> i64 using suspend ask with n. Cancel immediately with -1 on any negative request. Otherwise echo it and return the final result when done."
+base = '''
+trait Ask { fn number(&mut self, x: i64) -> i64; }
+struct Echo {}
+impl Ask for Echo { fn number(&mut self, x: i64) -> i64 { x } }
+fn ask<A: Ask>(ops: &mut A, n: i64) -> i64 { let a = ops.number(n); let b = ops.number(a - 2); a + b }
+@
+'''
+old = "ask(&mut Echo {}, 3)"
+was = 4
+probe = "drive(1) * 10 + drive(2)"
+want = -8
+reference = '''
+fn drive(n: i64) -> i64 { let mut t = suspend ask(_, n);
+    loop { t = match t { Ask::number(x, k) => { if x < 0 { return -1; } k.resume(x) }, Done(y) => return y }; }
+}
+'''
+fault = ["x < 0", "x <= 0", "R0005"]
+form = ["suspendask(", ".resume("]
+library = true
+
+[[task]]
+name = "alternating"
+request = "Add drive(n: i64) -> i64 using suspend ask with n. Reply to odd-numbered requests with their argument plus one, even-numbered ones with its negation. Return the final value."
+base = '''
+trait Ask { fn number(&mut self, x: i64) -> i64; }
+struct Echo {}
+impl Ask for Echo { fn number(&mut self, x: i64) -> i64 { x } }
+fn ask<A: Ask>(ops: &mut A, n: i64) -> i64 { let a = ops.number(n); let b = ops.number(n + 1); let c = ops.number(n + 2); a + b + c }
+@
+'''
+old = "ask(&mut Echo {}, 3)"
+was = 12
+probe = "drive(4) + drive(0)"
+want = 10
+reference = '''
+fn drive(n: i64) -> i64 { let mut odd = false; let mut t = suspend ask(_, n);
+    loop { t = match t { Ask::number(x, k) => { odd = !odd; k.resume(if odd { x + 1 } else { -x }) }, Done(y) => return y }; }
+}
+'''
+fault = ["odd = false", "odd = true", "R0005"]
+form = ["suspendask(", ".resume("]
+library = true
