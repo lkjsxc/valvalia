@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 1
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 1
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 2
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 2
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -36,3 +36,22 @@ one-byte binary selector `current` (1 or 2) then open `files1` or `files2`.
 Zero in the log means nothing published. The inactive directory is disposable.
 A rename selects a fully staged generation. Coordinate readers before recycling
 the old slot. No power-loss durability or concurrent tree changes are assumed.
+
+## Reuse
+
+Each slot also has a cache directory named `cache1` or `cache2` with a record
+per selected target, keyed by name. MILL01 and a one-byte recipe code precede
+four fields (output basename, separator, ordered inputs, result). A field is a
+little-endian u32 length followed by bytes. The inputs field contains a u32
+count then pairs of identity and content fields. Read at most 128 KiB per record.
+Use an exclusively owned work root. Exact comparison detects stale artifacts,
+incomplete records and version mismatches. This is not authentication against
+someone who can rewrite private state.
+
+Decisions appear in build order. A hit requires exact equality, including the
+actual output. Miss reasons are cold (no generation), absent (unreadable
+record), damaged (framing/version), recipe, output, options, inputs or artifact.
+A complete hit with the same file set leaves the selector unchanged.
+A subset goal publishes only its selected closure, even when it all hits.
+The check makes a scratch copy and sorts just the input pairs in its key.
+The same clean builder must then catch the erroneous hit after reversing a join.

@@ -1,0 +1,26 @@
+pub struct Trace {
+    text: String,
+    pub changed: bool,
+    dry: bool,
+}
+
+pub fn start(dry: bool) -> Trace {
+    Trace { text: String::new(), changed: false, dry }
+}
+
+impl Trace {
+    pub fn decision(&mut self, name: &str, reason: &str) {
+        let action = if reason == "exact" {
+            "hit"
+        } else {
+            self.changed = true;
+            if self.dry { "plan" } else { "run" }
+        };
+        self.text.push_str(format!("{} {} {}\n", action, name, reason).as_str());
+    }
+
+    pub fn complete(mut self, generation: u8) -> String {
+        self.text.push_str(format!("generation {}\n", generation).as_str());
+        self.text
+    }
+}

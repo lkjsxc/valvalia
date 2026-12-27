@@ -1,3 +1,4 @@
+use crate::{cache, record, explain};
 use crate::error::{Fault, fault};
 use crate::graph::{Node, plan};
 use crate::local::{Executor, Local};
@@ -8,6 +9,7 @@ use crate::manifest;
 fn collect(node: &Node, src: &mut ReadDirectory, sources: &mut Snapshot,
            staged: &[Artifact]) -> Result<Vec<Vec<u8>>, Fault> {
     let mut parts = Vec::new();
+    let mut total = 0usize;
     for edge in &node.inputs {
         let bytes = match edge.dependency {
             Some(id) => {
@@ -17,6 +19,8 @@ fn collect(node: &Node, src: &mut ReadDirectory, sources: &mut Snapshot,
             }
             None => sources.fetch(src, edge.identity, node.spec.line)?,
         };
+        total += bytes.len();
+        if total > crate::recipe::LIMIT { return Err(fault("output-size", node.spec.line)); }
         parts.push(bytes);
     }
     Ok(parts)
@@ -42,20 +46,34 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     let current = selected(work)?;
     let mut staged = Vec::new();
     let mut sources = snapshot();
-    let mut log = String::new();
+    let mut trace = explain::start(manifest.dry);
     for &id in &graph.order {
         let node = &graph.nodes[id];
         let parts = collect(node, src, &mut sources, &staged)?;
         let job = Local { spec: node.spec, parts: &parts };
-        let bytes = engine.run(&job)?;
-        let action = if manifest.dry { "plan" } else { "run" };
-        log.push_str(format!("{} {} cold\n", action, node.spec.name).as_str());
-        staged.push(Artifact { id, name: node.spec.output.clone(), bytes });
+        let key = record::key(&job);
+        let bytes = match cache::lookup(work, current, node.spec, &key) {
+            Ok(result) => {
+                trace.decision(node.spec.name.as_str(), "exact");
+                result
+            }
+            Err(reason) => {
+                trace.decision(node.spec.name.as_str(), reason);
+                engine.run(&job)?
+            }
+        };
+        staged.push(Artifact {
+            id, name: node.spec.output.clone(), target: node.spec.name.clone(),
+            record: record::encode(&key, &bytes), bytes,
+        });
     }
     engine.finish()?;
-    let generation = if manifest.dry { current } else { publish(work, current, &staged)? };
-    log.push_str(format!("generation {}\n", generation).as_str());
-    Ok(log)
+    let generation = if manifest.dry || (!trace.changed && cache::exact_set(work, current, staged.len())) {
+        current
+    } else {
+        publish(work, current, &staged)?
+    };
+    Ok(trace.complete(generation))
 }
 
 pub fn report(out: &mut Stdout, result: Result<String, Fault>) {

@@ -1,0 +1,77 @@
+use crate::encoding::{Cursor, field, number};
+use crate::local::Local;
+use crate::recipe::LIMIT;
+
+pub const MAX_RECORD: usize = 131072;
+const MAGIC: &[u8] = b"MILL01";
+
+pub struct Key {
+    kind: u8,
+    output: Vec<u8>,
+    separator: Vec<u8>,
+    ordered: Vec<u8>,
+}
+
+// Keep identity and content together, including for repeated dependencies.
+// The order of this vector alone controls the serialized input field.
+fn encode_inputs(job: &Local) -> Vec<u8> {
+    let mut order = Vec::new();
+    for i in 0..job.parts.len() {
+        order.push(i);
+    }
+    let mut bytes = Vec::new();
+    number(&mut bytes, order.len());
+    for i in order {
+        field(&mut bytes, job.spec.inputs[i].as_bytes());
+        field(&mut bytes, &job.parts[i]);
+    }
+    bytes
+}
+
+pub fn key(job: &Local) -> Key {
+    Key {
+        kind: job.spec.kind,
+        output: job.spec.output.as_bytes().to_vec(),
+        separator: job.spec.separator.clone(),
+        ordered: encode_inputs(job),
+    }
+}
+
+pub fn encode(key: &Key, result: &[u8]) -> Vec<u8> {
+    let mut bytes = MAGIC.to_vec();
+    bytes.push(key.kind);
+    field(&mut bytes, &key.output);
+    field(&mut bytes, &key.separator);
+    field(&mut bytes, &key.ordered);
+    field(&mut bytes, result);
+    bytes
+}
+
+struct Entry<'a> {
+    kind: u8,
+    output: &'a [u8],
+    separator: &'a [u8],
+    ordered: &'a [u8],
+    result: &'a [u8],
+}
+
+fn parse(data: &[u8]) -> Option<Entry<'_>> {
+    let mut cursor = Cursor { offset: 0 };
+    if cursor.take(data, MAGIC.len())? != MAGIC { return None; }
+    let kind = cursor.take(data, 1)?[0];
+    let output = cursor.field(data)?;
+    let separator = cursor.field(data)?;
+    let ordered = cursor.field(data)?;
+    let result = cursor.field(data)?;
+    if cursor.offset != data.len() || result.len() > LIMIT { return None; }
+    Some(Entry { kind, output, separator, ordered, result })
+}
+
+pub fn compare<'a>(key: &Key, data: &'a [u8]) -> Result<&'a [u8], &'static str> {
+    let entry = parse(data).ok_or("damaged")?;
+    if entry.kind != key.kind { return Err("recipe"); }
+    if entry.output != key.output.as_slice() { return Err("output"); }
+    if entry.separator != key.separator.as_slice() { return Err("options"); }
+    if entry.ordered != key.ordered.as_slice() { return Err("inputs"); }
+    Ok(entry.result)
+}

@@ -115,8 +115,8 @@ class Suite:
             else:
                 generation = 2 if current == 1 else 1
             if not dry:
-                assert after["current"] == bytes([generation])
-                observed = snapshot(self.work / f"files{generation}")
+                selected = after["current"][0]
+                observed = snapshot(self.work / f"files{selected}")
             else:
                 observed = expected
             log = []
@@ -127,6 +127,8 @@ class Suite:
             log.append(f"generation {generation}")
             assert (actual.splitlines(), observed) == (log, expected), (
                 actual.splitlines(), observed, log, expected)
+            if not dry:
+                assert after["current"] == bytes([generation])
         self.count += 1
         return actual
 
@@ -154,15 +156,88 @@ class Suite:
         self.run("build *\nx x archive - dir/a unused dir/a\n")
 
     def warm_diamond(self):
-        return {}
+        return dict(title="exact", topic="exact", welcome="exact", bundle="exact", extra="absent")
+
+    def active(self, prefix):
+        return self.work / f"{prefix}{(self.work / 'current').read_bytes()[0]}"
+
+    def history(self):
+        self.reset()
+        self.run(DEMO)
+        hits = dict.fromkeys(clean(DEMO, snapshot(self.src))[0], "exact")
+        self.run(DEMO, reasons=hits, publish=False)
+        src = self.src / "detail"
+        stat = src.stat()
+        self.put("detail", b"X" + src.read_bytes()[1:])
+        os.utime(src, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        assert src.stat().st_mtime_ns == stat.st_mtime_ns and src.stat().st_size == stat.st_size
+        edited = dict(hits, topic="inputs", bundle="inputs")
+        self.run(DEMO.replace("build", "dry"), reasons=edited)
+        self.run(DEMO, reasons=edited)
+        options = DEMO.replace("join 20", "join 2c")
+        self.run(options, reasons=dict(hits, welcome="options", bundle="inputs"))
+        src.unlink()
+        self.run(options, error="open 2")
+        self.put("detail", b"Xhoose a topic.\n")
+        (self.active("files") / "title.txt").write_bytes(b"stale")
+        self.run(options, reasons=dict(hits, title="artifact"))
+        record = self.active("cache") / "topic"
+        record.write_bytes(record.read_bytes()[:-1])
+        self.run(options, reasons=dict(hits, topic="damaged"))
+        record = self.active("cache") / "title"
+        record.write_bytes(b"MILL00" + record.read_bytes()[6:])
+        self.run(options, reasons=dict(hits, title="damaged"))
+        (self.active("files") / "topic.txt").unlink()
+        self.run(options, reasons=dict(hits, topic="artifact"))
+        self.run(options.replace("build bundle", "build title"), reasons=hits)
+        self.run(options.replace("title.txt", "other").replace("build bundle", "build title"),
+                 reasons=dict(title="output"))
+
+    def order_witness(self):
+        self.reset()
+        self.put("a", b"A")
+        self.put("b", b"B")
+        original = "build *\nx out join 2c a b\n"
+        reversed_order = original.replace("a b", "b a")
+        self.run(reversed_order)
+        self.reset()
+        self.run(original)
+        self.run(reversed_order, reasons={"x": "inputs"})
+
+    def mutation(self):
+        correct = self.program
+        self.order_witness()
+        print("ordered cold B,A and warm run x inputs B,A")
+        scratch = self.root / "mutant"
+        scratch.mkdir()
+        for source in HERE.glob("*.vva"):
+            shutil.copyfile(source, scratch / source.name)
+        file = scratch / "record.vva"
+        before = file.read_text()
+        anchor = "    number(&mut bytes, order.len());"
+        assert before.count(anchor) == 1
+        file.write_text(before.replace(anchor,
+            "    order.sort_by(|a, b| job.spec.inputs[*a].cmp(&job.spec.inputs[*b]));\n" + anchor))
+        self.program = emit(scratch / "main.vva", scratch)
+        try:
+            self.order_witness()
+        except AssertionError as failure:
+            assert failure.args == ((["hit x exact", "generation 1"], {"out": b"A,B"},
+                                     ["run x inputs", "generation 2"], {"out": b"B,A"}),), failure
+            self.count += 1
+            print("mutant cold B,A but warm hit x exact A,B rejected")
+        else:
+            raise AssertionError("ordered input mutant survived")
+        finally:
+            self.program = correct
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=[1])
+    parser.add_argument("--through", required=True, type=int, choices=[1, 2])
     args = parser.parse_args()
-    expected = {1: 16}[args.through]
+    expected = {1: 16, 2: 34}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -170,6 +245,9 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.bundles()
+            if args.through >= 2:
+                suite.history()
+                suite.mutation()
             assert suite.count == expected
         except Exception as error:
             count = suite.count if suite else 0

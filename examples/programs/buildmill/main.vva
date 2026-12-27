@@ -1,3 +1,7 @@
+mod encoding;
+mod cache;
+mod record;
+mod explain;
 mod error;
 mod manifest;
 mod graph;
