@@ -5,6 +5,7 @@ mod replay;
 mod publisher;
 mod ranges;
 mod selected;
+mod span;
 mod sender;
 mod transfer;
 mod windows;

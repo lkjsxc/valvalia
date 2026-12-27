@@ -31,13 +31,17 @@ fn headers(text: &str) -> Option<Conditions<'_>> {
     })
 }
 
-pub fn message(status: &str, fields: &str, body: &[u8], head: bool) -> Vec<u8> {
+fn header(status: &str, fields: &str, length: usize) -> Vec<u8> {
     let mut text = format!("HTTP/1.1 {status}\r\nConnection: close\r\n{fields}");
     if !status.starts_with("304 ") && !status.starts_with("204 ") {
-        text.push_str(&format!("Content-Length: {}\r\n", body.len()));
+        text.push_str(&format!("Content-Length: {}\r\n", length));
     }
     text.push_str("\r\n");
-    let mut response = text.as_bytes().to_vec();
+    text.as_bytes().to_vec()
+}
+
+pub fn message(status: &str, fields: &str, body: &[u8], head: bool) -> Vec<u8> {
+    let mut response = header(status, fields, body.len());
     if !head { response.extend_from_slice(body); }
     response
 }
@@ -126,7 +130,7 @@ impl Transfer {
             }
             Some(Selection::Part(start, end)) => {
                 fields.push_str(&format!("Content-Range: bytes {start}-{}/{length}\r\n", end - 1usize));
-                let header = message("206 Partial Content", &fields, &bytes[start..end], true);
+                let header = header("206 Partial Content", &fields, crate::span::length(start, end));
                 *body = Some(crate::sender::Sender::new(bytes, start, end));
                 header
             }

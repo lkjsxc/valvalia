@@ -553,3 +553,10 @@ The constructor accepts retained generations only. The response helper
 can consume the tag and the cache can query the number. A helper building
 a pair with an unrelated tag fails the representation check even when
 the fields are declared public. The seal alone does not verify file bytes.
+
+Checkpoint 36 derives single-range Content-Length from a
+[contracted function](span.vva). Reversing constant endpoints fails
+the static precondition check. The dynamic call traps at the requires
+clause and a length increased by one traps at the ensures clause.
+Ordinary clients get 400 for reversed endpoints and a one-byte 206
+for equal inclusive endpoints.

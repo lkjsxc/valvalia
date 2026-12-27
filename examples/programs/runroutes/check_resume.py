@@ -351,3 +351,43 @@ def seal(c, engine):
         assert result.returncode and error.splitlines()[0] == f"{copy}/ranges.vva:{position}:16: E_SEAL {reason}"
         assert all("E_BLOCKED" in line for line in error.splitlines()[1:])
         c.mark("splice")
+
+
+def contracts(c, engine):
+    import subprocess
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp)
+        entry = root/"span_probe.vva"
+        module = root/"span.vva"
+        good = (c.HERE/entry.name).read_text()
+        source = (c.HERE/module.name).read_text()
+
+        def call(program, body):
+            entry.write_text(program)
+            module.write_text(body)
+            result = subprocess.run([c.COMPILER, "run", entry, "--engine", engine, "--no-store"],
+                                    capture_output=True, timeout=c.TIMEOUT)
+            print(result.stderr.decode()[:500], flush=True)
+            return result.returncode, result.stdout, result.stderr.decode()
+
+        c.verify(call(good, source), (0, b"1\n", ""))
+        c.mark("one")
+        status, out, error = call(good.replace("7usize, 8usize", "8usize, 7usize"), source)
+        reason = f"cannot prove precondition of `span::length`: arg0 <= arg1 (declared at {module}:1:1)"
+        assert status == 1 and not out and error.splitlines()[0] == f"{entry}:4:5: E_CONTRACT {reason}"
+        assert all("E_BLOCKED" in line for line in error.splitlines()[1:])
+        c.mark("static")
+        dynamic = good.replace("    span::", "    if false { return 0usize; }\n    span::")
+        c.verify(call(dynamic, source), (0, b"1\n", ""))
+        c.verify(call(dynamic.replace("7usize, 8usize", "8usize, 7usize"), source),
+                 (1, b"", f"{module}:1: R0009 precondition failed\n"))
+        c.mark("pre")
+        c.verify(call(good, source.replace("    end - start", "    end - start + 1usize")),
+                 (1, b"", f"{module}:2: R0010 postcondition failed\n"))
+        c.mark("post")
+        c.generation(root, 1, sample(1))
+        c.publish(root, 1)
+        with c.server(c.emit(c.HERE, function="download"), engine, root, download=True) as port:
+            c.verify(get(c, port, LOG, [("Range", "bytes=2-1")]), expected(1, b"", 400))
+            c.verify(get(c, port, LOG, [("Range", "bytes=1-1")]), expected(1, b"\x01\0\xff", 206, (1, 2)))
+        c.mark("external")

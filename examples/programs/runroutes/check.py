@@ -993,6 +993,7 @@ EXTRA[32] = ('short', 'crossing', 'empty')
 EXTRA[33] = ('syntax', 'expired', 'untouched')
 EXTRA[34] = ('width1', 'width2', 'overlap')
 EXTRA[35] = ('allowed', 'expired', 'splice')
+EXTRA[36] = ('one', 'static', 'pre', 'post', 'external')
 
 
 def identity(stage, number):
@@ -1082,6 +1083,9 @@ def checkpoint(c, engine, stage, writer):
     if stage == 35:
         import check_resume
         return check_resume.seal(c, engine)
+    if stage == 36:
+        import check_resume
+        return check_resume.contracts(c, engine)
     if stage == 26:
         return selection()
     if stage == 8:
