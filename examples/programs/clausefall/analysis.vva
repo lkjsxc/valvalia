@@ -6,6 +6,7 @@ use crate::trail::Trail;
 pub struct Cut {
     pub clause: Vec<i32>,
     pub jump: usize,
+    pub reasons: Vec<usize>,
 }
 
 // Resolve the latest marked variable until precisely one path to
@@ -18,8 +19,10 @@ pub fn analyze(arena: &mut Arena, trail: &Trail, conflict: usize, order: &mut Or
     let mut jump = 0;
     let mut latest = crate::iter::level(trail, level).rev();
     let mut id = conflict;
+    let mut reasons = Vec::new();
     loop {
         arena.activity[id] += 2;
+        reasons.push(id);
         for &lit in crate::iter::literals(&arena.clauses[id]) {
             let v = var(lit);
             let depth = trail.levels[v];
@@ -46,7 +49,7 @@ pub fn analyze(arena: &mut Arena, trail: &Trail, conflict: usize, order: &mut Or
         open -= 1;
         if open == 0 {
             clause[0] = -pivot;
-            return Cut { clause, jump };
+            return Cut { clause, jump, reasons };
         }
         id = trail.reason[var(pivot)].unwrap();
     }

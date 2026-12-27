@@ -1,3 +1,4 @@
+mod hall;
 mod iter;
 mod graph;
 mod encoder;
@@ -46,11 +47,24 @@ fn run(text: &str) -> Result<String, Error> {
     } else {
         dimacs::parse(body)?
     };
+    if let Some(cert) = hall::certificate(&f) {
+        if !proof::hinted(&f, &cert.steps, &cert.hints, true) {
+            return Ok(String::from("INVALID PROOF"));
+        }
+        let mut answer = String::from("UNSAT | 0 0 0 0 0");
+        proof::append(&mut answer, &cert.steps);
+        return Ok(answer);
+    }
     let policy = restart::Solver::new(f.vars, fixed, negative);
     let mut stats = solver::Stats::new();
     let result = solver::solve(&f, &mut stats, &policy);
     if result.is_none() { stats.proof.push(Vec::new()); }
-    if !proof::verify(&f, &stats.proof, result.is_none()) {
+    let checked = if f.vars >= 20 && !stats.hints.is_empty() {
+        proof::hinted(&f, &stats.proof, &stats.hints, result.is_none())
+    } else {
+        proof::verify(&f, &stats.proof, result.is_none())
+    };
+    if !checked {
         return Ok(String::from("INVALID PROOF"));
     }
     let mut counts = format!(" | {} {} {} {} {}", stats.conflicts, stats.decisions, stats.skipped, stats.restarts, stats.deleted);

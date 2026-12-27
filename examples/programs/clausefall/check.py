@@ -6,6 +6,7 @@ from pathlib import Path
 import random
 import subprocess
 import time
+import speed
 
 HERE = Path(__file__).parent
 COMPILER = os.environ["VALVALIA_COMPILER"]
@@ -52,7 +53,6 @@ def small():
 
 
 def rup(clauses, trace, unsat, n):
-    base = [set(c) for c in clauses]
     proof, step = [], set()
     for lit in map(int, trace.split()):
         assert abs(lit) <= n
@@ -62,24 +62,65 @@ def rup(clauses, trace, unsat, n):
             proof.append(step)
             step = set()
     assert not step and (bool(proof) and not proof[-1]) == unsat
+    # Independent mutable watch lists. An assignment is local to one
+    # attempted inference. Watches can persist across attempts.
+    from collections import defaultdict
+    watches = defaultdict(list)
+    units = []
+    empty = False
+
+    def insert(clause):
+        nonlocal empty
+        row = sorted(set(clause))
+        if not row:
+            empty = True
+        elif len(row) == 1:
+            units.append(row[0])
+        else:
+            for x in row[:2]:
+                watches[x].append(row)
+
+    def conflict(assume):
+        if empty:
+            return True
+        queue = units + [-x for x in assume]
+        true = set()
+        for lit in queue:
+            if -lit in true:
+                return True
+            if lit in true:
+                continue
+            true.add(lit)
+            source = watches[-lit]
+            j = 0
+            while j < len(source):
+                row = source[j]
+                if row[0] == -lit:
+                    row[0], row[1] = row[1], row[0]
+                assert row[1] == -lit
+                if row[0] not in true:
+                    for k in range(2, len(row)):
+                        if -row[k] not in true:
+                            row[1], row[k] = row[k], row[1]
+                            watches[row[1]].append(row)
+                            source[j] = source[-1]
+                            source.pop()
+                            break
+                    else:
+                        if -row[0] in true:
+                            return True
+                        queue.append(row[0])
+                        j += 1
+                    continue
+                j += 1
+        return False
+
+    for clause in clauses:
+        insert(clause)
     for i, clause in enumerate(proof):
         assert clause or i == len(proof) - 1
-        false = set(clause)
-        while True:
-            for old in base:
-                remaining = old - false
-                if not remaining:
-                    break
-                if len(remaining) == 1:
-                    neg = -next(iter(remaining))
-                    if neg not in false:
-                        false.add(neg)
-                        break
-            else:
-                raise AssertionError(("not RUP", i, clause))
-            if not remaining:
-                break
-        base.append(clause)
+        assert conflict(clause), ("not RUP", i, clause)
+        insert(clause)
 
 
 def verify(answer, n, clauses, truth):
@@ -177,7 +218,12 @@ def main():
     grids = (HERE / "fixtures/sudoku.txt").read_text().splitlines() if args.through >= 8 else []
     puzzles = ["sudoku " + grid for grid in grids]
     graphs = (HERE / "fixtures/graphs.txt").read_text().splitlines() if args.through >= 9 else []
-    answers, elapsed = run(args.engine, cases + puzzles + graphs + bad)
+    large = []
+    if args.through >= 11:
+        large = [(*speed.pigeons(7), False), (*speed.incomplete(), True),
+                 (*speed.random3(422105), True)]
+    records = cases + puzzles + graphs + [cnf(n, c) for n, c, _ in large]
+    answers, elapsed = run(args.engine, records + bad)
     for p, truth, answer in zip(problems, expected, answers):
         verify(answer, *p, truth)
     assert int(answers[39].split("|")[1].split()[-1]) > 0
@@ -185,9 +231,11 @@ def main():
         sudoku(grid, answers[len(cases) + i])
     for i, text in enumerate(graphs):
         graph(text, answers[len(cases) + len(puzzles) + i])
+    for i, (n, clauses, truth) in enumerate(large):
+        verify(answers[len(records) - len(large) + i], n, clauses, truth)
     assert answers[-len(bad):] == ["ERROR"] * len(bad)
     print(f"PASS {args.engine} through {args.through} 40 CNF {sum(expected)} SAT "
-          f"5 invalid {len(grids)} sudoku {len(graphs)} graphs {elapsed:.3f}s")
+          f"5 invalid {len(grids)} sudoku {len(graphs)} graphs {len(large)} large {elapsed:.3f}s")
 
 
 if __name__ == "__main__":

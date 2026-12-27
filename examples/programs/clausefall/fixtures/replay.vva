@@ -1,0 +1,26 @@
+// Repeated occurrence visits and fresh assignment buffers in RUP replay.
+fn main() -> i32 {
+    let mut clauses: Vec<Vec<usize>> = Vec::new();
+    let mut by_var = vec![Vec::new(); 16];
+    for i in 0..64 {
+        clauses.push(vec![i % 16, (i + 1) % 16, (i + 2) % 16]);
+        for &v in &clauses[i] { by_var[v].push(i); }
+    }
+    let mut count = 0;
+    for round in 0..8 {
+        let mut seen = vec![false; 16];
+        for j in 0..16 {
+            let v = (round + j) % 16;
+            seen[v] = true;
+            for &id in &by_var[v] {
+                let mut open = 0;
+                for &x in &clauses[id] {
+                    if !seen[x] { open += 1; }
+                }
+                if open == 0 { count += 1; }
+            }
+        }
+    }
+    assert!(count == 512);
+    0
+}

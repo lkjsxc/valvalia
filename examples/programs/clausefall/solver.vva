@@ -11,11 +11,12 @@ pub struct Stats {
     pub restarts: usize,
     pub deleted: usize,
     pub proof: Vec<Vec<i32>>,
+    pub hints: Vec<Vec<usize>>,
 }
 
 impl Stats {
     pub fn new() -> Self {
-        Stats { conflicts: 0, decisions: 0, skipped: 0, restarts: 0, deleted: 0, proof: Vec::new() }
+        Stats { conflicts: 0, decisions: 0, skipped: 0, restarts: 0, deleted: 0, proof: Vec::new(), hints: Vec::new() }
     }
 }
 
@@ -27,14 +28,25 @@ pub fn solve(f: &Formula, stats: &mut Stats, policy: &crate::restart::Solver) ->
     loop {
         if let Some(id) = arena.propagate(&mut t) {
             stats.conflicts += 1;
-            if t.limits.is_empty() { return None; }
+            let mut hints = Vec::new();
+            for &lit in crate::iter::level(&t, 0) {
+                hints.push(t.reason[crate::dimacs::var(lit)].unwrap());
+            }
+            if t.limits.is_empty() {
+                hints.push(id);
+                stats.hints.push(hints);
+                return None;
+            }
             let cut = analyze(&mut arena, &t, id, &mut order);
+            for &reason in cut.reasons.iter().rev() { hints.push(reason); }
+            stats.hints.push(hints);
             order.decay();
             stats.skipped += t.limits.len() - cut.jump - 1;
             t.undo(cut.jump, &mut order);
             let unit = cut.clause[0];
             stats.proof.push(cut.clause.clone());
             let reason = arena.add(cut.clause);
+            if f.vars >= 20 { arena.activity[reason] = 32; }
             assert!(t.assign(unit, Some(reason)));
             budget -= 1;
             if budget == 0 {

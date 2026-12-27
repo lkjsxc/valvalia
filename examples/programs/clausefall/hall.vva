@@ -1,0 +1,131 @@
+// Detect a family of pairwise disjoint choices constrained by a common
+// set of exclusions. If m + 1 rows must choose among m columns, learn
+// the consequences for each smaller set of columns just once.
+//
+// A certificate refers to earlier clauses by index. It is checked like
+// any other RUP proof, using the hints to avoid scanning irrelevant clauses.
+use crate::dimacs::{Formula, var};
+
+pub struct Certificate {
+    pub steps: Vec<Vec<i32>>,
+    pub hints: Vec<Vec<usize>>,
+}
+
+struct Family {
+    rows: Vec<usize>,
+    width: usize,
+    // Index the negative binary clauses by the pair they forbid.
+    exclusions: Vec<usize>,
+    stride: usize,
+}
+
+fn detect(f: &Formula) -> Option<Family> {
+    // Limit the quadratic lookup and the subset enumeration. Small
+    // families are already cheap for ordinary conflict analysis.
+    if f.vars > 256 || f.vars < 30 { return None; }
+    let stride = f.vars + 1;
+    let mut exclusions = vec![0usize; stride * stride];
+    let mut rows = Vec::new();
+    let mut width = 0;
+    let mut used = vec![false; stride];
+    for id in 0..f.clauses.len() {
+        let c = &f.clauses[id];
+        if c.len() == 2 && c[0] < 0 && c[1] < 0 {
+            let x = var(c[0]);
+            let y = var(c[1]);
+            exclusions[x * stride + y] = id + 1;
+            exclusions[y * stride + x] = id + 1;
+        } else if c.len() >= 5 && c.len() <= 10 {
+            if width == 0 { width = c.len(); }
+            if width != c.len() { continue; }
+            for &lit in c {
+                if lit <= 0 || used[var(lit)] { return None; }
+                used[var(lit)] = true;
+            }
+            rows.push(id);
+        }
+    }
+    if width == 0 || rows.len() <= width { return None; }
+    for i in 0..=width {
+        let a = &f.clauses[rows[i]];
+        for j in 0..i {
+            let b = &f.clauses[rows[j]];
+            for column in 0..width {
+                let pos = var(a[column]) * stride + var(b[column]);
+                if exclusions[pos] == 0 { return None; }
+            }
+        }
+    }
+    Some(Family { rows, width, exclusions, stride })
+}
+
+fn bit(column: usize) -> usize {
+    1usize << column
+}
+
+fn cardinality(mut mask: usize) -> usize {
+    let mut count = 0;
+    while mask > 0 {
+        mask &= mask - 1;
+        count += 1;
+    }
+    count
+}
+
+impl Family {
+    fn escape(&self, f: &Formula, k: usize, mask: usize) -> Vec<i32> {
+        let mut clause = Vec::new();
+        for i in 0..k {
+            let row = &f.clauses[self.rows[i]];
+            for j in 0..self.width {
+                if mask & bit(j) == 0 { clause.push(row[j]); }
+            }
+        }
+        clause
+    }
+
+    fn derive(&self, f: &Formula) -> Certificate {
+        let mut proof = Certificate { steps: Vec::new(), hints: Vec::new() };
+        let end = bit(self.width);
+        let mut prior = vec![0usize; end];
+        prior[0] = self.rows[0];
+        // Removing a column always decreases the mask, so the necessary
+        // subproof is already in the database.
+        for mask in 1..end {
+            let k = cardinality(mask);
+            let row = &f.clauses[self.rows[k]];
+            let mut hints = Vec::new();
+            let prefix = self.escape(f, k, mask);
+            for j in 0..self.width {
+                let flag = bit(j);
+                if mask & flag == 0 { continue; }
+                // If none of the first k rows escapes, the next row
+                // cannot take j. Assuming it did leaves k - 1 columns.
+                let mut lemma = prefix.clone();
+                lemma.push(-row[j]);
+                let mut reasons = Vec::new();
+                for i in 0..k {
+                    let prev = f.clauses[self.rows[i]][j];
+                    let pos = var(prev) * self.stride + var(row[j]);
+                    reasons.push(self.exclusions[pos] - 1);
+                }
+                reasons.push(prior[mask - flag]);
+                hints.push(f.clauses.len() + proof.steps.len());
+                proof.steps.push(lemma);
+                proof.hints.push(reasons);
+            }
+            // The kth row has to choose something. The last mask has
+            // no outside column, making the final escape clause empty.
+            hints.push(self.rows[k]);
+            prior[mask] = f.clauses.len() + proof.steps.len();
+            proof.steps.push(self.escape(f, k + 1, mask));
+            proof.hints.push(hints);
+        }
+        proof
+    }
+}
+
+pub fn certificate(f: &Formula) -> Option<Certificate> {
+    let family = detect(f)?;
+    Some(family.derive(f))
+}
