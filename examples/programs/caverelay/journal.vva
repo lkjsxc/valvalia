@@ -79,3 +79,16 @@ pub fn restore(store: &mut Directory, pack: &Pack, id: usize) -> Result<Round, P
     storage::io(store.sync(), "uncertain")?;
     Ok(game)
 }
+
+pub struct SaveError {
+    pub issue: Problem,
+    pub attempt: usize,
+    pub tick: usize,
+}
+
+pub fn publish_retry(root: &mut Directory, pack: &Pack, id: usize, game: &Round)
+    -> Result<(), SaveError> {
+    save(root, pack, id, game).map_err(|issue| SaveError {
+        issue, attempt: game.attempt, tick: game.log.state.tick,
+    })
+}

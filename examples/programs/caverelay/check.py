@@ -249,6 +249,7 @@ CASES = {
     28: ("ranked_pages",),
     29: ("roster",),
     30: ("expansion",),
+    31: ("turn_errors",),
 }
 SAMPLE = ("rescue/no-mission", "rescue/demo-start", "rescue/limit40")
 
@@ -350,6 +351,9 @@ def execute(stage, name, engine):
     elif name == "expansion":
         from plan_check import expansion
         expansion(*common, invoke)
+    elif name == "turn_errors":
+        from sync_check import turn_errors
+        turn_errors(*common)
     elif name == "selection":
         selection()
     else:

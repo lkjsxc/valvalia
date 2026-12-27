@@ -1,3 +1,4 @@
+mod retry;
 mod fallback;
 mod journal;
 mod storage;
@@ -119,6 +120,8 @@ fn session(
                     let old = game.log.state.tick;
                     let result = if !row.is_empty() && row[0] == "delegate" {
                         fallback::set(&mut policies, game, seat.id, &row)
+                    } else if !row.is_empty() && row[0] == "resolve" && lock.is_some() {
+                        Ok(retry::resolve(root, pack, id, game, seat.id, &row)?)
                     } else if row.len() == 2 && row[0] == "submit" {
                         round::submit(game, id, &row)
                     } else {

@@ -115,3 +115,42 @@ def interrupted_delivery(here, target, compiler, emit, engine, timeout):
                     [done, reply, "closed"])
             assert turn.read_text() == new
     print("held row exit and delivered turn, identical image and recovered receipt")
+
+
+def resolve(root, compiler, ir, engine, timeout, status, request, seat=1):
+    with ExitStack() as stack:
+        proc, peers, _, replies, send = connect(stack, compiler, ir, engine, root, timeout)
+        send(*REOPEN)
+        compare(replies, [status])
+        peers[seat].sendall((request + "\nquit\n").encode())
+        out, err = proc.communicate(timeout=timeout)
+        assert not proc.returncode and not err, (out, err)
+        with peers[seat].makefile("rb") as channel:
+            return channel.read().decode().splitlines(), out.decode()
+
+
+def turn_errors(here, target, compiler, emit, engine, timeout):
+    pending, done, _, old, new = states()
+    with TemporaryDirectory(dir=target) as tmp:
+        root = Path(tmp)
+        (root / "pack").write_text(SOURCE)
+        ir = fixture(here, root, emit)
+        turn = root / "turn"
+        for fault, suffix, reason in [
+            ("", "52 0z", "4 decode order 0 1 2"),
+            ("", "52 0", "4 decode sync 0 1 2"),
+            ("", "54 00", "3 verify conflict 0 1 2"),
+            ("file", "52 00", "0 save sync 0 1 2"),
+            ("directory", "52 00", "0 save uncertain 1 1 2"),
+            ("", "52 00", ""),
+        ]:
+            turn.write_text(old)
+            if fault:
+                (root / fault).touch()
+            got = resolve(root, compiler, ir, engine, timeout, pending, "resolve 1 2 " + suffix)
+            want = ([], "E resolve " + reason + "\n") if reason else (["resolved " + done, "closed"], "")
+            assert got == want, (got, want)
+            if fault:
+                (root / fault).unlink()
+            assert turn.read_text() == (new if not reason or fault == "directory" else old)
+        print("decode, verify and save errors preserve attempt, tick and uncertainty")
