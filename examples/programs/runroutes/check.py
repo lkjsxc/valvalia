@@ -980,7 +980,9 @@ def triples(ir, engine):
 
 # The old driver had no case names. Keep its result ordinals within each
 # checkpoint, with explicit names for the three selected permutation cases.
-OLD_TOTALS = (0, 18, 296, 383, 465, 522, 542, 569, 584, 602, 638, 667, 705,
+# Later revisions added the 76-byte comparison to 3 and the 33- and 64-row
+# acceptances to 4. Count their actual owners at the inherited tip.
+OLD_TOTALS = (0, 18, 296, 384, 467, 522, 542, 569, 584, 602, 638, 667, 705,
               903, 966, 1025, 1043, 1061, 1183, 1209, 1239, 1327, 1536, 1547, 1559, 1670)
 SAMPLE = {35: "runs/r7", 40: "runs/r8/artifacts/café", 44: "runs//artifacts/name"}
 EXTRA = {26: ("selection", "omission", "inventory")}
