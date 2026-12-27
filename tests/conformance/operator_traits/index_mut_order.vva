@@ -1,0 +1,24 @@
+// expect: value 1234536123487
+// witness: {}
+// Through deref_mut and index_mut: the incoming value, the holder, the key, then the element.
+use std::cell::RefCell;
+use std::ops::{Deref, DerefMut, Index, IndexMut};
+struct Log(RefCell<usize>);
+impl Log { fn note(&self, step: usize) { let next = *self.0.borrow() * 10 + step; *self.0.borrow_mut() = next; } }
+struct Shelf<'a> { log: &'a Log, slots: [usize; 2] }
+impl<'a> Index<usize> for Shelf<'a> { type Output = usize; fn index(&self, at: usize) -> &usize { self.log.note(6); &self.slots[at] } }
+impl<'a> IndexMut<usize> for Shelf<'a> { fn index_mut(&mut self, at: usize) -> &mut usize { self.log.note(4); &mut self.slots[at] } }
+struct Own<'a> { log: &'a Log, shelf: Shelf<'a> }
+impl<'a> Deref for Own<'a> { type Target = Shelf<'a>; fn deref(&self) -> &Shelf<'a> { self.log.note(5); &self.shelf } }
+impl<'a> DerefMut for Own<'a> { fn deref_mut(&mut self) -> &mut Shelf<'a> { self.log.note(2); &mut self.shelf } }
+fn step(log: &Log, step: usize, value: usize) -> usize { log.note(step); value }
+pub fn probe() -> usize {
+    let log = Log(RefCell::new(0));
+    let mut own = Own { log: &log, shelf: Shelf { log: &log, slots: [1, 2] } };
+    own[step(&log, 3, 1)] = step(&log, 1, 7);
+    let read = own[step(&log, 3, 1)];
+    own[step(&log, 3, 0)] += step(&log, 1, read);
+    let total = own.shelf.slots[0] * 10 + own.shelf.slots[1];
+    let steps = *log.0.borrow();
+    steps * 100 + total
+}
