@@ -1,0 +1,92 @@
+//! Publish before truncating. An interrupted rotation leaves a valid overlap.
+use crate::binary::{checksum, seal, wide, word};
+use crate::failure::{Failure, invalid, io};
+use crate::files;
+use crate::keyspace::Table;
+use crate::manifest::{self, MAX_MANIFEST};
+use crate::storage::Storage;
+
+pub const MAX_SNAPSHOT: usize = MAX_MANIFEST + 20;
+
+pub struct Image {
+    pub table: Table,
+    pub id: u64,
+}
+
+#[authority()]
+pub fn encode(table: &Table, stream: u64, id: u64) -> Vec<u8> {
+    let mut bytes = b"CLS\x01".to_vec();
+    bytes.extend_from_slice(&stream.to_be_bytes());
+    bytes.extend_from_slice(&id.to_be_bytes());
+    manifest::write_rows(table, &mut bytes);
+    seal(&mut bytes);
+    bytes
+}
+
+#[authority()]
+pub fn decode(bytes: &[u8], stream: u64) -> Result<Image, Failure> {
+    if bytes.len() < 25 || bytes.len() > MAX_SNAPSHOT || &bytes[..4] != b"CLS\x01" {
+        return Err(invalid("snapshot", 0));
+    }
+    let end = bytes.len() - 4;
+    let mut offset = end;
+    if checksum(&bytes[..end]) != word(bytes, &mut offset)? {
+        return Err(invalid("snapshot-checksum", end));
+    }
+    let mut at = 4usize;
+    if wide(bytes, &mut at)? != stream { return Err(invalid("stream", 4)); }
+    let id = wide(bytes, &mut at)?;
+    let table = manifest::read_rows(&bytes[..end], at, false)?;
+    if id == 0 && !table.rows.is_empty() {
+        return Err(invalid("initial", at));
+    }
+    Ok(Image { table, id })
+}
+
+pub fn load(store: &mut Storage) -> Result<Table, Failure> {
+    match files::load(&mut store.root, "snapshot", MAX_SNAPSHOT)? {
+        Some(bytes) => {
+            let image = decode(&bytes, store.stream)?;
+            store.base = image.id;
+            store.last = image.id;
+            store.snapshot = bytes;
+            Ok(image.table)
+        }
+        None => Ok(Table::empty()),
+    }
+}
+
+fn install(store: &mut Storage, table: &Table, id: u64) -> Result<(), Failure> {
+    if store.uncertain { return Err(invalid("uncertain", store.end)); }
+    let bytes = encode(table, store.stream, id);
+    store.uncertain = true;
+    files::publish(&mut store.root, "snapshot", &bytes)?;
+    io(store.log.truncate(0), "rotate", store.end)?;
+    io(store.log.sync(), "rotate-sync", 0)?;
+    store.records.clear();
+    store.end = 0;
+    store.base = id;
+    store.last = id;
+    store.snapshot = bytes;
+    store.uncertain = false;
+    Ok(())
+}
+
+pub fn save(store: &mut Storage, table: &Table) -> Result<(), Failure> {
+    let last = store.last;
+    install(store, table, last)
+}
+
+// A manifest is one initial transaction. Absences cannot delete an existing
+// key, and a failed decode can leave no partially populated table.
+pub fn bootstrap(store: &mut Storage, table: &mut Table) -> Result<(), Failure> {
+    if store.last != 0 || !table.rows.is_empty() {
+        return Err(invalid("occupied", 0));
+    }
+    let bytes = files::load(&mut store.root, "import.ccm", MAX_MANIFEST)?
+        .ok_or(invalid("no-manifest", 0))?;
+    let imported = manifest::import(&bytes)?;
+    install(store, &imported, 1)?;
+    *table = imported;
+    Ok(())
+}

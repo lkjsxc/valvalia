@@ -1,0 +1,78 @@
+//! One finite response describes an immutable cut in the single writer loop.
+use crate::binary::{checksum, seal, wide, word};
+use crate::checkpoint::MAX_SNAPSHOT;
+use crate::failure::{Failure, invalid};
+use crate::inspect::Selection;
+use crate::journal::{MAX_LOG, RECORD_LIMIT};
+use crate::resp;
+use crate::source::span;
+use crate::storage::Storage;
+
+pub const MAX_REPLY: usize = 32 + MAX_SNAPSHOT + MAX_LOG;
+
+pub struct Update<'a> {
+    pub through: u64,
+    pub image: &'a [u8],
+    pub count: usize,
+    pub frames: &'a [u8],
+}
+
+pub fn request(stream: u64, after: u64) -> Vec<u8> {
+    let mut bytes = b"*3\r\n$5\r\nPULL1\r\n".to_vec();
+    resp::bulk(&mut bytes, &stream.to_be_bytes());
+    resp::bulk(&mut bytes, &after.to_be_bytes());
+    bytes
+}
+
+pub fn respond(store: &Storage, stream: u64, after: u64, out: &mut Vec<u8>) {
+    if stream == 0 || stream != store.stream {
+        out.extend_from_slice(b"-ERR stream\r\n");
+        return;
+    }
+    if store.uncertain {
+        out.extend_from_slice(b"-ERR uncertain\r\n");
+        return;
+    }
+    if after > store.last {
+        out.extend_from_slice(b"-ERR cursor\r\n");
+        return;
+    }
+    let cursor = after.max(store.base);
+    let mut bytes = b"CLP\x01".to_vec();
+    bytes.extend_from_slice(&stream.to_be_bytes());
+    bytes.extend_from_slice(&store.last.to_be_bytes());
+    let size = if after < store.base { store.snapshot.len() } else { 0 };
+    bytes.extend_from_slice(&(size as u32).to_be_bytes());
+    let count = (store.last - cursor) as u32;
+    bytes.extend_from_slice(&count.to_be_bytes());
+    if size > 0 { bytes.extend_from_slice(&store.snapshot); }
+    Selection::after(cursor).write(&store.records, &mut bytes);
+    seal(&mut bytes);
+    resp::bulk(out, &bytes);
+}
+
+// Check envelope version, identity and declared extents before inspecting a
+// single record. Retransmissions enter through exactly the same decoder.
+#[authority()]
+pub fn decode(bytes: &[u8], stream: u64) -> Result<Update<'_>, Failure> {
+    if bytes.len() < 32 || bytes.len() > MAX_REPLY {
+        return Err(invalid("envelope-size", 0));
+    }
+    if &bytes[..4] != b"CLP\x01" { return Err(invalid("version", 0)); }
+    let end = bytes.len() - 4;
+    let mut check = end;
+    if checksum(&bytes[..end]) != word(bytes, &mut check)? {
+        return Err(invalid("envelope-checksum", end));
+    }
+    let mut at = 4usize;
+    if wide(bytes, &mut at)? != stream { return Err(invalid("stream", 4)); }
+    let through = wide(bytes, &mut at)?;
+    let size = word(bytes, &mut at)? as usize;
+    let count = word(bytes, &mut at)? as usize;
+    if count > RECORD_LIMIT || size > MAX_SNAPSHOT {
+        return Err(invalid("envelope-limits", 20));
+    }
+    let image = span(&bytes[..end], &mut at, size)?;
+    if end - at > MAX_LOG { return Err(invalid("suffix-size", at)); }
+    Ok(Update { through, image, count, frames: &bytes[at..end] })
+}

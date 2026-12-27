@@ -1,0 +1,25 @@
+//! One temporary name per locked root. Unpublished files have no authority.
+use crate::failure::{Failure, io};
+use crate::storage::read;
+
+pub fn load(root: &mut Directory, name: &str, limit: usize) -> Result<Option<Vec<u8>>, Failure> {
+    let mut file = match root.open(name) {
+        Ok(file) => file,
+        Err(2i64) => return Ok(None),
+        Err(errno) => return Err(Failure { op: "open", at: 0, errno }),
+    };
+    Ok(Some(read(&mut file, limit)?))
+}
+
+pub fn publish(root: &mut Directory, name: &str, bytes: &[u8]) -> Result<(), Failure> {
+    match root.remove(".next") {
+        Ok(()) | Err(2i64) => {}
+        Err(errno) => return Err(Failure { op: "cleanup", at: 0, errno }),
+    }
+    let mut file = io(root.create_new(".next"), "create", 0)?;
+    io(file.write_all(bytes), "stage", 0)?;
+    io(file.sync(), "stage-sync", bytes.len())?;
+    drop(file);
+    io(root.rename(".next", name), "publish", 0)?;
+    io(root.sync(), "publish-sync", 0)
+}

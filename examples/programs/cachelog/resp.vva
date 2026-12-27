@@ -1,0 +1,78 @@
+//! One pass over a bounded window. Short input keeps its entire last request.
+use crate::source::{Fault, Source, span};
+
+pub struct Batch<'a> {
+    pub requests: Vec<Vec<&'a [u8]>>,
+    pub used: usize,
+    pub bad: bool,
+}
+
+fn number(bytes: &[u8], at: &mut usize, tag: u8, limit: usize) -> Result<usize, Fault> {
+    if span(bytes, at, 1)?[0] != tag {
+        return Err(Fault::Invalid(*at - 1));
+    }
+    let first = *at;
+    let mut n = 0usize;
+    loop {
+        let c = span(bytes, at, 1)?[0];
+        if c == 13 && *at > first + 1 {
+            if span(bytes, at, 1)?[0] == 10 { return Ok(n); }
+            return Err(Fault::Invalid(*at - 1));
+        }
+        if c < 48 || c > 57 || *at - first > 4 {
+            return Err(Fault::Invalid(*at - 1));
+        }
+        n = n * 10 + (c - 48) as usize;
+        if n > limit { return Err(Fault::Invalid(first)); }
+    }
+}
+
+fn request<'a>(bytes: &'a [u8], at: &mut usize) -> Result<Vec<&'a [u8]>, Fault> {
+    let n = number(bytes, at, b'*', 3)?;
+    if n == 0 { return Err(Fault::Invalid(*at)); }
+    let mut parts = Vec::new();
+    for i in 0..n {
+        let limit = match i {
+            0 => 16usize,
+            1 => 64usize,
+            _ => 4096usize,
+        };
+        let len = number(bytes, at, b'$', limit)?;
+        parts.push(span(bytes, at, len)?);
+        if span(bytes, at, 2)? != b"\r\n" {
+            return Err(Fault::Invalid(*at - 2));
+        }
+    }
+    Ok(parts)
+}
+
+#[authority()]
+pub fn decode<S: Source>(source: &S) -> Batch<'_> {
+    let bytes = source.bytes();
+    let mut batch = Batch { requests: Vec::new(), used: 0, bad: false };
+    while batch.used < bytes.len() && batch.requests.len() < 8 {
+        let mut end = batch.used;
+        match request(bytes, &mut end) {
+            Ok(parts) => {
+                batch.requests.push(parts);
+                batch.used = end;
+            }
+            Err(Fault::Short(_)) => break,
+            Err(Fault::Invalid(_)) => {
+                batch.bad = true;
+                break;
+            }
+        }
+    }
+    batch
+}
+
+pub fn bulk(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(format!("${}\r\n", bytes.len()).as_bytes());
+    out.extend_from_slice(bytes);
+    out.extend_from_slice(b"\r\n");
+}
+
+pub fn integer(out: &mut Vec<u8>, value: i64) {
+    out.extend_from_slice(format!(":{value}\r\n").as_bytes());
+}

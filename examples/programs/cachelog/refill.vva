@@ -1,0 +1,60 @@
+//! Hold the first owned change beyond the borrow and commit only after refill.
+mod checkpoint;
+mod manifest;
+mod files;
+mod inspect;
+mod identity;
+mod replication;
+mod source;
+mod failure;
+mod binary;
+mod sequence;
+mod storage;
+mod resp;
+mod command;
+mod keyspace;
+mod database;
+mod journal;
+mod peer;
+
+use command::{Command, Visitor};
+use journal::Record;
+use peer::Queue;
+
+struct Capture {
+    record: Option<Record>,
+}
+
+impl<'a> Visitor<'a> for Capture {
+    fn visit(&mut self, command: Command<'a>, out: &mut Vec<u8>) -> bool {
+        match command {
+            Command::Write(change) => {
+                if self.record.is_none() {
+                    self.record = Some(journal::encode(1, &change));
+                }
+                out.extend_from_slice(change.key);
+                out.extend_from_slice(change.value);
+            }
+            _ => panic!("expected write"),
+        }
+        false
+    }
+}
+
+pub fn main(store: Directory, mut out: Stdout) {
+    let mut disk = storage::Storage::open(store).ok().unwrap();
+    let mut queue = Queue { data: b"*3\r\n$3\r\nSET\r\n$1\r\na\r\n$3\r\nx\x00y\r\n*3\r\n$3\r\nSET\r\n$1\r\nb\r\n$1\r\n!\r\n*3\r".to_vec() };
+    let mut capture = Capture { record: None };
+    let mut seen = Vec::new();
+    let used = {
+        let batch = resp::decode(&queue);
+        command::dispatch(&batch, &mut capture, &mut seen);
+        batch.used
+    };
+    queue.data.drain(..used);
+    queue.data.extend_from_slice(b"\n$3\r\nSET\r\n$1\r\nc\r\n$3\r\nnew\r\n");
+    let batch = resp::decode(&queue);
+    command::dispatch(&batch, &mut capture, &mut seen);
+    disk.append(capture.record.unwrap()).ok().unwrap();
+    out.write(&seen);
+}

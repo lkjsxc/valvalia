@@ -1,0 +1,32 @@
+//! One successful pull per invocation followed by read-only service.
+mod failure;
+mod sequence;
+mod binary;
+mod journal;
+mod storage;
+mod checkpoint;
+mod manifest;
+mod files;
+mod inspect;
+mod identity;
+mod replication;
+mod source;
+mod resp;
+mod command;
+mod keyspace;
+mod database;
+mod peer;
+mod service;
+mod replica;
+mod transfer;
+mod catchup;
+
+pub fn main(
+    listener: Listener, mut clock: Clock, mut ready: Readiness, mut out: Stdout,
+    store: Directory, mut peer: Connector,
+) {
+    match catchup::once(store, &mut peer, &mut clock, &mut ready) {
+        Ok(db) => service::serve(listener, clock, ready, out, db),
+        Err(error) => failure::report(&mut out, error),
+    }
+}

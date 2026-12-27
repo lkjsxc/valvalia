@@ -1,0 +1,38 @@
+//! Reports refer to the checkpoint and the logical suffix above it.
+use crate::journal::Record;
+use crate::resp;
+use crate::storage::Storage;
+
+pub struct Selection {
+    test: Box<dyn Fn(&Record) -> bool>,
+}
+
+impl Selection {
+    pub fn after(cursor: u64) -> Selection {
+        Selection { test: Box::new(move |record| record.id > cursor) }
+    }
+
+    pub fn write(&self, records: &[Record], bytes: &mut Vec<u8>) {
+        for record in records {
+            if (self.test)(record) {
+                bytes.extend_from_slice(&record.bytes);
+            }
+        }
+    }
+}
+
+pub fn status(store: &Storage, out: &mut Vec<u8>) {
+    let suffix = store.last - store.base;
+    let line = format!("{} {} {}", store.base, suffix, store.last);
+    resp::bulk(out, line.as_bytes());
+}
+
+pub fn changes(store: &Storage, cursor: u64, out: &mut Vec<u8>) {
+    if cursor < store.base || cursor > store.last {
+        out.extend_from_slice(b"-ERR cursor\r\n");
+        return;
+    }
+    let mut selected = Vec::new();
+    Selection::after(cursor).write(&store.records, &mut selected);
+    resp::bulk(out, &selected);
+}
