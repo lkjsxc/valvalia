@@ -21,13 +21,13 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 7 to run through snapshots, routing, comparison or
+stage number from 1 to 8 to run through snapshots, routing, comparison or
 sustained use. The runner uses a 20-second I/O timeout and a 55-second IR
 emission timeout. These are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 7
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 7
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 8
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 8
 ```
 
 ## Snapshot
@@ -194,3 +194,20 @@ must reserve intervening directories for committed immutable builds.
 Missing or invalid intermediates and larger jumps break history. A single
 refresh can thus evict the old view. Summaries can outlive view data.
 Notification checks run every 25 ms. They do no filesystem polling.
+
+## Cache protocol
+
+The ordinary entry still takes only its archive grants. Stage 8 runs
+`client_probe.vva` with `--grant peer=127.0.0.1:PORT --grant clock
+--grant ready --grant output` against a scripted peer supplied by
+[check_client.py](check_client.py). The destination comes solely from
+the Connector grant.
+
+[resp.vva](resp.vva) sends one GET or SET per connection, with UTF-8
+keys of 1–64 bytes and binary values of 0–4096 bytes. It accepts a null
+bulk, a canonical decimal bulk with exact CRLF terminators or SET's
+`+OK`. It rejects malformed or oversized frames. Each step attempts
+one connect, one write or one read of at most 512 bytes. The runtime's
+nonblocking connect may wait up to 100 ms within the fixed overall
+monotonic deadline (one second in the probe). No read or write extends
+that deadline. The probe waits for readiness between steps.

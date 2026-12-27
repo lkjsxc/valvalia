@@ -1,0 +1,147 @@
+//! A single command owns a fresh connection. No pipelining, retries or
+//! ambient destination selection. One call performs one bounded I/O step.
+pub enum Reply {
+    Null,
+    Bulk(Vec<u8>),
+    Stored,
+}
+
+pub struct Job {
+    deadline: usize,
+    request: Vec<u8>,
+    sent: usize,
+    writing: bool,
+    input: Vec<u8>,
+    socket: Option<File>,
+}
+
+fn bulk(target: &mut Vec<u8>, bytes: &[u8]) {
+    target.extend_from_slice(format!("${}\r\n", bytes.len()).as_bytes());
+    target.extend_from_slice(bytes);
+    target.extend_from_slice(b"\r\n");
+}
+
+pub fn start(key: &str, value: Option<&[u8]>, deadline: usize) -> Result<Job, i64> {
+    if key.is_empty() || key.len() > 64usize {
+        return Err(22i64);
+    }
+    let mut request = Vec::<u8>::new();
+    if let Some(bytes) = value {
+        if bytes.len() > 4096usize {
+            return Err(22i64);
+        }
+        request.extend_from_slice(b"*3\r\n$3\r\nSET\r\n");
+        bulk(&mut request, key.as_bytes());
+        bulk(&mut request, bytes);
+    } else {
+        request.extend_from_slice(b"*2\r\n$3\r\nGET\r\n");
+        bulk(&mut request, key.as_bytes());
+    }
+    Ok(Job {
+        deadline,
+        request,
+        sent: 0usize,
+        writing: value.is_some(),
+        input: Vec::new(),
+        socket: None,
+    })
+}
+
+fn fixed(bytes: &[u8], expected: &[u8], reply: Reply) -> Result<Option<Reply>, i64> {
+    if !expected.starts_with(bytes) {
+        return Err(71i64);
+    }
+    if bytes.len() == expected.len() { Ok(Some(reply)) } else { Ok(None) }
+}
+
+// At most four decimal digits are inspected. Binary data is copied once,
+// only after the exact length and trailing CRLF have both been checked.
+pub fn parse(bytes: &[u8], writing: bool) -> Result<Option<Reply>, i64> {
+    if writing {
+        return fixed(bytes, b"+OK\r\n", Reply::Stored);
+    }
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    if bytes[0usize] != b'$' {
+        return Err(71i64);
+    }
+    if bytes.len() > 1usize && bytes[1usize] == b'-' {
+        return fixed(bytes, b"$-1\r\n", Reply::Null);
+    }
+    let mut i = 1usize;
+    let mut size = 0usize;
+    while i < bytes.len() && bytes[i] != b'\r' {
+        if !bytes[i].is_ascii_digit() || i > 4usize || (i > 1usize && size == 0usize) {
+            return Err(71i64);
+        }
+        size = size * 10usize + (bytes[i] - b'0') as usize;
+        if size > 4096usize {
+            return Err(71i64);
+        }
+        i += 1usize;
+    }
+    if i == bytes.len() { return Ok(None); }
+    if i == 1usize { return Err(71i64); }
+    if i + 1usize == bytes.len() { return Ok(None); }
+    if bytes[i + 1usize] != b'\n' { return Err(71i64); }
+    let start = i + 2usize;
+    let end = start + size;
+    if bytes.len() < end + 2usize { return Ok(None); }
+    if bytes.len() != end + 2usize || bytes[end] != b'\r' || bytes[end + 1usize] != b'\n' {
+        return Err(71i64);
+    }
+    Ok(Some(Reply::Bulk(bytes[start..end].to_vec())))
+}
+
+impl Job {
+    fn advance(&mut self, connector: &mut Connector, now: usize) -> Result<Option<Reply>, i64> {
+        if now >= self.deadline {
+            return Err(110i64);
+        }
+        if self.socket.is_none() {
+            // connect_deadline uses nonblocking connect but can wait inside
+            // the runtime. Give this turn at most 100 ms of the total budget.
+            let until = now + (self.deadline - now).min(100_000_000usize);
+            let mut stream = connector.connect_deadline(until)?;
+            stream.set_nonblocking(true)?;
+            self.socket = Some(stream);
+            return Ok(None);
+        }
+        let stream = self.socket.as_mut().unwrap();
+        if self.sent < self.request.len() {
+            let end = (self.sent + 512usize).min(self.request.len());
+            let n = stream.write(&self.request[self.sent..end])?;
+            if n == 0usize { return Err(32i64); }
+            self.sent += n;
+            return Ok(None);
+        }
+        let mut buf = [0u8; 512];
+        let n = stream.read(&mut buf)?;
+        if n == 0usize { return Err(32i64); }
+        self.input.extend_from_slice(&buf[..n]);
+        parse(&self.input, self.writing)
+    }
+
+    pub fn step(&mut self, connector: &mut Connector, clock: &mut Clock) -> Result<Option<Reply>, i64> {
+        let now = clock.nanoseconds()?;
+        let reply = self.advance(connector, now);
+        if clock.nanoseconds()? >= self.deadline {
+            return Err(110i64);
+        }
+        match reply {
+            Err(11i64) => Ok(None),
+            other => other,
+        }
+    }
+
+    pub fn wait(&mut self, ready: &mut Readiness, clock: &mut Clock) -> Result<(), i64> {
+        if let Some(stream) = self.socket.as_mut() {
+            let interest = if self.sent == self.request.len() { 1u8 } else { 2u8 };
+            ready.watch_file(stream, 1usize, interest)?;
+            let _ = ready.wait(clock, self.deadline)?;
+            ready.unwatch_file(stream)?;
+        }
+        Ok(())
+    }
+}

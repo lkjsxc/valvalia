@@ -15,6 +15,7 @@ import signal
 import socket
 import subprocess
 import tempfile
+import sys
 import time
 import urllib.parse
 
@@ -69,8 +70,12 @@ def emit(folder, entry="main.vva"):
     h = hashlib.sha256(COMPILER.read_bytes())
     h.update(entry.encode())
     sources = sorted(folder.glob("*.vva"))
+    if entry == "main.vva" and "mod resp;" not in (folder / entry).read_text():
+        sources = [file for file in sources if file.name not in ("resp.vva", "client_probe.vva")]
     if entry in ("authority_probe.vva", "matcher_probe.vva"):
         sources = [folder / entry]
+    elif entry == "client_probe.vva":
+        sources = [folder / entry, folder / "resp.vva"]
     elif entry == "route_probe.vva":
         sources = [folder / file for file in (entry, "routes.vva", "segments.vva", "names.vva")]
     for source in sources:
@@ -854,12 +859,15 @@ def run(engine, stage):
         retained(ir, engine)
     if stage >= 7:
         events(ir, engine)
+    if stage >= 8:
+        import check_client
+        check_client.check(sys.modules[__name__], engine)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)
