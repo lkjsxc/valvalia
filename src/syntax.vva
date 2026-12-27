@@ -2727,13 +2727,12 @@ impl Parser {
     fn length_expression(&mut self) -> Result<String, Diagnostic> {
         let mut code = String::new();
         let mut arguments = Vec::new();
-        self.length_operand(0usize, 0usize, &mut code, &mut arguments)?;
+        self.length_operand(0usize, &mut code, &mut arguments)?;
         Ok(crate::dimension_syntax::expression_text(&code, &arguments))
     }
-    fn length_operand(&mut self, minimum: usize, depth: usize, code: &mut String, arguments: &mut Vec<String>) -> Result<(), Diagnostic> {
-        if depth >= 64usize { return Err(self.unsupported("a length expression nested deeper than 64 levels")); }
+    fn length_operand(&mut self, minimum: usize, code: &mut String, arguments: &mut Vec<String>) -> Result<(), Diagnostic> {
         if self.take("(") {
-            self.length_operand(0usize, depth + 1usize, code, arguments)?;
+            self.length_operand(0usize, code, arguments)?;
             self.expect(")")?;
         } else if self.token().kind == TokenKind::Number {
             arguments.push(self.token().text.clone());
@@ -2751,7 +2750,7 @@ impl Parser {
             let Some((operation, precedence)) = crate::dimension_syntax::operation(&text) else { break; };
             if precedence <= minimum { break; }
             self.at += 1usize;
-            self.length_operand(precedence, depth + 1usize, code, arguments)?;
+            self.length_operand(precedence, code, arguments)?;
             code.push(operation);
         }
         Ok(())

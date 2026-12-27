@@ -530,7 +530,9 @@ same-width edit to a transitive helper forces fresh elaboration.
 A `usize` module or block constant works wherever a compile-time number does:
 as an array length, repeat count, const argument, or operand of a product or
 dimension call. Its initializer may use arithmetic, other constants in any
-order and const calls. The same places take arithmetic directly.
+order and const calls. The same places take arithmetic directly. The compiler
+follows the [nested operands](../tests/conformance/source_depth/) of array
+lengths and repeat counts without a separate nesting limit.
 
 ```rust
 const WIDTH: usize = 1 << 4;
@@ -996,8 +998,8 @@ attribute processing. Conditional outputs have stricter unknown-head admission t
 legacy ordinary bare metadata: selecting an unknown payload refuses rather than
 silently accepting it. A comma after the predicate is required; an empty payload and a trailing
 comma are accepted. Selected nested cfg_attr expands in authored order at
-any nesting depth. An earlier cfg exclusion stops
-later cfg_attr predicate evaluation. Attribute admission and documentation producers
+any nesting depth. An earlier cfg exclusion stops later cfg_attr predicate
+evaluation. Attribute admission and documentation producers
 wait until the complete owner is selected, so excluded owners perform no include
 reads or macro expansion. Inactive payloads still validate generic attribute syntax
 under a parser checkpoint; their nested token-tree inputs remain opaque. Value
