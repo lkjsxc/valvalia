@@ -626,6 +626,16 @@ access these fields. A different pin table reports `pins-changed`.
 The locked repair still compares the other bytes and independently
 checks the next free slot before rewriting references.
 
+## Free space contract
+
+`available` counts occupied bitmap bits and checks that the used
+count fits the pool. The returned free count, computed independently
+from references, must equal capacity minus used. A completely full
+pool permits `available 0`. The [focused driver](fixtures/contract.vva)
+runs beside the actual [capacity module](capacity.vva) in scratch.
+The checker submits nine used slots in eight and changes one addition
+to count a shared page twice.
+
 ## Check
 
 Use Linux with flock and memfd on a different device from the checkout,
@@ -635,13 +645,13 @@ and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 36.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 37.
 Use `--stage N` for one checkpoint plus three fixed stage 1 probes
 (`1.pack`, `1.get-z-255-2`, `1.range-256`). Stage 27 checks the complete
 inventory and deliberately omits a refusal to test accounting.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 36
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 37
 done
 ```

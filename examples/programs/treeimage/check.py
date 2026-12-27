@@ -1957,10 +1957,55 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 36
 
 
+    def stage37(self):
+        src, model = self.pack({"a": b"full" * 512})
+        src, model = self.edit(src, model, "snapshot saved")
+        src, model = self.compact(src, model, 8, ["saved"])
+        self.invoke(src, "available 0", b"")
+        self.invoke(src, "available 1", b"error space 8 0\n")
+        self.invoke(src, "available 9", b"error slot-count 9 0\n")
+        driver = (HERE / "fixtures/contract.vva").read_text()
+        module = (HERE / "capacity.vva").read_text()
+        for case in ("pass", "static", "dynamic", "double"):
+            scratch = self.folder()
+            entry = scratch / "contract.vva"
+            source = driver
+            body = module
+            if case == "static":
+                source = source.replace("free(8, 8", "free(9, 8")
+            if case == "dynamic":
+                source = source.replace("free(1, 8", "free(9, 8")
+            if case == "double":
+                body = body.replace("occupied += 1;", "occupied += count;")
+            entry.write_text(source)
+            (scratch / "capacity.vva").write_text(body)
+            command = ([COMPILER, "check", entry] if case == "static" else
+                       [COMPILER, "run", checked_ir(entry), "--engine", self.engine])
+            run = subprocess.run(command, capture_output=True, timeout=90)
+            report = run.stdout + run.stderr
+            print(self.engine, case, report[:450], flush=True)
+            if case == "pass":
+                assert run.returncode == 0 and not report
+            else:
+                assert run.returncode
+                if case == "static":
+                    assert b"contract.vva:5:16: E_CONTRACT cannot prove precondition" in report
+                    assert b"`capacity::free`: arg0 <= arg1" in report
+                    assert b"capacity.vva:3:1" in report
+                elif case == "dynamic":
+                    assert b"capacity.vva:3:" in report and b"R0009" in report
+                    assert b"precondition failed" in report
+                else:
+                    assert b"capacity.vva:4:" in report and b"R0010" in report
+                    assert b"postcondition failed" in report
+            self.results += 1
+        self.completed = 37
+
+
 # Each legacy ID is its checkpoint and original result ordinal. A batch
 # contributes one result per query. Freeze the three cross-stage probes.
 COUNTS = (0, 14, 13, 20, 60, 33, 23, 38, 34, 57, 40, 20, 20, 18, 43,
-          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10, 17, 7, 12)
+          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10, 17, 7, 12, 13)
 LAST = len(COUNTS) - 1
 SAMPLE = {1: "1.pack", 9: "1.get-z-255-2", 10: "1.range-256"}
 

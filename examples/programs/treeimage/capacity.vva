@@ -1,0 +1,13 @@
+// Compare the allocation bitmap's population with independent root
+// counts. Every nonzero count consumes exactly one physical slot.
+#[requires(used <= capacity)]
+#[ensures(result == capacity - used)]
+pub fn free(used: usize, capacity: usize, counts: &[usize]) -> usize {
+    let mut occupied = 0usize;
+    for &count in counts {
+        if count != 0 {
+            occupied += 1;
+        }
+    }
+    capacity - occupied
+}

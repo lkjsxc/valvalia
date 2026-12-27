@@ -1,0 +1,11 @@
+mod capacity;
+
+fn main() {
+    let counts = [2usize, 0, 0, 0, 0, 0, 0, 0];
+    let full = capacity::free(8, 8, &[1usize; 8]);
+    assert_eq!(full, 0usize);
+    if counts[0] == 2 {
+        let remaining = capacity::free(1, 8, &counts);
+        assert_eq!(remaining, 7usize);
+    }
+}
