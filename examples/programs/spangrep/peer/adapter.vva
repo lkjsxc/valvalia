@@ -1,0 +1,43 @@
+// Compiled beside Piece Text using its main module declarations.
+mod selection;
+
+struct Change {
+    id: usize,
+    edit: edits::Edit,
+}
+
+impl selection::Bounds for edits::Edit {
+    fn begin(&self) -> usize { self.start }
+    fn end(&self) -> usize { self.end }
+}
+
+impl selection::Candidate for Change {
+    type Span = edits::Edit;
+    fn span(&self) -> &edits::Edit { &self.edit }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let text = files::commands(&mut input).unwrap();
+    let mut lines = text.lines();
+    let mut store = chunks::original(vec![lines.next().unwrap().as_bytes().to_vec()]);
+    let old = index::initial(&store);
+    let mut items = Vec::new();
+    for row in lines {
+        let words: Vec<&str> = row.split_ascii_whitespace().collect();
+        let id = protocol::number(&words, 0).ok().unwrap();
+        let edit = edits::parse(&words[1..]).ok().unwrap().pop().unwrap();
+        items.push(Change { id, edit });
+    }
+    let chosen = selection::select(items);
+    let mut changes = Vec::new();
+    for item in chosen.winners {
+        out.write(format!("W:{}:{}:{}\n", item.id, item.edit.start, item.edit.end).as_bytes());
+        changes.push(item.edit);
+    }
+    for item in chosen.skipped {
+        out.write(format!("S:{}:{}:{}\n", item.id, item.edit.start, item.edit.end).as_bytes());
+    }
+    edits::validate(&old, &store, &changes).ok().unwrap();
+    let result = edits::apply(&old, &mut store, changes);
+    out.write(protocol::query(&result, &store, &["export"]).ok().unwrap().as_bytes());
+}

@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 30
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 31
 done
 ```
 
@@ -635,3 +635,17 @@ The framed entry borrows exactly two slices in a fixed array. Checkpoint
 keeps Record in its method argument and an empty authority ceiling.
 Removing the abstract promise or writing through a helper fails the check.
 Unequal byte-string branches in editor.vva still need explicit slice views.
+
+## Shared selection
+
+Replace pages with select and omit page requests for W and S rows
+(tag, rule ID, start and end separated by colons). Winners precede
+skipped candidates. [Selection](selection.vva) accepts candidates sorted
+by increasing start, then preferred order. Adjacent ranges can win.
+An insertion excludes the same start. Run `--stage 31` on each engine
+to extract Piece Text 39e9c47352ddeb30a131479a9ec8779124b307f6 with LICENSE
+and NOTICE and build the [adapter](peer/adapter.vva) under its module root.
+It reads a record then ID-prefixed edit commands on stdin, applies the
+selected edits with Piece Text and writes decisions and exported hex to
+stdout. This test entry assumes well-formed ordered fixtures. The older
+Piece Text pin remains in use for the original script checks.

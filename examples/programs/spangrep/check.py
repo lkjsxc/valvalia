@@ -1534,6 +1534,49 @@ def direct_records(_, engine):
     assert b"collector.vva:13:1: E_AUTHORITY" in refusal and b"abstract callee" in refusal, refusal
 
 
+PIECE = "39e9c47352ddeb30a131479a9ec8779124b307f6"
+
+
+def piece_root():
+    work = BUILD / ("peer-" + PIECE)
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir()
+    source = "examples/programs/piecetext"
+    data = invoke(["git", "archive", PIECE, source, "LICENSE", "NOTICE"]).stdout
+    invoke(["tar", "-xf", "-", "-C", work], data)
+    return work / source
+
+
+def shared_selection(_, engine):
+    root = piece_root()
+    lib = HERE / "selection.vva"
+    shutil.copyfile(lib, root/lib.name)
+    compare("same library", (root/lib.name).read_bytes(), lib.read_bytes())
+    modules = (root/"main.vva").read_text().split("pub fn main(")[0]
+    (root/"adapter.vva").write_text(modules + (HERE/"peer"/"adapter.vva").read_text())
+    other = emit(root, "adapter", "adapter.vva")
+    ir = emit(HERE, "search", "search.vva")
+    rules = [(b"pair", b"ab", b"X"), (b"first", b"a", b"A"), (b"second", b"b", b"B"),
+             (b"empty", b"()", b"!"), (b"duplicate", b"()", b"?")]
+    data = b"ababx"
+    all_hits = matches(rules, data)
+    wins = list(priority(all_hits))
+    skipped = [x for x in all_hits if x not in wins]
+    result = data
+    for start, neg, _, hit, repl in reversed(wins):
+        result = result[:start]+hit.expand(repl)+result[-neg:]
+    expected = b"".join(tag+b":%d:%d:%d\n" % (i, a, -neg)
+                        for tag, seq in [(b"W", wins), (b"S", skipped)]
+                        for a, neg, i, _, _ in seq)
+    compare("search winners", search(ir, engine, pattern_file(rules, mode=b"select")+blob(data)), expected)
+    request = data + b"\n" + b"".join(b"%d edit %d %d %s\n" % (i, a, -neg, xhex(hit.expand(repl)))
+                                    for a, neg, i, hit, repl in all_hits)
+    actual = invoke([COMPILER, "run", other, "--engine", engine, "--grant", "input",
+                     "--grant", "out"], request).stdout
+    compare("editor winners and bytes", actual, expected+xhex(result))
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1593,8 +1636,9 @@ EXTRA = {
     28: restart_frontier,
     29: winning_pages,
     30: direct_records,
+    31: shared_selection,
 }
-STANDALONE = {30, 29, 28, 22, 27}
+STANDALONE = {31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 
