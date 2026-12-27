@@ -1,0 +1,22 @@
+use std::rc::Rc;
+use crate::blocks::{Body, Value};
+
+#[derive(Clone)]
+pub struct Entry {
+    pub name: String,
+    pub body: Rc<Body>,
+}
+
+// Both readers expose only present entries, ordered by raw basename.
+pub trait Snapshot {
+    fn entries(&self) -> &[Entry];
+}
+
+pub fn lookup<S: Snapshot>(source: &S, name: &str) -> Value {
+    for entry in source.entries() {
+        if entry.name.as_str() == name {
+            return Some(Rc::clone(&entry.body));
+        }
+    }
+    None
+}

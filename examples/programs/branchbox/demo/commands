@@ -1,0 +1,12 @@
+list
+preview B 6b
+preview L 6b
+preview R 6b
+preview M 6b
+export
+choose R 6b
+export
+undo
+list
+choose L 6b
+export
