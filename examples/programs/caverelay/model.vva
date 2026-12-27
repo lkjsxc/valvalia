@@ -1,5 +1,4 @@
 // Mission tiles never change. Each live state owns a parallel overlay.
-pub const FLOOR: u8 = 0;
 pub const WALL: u8 = 1;
 pub const EXIT: u8 = 2;
 pub const ORE: u8 = 1;

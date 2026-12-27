@@ -33,9 +33,20 @@ class Board:
     def actions(self, i):
         bot = self.robots[i]
         allowed = {0: bot.at}
+        other = self.robots[1-i]
+        open_tiles = {'0', '2', '3', '4', '5', '7'}
+        for robot in self.robots:
+            if self.tiles[robot.at] in '57':
+                open_tiles.add(str(int(self.tiles[robot.at]) + 1))
         for d in range(1, 5):
             dst = self.neighbor(bot.at, d)
-            if bot.energy and dst is not None and self.tiles[dst] != '1':
+            if not bot.energy or dst is None or self.layer[dst] == 4:
+                continue
+            if dst == other.at and other.energy < 12:
+                allowed[7] = bot.at
+            if self.tiles[dst] == '4' and self.layer[dst] < 2:
+                allowed[d+7] = bot.at
+            if self.tiles[dst] in open_tiles:
                 allowed[d] = dst
         loose = self.layer[bot.at] & 1
         if loose and not bot.full:
@@ -67,6 +78,8 @@ class Board:
         assert self.status == 0
         result, accepted, delta = deepcopy(self), 0, 0
         result.time += 1
+        braced = set()
+        flux = [0, 0]
         for i, dst in enumerate(self.destinations(pair)):
             order, bot = pair[i], result.robots[i]
             if self.actions(i).get(order) != dst:
@@ -85,13 +98,40 @@ class Board:
                     result.delivered += 1
                 else:
                     result.layer[dst] |= 1
-        if result.delivered == self.total:
+            elif order == 7:
+                flux[i] -= 1
+                flux[1-i] += 1
+            elif order > 7:
+                target = self.neighbor(dst, order - 7)
+                if target in braced:
+                    accepted ^= 1 << i
+                else:
+                    braced.add(target)
+                    result.layer[target] += 2
+                    bot.energy -= 1
+                    delta -= 1
+        lost = 0
+        for i, robot in enumerate(result.robots):
+            robot.energy += flux[i]
+            if not pair[i] and self.tiles[robot.at] == '3':
+                gain = min(2, 12-robot.energy)
+                robot.energy += gain
+                delta += gain
+            old = self.robots[i].at
+            if old != robot.at and self.tiles[old] == '4' and result.layer[old] < 2:
+                lost += result.layer[old]
+                result.layer[old] = 4
+        if any(result.layer[bot.at] == 4 for bot in result.robots):
+            result.status = 3
+        elif lost:
+            result.status = 4
+        elif result.delivered == self.total:
             result.status = 1
         elif result.time >= self.limit:
             result.status = 2
         assert result.energy() == self.energy() + delta
         assert all(0 <= bot.energy <= 12 for bot in result.robots)
-        assert self.total == (result.delivered + sum(r.full for r in result.robots)
+        assert self.total == (lost + result.delivered + sum(r.full for r in result.robots)
                               + sum(v & 1 for v in result.layer))
         return result, accepted
 

@@ -7,7 +7,7 @@ export VALVALIA_COMPILER=target/valvalia
 game=examples/programs/caverelay
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/main.vva" --engine interpreter --grant input --grant out --grant threads=1 < "$game/fixtures/demo.txt"
 for engine in interpreter native; do
-  nice -n 19 ionice -c 3 python3 -B "$game/check.py" "$engine" --through 1
+  nice -n 19 ionice -c 3 python3 -B "$game/check.py" "$engine" --through 2
 done
 ```
 
@@ -19,7 +19,7 @@ field index counting the verb and leaves the session unchanged.
 * `M width height limit posA chargeA posB chargeB tiles ore` starts a mission.
   Each side is 1–10, time 1–40, charge 0–12. Cells start at zero in row-major
   order. Each of the last two fields contains one digit per cell. Tile 0 is
-  floor, 1 wall and 2 exit. Ore is 1 for a single loose load, 0 for none.
+  floor, 1 wall, 2 exit, 3 pad, 4 unstable, 5 and 7 plates, 6 and 8 their respective gates. Ore is 1 for a single loose load, 0 for none.
   Require two distinct walkable starts, an exit and some ore.
 * `S` repeats the state. The same record follows M. Its fields are
   `S tick status delivered posA chargeA loadA posB chargeB loadB overlay energy`.
@@ -36,3 +36,15 @@ field index counting the verb and leaves the session unchanged.
 A successful step spends one charge. Block swaps, shared targets and entry
 into a stationary robot. Following works. An impossible action fails for free
 and still uses the turn. Invalid order numbers reject the entire command.
+
+Each plate and its gate occur once each or both are absent. Occupancy
+at tick start opens a gate for entry. A robot may always leave a closed gate.
+Order 7 sends one charge if the robots start orthogonally adjacent and the
+recipient has capacity. Opposite transfers can cancel. Receipts follow action
+costs, then waiting on a pad adds up to two charge.
+
+Orders 8–11 prop one neighboring unstable tile in the same direction order
+as steps. A wins competing props. Each successful prop costs one charge
+and persists (overlay bit 1). After props, each vacated, unbraced unstable
+tile collapses to impassable rubble (overlay 4), destroying loose ore.
+Check burial of a follower (status 3), lost ore (4), win, then timeout.

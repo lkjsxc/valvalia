@@ -1,6 +1,6 @@
 use crate::legal::target;
 use crate::model::{Mission, Orders, Robot, State, Turn, EXIT, ORE};
-use crate::orders::{step, TAKE, DROP};
+use crate::orders::{step, prop, TAKE, DROP};
 use crate::objectives::finish;
 
 // If only one robot aims at a square, its occupant must actually leave.
@@ -16,6 +16,9 @@ fn apply(m: &Mission, s: &mut State, mut bot: Robot, order: usize, to: usize) ->
     if step(order) {
         bot.charge -= 1;
         bot.at = to;
+    } else if prop(order) {
+        bot.charge -= 1;
+        s.overlay[to] |= crate::terrain::BRACED;
     } else if order == TAKE {
         bot.loaded = true;
         s.overlay[bot.at] -= ORE;
@@ -34,19 +37,26 @@ fn apply(m: &Mission, s: &mut State, mut bot: Robot, order: usize, to: usize) ->
 pub fn resolve(m: &Mission, s: &State, orders: Orders) -> Turn {
     let a = target(m, s, s.a, orders.a);
     let b = target(m, s, s.b, orders.b);
-    let (x, y) = destinations(s.a.at, s.b.at, a.unwrap_or(s.a.at), b.unwrap_or(s.b.at));
+    let ax = a.unwrap_or(s.a.at);
+    let by = b.unwrap_or(s.b.at);
+    let proposed_a = if step(orders.a) { ax } else { s.a.at };
+    let proposed_b = if step(orders.b) { by } else { s.b.at };
+    let (x, y) = destinations(s.a.at, s.b.at, proposed_a, proposed_b);
+    let competing = prop(orders.a) && prop(orders.b) && a.is_some() && ax == by;
     let mut next = s.clone();
     let mut accepted = 0;
     if a.is_some() && (!step(orders.a) || x != s.a.at) {
-        let bot = apply(m, &mut next, s.a, orders.a, x);
+        let bot = apply(m, &mut next, s.a, orders.a, ax);
         next.a = bot;
         accepted += 1;
     }
-    if b.is_some() && (!step(orders.b) || y != s.b.at) {
-        let bot = apply(m, &mut next, s.b, orders.b, y);
+    if !competing && b.is_some() && (!step(orders.b) || y != s.b.at) {
+        let bot = apply(m, &mut next, s.b, orders.b, by);
         next.b = bot;
         accepted += 2;
     }
+    crate::power::balance(m, &mut next, orders, accepted);
+    crate::terrain::settle(m, s, &mut next);
     next.tick += 1;
     next.status = finish(m, &next);
     Turn { next, accepted }

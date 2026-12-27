@@ -4,7 +4,12 @@ use crate::model::Orders;
 pub const WAIT: usize = 0;
 pub const TAKE: usize = 5;
 pub const DROP: usize = 6;
-pub const LAST: usize = DROP;
+pub const TRANSFER: usize = 7;
+pub const LAST: usize = 11;
+
+pub fn prop(order: usize) -> bool {
+    order > TRANSFER && order <= LAST
+}
 
 pub fn step(order: usize) -> bool {
     order > WAIT && order < TAKE

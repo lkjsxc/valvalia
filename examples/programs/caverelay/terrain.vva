@@ -1,0 +1,78 @@
+use crate::model::{Mission, State, WALL, ORE};
+
+pub const PAD: u8 = 3;
+pub const UNSTABLE: u8 = 4;
+pub const PLATE_ONE: u8 = 5;
+pub const GATE_ONE: u8 = 6;
+pub const PLATE_TWO: u8 = 7;
+pub const GATE_TWO: u8 = 8;
+
+pub const BRACED: u8 = 2;
+pub const RUBBLE: u8 = 4;
+
+pub fn paired(tiles: &[u8]) -> bool {
+    for plate in [PLATE_ONE, PLATE_TWO] {
+        let mut plates = 0;
+        let mut gates = 0;
+        for tile in tiles {
+            if *tile == plate {
+                plates += 1;
+            }
+            if *tile == plate + 1 {
+                gates += 1;
+            }
+        }
+        if plates > 1 || gates != plates {
+            return false;
+        }
+    }
+    true
+}
+
+fn pressed(m: &Mission, s: &State, plate: u8) -> bool {
+    m.tiles[s.a.at] == plate || m.tiles[s.b.at] == plate
+}
+
+pub fn admits(m: &Mission, s: &State, dst: usize) -> bool {
+    if s.overlay[dst] & RUBBLE != 0 {
+        return false;
+    }
+    match m.tiles[dst] {
+        WALL => false,
+        GATE_ONE => pressed(m, s, PLATE_ONE),
+        GATE_TWO => pressed(m, s, PLATE_TWO),
+        _ => true,
+    }
+}
+
+pub fn fragile(m: &Mission, s: &State, at: usize) -> bool {
+    m.tiles[at] == UNSTABLE && s.overlay[at] & (BRACED | RUBBLE) == 0
+}
+
+fn vacate(m: &Mission, after: &mut State, from: usize, to: usize) {
+    if from != to && fragile(m, after, from) {
+        // Remove any loose load. The final inventory check detects losses.
+        after.overlay[from] = RUBBLE;
+    }
+}
+
+pub fn settle(m: &Mission, start: &State, end: &mut State) {
+    let a = end.a.at;
+    let b = end.b.at;
+    vacate(m, end, start.a.at, a);
+    vacate(m, end, start.b.at, b);
+}
+
+pub fn buried(s: &State) -> bool {
+    s.overlay[s.a.at] == RUBBLE || s.overlay[s.b.at] == RUBBLE
+}
+
+pub fn missing(m: &Mission, s: &State) -> bool {
+    let mut found = s.delivered + s.a.loaded as usize + s.b.loaded as usize;
+    for cell in &s.overlay {
+        if *cell & ORE != 0 {
+            found += 1;
+        }
+    }
+    found < m.cargo
+}

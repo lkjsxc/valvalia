@@ -108,6 +108,29 @@ def rescue(batch):
     batch.tick(3, 1)
 
 
+def cave(batch):
+    batch.fixture("cave.txt")
+    assert batch.board.status == 3
+    for mission, pairs, expected in [
+        ("M 4 1 4 0 4 1 4 0402 0100", [(0, 2)], 4),
+        ("M 4 1 4 0 4 1 4 0402 0001", [(0, 2), (2, 4)], 0),
+        ("M 4 1 4 0 4 2 4 0402 0100", [(9, 11), (9, 11)], 0),
+        ("M 4 1 4 0 4 1 0 0002 0100", [(7, 5), (7, 2), (0, 2), (0, 6)], 1),
+        ("M 4 1 4 0 4 1 0 0002 0001", [(7, 2), (7, 7), (7, 2)], 0),
+        ("M 4 1 4 0 4 1 10 0302 0001", [(7, 0), (7, 0), (7, 2)], 0),
+        ("M 3 2 4 2 4 3 1 000002 000001", [(7, 7), (2, 4)], 0),
+        ("M 3 2 4 1 1 3 1 040002 000001", [(3, 9), (0, 8)], 0),
+        ("M 5 1 4 1 1 3 1 07802 00001", [(4, 4)], 0),
+    ]:
+        batch.start(mission)
+        for pair in pairs:
+            batch.add("L", batch.board.legal())
+            batch.tick(*pair)
+        assert batch.board.status == expected, mission
+    for tiles in ("0502", "0602", "5562", "0786"):
+        batch.add(f"M 4 1 4 0 3 1 4 {tiles} 0001", "E M 8 pair")
+
+
 def wrong_version(ir, engine):
     sample = Batch()
     sample.start("M 4 1 4 0 4 1 4 0002 0001")
@@ -137,12 +160,14 @@ def wrong_version(ir, engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     ir = emit(HERE)
     batch = Batch()
     rescue(batch)
+    if args.through >= 2:
+        cave(batch)
     batch.verify(run(ir, args.engine, batch.commands))
     wrong_version(ir, args.engine)
     print(args.engine, "through", args.through, "PASS", len(batch.commands), "records",
