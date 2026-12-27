@@ -56,6 +56,7 @@ pub(super) fn grant_failure(grant: &ir::EntryGrant) -> HostFailure {
         ir::EntryGrant::Environment(name) => format!("Environment {}", path_text(name)),
         ir::EntryGrant::EnvironmentValue(_) => "Environment supplied value".to_string(),
         ir::EntryGrant::Stdout => "Stdout 1".to_string(), ir::EntryGrant::Stderr => "Stderr 2".to_string(),
+        ir::EntryGrant::Terminal => "Terminal 0".to_string(),
         ir::EntryGrant::Stdin => "Stdin 0".to_string(), ir::EntryGrant::Arguments => "Arguments argv".to_string(),
         ir::EntryGrant::ExitStatus => "ExitStatus status".to_string(), ir::EntryGrant::Clock => "Clock kernel".to_string(),
         ir::EntryGrant::Entropy => "Entropy getrandom".to_string(), ir::EntryGrant::Process => "Process children".to_string(),

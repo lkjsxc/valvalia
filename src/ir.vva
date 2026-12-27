@@ -83,6 +83,7 @@ pub enum TypeKind {
     /// Affine authority to write standard output, derived from World.
     Stdout,
     Stdin,
+    Terminal,
     Stderr,
     /// Affine directory authority; descendants remain beneath this root.
     Directory,
@@ -135,6 +136,7 @@ pub enum EntryGrant {
     ExitStatus,
     Stdout,
     Stdin,
+    Terminal,
     Stderr,
     Clock,
     Process,
@@ -493,6 +495,10 @@ pub enum IntrinsicOp {
     F32ToF16,
     I32DotU8I8,
     I32DotI8I8,
+    TerminalRaw,
+    TerminalRestore,
+    TerminalSize,
+    TerminalWait,
 }
 impl IntrinsicOp {
     /// Capability-free operations, including execution-local allocation/state.
@@ -569,6 +575,10 @@ impl IntrinsicOp {
             "world_directory" => Some(IntrinsicOp::WorldDirectory),
             "directory_open" => Some(IntrinsicOp::DirectoryOpen),
             "stdin_read" => Some(IntrinsicOp::StdinRead),
+            "terminal_raw" => Some(IntrinsicOp::TerminalRaw),
+            "terminal_restore" => Some(IntrinsicOp::TerminalRestore),
+            "terminal_size" => Some(IntrinsicOp::TerminalSize),
+            "terminal_wait" => Some(IntrinsicOp::TerminalWait),
             "file_read" => Some(IntrinsicOp::FileRead),
             "file_write" => Some(IntrinsicOp::FileWrite),
             "stdout_write" => Some(IntrinsicOp::StdoutWrite),
@@ -739,6 +749,10 @@ impl IntrinsicOp {
             IntrinsicOp::WorldDirectory => "world_directory",
             IntrinsicOp::DirectoryOpen => "directory_open",
             IntrinsicOp::StdinRead => "stdin_read",
+            IntrinsicOp::TerminalRaw => "terminal_raw",
+            IntrinsicOp::TerminalRestore => "terminal_restore",
+            IntrinsicOp::TerminalSize => "terminal_size",
+            IntrinsicOp::TerminalWait => "terminal_wait",
             IntrinsicOp::FileRead => "file_read",
             IntrinsicOp::FileWrite => "file_write",
             IntrinsicOp::StdoutWrite => "stdout_write",

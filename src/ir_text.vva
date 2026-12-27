@@ -808,7 +808,7 @@ pub fn read(text: &str) -> Result<Program> {
                         exact(&words, 3, line)?;
                         TypeKind::Stdout
                     }
-                    "stdin" | "stderr" | "directory" | "read_directory" | "read_file" | "image" | "channel" | "worker" | "read_region" | "foreign_command" | "foreign_session" | "null_device" | "file" | "process" | "clock" | "child"
+                    "stdin" | "terminal" | "stderr" | "directory" | "read_directory" | "read_file" | "image" | "channel" | "worker" | "read_region" | "foreign_command" | "foreign_session" | "null_device" | "file" | "process" | "clock" | "child"
                     | "listener" | "connector" | "tcp_port" | "temporary_files" | "readiness" | "entropy" | "threads" | "stop"
                     | "arguments" | "environment" | "exit_status" => {
                         exact(&words, 3, line)?;
@@ -817,6 +817,7 @@ pub fn read(text: &str) -> Result<Program> {
                             "environment" => TypeKind::Environment,
                             "exit_status" => TypeKind::ExitStatus,
                             "stdin" => TypeKind::Stdin,
+                            "terminal" => TypeKind::Terminal,
                             "stderr" => TypeKind::Stderr,
                             "directory" => TypeKind::Directory,
                             "read_directory" => TypeKind::ReadDirectory,
@@ -1302,6 +1303,7 @@ pub fn write(program: &Program) -> String {
             TypeKind::ExitStatus => text.push_str("exit_status"),
             TypeKind::Stdout => text.push_str("stdout"),
             TypeKind::Stdin => text.push_str("stdin"),
+            TypeKind::Terminal => text.push_str("terminal"),
             TypeKind::Stderr => text.push_str("stderr"),
             TypeKind::Directory => text.push_str("directory"),
             TypeKind::ReadDirectory => text.push_str("read_directory"),

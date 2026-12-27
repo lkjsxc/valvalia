@@ -448,6 +448,7 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     a.jump(p.complete);
 
     a.bind(p.complete);
+    if let Some(grants) = grants { grants.restore_terminal(a); }
     if let Some(fd) = entry.result_fd {
         let trapped = a.label();
         a.load(A, CONTEXT, TRAP_CODE);
@@ -513,7 +514,7 @@ pub fn emit(a: &mut Assembler, p: Platform, entry_label: Label, entry: &Entry, p
     }
 }
 
-fn syscall_retry(a: &mut Assembler, number: u64) {
+pub(super) fn syscall_retry(a: &mut Assembler, number: u64) {
     let retry = a.label();
     a.bind(retry);
     a.immediate(A, number);

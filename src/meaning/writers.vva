@@ -150,7 +150,7 @@ fn reach(program: &Program, ty: usize, seen: &mut BTreeSet<usize>, out: &mut Rea
             | TypeKind::Channel | TypeKind::Worker | TypeKind::ReadRegion | TypeKind::NullDevice
             | TypeKind::File | TypeKind::Process | TypeKind::Clock | TypeKind::Child | TypeKind::Listener
             | TypeKind::Connector | TypeKind::TcpPort | TypeKind::TemporaryFiles | TypeKind::Readiness
-            | TypeKind::Entropy | TypeKind::Stop | TypeKind::Threads => {
+            | TypeKind::Entropy | TypeKind::Terminal | TypeKind::Stop | TypeKind::Threads => {
             out.written = true;
             out.host = true;
         }
@@ -194,7 +194,7 @@ fn destroys(program: &Program, ty: usize, seen: &mut BTreeSet<usize>) -> bool {
             | TypeKind::Channel | TypeKind::Worker | TypeKind::ReadRegion | TypeKind::NullDevice
             | TypeKind::File | TypeKind::Process | TypeKind::Clock | TypeKind::Child | TypeKind::Listener
             | TypeKind::Connector | TypeKind::TcpPort | TypeKind::TemporaryFiles | TypeKind::Readiness
-            | TypeKind::Entropy | TypeKind::Stop | TypeKind::Threads => false,
+            | TypeKind::Entropy | TypeKind::Terminal | TypeKind::Stop | TypeKind::Threads => false,
     }
 }
 
@@ -230,7 +230,7 @@ fn sealed(program: &Program, ty: usize, seen: &mut BTreeSet<usize>) -> bool {
             | TypeKind::Channel | TypeKind::Worker | TypeKind::ReadRegion | TypeKind::NullDevice
             | TypeKind::File | TypeKind::Process | TypeKind::Clock | TypeKind::Child | TypeKind::Listener
             | TypeKind::Connector | TypeKind::TcpPort | TypeKind::TemporaryFiles | TypeKind::Readiness
-            | TypeKind::Entropy | TypeKind::Stop | TypeKind::Threads => false,
+            | TypeKind::Entropy | TypeKind::Terminal | TypeKind::Stop | TypeKind::Threads => false,
     }
 }
 
@@ -611,7 +611,7 @@ fn holds(program: &Program, ty: usize) -> bool {
             | TypeKind::Channel | TypeKind::Worker | TypeKind::ReadRegion | TypeKind::NullDevice
             | TypeKind::File | TypeKind::Process | TypeKind::Clock | TypeKind::Child | TypeKind::Listener
             | TypeKind::Connector | TypeKind::TcpPort | TypeKind::TemporaryFiles | TypeKind::Readiness
-            | TypeKind::Entropy | TypeKind::Stop | TypeKind::Threads => false,
+            | TypeKind::Entropy | TypeKind::Terminal | TypeKind::Stop | TypeKind::Threads => false,
         TypeKind::Unit | TypeKind::Bool | TypeKind::Char | TypeKind::Int { .. } | TypeKind::F32 | TypeKind::F64
             | TypeKind::Str | TypeKind::Text | TypeKind::Struct { .. } | TypeKind::Enum { .. } | TypeKind::Array { .. }
             | TypeKind::Vec { .. } | TypeKind::Box { .. } | TypeKind::Rc { .. } | TypeKind::Weak { .. }

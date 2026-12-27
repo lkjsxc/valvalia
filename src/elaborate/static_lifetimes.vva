@@ -256,7 +256,7 @@ fn only_static(source: &a::Program, result: usize, mut environments: Vec<Environ
                             | "Environment"
                             | "ExitStatus"
                             | "Stdout"
-                            | "Stdin"
+                            | "Stdin" | "Terminal"
                             | "Stderr"
                             | "Directory" | "ReadDirectory" | "ReadFile" | "Image" | "Channel" | "Worker" | "ReadRegion" | "ForeignCommand" | "ForeignSession" | "NullDevice"
                             | "File"

@@ -21,6 +21,7 @@ pub mod units;
 
 pub(crate) fn cache_contracts() { cache::contracts(); }
 mod entry;
+mod terminal;
 mod child_entry;
 mod diagnostics;
 mod environment;
@@ -2400,6 +2401,7 @@ fn grant_matches(kind: &TypeKind, grant: &ir::EntryGrant, parameters: usize) -> 
         ir::EntryGrant::ExitStatus => matches!(kind, TypeKind::ExitStatus),
         ir::EntryGrant::Stdout => matches!(kind, TypeKind::Stdout),
         ir::EntryGrant::Stdin => matches!(kind, TypeKind::Stdin),
+        ir::EntryGrant::Terminal => matches!(kind, TypeKind::Terminal),
         ir::EntryGrant::Stderr => matches!(kind, TypeKind::Stderr),
         ir::EntryGrant::Clock => matches!(kind, TypeKind::Clock),
         ir::EntryGrant::Process => matches!(kind, TypeKind::Process),
@@ -2502,8 +2504,13 @@ fn prepare_program(
         }
     }
     let mut scheduling = false;
+    let mut terminal = false;
     for index in 0..selected.params {
         let kind = &program.types[selected.locals[index].ty].kind;
+        if matches!(kind, TypeKind::Terminal) {
+            if terminal { return Err(Diagnostic::new(first_site(selected), "E_ENTRY", "duplicate Terminal parameter")); }
+            terminal = true;
+        }
         if matches!(kind, TypeKind::Threads) {
             if scheduling { return Err(Diagnostic::new(first_site(selected), "E_ENTRY", "duplicate Threads parameter")); }
             scheduling = true;

@@ -32,6 +32,7 @@ fn description(grant: &EntryGrant) -> String {
         EntryGrant::Environment(name) => format!("Environment {}", path_value(name)),
         EntryGrant::EnvironmentValue(_) => "Environment supplied value".to_string(),
         EntryGrant::Stdout => "Stdout 1".to_string(), EntryGrant::Stderr => "Stderr 2".to_string(),
+        EntryGrant::Terminal => "Terminal 0".to_string(),
         EntryGrant::Stdin => "Stdin 0".to_string(), EntryGrant::Arguments => "Arguments argv".to_string(),
         EntryGrant::ExitStatus => "ExitStatus status".to_string(), EntryGrant::Clock => "Clock kernel".to_string(),
         EntryGrant::Entropy => "Entropy getrandom".to_string(), EntryGrant::Process => "Process children".to_string(),
@@ -57,7 +58,7 @@ impl Plan {
         1
     }
     pub(super) fn fallible(grant: &EntryGrant) -> bool {
-        !matches!(grant, EntryGrant::World | EntryGrant::Stdout | EntryGrant::Stdin
+        !matches!(grant, EntryGrant::World | EntryGrant::Stdout | EntryGrant::Stdin | EntryGrant::Terminal
             | EntryGrant::Stderr | EntryGrant::Clock | EntryGrant::Process | EntryGrant::Entropy | EntryGrant::Threads(_) | EntryGrant::TemporaryFiles)
     }
     pub fn new(a: &mut Assembler, grants: &[EntryGrant], site: Span) -> Self {
@@ -80,14 +81,30 @@ impl Plan {
     pub fn is_child(&self) -> bool { self.child.is_some() }
     fn offset(&self, index: usize) -> i64 {
         let mut offset = 0i64;
-        for at in 0..index { offset += if matches!(self.grants[at], EntryGrant::Stop) { 16i64 } else { 8i64 }; }
+        for at in 0..index {
+            offset += match self.grants[at] {
+                EntryGrant::Stop => 16i64,
+                EntryGrant::Terminal => super::terminal::BYTES as i64,
+                _ => 8i64,
+            };
+        }
         offset
+    }
+    pub fn restore_terminal(&self, a: &mut Assembler) {
+        for (index, grant) in self.grants.iter().enumerate() {
+            if matches!(grant, EntryGrant::Terminal) {
+                a.address(R8, self.values);
+                a.lea(R8, R8, self.offset(index));
+                super::terminal::restore(a);
+            }
+        }
     }
     pub fn prepare(&self, a: &mut Assembler, p: Platform) {
         if let Some(child) = &self.child { child.prepare(a, p); return; }
         for (index, grant) in self.grants.iter().enumerate() {
             super::diagnostics::operation(a, if matches!(grant, EntryGrant::DirectoryEnvironment(_) | EntryGrant::DirectoryEnvironmentValue(_, _) | EntryGrant::ReadDirectoryEnvironment(_) | EntryGrant::ReadDirectoryEnvironmentValue(_, _) | EntryGrant::UnixStreamEnvironment(_) | EntryGrant::UnixStreamEnvironmentValue(_, _)) { 1001 } else { 1000 });
             match grant {
+                EntryGrant::Terminal => continue, // Inactive until raw is explicitly requested.
                 EntryGrant::Environment(_) => {
                     a.address(DI, self.paths[index]);
                     a.call(p.environment_lookup);
@@ -185,13 +202,17 @@ impl Plan {
     pub fn load(&self, a: &mut Assembler, index: usize, register: u8) {
         if let Some(child) = &self.child { child.load(a, index, register); return; }
         a.address(R11, self.values);
-        if matches!(self.grants[index], EntryGrant::Stop) { a.lea(register, R11, self.offset(index)); }
+        if matches!(self.grants[index], EntryGrant::Stop | EntryGrant::Terminal) { a.lea(register, R11, self.offset(index)); }
         else { a.load(register, R11, self.offset(index)); }
     }
     pub fn data(&self, a: &mut Assembler, bytes: &mut Vec<u8>, offset: usize) {
         if let Some(child) = &self.child { child.data(a, bytes, offset); return; }
         a.data_label(self.values, offset + bytes.len());
         for grant in &self.grants {
+            if matches!(grant, EntryGrant::Terminal) {
+                for _ in 0usize..super::terminal::BYTES { bytes.push(0u8); }
+                continue;
+            }
             bytes.extend_from_slice(&[0u8; 8]);
             if matches!(grant, EntryGrant::Stop) { bytes.extend_from_slice(&[0u8; 8]); }
         }

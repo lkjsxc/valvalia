@@ -19,7 +19,7 @@ sub owner {
         $file =~ m{/(?:image_data|records|units/image_tables|units/table_data)\.vva$} ? 'data' :
         $file =~ m{/profiling\.vva$} ? 'signal' :
         $file =~ m{/(?:workers|parallel|platform|read_region|child_entry|process|entry|foreign|foreign_session|
-                       connect_deadline|environment|lifecycle|network|readiness|storage|unix|diagnostics)\.vva$}x ? 'linux' :
+                       connect_deadline|environment|lifecycle|network|readiness|storage|terminal|unix|diagnostics)\.vva$}x ? 'linux' :
         'shared';
     return "owner $file $role " . sha256_hex($source) . "\n";
 }

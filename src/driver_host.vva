@@ -28,6 +28,7 @@ pub struct Host<'world, 'program> {
     world: &'world mut World,
     clock: Clock,
     network: crate::host_network::Network,
+    terminal: Option<u64>,
     handles: BTreeMap<u64, Handle>,
     next_handle: u64,
     last_operation: u64,
@@ -139,6 +140,7 @@ impl<'world, 'program> Host<'world, 'program> {
             world,
             clock,
             network: crate::host_network::Network::new(),
+            terminal: None,
             handles: BTreeMap::new(),
             next_handle: 1,
             last_operation: 1999,
@@ -168,6 +170,19 @@ impl<'world, 'program> Host<'world, 'program> {
             return Err(problem);
         }
         Ok(())
+    }
+
+    // The broker owns the duplicate through shutdown. Never expose it in the
+    // guest handle table or substitute the driver's stdin in capture mode.
+    fn terminal_input(&mut self) -> Result<u64, i64> {
+        if let Some(input) = self.terminal { return Ok(input); }
+        let file = match self.capture.as_mut() {
+            Some(streams) => streams.input.__valvalia_duplicate(),
+            None => self.world.__valvalia_file(1u8),
+        }?;
+        let input = self.network.import_owned(self.world, &file)?;
+        self.terminal = Some(input);
+        Ok(input)
     }
 
     fn directory_handle(&self, handle: u64) -> Result<u64, i64> {
@@ -408,6 +423,23 @@ impl interpreter::Host for Host<'_, '_> {
             Some(argument) => Some(argument.clone()),
             None => None,
         }
+    }
+
+    fn terminal_raw(&mut self) -> Result<(), i64> {
+        let input = self.terminal_input()?;
+        self.network.terminal_raw(input)
+    }
+    fn terminal_restore(&mut self) -> Result<(), i64> {
+        if self.terminal.is_none() { return Ok(()); }
+        self.network.terminal_restore()
+    }
+    fn terminal_size(&mut self) -> Result<usize, i64> {
+        let input = self.terminal_input()?;
+        self.network.terminal_size(input)
+    }
+    fn terminal_wait(&mut self, milliseconds: usize) -> Result<bool, i64> {
+        let input = self.terminal_input()?;
+        self.network.terminal_wait(input, milliseconds)
     }
 
     fn read_stdin(&mut self, bytes: &mut [u8]) -> Result<usize, i64> {

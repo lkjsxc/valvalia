@@ -1,4 +1,4 @@
-owner src/native.vva shared 3673c1e426e5b5cc5d34040628532094addf8c91588fef3b147220981103c552
+owner src/native.vva shared cc7fdd31d63a1707dadb27076789a9eaa6880f57e24cc833cbd76b2b10e8bcbf
 src/native.vva stack_available
   stack_check(a,p,bytes,Some(site))
 src/native.vva stack_check
@@ -245,7 +245,7 @@ src/native/connect_deadline.vva emit
 owner src/native/diagnostics.vva linux 581223f4ed9c1f9634d5560b3522dfabaff34b438ad35c220daaf0efd3d85f8f
 src/native/diagnostics.vva append
   .raw(&[0xfc,0xf3,0xa4])
-owner src/native/entry.vva linux 826afd29513428901c980a24701e4cf10305cf4e4e18f90bfc15b98b13cba234
+owner src/native/entry.vva linux 41d5cf50f42a8ebbb6a20c08aa5ef8ed9ef7591eae12d28f2d8ab928a45a878d
 src/native/entry.vva prepare
   .call(p.environment_lookup)
   .call(p.environment_lookup)
@@ -332,7 +332,7 @@ src/native/image_data.vva value
   .bytes[referent+index]=encoded[*at+index];
 src/native/image_data.vva emit
   .raw(&data.bytes)
-owner src/native/intrinsics.vva shared a6bbeb59debf53f2ebec90b2682402b176f8cbad552a548a08842a57b43b528e
+owner src/native/intrinsics.vva shared 3130dd864dd6a094fc96c2f12800276b155bb37e6688b1243900d3853f58945f
 src/native/intrinsics.vva intrinsic_io
   helper_site(self.a,self.site)
   .call(ifname==IntrinsicOp::StdoutWrite{self.platform.stdout_write}else{self.platform.stderr_write})
@@ -466,7 +466,7 @@ src/native/parallel.vva emit
   .call_register(R11)
   .resume_join(FRAME)
   .call_register(R11)
-owner src/native/platform.vva linux 42aa0fccf418887377042f46109e53db1f99f88f230ab82d6bfbf63b03f6e960
+owner src/native/platform.vva linux e4926988a70da1ee83e7bf3a3cc8c821a8e51ad0f61ec040da5f1690921196f2
 src/native/platform.vva new
   .manage_stack()
 src/native/platform.vva emit
@@ -685,6 +685,7 @@ src/native/storage.vva beneath
   helper_frame(a,p,256)
   .raw(&[0xfc,0xf3,0xa4])
 owner src/native/storage_plan.vva shared ab4bc9abd93e52762e1828a4b2085dd1689711776b73db46c5c35a7fc5e726c8
+owner src/native/terminal.vva linux c9e816e935dd2dacf51da57f82735184d3e9e198eeae94f386cdb5c5c420d7f4
 owner src/native/uefi.vva firmware 9cda380cf195c46e9688cd86c8d4258acb9aee7c34279ba54afe823bb2b3c65a
 src/native/uefi.vva encode
   .raw(&[0])
@@ -865,7 +866,7 @@ src/native/uefi/user.vva emit_entry
   .raw(&[0xcd,EXIT,0x0f,0x0b])
   .raw(&[0xf3,0x90])
   .raw(&[0xcd,TRAP,0x0f,0x0b])
-owner src/native/units.vva fragment/link 6989ccb625e4ee78c915e6522cc2a44a2dbdca1b39553322f485414c7bddab32
+owner src/native/units.vva fragment/link bd147ce1270b27ba0009869add0c0f06fd15e5c0bf5fe38bfefaf348785ec68d
 src/native/units.vva emit
   .raw(bytes)
 src/native/units.vva finish_input

@@ -1,0 +1,95 @@
+//! Linux x86-64 terminal leaves. R8 points into the host grant table.
+//! Inline even on completion, which may run after a stack or allocator trap.
+use crate::x86::*;
+use super::platform::syscall_retry;
+
+// Active word and two padded Linux kernel termios records (36 bytes each).
+// Scratch also holds a winsize or a pollfd while the snapshot is live.
+const ACTIVE: i64 = 0;
+const SAVED: i64 = 8;
+const SCRATCH: i64 = 48;
+pub(super) const BYTES: usize = 88;
+
+fn ioctl(a: &mut Assembler, request: u64, offset: i64) {
+    a.immediate(DI, 0);
+    a.immediate(SI, request);
+    a.lea(D, R8, offset);
+    syscall_retry(a, 16);
+}
+
+pub(super) fn raw(a: &mut Assembler) {
+    let done = a.label();
+    a.load(C, R8, ACTIVE);
+    a.immediate(A, (-16i64) as u64); // EBUSY, never overwrite a live snapshot.
+    a.test(C, true);
+    a.condition(5, done);
+    ioctl(a, 0x5401, SAVED); // TCGETS
+    a.test(A, true);
+    a.condition(8, done);
+    // cfmakeraw: input, output, control and local flags, then c_line and c_cc.
+    let masks = [0x5ebu64, 1u64, 0x130u64, 0x804bu64];
+    for index in 0usize..4usize {
+        let offset = (index * 4) as i64;
+        a.load_width(A, R8, SAVED + offset, 4, false);
+        a.immediate(C, !masks[index]);
+        a.rr(0x21, A, C, true);
+        if index == 2 { a.immediate(C, 0x30); a.rr(0x09, A, C, true); } // CS8
+        a.store_width(R8, SCRATCH + offset, A, 4);
+    }
+    for index in 2usize..5usize {
+        let offset = (index * 8) as i64;
+        a.load(A, R8, SAVED + offset);
+        a.store(R8, SCRATCH + offset, A);
+    }
+    a.immediate(A, 0x0100); // VTIME = 0, VMIN = 1
+    a.store_width(R8, SCRATCH + 22, A, 2);
+    ioctl(a, 0x5402, SCRATCH); // TCSETS
+    a.test(A, true);
+    a.condition(8, done);
+    a.immediate(C, 1);
+    a.store(R8, ACTIVE, C);
+    a.bind(done);
+}
+
+pub(super) fn restore(a: &mut Assembler) {
+    let done = a.label();
+    a.load(A, R8, ACTIVE);
+    a.test(A, true);
+    a.condition(4, done);
+    ioctl(a, 0x5402, SAVED);
+    a.test(A, true);
+    a.condition(8, done);
+    a.store(R8, ACTIVE, A); // successful TCSETS returned zero
+    a.bind(done);
+}
+
+pub(super) fn size(a: &mut Assembler) {
+    let done = a.label();
+    ioctl(a, 0x5413, SCRATCH); // TIOCGWINSZ, little-endian rows then columns
+    a.test(A, true);
+    a.condition(8, done);
+    a.load_width(A, R8, SCRATCH, 4, false);
+    a.bind(done);
+}
+
+pub(super) fn wait(a: &mut Assembler) {
+    let done = a.label();
+    a.immediate(A, (-22i64) as u64);
+    a.immediate(C, 2147483647);
+    a.compare(D, C); // Reject before narrowing to signed poll milliseconds.
+    a.condition(7, done);
+    a.immediate(A, 1u64 << 32u32); // fd 0, POLLIN, zero revents
+    a.store(R8, SCRATCH, A);
+    a.lea(DI, R8, SCRATCH);
+    a.immediate(SI, 1);
+    a.immediate(A, 7); // poll: report EINTR, never restart the whole timeout
+    a.syscall();
+    a.test(A, true);
+    a.condition(14, done);
+    a.load_width(C, R8, SCRATCH + 6, 2, false);
+    a.immediate(D, 32); // POLLNVAL
+    a.rr(0x21, C, D, true);
+    a.condition(4, done);
+    a.immediate(A, (-9i64) as u64);
+    a.bind(done);
+}

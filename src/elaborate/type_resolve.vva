@@ -697,7 +697,7 @@ impl Compiler<'_> {
                     | "Environment"
                     | "ExitStatus"
                     | "Stdout"
-                    | "Stdin"
+                    | "Stdin" | "Terminal"
                     | "Stderr"
                     | "Directory" | "ReadDirectory" | "ReadFile" | "Image" | "Channel" | "Worker" | "ReadRegion" | "ForeignCommand" | "ForeignSession" | "NullDevice"
                     | "File"
@@ -727,6 +727,7 @@ impl Compiler<'_> {
                 "ExitStatus" => ir::TypeKind::ExitStatus,
                 "Stdout" => ir::TypeKind::Stdout,
                 "Stdin" => ir::TypeKind::Stdin,
+                "Terminal" => ir::TypeKind::Terminal,
                 "Stderr" => ir::TypeKind::Stderr,
                 "Directory" => ir::TypeKind::Directory,
                 "ReadDirectory" => ir::TypeKind::ReadDirectory,

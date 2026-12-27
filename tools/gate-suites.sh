@@ -209,6 +209,7 @@ gate_parallel_suites() {
     parallel_step 2 desk timeout --kill-after=10s "${check_timeout[600]}" bash tools/http-desk-test.sh --compiler "$check_binary"
     parallel_step 2 desk-events timeout --kill-after=10s "${check_timeout[600]}" bash tools/http-desk-events.sh --compiler "$check_binary"
     parallel_step 1 temporary-files timeout --kill-after=10s "${check_timeout[600]}" bash tools/temporary-files-test.sh "$check_binary"
+    parallel_step 1 terminal timeout --kill-after=10s "${check_timeout[600]}" python3 -I tools/terminal-test.py "$check_binary"
     parallel_step 1 tcp-port timeout --kill-after=10s "${check_timeout[600]}" bash tools/tcp-port-test.sh "$check_binary"
     parallel_step 1 connect-deadline timeout --kill-after=10s "${check_timeout[600]}" bash tools/connect-deadline-test.sh "$check_binary"
     parallel_step 1 child-image timeout --kill-after=10s "${check_timeout[600]}" bash tools/child-image-test.sh "$check_binary"

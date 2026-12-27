@@ -308,6 +308,8 @@ impl<H: Host> Interpreter<'_, H> {
         values: &[(usize, Value)],
     ) -> Result<Option<Value>, RunError> {
         let storage_arity = match name {
+            ir::IntrinsicOp::TerminalRaw | ir::IntrinsicOp::TerminalRestore | ir::IntrinsicOp::TerminalSize => 1usize,
+            ir::IntrinsicOp::TerminalWait => 2usize,
             ir::IntrinsicOp::DirectoryRenameNew => 3usize,
             ir::IntrinsicOp::DirectoryOpenRegular | ir::IntrinsicOp::DirectoryIdentity => 2usize,
             ir::IntrinsicOp::ForeignRun | ir::IntrinsicOp::ForeignStart => 5usize,
@@ -332,6 +334,28 @@ impl<H: Host> Interpreter<'_, H> {
             return Err(self.invalid("capability intrinsic argument count differs"));
         }
         let value = match name {
+            ir::IntrinsicOp::TerminalRaw | ir::IntrinsicOp::TerminalRestore => {
+                self.io_authority(values, TypeKind::Terminal)?;
+                self.io_result_type(result, ir::I64)?;
+                let status = if name == ir::IntrinsicOp::TerminalRaw {
+                    self.host.terminal_raw()
+                } else { self.host.terminal_restore() };
+                self.io_status(status)?
+            }
+            ir::IntrinsicOp::TerminalSize => {
+                self.io_authority(values, TypeKind::Terminal)?;
+                self.io_result_type(result, ir::I64)?;
+                let size = self.host.terminal_size();
+                Value::Bits(self.io_count(size, 4294967295usize)?)
+            }
+            ir::IntrinsicOp::TerminalWait => {
+                self.io_authority(values, TypeKind::Terminal)?;
+                self.io_result_type(result, ir::I64)?;
+                let timeout = self.io_number(values, 1, ir::U64)?;
+                let ready = if timeout > 2147483647u64 { Err(22i64) }
+                    else { self.host.terminal_wait(timeout as usize) };
+                Value::Bits(self.io_count(ready.map(|value| value as usize), 1)?)
+            }
             ir::IntrinsicOp::WorldPipe => {
                 self.io_authority(values, TypeKind::World)?;
                 self.io_pipe(result)?

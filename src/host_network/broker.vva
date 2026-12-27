@@ -19,7 +19,7 @@ const SAVED: i64 = -192;
 pub(super) const SCRATCH: i64 = -8192;
 const EVENTS: i64 = -9216;
 const EVENT_OUTPUT: i64 = -11264;
-const DRAIN: i64 = -76800;
+pub(super) const DRAIN: i64 = -76800;
 
 fn syscall(a: &mut Assembler, number: u64) {
     a.immediate(R11, number); a.store(BP, LAST_OPERATION, R11);
@@ -187,6 +187,8 @@ pub(super) fn image(local: &[u8], address: &[u8], nonce: &[u8]) -> Result<Vec<u8
     let beneath = a.label();
     let unix = UnixCode::new(&mut a, beneath);
     let mut unix_operations = Vec::new(); for _ in 0usize..6usize { unix_operations.push(a.label()); }
+    let mut terminal = Vec::new();
+    for _ in 0usize..4usize { terminal.push(a.label()); }
     let mut operations = Vec::new();
     for _index in 0usize..16usize { operations.push(a.label()); }
     let mut storage = Vec::new();
@@ -197,7 +199,8 @@ pub(super) fn image(local: &[u8], address: &[u8], nonce: &[u8]) -> Result<Vec<u8
     for _index in 0usize..6usize { lifecycle.push(a.label()); }
 
     a.mov(BP, SP);
-    a.lea(SP, SP, DRAIN);
+    a.lea(SP, SP, super::terminal::FRAME);
+    super::terminal::initialize(&mut a);
     a.immediate(A, 0);
     a.store(BP, -16, A); // Process-record head.
     a.store(BP, -240, A); // Confined session-record head.
@@ -339,6 +342,9 @@ pub(super) fn image(local: &[u8], address: &[u8], nonce: &[u8]) -> Result<Vec<u8
     for index in 0usize..worker_operations.len() { a.immediate(C, 61 + index as u64); a.compare(A,C); a.condition(4,worker_operations[index]); }
     a.immediate(C, 75); a.compare(A, C); a.condition(4, connect_deadline);
     for index in 0usize..unix_operations.len() { a.immediate(C, 76 + index as u64); a.compare(A,C); a.condition(4,unix_operations[index]); }
+    for index in 0usize..terminal.len() {
+        a.immediate(C, 82 + index as u64); a.compare(A, C); a.condition(4, terminal[index]);
+    }
     a.immediate(C, 55); a.compare(A, C); a.condition(4, file_seal);
     a.immediate(C, 56); a.compare(A, C); a.condition(4, file_seals);
     a.immediate(C, 50);
@@ -401,6 +407,7 @@ pub(super) fn image(local: &[u8], address: &[u8], nonce: &[u8]) -> Result<Vec<u8
     foreign::emit(&mut a, foreign);
     workers::dispatch(&mut a, workers, &worker_operations, reply, bad);
     workers::emit(&mut a, workers);
+    super::terminal::emit(&mut a, &terminal, reply, bad, invalid);
     unix::dispatch(&mut a, unix, &unix_operations, reply, bad);
     unix::emit(&mut a, unix);
 
@@ -444,6 +451,7 @@ pub(super) fn image(local: &[u8], address: &[u8], nonce: &[u8]) -> Result<Vec<u8
     exact(&mut a, read_all, 0, exit);
     exact(&mut a, write_all, 1, exit);
     a.bind(exit);
+    super::terminal::restore(&mut a);
     a.call(foreign.foreign_shutdown);
     a.call(workers.shutdown);
     a.call(p.shutdown);

@@ -340,6 +340,7 @@ fn key(out: &mut Vec<u8>, value: &TypeKey) {
         TypeKey::TcpPort => word(out, 36),
         TypeKey::TemporaryFiles => word(out, 37),
         TypeKey::Threads => word(out, 40),
+        TypeKey::Terminal => word(out, 43),
         TypeKey::Connector => word(out, 17), TypeKey::Readiness => word(out, 18),
         TypeKey::Entropy => word(out, 19), TypeKey::Stop => word(out, 20), TypeKey::Str => word(out, 21),
         TypeKey::Arguments => word(out, 22), TypeKey::Environment => word(out, 23), TypeKey::ExitStatus => word(out, 24),
@@ -364,6 +365,7 @@ fn take_key(input: &mut Reader<'_>) -> Option<TypeKey> {
         36 => TypeKey::TcpPort,
         37 => TypeKey::TemporaryFiles,
         40 => TypeKey::Threads,
+        43 => TypeKey::Terminal,
         41 => TypeKey::ClosureObject(input.text()?, take_words(input)?, input.word()?),
         42 => {
             let index = input.word()?;

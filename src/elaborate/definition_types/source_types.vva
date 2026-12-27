@@ -27,7 +27,7 @@ enum Work {
 pub(in super::super) fn builtin_atom(name: &str) -> bool {
     integer_name(name) || matches!(name,
         "bool" | "char" | "f32" | "f64" | "str" | "World" | "Arguments" | "Environment" | "ExitStatus" | "Stdout" |
-        "Stdin" | "Stderr" | "Directory" | "ReadDirectory" | "ReadFile" | "Image" | "Channel" | "Worker" |
+        "Stdin" | "Terminal" | "Stderr" | "Directory" | "ReadDirectory" | "ReadFile" | "Image" | "Channel" | "Worker" |
         "ReadRegion" | "ForeignCommand" | "ForeignSession" | "NullDevice" | "File" | "Process" | "Clock" | "Child" |
         "Listener" | "Connector" | "TcpPort" | "TemporaryFiles" | "Readiness" | "Threads" | "Entropy" | "Stop")
 }

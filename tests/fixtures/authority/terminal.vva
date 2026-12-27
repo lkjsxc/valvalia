@@ -1,0 +1,47 @@
+// The PTY controller checks the kernel settings at every marker.
+fn scoped(tty: &mut Terminal, input: &mut Stdin, output: &mut Stdout) {
+    let mut raw = std::io::raw_terminal(tty).unwrap();
+    let (columns, rows) = raw.size().unwrap();
+    assert_eq!(columns, 257usize);
+    assert_eq!(rows, 63usize);
+    assert!(!raw.wait(5).unwrap());
+    output.write(b"raw");
+    assert!(raw.wait(30000).unwrap());
+    assert!(raw.wait(0).unwrap()); // Readiness did not consume the byte.
+    let (columns, rows) = raw.size().unwrap();
+    assert_eq!(columns, 65535usize);
+    assert_eq!(rows, 40000usize);
+    let mut byte = [0u8];
+    assert_eq!(input.read(&mut byte).unwrap(), 1usize);
+    assert_eq!(byte[0], 3u8);
+    // Return without explicit restore. The guard must restore before the next marker.
+}
+
+pub fn main(mut tty: Terminal, mut input: Stdin, mut output: Stdout, errors: Stderr) {
+    if tty.__valvalia_size() == -25i64 {
+        assert_eq!(tty.__valvalia_raw(), -25i64);
+        assert_eq!(tty.__valvalia_restore(), 0i64);
+        output.write(b"ENOTTY");
+        return;
+    }
+    assert_eq!(tty.__valvalia_wait(2147483648usize), -22i64);
+    assert!(!std::io::terminal_wait(&mut tty, 0).unwrap());
+    scoped(&mut tty, &mut input, &mut output);
+    output.write(b"cooked");
+    let mut key = [0u8];
+    assert_eq!(input.read(&mut key).unwrap(), 1usize);
+    assert_eq!(key[0], 10u8);
+    let raw = std::io::raw_terminal(&mut tty).unwrap();
+    raw.restore().unwrap();
+    let (columns, rows) = std::io::terminal_size(&mut tty).unwrap();
+    assert_eq!(columns, 65535usize);
+    assert_eq!(rows, 40000usize);
+    // Exercise the lower-level operations without a guard. Neither the normal
+    // exit nor the trapping exit below performs guest cleanup.
+    assert_eq!(tty.__valvalia_raw(), 0i64);
+    assert_eq!(tty.__valvalia_raw(), -16i64);
+    output.write(b"unguarded");
+    assert_eq!(input.read(&mut key).unwrap(), 1usize);
+    if key[0] == b'x' { panic!("terminal trap"); }
+    assert_eq!(key[0], b'q');
+}
