@@ -527,8 +527,8 @@ class Suite:
         main.write_text(driver.replace("text.as_str(), &mut engine", "text.as_str(), &mut engine, writer"))
         build = race / "build.vva"
         source = build.read_text().replace("text: &str, engine: &mut E)", "text: &str, engine: &mut E, writer: File)")
-        source = source.replace("engine, snapshot(), None)", "engine, snapshot(), None, writer)").replace(
-            "rule: Option<&[u8]>)", "rule: Option<&[u8]>, writer: File)")
+        source = source.replace("engine, snapshot())", "engine, snapshot(), writer)").replace(
+            "loaded: Snapshot)", "loaded: Snapshot, writer: File)")
         build.write_text(source.replace("    let writer = crate::publication::lock(work)?;", ""))
         program = emit(main, race)
         argv = [COMPILER, "run", program, "--engine", self.engine, "--grant", f"src={self.src}",
@@ -1269,22 +1269,22 @@ class Suite:
             for path in HERE.glob("*.vva"):
                 shutil.copy(path, dest)
             entry = dest / "generated.vva"
-            source = entry.read_text().replace("work: &mut Directory)", "work: &mut Directory, gate: &mut Stdin, log: &mut Stdout)")
+            source = entry.read_text().replace("pair: bool)", "gate: &mut Stdin, log: &mut Stdout, pair: bool)")
             source = source.replace("mut out: Stdout)", "mut out: Stdout, mut input: Stdin)")
-            source = source.replace("rebuild(&mut src, &mut work)", "rebuild(&mut src, &mut work, &mut input, &mut out)")
-            entry.write_text(source.replace("Some(&data))", "Some(&data), gate, log)"))
+            source = source.replace("rebuild(&mut src, &mut work, ", "rebuild(&mut src, &mut work, &mut input, &mut out, ")
+            entry.write_text(source.replace("loaded)", "loaded, gate, log)"))
             build = dest / "build.vva"
             body = build.read_text()
             body = body[:body.index("pub fn execute<")] + body[body.index("pub fn run_plan<"):]
-            body = body.replace("rule: Option<&[u8]>)", "rule: Option<&[u8]>, gate: &mut Stdin, log: &mut Stdout)")
+            body = body.replace("loaded: Snapshot)", "loaded: Snapshot, gate: &mut Stdin, log: &mut Stdout)")
             build.write_text(body.replace("        sources.recheck(src)?;", r"""
         log.write(b"scanned\n");
         let mut ack = [0u8; 1];
         assert_eq!(gate.read(&mut ack).unwrap(), 1);
-        sources.recheck(src)?;"""))
+        sources.recheck(src)?;""", 1))
             if mutant:
-                build = dest / "build.vva"
-                guard = "live.as_slice() != scanned"
+                build = dest / "source.vva"
+                guard = "live != rule.bytes"
                 assert build.read_text().count(guard) == 1
                 build.write_text(build.read_text().replace(guard, "false"))
             ir = emit(entry, dest)
@@ -1523,8 +1523,8 @@ fn barrier(work: &mut Directory, point: u8) {
         build = dest / "build.vva"
         source = build.read_text().replace("text: &str, engine: &mut E)",
             "text: &str, engine: &mut E, pause: &mut Stdin, log: &mut Stdout)")
-        source = source.replace("engine, snapshot(), None)", "engine, snapshot(), None, pause, log)").replace(
-            "rule: Option<&[u8]>)", "rule: Option<&[u8]>, pause: &mut Stdin, log: &mut Stdout)")
+        source = source.replace("engine, snapshot())", "engine, snapshot(), pause, log)").replace(
+            "loaded: Snapshot)", "loaded: Snapshot, pause: &mut Stdin, log: &mut Stdout)")
         gate = r'''
     log.write(b"pause\n");
     let mut ack = [0u8; 1];
@@ -2097,6 +2097,461 @@ fn barrier(work: &mut Directory, point: u8) {
             self.program = correct
 
 
+    def pair_source(self, edge):
+        self.put("next-rule", f"second: other.c shared.h {edge}\n".encode())
+        (self.src / "next-rule").replace(self.src / "other.d")
+
+    def pair_setup(self):
+        self.reset()
+        for path, value in {"root.c": b"L", "other.c": b"R", "shared.h": b"H",
+                            "a.h": b"A", "b.h": b"B", "c.h": b"C"}.items():
+            self.put(path, value)
+        self.put("out.d", b"object: root.c shared.h\n")
+        self.pair_source("b.h")
+
+    def pair_program(self, name, pause=None, mutant=False):
+        dest = self.root / name
+        dest.mkdir()
+        for path in HERE.glob("*.vva"):
+            shutil.copy(path, dest)
+        if pause:
+            module, anchor = pause
+            file = dest / module
+            source = file.read_text()
+            assert source.count(anchor) == 1
+            file.write_text(source.replace(anchor, """
+        let mut marker = work.open_append("writer").unwrap();
+        marker.write_all(b"!").unwrap();
+        let mut gate = work.open_regular("sealed1").unwrap();
+        gate.lock_wait().unwrap();
+""" + anchor))
+        if mutant:
+            file = dest / "source.vva"
+            source = file.read_text()
+            assert source.count("live != rule.bytes") == 1
+            file.write_text(source.replace("live != rule.bytes", "live.len() != rule.bytes.len()"))
+        ir = dest / "pair.vvair"
+        command("ir", dest / "generated.vva", "--entry", "pair", "--no-store", "-o", ir)
+        return ir
+
+    def pair_oracle(self, previous=None):
+        # Fixed local inputs only. No command or pattern supplied by a depfile.
+        rows = {}
+        for name in ("out.d", "other.d"):
+            target, inputs = (self.src / name).read_text().strip().split(": ")
+            rows[target] = inputs.split()
+        rows["bundle"] = ["object", "second"]
+        with tempfile.TemporaryDirectory(dir=self.root) as temp:
+            root = Path(temp)
+            makefile = []
+            for target, inputs in rows.items():
+                assert target in {"object", "second", "bundle"}
+                for path in inputs:
+                    if path not in rows:
+                        assert path in {"root.c", "other.c", "shared.h", "a.h", "b.h", "c.h"}
+                        shutil.copy(self.src / path, root)
+                makefile.append(f"{target}: {' '.join(inputs)}\n\tcat $+ > $@\n")
+            subprocess.run(["make", "-s", "-rR", "-j1", "-f", "-", "bundle"], cwd=root,
+                           input="".join(makefile).encode(), check=True, timeout=TIMEOUT)
+            outputs = {k: (root / k).read_bytes() for k in rows}
+        dirty = {k for k in rows if previous is None or rows[k] != previous[k]}
+        while True:
+            more = {k for k in rows if dirty.intersection(rows[k])}
+            if more <= dirty:
+                break
+            dirty.update(more)
+        jobs = {"second": "other", "object": "unit", "bundle": "link"}
+        return rows, outputs, {jobs[k] for k in dirty}
+
+    def pair_log(self, ir, want):
+        log = command(*self.generated_args(ir), "--entry", "pair")
+        assert log == want, (log, want)
+
+    def pair_start(self, ir, gate):
+        import fcntl
+        fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        (self.work / "writer").write_bytes(b"")
+        proc = subprocess.Popen([COMPILER, *self.generated_args(ir), "--entry", "pair"], stdout=subprocess.PIPE)
+        try:
+            deadline = time.monotonic() + TIMEOUT
+            while (self.work / "writer").read_bytes() != b"!":
+                assert proc.poll() is None and time.monotonic() < deadline
+                time.sleep(.01)
+        except BaseException:
+            proc.kill()
+            proc.wait(timeout=TIMEOUT)
+            raise
+        return proc
+
+    def paired(self):
+        import fcntl
+        cold = b"run other cold\nrun unit cold\nrun link cold\ngeneration 1\n"
+        warm = b"hit other exact\nhit unit exact\nhit link exact\ngeneration 1\n"
+        direct = self.pair_program("two")
+        for mutant in (False, True):
+            self.pair_setup()
+            self.pair_log(direct, cold)
+            old, outputs, dirty = self.pair_oracle()
+            assert dirty == {"other", "unit", "link"} and snapshot(self.active("files")) == outputs
+            self.passed()
+            paused = self.pair_program(f"pause-{mutant}", ("build.vva", "            sources.check_rule(src, 1)?;"), mutant)
+            for name in ("b.h", "c.h"):
+                with (self.work / "sealed1").open("rb") as gate, self.pair_start(paused, gate) as child:
+                    try:
+                        self.pair_source(name)
+                        fcntl.flock(gate, fcntl.LOCK_UN)
+                        log, _ = child.communicate(timeout=TIMEOUT)
+                        assert child.returncode == 0
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                _, wanted, dirty = self.pair_oracle(old)
+                actual = snapshot(self.active("files"))
+                assert actual == outputs and (self.work / "current").read_bytes() == b"\x01"
+                if name == "b.h":
+                    assert not dirty and log == warm and actual == wanted
+                else:
+                    assert dirty == {"other", "link"}
+                    if mutant:
+                        assert log == warm and actual["bundle"] == b"LHRHB" and wanted["bundle"] == b"LHRHC"
+                        print("length-only rule hit LHRHB for LHRHC", flush=True)
+                    else:
+                        assert log == b"error changed-rule 0\n" and not (self.work / "claim2").exists()
+                        self.pair_log(direct, b"run other inputs\nhit unit exact\nrun link inputs\ngeneration 2\n")
+                        assert snapshot(self.active("files")) == wanted
+                self.passed()
+        self.reset()
+
+
+    def pair_records(self, generation, rows, outputs):
+        assert (self.work / "current").read_bytes() == (self.work / f"sealed{generation}").read_bytes() == bytes([generation])
+        assert snapshot(self.active("files")) == outputs
+        jobs = {"object": "unit", "second": "other", "bundle": "link"}
+
+        def field(data):
+            return len(data).to_bytes(4, "little") + data
+
+        records = {}
+        for output, inputs in rows.items():
+            order = len(inputs).to_bytes(4, "little")
+            for path in inputs:
+                identity = "@" + jobs[path] if path in jobs else path
+                data = outputs[path] if path in jobs else (self.src / path).read_bytes()
+                order += field(identity.encode()) + field(data)
+            body = b"MILL03\x02" + field(output.encode()) + field(b"") + field(order) + field(b"") + field(outputs[output])
+            records[jobs[output]] = body + zlib.adler32(body).to_bytes(4, "little")
+        assert snapshot(self.active("cache")) == records
+
+    def pair_recovery(self):
+        import fcntl
+        self.pair_setup()
+        direct = self.pair_program("reopen")
+        paused = self.pair_program("synced", ("build.vva", "        if sources.rule_count() > 0 { sources.recheck(src)?; }"))
+        self.put("other.d", b"second: other.c #")
+        self.pair_log(direct, b"input dep-syntax 17 other.d\n")
+        assert snapshot(self.work) == {"writer": b""}
+        self.pair_source("b.h")
+        self.pair_log(direct, b"run other cold\nrun unit cold\nrun link cold\ngeneration 1\n")
+        old, outputs, _ = self.pair_oracle()
+        self.pair_records(1, old, outputs)
+        self.passed()
+        self.pair_source("a.h")
+        with (self.work / "sealed1").open("rb") as gate, self.pair_start(paused, gate) as proc:
+            try:
+                assert (self.work / "pending").read_bytes() == (self.work / "sealed2").read_bytes() == b"\x02"
+                assert (self.work / "files2/bundle").read_bytes() == b"LHRHA"
+                self.pair_records(1, old, outputs)
+            finally:
+                proc.kill()
+                proc.wait(timeout=TIMEOUT)
+            assert proc.returncode == -9 and not proc.stdout.read()
+        self.pair_records(1, old, outputs)
+        self.passed()
+        # Distinguish a malformed ownership marker from lost pending name.
+        original = self.work
+        for case in ("damaged", "loss"):
+            self.work = self.root / ("paired-" + case)
+            shutil.copytree(original, self.work)
+            if case == "damaged":
+                (self.work / "claim2").write_bytes(b"\x01")
+                self.pair_log(direct, b"error claim 2\n")
+                self.pair_records(1, old, outputs)
+            else:
+                (self.work / "pending").unlink()
+                self.pair_source("c.h")
+                self.pair_log(direct, b"run other inputs\nhit unit exact\nrun link inputs\ngeneration 2\n")
+                self.pair_records(2, *self.pair_oracle(old)[:2])
+            self.passed()
+        self.work = original
+        # A shared input can also change during staging. Refuse at selection.
+        with (self.work / "sealed1").open("rb") as gate, self.pair_start(paused, gate) as proc:
+            try:
+                self.put("replacement", b"J")
+                (self.src / "replacement").replace(self.src / "shared.h")
+                fcntl.flock(gate, fcntl.LOCK_UN)
+                log, _ = proc.communicate(timeout=TIMEOUT)
+                assert proc.returncode == 0 and log == b"error changed-source 0\n", log
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        self.put("shared.h", b"H")
+        self.pair_records(1, old, outputs)
+        self.passed()
+        self.pair_source("a.h")
+        other = self.root / "competing"
+        shutil.copytree(self.src, other)
+        self.pair_source("c.h")
+        with (self.work / "sealed1").open("rb") as gate, self.pair_start(paused, gate) as proc:
+            try:
+                assert (self.work / "files2/bundle").read_bytes() == b"LHRHC"
+                self.src, saved = other, self.src
+                self.pair_log(direct, b"error busy 0\n")
+                self.src = saved
+                self.pair_records(1, old, outputs)
+                fcntl.flock(gate, fcntl.LOCK_UN)
+                log, _ = proc.communicate(timeout=TIMEOUT)
+                assert proc.returncode == 0 and log == b"run other inputs\nhit unit exact\nrun link inputs\ngeneration 2\n", log
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        new, wanted, dirty = self.pair_oracle(old)
+        assert dirty == {"other", "link"}
+        self.pair_records(2, new, wanted)
+        assert not list(self.work.glob("claim*")) and not (self.work / "pending").exists()
+        self.passed()
+        self.pair_log(direct, b"hit other exact\nhit unit exact\nhit link exact\ngeneration 2\n")
+        self.pair_records(2, new, wanted)
+        self.passed()
+        self.reset()
+
+
+    def expression(self, entry, want, site="", reason="", refused=False):
+        result = subprocess.run([COMPILER, "run", entry, "--engine", self.engine, "--no-store", "--grant", "out"],
+                                capture_output=True, timeout=TIMEOUT)
+        if result.returncode:
+            message = result.stderr.decode()
+            print(message.splitlines()[:2], flush=True)
+            assert site and site in message and reason in message and not result.stdout, message
+        else:
+            assert not refused and not result.stderr and result.stdout == want, (entry, result)
+            print(entry.name, "accepted", flush=True)
+        self.passed()
+
+    def offsets(self):
+        entry = HERE / "fixtures/offsets.vva"
+        want = b"root.c\nshared.h\nshared.h\n--\nother.c\nshared.h\n--\n"
+        self.expression(entry, want)
+        text = entry.read_text()
+        nested = text[:text.index("    let mut result")] + """    plan.iter().map(|row| {
+        row.iter().map(|i| &data[i.0..i.1]).collect::<Vec<&[u8]>>()
+    }).collect()
+""" + text[text.index("}\n\npub fn main"):]
+        named = text.replace(".collect();", ".collect::<Vec<&'a [u8]>>();")
+        escape = text.replace("    for row in rows", "    drop(data);\n    for row in rows")
+        for name, source, code, reason in [
+                ("nested", nested, "E_BORROW", "returned view differs"),
+                ("named", named, "E_UNSUPPORTED", "explicit named-region"),
+                ("escape", escape, "E_BORROW", "data")]:
+            variant = self.root / f"{name}.vva"
+            variant.write_text(source)
+            self.expression(variant, want, code, reason, name == "escape")
+
+
+    def pick(self):
+        entry = HERE / "fixtures/pick.vva"
+        want = b"root.c\nshared.h\nshared.h\nend 3\n"
+        self.expression(entry, want)
+        source = entry.read_text()
+        base = self.root / "selection"
+        base.mkdir()
+        shutil.copy(HERE / "fixtures/selection.vva", base)
+        concrete = source[source.index("let pick ="):source.index("    for i in")]
+        erased = "let pick: Box<dyn Fn(usize) -> Result<&'static [u8], usize>> = Box::new(" + concrete.split(" = ", 1)[1].rstrip(";\n") + ");\n"
+        matched = "match Name::pick(data, index) { Ok(v) => v, Err(_) => return None }"
+        for name, before, after, code, reason in [
+                ("erased", concrete, erased, "E_UNSUPPORTED", "static lifetime constraint"),
+                ("converted", matched, "Name::pick(data, index).ok()?", "E_SEAL", "prelude::ok"),
+                ("forge", "Some(name.read())", "Some(Name { bytes: data }.read())", "E_SEAL", "Name")]:
+            variant = base / f"{name}.vva"
+            assert source.count(before) == 1
+            variant.write_text(source.replace(before, after))
+            self.expression(variant, want, code, reason, name == "forge")
+        forward = base / "forward.vva"
+        forward.write_text(source.replace(concrete, "let pick = |i: usize| Name::pick(INPUT, i);\n")
+                           .replace("unwrap(), name);", "unwrap(), name.read());")
+                           .replace("out.write(name);", "out.write(name.read());"))
+        self.expression(forward, want, "E_SEAL", "$closure")
+
+
+    def row_exit(self):
+        entry = HERE / "fixtures/reuse.vva"
+        source = entry.read_text()
+        want = b"shared.h"
+        self.expression(entry, want, "E_BORROW", "row")
+        scoped = source.replace("        let text", "        {\n        let text").replace(
+            "        buffer.clear();", "        }\n        buffer.clear();")
+        for name, text in [
+                ("conditional", source.replace("return;", "if row.len() == 2 { return; }")),
+                ("scoped", scoped),
+                ("conflict", scoped.replace("out.write(", "buffer.clear();\n            out.write("))]:
+            variant = self.root / f"{name}.vva"
+            variant.write_text(text)
+            if name == "conflict":
+                self.expression(variant, want, "E_BORROW", "buffer", True)
+            else:
+                self.expression(variant, want)
+
+
+    def png_root(self, label, *modules):
+        import tarfile
+        rev = "81f9ba67ae2901b66c2fd04da1576c7e054c55da"
+        peer = "examples/programs/pngstream"
+        root = self.root / label
+        root.mkdir()
+        archive = root / "peer.tar"
+        subprocess.run(["git", "archive", "-o", archive, rev, peer, "LICENSE", "NOTICE"],
+                       check=True, timeout=TIMEOUT)
+        with tarfile.open(archive) as bundle:
+            bundle.extractall(root, filter="data")
+        for path in ("LICENSE", "NOTICE", peer + "/budget.vva"):
+            assert (root / path).read_bytes() == subprocess.check_output(["git", "show", f"{rev}:{path}"], timeout=TIMEOUT)
+        shutil.copy(root / peer / "budget.vva", root)
+        assert (root / "budget.vva").read_bytes() == (root / peer / "budget.vva").read_bytes()
+        for module in modules:
+            source = HERE / (module + ".vva")
+            if not source.exists():
+                source = HERE / "fixtures" / (module + ".vva")
+            shutil.copy(source, root)
+        return root
+
+    def budget(self):
+        root = self.png_root("png-budget", "charge", "error", "manifest", "encoding", "recipe", "local",
+                             "record", "retention", "publication")
+        ir = emit(root / "charge.vva", root)
+        self.reset()
+        got = command("run", ir, "--engine", self.engine, "--grant", f"work={self.work}", "--grant", "out")
+        expected = bytearray()
+        entries = {"writer": b""}
+        artifacts, records = [], []
+
+        def charge(queue, limit, data):
+            ok = sum(map(len, queue)) + len(data) <= limit
+            if ok:
+                queue.append(data)
+            expected.extend(f"{str(ok).lower()} {sum(map(len, queue))} {len(queue)}\n".encode())
+            return ok
+
+        def field(data):
+            return len(data).to_bytes(4, "little") + data
+
+        for i, data in enumerate([b"ab", b"FAIL", b"cde", b"", b"x"]):
+            order = (1).to_bytes(4, "little") + field(b"src") + field(data)
+            body = b"MILL03\x01" + field(b"file") + field(b"") + field(order) + field(b"") + field(data)
+            record = body + zlib.adler32(body).to_bytes(4, "little")
+            if charge(artifacts, 5, data) and charge(records, 180, record):
+                entries[f"entry{i}"] = record
+        assert artifacts == [b"ab", b"cde", b""] and got == expected + b"".join(artifacts), (expected, got)
+        self.passed()
+        assert snapshot(self.work) == entries
+        self.passed()
+        assert set(entries) == {"writer", "entry0", "entry2", "entry3"}
+        self.passed()
+
+
+    def lazy(self):
+        root = self.png_root("png-lazy", "charges", "lazy")
+        entry = root / "lazy.vva"
+        actual = iter(command("run", emit(entry, root), "--engine", self.engine, "--grant", "out").splitlines())
+        for count in (0, 1, 3, 4):
+            amounts = [2, 1, 3, 2][:count]
+            used = 0
+            for start in (0, 2):
+                for size in amounts[start:start + 2]:
+                    if used + size > 5:
+                        want = f"-{used} {size}"
+                    else:
+                        used += size
+                        want = f"+{used}"
+                    assert next(actual) == want.encode()
+                assert next(actual) == b"--"
+            self.passed()
+        assert next(actual, None) is None
+        bad = root / "mismatch.vva"
+        bad.write_text(entry.read_text().replace("type Unit = usize;", "type Unit = u8;")
+                       .replace("self.bytes.len()", "self.bytes.len() as u8"))
+        self.expression(bad, b"", "charges.vva:20:27: E_TRAIT", "associated-type equality", True)
+
+
+    def impact(self):
+        root = self.root / "impact"
+        root.mkdir()
+        for module in ("graph", "manifest", "error", "fixtures/impact"):
+            shutil.copy(HERE / (module + ".vva"), root)
+        entry = root / "impact.vva"
+        ir = emit(entry, root)
+        parents = [(), (0,), (0,), (1, 2), (1,), (2, 4)]
+
+        def visit(i):
+            return {i}.union(*(visit(j) for j in parents[i]))
+
+        sets = [visit(i) for i in (5, 3, 3, 4)]
+        line = "".join(f"{sum(2**i for i in s)} " for s in sets)
+        line += "".join(f"+{i}" for i in sorted(set.union(*sets)))
+        for width in (1, 2):
+            args = ("run", ir, "--engine", self.engine, "--grant", "input", "--grant", "out",
+                    "--grant", f"threads={width}")
+            rows = command(*args, data=b"\0").splitlines()
+            assert len(rows) == 4
+            for row in rows:
+                assert row == line.encode(), row
+                self.passed()
+            if self.engine == "native":
+                with subprocess.Popen([executables[args]], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+                    peak = 0
+                    try:
+                        until = time.monotonic() + TIMEOUT
+                        child.stdin.write(b"\xff")
+                        child.stdin.close()
+                        while child.poll() is None:
+                            assert time.monotonic() < until
+                            try:
+                                peak = max(peak, len(os.listdir(f"/proc/{child.pid}/task")))
+                            except FileNotFoundError:
+                                break
+                            time.sleep(.0002)
+                        assert child.returncode == 0 and child.stdout.read().splitlines() == rows
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                print(f"impact threads={width} peak tasks={peak}", flush=True)
+                assert peak >= width
+        overlap = root / "overlap.vva"
+        overlap.write_text(entry.read_text().replace("right, repeats)", "left, repeats)"))
+        self.diagnostic(overlap, "E_BORROW", "left.* conflicts with exclusive borrow",
+                        "--grant", "input", "--grant", "out", "--grant", "threads=2")
+        self.passed()
+
+
+    def scale(self):
+        import measure
+        measure.scale(self, clean, snapshot)
+
+
+    def phases(self):
+        import measure
+        measure.phases(self, clean)
+
+
+    def split_cost(self):
+        import measure
+        measure.split_cost(self)
+
+
+    def prediction(self):
+        import measure
+        measure.prediction(self, clean)
+
+
 # Group and ordinal identify legacy requests in their original local order.
 LEGACY = {
     1: dict(bundles=16), 2: dict(history=12, mutation=6), 3: dict(fragments=15),
@@ -2119,6 +2574,18 @@ LEGACY = {
     37: dict(regenerate=6),
     38: dict(interrupted_graph=6),
     39: dict(obligations=3),
+    40: dict(paired=6),
+    41: dict(pair_recovery=7),
+    42: dict(offsets=4),
+    43: dict(pick=5),
+    44: dict(row_exit=4),
+    45: dict(budget=3),
+    46: dict(lazy=5),
+    47: dict(impact=9),
+    48: dict(scale=12),
+    49: dict(phases=8),
+    50: dict(split_cost=2),
+    51: dict(prediction=24),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

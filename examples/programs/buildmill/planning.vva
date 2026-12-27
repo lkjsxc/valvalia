@@ -6,9 +6,10 @@ pub enum Failure {
     Build(Fault),
 }
 
-impl From<Syntax> for Failure {
-    fn from(e: Syntax) -> Failure {
-        Failure::Input { path: "out.d".to_string(), reason: e.field, offset: e.line }
+impl From<(String, Syntax)> for Failure {
+    fn from(problem: (String, Syntax)) -> Failure {
+        let (path, e) = problem;
+        Failure::Input { path, reason: e.field, offset: e.line }
     }
 }
 

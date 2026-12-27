@@ -20,25 +20,50 @@ mod planning;
 use dependency::Reader;
 use planning::Failure;
 
-fn rebuild(src: &mut ReadDirectory, work: &mut Directory) -> Result<String, Failure> {
-    let data = source::read_file(src, "out.d")?;
-    let rule = depfile::Make.parse(&data)?;
-    if rule.target != "object" || rule.inputs[0] != "root.c" {
-        return Err(Failure::Input { path: "out.d".to_string(), reason: "rule", offset: 0 });
+fn inputs(src: &mut ReadDirectory, loaded: &mut source::Snapshot, path: &str,
+          target: &str, first: &str) -> Result<Vec<String>, Failure> {
+    let data = source::read_file(src, path)?;
+    let rule = match depfile::Make.parse(&data) {
+        Ok(rule) => rule,
+        Err(e) => return Err(Failure::from((path.to_string(), e))),
+    };
+    if rule.target != target || rule.inputs[0] != first {
+        return Err(Failure::Input { path: path.to_string(), reason: "rule", offset: 0 });
     }
-    let mut graph = manifest::parse("build *\nunit object join - root.c\nstamp stamp copy - root.c\nlink bundle copy - @unit\n")?;
+    for name in &rule.inputs { loaded.capture(src, name.as_str())?; }
+    loaded.add_rule(path, data);
+    Ok(rule.inputs)
+}
+
+fn rebuild(src: &mut ReadDirectory, work: &mut Directory, pair: bool) -> Result<String, Failure> {
     let mut loaded = source::snapshot();
-    for path in &rule.inputs { loaded.capture(src, path.as_str())?; }
-    graph.targets[0].inputs = rule.inputs;
+    let mut graph = if pair {
+        manifest::parse("build *\nunit object join - root.c\nother second join - other.c\nlink bundle join - @unit @other\n")?
+    } else {
+        manifest::parse("build *\nunit object join - root.c\nstamp stamp copy - root.c\nlink bundle copy - @unit\n")?
+    };
+    graph.targets[0].inputs = inputs(src, &mut loaded, "out.d", "object", "root.c")?;
+    if pair {
+        graph.targets[1].inputs = inputs(src, &mut loaded, "other.d", "second", "other.c")?;
+    }
     let mut engine = local::Direct;
-    Ok(build::run_plan(src, work, graph, &mut engine, loaded, Some(&data))?)
+    Ok(build::run_plan(src, work, graph, &mut engine, loaded)?)
+}
+
+pub fn pair(mut src: ReadDirectory, mut work: Directory, mut out: Stdout) {
+    let result = rebuild(&mut src, &mut work, true);
+    report(&mut out, result);
 }
 
 pub fn main(mut src: ReadDirectory, mut work: Directory, mut out: Stdout) {
-    let result = rebuild(&mut src, &mut work);
+    let result = rebuild(&mut src, &mut work, false);
+    report(&mut out, result);
+}
+
+fn report(out: &mut Stdout, result: Result<String, Failure>) {
     match result {
-        Ok(log) => build::report(&mut out, Ok(log)),
-        Err(Failure::Build(e)) => build::report(&mut out, Err(e)),
+        Ok(log) => build::report(out, Ok(log)),
+        Err(Failure::Build(e)) => build::report(out, Err(e)),
         Err(Failure::Input { path, reason, offset }) => {
             out.write(format!("input {} {} {}\n", reason, offset, path).as_bytes());
         }

@@ -1,0 +1,46 @@
+mod error;
+mod manifest;
+mod graph;
+
+fn group(nodes: &[graph::Node], ids: &[usize], rows: &mut [u128], repeats: usize) {
+    for _ in 0..repeats {
+        for i in 0..ids.len() {
+            let mut affected = 0u128;
+            for id in graph::reachable(nodes, 1u128 << ids[i]) {
+                affected |= 1u128 << id;
+            }
+            rows[i] = affected;
+        }
+    }
+}
+
+fn compute(nodes: &[graph::Node], ids: &[usize], mid: usize, repeats: usize) -> Vec<u128> {
+    let mut rows = vec![0u128; ids.len()];
+    let (left, right) = rows.split_at_mut(mid);
+    par {
+        group(nodes, &ids[..mid], left, repeats),
+        group(nodes, &ids[mid..], right, repeats)
+    };
+    rows
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut scale = [0u8; 1];
+    assert_eq!(input.read(&mut scale).unwrap(), 1);
+    let repeats = 1 + 128 * scale[0] as usize;
+    let spec = manifest::parse("build *\nh h copy - changed\na a copy - @h\nb b copy - @h\nc c join - @a @b\nd d copy - @a\ne e join - @b @d\n").unwrap();
+    let nodes = graph::index(&spec).unwrap();
+    let ids = [5usize, 3usize, 3usize, 4usize];
+    for mid in [1usize, 0usize, 2usize, 4usize] {
+        let rows = threads.run(|| compute(&nodes, &ids, mid, repeats));
+        let mut pending = 0u128;
+        for mask in rows {
+            out.write(format!("{} ", mask).as_bytes());
+            pending |= mask;
+        }
+        for id in 0..nodes.len() {
+            if pending & (1u128 << id) != 0 { out.write(format!("+{}", id).as_bytes()); }
+        }
+        out.write(b"\n");
+    }
+}

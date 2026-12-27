@@ -12,8 +12,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 39
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 39
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 51
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 51
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -440,7 +440,7 @@ both jobs instead.
 
 ## Focused checks
 
-Replace `--through 39` with `--stage N` to run only checkpoint N plus
+Replace `--through 51` with `--stage N` to run only checkpoint N plus
 `dep.sample` (escaped space), `dep.max` (64 prerequisites) and
 `dep.parent` (parent path refused). Checkpoint 26 checks the inventory
 and deliberately omits one ID. The cumulative mode runs each case once.
@@ -587,3 +587,145 @@ payload must be consumed on every normal return, including the path
 that discards a stale result. The fixture skips settlement on just that
 path in scratch and requires E_OBLIGATION. The seal still protects the
 revision, and credit still checks the batch totals.
+
+### Two generated rules (40)
+
+Use the generated builder's pair entry for out.d and other.d. The first
+must name object and start with root.c. The second must name second and
+start with other.c. Both use the same snapshot and the same input limits.
+The two ordered joins feed bundle, object first. Each cache record binds
+the decoded edge names and their bytes to its result. Whitespace in a rule
+can change between builds without invalidating those edges. During a build
+both raw rules must still match before linking and at final validation.
+On changed-rule or changed-source, start a fresh request.
+
+From the repository root with b and VALVALIA_COMPILER as above, try this
+with a fresh private work directory.
+
+~~~sh
+demo=$(mktemp -d "$PWD/target/mill-pair.XXXXXXXX")
+mkdir "$demo/src" "$demo/work"
+printf L > "$demo/src/root.c"
+printf R > "$demo/src/other.c"
+printf H > "$demo/src/shared.h"
+printf 'object: root.c shared.h\n' > "$demo/src/out.d"
+printf 'second: other.c shared.h\n' > "$demo/src/other.d"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/generated.vva" --entry pair --engine interpreter --no-store \
+  --grant src="$demo/src" --grant work="$demo/work" --grant out
+cat "$demo/work/files1/bundle"
+~~~
+
+The result is LHRH. Stage 40 switches an extra edge in other.d while
+bundle waits. GNU Make checks all outputs in a fresh tree. A length-only
+comparison incorrectly reports three hits after the swap.
+
+### Recheck before selection (41)
+
+The generated builder checks source and rule bytes again after syncing
+pending, before renaming it to current. A late change leaves the old
+selection and a claim. A fresh request recovers under the same writer
+lock. Keep inputs stable during that last comparison and rename. Changes
+reversed between reads remain undetectable.
+
+Stage 41 stops a process with a synced output, sealed graph and pending
+selector. Another request competes with the retry. The loser sees busy.
+The check reconstructs all selected records, including ordered names,
+bytes and checksums. A separate copy drops the unsynced pending directory
+entry, and another injects an invalid claim. The local filesystem and
+sync assumptions above apply. Only a process is killed.
+
+### Borrowing prerequisite names (42)
+
+[Offsets](fixtures/offsets.vva) uses two fixed ASCII rules, including a
+repeated prerequisite. Only the byte owner survives the selection block.
+The outer loop collects each row with an inferred region. Stage 42 also
+tries nested map, an explicitly named collect and dropping the byte owner
+before reading. The fixture needs only out. Reproduce focused checks with
+the commands above, replacing --through 51 with --stage 42.
+
+[Selection](fixtures/selection.vva) returns a whole sealed name across
+a module boundary. [Its caller](fixtures/pick.vva) uses a concrete closure
+and a match for the optional view. Stage 43 also tries an erased callable,
+Result::ok and a caller forging the public field. The seal restricts
+representation access even when a field is visible. Only out is granted.
+
+[Row reuse](fixtures/reuse.vva) reads the second row after clearing a
+shared scratch buffer on the first iteration. Stage 44 compares an early
+return with conditional and scoped variants. A write before the last
+read must fail. The only grant is out.
+
+### PNG Stream reservations (45)
+
+Run the focused driver with --stage 45 on either engine. Git must contain
+PNG Stream commit 81f9ba67ae2901b66c2fd04da1576c7e054c55da. The driver
+archives the sources, LICENSE and NOTICE, checks the extracted bytes
+against Git and places the unchanged budget.vva beside
+[charge](fixtures/charge.vva) and the Build Mill modules. The entry needs
+out and a fresh work directory. Two implementations of Measured charge
+five artifact bytes and up to 180 encoded record bytes. Only accepted
+items can create files. The oracle checks every decision, count and
+byte of each MILL03 record. An empty artifact fits at the exact limit.
+
+Stage 46 stages the same pin with a [lazy adapter](fixtures/charges.vva).
+Its [caller](fixtures/lazy.vva) holds one iterator across two batches of
+up to two items. A late failure carries the prior usage and requested
+amount through From and ?. The next item can still fit. The caller needs
+only out. The negative fixture changes the measured unit from usize to u8.
+
+### Shared graph (47)
+
+[Impact](fixtures/impact.vva) takes input, out and threads=1 or threads=2.
+One input byte n requests 1 + 128n repetitions per split. The four affected
+targets all depend on a changed header. Two host-free calls traverse the
+same graph, filling disjoint rows. A repeated target straddles the middle
+split. The merge prints IDs once in declaration order. Python recursively
+checks every set and the schedule. Linux task counts during the bounded
+native repeat show task presence only and say nothing about CPU overlap.
+
+### Scaling diamonds (48)
+
+[Measurements](measure.py) run the normal builder on 3 and 30 independent
+diamonds, 12 and 120 actions. The seed is 17. Each one-byte source starts
+at seed plus diamond index. Every third source toggles between its initial
+value and that value plus one. The builder copies to both branches and
+joins their results. Byte counts include the manifest and referenced source
+bytes. A cold build and one dirty warmup precede three dirty samples and an
+unchanged control. All six complete traces, selectors and output trees per
+size must match the Python builder.
+
+The timer includes process startup, input, output, cache reads and synced
+publication. Linux wait4 reports the individual child's peak RSS in KiB.
+The interpreter also loads and checks IR. Native compilation and source
+lowering are separate. The driver prepares files and checks answers
+outside the timer. No persistent compiler store is used. OS caches are
+uncontrolled. The work root starts empty apart from the writer inode.
+
+### Wide frontiers (49)
+
+[Frontier](fixtures/frontier.vva) uses input, out and clock. The harness
+copies the modules into scratch, exposing graph::ready there. One warmup
+and three measured passes parse a Make rule per action, walk from all
+diamond tips, choose every ready target serially over the full range and
+check an in-memory exact hit per target. The clocks exclude manifest
+indexing, cache construction and I/O. These phase costs describe the
+fixture. They do not partition the builder's wall time. Checks cover
+decoded name bytes, the complete reachable set, every scheduled ID and
+returned byte counts. Only generated inputs with fewer than 128 targets
+belong here.
+
+### Path components (50)
+
+The [split reduction](fixtures/split.vva) needs clock and out. Compare the
+character delimiter with a borrowed string literal by changing just the
+argument to split. The embedded library's character pattern constructs
+a temporary string for each candidate byte. A string pattern can compare
+the fixed delimiter directly. The driver checks a length score including
+empty components on six passes and reports the last five.
+
+### Scanner prediction (51)
+
+Repeat stage 49 with the original scanner and a scratch copy changing
+only the slash pattern in depfile::take. Also try one shared target with
+119 dependents, each reading a nested path. This exposes more candidate
+bytes per rule. Expect the literal to reduce scanning time on both
+shapes. Timing is observational and carries no pass threshold.

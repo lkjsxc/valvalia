@@ -1,0 +1,66 @@
+mod manifest;
+mod error;
+mod graph;
+mod depfile;
+mod dependency;
+mod recipe;
+mod local;
+mod record;
+mod encoding;
+use crate::dependency::Reader;
+
+// Only generated input. One rule and one in-memory hit per action.
+pub fn main(mut input: Stdin, mut out: Stdout, mut clock: Clock) {
+    let data = dependency::load(&mut input, 65536).unwrap();
+    let text = std::str::from_utf8(&data).unwrap();
+    let (manifest, rules) = text.split_once("\n\n").unwrap();
+    let spec = manifest::parse(manifest).unwrap();
+    let nodes = graph::index(&spec).unwrap();
+    let mut files = Vec::new();
+    for rule in rules.lines() { files.push(rule.as_bytes().to_vec()); }
+    assert_eq!(files.len(), nodes.len());
+    let mut roots = 0u128;
+    let mut hits = Vec::new();
+    for i in 0..nodes.len() {
+        let node = &nodes[i];
+        if node.spec.name.starts_with("d") { roots |= 1u128 << i; }
+        let mut parts = Vec::new();
+        for _ in &node.inputs { parts.push(vec![17u8]); }
+        let job = local::job(node.spec, &parts);
+        let key = record::key(&job, Vec::new());
+        let bytes = record::encode(&key, &vec![17u8; parts.len()]);
+        hits.push((key, bytes));
+    }
+    let n = nodes.len();
+    for _ in 0..4 {
+        let mut scan = 0usize;
+        let mut seen = 0u128;
+        let mut order = vec![0usize; n];
+        let mut done = 0u128;
+        let mut bytes = 0usize;
+        let start = clock.nanoseconds().unwrap();
+        for file in &files {
+            let rule = depfile::Make.parse(file).unwrap();
+            scan += rule.target.len();
+            for name in &rule.inputs { scan += name.len(); }
+        }
+        let scanned = clock.nanoseconds().unwrap();
+        for id in graph::reachable(&nodes, roots) { seen |= 1u128 << id; }
+        let walked = clock.nanoseconds().unwrap();
+        for slot in &mut order {
+            let id = graph::ready(&nodes, done, 0, n);
+            done |= 1u128 << id;
+            *slot = id;
+        }
+        let planned = clock.nanoseconds().unwrap();
+        for (key, data) in &hits {
+            bytes += record::compare(key, data).unwrap().len();
+        }
+        let end = clock.nanoseconds().unwrap();
+        assert_eq!(seen, (1u128 << n) - 1);
+        out.write(format!("{} {} {} {} {} {} {}", scanned - start, walked - scanned,
+                          planned - walked, end - planned, scan, n, bytes).as_bytes());
+        for id in order { out.write(format!(" {}", id).as_bytes()); }
+        out.write(b"\n");
+    }
+}
