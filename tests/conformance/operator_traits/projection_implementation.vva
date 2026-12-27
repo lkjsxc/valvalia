@@ -1,7 +1,7 @@
-// expect: reject E_TYPE 11
-// witness: {"rustAccept":true}
-// The marker is written for a projection that is P. Rust sees that both
-// implementations fit and takes Add<i32>. Here the first must not be left out.
+// expect: value 3
+// witness: {}
+// The marker is written for a projection that is P, so both implementations
+// fit and Add<i32> is taken for the open literal, as in Rust.
 use std::ops::Add;
 trait Has { type Part; }
 struct P;

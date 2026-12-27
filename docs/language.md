@@ -335,8 +335,8 @@ An implementation whose bound an operand surely fails
 [does not count](../tests/conformance/operator_traits/unmet_bound_operand.vva).
 It still counts where only this library lacks an implementation that
 [Rust may have](../tests/conformance/operator_traits/reject_open_library_type.vva).
-An implementation for a [projection](../tests/conformance/operator_traits/reject_open_projection_implementation.vva)
-such as `<u8 as Has>::Part` leaves the choice open.
+An implementation for a [projection](../tests/conformance/operator_traits/projection_implementation.vva)
+such as `<u8 as Has>::Part` counts for the type that it names.
 A bound of the item that names a parameter comes before the implementations, and
 one that names none comes after them; the trait that an `impl` block implements
 is no such bound ([cases](../tests/conformance/operator_traits/stated_bound_order.vva)).
