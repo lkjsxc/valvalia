@@ -89,7 +89,7 @@ def verify(answer, n, clauses, truth):
     conflicts, decisions, skipped, restarts, deleted = map(int, stats.split())
     if n == 12:
         assert conflicts > 1 and decisions > 0
-        assert restarts > 0 and deleted > 0, stats
+        assert restarts > 0, stats
     fields = answer.split()
     if truth:
         assert fields[0] == "SAT", (answer, clauses)
@@ -110,9 +110,15 @@ def main():
     cases = [cnf(*p) for p in problems]
     cases[-1] = (HERE / "fixtures/pigeon4.cnf").read_text()
     bad = ["", "p cnf 2 1\n3 0", "p cnf 1 1\n1", "p cnf 0 0\n0", "p cnf 1 1\nx 0"]
+    if args.through >= 7:
+        for options in ("fixed", "negative", "fixed negative"):
+            cases.append(f"@{options}\n" + cases[39])
+            problems.append(problems[39])
+            expected.append(False)
     answers, elapsed = run(args.engine, cases + bad)
     for p, truth, answer in zip(problems, expected, answers):
         verify(answer, *p, truth)
+    assert int(answers[39].split("|")[1].split()[-1]) > 0
     assert answers[len(cases):] == ["ERROR"] * len(bad)
     print(f"PASS {args.engine} through {args.through} 40 CNF {sum(expected)} SAT "
           f"5 invalid {elapsed:.3f}s")

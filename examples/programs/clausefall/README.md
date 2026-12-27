@@ -14,3 +14,7 @@ begins with SAT and a signed literal per variable in order, or UNSAT.
 A pipe separates conflict, decision, skipped level, restart and deletion counts.
 After the second pipe each zero ends one learned RUP clause. Only UNSAT ends
 with an empty clause. Malformed input yields ERROR.
+
+Optionally prefix each problem with an @ line containing fixed for
+constant restart intervals and/or negative for negative first decisions.
+Defaults are Luby intervals and positive first decisions. Both save phases.

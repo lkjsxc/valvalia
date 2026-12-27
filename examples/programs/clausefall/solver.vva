@@ -19,12 +19,11 @@ impl Stats {
     }
 }
 
-pub fn solve(f: &Formula, stats: &mut Stats) -> Option<Vec<i32>> {
+pub fn solve(f: &Formula, stats: &mut Stats, policy: &crate::restart::Solver) -> Option<Vec<i32>> {
     let mut t = Trail::new(f.vars);
     let mut order = Order::new(f.vars);
     let mut arena = Arena::new(f, &mut t)?;
-    let scale = if f.vars < 20 { 2 } else { 64 };
-    let mut budget = scale;
+    let mut budget = (policy.restart)(1);
     loop {
         if let Some(id) = arena.propagate(&mut t) {
             stats.conflicts += 1;
@@ -42,10 +41,10 @@ pub fn solve(f: &Formula, stats: &mut Stats) -> Option<Vec<i32>> {
                 stats.restarts += 1;
                 if !t.limits.is_empty() { t.undo(0, &mut order); }
                 stats.deleted += arena.reduce(&t, f.clauses.len());
-                budget = scale * crate::restart::luby(stats.restarts + 1);
+                budget = (policy.restart)(stats.restarts + 1);
             }
         } else {
-            if let Some(lit) = order.choose(&t.values) {
+            if let Some(lit) = order.choose(&t.values, policy) {
                 stats.decisions += 1;
                 t.decide(lit);
             } else {

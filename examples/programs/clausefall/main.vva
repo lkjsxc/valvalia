@@ -14,9 +14,25 @@ impl From<dimacs::Syntax> for Error {
 }
 
 fn run(text: &str) -> Result<String, Error> {
-    let f = dimacs::parse(text)?;
+    let text = text.trim();
+    let mut fixed = false;
+    let mut negative = false;
+    let mut body = text;
+    if text.starts_with("@") {
+        let (options, rest) = text.split_once('\n').ok_or(dimacs::Syntax::Header)?;
+        for option in options[1..].split_whitespace() {
+            match option {
+                "fixed" => fixed = true,
+                "negative" => negative = true,
+                _ => return Err(Error::Input(dimacs::Syntax::Header)),
+            }
+        }
+        body = rest;
+    }
+    let f = dimacs::parse(body)?;
+    let policy = restart::Solver::new(f.vars, fixed, negative);
     let mut stats = solver::Stats::new();
-    let result = solver::solve(&f, &mut stats);
+    let result = solver::solve(&f, &mut stats, &policy);
     if result.is_none() { stats.proof.push(Vec::new()); }
     if !proof::verify(&f, &stats.proof, result.is_none()) {
         return Ok(String::from("INVALID PROOF"));
