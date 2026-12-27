@@ -21,6 +21,8 @@ pub struct History {
     pub cold: Vec<Cold>,
     disk_start: usize,
     disk_count: usize,
+    disk_split: usize,
+    disk_end: usize,
     pub exits: progress::Exits,
     pub entries: Vec<Entry>,
     pub count: usize,
@@ -28,7 +30,7 @@ pub struct History {
 }
 
 pub fn empty() -> History {
-    History { archive: false, cold: Vec::new(), disk_start: 0, disk_count: 0, exits: progress::exits(), entries: Vec::new(), count: 0, total: 0 }
+    History { archive: false, cold: Vec::new(), disk_start: 0, disk_count: 0, disk_split: 0, disk_end: 0, exits: progress::exits(), entries: Vec::new(), count: 0, total: 0 }
 }
 
 pub fn emit(name: &str, generation: usize, seq: usize, frame: &Snapshot, out: &mut Records) {
@@ -112,6 +114,7 @@ impl History {
     pub fn fetch(&mut self, r: &mut super::segment::Reader, high: usize) -> Option<()> {
         let missing = self.missing();
         if missing > self.disk_count { return None; }
+        r.verify(self.disk_start, self.disk_split, self.disk_end).ok()?;
         r.seek_payload(self.disk_start)?;
         let mut merged = Vec::new();
         for i in 0..self.disk_count {
@@ -123,6 +126,7 @@ impl History {
                 merged.push(Cold { generation, frame: Snapshot { consumed, text } });
             }
         }
+        if r.position() != self.disk_split { return None; }
         while !self.cold.is_empty() { merged.push(self.cold.remove(0)); }
         self.cold = merged;
         Some(())
@@ -141,11 +145,14 @@ impl History {
             w.number(c.frame.consumed as usize);
             w.string(&c.frame.text);
         }
+        self.disk_split = w.position();
         for e in &self.entries {
             w.number(e.generation);
             w.number(e.frame.consumed as usize);
             w.string(&e.frame.text);
         }
+        self.disk_end = w.position();
+        w.protect(self.disk_start, self.disk_split);
         self.exits.save(w);
     }
 
@@ -155,13 +162,18 @@ impl History {
         let n = r.limited(8)?;
         if n != count.min(8) { return None; }
         self.count = count - n;
-        for _ in 0..n {
+        let first = r.position();
+        let mut split = first;
+        for i in 0..n {
+            if i == n.saturating_sub(4) { split = r.position(); }
             let generation = r.limited(high)?;
             let consumed = r.limited(u32::MAX as usize)? as u32;
             let text = r.string(131072)?;
             if !text.as_bytes().ends_with(b"\n.\n") || generation == 0 { return None; }
             self.publish(generation, Snapshot { consumed, text });
         }
+        let end = r.position();
+        r.verify(first, split, end).ok()?;
         if total < self.total { return None; }
         self.total = total;
         self.exits.load(r)

@@ -38,6 +38,6 @@ mod journal;
 mod driver;
 
 pub fn main(root: Directory, control: File, ready: Readiness,
-            clock: Clock, store: Directory, reply: File, observer: File) {
+            clock: Clock, store: Directory, reply: File, observer: File, threads: Threads) {
     driver::run(root, control, ready, clock, Some(store), sinks::pair(reply, observer));
 }

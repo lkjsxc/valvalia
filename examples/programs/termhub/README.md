@@ -18,11 +18,11 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 17
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 17
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 18
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 18
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 17.
+[The check](check.py) accepts a cumulative stage from 1 to 18.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -96,6 +96,9 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 17
 
 17. Change one of two overlapping [predicates](predicate.vva) during
     delivery and repeat both offers across two process replacements.
+
+18. Compare old and indexed checksums at both scheduling widths, including
+    a damaged final sum inside a valid envelope. Reopen before pulling.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -269,7 +272,7 @@ protection as the terminal. Unregistered viewers and retired targets are
 excluded when restoring marks. Focus, watches and recurring group thresholds are local
 to one process.
 
-A [segment](segment.vva) starts with HUB6 and two u32 words for payload
+A [segment](segment.vva) starts with HUB7 and two u32 words for payload
 length and its bitwise complement. A final u32 Adler-32 covers the payload.
 All payload counts and integers use u64, strings use byte count and UTF-8.
 All fields are little endian. One sealed and one pending segment of at most
@@ -348,3 +351,11 @@ payload of up to 256 bytes. The literal matches raw snapshot text including
 line markers. Empty payload clears the literal. The predicate takes effect
 on previews and new offers. It cannot withdraw a pending delivery or
 recover skipped frames. Journal access also exposes saved filter text.
+
+The stored entry accepts `--grant threads=1` (default) or a larger width.
+After each session's serialized frames come two u64 words containing
+Adler-32 over the older records and over the newest four, respectively.
+[Paired calls](segment.vva) compute both on write, restore and cold fetch.
+No host calls, dynamic predicates or inter-worker queues run inside these
+arms. Width two permits concurrent scheduling. The check compares bytes
+against serial execution without measuring overlap.

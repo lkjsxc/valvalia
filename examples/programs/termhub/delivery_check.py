@@ -268,3 +268,57 @@ def filters(engine):
             c.expect('filter left 0', [])
             preview(c, 'left', 5, 9, 5, 6, 7, 8)
     print('owned filters through 2 restarts, pending 7 and 8 then 11 and 9, literal 256/257', flush=True)
+
+
+def ledger(raw, high, *rows):
+    """Compare the complete reader table, independent of the hub decoder."""
+    import struct
+    table = bytearray(struct.pack('<QQ', high, len(rows)))
+    for epoch, label, slot, scanned, pending, ack, minimum, literal in rows:
+        table += struct.pack('<QQ', epoch, len(label)) + label.encode('ascii')
+        table += struct.pack('<6Q', slot, scanned, pending, ack, minimum, len(literal)) + literal
+    assert raw[12:-4].endswith(table), rows
+
+
+def paired(engine):
+    import struct
+    import zlib
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    images = []
+    for width in (1, 2):
+        with tempfile.TemporaryDirectory(dir=TARGET) as d:
+            grant = ['--grant', f'store={d}', '--grant', f'threads={width}']
+            path = Path(d)/'sealed'
+            reader = Reader('pair', 0, 3)
+            with channels(engine, ir, grant) as (c, _, _):
+                c.expect('replay docs', ['open docs 1'])
+                publish(c, 1, 8)
+                reader.start(c)
+                preview(c, 'pair', 4, 8, 4, 5, 6, 7)
+                reader.position(c)
+                good = validate(path)
+                ledger(good, 1, (1, 'pair', 3, 3, 0, 3, 0, b''))
+                images.append(good)
+                frames = [struct.pack('<QQQ', 1, i, len(item(i)[1])) + item(i)[1] for i in range(1, 9)]
+                prefix = b''.join(frames)
+                checks = struct.pack('<QQ', zlib.adler32(b''.join(frames[:4])),
+                                     zlib.adler32(b''.join(frames[4:])))
+                at = good.index(prefix + checks) + len(prefix)
+                bad = bytearray(good)
+                bad[at+8] ^= 1
+                struct.pack_into('<I', bad, len(bad)-4, zlib.adler32(bad[12:-4]))
+                path.write_bytes(bad)
+                c.channel.sendall(record('pull pair'))
+                assert c.get() == 'store page 22'
+            assert validate(path) == bad
+            path.write_bytes(good)
+            with channels(engine, ir, grant) as (c, _, _):
+                reader.position(c)
+                for _ in range(2):
+                    reader.pull(c, 8)
+                    ledger(validate(path), 1, (1, 'pair', 3, reader.scanned, reader.delivered,
+                                               reader.ack, 0, b''))
+                    reader.confirm(c)
+                    ledger(validate(path), 1, (1, 'pair', 3, reader.scanned, 0, reader.ack, 0, b''))
+    assert images[0] == images[1]
+    print('paired checksums widths 1,2 identical, 4/5 replay, invalid indexed sum with valid envelope', flush=True)
