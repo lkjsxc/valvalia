@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// All elements of a sequence have one region.
+fn read<'a>(text: &'a str) -> usize {
+    let local = String::from("local");
+    let short = local.as_str();
+    let rows = vec![text, short];
+    let first: &&'a str = &rows[0];
+    first.len()
+}
+pub fn probe() -> usize { read("oak") }

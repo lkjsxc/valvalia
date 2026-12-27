@@ -1,0 +1,22 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The caller of put would keep a view of freed text: put must refuse the shorter region.
+struct Row<'r> { label: &'r str }
+fn put<'v, 'r, 'b>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>) { let next = rows; next.push(row); }
+fn steal<'v, 'r: 'v, 'b>(_long: &'r str, row: &'v Row<'b>) -> &'r str {
+    let mut rows: Vec<&'v Row<'r>> = Vec::new();
+    put(&mut rows, row);
+    rows[0].label
+}
+pub fn probe() -> usize {
+    let long = String::from("long");
+    let first = Row { label: &long };
+    let kept;
+    {
+        let text = String::from("freed text here");
+        let row = Row { label: &text };
+        kept = steal(first.label, &row);
+    }
+    let other = String::from("XXXXXXXXXXXXXXX");
+    if kept == "freed text here" { other.len() } else { 0 }
+}

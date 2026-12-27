@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// A closure that owns the reference stores into the caller's rows.
+struct Row<'r> { label: &'r str }
+fn add<'v, 'r, 'b>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>) {
+    let mut push = move || rows.push(row); push();
+}
+pub fn probe() -> usize {
+    let old = String::from("old");
+    let first = Row { label: &old };
+    let mut rows = vec![&first];
+    add(&mut rows, &first);
+    rows.len()
+}

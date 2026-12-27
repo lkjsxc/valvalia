@@ -1,0 +1,83 @@
+//! The search domain is the nonempty fixed subsets of declared labels.
+//! It never consults the input state machine.
+
+use crate::count::{run, Counts};
+use crate::dispatch::Table;
+use crate::parse::Error;
+use crate::policy::{Decision, Policy};
+
+struct Fixed {
+    chosen: Vec<usize>,
+}
+
+impl Policy for Fixed {
+    fn states(&self) -> usize {
+        1
+    }
+
+    fn start(&self) -> usize {
+        0
+    }
+
+    fn miss(&self, _state: usize) -> usize {
+        0
+    }
+
+    fn offer(&self, _state: usize, label: usize) -> Decision {
+        Decision { accept: self.chosen.contains(&label), next: 0 }
+    }
+}
+
+impl Fixed {
+    fn first(size: usize) -> Fixed {
+        let mut chosen = Vec::new();
+        for i in 0..size {
+            chosen.push(i);
+        }
+        Fixed { chosen }
+    }
+
+    // Increase the rightmost position that still has room for its tail.
+    // Reset the tail to the smallest strictly increasing continuation.
+    fn advance(&mut self, labels: usize) -> bool {
+        let size = self.chosen.len();
+        let mut i = size;
+        while i != 0 {
+            i -= 1;
+            if self.chosen[i] < labels - size + i {
+                let start = self.chosen[i] + 1;
+                for j in i..size {
+                    self.chosen[j] = start + (j - i);
+                }
+                return true;
+            }
+        }
+        false
+    }
+}
+
+pub struct Witness {
+    pub chosen: Vec<usize>,
+    pub counts: Counts,
+}
+
+pub fn smallest(
+    table: &Table,
+    labels: usize,
+    workers: usize,
+    attempts: usize,
+) -> Result<Option<Witness>, Error> {
+    for size in 1..=labels {
+        let mut rule = Fixed::first(size);
+        loop {
+            let counts = run(table, &rule, workers, attempts)?;
+            if counts.unequal() {
+                return Ok(Some(Witness { chosen: rule.chosen, counts }));
+            }
+            if !rule.advance(labels) {
+                break;
+            }
+        }
+    }
+    Ok(None)
+}

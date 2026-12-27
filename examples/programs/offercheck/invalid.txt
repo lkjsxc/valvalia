@@ -1,0 +1,32 @@
+Header 2 R 1 0 extra | A B | x | - - | - - | 0 A0
+Attempts 0 L 1 0 | A B | x | - - | - - | 0 A0
+Attempts 7 L 1 0 | A B | x | - - | - - | 0 A0
+Attempts 999999999999999999999999 R 1 0 | A B | x | - - | - - | 0 A0
+Side 1 C 1 0 | A B | x | - - | - - | 0 A0
+States 2 L 0 0 | A B | x | - - | - -
+States 2 L 9 0 | A B | x | - - | - - | 0 A0
+Start 2 L 1 1 | A B | x | - - | - - | 0 A0
+Workers 1 R 1 0 | A | x | - - | - - | 0 A0
+Workers 1 R 1 0 | A B C D E | x | - - | - - | 0 A0
+Labels 1 R 1 0 | A B | | - - | - - | 0
+Labels 1 R 1 0 | A B | a b c d e | - - | - - | 0 A0 A0 A0 A0 A0
+Name 1 R 1 0 | A B | a:b | - - | - - | 0 A0
+Name 1 R 1 0 | A B | abcdefghijklmnopqrstuvwxy | - - | - - | 0 A0
+Duplicate 1 R 1 0 | A A | x | - - | - - | 0 A0
+Duplicate 1 R 1 0 | A B | x x | - - | - - | 0 A0 A0
+Rows 2 L 1 0 | A B | x | - | - - | 0 A0
+Rows 2 L 1 0 | A B | x | - - | - - - - - - - - - - - - - - - - - | 0 A0
+Dimensions 1 R 1 0 | A B | x | - - - | - - | 0 A0
+Offer 2 L 1 0 | A B | x | - A | - - | 0 A0
+Worker 2 L 1 0 | A B | x | - x:C | - - | 0 A0
+Label 2 R 1 0 | A B | x | - - | y:A - | 0 A0
+Transitions 2 L 1 0 | A B | x | - - | - - | 0
+Transitions 2 L 1 0 | A B | x | - - | - - | 0 A0 D0
+Transitions 2 L 1 0 | A B | x | - - | - - | 0 A0 | 0 A0
+Transitions 2 L 2 0 | A B | x | - - | - - | 0 D0
+Target 2 L 1 0 | A B | x | - - | - - | A0 A0
+Target 2 L 1 0 | A B | x | - - | - - | 1 A0
+Target 2 L 1 0 | A B | x | x:A - | - - | 0 D1
+Target 2 L 1 0 | A B | x | x:A - | - - | 0 A1
+Target 2 L 2 0 | A B | x | - - | - - | 0 D0 | 2 D0
+Action 2 L 1 0 | A B | x | x:A - | - - | 0 X0

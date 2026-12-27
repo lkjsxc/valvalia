@@ -1,0 +1,34 @@
+// expect: value 5321
+// witness: {}
+// The records in a container hold a view of a declared lifetime. A container
+// names its records only together, so the lifetime is asked of each of them.
+use std::collections::BTreeMap;
+struct Amount { symbol: &'static str, value: usize }
+struct Batch { rows: Vec<Amount> }
+impl Batch {
+    fn by_name<'a>(&'a self) -> BTreeMap<&'a str, Vec<&'a Amount>> {
+        let mut names = BTreeMap::new();
+        for row in &self.rows { names.entry(row.symbol).or_insert_with(Vec::new).push(row); }
+        names
+    }
+}
+fn grouped<'a>(rows: &'a Vec<Amount>) -> Vec<Vec<&'a Amount>> {
+    let mut groups: Vec<Vec<&'a Amount>> = vec![Vec::new(), Vec::new()];
+    for row in rows { groups[row.value % 2].push(row); }
+    groups
+}
+struct Row<'r> { label: &'r str }
+fn longer<'a, 'b: 'a>(keep: &'a str, text: &'b str) -> &'a str {
+    let row = Row { label: text };
+    let rows: Vec<&Row<'b>> = vec![&row];
+    if rows.len() > keep.len() { return keep; }
+    rows[0].label
+}
+pub fn probe() -> usize {
+    let batch = Batch { rows: vec![Amount { symbol: "x", value: 1 }, Amount { symbol: "y", value: 2 }, Amount { symbol: "x", value: 3 }] };
+    let symbol = { let names = batch.by_name(); names["x"][1].symbol };
+    let groups = grouped(&batch.rows);
+    let text = String::from("maple");
+    let label = { let keep = String::from("oak"); longer(&keep, &text).len() };
+    label * 1000 + groups[1][1].value * 100 + batch.by_name()["y"][0].value * 10 + symbol.len()
+}

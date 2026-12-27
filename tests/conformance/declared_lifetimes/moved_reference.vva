@@ -1,0 +1,38 @@
+// expect: value 2126
+// witness: {}
+// An exclusive reference keeps the regions of its storage under a new name, in
+// a pattern, a loop, a record, a call or a closure. A longer region may enter.
+struct Row<'r> { label: &'r str }
+struct Hold<'x, 'v, 'r> { rows: &'x mut Vec<&'v Row<'r>> }
+fn same<T>(value: T) -> T { value }
+fn named<'v, 'r, 'b: 'r>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>) { let next = rows; next.push(row); }
+fn called<'v, 'r, 'b: 'r>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>) { same(rows).push(row); }
+fn closed<'v, 'r, 'b: 'r>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>) { let mut add = move || rows.push(row); add(); }
+fn held<'x, 'v, 'r, 'b: 'r>(hold: Hold<'x, 'v, 'r>, row: &'v Row<'b>) { let Hold { rows } = hold; rows.push(row); }
+fn chosen<'x, 'v, 'r, 'b: 'r>(rows: Option<&'x mut Vec<&'v Row<'r>>>, row: &'v Row<'b>) {
+    match rows { Some(rows) => rows.push(row), None => {} }
+}
+fn each<'v, 'r, 'b: 'r>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>) { for slot in rows { *slot = row; } }
+fn apart<'v, 'r, 'b>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>) -> usize {
+    let mut own: Vec<&'v Row<'b>> = Vec::new();
+    let next = &mut own;
+    let last = next;
+    last.push(row);
+    let rows = rows;
+    rows.pop();
+    own.len() * 10 + rows.len()
+}
+pub fn probe() -> usize {
+    let (old, new) = (String::from("oak"), String::from("birch"));
+    let (first, second) = (Row { label: &old }, Row { label: &new });
+    let mut rows = vec![&first];
+    named(&mut rows, &second);
+    called(&mut rows, &second);
+    closed(&mut rows, &second);
+    held(Hold { rows: &mut rows }, &second);
+    chosen(Some(&mut rows), &second);
+    let before = rows[0].label.len() * 100 + rows.len();
+    each(&mut rows, &second);
+    let after = rows[0].label.len() * 361;
+    before + after + apart(&mut rows, &second)
+}

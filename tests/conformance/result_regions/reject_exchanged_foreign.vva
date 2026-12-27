@@ -1,0 +1,11 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The class of a type that exchanges its lifetimes holds only the regions that
+// the parameter names.
+struct Tree<'a, 'b, T> { value: &'a T, children: Vec<Tree<'b, 'a, T>> }
+fn list<'x, 'a, 'b, 'd, T>(tree: &'x Tree<'a, 'b, T>) -> &'x [Tree<'d, 'a, T>] { &tree.children }
+pub fn probe() -> i64 {
+    let value = 5i64;
+    let tree = Tree { value: &value, children: vec![] };
+    list(&tree).len() as i64
+}

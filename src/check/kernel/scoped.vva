@@ -69,10 +69,15 @@ pub(crate) struct Scope {
     // A type of the signature returns to itself with other lifetimes, so its
     // declared regions do not cover every depth.
     pub exchanged: bool,
+    // The named regions of each parameter's class in such a type.
+    pub mixed: BTreeMap<InputLeaf, BTreeSet<Region>>,
     // The ordinary contract of the result already proves its declared regions.
     pub covered: bool,
     // What the signature of each called function says about its views.
     pub contracts: BTreeMap<usize, Vec<NamedLeaf>>,
+    // The views in the inputs of each such function that lie in no closure. The
+    // definition of the function answers for what it moves between them.
+    pub signed: BTreeSet<(usize, InputLeaf)>,
     // The views of the parameters whose region has no name in the signature.
     pub unnamed: BTreeSet<InputLeaf>,
     // The body can put a view into storage that has a declared region.
@@ -674,6 +679,7 @@ fn keeps_storage(program: &Program, function: &Function, facts: &TypeFacts, scop
         parameter_sites: scope.parameter_sites.clone(),
         outlives: scope.outlives.clone(),
         contracts: scope.contracts.clone(),
+        signed: scope.signed.clone(),
         ..Scope::default()
     };
     kept.annotations.bindings = scope.annotations.bindings.clone();

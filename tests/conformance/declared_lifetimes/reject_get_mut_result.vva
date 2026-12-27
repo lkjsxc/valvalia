@@ -1,0 +1,17 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The group that get_mut returns keeps the view that the result reads after its text is freed.
+struct Row<'r> { label: &'r str }
+fn put<'v, 'r, 'b>(groups: &mut Vec<Vec<&'v Row<'r>>>, row: &'v Row<'b>) -> &'r str {
+    if let Some(group) = groups.get_mut(0) { group.push(row); }
+    groups[0][0].label
+}
+pub fn probe() -> usize {
+    let text = String::from("oak");
+    let row = Row { label: &text };
+    let kept = { let mut groups = vec![Vec::new()]; put(&mut groups, &row) };
+    drop(row);
+    drop(text);
+    let more = String::from("xyz");
+    more.len() + kept.as_bytes()[0] as usize
+}

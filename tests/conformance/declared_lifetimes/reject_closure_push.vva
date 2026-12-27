@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// A closure pushes into storage that its owner declares.
+struct Row<'r> { label: &'r str }
+fn add<'v, 'r, 'b>(groups: &mut Vec<Vec<&'v Row<'r>>>, row: &'v Row<'b>) {
+    let mut push = || groups[0].push(row);
+    push();
+}
+pub fn probe() -> usize {
+    let old = String::from("old");
+    let first = Row { label: &old };
+    let mut groups = vec![vec![&first]];
+    add(&mut groups, &first);
+    groups[0].len()
+}

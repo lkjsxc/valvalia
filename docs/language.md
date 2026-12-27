@@ -2851,6 +2851,14 @@ can reach several slots, the shared reference must satisfy the lifetime of
 every possible destination. A short reference is refused through either
 [the iterator](../tests/conformance/declared_lifetimes/reject_iter_store.vva)
 or [the split](../tests/conformance/declared_lifetimes/reject_split_store.vva).
+A lifetime declared for a view inside [records that a container refers to](../tests/conformance/declared_lifetimes/stored_records.vva)
+is asked of every record the container can name, also of one [pushed later](../tests/conformance/declared_lifetimes/reject_record_push.vva).
+All elements of a sequence have one region, so a lifetime declared for `&rows[0]` is asked of [every element](../tests/conformance/declared_lifetimes/reject_element.vva).
+A store through a reference that a call returned, as `rows.get_mut(0)`, or [by a closure](../tests/conformance/declared_lifetimes/reject_closure_push.vva)
+is one into [the storage it was made from](../tests/conformance/declared_lifetimes/returned_storage.vva),
+and [a shorter region is refused there](../tests/conformance/declared_lifetimes/reject_get_mut.vva).
+An exclusive reference that [moves to another name](../tests/conformance/declared_lifetimes/moved_reference.vva), as in `let next = rows` or `for slot in rows`,
+keeps [the regions behind it](../tests/conformance/declared_lifetimes/reject_moved_reference.vva).
 Moving the vector into a [fresh binding](../tests/conformance/declared_lifetimes/local_stores.vva)
 can shorten its element lifetime. These observations only restrict.
 

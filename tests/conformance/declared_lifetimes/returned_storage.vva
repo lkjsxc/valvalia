@@ -1,0 +1,37 @@
+// expect: value 3025
+// witness: {}
+// A store through a reference that a call returned is one into the storage it
+// was made from. A longer region may enter there, and other storage is free.
+struct Row<'r> { label: &'r str }
+fn slot<'x, T>(rows: &'x mut Vec<T>) -> &'x mut T { &mut rows[0] }
+fn longer<'v, 'r, 'b: 'r>(groups: &mut Vec<Vec<&'v Row<'r>>>, row: &'v Row<'b>) -> usize {
+    if let Some(group) = groups.get_mut(0) { group.push(row); }
+    for group in groups.iter_mut() { group.push(row); }
+    groups.first_mut().unwrap().push(row);
+    slot(groups).push(row);
+    let mut add = || groups[0].push(row);
+    add();
+    groups[0].len()
+}
+fn apart<'v, 'r, 'b>(groups: &mut Vec<Vec<&'v Row<'r>>>, row: &'v Row<'b>) -> usize {
+    let mut own: Vec<Vec<&'v Row<'b>>> = vec![Vec::new()];
+    if let Some(group) = own.get_mut(0) { group.push(row); }
+    slot(&mut own).push(row);
+    let count = own[0].len();
+    groups.get_mut(0).unwrap().clear();
+    groups[0].len() * 10 + count
+}
+fn renamed<'r, 'b: 'r>(rows: &mut Vec<Row<'r>>, label: &'b str) -> usize {
+    rows.get_mut(0).unwrap().label = label;
+    rows[0].label.len()
+}
+pub fn probe() -> usize {
+    let text = String::from("oak");
+    let row = Row { label: &text };
+    let mut groups = vec![Vec::new()];
+    let first = longer(&mut groups, &row);
+    let second = apart(&mut groups, &row);
+    let mut rows = vec![Row { label: "a" }];
+    let third = renamed(&mut rows, &text);
+    third * 1000 + second * 10 + first
+}

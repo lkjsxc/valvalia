@@ -1,0 +1,1 @@
+3 L 2 0 | Ada Bo | slow fast | - slow:Ada fast:Bo | slow:Bo - fast:Ada | 1 D0 A0 | 1 A1 A1

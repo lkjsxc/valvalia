@@ -1,0 +1,10 @@
+// expect: reject E_BORROW 5
+// witness: {"rustCode":""}
+use std::collections::BTreeMap;
+struct Row<'r> { label: &'r str, value: usize }
+fn by_value<'a, 'b, 'c>(rows: &'a Vec<Row<'b>>, other: &'c str) -> BTreeMap<usize, Vec<&'a Row<'c>>> {
+    let mut groups = BTreeMap::new();
+    for row in rows { groups.entry(row.value + other.len()).or_insert_with(Vec::new).push(row); }
+    groups
+}
+pub fn probe() -> usize { let rows = vec![Row { label: "a", value: 1 }]; by_value(&rows, "b").len() }

@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The slots of a loop over an exclusive reference have the regions of its elements.
+struct Row<'r> { label: &'r str }
+fn add<'v, 'r, 'b>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>) {
+    for slot in rows { *slot = row; }
+}
+pub fn probe() -> usize {
+    let old = String::from("old");
+    let first = Row { label: &old };
+    let mut rows = vec![&first];
+    add(&mut rows, &first);
+    rows.len()
+}

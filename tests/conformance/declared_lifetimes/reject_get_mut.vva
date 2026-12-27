@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The group that get_mut returns has the regions of all the groups.
+struct Row<'r> { label: &'r str }
+fn add<'v, 'r, 'b>(groups: &mut Vec<Vec<&'v Row<'r>>>, row: &'v Row<'b>) {
+    if let Some(group) = groups.get_mut(0) { group.push(row); }
+}
+pub fn probe() -> usize {
+    let old = String::from("old");
+    let first = Row { label: &old };
+    let mut groups = vec![vec![&first]];
+    add(&mut groups, &first);
+    groups[0].len()
+}

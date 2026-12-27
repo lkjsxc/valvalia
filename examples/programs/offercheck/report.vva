@@ -1,0 +1,43 @@
+//! Line protocol. Worker names and labels are restricted to single tokens.
+
+use crate::count::Counts;
+use crate::parse::Pair;
+use crate::search::Witness;
+
+fn table(out: &mut String, side: &str, workers: &[&str], counts: &Counts) {
+    out.push_str(&format!("table {} {} {}\n", side, counts.denominator, counts.failures));
+    for index in 0..workers.len() {
+        out.push_str(&format!("worker {} {}", workers[index], counts.totals[index]));
+        for turn in &counts.attempts {
+            out.push_str(&format!(" {}", turn[index]));
+        }
+        out.push('\n');
+    }
+}
+
+pub fn encode(
+    pair: &Pair,
+    left: &Counts,
+    right: &Counts,
+    witness: Option<Witness>,
+) -> String {
+    let mut out = String::new();
+    table(&mut out, "L", &pair.workers, left);
+    table(&mut out, "R", &pair.workers, right);
+    let equal = left.attempts == right.attempts && left.failures == right.failures;
+    out.push_str(&format!("equal {}\n", equal));
+    let side = if pair.search_right { "R" } else { "L" };
+    match witness {
+        None => out.push_str(&format!("none {}\n", side)),
+        Some(found) => {
+            out.push_str(&format!("subset {}", side));
+            for index in found.chosen {
+                out.push(' ');
+                out.push_str(pair.labels[index]);
+            }
+            out.push('\n');
+            table(&mut out, "S", &pair.workers, &found.counts);
+        }
+    }
+    out
+}

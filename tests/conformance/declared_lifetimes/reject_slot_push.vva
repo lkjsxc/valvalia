@@ -1,0 +1,15 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":""}
+// The caller reads the result of slot as storage of the groups.
+struct Row<'r> { label: &'r str }
+fn slot<'x, T>(rows: &'x mut Vec<T>) -> &'x mut T { &mut rows[0] }
+fn add<'v, 'r, 'b>(groups: &mut Vec<Vec<&'v Row<'r>>>, row: &'v Row<'b>) {
+    slot(groups).push(row);
+}
+pub fn probe() -> usize {
+    let old = String::from("old");
+    let first = Row { label: &old };
+    let mut groups = vec![vec![&first]];
+    add(&mut groups, &first);
+    groups[0].len()
+}

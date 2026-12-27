@@ -1,0 +1,27 @@
+// expect: value 26
+// A declared region holds for the elements of an array, a vector and a capture.
+struct Row<'r> { label: &'r str }
+fn literal<'a>(text: &'a str) -> usize {
+    let rows = &[text];
+    let kept: Vec<&[&'a str; 1]> = vec![rows];
+    kept[0][0].len()
+}
+fn element<'a>(text: &'a str) -> usize {
+    let rows = vec![text, "elm"];
+    let first: &&'a str = &rows[0];
+    first.len() + rows[1].len()
+}
+fn captured<'b: 'c, 'c>(rows: &[Row<'b>], other: &'c str) -> usize {
+    let labels = vec![rows[0].label];
+    let get = || { let label: &'c str = labels[0]; label.len() };
+    get() + other.len()
+}
+fn array<'a>(text: &'a str, at: usize) -> usize {
+    let rows = [text, "birch"];
+    let one: &&'a str = &rows[at];
+    one.len()
+}
+pub fn probe() -> usize {
+    let text = String::from("maple");
+    literal(&text) + element(&text) + captured(&[Row { label: &text }], "oak") + array(&text, 1)
+}

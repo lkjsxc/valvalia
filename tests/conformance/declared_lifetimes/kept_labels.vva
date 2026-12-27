@@ -1,0 +1,33 @@
+// expect: value 15151503
+// witness: {}
+// The valid twins of reject_moved_steal, _result, _swap and reject_get_mut_result:
+// the stored view has a region that outlives the declared one.
+struct Row<'r> { label: &'r str }
+fn put<'v, 'r, 'b: 'r>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>) { let next = rows; next.push(row); }
+fn steal<'v, 'r: 'v, 'b: 'r>(_long: &'r str, row: &'v Row<'b>) -> &'r str {
+    let mut rows = Vec::new();
+    put(&mut rows, row);
+    rows[0].label
+}
+fn result<'v, 'r, 'b: 'r>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>) -> &'r str { let next = rows; next.push(row); next[0].label }
+fn swap<'v, 'r, 'b: 'r>(rows: &mut Vec<&'v Row<'r>>, row: &'v Row<'b>) { for slot in rows { *slot = row; } }
+fn swapped<'v, 'r: 'v, 'b: 'r>(first: &'v Row<'r>, row: &'v Row<'b>) -> &'r str {
+    let mut rows = vec![first];
+    swap(&mut rows, row);
+    rows[0].label
+}
+fn group<'v, 'r, 'b: 'r>(groups: &mut Vec<Vec<&'v Row<'r>>>, row: &'v Row<'b>) -> &'r str {
+    if let Some(group) = groups.get_mut(0) { group.push(row); }
+    groups[0][0].label
+}
+pub fn probe() -> usize {
+    let long = String::from("oak");
+    let first = Row { label: &long };
+    let text = String::from("freed text here");
+    let row = Row { label: &text };
+    let one = steal(&long, &row).len();
+    let two = { let mut rows = Vec::new(); result(&mut rows, &row).len() };
+    let three = swapped(&first, &row).len();
+    let four = { let mut groups = vec![Vec::new()]; group(&mut groups, &first).len() };
+    ((one * 100 + two) * 100 + three) * 100 + four
+}

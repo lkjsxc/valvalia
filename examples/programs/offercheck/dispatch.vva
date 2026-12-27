@@ -1,0 +1,70 @@
+//! The table owns the hidden assignment. Only an accepted offer can
+//! produce a worker index for the counter.
+use crate::policy::Policy;
+
+enum Row {
+    Miss,
+    Offer(usize, usize),
+}
+
+pub struct Table {
+    rows: Vec<Row>,
+}
+
+pub enum Outcome {
+    Retry(usize),
+    Accepted(usize),
+}
+
+linear struct Pending {
+    worker: Box<usize>,
+}
+
+impl Pending {
+    fn new(worker: usize) -> Pending {
+        Pending { worker: Box::new(worker) }
+    }
+
+    fn accept(self) -> Outcome {
+        let worker = self.worker;
+        Outcome::Accepted(*worker)
+    }
+
+    fn decline(self, next: usize) -> Outcome {
+        let _discarded = self.worker;
+        Outcome::Retry(next)
+    }
+}
+
+impl Table {
+    pub fn new() -> Table {
+        Table { rows: Vec::new() }
+    }
+
+    pub fn add_miss(&mut self) {
+        self.rows.push(Row::Miss);
+    }
+
+    pub fn add_offer(&mut self, label: usize, worker: usize) {
+        self.rows.push(Row::Offer(label, worker));
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn draw<P: Policy>(&self, row: usize, state: usize, rule: &P) -> Outcome {
+        match &self.rows[row] {
+            Row::Miss => Outcome::Retry(rule.miss(state)),
+            Row::Offer(label, worker) => {
+                let pending = Pending::new(*worker);
+                let decision = rule.offer(state, *label);
+                if decision.accept {
+                    pending.accept()
+                } else {
+                    pending.decline(decision.next)
+                }
+            }
+        }
+    }
+}

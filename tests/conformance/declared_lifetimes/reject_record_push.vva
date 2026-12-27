@@ -1,0 +1,12 @@
+// expect: reject E_BORROW 7
+// witness: {"rustCode":"E0597"}
+struct Row<'r> { label: &'r str }
+fn update<'a>(text: &'a str) -> usize {
+    let first = Row { label: text };
+    let local = String::from("local");
+    let second = Row { label: &local };
+    let mut groups: Vec<Vec<&Row<'a>>> = vec![vec![&first]];
+    groups[0].push(&second);
+    groups[0].len()
+}
+pub fn probe() -> usize { update("old") }
