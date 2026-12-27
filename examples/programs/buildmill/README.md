@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 10
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 10
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 11
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 11
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -230,3 +230,12 @@ The [peer driver](peer.py) starts the unchanged server on the selected
 engine with output, root (read-only archive), listener=127.0.0.1:0,
 clock, ready, stop and scratch. It checks the list, latest successful run,
 empty and binary GET and HEAD, comparison and graceful drain.
+
+## Watch
+
+Run [watch.vva](watch.vva) with the same grants as main. Put one manifest
+in `build.mill` in the source root. Send LF on stdin to sample it and its
+selected inputs. Send EOF or let the loop exit after eight ticks. The caller
+controls cadence and keeps inputs stable during each sample. A tick reports
+one normal build result. The loop recovers after missing sources. It rereads
+content even after an equal-size atomic replacement with unchanged mtime.

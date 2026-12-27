@@ -327,6 +327,59 @@ class Suite:
         self.run(volumes, reasons={f"v{i}": "absent" for i in range(4)})
         self.run(volumes + "z excess copy - letter\n", error="source-total 5")
 
+    def watch(self):
+        self.reset()
+        text = "build *\nx out expand - root\n"
+        self.put("build.mill", text.encode())
+        self.put("root", b"!include watched\n")
+        self.put("watched", b"old")
+        program = emit(HERE / "watch.vva", self.root)
+        argv = [COMPILER, "run", program, "--engine", self.engine,
+                "--grant", f"src={self.src}", "--grant", f"work={self.work}",
+                "--grant", "input", "--grant", "out"]
+        with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as service:
+            try:
+                def tick(expected):
+                    service.stdin.write(b"\n")
+                    answer = b""
+                    for _ in range(len(expected.splitlines())):
+                        assert select.select([service.stdout], [], [], TIMEOUT)[0]
+                        answer += service.stdout.readline()
+                    assert answer == expected, answer
+                    if not expected.startswith(b"error"):
+                        assert snapshot(self.active("files")) == clean(text, snapshot(self.src))[1]
+                    self.count += 1
+
+                tick(b"run x cold\ngeneration 1\n")
+                original = self.src / "watched"
+                stat = original.stat()
+                self.put("replacement", b"new")
+                replacement = self.src / "replacement"
+                os.utime(replacement, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+                replacement.replace(original)
+                assert original.stat().st_mtime_ns == stat.st_mtime_ns
+                assert original.stat().st_size == stat.st_size and original.stat().st_ino != stat.st_ino
+                tick(b"run x dependencies\ngeneration 2\n")
+                before = snapshot(self.work)
+                original.unlink()
+                tick(b"error open 1\n")
+                assert snapshot(self.work) == before
+                self.put("watched", b"new")
+                tick(b"hit x exact\ngeneration 2\n")
+                text = text.replace("expand - root", "copy - watched")
+                self.put("build.mill", text.encode())
+                tick(b"run x recipe\ngeneration 3\n")
+                for _ in range(3):
+                    tick(b"hit x exact\ngeneration 3\n")
+                assert service.wait(timeout=TIMEOUT) == 0
+                assert service.stdout.read() == b""
+                self.count += 1
+            finally:
+                if service.poll() is None:
+                    service.kill()
+                    service.wait(timeout=TIMEOUT)
+        self.reset()
+
     def archive(self):
         import peer
         self.reset()
@@ -736,9 +789,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 11))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 12))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -746,6 +799,8 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 11:
+                suite.watch()
             if args.through >= 10:
                 suite.archive()
             if args.through >= 8:
