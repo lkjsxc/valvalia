@@ -135,6 +135,8 @@ printf 'edited.vva\nline 2\nexport\n' | \
 
 ## Checks
 
+Use `--stage N` instead of `--through N` for one checkpoint plus the mixed file, empty file and invalid UTF-8 cases. Checkpoint 27 checks exact selection and deliberately omits one control to exercise accounting.
+
 [check.py](check.py) keeps compiler- and source-keyed valvalia IR under
 `target/piecetext`. It checks each script against a whole-string Python model,
 including every tiny-sample position, all history branches in the fixtures,
