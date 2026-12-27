@@ -193,8 +193,7 @@ pub fn check(book: &Book, source: &str, totals: &str, out: &mut String) -> Resul
             errors += 1;
         }
     }
-    out.push_str(&format!("RECONCILE,{},{}
-", rows.len() - errors, errors));
+    out.push_str(&format!("RECONCILE,{},{}\n", rows.len() - errors, errors));
     Ok(())
 }
 
@@ -204,20 +203,17 @@ fn detail(book: &Book, first: usize, role: &str, out: &mut String) {
     out.push_str(&format!("{},{},{},{},", role, address::name(&book.labels, first),
         address::name(&book.labels, id), export::tag(value)));
     csv::write(out, &export::displayed(book, id, value));
-    out.push('
-');
+    out.push('\n');
     let Some(cell) = book.cell(id) else { return };
     let expr = crate::expression::lookup(&book.store, cell.root);
     if !expr.code.iter().any(|op| matches!(op, crate::expression::Op::Lookup(_, _))) { return; }
     let mut searches = Vec::new();
     crate::evaluate::walk(book, expr, &book.functions, &mut Vec::new(), Some(&mut searches));
     for (key, rect) in searches {
-        out.push_str(&format!("SEARCH,{}
-", key));
+        out.push_str(&format!("SEARCH,{}\n", key));
         // IFERROR can recover from an invalid index.
         if let Err(error) = crate::index::matches_for(book, key, rect, out) {
-            out.push_str(&format!("FAILED,{}
-", error));
+            out.push_str(&format!("FAILED,{}\n", error));
         }
     }
 }
@@ -229,7 +225,6 @@ pub fn trail(book: &Book, source: &str, totals: &str, out: &mut String) -> Resul
         for first in &row.sources { detail(book, *first, "DELIVERY", out); }
         if let Some(first) = row.declaration { detail(book, first, "DECLARED", out); }
     }
-    out.push_str(&format!("TRAIL,{},{}
-", book.version, rows.len()));
+    out.push_str(&format!("TRAIL,{},{}\n", book.version, rows.len()));
     Ok(())
 }

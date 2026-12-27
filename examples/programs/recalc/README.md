@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 17
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 17
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 18
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 18
 ```
 
 ## Records and cells
@@ -336,3 +336,12 @@ a sparse range or one dense numeric column imported with
 count and checked i64 total. A blank total means there were no numbers.
 A text or error cell and the first overflowing addition give the address.
 PREVIEW leaves the book unchanged.
+
+`SOURCES,A1:C3,PLAN!A1:B2,A` traces the quantity fields and declaration
+for SKU A. ROOT lists each key and quantity address. SOURCE gives the
+address, type, displayed value, original spelling and direct dependencies
+for every reachable cell, including blanks. Rows follow breadth-first
+order, quantities before the declaration and equal-depth ties in discovery
+order. Repeated references share one row. SOURCES ends with revision,
+cell count and edge count. Over 4,096 edges returns TRACE_SIZE without
+a partial graph. Lookup dependencies include all potential candidates.

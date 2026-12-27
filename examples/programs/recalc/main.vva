@@ -1,6 +1,7 @@
 //! One input stream holds a sequence of framed requests.
 mod address;
 mod reconcile;
+mod provenance;
 mod subtotal;
 mod difference;
 mod report;
@@ -120,6 +121,11 @@ fn query(book: &Book, args: &[String], out: &mut String) {
         }
         "SUBTOTAL" if args.len() == 2 => {
             if let Err(reason) = reconcile::totals(book, &args[1], out) {
+                out.push_str(&format!("ERR,{}\n", reason));
+            }
+        }
+        "SOURCES" if args.len() == 4 => {
+            if let Err(reason) = provenance::explain(book, args, out) {
                 out.push_str(&format!("ERR,{}\n", reason));
             }
         }

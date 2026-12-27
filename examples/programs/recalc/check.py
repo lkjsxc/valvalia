@@ -1224,10 +1224,45 @@ pub fn main(mut out: Stdout) {
     invoke("check", main, reject=True)
 
 
+def stage18():
+    # Rebuild all members and edges from fresh identities after each edit.
+    data = ("IMPORT,3\nA,=D1,,=F1,2,2\nB,8\nA,=D1+1\n"
+            "BATCH,0,2\nPLAN!A1,A\nPLAN!B1,5\n")
+    expected = "OK,0\nOK,1\n"
+    for version, (action, origin, end) in enumerate([
+            ("", "F1", 3), ("SET,1,D1,=E1\n", "E1", 3),
+            ("DELETE,2,ROW,A2\n", "E1", 2), ("UNDO,3\n", "E1", 3),
+            ("UNDO,4\n", "F1", 3)], 1):
+        if action:
+            expected += line("OK", version)
+        data += action + line("SOURCES", f"A1:C{end}", "PLAN!A1:B1", "A")
+        book = {"B1": ref("D1"), "D1": ref(origin), "E1": 2, "F1": 2,
+                f"B{end}": ("+", ref("D1"), 1), "PLAN!B1": 5}
+        graph, cache = fresh(book)
+        queue = ["B1", f"B{end}", "PLAN!B1"]
+        for addr in queue:
+            expected += line("ROOT", addr.replace("B", "A"), addr)
+        edges = 0
+        for cell in queue:
+            inputs = sorted(graph.get(cell, set()), key=pos)
+            field = raw(book[cell], cell).replace("(D1 + 1)", "D1+1")
+            expected += line("SOURCE", cell, *cache[cell], field, *inputs)
+            edges += len(inputs)
+            queue.extend(x for x in inputs if x not in queue)
+        expected += line("SOURCES", version, len(queue), edges)
+        data += "VERIFY\n"
+        expected += line("OK", version)
+    yield data, expected
+    yield ("IMPORT,1\nA,=D1\nSET,0,PLAN!A1,A\nSOURCES,A1:C1,PLAN!A1:B1,X\n"
+           "SOURCES,A1:C1,PLAN!A1:B1,A\n",
+           "OK,0\nOK,1\nERR,SKU\nROOT,A1,B1\nROOT,PLAN!A1,PLAN!B1\n"
+           "SOURCE,B1,N,0,=D1,D1\nSOURCE,PLAN!B1,B,,\nSOURCE,D1,B,,\nSOURCES,1,3,1\n")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 18), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 19), required=True)
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
@@ -1245,11 +1280,17 @@ def main():
             cases.extend(extra)
             batches.append(extra)
         generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17]
+                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18]
         for generate in generators[:max(0, args.through - 3)]:
-            for case in generate():
-                cases.append(case)
-                batches.append([case])
+            # Share one startup for a sequence of small resetting imports.
+            # Keep separate roots for file cases and process-local state.
+            group = list(generate())
+            cases.extend(group)
+            if generate in (sixth, seventh, eighth, eleventh, twelfth, thirteenth,
+                            fourteenth, fifteenth, stage16, stage18):
+                batches.append(group)
+            else:
+                batches.extend([case] for case in group)
         TARGET.mkdir(exist_ok=True, parents=True)
         ir = emit(HERE, "recalc")
         for batch in batches:
