@@ -5,17 +5,17 @@ import email.utils
 import hashlib
 import itertools
 import json
-import shutil
-import urllib.parse
 import os
 from pathlib import Path
 import re
 import select
+import shutil
 import signal
 import socket
 import subprocess
 import tempfile
 import time
+import urllib.parse
 
 HERE = Path(__file__).resolve().parent
 WORK = Path("target/runroutes").resolve()
@@ -149,7 +149,8 @@ def response(stream, head=False):
         headers[name] = value
     date = headers.pop("Date")
     assert email.utils.format_datetime(email.utils.parsedate_to_datetime(date), usegmt=True) == date
-    assert re.fullmatch("[0-9]+", headers.pop("X-Elapsed-Nanoseconds"))
+    if "Allow" not in headers:
+        assert re.fullmatch("[0-9]+", headers.pop("X-Elapsed-Nanoseconds"))
     length = int(headers["Content-Length"])
     assert 0 <= length <= 262144
     return status, headers, b"" if head else stream.read(length)
@@ -157,7 +158,11 @@ def response(stream, head=False):
 
 def expected(value, head=False, close=False):
     status = "200 OK"
-    if isinstance(value, int):
+    if isinstance(value, tuple):
+        status = "405 Method Not Allowed"
+        kind = "text/plain; charset=utf-8"
+        body = (status + "\n").encode()
+    elif isinstance(value, int):
         status = {400: "400 Bad Request", 404: "404 Not Found"}[value]
         kind = "text/plain; charset=utf-8"
         body = (status + "\n").encode()
@@ -169,6 +174,8 @@ def expected(value, head=False, close=False):
         kind = "application/json"
     headers = {"Content-Length": str(len(body)), "Content-Type": kind,
                "Connection": "close" if close else "keep-alive", "X-Content-Type-Options": "nosniff"}
+    if isinstance(value, tuple):
+        headers["Allow"] = value[0]
     return f"HTTP/1.1 {status}\r\n".encode(), headers, b"" if head else body
 
 
@@ -195,6 +202,37 @@ def snapshots(port):
         assert first.read(1) == b""
 
 
+def rejected(ir, engine, root, row, op):
+    before = contents(root)
+    with subprocess.Popen(command(ir, engine, root), stdout=subprocess.PIPE,
+                          start_new_session=True) as proc:
+        try:
+            out, _ = proc.communicate(timeout=TIMEOUT)
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait(timeout=TIMEOUT)
+    assert proc.returncode == 0 and b"port " not in out and len(out.splitlines()) == 1, out
+    verify(out.split(b" subject=")[0], f"catalog error row={row} op={op}".encode())
+    assert contents(root) == before
+
+
+def byte_limit(ir, engine):
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        root = Path(tmp)
+        overhead = len(b"big\ttests\t1\tsuccess\tdata:000000\n")
+        count = 262144 - overhead
+        data = (bytes(range(256)) * 1024)[:count]
+        fixture(root, {"big": ("tests", 1, "success", {"data": data})})
+        manifest = root / "catalog.tsv"
+        assert manifest.stat().st_size + count == 262144
+        with server(ir, engine, root) as port:
+            one_connection(port, [("GET", "/runs/big/artifacts/data", data)])
+        manifest.write_bytes(manifest.read_bytes().replace(str(count).encode(), str(count + 1).encode()))
+        (root / "big" / "data").write_bytes(data + b"!")
+        rejected(ir, engine, root, 1, "budget")
+
+
 def malformed(ir, engine, root):
     sample = b"r7\tcore\t7\tsuccess"
     cases = [
@@ -213,10 +251,7 @@ def malformed(ir, engine, root):
     fixture(root, RUNS)
     for data, row, op in cases:
         (root / "catalog.tsv").write_bytes(data)
-        result = subprocess.run(command(ir, engine, root), timeout=TIMEOUT,
-                                stdout=subprocess.PIPE, check=True)
-        verify(result.stdout.split(b" subject=")[0], f"catalog error row={row} op={op}".encode())
-        assert b"port " not in result.stdout
+        rejected(ir, engine, root, row, op)
 
 
 def flat(patterns, path):
@@ -416,6 +451,9 @@ def preflight(port, path, size, method="POST"):
 def comparisons(port):
     pairs = [(f"left={left}&right={right}".encode(), comparison(left, right))
              for left, right in itertools.product(ORDER, repeat=2)]
+    boundary = b"left=" + b"l" * 32 + b"&right=" + b"r" * 32
+    assert len(boundary) == 76
+    pairs.append((boundary, 404))
     pairs += [(b"right=r8&left=r%37", comparison("r7", "r8")),
               (b"left=r8&right=unknown", 404), (b"left=unknown&right=r7", 404)]
     for bad in [b"left=r7", b"left=r7&right=r8&right=r8", b"left=r7&right=",
@@ -434,6 +472,147 @@ def comparisons(port):
     preflight(port, "/runs", 1, "GET")
 
 
+def batch(keys):
+    return dict(items=[dict(id=k, run=record(k) if k in RUNS else None) for k in keys])
+
+
+def batches(port):
+    keys = ["r8", "absent", "r7"]
+    value = batch(keys)
+    size = len(expected(value)[2])
+    ids = b"ids=r8,absent,r7"
+    many = [f"x{i}" for i in range(16)]
+    longest = [str(i) + "x" * 30 for i in range(16)]
+    body = ("ids=" + ",".join(longest)).encode()
+    longest[-1] = longest[-1][:len(longest[-1]) - (len(body) - 512)]
+    body = ("ids=" + ",".join(longest)).encode()
+    assert len(body) == 512
+    cases = [(body, batch(longest)), (ids, value), (ids + f"&budget={size}".encode(), value),
+             (ids + f"&budget={size-1}".encode(), 400),
+             (b"ids=r7%2Cr8", batch(["r7", "r8"])),
+             (("ids=" + ",".join(many)).encode(), batch(many)),
+             (("ids=" + ",".join(many + ["last"])).encode(), 400)]
+    for bad in [b"ids=r8,r8", b"ids=r7,", b"ids=,x", b"ids=latest", b"ids=../r8",
+                b"ids=r8&budget=4097", b"ids=r8&budget=1", b"ids=r7&budget=0",
+                b"ids=r7&ids=r8", b"ids=r7&foo=1", b"ids=", b""]:
+        cases.append((bad, 400))
+    with connect(port) as client, client.makefile("rb") as stream:
+        for body, answer in cases:
+            client.sendall(request("/batch", "POST", data=body))
+            verify(response(stream), expected(answer))
+        client.sendall(request("/runs/r7", close=True))
+        verify(response(stream), expected(record("r7"), close=True))
+        assert stream.read(1) == b""
+    preflight(port, "/batch", 513)
+
+
+def methods(port):
+    reads, writes = ("GET, HEAD",), ("POST",)
+    one_connection(port, [
+        ("POST", "/runs", reads),
+        ("DELETE", "/runs/latest", reads),
+        ("OPTIONS", "/runs/r8", reads),
+        ("PATCH", "/runs/r8/artifacts/log", reads),
+        ("GET", "/batch", writes),
+        ("HEAD", "/batch", writes),
+        ("GET", "/compare", writes),
+        ("HEAD", "/compare", writes),
+        ("PUT", "/%63ompare", writes),
+        ("PUT", "/unknown", 404),
+        ("HEAD", "/runs/missing", 404),
+        ("HEAD", "/runs?limit=-1", 400),
+        ("GET", "/runs/latest", record("r7")),
+    ])
+    with connect(port) as client, client.makefile("rb") as stream:
+        client.sendall(request("/runs/r7", "POST", data=b"x")[:-1])
+        verify(response(stream), expected(reads, close=True))
+        assert stream.read(1) == b""
+
+
+def pause(port):
+    # Force a pause after a partial start line and again in the body. Another
+    # connection must complete while the first client is withholding bytes.
+    with connect(port) as slow, slow.makefile("rb") as pending:
+        slow.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        data = request("/compare", "POST", data=b"left=r8&right=r7")
+        slow.sendall(data[:5])
+        one_connection(port, [("GET", "/runs/r1", record("r1"))])
+        for chunk in [data[5:16], data[16:25], data[25:-5]]:
+            slow.sendall(chunk)
+        one_connection(port, [("GET", "/runs?project=tools", page(project="tools"))])
+        assert not select.select([slow], [], [], 0)[0]
+        slow.sendall(data[-5:] + request("/runs/latest", "HEAD") + request("/runs/r8", close=True))
+        verify(response(pending), expected(comparison("r8", "r7")))
+        verify(response(pending, True), expected(record("r7"), head=True))
+        verify(response(pending), expected(record("r8"), close=True))
+        assert pending.read(1) == b""
+
+
+def pipeline(port):
+    sequence = [
+        ("GET", "/runs/r7/artifacts/log", b"", b"abcY!"),
+        ("POST", "/compare", b"left=r7&right=r8", comparison("r7", "r8")),
+        ("HEAD", "/runs/r8/artifacts/log", b"", b"abcZ!"),
+        ("GET", "/runs/r8/artifacts/caf%C3%A9.bin", b"", RUNS["r8"][3]["café.bin"]),
+        ("HEAD", "/compare", b"", ("POST",)),
+        ("POST", "/batch", b"ids=r8,r1", batch(["r8", "r1"])),
+        ("GET", "/runs?after=7.r6&limit=1", b"", page(after=(7, "r6"), limit=1)),
+        ("GET", "/runs/r7/artifacts/zero", b"", b""),
+        ("HEAD", "/runs/latest", b"", record("r7")),
+        ("GET", "/runs/nope", b"", 404),
+    ] * 3
+    with connect(port) as client, client.makefile("rb") as stream:
+        frames, wants = [], []
+        for i, (method, path, body, answer) in enumerate(sequence):
+            close = i == len(sequence) - 1
+            frames.append(request(path, method, close, body))
+            wants.append(expected(answer, method == "HEAD", close))
+        wire = b"".join(frames)
+        for start in range(0, len(wire), 37):
+            client.sendall(wire[start:start + 37])
+        for (method, *_), want in zip(sequence, wants):
+            verify(response(stream, method == "HEAD"), want)
+        assert stream.read(1) == b""
+
+
+def idle_stop(ir, engine, root):
+    with contextlib.ExitStack() as stack:
+        with server(ir, engine, root) as port:
+            idle = stack.enter_context(connect(port))
+            stream = stack.enter_context(idle.makefile("rb"))
+            idle.sendall(request("/runs/r8"))
+            verify(response(stream), expected(record("r8")))
+            assert not select.select([idle], [], [], 0)[0]
+        verify(stream.read(1), b"")
+
+
+def limits(ir, engine):
+    # Exercise both count limits, the first excluded row and a name whose
+    # path resolves to a non-regular file. No large files are needed.
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        root = Path(tmp)
+        runs = {f"s{i}": ("tests", i, "failure", {}) for i in range(32)}
+        files = {f"item{i:02}": b"" for i in range(16)}
+        runs["s0"] = ("tests", 0, "failure", files)
+        fixture(root, runs)
+        sample = dict(id="s0", project="tests", sequence=0, result="failure",
+                      artifacts=[dict(name=k, size=0) for k in files])
+        with server(ir, engine, root) as port:
+            one_connection(port, [("GET", "/runs/latest", 404), ("GET", "/runs/s0", sample),
+                                  ("GET", "/runs?offset=32", listing([])),
+                                  ("GET", "/runs/s0/artifacts/item15", b"")])
+        manifest = root / "catalog.tsv"
+        original = manifest.read_bytes()
+        for data, row, op in [
+            (original + b"s32\ttests\t32\tfailure\n", 33, "run-count"),
+            (original.replace(b"item15:0", b"item15:0\tmore:0"), 1, "file-count"),
+            (original.replace(b"item15:0", b"folder:0"), 1, "open"),
+        ]:
+            (root / "s0" / "folder").mkdir(exist_ok=True)
+            manifest.write_bytes(data)
+            rejected(ir, engine, root, row, op)
+
+
 def run(engine, stage):
     WORK.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE)
@@ -450,16 +629,25 @@ def run(engine, stage):
             if stage >= 3:
                 filters(port)
                 comparisons(port)
+            if stage >= 4:
+                batches(port)
+                methods(port)
+                pause(port)
+                pipeline(port)
         if stage >= 2:
             permutations(engine)
             authority(engine)
             mutant(ir, engine, root)
+        if stage >= 4:
+            idle_stop(ir, engine, root)
+            limits(ir, engine)
+            byte_limit(ir, engine)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

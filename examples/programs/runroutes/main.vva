@@ -1,4 +1,6 @@
 //! The read capability ends at startup. Only owned snapshots enter the service.
+mod admission;
+mod batch;
 mod fields;
 mod predicates;
 mod query;
@@ -38,5 +40,6 @@ pub fn main(mut output: Stdout, root: ReadDirectory, scratch: TemporaryFiles, li
         write: 15_000_000_000usize,
         shutdown: 3_000_000_000usize,
     };
-    http_server::serve(output, listener, clock, ready, stop, policy, service::Archive { runs, scratch, table: registry::build().unwrap() });
+    let archive = service::Archive { runs, scratch, table: registry::build().unwrap() };
+    http_server::serve(output, listener, clock, ready, stop, policy, archive);
 }

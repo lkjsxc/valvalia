@@ -1,13 +1,12 @@
-use crate::compare_body;
-use crate::bytes_reply;
-use crate::answer::Answer;
-use crate::routes::Table;
-use crate::registry::Action;
-use std::http_server::Body;
+//! Only this adapter needs an anonymous-file grant. The dispatch result
+//! contains values and never borrows the connection or its input.
 use std::http_protocol::Request;
-use std::http_server::{Handler, Reply};
+use std::http_server::{Body, Handler, Reply};
+use crate::answer::Answer;
 use crate::catalog::Run;
-use crate::dispatch;
+use crate::registry::Action;
+use crate::routes::Table;
+use crate::{admission, bytes_reply, dispatch};
 
 pub struct Archive {
     pub runs: Vec<Run>,
@@ -15,32 +14,53 @@ pub struct Archive {
     pub table: Table<Action>,
 }
 
-impl Handler for Archive {
-    fn methods(&self) -> &'static str {
-        "GET, HEAD, POST"
-    }
+fn method_error(allow: String) -> Reply {
+    let headers = vec![
+        ("Content-Type".to_string(), "text/plain; charset=utf-8".to_string()),
+        ("X-Content-Type-Options".to_string(), "nosniff".to_string()),
+        ("Allow".to_string(), allow),
+    ];
+    let body = Body::Message("405 Method Not Allowed\n".to_string());
+    Reply::from_headers(405u16, body, headers)
+}
 
-    fn preflight(&mut self, request: &Request, _now: i64) -> Option<Reply> {
-        if request.method == "POST" && request.path == "compare" {
-            if request.body > compare_body::MAX_BYTES || !request.query.is_empty() {
-                return Some(Reply::error(400u16));
-            }
-        } else if request.body != 0usize {
-            return Some(Reply::error(400u16));
-        }
-        None
-    }
-
-    fn retain_body(&self, request: &Request) -> bool {
-        request.method == "POST" && request.path == "compare"
-    }
-
-    fn respond(&mut self, request: &Request, body: Vec<u8>, _now: i64) -> Result<Reply, String> {
-        Ok(match dispatch::respond(&self.table, &self.runs, request, &body) {
+impl Archive {
+    fn reply(&mut self, answer: Answer) -> Reply {
+        match answer {
             Answer::Json(text) => Reply::new(200u16, "application/json", Body::Message(text)),
             Answer::Error(code) => Reply::error(code),
             Answer::Bytes(bytes) => bytes_reply::reply(&mut self.scratch, &bytes),
-        })
+            Answer::Method(allow) => method_error(allow),
+        }
+    }
+}
+
+impl Handler for Archive {
+    fn methods(&self) -> &'static str {
+        // The shared parser filters methods before application dispatch.
+        // Admit common wrong verbs so the handler can compute path-specific Allow.
+        "GET, HEAD, POST, PUT, DELETE, PATCH, OPTIONS, TRACE, CONNECT"
+    }
+
+    fn preflight(&mut self, request: &Request, _now: i64) -> Option<Reply> {
+        if request.body == 0usize {
+            // No unread body. Respond normally and permit another request.
+            return None;
+        }
+        match admission::select(&self.table, request) {
+            Ok(_) => None,
+            Err(answer) => Some(self.reply(answer)),
+        }
+    }
+
+    fn retain_body(&self, request: &Request) -> bool {
+        // Preflight accepts nonempty bodies only for compare and batch.
+        request.body != 0usize
+    }
+
+    fn respond(&mut self, request: &Request, body: Vec<u8>, _now: i64) -> Result<Reply, String> {
+        let answer = dispatch::respond(&self.table, &self.runs, request, &body);
+        Ok(self.reply(answer))
     }
 
     fn finish(&mut self) -> Result<(), String> {

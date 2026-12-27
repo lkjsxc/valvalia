@@ -4,8 +4,8 @@ use crate::catalog::{Run, find};
 use crate::capture;
 use crate::parameters::{RunId, Basename};
 use crate::registry::Action;
-use crate::routes::{Table, resolve};
-use crate::segments;
+use crate::routes::Table;
+use crate::{admission, batch};
 use crate::serialize;
 
 fn latest(runs: &[Run]) -> Answer {
@@ -50,17 +50,12 @@ fn artifact(runs: &[Run], parts: &[&str]) -> Answer {
 
 #[authority()]
 pub fn respond(table: &Table<Action>, runs: &[Run], request: &Request, body: &[u8]) -> Answer {
-    if !segments::valid(&request.raw_path, &request.path) {
-        return Answer::Error(400u16);
-    }
-    let hit = match resolve(table, &request.method, &request.path) {
-        Some(hit) => hit,
-        None => return Answer::Error(404u16),
+    let hit = match admission::select(table, request) {
+        Ok(hit) => hit,
+        Err(answer) => return answer,
     };
-    if !request.query.is_empty() && !matches!(hit.route.id, Action::List) {
-        return Answer::Error(400u16);
-    }
     match hit.route.id {
+        Action::Batch => lookup(runs, body),
         Action::List => list(runs, &request.query),
         Action::Compare => compare(runs, body),
         Action::Latest => latest(runs),
@@ -95,4 +90,15 @@ fn compare(runs: &[Run], body: &[u8]) -> Answer {
     };
     let report = comparison::compare(left, right);
     Answer::Json(serialize::comparison(&report))
+}
+
+fn lookup(runs: &[Run], body: &[u8]) -> Answer {
+    let batch = match batch::parse(body) {
+        Ok(batch) => batch,
+        Err(_) => return Answer::Error(400u16),
+    };
+    match batch::lookup(runs, &batch) {
+        Some(text) => Answer::Json(text),
+        None => Answer::Error(400u16),
+    }
 }

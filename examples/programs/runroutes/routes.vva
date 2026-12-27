@@ -174,3 +174,25 @@ pub fn resolve<'a, 'b, T>(table: &'a Table<T>, method: &str, path: &'b str)
     }
     Some(Hit { route, captures })
 }
+
+// Report only methods with a complete path. A path may arrive at more
+// than one terminal node, so collect the union in deterministic order.
+pub fn allowed<T>(table: &Table<T>, path: &str) -> String {
+    let Some(parts) = segments::split(path) else {
+        return String::new();
+    };
+    let mut unique = BTreeMap::<String, bool>::new();
+    for at in candidates(&table.nodes, &parts) {
+        for (method, _) in &table.nodes[at].endpoints {
+            unique.insert(method.clone(), true);
+        }
+    }
+    let mut text = String::new();
+    for (method, _) in &unique {
+        if !text.is_empty() {
+            text.push_str(", ");
+        }
+        text.push_str(method);
+    }
+    text
+}

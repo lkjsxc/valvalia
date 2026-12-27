@@ -2,5 +2,6 @@
 pub enum Answer {
     Json(String),
     Bytes(Vec<u8>),
+    Method(String),
     Error(u16),
 }

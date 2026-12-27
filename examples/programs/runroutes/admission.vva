@@ -1,0 +1,44 @@
+//! Tie body admission and method errors to the compiled route shapes.
+//! Examine only the path and headers before retaining request bytes.
+use std::http_protocol::Request;
+use crate::answer::Answer;
+use crate::routes::{self, Table, Hit};
+use crate::registry::Action;
+use crate::{segments, batch, compare_body};
+
+fn unmatched(table: &Table<Action>, path: &str) -> Answer {
+    let allow = routes::allowed(table, path);
+    if allow.is_empty() {
+        Answer::Error(404u16)
+    } else {
+        Answer::Method(allow)
+    }
+}
+
+fn body_limit(action: Action) -> usize {
+    match action {
+        Action::Compare => compare_body::MAX_BYTES,
+        Action::Batch => batch::MAX_BODY,
+        _ => 0usize,
+    }
+}
+
+#[authority()]
+pub fn select<'a, 'b>(table: &'a Table<Action>, request: &'b Request)
+    -> Result<Hit<'a, 'b, Action>, Answer> {
+    if !segments::valid(&request.raw_path, &request.path) {
+        return Err(Answer::Error(400u16));
+    }
+    let hit = match routes::resolve(table, &request.method, &request.path) {
+        Some(hit) => hit,
+        None => return Err(unmatched(table, &request.path)),
+    };
+    let action = hit.route.id;
+    if !request.query.is_empty() && !matches!(action, Action::List) {
+        return Err(Answer::Error(400u16));
+    }
+    if request.body > body_limit(action) {
+        return Err(Answer::Error(400u16));
+    }
+    Ok(hit)
+}
