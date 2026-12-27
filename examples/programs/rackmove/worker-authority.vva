@@ -1,0 +1,11 @@
+// No capability crosses this boundary. The helper's declared authority is enough.
+#[authority(stdout_write)]
+fn first_host() -> u8 { b'A' }
+
+fn worker() -> u8 { first_host() }
+
+fn other() -> u8 { b'C' }
+
+fn main() {
+    let _ = par { worker(), other() };
+}

@@ -1,0 +1,66 @@
+struct Plan {
+    hosts: [u8; 6],
+    cost: u32,
+}
+
+fn search(first: u8, sizes: &[u32; 6]) -> Vec<Plan> {
+    let mut plans = Vec::new();
+    // Shards 1 through 4 each have two choices. Shard 5 stays on C.
+    for mask in 0usize..16 {
+        let hosts = [
+            first, b"AB"[mask & 1], b"AC"[(mask >> 1) & 1],
+            b"BC"[(mask >> 2) & 1], b"BC"[(mask >> 3) & 1], b'C',
+        ];
+        let mut counts = [0usize; 3];
+        let mut cost = 0u32;
+        for i in 0usize..6 {
+            counts[(hosts[i] - b'A') as usize] += 1;
+            if hosts[i] != b"AAABBC"[i] { cost += sizes[i]; }
+        }
+        if counts == [2, 2, 2] { plans.push(Plan { hosts, cost }); }
+    }
+    plans
+}
+
+fn parse(line: &str) -> Option<[u32; 6]> {
+    let mut words = line.split_whitespace();
+    let mut sizes = [0u32; 6];
+    for i in 0usize..6 {
+        let size = words.next()?.parse::<u32>().ok()?;
+        if size == 0 || size > 999 { return None; }
+        sizes[i] = size;
+    }
+    if words.next().is_some() { return None; }
+    Some(sizes)
+}
+
+fn emit(out: &mut Stdout, plan: &Plan) {
+    out.write(&plan.hosts);
+    out.write(format!(" {}\n", plan.cost).as_bytes());
+}
+
+fn run(input: &mut Stdin, out: &mut Stdout, audit: bool) {
+    let bytes = input.read_to_end().unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    for line in text.lines() {
+        let Some(sizes) = parse(line) else {
+            out.write(b"invalid\n");
+            continue;
+        };
+        let (a, c) = par { search(b'A', &sizes), search(b'C', &sizes) };
+        if audit {
+            for plan in &a { emit(out, plan); }
+            for plan in &c { emit(out, plan); }
+        }
+        let winner = a.iter().chain(c.iter()).min_by_key(|p| (p.cost, p.hosts)).unwrap();
+        emit(out, winner);
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    run(&mut input, &mut out, false);
+}
+
+pub fn audit(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    run(&mut input, &mut out, true);
+}
