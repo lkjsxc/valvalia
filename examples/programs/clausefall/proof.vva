@@ -26,7 +26,7 @@ impl Database {
         if self.empty { return true; }
         let mut queue = self.units.clone();
         let mut value = vec![0i32; f.vars + 1];
-        for &lit in step { queue.push(-lit); }
+        for &lit in crate::iter::literals(step) { queue.push(-lit); }
         while let Some(lit) = queue.pop() {
             let v = var(lit);
             if value[v] == lit { continue; }
@@ -40,7 +40,7 @@ impl Database {
                 };
                 let mut open = 0;
                 let mut unit = 0;
-                for &x in clause {
+                for &x in crate::iter::literals(&clause[..]) {
                     let assigned = value[var(x)];
                     if assigned == x { open = 2; break; }
                     if assigned == 0 {

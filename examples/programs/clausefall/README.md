@@ -4,8 +4,8 @@ Set VALVALIA_COMPILER to the valvalia executable. From the repository root run
 
 ```sh
 "$VALVALIA_COMPILER" run examples/programs/clausefall/main.vva --engine native --grant input --grant out < examples/programs/clausefall/fixtures/pigeon4.cnf
-python3 -B examples/programs/clausefall/check.py interpreter --through 6
-python3 -B examples/programs/clausefall/check.py native --through 6
+python3 -B examples/programs/clausefall/check.py interpreter --through 10
+python3 -B examples/programs/clausefall/check.py native --through 10
 ```
 
 Supply UTF-8 DIMACS CNF on stdin, optionally separating problems with %.

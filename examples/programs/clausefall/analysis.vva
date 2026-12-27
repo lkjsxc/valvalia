@@ -16,11 +16,11 @@ pub fn analyze(arena: &mut Arena, trail: &Trail, conflict: usize, order: &mut Or
     let mut clause = vec![0i32];
     let mut open = 0;
     let mut jump = 0;
-    let mut cursor = trail.order.len();
+    let mut latest = crate::iter::level(trail, level).rev();
     let mut id = conflict;
     loop {
         arena.activity[id] += 2;
-        for &lit in &arena.clauses[id] {
+        for &lit in crate::iter::literals(&arena.clauses[id]) {
             let v = var(lit);
             let depth = trail.levels[v];
             if seen[v] || depth == 0 { continue; }
@@ -39,9 +39,10 @@ pub fn analyze(arena: &mut Arena, trail: &Trail, conflict: usize, order: &mut Or
             }
         }
 
-        cursor -= 1;
-        while !seen[var(trail.order[cursor])] { cursor -= 1; }
-        let pivot = trail.order[cursor];
+        let pivot = loop {
+            let lit = *latest.next().unwrap();
+            if seen[var(lit)] { break lit; }
+        };
         open -= 1;
         if open == 0 {
             clause[0] = -pivot;

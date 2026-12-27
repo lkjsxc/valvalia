@@ -1,0 +1,18 @@
+use core::slice::Iter;
+use crate::trail::Trail;
+
+pub fn literals<'a>(clause: &'a [i32]) -> Iter<'a, i32> {
+    clause.iter()
+}
+
+// Level zero holds the units. Later levels start at the decision
+// belonging to that level and end just before the next decision.
+pub fn level<'a>(t: &'a Trail, depth: usize) -> Iter<'a, i32> {
+    let start = if depth == 0 { 0 } else { t.limits[depth - 1] };
+    let end = if depth == t.limits.len() {
+        t.order.len()
+    } else {
+        t.limits[depth]
+    };
+    t.order[start..end].iter()
+}
