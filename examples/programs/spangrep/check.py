@@ -844,10 +844,54 @@ def bundle_check(ir, peer, engine, case):
                          saved, changed, Path(path).name)
 
 
+def blob(data):
+    return b"%d\n" % len(data) + data
+
+
+def spec_for(rules, include=(), exclude=(), chunk=2):
+    return (filter_header(include, exclude).split(b"\n", 1)[1]
+            + pattern_file(rules, chunk=chunk).split(b"\n", 1)[1])
+
+
+def identity(spec, files):
+    return blob(spec) + b"".join(blob(k.encode()) + blob(v) for k, v in sorted(files.items()))
+
+
+def tickets(ir, engine):
+    files = {"a\n": b"ab\x00", "x/y": b"ac\n", "z": b"abc"}
+    spec = spec_for(TIE)
+
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        root = Path(work)
+        populate(root, files)
+
+        def page(token, config=spec):
+            return forest(ir, engine, root, b"ticket\n2\n" + blob(config) + blob(token))
+
+        token = b""
+        for start in (0, 2, 3):
+            result = page(token)
+            index = min(start + 2, 3)
+            expected = b"SG1\n%d\n" % index + identity(spec, files)
+            rows = by_page(files, TIE, start, 2)
+            compare("ticket", result, rows + b"K:" + blob(expected))
+            token = result[-len(expected):]
+            if start == 0:
+                saved = token
+        for path in files:
+            (root / path).write_bytes(b"x" * len(files[path]))
+            compare("changed bytes", page(saved), b"E:stale:2\n")
+            populate(root, files)
+        compare("changed rule", page(saved, spec.replace(b"X", b"Q")), b"E:stale:2\n")
+        compare("truncated", page(saved[:-1]), b"E:stale:2\n")
+        (root / "z").rename(root / "w")
+        compare("renamed", page(saved), b"E:stale:2\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 15))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -879,10 +923,18 @@ def main():
     extended = list(long_lines()) if args.through >= 6 else []
     if extended:
         total += len(extended) + 4
+    additions = []
+    if args.through >= 14:
+        additions.append(tickets)
+    total += len(additions)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())
         if trees:
             directory_ir = emit(HERE, "forest", "forest.vva")
+            for test in additions:
+                test(directory_ir, args.engine)
+                done += 1
+                print(test.__name__, "complete")
             if args.through >= 12:
                 for width in (1, 2):
                     held_pages(directory_ir, args.engine, width)

@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 13
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 14
 done
 ```
 
@@ -375,3 +375,23 @@ relative path. Validation covers the entire bundle. Applying the scripts
 still creates an independent transaction per file. Stage 13 feeds the
 framed scripts to the editor after searching at both worker widths and
 checks that a bad last file leaks no earlier script.
+
+## Saved file positions
+
+Run the [ticket fixture](ticket.txt) with the directory entry.
+
+```sh
+p=examples/programs/spangrep
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/forest.vva" --engine native --grant root="$p/sample" --grant input --grant out --grant threads=1 <"$p/ticket.txt"
+```
+
+Use LF after the mode `ticket` and page size. Then send two blobs. Each
+blob is its decimal length, LF and that many raw bytes. Send the filter
+request without its mode (up to 20000 bytes), then the previous ticket
+(up to 320000 bytes, empty to start). The reply is a page without N or H,
+then K, a colon and a ticket blob. Store only complete tickets privately.
+SG1 tickets contain the next index, declaration blob and alternating path
+and content blobs of the entire filtered snapshot. Replay compares the
+canonical bytes before any page output. A mismatch gives E:stale:index.
+This checks exact content, including earlier files. It assumes a trusted
+ticket store and stable enumeration. Indexes are seekable and unsigned.

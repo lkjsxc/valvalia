@@ -1,0 +1,77 @@
+// A ticket is an exact equality witness, including declarations, file order
+// and bytes. It is private data and makes no claim about its issuer.
+use crate::cursor::{self, Cursor};
+use crate::diagnostics::{Fault, fault};
+use crate::snapshot::Snapshot;
+
+pub fn number<C: Cursor<u8>>(src: &mut C) -> Result<usize, Fault> {
+    cursor::decimal(&cursor::field(src, 10)?)
+}
+
+pub fn blob<C: Cursor<u8>>(src: &mut C, limit: usize) -> Result<Vec<u8>, Fault> {
+    let length = number(src)?;
+    if length > limit {
+        return Err(fault("length", limit));
+    }
+    let mut bytes = Vec::with_capacity(length);
+    for i in 0..length {
+        match src.next_byte()? {
+            Some(byte) => bytes.push(byte),
+            None => return Err(fault("short", i)),
+        }
+    }
+    Ok(bytes)
+}
+
+pub fn append(dst: &mut Vec<u8>, bytes: &[u8]) {
+    dst.extend_from_slice(format!("{}\n", bytes.len()).as_bytes());
+    dst.extend_from_slice(bytes);
+}
+
+pub fn identity(spec: &[u8], held: &Snapshot) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    append(&mut bytes, spec);
+    for file in &held.files {
+        append(&mut bytes, &file.name);
+        append(&mut bytes, &file.bytes);
+    }
+    bytes
+}
+
+fn issue(position: usize, key: &[u8]) -> Vec<u8> {
+    let mut bytes = format!("SG1\n{}\n", position).as_bytes().to_vec();
+    bytes.extend_from_slice(key);
+    bytes
+}
+
+pub fn resume<C: Cursor<u8>>(
+    root: &mut ReadDirectory, src: &mut C, out: &mut Stdout,
+) -> Result<(), Fault> {
+    let count = number(src)?;
+    let spec = blob(src, 20000)?;
+    let previous = blob(src, 320000)?;
+    let mut input = crate::slices::cursor(&spec);
+    let filter = crate::paths::read(&mut input)?;
+    let plan = crate::rules::read(&mut input, true)?;
+    if input.next_byte()?.is_some() {
+        return Err(fault("declarations", 0));
+    }
+    let held = crate::snapshot::hold(root, &filter)?;
+    let key = identity(&spec, &held);
+    let mut start = 0;
+    if !previous.is_empty() {
+        let mut old = crate::slices::cursor(&previous);
+        if &cursor::field(&mut old, 3)?[..] != b"SG1" {
+            return Err(fault("ticket", 0));
+        }
+        start = number(&mut old)?;
+        if previous != issue(start, &key) {
+            return Err(fault("stale", start));
+        }
+    }
+    crate::pages::page(&held, &plan, out, start, count)?;
+    let next = issue((start + count).min(held.files.len()), &key);
+    out.write(format!("K:{}\n", next.len()).as_bytes());
+    out.write(&next);
+    Ok(())
+}

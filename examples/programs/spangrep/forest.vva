@@ -10,6 +10,7 @@ mod expand;
 mod piece;
 mod paths;
 mod pages;
+mod ticket;
 mod bundle;
 mod many;
 mod winners;
@@ -60,6 +61,9 @@ fn search(out: &mut Stdout, file: &snapshot::Source, machine: &graph::Machine) -
 
 fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
     let mode = cursor::field(src, 16)?;
+    if &mode[..] == b"ticket" {
+        return ticket::resume(root, src, out);
+    }
     if &mode[..] == b"piece" {
         return piece::send(root, src, out);
     }

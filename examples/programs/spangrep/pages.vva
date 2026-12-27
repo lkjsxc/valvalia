@@ -7,7 +7,7 @@ use crate::many;
 use crate::rules::Plan;
 use crate::snapshot::Snapshot;
 
-fn page(
+pub fn page(
     held: &Snapshot,
     plan: &Plan,
     out: &mut Stdout,
