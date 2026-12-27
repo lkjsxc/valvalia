@@ -1,0 +1,44 @@
+//! Compare bytes as well as lengths. Encode keys as hex so a newline in
+//! a key cannot split a change into two records.
+use crate::manifest::Entry;
+use crate::transport::Batch;
+
+pub fn equal(old: Option<&[u8]>, new: &Option<Vec<u8>>) -> bool {
+    match (old, new) {
+        (None, None) => true,
+        (Some(left), Some(right)) => left == right.as_slice(),
+        _ => false,
+    }
+}
+
+fn key_field(out: &mut Vec<u8>, key: &str) {
+    let digits = b"0123456789abcdef";
+    for &byte in key.as_bytes() {
+        out.push(digits[(byte / 16) as usize]);
+        out.push(digits[(byte % 16) as usize]);
+    }
+    out.push(b'\n');
+}
+
+pub fn changes(entries: &[Entry], batch: &Batch) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let current = &batch[index];
+        if equal(entry.value, current) { continue; }
+        let fields = match (entry.value, current) {
+            (None, Some(bytes)) => {
+                format!("added {} - {} ", index, bytes.len())
+            }
+            (Some(old), None) => {
+                format!("removed {} {} - ", index, old.len())
+            }
+            (Some(old), Some(bytes)) => {
+                format!("changed {} {} {} ", index, old.len(), bytes.len())
+            }
+            (None, None) => continue,
+        };
+        out.extend_from_slice(fields.as_bytes());
+        key_field(&mut out, entry.key);
+    }
+    out
+}

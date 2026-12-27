@@ -1,0 +1,63 @@
+//! A SET is in doubt from the first write attempt until its complete OK.
+//! Serializing SETs keeps that set of uncertain indices at most one element.
+use crate::compare;
+use crate::decode::Decoder;
+use crate::encode;
+use crate::error::{Failure, Issue, Stage};
+use crate::manifest::Entry;
+use crate::transport::{fetch, send_all, Peer};
+
+pub struct Progress {
+    acknowledged: Vec<usize>,
+    uncertain: Option<usize>,
+}
+
+impl Progress {
+    pub fn new() -> Progress {
+        Progress { acknowledged: Vec::new(), uncertain: None }
+    }
+
+    pub fn report(&self) -> String {
+        format!("acknowledged {:?} uncertain {:?}\n", self.acknowledged, self.uncertain)
+    }
+
+    fn put<P: Peer>(&mut self, peer: &mut P, index: usize, request: &[u8]) -> Result<(), Issue> {
+        let mut decoder = Decoder::new();
+        self.uncertain = Some(index);
+        if let Err(error) = send_all(peer, request) {
+            if error.sent == 0 { self.uncertain = None; }
+            return Err(error.issue);
+        }
+        decoder.ok(peer)?;
+        self.acknowledged.push(index);
+        self.uncertain = None;
+        decoder.finish()
+    }
+}
+
+pub fn restore<P: Peer>(
+    peer: &mut P,
+    entries: &[Entry],
+    progress: &mut Progress,
+) -> Result<(), Failure> {
+    let initial = fetch(peer, entries, Stage::Preflight)?;
+    for (index, value) in initial.iter().enumerate() {
+        if value.is_some() {
+            return Err(Failure::new(Stage::Preflight, index, Issue::Occupied));
+        }
+    }
+    for (index, entry) in entries.iter().enumerate() {
+        if let Some(data) = entry.value {
+            let request = encode::set(entry.key, data);
+            progress.put(peer, index, &request)
+                .map_err(|issue| Failure::new(Stage::Set, index, issue))?;
+        }
+    }
+    let actual = fetch(peer, entries, Stage::Verify)?;
+    for (index, entry) in entries.iter().enumerate() {
+        if !compare::equal(entry.value, &actual[index]) {
+            return Err(Failure::new(Stage::Verify, index, Issue::Mismatch));
+        }
+    }
+    Ok(())
+}
