@@ -31,7 +31,7 @@ pub fn retry(history: &History, id: &str, request: &[u8])
 }
 
 pub fn mutation(name: &str) -> bool {
-    name == "commit" || name == "pick" || name == "revert" || name == "fork"
+    name == "apply" || name == "commit" || name == "pick" || name == "revert" || name == "fork"
 }
 
 fn fork(history: &mut History, parent: usize, name: &str) -> Result<(), Fault> {
@@ -48,7 +48,9 @@ fn fork(history: &mut History, parent: usize, name: &str) -> Result<(), Fault> {
 fn produce(history: &History, head: &[String], parent: usize, request: &[u8], pos: usize)
     -> Result<Revision, Fault> {
     let mut source = 0usize;
-    let edits = if head[0] == "commit" {
+    let edits = if head[0] == "apply" {
+        crate::unified::parse(&history.revisions[parent].files, &request[pos..])?
+    } else if head[0] == "commit" {
         edit::parse(request, pos)?
     } else {
         source = number(&head[4], history.revisions.len() - 1, 0)?;
@@ -77,6 +79,7 @@ fn produce(history: &History, head: &[String], parent: usize, request: &[u8], po
 
 #[authority()]
 pub fn advance(history: &mut History, request: &[u8]) -> Result<(), Fault> {
+    if request.len() > 200000 { return Err(at("action-size", request.len())); }
     let mut pos = 0usize;
     let head = fields(request, &mut pos)?;
     if head.len() < 4 || !mutation(&head[0]) || !path::component(head[3].as_bytes()) {
@@ -85,7 +88,7 @@ pub fn advance(history: &mut History, request: &[u8]) -> Result<(), Fault> {
     if retry(history, &head[3], request)?.is_some() {
         return Err(at("duplicate", 0));
     }
-    if head[0] == "commit" {
+    if head[0] == "commit" || head[0] == "apply" {
         if head.len() != 4 {
             return Err(at("command", 0));
         }

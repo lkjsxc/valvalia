@@ -85,6 +85,14 @@ fn confirm_refs<T: ?Drop>(pool: &[content::Body], root: &mut Directory, token: T
 
 pub fn finish(guard: &crate::lock::Held, root: &mut Directory, history: &History, preview: bool) -> Result<(), Fault> {
     graph::check(history)?;
+    // Most histories cannot approach the exchange cap. Each revision
+    // contributes at most 200k request, 200k inverse, 82k tree data,
+    // 7k tree headers and 1k framing. Seven fork receipts fit in 4k.
+    // Check the exact size for larger histories before publication.
+    if history.revisions.len() * 490000 + 4000 > LIMIT {
+        let size = crate::bundle::encode(history).len();
+        if size > LIMIT { return Err(at("bundle-size", size)); }
+    }
     let plan = content::plan(history);
     let image = plan.refs;
     let size = image.len();

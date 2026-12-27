@@ -13,7 +13,7 @@ nice -n 19 ionice -c 3 timeout 60 "$VALVALIA_COMPILER" ir "$base/main.vva" -o "$
 run_stack() {
     nice -n 19 ionice -c 3 timeout 30 "$VALVALIA_COMPILER" run "$work/main.vvair" \
         --engine "${ENGINE:-native}" --grant "source=$PWD/$base/fixture" \
-        --grant "store=$work/$1" --grant input --grant out
+        --grant "store=$work/$1" --grant input --grant out --grant threads=2
 }
 
 printf 'init\n' | run_stack store

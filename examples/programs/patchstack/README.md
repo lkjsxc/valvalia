@@ -13,8 +13,8 @@ it, transfers the history and compares both results after reopening.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 7
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 7
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 8
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 8
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -27,7 +27,7 @@ stack_request() {
     nice -n 19 ionice -c 3 timeout 60 "$VALVALIA_COMPILER" run \
         examples/programs/patchstack/main.vva --engine native \
         --grant "source=$PWD/examples/programs/patchstack/fixture" \
-        --grant "store=$store" --grant input --grant out
+        --grant "store=$store" --grant input --grant out --grant threads=2
 }
 printf 'init\n' | stack_request
 printf 'commit main 0 fix\nsplice a 1 2 1\nbcQ' | stack_request
@@ -37,7 +37,7 @@ printf 'show 1 a\n' | stack_request
 The final command returns exactly `aQde`, without a newline. The store
 remains in `$store`. Use separate roots, a stable source and cooperating writers.
 The entry takes a `ReadDirectory` for source, a `Directory` for the
-store, `Stdin` and `Stdout`. Only init reads the source. Freeze it for
+store, `Stdin`, `Stdout` and `Threads`. Only init reads the source. Freeze it for
 the full walk. Each file is read to EOF on one regular descriptor.
 The scan cannot detect concurrent changes across files.
 
@@ -65,7 +65,7 @@ replaces them with one byte `Q`.
 
 A new revision gets a store-wide, increasing number. A fork returns
 `forked NEW TIP`. Other writes except import return `written REV`.
-Import returns the verify summary. The four operations with IDs share
+Import returns the verify summary. All actions with IDs share
 one namespace. An exact retry returns the original reply before checking
 the tip, even after import. Different request bytes under a known ID
 give `action-conflict`. A fresh request requires the exact current tip.
@@ -80,6 +80,22 @@ revision, a limit or the current tip for stale requests. I/O failures
 carry errno. The process can exit normally after reporting an error.
 Raw file replies are unframed, so use the archive for unambiguous
 success framing when bytes could look like errors.
+
+### Unified text patches
+
+`unified OLD NEW PATH` writes a whole-file replacement hunk for one
+existing regular text file, or no bytes for equal text. `apply BRANCH TIP ID`
+followed by one patch accepts Git's `diff --git a/P b/P`, optional
+`index HEX..HEX 100644` (informational), matching `--- a/P` and `+++ b/P`,
+then 1–128 ordered hunks. Lines are UTF-8 without NUL. Use LF framing,
+standard old and new coordinates with optional counts and the Git
+missing-newline marker. Every removed line and context byte must match.
+The result becomes one exact whole-file splice. Export reserves 108 bytes
+for an apply header within the action limit. No fuzzy placement, modes,
+renames, binary deltas or quoted paths. Only the first four whitespace
+fields of a hunk header are significant. Use a single space between fields.
+The Threads grant permits paired line indexing with `par`. The checks
+exercise widths 1 and 2 without measuring actual overlap.
 
 ### Edits
 
@@ -210,13 +226,13 @@ a functioning filesystem. They make no prediction about power loss.
   letters, digits, dots, underscores or hyphens, excluding `.` and `..`.
 - A batch holds 1–128 edits. Old and new payload totals are independently
   capped at 81,920 bytes. Headers allow 512 bytes before LF. Action and
-  inverse frames allow 240,000 bytes apiece.
+  inverse frames allow 200,000 bytes apiece.
 - At most 80 revisions including init, eight branches including main and
-  86 actions. The file limit is 32 MiB and the input limit adds 512 bytes.
+  86 actions. The complete bundle must fit in 32 MiB. The file limit is 32 MiB and the input limit adds 512 bytes.
   Cold opens replay the whole history. Stream reads can reuse a checked
   history only after comparing metadata and every referenced body under lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–7 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–8 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte

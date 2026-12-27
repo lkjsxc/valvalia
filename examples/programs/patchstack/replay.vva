@@ -28,7 +28,7 @@ pub fn payload<'a>(bytes: &'a [u8], pos: &mut usize, label: &str)
     if header.len() != 2 || header[0].as_str() != label {
         return Err(at(label, *pos));
     }
-    let n = number(&header[1], 240000, *pos)?;
+    let n = number(&header[1], 200000, *pos)?;
     Ok(take(bytes, pos, n)?)
 }
 

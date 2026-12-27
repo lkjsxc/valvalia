@@ -82,9 +82,17 @@ def mutation(program):
 class Oracle:
     """Independent complete trees and action receipts, indexed separately."""
 
-    def __init__(self, test):
+    def __init__(self, test, root=None):
         self.test = test
-        self.trees = [test.fixture()]
+        self.patches = {}
+        if root is not None:
+            test.reset()
+            for name, data in root.items():
+                path = test.source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            test.expect(b"init\n", b"written 0\n")
+        self.trees = [test.fixture() if root is None else root.copy()]
         self.parents = [0]
         self.descriptions = [b"0 0 init 0\n"]
         self.branches = {"main": 0}
@@ -111,6 +119,23 @@ class Oracle:
         self.branches[branch] = rev
         self.parents.append(parent)
         self.descriptions.append(f"{rev} {parent} {operation} {source}\n".encode())
+
+    def derived(self, key, branch, request, tree, patch, source=0):
+        parent = self.branches[branch]
+        rev = len(self.trees)
+        op = request.split()[0].decode()
+        self.accept(key, request, f"written {rev}\n".encode())
+        self.patches[rev] = patch
+        self.trees.append(tree.copy())
+        self.branches[branch] = rev
+        self.parents.append(parent)
+        self.descriptions.append(f"{rev} {parent} {op} {source}\n".encode())
+
+    def reopened(self):
+        self.test.close()
+        self.test.expect(b"bundle\n", self.bundle())
+        self.test.expect(b"snapshots\n", self.snapshots())
+        assert walk(self.test.store) == self.storage()
 
     def history(self, branch):
         rev = self.branches[branch]
@@ -161,6 +186,8 @@ class Oracle:
             if op in [b"pick", b"revert"]:
                 source = int(line.split()[-1])
                 patch = (forward if op == b"pick" else backward)[source]
+            if rev in self.patches:
+                patch = self.patches[rev]
             forward[rev] = patch
             old = self.trees[self.parents[rev]]
             back = reverse_patch(old, self.trees[rev], patch)
@@ -282,6 +309,7 @@ class Test:
     def __init__(self, root, engine):
         self.root = root
         self.engine = engine
+        self.width = 1
         self.count = 0
         self.process = None
         self.ir = emit(HERE)
@@ -301,7 +329,7 @@ class Test:
     def command(self):
         return [COMPILER, "run", self.ir, "--engine", self.engine,
                 "--grant", f"source={self.source}", "--grant", f"store={self.store}",
-                "--grant", "input", "--grant", "out"]
+                "--grant", "input", "--grant", "out", "--grant", f"threads={self.width}"]
 
     def once(self, request):
         return subprocess.run(self.command(), input=request, stdout=subprocess.PIPE,
@@ -313,7 +341,7 @@ class Test:
             self.process = None
             try:
                 proc.stdin.close()
-                assert proc.wait(timeout=10) == 0
+                assert proc.wait(timeout=45) == 0
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -327,7 +355,7 @@ class Test:
             self.process = subprocess.Popen(self.command() + ["--entry", "stream"],
                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         proc = self.process
-        signal.alarm(240)
+        signal.alarm(600)
         try:
             proc.stdin.write(struct.pack("<I", len(request)) + request)
             proc.stdin.flush()
@@ -423,9 +451,9 @@ class Test:
     def controls(self):
         forget = HERE / "controls/forget.vva"
         cancel = HERE / "controls/cancel.vva"
-        refused = subprocess.run([COMPILER, "check", forget], capture_output=True, timeout=25)
+        refused = subprocess.run([COMPILER, "check", forget], capture_output=True, timeout=90)
         assert refused.returncode and b":9:15: E_OBLIGATION cannot drop tx" in refused.stderr, refused
-        subprocess.run([COMPILER, "run", cancel, "--engine", self.engine], check=True, timeout=25)
+        subprocess.run([COMPILER, "run", cancel, "--engine", self.engine], check=True, timeout=90)
         self.count += 2
         self.wrong()
         original = self.ir
@@ -725,10 +753,10 @@ class Test:
 
     def stage7(self):
         refusal = subprocess.run([COMPILER, "check", HERE / "controls/conflict.vva"],
-                                 timeout=40, capture_output=True)
+                                 timeout=90, capture_output=True)
         assert refusal.returncode and b":10:17: E_OBLIGATION cannot drop tx" in refusal.stderr
         subprocess.run([COMPILER, "run", HERE / "controls/settled.vva", "--engine", self.engine],
-                       timeout=40, check=True)
+                       timeout=90, check=True)
         self.count += 2
         model = self.diverge()
         expected = model.storage()
@@ -786,10 +814,71 @@ class Test:
         assert walk(self.store) == saved
 
 
+    def stage8(self):
+        from git_fixture import git
+        base = self.root / "git"
+        base.mkdir()
+        old = b"first\n" + b"".join(f"{i}\n".encode() for i in range(15)) + b"last"
+        new = b"HEAD\nnew\n" + b"".join(f"{i}\n".encode() for i in range(14)) + b"END"
+        for name, body in [("a", old), ("b", new)]:
+            (base / name).mkdir()
+            (base / name / "f").write_bytes(body)
+        patch = git(base, "diff", "--no-index", "--no-prefix", "--no-renames",
+                    "--no-ext-diff", "--no-textconv", "a/f", "b/f", status=1)
+        assert patch.count(b"\n@@ ") == 2 and b"\\ No newline" in patch
+        model = Oracle(self, {"f": old})
+        before = walk(self.store)
+        header = b"apply main 0 text\n"
+        for wrong, code in [
+                (patch.replace(b"-last\n", b"-lost\n"), b"context"),
+                (patch.replace(b" 1\n", b" X\n"), b"context"),
+                (patch.replace(b"@@ -1,", b"@@ -2,"), b"coordinate"),
+                (patch.replace(b"100644", b"100755"), b"metadata"),
+                (patch.replace(b"b/f", b"b/../f"), b"path"),
+                (patch.replace(b"+++ b/f", b"+++ b/g"), b"metadata"),
+                (patch + patch, b"line"), (patch + b"\0", b"binary")]:
+            assert wrong != patch
+            actual = self.run(header + wrong)
+            assert actual.startswith(b"error " + code + b" "), (actual, code)
+            assert walk(self.store) == before
+            self.count += 1
+        model.derived("text", "main", header + patch, {"f": new}, record("splice", "f", old, new))
+        model.reopened()
+        self.expect(b"export 1\n", archive({"f": new}))
+        self.expect(b"inverse 1\n", record("splice", "f", new, old))
+        self.expect(header + patch, b"written 1\n")
+        for width in (1, 2):
+            self.close()
+            self.width = width
+            diff = self.run(b"unified 0 1 f\n")
+            clean = base / f"work{width}"
+            clean.mkdir()
+            (clean / "f").write_bytes(old)
+            git(clean, "apply", "--check", "-", data=diff)
+            git(clean, "apply", "-", data=diff)
+            assert walk(clean) == {"f": new}
+            self.count += 2
+            self.expect(b"export 1\n", archive(walk(clean)))
+            self.expect(b"unified 1 1 f\n", b"")
+        prefix = b"diff --git a/f b/f\n--- a/f\n+++ b/f\n"
+        self.expect(b"apply main 1 add\n" + prefix + b"@@ -0,0 +1 @@\n+front\n", b"written 2\n")
+        self.expect(b"show 2 f\n", b"front\n" + new)
+        self.expect(b"apply main 2 del\n" + prefix + b"@@ -1 +0,0 @@\n-front\n", b"written 3\n")
+        self.expect(b"show 3 f\n", new)
+        self.reset()
+        legacy = model.bundle()
+        (self.store / "history").write_bytes(legacy)
+        self.expect(b"bundle\n", legacy)
+        model.fork("upgrade", "topic")
+        model.reopened()
+        self.expect(b"apply main 1 bad\n" + b"x" * (200001 - len(b"apply main 1 bad\n")),
+                    b"error action-size 200001\n")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 9), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")

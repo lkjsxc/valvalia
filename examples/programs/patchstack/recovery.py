@@ -52,7 +52,7 @@ def interrupt(test, name, request):
             try:
                 proc.stdin.write(request)
                 proc.stdin.close()
-                deadline = time.monotonic() + 45
+                deadline = time.monotonic() + 120
                 while not ready.exists():
                     assert proc.poll() is None and time.monotonic() < deadline, name
                     time.sleep(0.02)

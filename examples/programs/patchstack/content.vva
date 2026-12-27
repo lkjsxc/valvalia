@@ -87,7 +87,7 @@ fn read(root: &mut Directory, name: &str) -> Result<Vec<u8>, Fault> {
 
 fn bodies(root: &mut Directory, bytes: &[u8], pos: &mut usize, count: usize)
     -> Result<Vec<Body>, Fault> {
-    let mut result = Vec::new();
+    let mut result: Vec<Body> = Vec::new();
     let mut total = 0usize;
     for i in 0..count {
         let row = wire::fields(bytes, pos)?;
@@ -100,12 +100,15 @@ fn bodies(root: &mut Directory, bytes: &[u8], pos: &mut usize, count: usize)
         if total > publication::LIMIT || filename(i, data.len(), checksum(&data)) != row[0] {
             return Err(at("identity", i));
         }
+        for earlier in &result {
+            if earlier.data.as_slice() == data.as_slice() { return Err(at("duplicate-body", i)); }
+        }
         result.push(Body { name: row[0].clone(), data: Rc::new(data) });
     }
     Ok(result)
 }
 
-fn resolve(bytes: &[u8], pos: &mut usize, pool: &[Body]) -> Result<Vec<Entry>, Fault> {
+fn resolve(seen: &mut usize, bytes: &[u8], pos: &mut usize, pool: &[Body]) -> Result<Vec<Entry>, Fault> {
     let header = wire::fields(bytes, pos)?;
     if header.len() != 2 || header[0] != "tree" { return Err(at("tree", *pos)); }
     let count = wire::number(&header[1], 32, *pos)?;
@@ -114,7 +117,8 @@ fn resolve(bytes: &[u8], pos: &mut usize, pool: &[Body]) -> Result<Vec<Entry>, F
         let row = wire::fields(bytes, pos)?;
         if row.len() != 2 { return Err(at("reference", *pos)); }
         let id = wire::number(&row[1], pool.len(), *pos)?;
-        if id >= pool.len() { return Err(at("reference", id)); }
+        if id >= pool.len() || id > *seen { return Err(at("reference", id)); }
+        if id == *seen { *seen += 1; }
         files.push(Entry { name: row[0].clone(), data: pool[id].data.clone() });
     }
     objects::check(&files)?;
@@ -123,8 +127,8 @@ fn resolve(bytes: &[u8], pos: &mut usize, pool: &[Body]) -> Result<Vec<Entry>, F
 
 // Read the immutable objects once. Recompute each action and compare its
 // entire result before sharing those object handles with subsequent edits.
-pub fn reopen(root: &mut Directory, bytes: &[u8]) -> Result<History, Fault> {
-    if bytes.starts_with(b"stack 1 ") { return crate::replay::decode(bytes); }
+pub fn reopen(root: &mut Directory, bytes: &[u8]) -> Result<(History, Vec<Body>), Fault> {
+    if bytes.starts_with(b"stack 1 ") { return Ok((crate::replay::decode(bytes)?, Vec::new())); }
     let mut pos = 0usize;
     let header = wire::fields(bytes, &mut pos)?;
     if header.len() != 4 || header[0] != "refs" || header[1] != "1" {
@@ -133,7 +137,8 @@ pub fn reopen(root: &mut Directory, bytes: &[u8]) -> Result<History, Fault> {
     let actions = wire::number(&header[2], 86, 0)?;
     let count = wire::number(&header[3], 2560, 0)?;
     let pool = bodies(root, bytes, &mut pos, count)?;
-    let mut history = revision::init(resolve(bytes, &mut pos, &pool)?);
+    let mut seen = 0usize;
+    let mut history = revision::init(resolve(&mut seen, bytes, &mut pos, &pool)?);
     for i in 0..actions {
         let request = crate::replay::payload(bytes, &mut pos, "action")?;
         branches::advance(&mut history, request)?;
@@ -142,7 +147,7 @@ pub fn reopen(root: &mut Directory, bytes: &[u8]) -> Result<History, Fault> {
             return Err(at("reply", i));
         }
         if action.created {
-            let files = resolve(bytes, &mut pos, &pool)?;
+            let files = resolve(&mut seen, bytes, &mut pos, &pool)?;
             let id = action.result;
             if !objects::same(&history.revisions[id].files, &files) {
                 return Err(at("result", id));
@@ -151,10 +156,12 @@ pub fn reopen(root: &mut Directory, bytes: &[u8]) -> Result<History, Fault> {
         }
     }
     graph::check(&history)?;
-    if plan(&history).refs.as_slice() != bytes {
+    // Canonical numeric fields and first-use ordinals were checked during
+    // decoding. The manifest must account for the entire remaining file.
+    if seen != count || graph::manifest(&history).as_slice() != &bytes[pos..] {
         return Err(at("references", pos));
     }
-    Ok(history)
+    Ok((history, pool))
 }
 
 fn install(root: &mut Directory, pool: &[Body]) -> Result<(), Fault> {
