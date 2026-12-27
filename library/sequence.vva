@@ -1295,10 +1295,27 @@ pub trait VecReshape<T> {
     fn rotate_right(&mut self, count: usize);
     fn dedup_by_key<K: PartialEq, F: FnMut(&mut T) -> K>(&mut self, key: F);
     fn dedup_by<F: FnMut(&mut T, &mut T) -> bool>(&mut self, same_bucket: F);
-    fn drain<R: crate::range::RangeBounds<usize>>(&mut self, range: R) -> crate::iter::IntoIter<T>;
+    fn drain<'a, R: crate::range::RangeBounds<usize>>(&'a mut self, range: R) -> Drain<'a, T>;
     fn splice<'a, R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator<Item = T>>(&'a mut self, range: R, replace_with: I)
         -> Splice<'a, T, I::IntoIter>;
 }
+/// The removed elements of a Vec. The vector has its final contents already, but
+/// it stays lent until the iterator ends, as in Rust.
+pub struct Drain<'a, T> { items: crate::iter::IntoIter<T>, owner: &'a Lent }
+/// Stands for an owner that is lent but not read. A reference to the owner itself
+/// would count as a source of the elements, so a loop could not keep them.
+pub(crate) struct Lent;
+pub(crate) fn lent<'a, O>(owner: &'a mut O) -> &'a Lent { &Lent }
+impl<'a, T> crate::iter::Iterator for Drain<'a, T> {
+    fn __valvalia_materialized(&self) -> bool { true }
+    fn __valvalia_finish_splice<S: FinishSplice>(_splice: &mut S) {}
+    type Item = T;
+    fn next(&mut self) -> Option<T> { self.items.next() }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.items.size_hint() }
+}
+impl<'a, T> crate::iter::DoubleEndedIterator for Drain<'a, T> { fn next_back(&mut self) -> Option<T> { self.items.next_back() } }
+impl<'a, T> crate::iter::ExactSizeIterator for Drain<'a, T> { fn len(&self) -> usize { self.items.len() } }
+impl<'a, T> Drop for Drain<'a, T> { fn drop(&mut self) {} }
 /// Moves the elements from `at` on into a new vector, last one first.
 fn take_tail<T>(source: &mut Vec<T>, at: usize) -> Vec<T> {
     let mut tail: Vec<T> = Vec::with_capacity(if at < source.len() { source.len() - at } else { 0 });
@@ -1421,13 +1438,14 @@ impl<T> VecReshape<T> for Vec<T> {
             }
         }
     }
-    fn drain<R: crate::range::RangeBounds<usize>>(&mut self, range: R) -> crate::iter::IntoIter<T> {
+    fn drain<'a, R: crate::range::RangeBounds<usize>>(&'a mut self, range: R) -> Drain<'a, T> {
         let (start, end) = checked_range(&range, self.len());
         // The removed elements move behind the others, in place.
         let count = end - start;
         rotate_part(self, start, count);
         let kept = self.len() - count;
-        crate::iter::owned_tail(self, kept)
+        let items = crate::iter::owned_tail(self, kept);
+        Drain { items, owner: lent(self) }
     }
     fn splice<'a, R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator<Item = T>>(&'a mut self, range: R, replace_with: I)
         -> Splice<'a, T, I::IntoIter>

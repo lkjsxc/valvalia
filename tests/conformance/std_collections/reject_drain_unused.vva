@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+// Drain has a destructor, so it lends the vector to the end of its scope.
+pub fn probe() -> usize {
+    let mut v = vec![1i64, 2, 3];
+    let _removed = v.drain(..1);
+    v.len()
+}
