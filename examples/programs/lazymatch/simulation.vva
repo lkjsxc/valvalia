@@ -1,0 +1,29 @@
+use crate::nfa::{Program, Op};
+
+pub fn is_match(p: &Program, text: &[u8]) -> bool {
+    let mut current = Vec::new();
+    let mut next = Vec::new();
+    let mut seen = vec![0; p.ops.len()];
+    for pos in 0..=text.len() {
+        current.push(p.start);
+        while let Some(pc) = current.pop() {
+            if seen[pc] == pos + 1 { continue; }
+            seen[pc] = pos + 1;
+            match p.ops[pc] {
+                Op::Accept => return true,
+                Op::Byte(node, dest) => {
+                    if pos < text.len() && p.accepts(node, text[pos]) {
+                        next.push(dest);
+                    }
+                }
+                Op::Split(a, b) => {
+                    current.push(b);
+                    current.push(a);
+                }
+                Op::Save(_, dest) => current.push(dest),
+            }
+        }
+        std::mem::swap(&mut current, &mut next);
+    }
+    false
+}
