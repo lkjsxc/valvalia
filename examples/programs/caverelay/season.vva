@@ -49,7 +49,16 @@ fn trace(m: &Mission, pairs: &[Orders]) -> Result<String, Problem> {
 }
 
 fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
+    // Hold a stable inode across the entire read, validation and replace.
+    // The campaign inode itself changes with every successful append.
+    let mut lock = storage::io(store.open_append("season.lock"), "lock")?;
+    storage::io(lock.lock_exclusive(), "busy")?;
     match row[0] {
+        "generation" => {
+            arity(row, 1)?;
+            let current = history::load(pack, store)?;
+            Ok(format!("generation {}", current.rows.len()))
+        }
         "slice" => slices::command(pack, row),
         "duet" | "serial" => paired::command(pack, row),
         "challenge" => challenge::generate(row),

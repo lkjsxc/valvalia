@@ -226,7 +226,7 @@ The stage 6 check also substitutes a foreign arena at the generic
 
 ### Planning checkpoints
 
-Use a private, single-writer Directory as `store` separate from the pack.
+Use a private Directory as `store` separate from the pack.
 Replace `plan` by `pause` and append an expansion count (0–4096).
 If a live frontier remains there, `paused expanded visited` confirms
 atomic publication of `frontier`. Otherwise return the search result,
@@ -296,7 +296,7 @@ The canonical UTF-8 `campaign` file (at most 32768 bytes) begins with
 is followed on the same line by S and Q. The last line lists open IDs.
 Every command, state, score and unlock is regenerated before acceptance.
 The file detects inconsistent edits but carries no proof of authorship.
-The single writer stages a private file named `pending`, syncs, renames
+The lock holder stages a private file named `pending`, syncs, renames
 and syncs the directory. An abandoned pending file is ignored and
 replaced on the next write. A final sync failure means the new name may
 already be visible. Stage 9 checks restoration, staging failures, alternate
@@ -456,3 +456,14 @@ Parent offsets remain global. Continue compares every byte after rebuilding
 the entire prefix and reports `repeated count` before the answer.
 All pages stay in memory. Stage 18 changes an earlier parent, page, rule,
 budget and same-size pack independently and checks the enlarged limits.
+
+### Campaign writers
+
+Every season command takes a nonblocking exclusive lock on the same
+`season.lock` inode before reading or publishing. Keep this file in place.
+A busy lock gives `E disk 0 busy`. After a process exits its lock is
+released. `generation` validates the campaign and returns the number of
+immutable attempts. A writer that observed generation g must submit
+attempt g+1. After a stale sequence rejection, read the new history
+before explicitly choosing another number. Stage 19 stops a process
+while it owns the lock and checks contention, recovery and both scores.
