@@ -2056,7 +2056,10 @@ impl super::Builder<'_, '_> {
         if !self.complete_method_application(expression, owner, index, &mut substitutions) {
             return Err(err(span, "E_TYPE", "method implementation arguments disagree with its receiver"));
         }
-        self.compiler.implementation_bounds(owner, &substitutions)?;
+        if let Err(problem) = self.compiler.implementation_bounds(owner, &substitutions) {
+            let name = self.compiler.source.functions[index].name.clone();
+            return Err(self.compiler.open_library_problem(owner, &substitutions, &problem, &name, span).unwrap_or(problem));
+        }
         if let Some(values) = self.lent_values(expression, index, target, base, span)? { return Ok(values); }
         self.source_method_with_application(
             target,

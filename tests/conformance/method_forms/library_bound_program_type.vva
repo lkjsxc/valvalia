@@ -1,0 +1,33 @@
+// expect: value 0
+// Rust's library has no implementation that names a type of the program, so a
+// bound with one that nobody declares rules the implementation out for sure.
+use std::ops::{Add, Mul};
+struct P(i32);
+struct Wrap<W>(W);
+impl Mul<i32> for P { type Output = i32; fn mul(self, by: i32) -> i32 { self.0 * by } }
+impl Mul<P> for i32 { type Output = i32; fn mul(self, by: P) -> i32 { self * by.0 } }
+
+trait Go { fn go(self) -> i32; }
+impl<W: Mul<i32>> Go for Wrap<W> { fn go(self) -> i32 { 1 } }
+trait By { fn by(self) -> i32; }
+impl<W: Mul<P>> By for Wrap<W> { fn by(self) -> i32 { 1 } }
+trait Plus { fn plus(self) -> i32; }
+impl<W: Add<P>> Plus for Wrap<W> { fn plus(self) -> i32 { 1 } }
+trait Text { fn text(self) -> i32; }
+impl<W: AsRef<str>> Text for Wrap<W> { fn text(self) -> i32 { 1 } }
+
+trait Other { fn go(&self) -> i32; fn by(&self) -> i32; fn plus(&self) -> i32; fn text(&self) -> i32; }
+impl<W> Other for Wrap<W> {
+    fn go(&self) -> i32 { 2 }
+    fn by(&self) -> i32 { 2 }
+    fn plus(&self) -> i32 { 2 }
+    fn text(&self) -> i32 { 2 }
+}
+
+pub fn probe() -> i32 {
+    if Wrap(P(2)).go() != 1 || Wrap(&P(2)).go() != 2 { return 1; }
+    if Wrap(2i32).by() != 1 || Wrap(&2i32).by() != 2 { return 2; }
+    if Wrap(2i32).plus() != 2 || Wrap(P(1)).plus() != 2 { return 3; }
+    if Wrap(P(1)).text() != 2 { return 4; }
+    0
+}
