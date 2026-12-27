@@ -1,0 +1,40 @@
+use crate::buffer::{Buffer, Entry};
+use crate::merge::Merge;
+use crate::reader::{RUNS, Run};
+use crate::source::Sorted;
+
+// Keep one mutable tail even when the eight immutable slots are occupied.
+pub fn update(runs: &mut Vec<Run<'_>>, entry: Entry) {
+    let tail = runs.len() - 1;
+    match &mut runs[tail] {
+        Run::Memory(buffer) => buffer.update(entry),
+        Run::File(_) => panic!("missing buffer"),
+    }
+}
+
+pub fn flush(runs: &mut Vec<Run<'_>>) -> bool {
+    let tail = runs.len() - 1;
+    if runs[tail].len() == 0 { return true; }
+    if tail == RUNS { return false; }
+    runs.push(Run::Memory(Buffer::new()));
+    true
+}
+
+// Called only after flush. Keep newer runs and all older runs untouched.
+pub fn compact(runs: &mut Vec<Run<'_>>, lo: usize, hi: usize) -> bool {
+    if lo >= hi || hi >= runs.len() { return false; }
+    let mut merged = Buffer::new();
+    {
+        let interval = &runs[lo..hi];
+        let mut stream = Merge::start(interval, b"");
+        while let Some(row) = stream.next(interval) {
+            // An older value outside the interval may depend on this mask.
+            if !row.deleted || lo != 0 {
+                merged.append(row);
+            }
+        }
+    }
+    for _ in lo..hi { runs.remove(lo); }
+    if merged.len() != 0 { runs.insert(lo, Run::Memory(merged)); }
+    true
+}

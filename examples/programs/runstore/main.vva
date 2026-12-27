@@ -1,0 +1,161 @@
+// Offline sorted runs. All output on stdout belongs to the last saved image.
+mod source;
+mod buffer;
+mod reader;
+mod merge;
+mod compact;
+mod image;
+mod command;
+
+use crate::buffer::Buffer;
+use crate::command::Command;
+use crate::merge::Merge;
+use crate::reader::{Run, CAP};
+use crate::source::Row;
+
+const SCRIPT_CAP: usize = 163840;
+const COMMANDS: usize = 256;
+
+fn script(input: &mut Stdin) -> Option<Vec<u8>> {
+    let mut data = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let Ok(n) = input.read(&mut block) else { return None };
+        if n == 0 { return Some(data); }
+        if data.len() + n > SCRIPT_CAP { return None; }
+        data.extend_from_slice(&block[..n]);
+    }
+}
+
+fn load(files: &mut ReadDirectory, path: &str) -> Result<Vec<u8>, usize> {
+    let mut data = Vec::new();
+    if path.is_empty() { return Ok(data); }
+    let Ok(mut file) = files.open(path) else { return Err(0) };
+    let mut block = [0u8; 4096];
+    loop {
+        let Ok(n) = file.read(&mut block) else { return Err(data.len()) };
+        if n == 0 { return Ok(data); }
+        if data.len() + n > CAP { return Err(CAP); }
+        data.extend_from_slice(&block[..n]);
+    }
+}
+
+fn hex(line: &mut Vec<u8>, bytes: &[u8]) {
+    let digits = b"0123456789abcdef";
+    if bytes.is_empty() { line.push(b'-'); }
+    for byte in bytes {
+        line.push(digits[(*byte >> 4) as usize]);
+        line.push(digits[(*byte & 15) as usize]);
+    }
+}
+
+fn emit(err: &mut Stderr, row: Row<'_>) {
+    let mut line = Vec::new();
+    hex(&mut line, row.key);
+    line.push(b' ');
+    hex(&mut line, row.value);
+    line.push(b'\n');
+    err.write(&line);
+}
+
+fn execute(
+    runs: &mut Vec<Run<'_>>,
+    command: Command,
+    snapshot: &mut Vec<u8>,
+    err: &mut Stderr,
+) -> bool {
+    match command {
+        Command::Update(entry) => compact::update(runs, entry),
+        Command::Flush => {
+            if !compact::flush(runs) { return false; }
+        }
+        Command::Get(key) => {
+            if let Some(row) = merge::get(runs, &key) {
+                if !row.deleted { emit(err, row); }
+            }
+            err.write(b".\n");
+        }
+        Command::Range(lo, hi) => {
+            let mut stream = Merge::start(runs, &lo);
+            while let Some(row) = stream.next(runs) {
+                if row.key >= hi.as_slice() { break; }
+                if !row.deleted { emit(err, row); }
+            }
+            err.write(b".\n");
+        }
+        Command::Compact(lo, hi) => {
+            if !compact::flush(runs) { return false; }
+            if !compact::compact(runs, lo, hi) {
+                err.write(b"interval\n");
+            }
+        }
+        Command::Save => {
+            if !compact::flush(runs) { return false; }
+            let count = runs.len() - 1;
+            let Some(bytes) = image::encode(&runs[..count]) else { return false };
+            *snapshot = bytes;
+        }
+    }
+    true
+}
+
+fn batch(
+    text: &str,
+    files: &mut ReadDirectory,
+    err: &mut Stderr,
+) -> Result<Vec<u8>, String> {
+    let mut lines = text.lines();
+    let header = lines.next().ok_or(String::from("header"))?;
+    let path = command::start(header).ok_or(String::from("header"))?;
+    let data = match load(files, path) {
+        Ok(bytes) => bytes,
+        Err(at) => return Err(format!("read {}", at)),
+    };
+    let mut runs = if path.is_empty() {
+        Vec::new()
+    } else {
+        match reader::decode(&data) {
+            Ok(loaded) => loaded,
+            Err(error) => return Err(format!("image {} {:?}", error.at, error.fault)),
+        }
+    };
+    runs.push(Run::Memory(Buffer::new()));
+    let mut snapshot = Vec::new();
+    for (i, line) in lines.enumerate() {
+        if i == COMMANDS { return Err(String::from("limit")); }
+        let Some(command) = command::parse(line) else {
+            return Err(format!("command {}", i+1));
+        };
+        if !execute(&mut runs, command, &mut snapshot, err) {
+            err.write(b"capacity\n");
+        }
+    }
+    Ok(snapshot)
+}
+
+pub fn main(
+    mut files: ReadDirectory,
+    mut input: Stdin,
+    mut out: Stdout,
+    mut err: Stderr,
+    mut status: ExitStatus,
+) {
+    let Some(bytes) = script(&mut input) else {
+        err.write(b"input\n");
+        status.set_status(2);
+        return;
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        err.write(b"input\n");
+        status.set_status(2);
+        return;
+    };
+    match batch(text, &mut files, &mut err) {
+        Ok(image) => { out.write(&image); }
+        Err(reason) => {
+            err.write(reason.as_bytes());
+            err.write(b"\n");
+            status.set_status(2);
+        }
+    }
+}

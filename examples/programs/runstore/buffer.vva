@@ -1,0 +1,44 @@
+use crate::source::{Row, Sorted, lower};
+
+pub struct Entry {
+    pub key: Vec<u8>,
+    pub value: Vec<u8>,
+    pub deleted: bool,
+}
+
+pub struct Buffer {
+    entries: Vec<Entry>,
+}
+
+impl Buffer {
+    pub fn new() -> Buffer {
+        Buffer { entries: Vec::new() }
+    }
+
+    pub fn update(&mut self, entry: Entry) {
+        let i = lower(self, &entry.key);
+        if i < self.entries.len() && self.entries[i].key == entry.key {
+            self.entries[i] = entry;
+        } else {
+            self.entries.insert(i, entry);
+        }
+    }
+
+    // Compaction emits in order, so no further search or shifts are needed.
+    pub fn append(&mut self, row: Row<'_>) {
+        self.entries.push(Entry {
+            key: row.key.to_vec(),
+            value: row.value.to_vec(),
+            deleted: row.deleted,
+        });
+    }
+}
+
+impl Sorted for Buffer {
+    fn len(&self) -> usize { self.entries.len() }
+
+    fn row(&self, index: usize) -> Row<'_> {
+        let entry = &self.entries[index];
+        Row { key: &entry.key, value: &entry.value, deleted: entry.deleted }
+    }
+}
