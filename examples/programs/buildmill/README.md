@@ -671,3 +671,13 @@ Its [caller](fixtures/lazy.vva) holds one iterator across two batches of
 up to two items. A late failure carries the prior usage and requested
 amount through From and ?. The next item can still fit. The caller needs
 only out. The negative fixture changes the measured unit from usize to u8.
+
+### Shared graph (47)
+
+[Impact](fixtures/impact.vva) takes input, out and threads=1 or threads=2.
+One input byte n requests 1 + 128n repetitions per split. The four affected
+targets all depend on a changed header. Two host-free calls traverse the
+same graph, filling disjoint rows. A repeated target straddles the middle
+split. The merge prints IDs once in declaration order. Python recursively
+checks every set and the schedule. Linux task counts during the bounded
+native repeat show task presence only and say nothing about CPU overlap.

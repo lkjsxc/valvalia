@@ -2482,6 +2482,56 @@ fn barrier(work: &mut Directory, point: u8) {
         self.expression(bad, b"", "charges.vva:20:27: E_TRAIT", "associated-type equality", True)
 
 
+    def impact(self):
+        root = self.root / "impact"
+        root.mkdir()
+        for module in ("graph", "manifest", "error", "fixtures/impact"):
+            shutil.copy(HERE / (module + ".vva"), root)
+        entry = root / "impact.vva"
+        ir = emit(entry, root)
+        parents = [(), (0,), (0,), (1, 2), (1,), (2, 4)]
+
+        def visit(i):
+            return {i}.union(*(visit(j) for j in parents[i]))
+
+        sets = [visit(i) for i in (5, 3, 3, 4)]
+        line = "".join(f"{sum(2**i for i in s)} " for s in sets)
+        line += "".join(f"+{i}" for i in sorted(set.union(*sets)))
+        for width in (1, 2):
+            args = ("run", ir, "--engine", self.engine, "--grant", "input", "--grant", "out",
+                    "--grant", f"threads={width}")
+            rows = command(*args, data=b"\0").splitlines()
+            assert len(rows) == 4
+            for row in rows:
+                assert row == line.encode(), row
+                self.passed()
+            if self.engine == "native":
+                with subprocess.Popen([executables[args]], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+                    peak = 0
+                    try:
+                        until = time.monotonic() + TIMEOUT
+                        child.stdin.write(b"\xff")
+                        child.stdin.close()
+                        while child.poll() is None:
+                            assert time.monotonic() < until
+                            try:
+                                peak = max(peak, len(os.listdir(f"/proc/{child.pid}/task")))
+                            except FileNotFoundError:
+                                break
+                            time.sleep(.0002)
+                        assert child.returncode == 0 and child.stdout.read().splitlines() == rows
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                print(f"impact threads={width} peak tasks={peak}", flush=True)
+                assert peak >= width
+        overlap = root / "overlap.vva"
+        overlap.write_text(entry.read_text().replace("right, repeats)", "left, repeats)"))
+        self.diagnostic(overlap, "E_BORROW", "left.* conflicts with exclusive borrow",
+                        "--grant", "input", "--grant", "out", "--grant", "threads=2")
+        self.passed()
+
+
 # Group and ordinal identify legacy requests in their original local order.
 LEGACY = {
     1: dict(bundles=16), 2: dict(history=12, mutation=6), 3: dict(fragments=15),
@@ -2511,6 +2561,7 @@ LEGACY = {
     44: dict(row_exit=4),
     45: dict(budget=3),
     46: dict(lazy=5),
+    47: dict(impact=9),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}
