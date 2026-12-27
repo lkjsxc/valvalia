@@ -87,7 +87,7 @@ pub fn receive(doc: &mut Document, source: &mut ReadDirectory, name: &str) -> Re
     frame.finish(doc)
 }
 
-pub fn resolve(index: &Index, store: &Store, change: Change) -> Result<Edit, Fault> {
+pub fn resolve(index: &Index, store: &Store, change: Change) -> Result<Edit, positions::Invalid> {
     let (start, end) = match change.range {
         None => (0, index.total.bytes),
         Some((a, b)) => (

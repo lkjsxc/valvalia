@@ -688,6 +688,7 @@ CASES = [
     "continuation.shared",
     "continuation.resolvers",
     "continuation.cursor",
+    "continuation.conversion",
 ]
 SAMPLE = ("read.mixed", "read.empty", "read.bad")
 

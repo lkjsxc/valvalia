@@ -160,3 +160,32 @@ def cursor(suite, tree):
         f.check(f"cursor 1 1 {i}", offsets(prefix) + " " + offsets(f.docs[1].text))
     f.check("cursor 1 1 4", "cursor run 4", True)
     f.run(suite)
+
+
+def conversion(suite, tree):
+    import json
+    f = Family(tree, {"a": "α", "b": "z", "c": "x😀!"})
+    for name in "abc":
+        f.open(name)
+    for name, age, end, why in (("stale", 9, 3, "version 9"), ("split", 0, 2, "position 2"),
+                                 ("valid", 0, 3, None)):
+        rows = []
+        for letter in "abc":
+            last = letter == "c"
+            rows.append({"textDocument": {"uri": "file:///" + letter, "version": age if last else 0},
+                         "edits": [{"range": {"start": {"line": 0, "character": int(last)},
+                                              "end": {"line": 0, "character": end if last else 1}},
+                                    "newText": letter}]})
+        f.files[name] = json.dumps({"documentChanges": rows})
+        if why:
+            f.check("lsp " + name, "lsp " + why, True)
+        else:
+            for i, doc in f.docs.items():
+                a, b = [(0, 2), (0, 1), (1, 5)][i-1]
+                doc.batch([(a, b, "abc"[i-1])])
+                f.version[i] += 1
+            f.check("lsp valid", 5)
+    for i, doc in f.docs.items():
+        doc.travel()
+        f.update(i)
+    f.run(suite)

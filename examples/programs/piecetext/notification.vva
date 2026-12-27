@@ -242,3 +242,14 @@ pub fn workspace(data: &[u8]) -> Result<Vec<Notification>, Malformed> {
     if cursor.i != data.len() { return Err(cursor.bad()); }
     Ok(docs)
 }
+
+pub struct Stale {
+    pub supplied: usize,
+}
+
+impl Notification {
+    pub fn against(&self, head: usize) -> Result<(), Stale> {
+        if self.version != head { return Err(Stale { supplied: self.version }); }
+        Ok(())
+    }
+}
