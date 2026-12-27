@@ -74,7 +74,7 @@ impl Handler for Archive {
                 }
             }
             Action::Generation => generation(Some(self.store.current.number)),
-            _ => dispatch::respond(&hit, &self.store.current.runs, request, &body),
+            _ => dispatch::respond(&hit, &self.store, request, &body),
         };
         Ok(self.reply(answer))
     }

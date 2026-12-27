@@ -12,6 +12,7 @@ pub struct View {
 pub struct Store {
     root: ReadDirectory,
     pub current: View,
+    previous: Option<View>,
     candidate: Option<View>,
 }
 
@@ -51,10 +52,22 @@ pub fn open(mut root: ReadDirectory) -> Result<Store, Problem> {
             view
         }
     };
-    Ok(Store { root, current, candidate: None })
+    Ok(Store { root, current, previous: None, candidate: None })
 }
 
 impl Store {
+    pub fn get(&self, id: usize) -> Option<&View> {
+        if self.current.number == id {
+            return Some(&self.current);
+        }
+        if let Some(old) = &self.previous {
+            if old.number == id {
+                return Some(old);
+            }
+        }
+        None
+    }
+
     pub fn prepare(&mut self) -> Result<usize, Problem> {
         self.candidate = None;
         let id = selected(&mut self.root)?;
@@ -71,7 +84,7 @@ impl Store {
         if view.number != id {
             return Err(invalid(0usize, "changed", "CURRENT"));
         }
-        self.current = view;
+        self.previous = Some(std::mem::replace(&mut self.current, view));
         Ok(id)
     }
 }

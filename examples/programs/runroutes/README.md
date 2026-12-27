@@ -21,13 +21,13 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 5 to run through snapshots, routing, comparison or
+stage number from 1 to 6 to run through snapshots, routing, comparison or
 sustained use. The runner uses a 20-second I/O timeout and a 55-second IR
 emission timeout. These are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 5
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 5
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 6
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 6
 ```
 
 ## Snapshot
@@ -91,7 +91,7 @@ alongside a correct detail reply. Intermediate IR is reused under
 
 `GET /runs?project=core&result=success&limit=1` combines exact project
 and result matches. `limit` defaults to 32 and accepts 1 through 32.
-Pass the returned `next` as `after=sequence.id` with the same filters.
+Pass the returned `next` as `after` with the same filters.
 The key must exist in the filtered snapshot. The next page starts after
 that record, including any remaining ties. A null next means no rows
 remain. Alternatively `offset` skips zero through the number of matching
@@ -106,7 +106,7 @@ differs at its length. A valid unknown ID returns 404.
 Queries (512 bytes maximum) and POST bodies consist of key=value
 pairs separated by ampersands. Split before percent decoding, with no plus
 substitution. Duplicate or unknown keys, malformed escapes, invalid IDs
-and invalid numbers return 400. Only the listing accepts a query. Only
+and invalid numbers return 400. See consistent reading for generation queries. Only
 comparison and batch accept bodies. Preflight rejects oversized declared
 lengths before waiting for bytes and closes the connection.
 
@@ -162,3 +162,19 @@ publication. Each returns JSON with the generation number or 400 on failure.
 Old bytes stay available on failure. The second selector read is the decision
 point. A later replacement needs another refresh. Loading is synchronous.
 Use trusted local publishers and clients only. There is no authentication.
+
+## Consistent reading
+
+The current view and its predecessor each have a 256 KiB input budget
+(512 KiB published, plus a 256 KiB candidate, excluding allocation overhead
+and owned replies). The next publication evicts the older one. On live
+roots the `after` value is `generation.project.result.sequence.id` with
+an empty component for each absent filter. Repeat both filter selections
+exactly. The service checks the parsed values and requires that the key
+occur in that filtered view. Tokens are public positions, without signatures.
+An invalid position or filter mismatch gives 400. An expired view gives 404.
+The original flat root uses `sequence.id`.
+
+Pin POST `/compare`, POST `/batch`, a run or an artifact with the single
+query parameter `generation=N`. Unpinned requests choose the current view
+when their complete body arrives. A response owns its bytes through delivery.

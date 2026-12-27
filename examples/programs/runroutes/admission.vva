@@ -34,11 +34,17 @@ pub fn select<'a, 'b>(table: &'a Table<Action>, request: &'b Request)
         None => return Err(unmatched(table, &request.path)),
     };
     let action = hit.route.id;
-    if !request.query.is_empty() && !matches!(action, Action::List) {
+    if !request.query.is_empty() && !matches!(action, Action::List)
+        && !(matches!(action, Action::Batch | Action::Compare | Action::Artifact | Action::Detail)
+            && pin(&request.query).is_some()) {
         return Err(Answer::Error(400u16));
     }
     if request.body > body_limit(action) {
         return Err(Answer::Error(400u16));
     }
     Ok(hit)
+}
+
+pub fn pin(query: &str) -> Option<usize> {
+    crate::names::number(query.strip_prefix("generation=")?)
 }

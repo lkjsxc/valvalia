@@ -55,8 +55,8 @@ def contents(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
-def record(key):
-    project, seq, result, files = RUNS[key]
+def record(key, runs=RUNS):
+    project, seq, result, files = runs[key]
     return dict(id=key, project=project, sequence=seq, result=result,
                 artifacts=[dict(name=name, size=len(data)) for name, data in sorted(files.items())])
 
@@ -69,7 +69,7 @@ def emit(folder, entry="main.vva"):
     h = hashlib.sha256(COMPILER.read_bytes())
     h.update(entry.encode())
     sources = sorted(folder.glob("*.vva"))
-    if entry == "authority_probe.vva":
+    if entry in ("authority_probe.vva", "matcher_probe.vva"):
         sources = [folder / entry]
     elif entry == "route_probe.vva":
         sources = [folder / file for file in (entry, "routes.vva", "segments.vva", "names.vva")]
@@ -677,6 +677,78 @@ def reloads(ir, engine):
             preflight(port, "/refresh", 1)
 
 
+def matcher_control(engine):
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        # Keep the Unix socket path within the host limit.
+        path = Path(tmp) / "s"
+        ir = emit(HERE, "matcher_probe.vva")
+        with socket.socket(socket.AF_UNIX) as peer:
+            peer.bind(str(path))
+            peer.listen(1)
+            peer.settimeout(TIMEOUT)
+            result = subprocess.run([COMPILER, "run", ir, "--engine", engine, "--grant",
+                                     f"cache=unix:{path}"], timeout=TIMEOUT, check=True)
+            with peer.accept()[0] as conn:
+                conn.settimeout(TIMEOUT)
+                verify(conn.recv(1), b"")
+        probe = Path(tmp) / "write.vva"
+        source = (HERE / "matcher_probe.vva").read_text()
+        probe.write_text(source.replace("let _ = cache;", 'let _ = cache.write(b"SET");'))
+        result = subprocess.run([COMPILER, "check", probe, "--no-store"],
+                                capture_output=True, timeout=TIMEOUT)
+        diagnostic = result.stderr.decode()
+        assert result.returncode and "E_AUTHORITY" in diagnostic, diagnostic
+        assert ":4:5: E_AUTHORITY" in diagnostic and "accepts" in diagnostic, diagnostic
+        assert " -> fill -> " in diagnostic and " -> file_write" in diagnostic, diagnostic
+        print(diagnostic.splitlines()[0], flush=True)
+        verify(diagnostic.count("E_AUTHORITY"), 2)
+
+
+def retained(ir, engine):
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        root = Path(tmp)
+        old = dict(RUNS)
+        old["r6"] = ("core", 7, "success", {"log": b"older"})
+        old["r9"] = ("core", 9, "success", {"log": b"z" * 65536})
+        new = dict(old, a=("core", 1, "success", {}),
+                   r7=("core", 7, "success", {"log": b"new"}),
+                   r9=("core", 9, "success", {"log": b"!"}))
+        for n, data in enumerate([old, new, RUNS], 1):
+            generation(root, n, data)
+        publish(root, 1)
+        with server(ir, engine, root, publishing=True) as port:
+            query = "/runs?project=core&result=success&limit=1"
+            keys = sorted((k for k in old if old[k][0] == "core" and old[k][2] == "success"),
+                          key=lambda k: (old[k][1], k))
+            chain = []
+            for i, key in enumerate(keys):
+                cursor = f"1.core.success.{old[key][1]}.{key}" if i+1 < len(keys) else None
+                chain.append(dict(runs=[record(key, old)], next=cursor))
+            fetch(port, query, chain[0])
+            with connect(port) as slow, slow.makefile("rb") as stream:
+                slow.sendall(request("/runs/r9/artifacts/log"))
+                assert stream.peek(1).startswith(b"H")
+                publish(root, 2)
+                fetch(port, "/refresh", {"generation": 2}, "POST")
+                fetch(port, query, dict(runs=[record("a", new)], next="2.core.success.1.a"))
+                for previous, answer in zip(chain, chain[1:]):
+                    fetch(port, query + "&after=" + previous["next"], answer)
+                first = chain[0]["next"]
+                for bad in ["", "project=core&", "result=success&", "project=tools&result=success&"]:
+                    fetch(port, f"/runs?{bad}after={first}", 400)
+                fetch(port, "/compare?generation=1", comparison("r7", "r8"),
+                      "POST", b"left=r7&right=r8")
+                fetch(port, "/batch?generation=1", batch(["r7", "r8"]), "POST", b"ids=r7,r8")
+                fetch(port, "/runs/r7/artifacts/log?generation=1", b"abcY!")
+                fetch(port, "/runs/r7/artifacts/log", b"new")
+                publish(root, 3)
+                fetch(port, "/refresh", {"generation": 3}, "POST")
+                fetch(port, query + "&after=" + first, 404)
+                fetch(port, "/compare?generation=1", 404, "POST", b"left=r7&right=r8")
+                fetch(port, "/runs/r7/artifacts/log?generation=2", b"new")
+                verify(response(stream), expected(old["r9"][3]["log"]))
+
+
 def run(engine, stage):
     WORK.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE)
@@ -708,12 +780,15 @@ def run(engine, stage):
             byte_limit(ir, engine)
     if stage >= 5:
         reloads(ir, engine)
+    if stage >= 6:
+        matcher_control(engine)
+        retained(ir, engine)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)
