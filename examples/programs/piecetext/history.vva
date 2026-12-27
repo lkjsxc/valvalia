@@ -21,6 +21,7 @@ pub struct History {
     pub roots: Vec<Index>,
     pub arena: Arena<Node, Revision>,
     pub nodes: Vec<Handle<Revision>>,
+    pub pins: Vec<crate::reclaim::Pin>,
     pub limit: usize,
     pub current: usize,
 }
@@ -29,7 +30,7 @@ pub fn start(index: Index) -> History {
     let first = Node { parent: 0, root: 0, marks: Vec::new() };
     let mut arena: Arena<Node, Revision> = Arena::new();
     let handle = arena.insert(first);
-    History { arena, roots: vec![index], nodes: vec![handle], current: 0, limit: crate::chunks::DOCUMENT }
+    History { pins: Vec::new(), arena, roots: vec![index], nodes: vec![handle], current: 0, limit: crate::chunks::DOCUMENT }
 }
 
 impl History {
@@ -87,7 +88,7 @@ impl History {
         Ok(())
     }
 
-    fn travel(&mut self, id: usize) -> Result<(), Fault> {
+    pub fn travel(&mut self, id: usize) -> Result<(), Fault> {
         self.capacity(self.roots[self.at(id).root].total.bytes)?;
         self.current = id;
         Ok(())
@@ -99,7 +100,7 @@ impl History {
     }
 
     pub fn redo(&mut self, child: usize) -> Result<(), Fault> {
-        if child == 0 || child >= self.nodes.len() || self.at(child).parent != self.current {
+        if child == 0 || !self.live(child) || self.at(child).parent != self.current {
             return Err(Fault { reason: "child", at: child });
         }
         self.travel(child)
@@ -108,7 +109,7 @@ impl History {
     pub fn children(&self) -> Vec<usize> {
         let mut ids = Vec::new();
         for id in self.current + 1..self.nodes.len() {
-            if self.at(id).parent == self.current { ids.push(id); }
+            if self.live(id) && self.at(id).parent == self.current { ids.push(id); }
         }
         ids
     }
@@ -116,8 +117,9 @@ impl History {
     pub fn tree(&self) -> String {
         let mut result = format!("{} 0", self.current);
         for id in 1..self.nodes.len() {
-            let node = self.at(id);
             result.push(',');
+            if !self.live(id) { result.push('-'); continue; }
+            let node = self.at(id);
             result.push_str(&node.parent.to_string());
         }
         result

@@ -56,7 +56,7 @@ impl Document {
         }
         let old = self.history.current;
         let answer = protocol::execute(&mut self.history, &mut self.store, words)?;
-        if old != self.history.current { self.version += 1; }
+        if old != self.history.current || words[0] == "prune" || words[0] == "pin" || words[0] == "unpin" { self.version += 1; }
         Ok(answer)
     }
 }

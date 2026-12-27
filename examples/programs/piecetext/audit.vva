@@ -122,11 +122,12 @@ pub fn all(history: &History, store: &Store) -> Result<(), Fault> {
         index(root, store)?;
     }
     for id in 0..history.nodes.len() {
+        if !history.live(id) { continue; }
         let node = history.at(id);
         if node.root >= history.roots.len() {
             return Err(fault("root", id));
         }
-        if (id == 0 && node.parent != 0) || (id > 0 && node.parent >= id) {
+        if (id == 0 && node.parent != 0) || (id > 0 && node.parent >= id || !history.live(node.parent)) {
             return Err(fault("parent", id));
         }
         let root = &history.roots[node.root];

@@ -656,7 +656,7 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
     args = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as temp:
@@ -697,6 +697,8 @@ def main():
         if args.through >= 8:
             import peer
             peer.check_peer(suite, Tree)
+        if args.through >= 9:
+            family.reclaim(suite, Tree)
         print(f"PASS {args.engine} through {args.through}: {suite.runs} sessions, {suite.rows} replies, complete 1..{args.through}")
 
 

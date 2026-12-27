@@ -135,6 +135,9 @@ pub fn execute(history: &mut History, store: &mut Store, words: &[&str]) -> Resu
         }
         "marks" if n == 1 => Ok(anchors::describe(&history.node().marks)),
         "resolve" if n == 2 => resolve(history, store, words[1]),
+        "pin" | "unpin" | "goto" if n == 2 => history.checkpoint(words[0], words[1]),
+        "prune" if n == 2 => history.prune(number(words, 1)?),
+        "gc" if n == 1 => crate::reclaim::collect(history, store),
         "undo" if n == 1 => {
             history.undo()?;
             Ok(history.current.to_string())
@@ -154,7 +157,7 @@ pub fn execute(history: &mut History, store: &mut Store, words: &[&str]) -> Resu
         }
         "audit" if n == 1 => {
             crate::audit::all(history, store)?;
-            Ok(history.nodes.len().to_string())
+            Ok(history.arena.len().to_string())
         }
         "shared" if n == 1 => Ok(history.text().shared_blocks().to_string()),
         "storage" if n == 1 => {

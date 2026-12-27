@@ -215,3 +215,83 @@ def notifications(suite, tree):
                 print(suite.engine, "single aYc both, successive XYbc, frozen XaYc", exc)
             else:
                 raise AssertionError("frozen ranges survived")
+
+
+def reclaim(suite, tree):
+    initial = "a😀b\r\nc"
+    d = tree(initial)
+    d.mark("range", 6, "R", 1, "L")
+    d.batch([(1, 5, "xy")])
+    d.add("pin keep", 2)
+    d.batch([(1, 2, "π")])
+    d.add("pin other", 3)
+    d.travel()
+    d.batch([(0, 0, "xyz")])
+    d.batch([(0, 1, "z")])
+    d.add("pin temp", 5)
+    d.travel()
+    d.travel()
+    d.reject("prune 4", "pinned", 5)
+    d.add("unpin temp", 5)
+    d.add("prune 4", 2)
+    d.reject("redo 4", "child", 4)
+    d.add("gc", "4 4 4")
+    d.add("audit", 4)
+    d.add("tree", "2 0,0,1,2,-,-")
+    d.add("children", 3)
+    # Check every surviving revision and selection after the rewrite.
+    for id in [0, 1, 2, 3]:
+        while d.current > id:
+            d.travel()
+        if d.current < id:
+            d.travel(id)
+        d.export()
+        if d.marks:
+            d.resolve("range")
+    d.add("goto keep", 2)
+    d.current = 2
+    _, d.text, marks = d.nodes[2]
+    d.marks = marks.copy()
+    d.batch([(0, 1, "A")])
+    d.add("tree", "6 0,0,1,2,-,-,2")
+    d.export()
+    d.add("goto other", 3)
+    d.add("export", "x" + d.nodes[3][1].encode().hex())
+    suite.case(initial, d)
+
+    # Compacting an already retained edit leaves an obsolete root.
+    d = tree("abc")
+    d.batch([(1, 2, "Z")])
+    d.add("compact", 1)
+    d.add("storage", "1 3 3 3 2")
+    d.add("gc", "1 0 2")
+    d.add("storage", "0 3 2 2 2")
+    d.export()
+    d.travel()
+    d.export()
+    suite.case("abc", d)
+
+    # A private temporary splice is superseded within one notification.
+    # Only the middle fragment of the insertion survives publication.
+    f = Family(tree, {"a": "abc"})
+    f.open("a")
+    notify(f, 1, [{"text": "012345"}, ranged(0, 2, ""), ranged(2, 4, "")])
+    f.check("do 1 1 gc", "4 2 2")
+    f.check("do 1 1 audit", 2)
+    f.run(suite)
+
+    initial = "a" * 128
+    d = tree(initial)
+    for byte in ("62", "63"):
+        d.add("replace x61 x" + byte * 512, 65536)
+        d.add("undo", 0)
+    d.reject("edit 0 0 x64", "pool", 131073)
+    d.add("prune 1", 1)
+    d.add("prune 2", 1)
+    d.reject("edit 0 0 x64", "pool", 131073)
+    d.add("gc", "131072 0 1")
+    d.add("edit 0 0 x64", 129)
+    d.add("export", "x" + ("d" + initial).encode().hex())
+    d.add("tree", "3 0,-,-,0")
+    d.add("audit", 2)
+    suite.case(initial, d)

@@ -209,3 +209,19 @@ temporary directory under target. It runs the selected engine with
 `--grant input --grant out --grant threads=1` on the exported bytes and
 compares records with C-locale GNU grep. The example replays the same edit
 prefix against unchanged input to import the response in a second process.
+
+## History reclamation
+
+Use `pin name`, `goto name` and `unpin name` for named checkpoints in a
+single buffer. Names follow mark rules. `prune child` drops a redo subtree
+unless it contains a pin and returns the removed count. The tree retains
+a dash for each removed ID. Later revisions never reuse those IDs.
+Pin, unpin and prune advance a workspace version. Travel advances it on
+a change of current revision. `audit` counts live nodes and `storage` reports
+all allocated revision numbers, including holes.
+
+`gc` traces the remaining revisions and merges intervals per source chunk.
+It rewrites the live intervals, rebuilds roots and returns released insertion
+bytes, retained insertion bytes and live nodes. It leaves versions alone.
+The 128 KiB insertion limit still applies between collections. Stage 9
+checks a retry after filling the pool, partial chunks and retained branches.
