@@ -1,0 +1,80 @@
+// expect: value 13
+// witness: {}
+// One path moves an array in a struct, tuple or box whole and another a part. No path leaves two
+// pieces that Rust drops from right to left, so the shared cleanup is accepted.
+use std::cell::Cell;
+struct Note<'a>(u64, &'a Cell<u64>);
+impl Drop for Note<'_> { fn drop(&mut self) { note(self.1, self.0); } }
+fn note(log: &Cell<u64>, digit: u64) { log.set(log.get() * 10 + digit); }
+fn two(log: &Cell<u64>, from: u64) -> [Note<'_>; 2] { [Note(from, log), Note(from + 1, log)] }
+fn three(log: &Cell<u64>) -> [Note<'_>; 3] { [Note(1, log), Note(2, log), Note(3, log)] }
+struct Row<'a> { items: [Note<'a>; 3] }
+
+fn first(log: &Cell<u64>, part: bool) {
+    let row = Row { items: three(log) };
+    if part { let [one, _, _] = row.items; drop(one); note(log, 7); } else { drop(row); note(log, 8); }
+}
+fn last(log: &Cell<u64>, part: bool) {
+    let row = Box::new(three(log));
+    if part { let [_, _, one] = *row; drop(one); note(log, 7); } else { drop(row); note(log, 8); }
+}
+// Each path leaves another element, but never both.
+fn either(log: &Cell<u64>, path: u64) {
+    let pair = (two(log, 1), Note(4, log));
+    if path == 0 { let [one, _] = pair.0; drop(one); note(log, 7); }
+    else if path == 1 { let [_, one] = pair.0; drop(one); note(log, 8); }
+    else { drop(pair.0); }
+}
+fn nested(log: &Cell<u64>, part: bool) {
+    let rows = ([two(log, 1), two(log, 3)], 0u64);
+    if part { let [[one, _], all] = rows.0; drop(all); drop(one); note(log, 7); } else { drop(rows); note(log, 8); }
+}
+fn in_loop(log: &Cell<u64>, part: bool) {
+    let items = Box::new(two(log, 1));
+    loop {
+        if part { let [one, _] = *items; drop(one); note(log, 7); break; }
+        drop(items);
+        note(log, 8);
+        break;
+    }
+}
+fn in_closure(log: &Cell<u64>, part: bool) {
+    let run = |part: bool| {
+        let row = (two(log, 1), 0u64);
+        if part { let [one, _] = row.0; drop(one); note(log, 7); } else { drop(row); note(log, 8); }
+    };
+    run(part);
+}
+
+fn is(log: &Cell<u64>, wanted: u64) -> u64 { if log.replace(0) == wanted { 1 } else { 0 } }
+pub fn probe() -> u64 {
+    let log = Cell::new(0u64);
+    let mut good = 0u64;
+    first(&log, true);
+    good += is(&log, 1723);
+    first(&log, false);
+    good += is(&log, 1238);
+    last(&log, true);
+    good += is(&log, 3712);
+    last(&log, false);
+    good += is(&log, 1238);
+    either(&log, 0);
+    good += is(&log, 1724);
+    either(&log, 1);
+    good += is(&log, 2814);
+    either(&log, 2);
+    good += is(&log, 124);
+    nested(&log, true);
+    good += is(&log, 34172);
+    nested(&log, false);
+    good += is(&log, 12348);
+    in_loop(&log, true);
+    good += is(&log, 172);
+    in_loop(&log, false);
+    good += is(&log, 128);
+    in_closure(&log, true);
+    good += is(&log, 172);
+    in_closure(&log, false);
+    good += is(&log, 128);
+    good
+}

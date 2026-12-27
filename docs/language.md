@@ -1117,7 +1117,11 @@ At scope exit, elaboration refuses a shared fixed-array cleanup with
 `E_UNSUPPORTED` when one incoming path moves the whole owner and another moves
 only part of it. For a struct, tuple or box, and for
 [an array in one](../tests/conformance/affine_arrays/reject_whole_or_part_field.vva), this applies
-[when the element drops can be seen](../tests/conformance/affine_arrays/reject_whole_or_part_struct.vva). Keep the owner present at shared cleanup or move it wholly on
+[when the element drops can be seen](../tests/conformance/affine_arrays/reject_whole_or_part_struct.vva)
+and some path can leave two pieces of the array that Rust drops from right to left: an
+element that the function moves elsewhere, or a run of elements between those.
+[One piece](../tests/conformance/affine_arrays/whole_or_part_one_piece.vva) is accepted there.
+Keep the owner present at shared cleanup or move it wholly on
 every branch.
 Owned temporaries last through their statement; loop and `if` condition
 temporaries end before the body, branch or exit, including indexed locals and

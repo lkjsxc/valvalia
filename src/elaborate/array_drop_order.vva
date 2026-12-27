@@ -71,6 +71,83 @@ fn mixed_moves(types: &[ir::Type], ty: usize, body: &[ir::Instruction], incoming
     false
 }
 
+fn covers(place: &ir::Place, part: &ir::Place) -> bool {
+    place.local == part.local && part.projections.starts_with(&place.projections)
+}
+
+/// Whether one path to the cleanup leaves all these parts in place.
+fn remain_together(body: &[ir::Instruction], incoming: &[Vec<usize>], cleanup: usize, parts: &[ir::Place]) -> bool {
+    let mut work = incoming[cleanup].clone();
+    let mut seen = vec![false; body.len()];
+    while let Some(at) = work.pop() {
+        if seen[at] { continue; }
+        seen[at] = true;
+        let op = &body[at].op;
+        match op {
+            Op::Read { place, moving: true, .. } | Op::Drop { place } | Op::DropIf { place }
+                if parts.iter().any(|part: &ir::Place| covers(place, part)) => continue,
+            Op::Assign { place, .. } if parts.iter().any(|part: &ir::Place| covers(place, part)) => return true,
+            _ => {}
+        }
+        if at == 0 || super::loan_ends::defined(op) == Some(parts[0].local) { return true; }
+        for before in &incoming[at] { work.push(*before); }
+    }
+    false
+}
+
+/// An array below some place and which of its elements some operation moves, whole or in part.
+struct Holed {
+    place: ir::Place,
+    marked: Vec<bool>,
+}
+
+fn holed_arrays(types: &[ir::Type], ty: usize, body: &[ir::Instruction], part: &ir::Place) -> Vec<Holed> {
+    let mut found: Vec<Holed> = Vec::new();
+    for instruction in body {
+        let Op::Read { place, moving: true, .. } = &instruction.op else { continue; };
+        if !covers(part, place) { continue; }
+        let mut at = part.clone();
+        let mut ty = ty;
+        for step in &place.projections[part.projections.len()..] {
+            ty = match (step, &types[ty].kind) {
+                (ir::Projection::Field(slot), ir::TypeKind::Array { inner, len }) => {
+                    let mut index = 0usize;
+                    while index < found.len() && found[index].place != at { index += 1; }
+                    if index == found.len() { found.push(Holed { place: at.clone(), marked: vec![false; *len] }); }
+                    if *slot < *len { found[index].marked[*slot] = true; }
+                    *inner
+                }
+                (ir::Projection::Field(index), ir::TypeKind::Struct { fields, .. }) => fields[*index].ty,
+                (ir::Projection::Deref, ir::TypeKind::Box { inner }) => *inner,
+                _ => break,
+            };
+            at.projections.push(step.clone());
+        }
+    }
+    found
+}
+
+/// Whether the rest of an array in this part can need another order than an unsplit
+/// drop gives. rustc drops the rest in pieces from right to left: each element that some
+/// operation moves is one, and so is each run of elements between those. An unsplit drop
+/// goes from left to right, which is the same as long as no path leaves two pieces.
+fn needs_order(types: &[ir::Type], ty: usize, body: &[ir::Instruction], incoming: &[Vec<usize>], cleanup: usize, part: &ir::Place) -> bool {
+    for array in holed_arrays(types, ty, body, part) {
+        let mut pieces: Vec<ir::Place> = Vec::new();
+        for slot in 0..array.marked.len() {
+            if slot > 0 && !array.marked[slot] && !array.marked[slot - 1] { continue; }
+            let piece = field(array.place.clone(), slot);
+            if remain_together(body, incoming, cleanup, &[piece.clone()]) { pieces.push(piece); }
+        }
+        for left in 0..pieces.len() {
+            for right in left + 1..pieces.len() {
+                if remain_together(body, incoming, cleanup, &[pieces[left].clone(), pieces[right].clone()]) { return true; }
+            }
+        }
+    }
+    false
+}
+
 /// The parts of a place that some operation moves and that hold an array of which
 /// another operation moves a part. What an enum holds then keeps the ordinary order.
 fn divided(types: &[ir::Type], function: &ir::Function, owner: &ir::Place) -> Vec<ir::Place> {
@@ -149,7 +226,11 @@ pub(super) fn refuse_optional_drop(compiler: &mut Compiler, function: &ir::Funct
         for part in &parts {
             let ty = super::place_type(&compiler.types, function, part).unwrap();
             let bare = part.projections.is_empty() && matches!(compiler.types[ty].kind, ir::TypeKind::Array { .. });
-            if !mixed_moves(&compiler.types, ty, &function.body, &incoming, at, part) || !bare && !shows_order(compiler, ty) { continue; }
+            if !mixed_moves(&compiler.types, ty, &function.body, &incoming, at, part) { continue; }
+            // An array that is a local itself is refused for every such mix: another exit
+            // of the function can need an order that only its own moves would not show.
+            if !bare && (!shows_order(compiler, ty)
+                || !needs_order(&compiler.types, ty, &function.body, &incoming, at, part)) { continue; }
             let instruction = &function.body[at];
             let span = a::Span {
                 file: instruction.file.unwrap_or(function.file),
