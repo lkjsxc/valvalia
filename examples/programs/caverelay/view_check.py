@@ -53,3 +53,33 @@ def views(here, target, compiler, emit, engine, timeout, invoke):
         path.write_text(text)
         main.write_text(main.read_text().replace("drop(plan);", "drop(plan); drop(bytes);"))
         refuse(compiler, main, timeout, "bytes conflicts with shared borrow")
+
+
+def windows(here, target, compiler, emit, engine, timeout, invoke):
+    with TemporaryDirectory(dir=target) as tmp:
+        root = Path(tmp)
+        data = archive(root, invoke)
+        for name in ("pick", "window"):
+            shutil.copy(here / f"fixtures/{name}.vva", root)
+        main = root / "main.vva"
+        text = (here / "fixtures/reader.vva").read_text()
+        main.write_text(text)
+        ir = emit(root)
+        compare(execute(compiler, ir, engine, timeout, data),
+                ["5226", "1000", "5226", "0000", "5226", "0000"])
+        compare(execute(compiler, ir, engine, timeout, ""), [])
+        main.write_text(text.replace("let view = match Window::open(data)",
+                                     "let open = Window::open; let view = match open(data)"))
+        refuse(compiler, main, timeout, "E_SEAL", "in $closure")
+        main.write_text(text.replace("match Window::open(data) { Ok(v) => v, Err(_) => return None }",
+                                     "Window::open(data).ok()?"))
+        refuse(compiler, main, timeout, "E_SEAL", "prelude::ok")
+        main.write_text(text.replace("Some(view.track())", "Some(view.bytes)"))
+        refuse(compiler, main, timeout, "E_SEAL", "Window")
+        main.write_text(text.replace(
+            "fn read(data: &[u8]) -> Option<&[u8]> {",
+            """struct Picker<'a> { take: Box<dyn Fn(&'a [u8]) -> Result<Window<'a>, ()>> }
+fn read<'a>(data: &'a [u8]) -> Option<&'a [u8]> {
+    let picker = Picker { take: Box::new(|d| Window::open(d)) };""").replace(
+            "match Window::open(data)", "match (picker.take)(data)"))
+        refuse(compiler, main, timeout, "E_UNSUPPORTED", "dyn closures returning views")

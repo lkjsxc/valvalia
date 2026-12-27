@@ -1,0 +1,12 @@
+pub sealed struct Window<'a> {
+    pub bytes: &'a [u8],
+}
+
+impl<'a> Window<'a> {
+    pub fn open(data: &'a [u8]) -> Result<Self, ()> {
+        if data.is_empty() { return Err(()); }
+        Ok(Self { bytes: data })
+    }
+
+    pub fn track(&self) -> &'a [u8] { self.bytes }
+}
