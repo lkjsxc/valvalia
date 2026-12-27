@@ -1,3 +1,4 @@
+mod proof;
 mod restart;
 mod heap;
 mod analysis;
@@ -16,7 +17,12 @@ fn run(text: &str) -> Result<String, Error> {
     let f = dimacs::parse(text)?;
     let mut stats = solver::Stats::new();
     let result = solver::solve(&f, &mut stats);
-    let counts = format!(" | {} {} {} {} {}", stats.conflicts, stats.decisions, stats.skipped, stats.restarts, stats.deleted);
+    if result.is_none() { stats.proof.push(Vec::new()); }
+    if !proof::verify(&f, &stats.proof, result.is_none()) {
+        return Ok(String::from("INVALID PROOF"));
+    }
+    let mut counts = format!(" | {} {} {} {} {}", stats.conflicts, stats.decisions, stats.skipped, stats.restarts, stats.deleted);
+    proof::append(&mut counts, &stats.proof);
     match result {
         None => Ok(format!("UNSAT{counts}")),
         Some(model) => {

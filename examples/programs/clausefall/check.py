@@ -51,8 +51,41 @@ def small():
     yield 12, [list(map(int, c.split())) for c in " ".join(raw[2:]).split(" 0")[:-1]]
 
 
+def rup(clauses, trace, unsat, n):
+    base = [set(c) for c in clauses]
+    proof, step = [], set()
+    for lit in map(int, trace.split()):
+        assert abs(lit) <= n
+        if lit:
+            step.add(lit)
+        else:
+            proof.append(step)
+            step = set()
+    assert not step and (bool(proof) and not proof[-1]) == unsat
+    for i, clause in enumerate(proof):
+        assert clause or i == len(proof) - 1
+        false = set(clause)
+        while True:
+            for old in base:
+                remaining = old - false
+                if not remaining:
+                    break
+                if len(remaining) == 1:
+                    neg = -next(iter(remaining))
+                    if neg not in false:
+                        false.add(neg)
+                        break
+            else:
+                raise AssertionError(("not RUP", i, clause))
+            if not remaining:
+                break
+        base.append(clause)
+
+
 def verify(answer, n, clauses, truth):
-    answer, stats = answer.split(" | ")
+    assert answer != "INVALID PROOF", "valvalia rejected proof"
+    answer, stats, trace = answer.split("|")
+    rup(clauses, trace, not truth, n)
     conflicts, decisions, skipped, restarts, deleted = map(int, stats.split())
     if n == 12:
         assert conflicts > 1 and decisions > 0

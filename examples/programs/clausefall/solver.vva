@@ -10,11 +10,12 @@ pub struct Stats {
     pub skipped: usize,
     pub restarts: usize,
     pub deleted: usize,
+    pub proof: Vec<Vec<i32>>,
 }
 
 impl Stats {
     pub fn new() -> Self {
-        Stats { conflicts: 0, decisions: 0, skipped: 0, restarts: 0, deleted: 0 }
+        Stats { conflicts: 0, decisions: 0, skipped: 0, restarts: 0, deleted: 0, proof: Vec::new() }
     }
 }
 
@@ -33,6 +34,7 @@ pub fn solve(f: &Formula, stats: &mut Stats) -> Option<Vec<i32>> {
             stats.skipped += t.limits.len() - cut.jump - 1;
             t.undo(cut.jump, &mut order);
             let unit = cut.clause[0];
+            stats.proof.push(cut.clause.clone());
             let reason = arena.add(cut.clause);
             assert!(t.assign(unit, Some(reason)));
             budget -= 1;
