@@ -147,7 +147,7 @@ impl Space {
     }
 
     pub fn request(&mut self, source: &mut ReadDirectory, dest: &mut Directory, w: &[&str]) -> Result<String, Fault> {
-        if w[0] == "offer" { return crate::offer::write(self, dest, w); }
+        if w[0] == "offer" || w[0] == "moveoffer" { return crate::offer::write(self, dest, w); }
         if w[0] == "lsp" && w.len() == 2 { return crate::lsp::execute(self, source, w[1]); }
         if w[0] == "matches2" && w.len() == 10 { return crate::peer::both(self, source, w); }
         if w[0] == "pair" && w.len() == 11 { return crate::paired::execute(self, w); }

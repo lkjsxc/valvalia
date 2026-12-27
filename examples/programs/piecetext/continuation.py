@@ -306,3 +306,57 @@ pub fn main() {
     f.check("window 1 0 0 4 3", "window order 3", True)
     f.check("window 1 0 0 1 4", "3 x626364")
     f.run(suite)
+
+
+REVIEW = "review.json moved.txt 1 2 1 2 2 1"
+OLD = {"a": "A😀\nkeep\nz", "b": "猫"}
+NEW = {"moved.txt": "X\nkeep\n終", "b": "B😀"}
+
+
+def prepare_move(suite, tree, src, dest):
+    import json
+    from check import positions
+    f = Family(tree, OLD.copy())
+    for i, name in enumerate(OLD, 1):
+        (src / name).write_text(OLD[name])
+        f.open(name)
+        doc = f.docs[i]
+        doc.batch([(0, len(doc.text.encode()), list(NEW.values())[i-1])])
+        f.update(i)
+        doc.travel()
+        f.update(i)
+    f.check("moveoffer taken b 1 2 1", "moveoffer occupied 2", True)
+    f.check("moveoffer unsafe ../b 1 2 1", "moveoffer name 2", True)
+    f.check("moveoffer " + REVIEW, 2)
+    f.check("checkpoint", 1)
+    suite.run(src, dest, script(f.commands), f.expected)
+    assert not (dest / "taken").exists() and not (dest / "unsafe").exists()
+    wire = (dest / "review.json").read_bytes()
+    rename, *changes = json.loads(wire)["documentChanges"]
+    assert rename == {"kind": "rename", "oldUri": "file:///a", "newUri": "file:///moved.txt"}
+    state = {"file:///" + k: (2, v.encode()) for k, v in OLD.items()}
+    assert rename["newUri"] not in state
+    state[rename["newUri"]] = state.pop(rename["oldUri"])
+    for row in changes:
+        text = row["textDocument"]
+        version, raw = state[text["uri"]]
+        assert text["version"] == version
+        table = {p: n for n, p in positions(raw.decode()).items()}
+        last = len(raw)
+        for edit in reversed(row["edits"]):
+            a, b = [table[p["line"], p["character"]] for p in
+                    (edit["range"]["start"], edit["range"]["end"])]
+            assert 0 <= a <= b <= last
+            raw = raw[:a] + edit["newText"].encode() + raw[b:]
+            last = a
+        state[text["uri"]] = version + 1, raw
+    assert state == {"file:///" + k: (3, v.encode()) for k, v in NEW.items()}
+    return f
+
+
+def rename(suite, tree):
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        src, dest = Path(folder) / "input", Path(folder) / "dest"
+        src.mkdir()
+        dest.mkdir()
+        prepare_move(suite, tree, src, dest)

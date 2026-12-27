@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 37
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 37
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 38
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 38
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -566,3 +566,12 @@ construction or retargeting outside declared members.
 A reversed window returns `order END` before calling [width](width.vva).
 The checker requires ordered offsets and enforces the exact difference
 on return. Checkpoint 37 tests a reversed call and a wrong returned width.
+
+## Moving a reviewed document
+
+`moveoffer FILE NEW ID VERSION HEAD [ID VERSION HEAD ...]` emits a
+WorkspaceEdit starting with one RenameFile. The first document's edits
+use its new URI. Other edits use their current URIs. Names in this subset
+are 1–255 ASCII letters, digits, dots, underscores or hyphens, excluding
+`.` and `..`. The target must be free in the open workspace. The JSON
+is capped at 131072 bytes. No source file is renamed by the exporter.
