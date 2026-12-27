@@ -721,6 +721,7 @@ STAGES = (
     'compaction',  # 36
     'retirement',  # 37
     'resumed',  # 38
+    'exhaustion',  # 39
 )
 
 
@@ -738,7 +739,14 @@ def scope(stage, through):
 def inventory():
     assert len(set(SAMPLE + STAGES)) == 3 + len(STAGES)
     full = scope(None, len(STAGES))
-    assert full == SAMPLE + STAGES
+    # Freeze the public checkpoint order independently of the selector.
+    assert full == tuple("""
+        brand-local viewer-boundary brand-foreign
+        replay workspace live history borrowed separate fair journal restart integration
+        cursors ranges paging deliveries epochs gaps filters paired contention cuts
+        limits recording reattach chunks worst inventory identity slices windows policies
+        paused receipts scans sealed obligations compaction retirement resumed exhaustion
+    """.split())
     for n, name in enumerate(STAGES, 1):
         assert scope(n, None) == SAMPLE + (name,)
         assert scope(None, n) == SAMPLE + STAGES[:n]
@@ -886,6 +894,9 @@ def run_case(name, engine):
     elif name == 'resumed':
         from byte_check import resumed
         resumed(engine)
+    elif name == 'exhaustion':
+        from byte_check import exhaustion
+        exhaustion(engine)
     else:
         raise AssertionError(name)
 

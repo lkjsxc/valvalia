@@ -57,6 +57,8 @@ pub fn valid(label: &str) -> bool {
 }
 
 impl Book {
+    pub fn space(&self) -> usize { super::extent::remaining(usize::MAX, self.high) }
+
     pub fn key(&self, i: usize) -> Key { self.keys[i].unwrap() }
 
     pub fn name(&self, i: usize) -> &str {

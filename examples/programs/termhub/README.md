@@ -18,12 +18,12 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 38
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 38
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 39
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 39
 ```
 
 [The check](check.py) accepts either `--through N` for all stages up to N or
-`--stage N` for one stage (1 to 38). Both run three fixed cases first,
+`--stage N` for one stage (1 to 39). Both run three fixed cases first,
 `brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
 selection, including the refusal of an incomplete result set.
 
@@ -123,6 +123,22 @@ selection, including the refusal of an incomplete result set.
 
 25. Load three viewer sockets before the first read. Compare eligible
     batches, actual grants and the longest consecutive wait per slot.
+
+26. Verify the complete case inventory and reject a missing result.
+27. Replace a member at the same count. A deliberately unchecked cursor
+    reads the wrong member's bytes at offset two.
+28. Select across cold and hot frames of two labels at equal offsets.
+29. Page hub frames and Build Mill events through one generic window.
+30. Change one stored filter while another reader retains its offer.
+31. Pause a lazy transfer within one frame and resume across NUL.
+32. Distinguish malformed receipts from expired identities.
+33. Compare two parallel scans and refuse overlapping output slices.
+34. Reject a forged sealed range in the dispatcher.
+35. Check the remaining length at the end, beyond it and at offset one.
+36. Evict frames while a reader holds a reply.
+37. Interrupt retirement and registration at each publication barrier.
+38. Resume independent byte positions across restart and reader reuse.
+39. Issue the last member ID and check exhaustion across restart.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -524,3 +540,8 @@ advancing it. It uses the same bound, gap and data replies as `bytes`.
 Reusing a reader name with a new epoch invalidates an old request.
 Checkpoint 38 reopens two readers mid-transfer. The workspace demo
 acknowledges two bytes, resumes, then tries the prior ID on another label.
+
+`memberspace` reports how many new IDs remain in this store's u64
+counter. The number of vacant session slots separately limits registration.
+Issuing the final ID is allowed. After that, retiring a member frees a
+slot but registration still fails, including after restart.

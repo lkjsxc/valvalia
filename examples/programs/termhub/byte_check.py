@@ -307,3 +307,38 @@ def resumed(engine):
             ledger(validate(path), 3, (2, 'b', 3, 0, 0, 0, 0, b''),
                    (3, 'a', 3, 0, 0, 0, 0, b''))
     print('reader resume across restart and independent reader epoch rollover')
+
+
+def exhaustion(engine):
+    """Fix only the global member high water mark in an otherwise valid seed."""
+    import zlib
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    top = 2**64-1
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        root = Path(d)
+        grant = ['--grant', f'store={root}']
+        path = root/'sealed'
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('memberspace', [f'memberspace {top-4}'])
+        raw = bytearray(validate(path))
+        # Empty delivery history has ten recovery words plus a zero serial.
+        at = 12+11*8
+        assert struct.unpack_from('<QQ', raw, at-8) == (0, 4)
+        struct.pack_into('<Q', raw, at, top-1)
+        struct.pack_into('<I', raw, len(raw)-4, zlib.adler32(raw[12:-4]))
+        path.write_bytes(raw)
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('memberspace', ['memberspace 1'])
+            c.expect('register max peer4', ['registered max 4'])
+            c.expect('member max', [f'memberid max {top} 0 0'])
+            c.expect('memberspace', ['memberspace 0'])
+            c.expect(f'bytes max {top} 0 1', [(f'bytes max {top} 0', b'')])
+            assert members(path)[1]['max'] == top
+            c.expect(f'retireif max {top}', ['retired max 4'])
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('register max peer4', ['reject'])
+            c.expect('member max', ['reject'])
+            c.expect('memberspace', ['memberspace 0'])
+            assert members(path) == (top, dict(build=1, test=2, lint=3, docs=4))
+            c.expect('member docs', ['memberid docs 4 0 0'])
+    print('final u64 member issued, exhausted counter persisted through retirement and restart')
