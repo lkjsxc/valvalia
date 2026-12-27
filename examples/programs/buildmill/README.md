@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 21
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 21
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 22
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 22
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -361,3 +361,15 @@ a local filesystem with coherent advisory locks, atomic rename, durable file
 sync and durable directory sync, and models rollback to the last synced
 directory state. It does not test physical power loss or arbitrary torn
 writes. Malformed ownership evidence always requires inspection.
+
+## Make comparison
+
+Run [makefile.vva](makefile.vva) with input and out on the
+[fixed fixture](fixtures/make). The projection supports copy and join
+without a separator, basename sources and order-only target edges.
+It emits only literal cat recipes. The manifest supplies no commands.
+Use an empty private directory with S_ prefixed source names. The default
+goal selects the complete closure with O_ prefixed output names. The
+checker executes only the fixed fixture using make -rR -j1, compares all
+bytes, restores a changed source timestamp and compares again after -B.
+An ordinary timestamp check can leave the stale bytes in place.

@@ -579,6 +579,48 @@ class Suite:
         self.run(text, reasons=changed)
         assert (self.work / "current").read_bytes() == b"\x00\x01"
 
+    def make(self):
+        self.reset()
+        program = emit(HERE / "makefile.vva", self.root)
+        def export(text):
+            return command("run", program, "--engine", self.engine, "--grant", "input", "--grant", "out",
+                           data=text.encode())
+        text = (HERE / "fixtures/make").read_text()
+        for old, new, error in [("join -", "join 2c", b"error make-recipe 1\n"),
+                                ("left", "a/b", b"error make-source 2\n"),
+                                ("left", "$(X)", b"error path 2\n")]:
+            assert export(text.replace(old, new)) == error
+            self.count += 1
+        root = self.root / "make"
+        root.mkdir()
+        file = export(text)
+        assert file.startswith(b".PHONY: all\n") and b"never" not in file
+        assert file.count(b"\n\tcat --") == 4
+        (root / "Makefile").write_bytes(file)
+        def build(*flags):
+            subprocess.run(["make", "-rR", "-j1", *flags, "all"], cwd=root,
+                           env={"PATH": os.defpath}, timeout=TIMEOUT, check=True, capture_output=True)
+            return {p.name[2:]: p.read_bytes() for p in root.glob("O_*")}
+
+        for name, data in {"left": b"xy", "right": b"\0\xff", "tool": b"1"}.items():
+            self.put(name, data)
+            (root / ("S_" + name)).write_bytes(data)
+        self.run(text)
+        cold = clean(text, snapshot(self.src))[1]
+        assert build() == snapshot(self.active("files")) == cold
+        source = root / "S_left"
+        stamp = source.stat().st_mtime_ns
+        self.put("left", b"xz")
+        source.write_bytes(b"xz")
+        os.utime(source, ns=(stamp, stamp))
+        self.run(text, reasons=dict(x="inputs", y="exact", stamp="exact", pack="inputs"))
+        changed = clean(text, snapshot(self.src))[1]
+        assert build() == cold != changed
+        assert build("-B") == snapshot(self.active("files")) == changed
+        print("make -j1 matched cold closure and forced bytes, timestamp-only run kept xy")
+        self.count += 1
+        self.reset()
+
     def cuts(self):
         import fcntl
         import time
@@ -1267,9 +1309,9 @@ fn barrier(work: &mut Directory, point: u8) {
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 22))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 23))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220, 19: 226, 20: 232, 21: 252}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220, 19: 226, 20: 232, 21: 252, 22: 258}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -1277,6 +1319,8 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 22:
+                suite.make()
             if args.through >= 21:
                 suite.cuts()
             if args.through >= 20:
