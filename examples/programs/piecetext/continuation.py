@@ -126,3 +126,24 @@ def shared(suite, tree):
     doc.batch(edits)
     f.update(1, "stage 1 2 0 1 0 1")
     f.run(suite)
+
+
+def resolvers(suite, tree):
+    f = Family(tree, {"a": "base", "b": "base"})
+    for i, name in enumerate("ab", 1):
+        f.open(name)
+        pick = ["left", "right"][i-1]
+        f.check(f"prefer {i} 0 {pick}", pick)
+        doc = f.docs[i]
+        for word in ("left", "right"):
+            doc.batch([(0, 4, word)])
+            f.update(i)
+            doc.travel()
+            f.update(i)
+    for i, word in enumerate(("left", "right"), 1):
+        f.docs[i].batch([(0, 4, word)])
+        f.update(i, f"merge {i} 4 0 1 2")
+    for i in (2, 1):
+        f.docs[i].travel()
+        f.update(i)
+    f.run(suite)

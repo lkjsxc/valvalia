@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 31
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 31
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 32
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 32
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -543,3 +543,7 @@ beside a Git archive of Span Grep at a67a792b5e8cd623a29c1bf0458aae39fd8f7ab5.
 Run `check.py ENGINE --stage 31` with the pinned object available.
 The adapter needs only stdout. Both consumers order half-open spans by
 start then end and reject intersections. A seam admits an empty insertion.
+
+`prefer ID VERSION left|right|stop` stores a per-document choice for
+`merge ID VERSION BASE LEFT RIGHT`. An explicit final choice overrides it
+for one merge. Preferences last until close or reopen and are never saved.
