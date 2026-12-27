@@ -1,3 +1,4 @@
+mod line_diff;
 mod multi;
 mod archive;
 mod reclaim;

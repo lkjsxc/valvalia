@@ -178,6 +178,12 @@ impl Space {
             "matches" if n == 5 => crate::peer::replace(&mut self.docs[i], source, w),
             "notify" if n >= 4 => crate::change::notify(&mut self.docs[i], w),
             "receive" if n == 4 => crate::change::receive(&mut self.docs[i], source, w[3]),
+            "delta" if n == 4 => crate::line_diff::delta(&self.docs[i], number(w, 3)?),
+            "diff" if n == 5 => {
+                let saved = files::reopen(dest, w[3])?;
+                let prior = saved.slot(self.docs[i].id, number(w, 4)?)?;
+                crate::line_diff::compare(&saved.docs[prior], &self.docs[i])
+            }
             "snap" if n == 3 => self.docs[i].snapshot(),
             "do" if n >= 4 => self.docs[i].run(dest, &w[3..]),
             "copy" if n == 9 => self.copy(i, w),

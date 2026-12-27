@@ -656,55 +656,77 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as temp:
         root = Path(temp)
-        contracts(args.engine, root)
-        suite = Suite(root, args.engine)
-        suite.read()
-        if args.through >= 2:
-            suite.pieces()
-            suite.correction()
-        if args.through >= 3:
-            suite.changes()
-        if args.through >= 4:
-            suite.sharing()
-            suite.compact()
-            suite.integration()
-            suite.seeded()
-            suite.save()
-            suite.examples()
-            suite.limits()
-        if args.through >= 5:
-            suite.large()
-        if args.through >= 6:
-            import family
-            brand = root / "brand"
-            brand.mkdir()
-            twin = (HERE / "brand.txt").read_text()
-            path = brand / "main.vva"
-            path.write_text(twin)
-            invoke("run", emit(brand), "--engine", args.engine)
-            path.write_text(twin.replace("read(&a, local)", "read(&a, foreign)"))
-            diagnostic = invoke("check", path, success=False)
-            assert "main.vva:12:16: E_BRAND foreign arena handle" in diagnostic, diagnostic
-            print(args.engine, diagnostic.splitlines()[0])
-            family.documents(suite, Tree)
-        if args.through >= 7:
-            family.notifications(suite, Tree)
-        if args.through >= 8:
-            import peer
-            peer.check_peer(suite, Tree)
-        if args.through >= 9:
-            family.reclaim(suite, Tree)
-        if args.through >= 10:
-            import restart
-            restart.reopen(suite, Tree)
-        if args.through >= 11:
-            family.multi(suite, Tree)
-        print(f"PASS {args.engine} through {args.through}: {suite.runs} sessions, {suite.rows} replies, complete 1..{args.through}")
+        suite = None
+        complete = 0
+        try:
+            contracts(args.engine, root)
+            suite = Suite(root, args.engine)
+            suite.read()
+            complete = 1
+            if args.through >= 2:
+                suite.pieces()
+                suite.correction()
+                complete = 2
+            if args.through >= 3:
+                suite.changes()
+                complete = 3
+            if args.through >= 4:
+                suite.sharing()
+                suite.compact()
+                suite.integration()
+                suite.seeded()
+                suite.save()
+                suite.examples()
+                suite.limits()
+                complete = 4
+            if args.through >= 5:
+                suite.large()
+                complete = 5
+            if args.through >= 6:
+                import family
+                brand = root / "brand"
+                brand.mkdir()
+                twin = (HERE / "brand.txt").read_text()
+                path = brand / "main.vva"
+                path.write_text(twin)
+                invoke("run", emit(brand), "--engine", args.engine)
+                path.write_text(twin.replace("read(&a, local)", "read(&a, foreign)"))
+                diagnostic = invoke("check", path, success=False)
+                assert "main.vva:12:16: E_BRAND foreign arena handle" in diagnostic, diagnostic
+                print(args.engine, diagnostic.splitlines()[0])
+                family.documents(suite, Tree)
+                complete = 6
+            if args.through >= 7:
+                family.notifications(suite, Tree)
+                complete = 7
+            if args.through >= 8:
+                import peer
+                peer.check_peer(suite, Tree)
+                complete = 8
+            if args.through >= 9:
+                family.reclaim(suite, Tree)
+                complete = 9
+            if args.through >= 10:
+                import restart
+                restart.reopen(suite, Tree)
+                complete = 10
+            if args.through >= 11:
+                family.multi(suite, Tree)
+                complete = 11
+            if args.through >= 12:
+                restart.diff(suite, Tree)
+                complete = 12
+        except Exception as exc:
+            runs, rows = (suite.runs, suite.rows) if suite else (0, 0)
+            print(f"FAILED {args.engine} through {args.through}, completed {complete} stages, "
+                  f"{runs} sessions, {rows} replies, {type(exc).__name__} {exc}", flush=True)
+            raise
+        print(f"PASS {args.engine} through {args.through}: {suite.runs} sessions, {suite.rows} replies, complete 1..{complete}")
 
 
 if __name__ == "__main__":

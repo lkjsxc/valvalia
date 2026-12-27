@@ -154,3 +154,72 @@ def demo(suite, root):
                f"ok {(HERE / 'fixtures/hello.vva').stat().st_size - 3}", "ok 2"])
     suite.run(HERE / "fixtures", out, (HERE / "resume.txt").read_bytes(),
               ["ok 2", "ok 1", "ok 2", "ok 0 0 0 5 x48656c6c6f", "ok 0", "ok x48656c6c6f"])
+
+
+def line_patch(before, after):
+    import re
+    # Independently split whole strings, including a final partial line.
+    def rows(text):
+        return [m[0] for m in re.finditer(r"[^\r\n]*(?:\r\n|\r|\n|$)", text) if m[0]]
+    left, right = rows(before), rows(after)
+    if left == right:
+        return "-"
+    lo, a, b = 0, len(left), len(right)
+    while lo < min(a, b) and left[lo] == right[lo]:
+        lo += 1
+    while min(a, b) > lo and left[a-1] == right[b-1]:
+        a -= 1
+        b -= 1
+    payload = "".join(right[lo:b])
+    assert "".join(left[:lo]) + payload + "".join(left[a:]) == after
+    return f"{lo} {a-lo} {b-lo} x{payload.encode().hex()}"
+
+
+def diff(suite, tree):
+    from check import positions
+    import random
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        root = Path(folder)
+        source, dest = root / "source", root / "dest"
+        source.mkdir()
+        dest.mkdir()
+        base = "x\r\n😀\nz\rtail"
+        files = {"base": base, "empty": "", "final": "abc\n"}
+        for key, text in files.items():
+            (source / key).write_bytes(text.encode())
+        create = ["workspace/1", "open base", "open empty", "open final", "persist saved"]
+        suite.run(source, dest, script(create), ["ok 1", "ok 2", "ok 3", "ok 3"])
+        commands = ["workspace/1", "resume saved", "diff 1 0 saved 1", "diff 1 0 saved 0"]
+        expected = ["ok 3", "err diff version 1", "ok -"]
+        rng = random.Random(422030)
+        for i, initial in enumerate(files.values(), 1):
+            d = tree(initial)
+            for step in range(12):
+                offsets = list(positions(d.text))
+                a, b = sorted(rng.choices(offsets, k=2))
+                text = rng.choice(["", "\r", "\n", "\r\n", "🌲", "u", "界\r\n"])
+                if step == 0 and i == 1:
+                    a, b, text = 3, 7, "😁"
+                if step == 0 and i == 3:
+                    a, b, text = 3, 4, ""
+                if step == 10:
+                    a, b, text = 0, offsets[-1], initial
+                d.batch([(a, b, text)])
+                commands.extend([f"do {i} {step} {d.commands[-1]}", f"diff {i} {step+1} saved 0",
+                                 f"delta {i} {step+1} 0", f"do {i} {step+1} export"])
+                expected.extend([d.expected[-1], "ok " + line_patch(initial, d.text),
+                                 "ok " + line_patch(initial, d.text), "ok x" + d.text.encode().hex()])
+        suite.run(source, dest, script(commands), expected)
+
+        # Two independent stores can assign identical numbers to unequal
+        # bytes. Replacing the on-disk file keeps its length and slot.
+        changed = base.replace("😀", "😁")
+        (source / "base").write_bytes(changed.encode())
+        patch = "ok " + line_patch(base, changed)
+        suite.run(source, dest, script(["workspace/1", "open base", "diff 1 0 saved 0",
+                  "do 1 0 edit 0 1 x59", "do 1 1 undo", "do 1 2 prune 1",
+                  "delta 1 3 1", "do 1 3 gc", "diff 1 3 saved 0", "delta 1 3 0"]),
+                  ["ok 1", patch, f"ok {len(changed.encode())}", "ok 0", "ok 1",
+                   "err delta revision 1", "ok 1 0 1", patch, "ok -"])
+        suite.run(source, dest, script(["workspace/1", "open empty", "diff 1 0 saved 0"]),
+                  ["ok 1", "err diff identity 1"])

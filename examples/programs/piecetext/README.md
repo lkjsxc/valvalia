@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 11
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 11
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 12
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 12
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -292,3 +292,26 @@ Both operations return the new total live byte count. Allocation and
 host traps end a process. These in-memory commands have no disk effects.
 Stage 11 checks stale, invalid and overlapping later edits, wrapper
 reuse and rollback against all open buffers.
+
+## Line diffs
+
+`diff KEY basename oldVersion` compares a live document to the same
+ID and basename at the stated version in an immutable archive. Choose
+an archive from this workspace's history. IDs are local to each workspace.
+The operation compares aligned fragment runs from both ends, finds the
+changed interval and extends it to complete lines, preserving break bytes.
+It emits one replacement hunk, which can include unchanged interior lines.
+It does not compute a minimum edit script. Reading and rebuilding the saved
+archive is separate from computing the incremental change.
+
+The result is a dash for equality or `first removed inserted xHEX`. Starting
+at zero-based physical line `first`, remove `removed` complete lines and
+splice in the decoded bytes, which comprise `inserted` lines. CRLF, LF
+and CR are breaks. A final unterminated line counts. There is no extra
+record after a terminal break. Stage 12 compares each patch and export
+to complete string reassembly after 36 edits against three persisted files.
+
+`delta KEY revision` computes the same patch from a live revision, including
+a revision restored by `resume`. It avoids reloading the archive and skips
+ranges sharing the same chunk and offset without comparing their contents.
+A pruned revision is an error. Chunk identity is only used inside one store.
