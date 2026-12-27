@@ -882,6 +882,11 @@ def resnapshot(suite):
     exercise(suite)
 
 
+def stalled(suite):
+    from stalled import stalled as exercise
+    exercise(suite)
+
+
 SAMPLE = {"2.length", "2.unsettled", "6.packet"}
 CASES = [
     "carry pipeline capacity framing",  # 1
@@ -912,6 +917,7 @@ CASES = [
     "lookup",  # 26
     "inventory",  # 27
     "restart",  # 28
+    "inspect stale",  # 29
 ]
 
 
@@ -965,6 +971,7 @@ STAGES = [
     lookup,
     inventory,
     resnapshot,
+    stalled,
 ]
 
 

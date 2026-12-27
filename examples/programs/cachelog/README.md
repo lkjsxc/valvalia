@@ -571,3 +571,8 @@ bad IDs or wrong streams fail before replacement. Reopen on a sync error.
 Checkpoint 28 kills a test copy before and after rename and compares both
 resumptions against the next cut. This tests process death on a local
 filesystem with atomic rename, file sync and directory sync.
+
+Checkpoint 29 captures three rotated PULL1 replies, stalls readers at
+different cuts and checks every file before and after GET, OBSERVE and
+RECEIPT. Its changed guard accepts any positive version. Only the exact
+wrong GET (1 instead of 2) and the installed stale file count as detection.
