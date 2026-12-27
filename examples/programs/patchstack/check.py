@@ -75,6 +75,56 @@ def mutation(program):
     return emit(clone)
 
 
+class Oracle:
+    """Independent complete trees and action receipts, indexed separately."""
+
+    def __init__(self, test):
+        self.test = test
+        self.trees = [test.fixture()]
+        self.parents = [0]
+        self.descriptions = [b"0 0 init 0\n"]
+        self.branches = {"main": 0}
+        self.actions = {}
+
+    def accept(self, key, request, reply):
+        assert key not in self.actions
+        self.test.expect(request, reply)
+        self.actions[key] = request, reply
+
+    def fork(self, key, name, source="main"):
+        tip = self.branches[source]
+        request = f"fork {source} {tip} {key} {name}\n".encode()
+        self.accept(key, request, f"forked {name} {tip}\n".encode())
+        self.branches[name] = tip
+
+    def change(self, key, branch, tree, patch=b"", operation="commit", source=0):
+        parent = self.branches[branch]
+        rev = len(self.trees)
+        suffix = "" if operation == "commit" else f" {source}"
+        header = f"{operation} {branch} {parent} {key}{suffix}\n".encode()
+        self.accept(key, header + patch, f"written {rev}\n".encode())
+        self.trees.append(tree.copy())
+        self.branches[branch] = rev
+        self.parents.append(parent)
+        self.descriptions.append(f"{rev} {parent} {operation} {source}\n".encode())
+
+    def history(self, branch):
+        rev = self.branches[branch]
+        result = []
+        while True:
+            result.append(self.descriptions[rev])
+            if rev == 0:
+                return b"".join(result)
+            rev = self.parents[rev]
+
+    def verify(self):
+        for rev, tree in enumerate(self.trees):
+            self.test.expect(f"export {rev}\n".encode(), archive(tree))
+        for branch, rev in self.branches.items():
+            self.test.expect(f"tip {branch}\n".encode(), f"tip {rev}\n".encode())
+            self.test.expect(f"log {branch}\n".encode(), self.history(branch))
+
+
 class Test:
     def __init__(self, root, engine):
         self.root = root
@@ -228,10 +278,64 @@ class Test:
         self.expect(b"tip main\n", b"tip 1\n")
 
 
+    def diverge(self):
+        model = Oracle(self)
+        model.fork("f1", "side")
+        model.fork("f2", "clash")
+        base = model.trees[0]
+        changes = [(4, b"e", b"X"), (0, b"a", b"first")]
+        patch = b"".join(record("splice", "a", old, new, pos)
+                         for pos, old, new in changes)
+        patch += record("rename", "nested/copy", b"abcde", dest="moved")
+        patch += record("remove", "empty") + record("create", "created", new=b"hello")
+        main = {"a": splices(base["a"], changes), "moved": b"abcde", "created": b"hello"}
+        model.change("m", "main", main, patch)
+        extra = {"local": b"keep\nthis\nline"}
+        model.change("s", "side", base | extra, record("create", "local", new=extra["local"]))
+        model.change("p", "side", main | extra, operation="pick", source=1)
+        model.change("r", "side", base | extra, operation="revert", source=3)
+        model.change("c", "clash", base | {"a": b"abcd!"},
+                     record("splice", "a", b"e", b"!", 4))
+        return model
+
+    def stage3(self):
+        model = self.diverge()
+        before = walk(self.store)
+        self.expect(b"pick clash 5 fail 1\n", b"error preimage 0\n")
+        self.expect(b"pick main 1 root 0\n", b"error root 0\n")
+        self.expect(b"fork side 4 again main\n", b"error branch-name 0\n")
+        assert before == walk(self.store)
+        self.expect(b"log side moved\n", b"4 3 revert 3\n3 2 pick 1\n")
+        self.expect(b"log main nested/copy\n", b"1 0 commit 0\n")
+        self.expect(b"log side local\n", b"2 0 commit 0\n")
+        self.expect(b"log main local\n", b"")
+        reverse = record("rename", "moved", b"abcde", dest="nested/copy")
+        reverse += record("create", "empty") + record("remove", "created", b"hello")
+        reverse += record("splice", "a", b"first", b"a", 0)
+        reverse += record("splice", "a", b"X", b"e", 8)
+        self.expect(b"inverse 3\n", reverse)
+        self.expect(b"patch 4\n", reverse)
+        self.expect(b"diff 2 4\n", b"")
+        self.expect(b"diff 0 1\n",
+                    record("splice", "a", b"abcde", b"firstbcdX")
+                    + record("remove", "empty") + record("remove", "nested/copy", b"abcde")
+                    + record("create", "created", new=b"hello")
+                    + record("create", "moved", new=b"abcde"))
+        edits = record("splice", "local", b"this", b"another", 5)
+        edits += record("splice", "a", b"b", b"", 1) + record("splice", "a", b"c", b"", 2)
+        model.change("d", "side", model.trees[4] | {"a": b"ade", "local": b"keep\nanother\nline"}, edits)
+        self.expect(b"diff 4 6\n", record("splice", "a", b"abcde", b"ade")
+                    + record("splice", "local", b"this\n", b"another\n", 5))
+        self.expect(b"inverse 6\n", record("splice", "a", b"", b"bc", 1)
+                    + record("splice", "local", b"another", b"this", 5))
+        model.change("undo", "side", model.trees[4], operation="revert", source=6)
+        model.verify()
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 3), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 4), required=True)
     args = cli.parse_args()
     completed = 0
     test = None

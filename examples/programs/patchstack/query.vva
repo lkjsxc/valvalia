@@ -1,0 +1,48 @@
+use crate::error::{Fault, at};
+use crate::revision::{History, Table};
+use crate::{wire, objects, export, edit, branches, log, diff};
+
+fn inspect(history: &History, words: &[String], id: usize) -> Result<Vec<u8>, Fault> {
+    let revision = &history.revisions[id];
+    let tree = Table { files: &revision.files };
+    if words.len() == 2 {
+        if words[0] == "list" || words[0] == "export" {
+            return Ok(export::listing(&tree, words[0] == "export"));
+        }
+        if words[0] == "patch" {
+            return Ok(edit::encode(&revision.edits));
+        }
+        if words[0] == "inverse" {
+            return Ok(edit::encode(&revision.inverse));
+        }
+    }
+    if words.len() == 3 && words[0] == "show" {
+        if let Some(file) = objects::find(&tree, &words[2]) {
+            return Ok(file.data.as_slice().to_vec());
+        }
+        return Err(at("missing-path", id));
+    }
+    if words.len() == 3 && words[0] == "diff" {
+        let other = wire::number(&words[2], history.revisions.len() - 1, 0)?;
+        return Ok(diff::between(&revision.files, &history.revisions[other].files));
+    }
+    Err(at("command", 0))
+}
+
+#[authority()]
+pub fn answer(history: &History, words: &[String]) -> Result<Vec<u8>, Fault> {
+    if words.len() == 2 && words[0] == "tip" {
+        return Ok(format!("tip {}\n", branches::tip(history, &words[1])?).into_bytes());
+    }
+    if words.len() == 2 && words[0] == "log" {
+        return log::log(history, &words[1], "");
+    }
+    if words.len() == 3 && words[0] == "log" {
+        return log::log(history, &words[1], &words[2]);
+    }
+    if words.len() < 2 {
+        return Err(at("command", 0));
+    }
+    let id = wire::number(&words[1], history.revisions.len() - 1, 0)?;
+    inspect(history, words, id)
+}

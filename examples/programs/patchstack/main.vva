@@ -1,3 +1,7 @@
+mod log;
+mod query;
+mod diff;
+mod inverse;
 mod branches;
 mod replay;
 mod edit;
@@ -12,7 +16,7 @@ mod export;
 mod publication;
 
 use error::{Fault, at};
-use revision::Table;
+
 
 fn read(input: &mut Stdin) -> Result<Vec<u8>, Fault> {
     let mut bytes = Vec::new();
@@ -51,7 +55,7 @@ fn serve(source: &mut ReadDirectory, store: &mut Directory, request: &[u8])
         None => return Err(at("missing", 0)),
     };
     let mut history = replay::decode(&bytes)?;
-    if words.len() == 4 && words[0] == "commit" {
+    if words.len() >= 4 && branches::mutation(&words[0]) {
         if let Some(reply) = branches::retry(&history, &words[3], request)? {
             return Ok(reply);
         }
@@ -59,26 +63,7 @@ fn serve(source: &mut ReadDirectory, store: &mut Directory, request: &[u8])
         publication::install(store, replay::encode(&history))?;
         return Ok(history.actions.last().unwrap().reply.clone());
     }
-    if words.len() == 2 && words[0] == "tip" {
-        return Ok(format!("tip {}\n", branches::tip(&history, &words[1])?).into_bytes());
-    }
-    if words.len() < 2 {
-        return Err(at("command", 0));
-    }
-    let id = wire::number(&words[1], history.revisions.len() - 1, 0)?;
-    let tree = Table { files: &history.revisions[id].files };
-    if words.len() == 2 {
-        if words[0] == "list" || words[0] == "export" {
-            return Ok(export::listing(&tree, words[0] == "export"));
-        }
-    }
-    if words.len() == 3 && words[0] == "show" {
-        if let Some(file) = objects::find(&tree, &words[2]) {
-            return Ok(file.data.as_slice().to_vec());
-        }
-        return Err(at("missing-path", 0));
-    }
-    Err(at("command", 0))
+    query::answer(&history, &words)
 }
 
 pub fn main(mut source: ReadDirectory, mut store: Directory, mut input: Stdin, mut out: Stdout) {

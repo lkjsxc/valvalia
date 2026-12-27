@@ -1,0 +1,120 @@
+// Compute the inverse from the actual two trees. The original edit gives
+// coordinates, names and lengths. Only the trees supply the reverse payloads.
+use crate::edit::{self, Edit, CREATE, REMOVE, RENAME, SPLICE};
+use crate::objects::{Entry, find};
+use crate::revision::{Table, Pending};
+use crate::error::{at, Fault};
+use crate::validate;
+
+fn whole(old: &Table, new: &Pending, edit: &Edit) -> Result<Edit, Fault> {
+    let mut reverse = Edit {
+        kind: REMOVE,
+        path: edit.path.clone(),
+        dest: String::new(),
+        offset: 0,
+        before: Vec::new(),
+        after: Vec::new(),
+    };
+    if edit.kind == REMOVE {
+        reverse.kind = CREATE;
+        match find(old, &edit.path) {
+            Some(row) => reverse.after = row.data.as_slice().to_vec(),
+            None => return Err(at("inverse-old", 0)),
+        }
+    } else {
+        if edit.kind == RENAME {
+            reverse.kind = RENAME;
+            reverse.path = edit.dest.clone();
+            reverse.dest = edit.path.clone();
+        }
+        match find(new, &reverse.path) {
+            Some(row) => reverse.before = row.data.as_slice().to_vec(),
+            None => return Err(at("inverse-new", 0)),
+        }
+    }
+    Ok(reverse)
+}
+
+// The gap between successive old ranges is unchanged. Walk across that
+// gap in both files, avoiding a possibly negative unsigned length delta.
+fn splices(old: &Entry, new: &Entry, group: &[&Edit], result: &mut Vec<Edit>)
+    -> Result<(), Fault> {
+    let mut from = 0usize;
+    let mut to = 0usize;
+    let first = result.len();
+    for &item in group {
+        if item.offset < from {
+            return Err(at("inverse-order", from));
+        }
+        let begin = to + (item.offset - from);
+        from = item.offset + item.before.len();
+        to = begin + item.after.len();
+        if to > new.data.len() || from > old.data.len() {
+            return Err(at("inverse-bounds", from));
+        }
+        let remove = &new.data[begin..to];
+        let restore = &old.data[item.offset..from];
+        let count = result.len();
+        // Adjacent deletions collapse onto one insertion coordinate.
+        // A following replacement there belongs to that same inverse.
+        if count > first && result[count - 1].offset == begin {
+            let last = &mut result[count - 1];
+            last.before.extend_from_slice(remove);
+            last.after.extend_from_slice(restore);
+        } else {
+            result.push(Edit {
+                kind: SPLICE,
+                path: old.name.clone(),
+                dest: String::new(),
+                offset: begin,
+                before: remove.to_vec(),
+                after: restore.to_vec(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn reconstruct(files: &[Entry], pending: &Pending, edits: &[Edit]) -> Result<Vec<Edit>, Fault> {
+    let old = Table { files };
+    let mut result = Vec::new();
+    for edit in edits {
+        if edit.kind != SPLICE {
+            result.push(whole(&old, pending, edit)?);
+        }
+    }
+    for row in files {
+        let mut group: Vec<&Edit> = edits.iter()
+            .filter(|edit| edit.kind == SPLICE && edit.path == row.name)
+            .collect();
+        if !group.is_empty() {
+            group.sort_by(|x, y| x.offset.cmp(&y.offset));
+            match find(pending, &row.name) {
+                Some(new) => splices(row, new, &group, &mut result)?,
+                None => return Err(at("inverse-missing", 0)),
+            }
+        }
+    }
+    Ok(result)
+}
+
+#[authority()]
+pub fn checked(files: &[Entry], pending: &Pending, edits: &[Edit])
+    -> Result<Vec<Edit>, Fault> {
+    let inverse = reconstruct(files, pending, edits)?;
+    // Reparse the exact inverse bytes, execute all ordinary preconditions
+    // against the new revision, and demand the complete parent tree back.
+    let bytes = edit::encode(&inverse);
+    let decoded = edit::parse(&bytes, 0)?;
+    let restored = validate::apply(&pending.files, &decoded)?;
+    if restored.files.len() != files.len() {
+        return Err(at("inverse-count", restored.files.len()));
+    }
+    for i in 0..files.len() {
+        let item = &restored.files[i];
+        if item.name != files[i].name || item.data.as_slice() != files[i].data.as_slice() {
+            return Err(at("inverse-result", i));
+        }
+    }
+    Ok(decoded)
+}

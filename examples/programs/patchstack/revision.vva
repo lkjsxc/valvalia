@@ -1,4 +1,5 @@
 use crate::objects::{Entry, Reader};
+use crate::edit::Edit;
 
 pub struct Table<'a> {
     pub files: &'a [Entry],
@@ -20,11 +21,12 @@ impl Reader<Entry> for Pending {
     }
 }
 
-use crate::edit::Edit;
-
 pub struct Revision {
     pub parent: usize,
+    pub operation: String,
+    pub source: usize,
     pub edits: Vec<Edit>,
+    pub inverse: Vec<Edit>,
     pub files: Vec<Entry>,
 }
 
@@ -35,13 +37,26 @@ pub struct Receipt {
     pub result: usize,
 }
 
-pub struct History {
-    pub revisions: Vec<Revision>,
-    pub actions: Vec<Receipt>,
+pub struct Branch {
+    pub name: String,
     pub tip: usize,
 }
 
+pub struct History {
+    pub revisions: Vec<Revision>,
+    pub actions: Vec<Receipt>,
+    pub branches: Vec<Branch>,
+}
+
 pub fn init(files: Vec<Entry>) -> History {
-    let root = Revision { parent: 0, edits: Vec::new(), files };
-    History { revisions: vec![root], actions: Vec::new(), tip: 0 }
+    let root = Revision {
+        parent: 0,
+        operation: "init".to_string(),
+        source: 0,
+        edits: Vec::new(),
+        inverse: Vec::new(),
+        files,
+    };
+    let main = Branch { name: "main".to_string(), tip: 0 };
+    History { revisions: vec![root], actions: Vec::new(), branches: vec![main] }
 }

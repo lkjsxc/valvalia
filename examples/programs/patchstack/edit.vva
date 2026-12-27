@@ -74,3 +74,26 @@ pub fn parse(request: &[u8], start: usize) -> Result<Vec<Edit>, Fault> {
 pub fn touches(edit: &Edit, name: &str) -> bool {
     edit.path.as_str() == name || edit.dest.as_str() == name
 }
+
+// Canonical serialization also makes an inverse independently reviewable.
+pub fn encode(edits: &[Edit]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for edit in edits {
+        let path = edit.path.as_str();
+        let old = edit.before.len();
+        let new = edit.after.len();
+        let header = if edit.kind == CREATE {
+            format!("create {path} {new}\n")
+        } else if edit.kind == REMOVE {
+            format!("remove {path} {old}\n")
+        } else if edit.kind == RENAME {
+            format!("rename {path} {} {old}\n", edit.dest)
+        } else {
+            format!("splice {path} {} {old} {new}\n", edit.offset)
+        };
+        bytes.extend_from_slice(header.as_bytes());
+        bytes.extend_from_slice(&edit.before);
+        bytes.extend_from_slice(&edit.after);
+    }
+    bytes
+}
