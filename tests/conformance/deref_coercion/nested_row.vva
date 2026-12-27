@@ -1,0 +1,15 @@
+// expect: value 8
+// witness: {}
+// Each item is &&str. Only the call to decode needs an &str.
+fn decode(s: &str) -> String { s.to_string() }
+
+pub fn probe() -> usize {
+    let rows: Vec<Vec<&str>> = vec![vec!["A", "BC"], vec!["DEF"]];
+    let mut total = 0usize;
+    for row in rows.iter() {
+        for (column, text) in row.iter().map(|part| decode(part)).enumerate() {
+            total += (column + 1) * text.len();
+        }
+    }
+    total
+}
