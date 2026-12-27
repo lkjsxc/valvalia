@@ -1,0 +1,16 @@
+pub fn main(mut clock: Clock, mut out: Stdout) {
+    let paths = ["a00", "src/lib.h", "generated/cache/index.bin", "x//y/"];
+    for _ in 0..6 {
+        let mut total = 0usize;
+        let start = clock.nanoseconds().unwrap();
+        for _ in 0..64 {
+            for path in &paths {
+                for part in path.split('/') {
+                    total += 1 + part.len() * part.len();
+                }
+            }
+        }
+        let elapsed = clock.nanoseconds().unwrap() - start;
+        out.write(format!("{} {}\n", elapsed, total).as_bytes());
+    }
+}

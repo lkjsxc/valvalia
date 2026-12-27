@@ -148,3 +148,25 @@ def phases(suite, clean):
     argv = frontier(suite, "profile")
     for count in (BASE, BASE * 10):
         timings(suite, argv, f"diamond {4 * count}", diamonds(count), clean)
+
+
+def pattern(text):
+    assert text.count("split('/')") == 1
+    return text.replace("split('/')", 'split("/")')
+
+
+def split_cost(suite):
+    paths = ["a00", "src/lib.h", "generated/cache/index.bin", "x//y/"]
+    expected = 64 * sum(1 + len(p) ** 2 for path in paths for p in path.split("/"))
+    case = (HERE / "fixtures" / "split.vva").read_text()
+    for name, code in (("char", case), ("literal", pattern(case))):
+        source = suite.root / (name + ".vva")
+        source.write_text(code)
+        argv = executable(suite.root, suite.engine, source, "clock", "out")
+        got, seconds, rss = process(suite.root, argv, b"")
+        rows = [list(map(int, line.split())) for line in got.splitlines()]
+        assert len(rows) == 6 and all(row[1:] == [expected] for row in rows), rows
+        ns = [row[0] for row in rows]
+        print(f"{name} wall={seconds:.6f} KiB={rss} answer={expected}", flush=True)
+        summary(f"{name} ns={ns}", [v / 1e9 for v in ns[1:]])
+        suite.passed()

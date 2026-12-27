@@ -712,3 +712,12 @@ fixture. They do not partition the builder's wall time. Checks cover
 decoded name bytes, the complete reachable set, every scheduled ID and
 returned byte counts. Only generated inputs with fewer than 128 targets
 belong here.
+
+### Path components (50)
+
+The [split reduction](fixtures/split.vva) needs clock and out. Compare the
+character delimiter with a borrowed string literal by changing just the
+argument to split. The embedded library's character pattern constructs
+a temporary string for each candidate byte. A string pattern can compare
+the fixed delimiter directly. The driver checks a length score including
+empty components on six passes and reports the last five.
