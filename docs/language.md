@@ -518,8 +518,9 @@ mode. A runtime arithmetic trap becomes a located compile-time error
 when the operation is needed for a dimension. Re-entering
 an active scalar call with the same arguments is a cycle. Each evaluation has
 a compiler work limit of 65,536 interpreter steps and 256 active calls.
-Compilation allows 32 nested dimension dependencies and 256 function
-instances per evaluation. Cycles, exhausted budgets and arithmetic traps
+The compiler follows [dimension dependencies](../tests/fixtures/const_dependencies.vva)
+until the chain ends or a function recurs in the same chain. Each evaluation
+allows 256 function instances. Cycles, exhausted budgets and arithmetic traps
 report `E_CONST_EVAL` at the application.
 Const bodies participate in the frontend layout fingerprint, so even a
 same-width edit to a transitive helper forces fresh elaboration.
