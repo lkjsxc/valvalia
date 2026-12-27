@@ -551,3 +551,11 @@ The driver records the complete RGBA answer, sizes, elapsed seconds and
 Linux wait4 peak KiB. Trial zero warms each size. The interpreter reads
 IR, the native route runs a fresh executable. Both include process
 startup and file I/O. IR and native builds have separate records.
+
+Stage 51 times inflate with Adler verification, row restoration, Adam7
+unpacking and scattering, and packing a crop excluding the outer columns.
+The phase probe takes input, out and clock. The driver supplies width,
+height, repetitions (one byte each) and a zlib stream, under 4096 bytes.
+It compares every phase output in six batches including warmup. The four
+little-endian u64 durations are nanoseconds. Only the native job also
+uses 200 iterations to reduce timer noise.

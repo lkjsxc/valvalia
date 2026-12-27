@@ -2541,6 +2541,66 @@ def scale(run):
             yield str(h)
 
 
+@contextmanager
+def timed_program(run, entry, grants, edit=None):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp)
+        for path in [*HERE.glob("*.vva"), PROBES/entry]:
+            (root/path.name).write_bytes(path.read_bytes())
+        if edit:
+            filename, old, new = edit
+            path = root/filename
+            text = path.read_text()
+            assert text.count(old) == 1
+            path.write_text(text.replace(old, new))
+        flags = [v for g in grants for v in ("--grant", g)]
+        ir = root/"bench.vvair"
+        _, seconds, peak = measure_child([run.compiler, "ir", root/entry, "-o", ir])
+        print("build IR", entry, seconds, peak, flush=True)
+        if run.engine == "native":
+            exe = root/"bench"
+            _, seconds, peak = measure_child([run.compiler, "build", ir, "--no-store", "-o", exe, *flags])
+            print("build ELF", entry, seconds, peak, flush=True)
+            yield [exe]
+        else:
+            yield [run.compiler, "run", ir, "--engine", run.engine, *flags, "--"]
+
+
+def phase_case(cmd, w, h, noisy, count, variant):
+    import random
+    rng = random.Random(29)
+    values = bytes(rng.randrange(3) for _ in range(w*(h if noisy else 1)))
+    pixels = values if noisy else values*h
+    def lines(x0, width):
+        for p in "1234567":
+            for y in range(h):
+                line = [pixels[y*w+x0+x] for x in range(width) if TILE[y%8][x%8] == p]
+                if line:
+                    yield line
+    rows, _ = adam_rows(w, h, 2, 1, [bytes([v]) for v in pixels])
+    stream = zlib.compress(rows)
+    restored = b"".join(pack_row(line, 2)+b"\0" for line in lines(0, w))
+    crop = b"".join(b"\0"+pack_row(line+[0]*(-len(line)%4), 2) for line in lines(1, w-2))
+    answer = rows+restored+pixels+crop
+    data, seconds, peak = measure_child(cmd, bytes([w, h, count])+stream)
+    size = 32+len(answer)
+    assert len(data) == 6*size
+    times = []
+    for i in range(6):
+        assert data[i*size+32:(i+1)*size] == answer
+        times.append(struct.unpack_from("<4Q", data, i*size))
+    print("phases", variant, w, h, noisy, count, len(stream), len(rows), seconds, peak, times, flush=True)
+
+
+def profiles(run):
+    with timed_program(run, "phases.vva", ["input", "out", "clock"]) as cmd:
+        for noisy in (False, True):
+            phase_case(cmd, 13, 4, noisy, 3, "base")
+            if run.engine == "native":
+                phase_case(cmd, 13, 4, noisy, 200, "batch")
+            yield "noise" if noisy else "repeat"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2598,7 +2658,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (scheduled, 1),
           (batches, 2),
           (seams, 2),
-          (scale, 2)]
+          (scale, 2),
+          (profiles, 2)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
