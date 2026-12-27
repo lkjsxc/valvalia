@@ -542,17 +542,21 @@ impl Compiler<'_> {
         self.match_shape(regions, scope, path.args[1], &result)
     }
 
+    /// The shape behind every outer reference of a type. The stored seed cannot
+    /// move a view along in a loop.
+    fn behind_references<'s>(&self, shape: &'s Shape, ty: usize) -> Option<&'s Shape> {
+        let ir::TypeKind::Ref { inner, .. } = self.types[ty].kind else { return Some(shape); };
+        let Shape::View(_, behind) = shape else { return None; };
+        self.behind_references(behind, inner)
+    }
+
     /// The orders that the body of a callable needs between the views it is given,
     /// captured ones too, and those that it returns or writes behind an argument.
     fn returned(&self, regions: &mut Regions, callable: &Shape, actual: usize, arguments: &[Shape], types: &[usize],
         result: &Shape, result_type: usize) -> Option<()> {
-        let mut shape = callable;
+        let shape = self.behind_references(callable, actual)?;
         let mut ty = actual;
-        while let ir::TypeKind::Ref { inner, .. } = self.types[ty].kind {
-            let Shape::View(_, behind) = shape else { return None; };
-            shape = behind;
-            ty = inner;
-        }
+        while let ir::TypeKind::Ref { inner, .. } = self.types[ty].kind { ty = inner; }
         let function = self.closures.called_function(ty)?;
         // The callable gets its environment whole or by reference.
         let borrowed = matches!(self.types[self.functions[function].locals[0].ty].kind, ir::TypeKind::Ref { .. });

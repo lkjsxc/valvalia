@@ -267,7 +267,7 @@ impl Infer<'_, '_, '_> {
         let mut told = environment.clone();
         for parameter in self.source.impls[index].generics.clone() {
             if parameter.lifetime { continue; }
-            let Some(argument) = told.get(&parameter.name).copied() else { continue; };
+            let argument: Variable = match told.get(&parameter.name) { Some(value) => *value, None => continue };
             for bound in self.written_bounds(index, &parameter.name) {
                 for (open, given) in self.told_by_bound(bound, argument, &told)? {
                     let mut next: BTreeMap<String, Variable> = BTreeMap::new();
