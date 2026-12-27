@@ -354,3 +354,7 @@ borrowed_samples two
 borrowed_samples four
 borrowed_samples eight
 issuer_control foreign
+common_budget empty
+common_budget overflow
+common_budget exact
+common_budget peer

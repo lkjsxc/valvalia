@@ -1,0 +1,38 @@
+//! Secondary entry staged beside Build Mill's recipe and error modules.
+mod budget;
+mod recipe;
+mod error;
+
+struct Artifact { data: Vec<u8> }
+impl budget::Measured for Artifact {
+    type Unit = usize;
+    fn measure(&self) -> usize { self.data.len() }
+}
+
+struct Parts<'a> { first: &'a [u8], second: &'a [u8] }
+impl<'a> recipe::Inputs<'a> for Parts<'a> {
+    fn kind(&self) -> u8 { 2 }
+    fn separator(&self) -> &'a [u8] { b"" }
+    fn count(&self) -> usize { 2 }
+    fn part(&self, i: usize) -> &'a [u8] {
+        if i == 0 { self.first } else { self.second }
+    }
+}
+
+fn join(first: &[u8], second: &[u8]) -> Artifact {
+    let job = Parts { first, second };
+    Artifact { data: recipe::evaluate(&job, 1).unwrap() }
+}
+
+pub fn main(mut out: Stdout) {
+    for limit in 0usize..6 {
+        let mut files = budget::Budget::<Artifact>::new(limit);
+        for file in [join(b"", b""), join(b"a", b"b"), join(b"cd", b"e")] {
+            let ok = files.reserve(file);
+            out.write(&[ok as u8, files.used() as u8, files.items().len() as u8]);
+        }
+        for artifact in files.items() {
+            out.write(&artifact.data);
+        }
+    }
+}

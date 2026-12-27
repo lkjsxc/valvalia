@@ -398,3 +398,12 @@ crop.width. A bad discarded row or trailer prevents publication.
 Stage 29 maps packed samples from a borrowed pass row straight into
 the indexed sink. A changed writer that settles on a different draft
 must fail with E_BRAND.
+
+Stage 30 reserves complete chunks including framing after the signature.
+The same [budget](budget.vva) counts bytes of completed Build Mill recipes.
+Run check.py ENGINE --stage 30 --controls with the pinned Build Mill
+commit dc77774c968d35aba175f7cec28a14cb5dccde5a available locally.
+The test archives its sources, LICENSE and NOTICE under target, verifies
+identical library bytes and runs [the second entry](mill_budget.vva)
+with only a stdout grant. Empty artifacts fit even at zero remaining room.
+A failed reservation changes neither used bytes nor accepted item count.

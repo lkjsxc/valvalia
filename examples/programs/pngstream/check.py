@@ -1852,6 +1852,41 @@ def issuer_control(run):
         yield "foreign"
 
 
+def common_budget(run):
+    args, good, _, expected = pair_input()
+    with stage_fixture(run) as (cmd, work):
+        for limit, label in [(8, "empty"), (len(expected)-1, "overflow"), (len(expected), "exact")]:
+            args[3] = limit
+            why = None if limit == len(expected) else f"stage.encoded {len(expected)}"
+            pair_oracle(cmd, work, args, good, expected, why)
+            yield label
+    pin = "dc77774c968d35aba175f7cec28a14cb5dccde5a"
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp).resolve()
+        peer = root/"examples/programs/buildmill"
+        tape = subprocess.check_output(["git", "archive", pin, "examples/programs/buildmill",
+                                        "LICENSE", "NOTICE"], timeout=30)
+        subprocess.run(["tar", "-x", "-C", root], input=tape, check=True, timeout=30)
+        for name in ["budget.vva", "mill_budget.vva"]:
+            with (peer/name).open("xb") as dest:
+                dest.write((HERE/name).read_bytes())
+            assert (peer/name).read_bytes() == (HERE/name).read_bytes()
+        answer = bytearray()
+        for limit in range(6):
+            data, count = b"", 0
+            for item in [b"", b"ab", b"cde"]:
+                fits = len(data+item) <= limit
+                if fits:
+                    data += item
+                    count += 1
+                answer.extend([fits, len(data), count])
+            answer.extend(data)
+        got = subprocess.check_output([run.compiler, "run", peer/"mill_budget.vva",
+                                       "--engine", run.engine, "--grant", "out"], timeout=90)
+        assert got == answer, got
+        yield "peer"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -1888,7 +1923,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (staged_regions, 5), (inventory, 2),
           (live_palette, 7),
           (two_crops, 9),
-          (borrowed_samples, 3)]
+          (borrowed_samples, 3),
+          (common_budget, 4)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

@@ -1,4 +1,5 @@
 //! Re-encode live input and verify staged bytes before publication.
+mod budget;
 mod sink;
 mod region;
 mod checksum;
@@ -23,32 +24,52 @@ mod spool;
 
 use error::{Error, fail};
 
-enum Budget {
+enum Limit {
     Rows(usize),
     Encoded(usize),
     Space(usize),
 }
 
-impl From<Budget> for Error {
-    fn from(limit: Budget) -> Error {
+impl From<Limit> for Error {
+    fn from(limit: Limit) -> Error {
         match limit {
-            Budget::Rows(n) => fail("stage.rows", n),
-            Budget::Encoded(n) => fail("stage.encoded", n),
-            Budget::Space(n) => fail("stage.space", n),
+            Limit::Rows(n) => fail("stage.rows", n),
+            Limit::Encoded(n) => fail("stage.encoded", n),
+            Limit::Space(n) => fail("stage.space", n),
         }
     }
 }
 
-fn check_limits(rows: usize, bytes: usize, retained: usize, encoded: usize,
-                space: usize) -> Result<(), Budget> {
-    if rows > retained {
-        return Err(Budget::Rows(rows));
+struct Chunk { payload: usize }
+
+impl budget::Measured for Chunk {
+    type Unit = usize;
+    fn measure(&self) -> usize { 12 + self.payload }
+}
+
+fn fits(stream: usize, encoded: usize, total: usize) -> bool {
+    if encoded < 8 { return false; }
+    let mut chunks = budget::Budget::<Chunk>::new(encoded - 8);
+    if !chunks.reserve(Chunk { payload: 13 }) { return false; }
+    let mut left = stream;
+    while left > 0 {
+        let payload = left.min(32768);
+        if !chunks.reserve(Chunk { payload }) { return false; }
+        left -= payload;
     }
-    if bytes > encoded {
-        return Err(Budget::Encoded(bytes));
+    chunks.reserve(Chunk { payload: 0 }) && chunks.used() + 8 == total
+}
+
+fn check_limits(rows: usize, stream: usize, bytes: usize, retained: usize, encoded: usize,
+                space: usize) -> Result<(), Limit> {
+    if rows > retained {
+        return Err(Limit::Rows(rows));
+    }
+    if !fits(stream, encoded, bytes) {
+        return Err(Limit::Encoded(bytes));
     }
     if bytes > space {
-        return Err(Budget::Space(bytes));
+        return Err(Limit::Space(bytes));
     }
     Ok(())
 }
@@ -103,9 +124,10 @@ fn prepare(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
     }
     let kind = if source.kind == 3 { 6 } else { source.kind };
     let shape = raw::Layout::scan(area.width, height, kind, source.depth.max(8))?;
-    let format = encode::bounded(zlib::stored_size(shape.filtered), 32768, 270336)?;
+    let stream = zlib::stored_size(shape.filtered);
+    let format = encode::bounded(stream, 32768, 270336)?;
     // Account for the filtered row, two restored rows and the canvas.
-    check_limits(height + 3, format.total, retained, encoded, space)?;
+    check_limits(height + 3, stream, format.total, retained, encoded, space)?;
     let mut output = window::Output::new(plan, areas, palette);
     inflate::read(&mut cursor, &mut output)?;
     cursor.finish()?;
