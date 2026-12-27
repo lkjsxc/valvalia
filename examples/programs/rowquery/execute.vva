@@ -36,7 +36,7 @@ fn arm<S: order::Sorter>(sorter: &mut S, plan: &Plan, split: bool, tables: &[Tab
     let r = &plan.reduction;
     if r.active() {
         let missing = &tables[plan.table].missing;
-        let groups = group::summarize(r, &rows, missing, split)?;
+        let groups = sorter.reduce(r, &rows, missing, split, counts)?;
         counts.groups = groups.len();
         let mut reduced = group::visible(r, &groups, params);
         return finish(sorter, plan, params, &mut reduced, counts, body, remaining);
@@ -53,6 +53,8 @@ pub fn execute<S: order::Sorter>(sorter: &mut S, query: &Prepared, tables: &[Tab
     if let Some(other) = &query.union {
         let mut second = Counts::default();
         arm(sorter, other, query.split, tables, &params[cut..], &mut second, &mut result, budget - counts.visible)?;
+        counts.group_runs += second.group_runs;
+        counts.group_bytes += second.group_bytes;
         counts.union_rows = second.visible;
         counts.visible += second.visible;
     }

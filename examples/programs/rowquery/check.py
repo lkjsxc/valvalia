@@ -134,6 +134,8 @@ def check_frame(case, lines):
         keys.update(("first", "third", "unmatched2", "extra2"))
     if "runs" in counters:
         keys.update(("runs", "bytes"))
+    if "group_runs" in counters:
+        keys.update(("group_runs", "group_bytes"))
     if case.line.startswith("@"):
         keys.add("generation")
     if case.line.split("\t")[2].startswith(":"):
@@ -436,7 +438,7 @@ def emit(source, dest):
 def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 13), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -472,6 +474,9 @@ def main(progress):
             peer.workbook(suite, opt.engine, command, more.snapshot)
         if opt.through >= 11:
             more.unions(suite)
+        if opt.through >= 12:
+            outside, data = more.external(suite)
+            reconciliation = more.reconcile(suite)
         progress["expected"] = len(suite.cases) + len(small)
         print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames, "
               f"{len(small)} threads=2 frames, authority pair, mutant={opt.through >= 2}, "
@@ -491,6 +496,9 @@ def main(progress):
             more.wrong_counts(HERE, root, opt.engine, counts, emit, run)
         if opt.through >= 8:
             more.spills(HERE, root, opt.engine, pages, emit, command, check_frame)
+        if opt.through >= 12:
+            more.external_check(root, opt.engine, outside, data, command, check_frame)
+            more.reconcile_check(root, opt.engine, reconciliation, command, check_frame)
         print(f"complete {progress['frames']}/{progress['expected']} frames, "
               f"{len(small)} with threads=2, authority pair, mutant={opt.through >= 2}, "
               f"views={bool(small)}")

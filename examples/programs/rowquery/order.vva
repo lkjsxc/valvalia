@@ -22,7 +22,14 @@ use crate::error::Error;
 use crate::plan::Plan;
 use crate::explain::Counts;
 
+use crate::group::{self, Group};
+use crate::plan::Reduction;
+
 pub trait Sorter {
+    fn reduce<'a>(&mut self, r: &Reduction, rows: &Rows<'a>, missing: &'a Cell, split: bool, counts: &mut Counts) -> Result<Vec<Group<'a>>, Error> {
+        group::summarize(r, rows, missing, split)
+    }
+
     fn page(&mut self, rows: &Rows, plan: &Plan, counts: &mut Counts) -> Result<Vec<usize>, Error>;
 }
 

@@ -6,6 +6,8 @@ use crate::prepare::Prepared;
 #[derive(Default)]
 pub struct Counts {
     pub union_rows: usize,
+    pub group_runs: usize,
+    pub group_bytes: usize,
     pub runs: usize,
     pub spilled: usize,
     pub steps: usize,
@@ -68,6 +70,9 @@ pub fn footer(query: &Prepared, c: &Counts, reused: bool) -> String {
     s.push_str(&format!("\tgroups={}\tvisible={}", c.groups, c.visible));
     if query.union.is_some() {
         s.push_str(&format!("\tunion_rows={}", c.union_rows));
+    }
+    if c.group_runs != 0 {
+        s.push_str(&format!("\tgroup_runs={}\tgroup_bytes={}", c.group_runs, c.group_bytes));
     }
     if c.runs != 0 {
         s.push_str(&format!("\truns={}\tbytes={}", c.runs, c.spilled));

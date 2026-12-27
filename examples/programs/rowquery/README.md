@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 11
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 11
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 12
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 12
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -130,7 +130,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–11. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–12. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -246,3 +246,21 @@ duplicates in arm order and rejects a combined count above 256 before
 publication. The explanation describes the first arm's operators,
 `union_rows` gives the second arm's contribution, and `visible` and
 `emitted` count the compound result.
+
+## External grouping
+
+The spill entry also sorts the filtered ordinals by grouping keys
+when there are more rows than the run size and every measure is a count.
+Group keys compare in binary order, with NULLs equal. The merge keeps
+distinct sets for one group at a time, releases them at each boundary
+and orders completed groups by their first input ordinal before HAVING.
+`group_runs` and `group_bytes` account separately for that file.
+Output groups, the largest group's distinct keys, input rows and one
+cursor per run remain resident. A run size bounds the sort buffer only.
+SUM and extrema retain their ordered in-memory reductions.
+
+The cumulative check also reruns a named three-table reconciliation over
+two generations. Each has 160 facts in a file above 65,536 bytes. Each
+join result has 224 rows, grouped using seven runs of 32 ordinals (448
+bytes written). The number of distinct versions changes from five to six
+in all five teams. The counts of non-NULL matches stay the same.

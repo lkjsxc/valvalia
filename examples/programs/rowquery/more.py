@@ -312,3 +312,109 @@ def unions(s):
     assert case.rows == expected
     case.ordered = True
     case.meta = dict(union_rows="2", visible="4", emitted="4")
+
+
+def external(s):
+    data = [(k, v) for v in ("x", None, "旅", "x", "", None) for k in (2, None, 1, 3)]
+    s.dataset("outside", Facts=("k:i64 v:text", data))
+    start = len(s.cases)
+    for sql in [
+        "select k,count(distinct v) as n,count(v) from Facts group by k order by k",
+        "select k,v,count(*) from Facts group by k,v order by v desc,k",
+        "select k,count(distinct v) as n from Facts group by k having n>1 order by k limit 2 offset 1",
+        "select k,count(distinct v) as n from Facts group by k order by n",
+    ]:
+        s.query("outside", sql, "split-scan", ordered=not sql.endswith("by n"))
+    return s.cases[start:], data
+
+
+def external_check(root, engine, batch, data, command, check_frame):
+    import sqlite3
+    # Cross-check the first SQLite answers with an independently populated
+    # database using a different insertion sequence and the same multiset.
+    db = sqlite3.connect(":memory:")
+    db.execute("create table Facts(k integer,v text)")
+    db.executemany("insert into Facts values(?,?)", reversed(data))
+    for c in batch:
+        rows = list(db.execute(c.line.split("\t")[2]))
+        def typed(v):
+            return "n" if v is None else ("i" if isinstance(v, int) else "t") + str(v)
+        oracle = [tuple(map(typed, row)) for row in rows]
+        if c.ordered:
+            assert oracle == c.rows
+        else:
+            assert sorted(oracle) == sorted(c.rows)
+            c.rows = [(typed(k), "i3") for k in dict.fromkeys(k for k, _ in data)]
+            c.ordered = True
+    for size in (1, 3):
+        for width in (1, 2):
+            before = snapshot(root)
+            raw = command("run", root / "spill.vvair", "--engine", engine, "--grant", f"tables={root}",
+                          "--grant", "input", "--grant", "out", "--grant", f"threads={width}",
+                          "--grant", "scratch", "--grant", "options", "--", str(size),
+                          stdin="".join(c.line + "\n" for c in batch))
+            assert before == snapshot(root)
+            lines = iter(raw.rstrip("\n").split("\n"))
+            for c in batch:
+                check_frame(c, lines)
+            assert next(lines, None) is None
+            reports = [line for line in raw.splitlines() if line.startswith("E\t")]
+            for report, groups in zip(reports, (4, 16, 4, 4), strict=True):
+                assert f"\tgroup_runs={24//size}\tgroup_bytes=48\t" in report, report
+                assert f"\truns={(groups+size-1)//size}\tbytes={groups*2}\t" in report, report
+    print("complete 16/16 external group frames, two SQLite loads, widths 1/2, run sizes 1/3")
+
+
+def reconcile(s):
+    """The same named plan across immutable generations of a larger export."""
+    import shutil
+    sql = ("select f.team,count(distinct r.version) as n,count(r.version) as matched "
+           "from Facts f left join Vendors v on f.vendor=v.id left join Releases r on v.id=r.vendor "
+           "group by f.team order by f.team")
+    batch = []
+    for generation in [0, 1]:
+        name = f"export{generation}"
+        facts = [(i % 5, None if i % 17 == 0 else i % 7, "é" * 208) for i in range(160)]
+        vendors = [(i,) for i in range(6 - generation)]
+        releases = [(i, str(i + generation)) for i in range(5)]
+        releases.extend([(0, "0"), (1, None), (0, "0"), (None, "ghost")])
+        s.dataset(name, Facts=("team:i64 vendor:i64 notes:text", facts), Vendors=("id:i64", vendors),
+                  Releases=("vendor:i64 version:text", releases))
+        assert (s.root / name / "Facts.csv").stat().st_size > 65536
+        catalog = s.root / f"event{generation}"
+        catalog.mkdir()
+        (catalog / "CURRENT").write_text(name)
+        shutil.copytree(s.root / name, catalog / name)
+        mode = "large-split-hash+hash"
+        s.query(name, sql, mode, True)
+        case = s.cases.pop()
+        statement = ":report " + sql if generation == 0 else ":report"
+        case.line = f"@{catalog.name}\t{mode}\t{statement}"
+        first_miss = second_miss = extra = joined = 0
+        for _, key, _ in facts:
+            exists = (key,) in vendors
+            first_miss += not exists
+            hits = sum(exists and k == key for k, _ in releases)
+            second_miss += not hits
+            extra += max(0, hits - 1)
+            joined += max(1, hits)
+        case.meta = dict(statement="report", generation=catalog.name + "/" + name,
+                         reuse=str(generation), first="160", unmatched=str(first_miss),
+                         unmatched2=str(second_miss), extra2=str(extra), joined=str(joined),
+                         group_runs=str((joined + 31) // 32), group_bytes=str(joined * 2))
+        batch.append(case)
+    assert batch[0].rows != batch[1].rows
+    return batch
+
+
+def reconcile_check(root, engine, batch, command, check_frame):
+    before = snapshot(root)
+    raw = command("run", root / "spill.vvair", "--engine", engine, "--grant", f"tables={root}",
+                  "--grant", "input", "--grant", "out", "--grant", "threads=2",
+                  "--grant", "scratch", "--grant", "options", "--", "32",
+                  stdin="".join(c.line + "\n" for c in batch))
+    lines = iter(raw.rstrip("\n").split("\n"))
+    for c in batch:
+        check_frame(c, lines)
+    assert next(lines, None) is None and before == snapshot(root)
+    print("complete 2/2 replaced 160-row exports, grouped three-way join with 32-row runs")

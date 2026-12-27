@@ -11,10 +11,10 @@ use crate::expr;
 pub struct Group<'a> {
     sample: Vec<&'a Cell>,
     totals: Vec<Cell>,
-    sets: Vec<HashSet<Key<'a>>>,
+    pub sets: Vec<HashSet<Key<'a>>>,
 }
 
-fn start<'a>(r: &Reduction, row: &[&'a Cell]) -> Group<'a> {
+pub fn start<'a>(r: &Reduction, row: &[&'a Cell]) -> Group<'a> {
     let mut sample: Vec<&Cell> = Vec::new();
     for field in row { sample.push(*field); }
     let mut totals: Vec<Cell> = Vec::new();
@@ -70,7 +70,7 @@ fn pair<'a>(keys: &[usize], row: &[&'a Cell], missing: &'a Cell) -> Pair<'a> {
     (key(a), key(b))
 }
 
-fn accumulate<'a>(measures: &[Measure], group: &mut Group<'a>, row: &[&'a Cell], bytes: &mut usize) -> Result<(), Error> {
+pub fn accumulate<'a>(measures: &[Measure], group: &mut Group<'a>, row: &[&'a Cell], bytes: &mut usize) -> Result<(), Error> {
     for i in 0..measures.len() {
         let m = &measures[i];
         let input = row[m.column];

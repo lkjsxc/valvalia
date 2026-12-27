@@ -63,22 +63,79 @@ fn merge(file: &mut File, cursors: &mut Vec<Cursor>, rows: &Rows, keys: &[SortKe
     for cursor in &mut *cursors { advance(file, cursor)?; }
     let mut seen = 0usize;
     while !cursors.is_empty() && page.len() < limit {
-        let mut best = 0usize;
-        for i in 1..cursors.len() {
-            if order::before(rows, keys, cursors[i].head, cursors[best].head) { best = i; }
-        }
-        if seen >= offset { page.push(cursors[best].head); }
+        let id = next(file, cursors, rows, keys)?;
+        if seen >= offset { page.push(id); }
         seen += 1;
-        if cursors[best].next == cursors[best].end {
-            cursors.swap_remove(best);
-        } else {
-            advance(file, &mut cursors[best])?;
-        }
     }
     Ok(page)
 }
 
+fn next(file: &mut File, cursors: &mut Vec<Cursor>, rows: &Rows, keys: &[SortKey]) -> Result<usize, Error> {
+    let mut best = 0usize;
+    for i in 1..cursors.len() {
+        if order::before(rows, keys, cursors[i].head, cursors[best].head) { best = i; }
+    }
+    let id = cursors[best].head;
+    if cursors[best].next == cursors[best].end {
+        cursors.swap_remove(best);
+    } else {
+        advance(file, &mut cursors[best])?;
+    }
+    Ok(id)
+}
+
+use crate::group::{self, Group};
+use crate::plan::Reduction;
+use crate::value::Cell;
+use crate::parse::{SUM, MIN, MAX};
+
+// Only the active key needs a distinct set. Final rows retain their
+// aggregates and first ordinal so stable ties follow the input order.
+fn fold<'a>(file: &mut File, cursors: &mut Vec<Cursor>, rows: &Rows<'a>, keys: &[SortKey], r: &Reduction) -> Result<Vec<Group<'a>>, Error> {
+    for cursor in &mut *cursors { advance(file, cursor)?; }
+    let mut done: Vec<(usize, Group)> = Vec::new();
+    let mut first = next(file, cursors, rows, keys)?;
+    let mut active = group::start(r, &rows[first]);
+    let mut bytes = 0usize;
+    group::accumulate(&r.measures, &mut active, &rows[first], &mut bytes)?;
+    while !cursors.is_empty() {
+        let id = next(file, cursors, rows, keys)?;
+        if order::compare(&rows[first], &rows[id], keys) != 0 {
+            active.sets.clear();
+            done.push((first, active));
+            first = id;
+            active = group::start(r, &rows[id]);
+        }
+        group::accumulate(&r.measures, &mut active, &rows[id], &mut bytes)?;
+    }
+    active.sets.clear();
+    done.push((first, active));
+    done.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut groups: Vec<Group> = Vec::new();
+    for (_, group) in done { groups.push(group); }
+    Ok(groups)
+}
+
 impl Sorter for External {
+    fn reduce<'a>(&mut self, r: &Reduction, rows: &Rows<'a>, missing: &'a Cell, split: bool, counts: &mut Counts) -> Result<Vec<Group<'a>>, Error> {
+        let mut external = !r.groups.is_empty() && rows.len() > self.size;
+        for m in &r.measures {
+            if m.function == SUM || m.function == MIN || m.function == MAX { external = false; }
+        }
+        if !external { return group::summarize(r, rows, missing, split); }
+        let mut keys: Vec<SortKey> = Vec::new();
+        for slot in &r.groups { keys.push(SortKey { slot: *slot, desc: false }); }
+        let mut file = match self.scratch.temporary_file() {
+            Ok(f) => f,
+            Err(_) => return Err(fail("temporary", 0)),
+        };
+        let mut cursors = write_runs(&mut file, rows, &keys, self.size)?;
+        counts.group_runs = cursors.len();
+        counts.group_bytes = rows.len() * 2;
+        fold(&mut file, &mut cursors, rows, &keys, r)
+    }
+
+
     fn page(&mut self, rows: &Rows, plan: &Plan, counts: &mut Counts) -> Result<Vec<usize>, Error> {
         if rows.len() <= self.size || plan.keys.is_empty() {
             return order::Memory {}.page(rows, plan, counts);
