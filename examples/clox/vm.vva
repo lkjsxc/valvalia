@@ -1,0 +1,338 @@
+//! Bytecode execution, including the guest call stack and runtime diagnostics.
+use crate::compiler::{Constant, Program, CLOCK, INIT};
+use crate::heap::{Frame, Heap, Key, Object, Table, Value};
+use crate::op;
+
+struct Vm {
+    program: Program,
+    heap: Heap,
+    next_frame: usize,
+    output: String,
+    origin: usize,
+}
+
+pub fn run(program: Program, stress: bool, clock: &mut Clock) -> (String, String) {
+    let mut vm = Vm {
+        program, heap: Heap::new(stress), next_frame: 0, output: String::new(),
+        origin: clock.nanoseconds().unwrap(),
+    };
+    vm.heap.globals.insert(CLOCK, Value::Native);
+    let script = vm.heap.allocate(Object::Closure(0, Vec::new()));
+    vm.heap.stack.push(Value::Object(script));
+    vm.call(script, 0).unwrap();
+    let mut errors = String::new();
+    if let Err(message) = vm.execute(clock) {
+        errors.push_str(&message);
+        errors.push('\n');
+        while let Some(frame) = vm.heap.frames.pop() {
+            let function = &vm.program.functions[frame.function];
+            let line = function.lines[frame.ip - 1];
+            errors.push_str(&format!("[line {}] in ", line));
+            if frame.function == 0 { errors.push_str("script\n"); }
+            else { errors.push_str(&vm.program.names[function.name]); errors.push_str("()\n"); }
+        }
+    }
+    (vm.output, errors)
+}
+
+fn arity(expected: usize, got: usize) -> String {
+    format!("Expected {} arguments but got {}.", expected, got)
+}
+
+impl Vm {
+    fn frame(&self) -> Frame { *self.heap.frames.last().unwrap() }
+    fn byte(&mut self) -> u8 {
+        let frame = self.heap.frames.last_mut().unwrap();
+        let b = self.program.functions[frame.function].code[frame.ip];
+        frame.ip += 1;
+        b
+    }
+    fn constant(&mut self) -> Constant {
+        let index = self.byte() as usize;
+        self.program.functions[self.frame().function].constants[index]
+    }
+    fn name(&mut self) -> usize {
+        match self.constant() { Constant::Text(id) => id, _ => unreachable!() }
+    }
+    fn pop(&mut self) -> Value { self.heap.stack.pop().unwrap() }
+    fn peek(&self, distance: usize) -> Value {
+        self.heap.stack[self.heap.stack.len() - 1 - distance]
+    }
+    fn upvalue(&self, slot: usize) -> Key {
+        match self.heap.get(self.frame().closure) {
+            Object::Closure(_, cells) => cells[slot],
+            _ => unreachable!(),
+        }
+    }
+    fn closure(&mut self) {
+        let function = match self.constant() {
+            Constant::Function(f) => f, _ => unreachable!(),
+        };
+        let frame = self.frame();
+        let key = self.heap.allocate(Object::Closure(function, Vec::new()));
+        self.heap.stack.push(Value::Object(key));
+        for _ in 0..self.program.functions[function].upvalues {
+            let local = self.byte() != 0;
+            let index = self.byte() as usize;
+            let cell = if local { self.heap.capture(frame.id, frame.base + index) }
+                else { self.upvalue(index) };
+            if let Object::Closure(_, cells) = self.heap.edit(key) { cells.push(cell); }
+        }
+    }
+    fn function(&self, closure: Key) -> usize {
+        match self.heap.get(closure) { Object::Closure(f, _) => *f, _ => unreachable!() }
+    }
+    fn call(&mut self, closure: Key, count: usize) -> Result<(), String> {
+        let function = self.function(closure);
+        let expected = self.program.functions[function].arity;
+        if expected != count { return Err(arity(expected, count)); }
+        if self.heap.frames.len() == 64 { return Err(String::from("Stack overflow.")); }
+        let base = self.heap.stack.len() - count - 1;
+        self.next_frame += 1;
+        self.heap.frames.push(Frame { id: self.next_frame, closure, function, ip: 0, base });
+        Ok(())
+    }
+    fn call_value(&mut self, count: usize, clock: &mut Clock) -> Result<(), String> {
+        let base = self.heap.stack.len() - count - 1;
+        match self.heap.stack[base] {
+            Value::Object(key) => match self.heap.get(key) {
+                Object::Closure(_, _) => return self.call(key, count),
+                Object::Bound(receiver, method) => {
+                    let pair = (*receiver, *method);
+                    self.heap.stack[base] = Value::Object(pair.0);
+                    return self.call(pair.1, count);
+                }
+                Object::Class(_, methods) => {
+                    let init = methods.get(&INIT).copied();
+                    let instance = self.heap.allocate(Object::Instance(key, Table::new()));
+                    self.heap.stack[base] = Value::Object(instance);
+                    if let Some(method) = init { return self.call(method.key(), count); }
+                    if count != 0 { return Err(arity(0, count)); }
+                    return Ok(());
+                }
+                _ => {}
+            }
+            Value::Native => {
+                let elapsed = clock.nanoseconds().unwrap() - self.origin;
+                self.heap.stack.truncate(base);
+                self.heap.stack.push(Value::Number(elapsed as f64 / 1_000_000_000.0));
+                return Ok(());
+            }
+            _ => {}
+        }
+        Err(String::from("Can only call functions and classes."))
+    }
+    fn property(&mut self, code: u8, clock: &mut Clock) -> Result<(), String> {
+        let name = self.name();
+        let invoke = code == op::INVOKE || code == op::SUPER_INVOKE;
+        let count = if invoke { self.byte() as usize } else { 0 };
+        let class = if code == op::GET_SUPER || code == op::SUPER_INVOKE {
+            self.pop().key()
+        } else {
+            let message = if invoke { "Only instances have methods." }
+                else { "Only instances have properties." };
+            let Value::Object(key) = self.peek(count) else { return Err(String::from(message)); };
+            let Object::Instance(class, fields) = self.heap.get(key) else {
+                return Err(String::from(message));
+            };
+            if let Some(field) = fields.get(&name) {
+                let index = self.heap.stack.len() - 1 - count;
+                self.heap.stack[index] = *field;
+                if invoke { return self.call_value(count, clock); }
+                return Ok(());
+            }
+            *class
+        };
+        let method = match self.heap.get(class) {
+            Object::Class(_, methods) => methods.get(&name).copied(),
+            _ => unreachable!(),
+        };
+        let Some(method) = method else {
+            return Err(format!("Undefined property '{}'.", self.program.names[name]));
+        };
+        if invoke { return self.call(method.key(), count); }
+        let receiver = self.pop().key();
+        let bound = self.heap.allocate(Object::Bound(receiver, method.key()));
+        self.heap.stack.push(Value::Object(bound));
+        Ok(())
+    }
+    fn print(&mut self, value: Value) {
+        match value {
+            Value::Nil => self.output.push_str("nil"),
+            Value::Bool(b) => self.output.push_str(if b { "true" } else { "false" }),
+            Value::Number(n) => self.output.push_str(&crate::number::display(n)),
+            Value::Native => self.output.push_str("<native fn>"),
+            Value::Object(k) => match self.heap.get(k) {
+                Object::Text(text) => self.output.push_str(text),
+                Object::Closure(_, _) | Object::Bound(_, _) => {
+                    let key = match self.heap.get(k) { Object::Bound(_, m) => *m, _ => k };
+                    let name = self.program.functions[self.function(key)].name;
+                    self.output.push_str(&format!("<fn {}>", self.program.names[name]));
+                }
+                Object::Class(name, _) => self.output.push_str(&self.program.names[*name]),
+                Object::Instance(class, _) => {
+                    if let Object::Class(name, _) = self.heap.get(*class) {
+                        self.output.push_str(&self.program.names[*name]);
+                        self.output.push_str(" instance");
+                    }
+                }
+                Object::Upvalue(_) => unreachable!(),
+            }
+        }
+        self.output.push('\n');
+    }
+    fn binary(&mut self, code: u8) -> Result<Value, String> {
+        let right = self.pop();
+        let left = self.pop();
+        if let (Value::Object(a), Value::Object(b)) = (left, right) {
+            if let (Object::Text(x), Object::Text(y)) = (self.heap.get(a), self.heap.get(b)) {
+                if code == op::EQUAL { return Ok(Value::Bool(x == y)); }
+                if code == op::ADD {
+                    let mut joined = x.clone();
+                    joined.push_str(y);
+                    return Ok(Value::Object(self.heap.allocate(Object::Text(joined))));
+                }
+            }
+        }
+        if code == op::EQUAL { return Ok(Value::Bool(left == right)); }
+        if let (Value::Number(a), Value::Number(b)) = (left, right) {
+            return Ok(match code {
+                op::ADD => Value::Number(a + b), op::SUBTRACT => Value::Number(a - b),
+                op::MULTIPLY => Value::Number(a * b), op::DIVIDE => Value::Number(a / b),
+                op::LESS => Value::Bool(a < b), op::GREATER => Value::Bool(a > b),
+                _ => unreachable!(),
+            });
+        }
+        if code == op::ADD { Err(String::from("Operands must be two numbers or two strings.")) }
+        else { Err(String::from("Operands must be numbers.")) }
+    }
+    fn execute(&mut self, clock: &mut Clock) -> Result<(), String> {
+        loop {
+            let code = self.byte();
+            match code {
+                op::CONSTANT => {
+                    let value = match self.constant() {
+                        Constant::Number(n) => Value::Number(n),
+                        Constant::Text(id) => {
+                            let text = self.program.names[id].clone();
+                            Value::Object(self.heap.allocate(Object::Text(text)))
+                        }
+                        Constant::Function(_) => unreachable!(),
+                    };
+                    self.heap.stack.push(value);
+                }
+                op::NIL => self.heap.stack.push(Value::Nil),
+                op::FALSE | op::TRUE => self.heap.stack.push(Value::Bool(code == op::TRUE)),
+                op::POP => { self.pop(); }
+                op::GET_LOCAL | op::SET_LOCAL => {
+                    let index = self.frame().base + self.byte() as usize;
+                    if code == op::GET_LOCAL { self.heap.stack.push(self.heap.stack[index]); }
+                    else { self.heap.stack[index] = self.peek(0); }
+                }
+                op::DEFINE_GLOBAL => {
+                    let name = self.name();
+                    let value = self.pop();
+                    self.heap.globals.insert(name, value);
+                }
+                op::GET_GLOBAL | op::SET_GLOBAL => {
+                    let name = self.name();
+                    let Some(value) = self.heap.globals.get(&name).copied() else {
+                        return Err(format!("Undefined variable '{}'.", self.program.names[name]));
+                    };
+                    if code == op::GET_GLOBAL { self.heap.stack.push(value); }
+                    else { let v = self.peek(0); self.heap.globals.insert(name, v); }
+                }
+                op::GET_UPVALUE | op::SET_UPVALUE => {
+                    let slot = self.byte() as usize;
+                    let cell = self.upvalue(slot);
+                    if code == op::GET_UPVALUE {
+                        let v = self.heap.read(cell);
+                        self.heap.stack.push(v);
+                    } else {
+                        let v = self.peek(0);
+                        self.heap.write(cell, v);
+                    }
+                }
+                op::CLOSURE => self.closure(),
+                op::CLOSE_UPVALUE => {
+                    let frame = self.frame();
+                    self.heap.close(frame.id, self.heap.stack.len() - 1);
+                    self.pop();
+                }
+                op::EQUAL | op::LESS | op::GREATER | op::ADD | op::SUBTRACT |
+                op::MULTIPLY | op::DIVIDE => {
+                    let value = self.binary(code)?;
+                    self.heap.stack.push(value);
+                }
+                op::NEGATE => {
+                    let Value::Number(n) = self.pop() else {
+                        return Err(String::from("Operand must be a number."));
+                    };
+                    self.heap.stack.push(Value::Number(-n));
+                }
+                op::NOT => { let v = self.pop(); self.heap.stack.push(Value::Bool(v.falsey())); }
+                op::PRINT => { let v = self.pop(); self.print(v); }
+                op::JUMP | op::JUMP_IF_FALSE | op::LOOP => {
+                    let high = self.byte() as usize;
+                    let delta = high * 256 + self.byte() as usize;
+                    if code == op::LOOP { self.heap.frames.last_mut().unwrap().ip -= delta; }
+                    else if code == op::JUMP || self.peek(0).falsey() {
+                        self.heap.frames.last_mut().unwrap().ip += delta;
+                    }
+                }
+                op::CALL => {
+                    let count = self.byte() as usize;
+                    self.call_value(count, clock)?;
+                }
+                op::RETURN => {
+                    let result = self.pop();
+                    let frame = self.frame();
+                    self.heap.close(frame.id, frame.base);
+                    self.heap.frames.pop();
+                    self.heap.stack.truncate(frame.base);
+                    if self.heap.frames.is_empty() { return Ok(()); }
+                    self.heap.stack.push(result);
+                }
+                op::CLASS => {
+                    let name = self.name();
+                    let key = self.heap.allocate(Object::Class(name, Table::new()));
+                    self.heap.stack.push(Value::Object(key));
+                }
+                op::INHERIT => {
+                    let child = self.pop().key();
+                    let Value::Object(parent) = self.peek(0) else {
+                        return Err(String::from("Superclass must be a class."));
+                    };
+                    let Object::Class(_, methods) = self.heap.get(parent) else {
+                        return Err(String::from("Superclass must be a class."));
+                    };
+                    let mut inherited = Table::new();
+                    for (name, method) in methods { inherited.insert(*name, *method); }
+                    if let Object::Class(_, table) = self.heap.edit(child) { *table = inherited; }
+                }
+                op::METHOD => {
+                    let name = self.name();
+                    let method = self.pop();
+                    let class = self.peek(0).key();
+                    if let Object::Class(_, table) = self.heap.edit(class) { table.insert(name, method); }
+                }
+                op::SET_PROPERTY => {
+                    let name = self.name();
+                    let value = self.pop();
+                    let Value::Object(k) = self.pop() else {
+                        return Err(String::from("Only instances have fields."));
+                    };
+                    let Object::Instance(_, fields) = self.heap.edit(k) else {
+                        return Err(String::from("Only instances have fields."));
+                    };
+                    fields.insert(name, value);
+                    self.heap.stack.push(value);
+                }
+                op::GET_PROPERTY | op::INVOKE | op::GET_SUPER | op::SUPER_INVOKE => {
+                    self.property(code, clock)?;
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+}
