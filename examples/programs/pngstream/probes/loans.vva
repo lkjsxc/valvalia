@@ -1,0 +1,22 @@
+fn select(stop: usize) -> usize {
+    let mut buffer = vec![0x1bu8, 0x7f];
+    let mut seen = 0usize;
+    for i in 0..3 {
+        let row = &buffer[..];
+        let sample = row[0] as usize;
+        if i == stop {
+            let value = seen + sample;
+            return value;
+        }
+        seen += sample;
+        buffer[0] += 1;
+    }
+    seen
+}
+
+pub fn main() {
+    assert_eq!(select(0), 27usize);
+    assert_eq!(select(1), 55usize);
+    assert_eq!(select(2), 84usize);
+    assert_eq!(select(3), 84usize);
+}

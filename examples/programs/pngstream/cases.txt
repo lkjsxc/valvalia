@@ -422,3 +422,7 @@ sealed_rows erased
 sealed_rows ok
 sealed_rows construction
 sealed_rows closure
+row_loans return
+row_loans conditional
+row_loans scope
+row_loans conflict

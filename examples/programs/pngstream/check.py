@@ -2374,6 +2374,19 @@ def sealed_rows(run):
     yield "construction"
 
 
+def row_loans(run):
+    name = "loans.vva"
+    probe(run, name)
+    yield "return"
+    probe(run, name, [(name, "return value;", "if sample != 0 { return value; }")])
+    yield "conditional"
+    probe(run, name, [(name, "let row =", "{ let row ="), (name, "seen += sample;", "seen += sample; }")])
+    yield "scope"
+    probe(run, name, [(name, "let sample =", "buffer[0] += 1; let sample =")],
+          "E_BORROW")
+    yield "conflict"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2426,7 +2439,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (live_keys, 5),
           (retry_exports, 8),
           (ranges, 4),
-          (sealed_rows, 5)]
+          (sealed_rows, 5),
+          (row_loans, 4)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

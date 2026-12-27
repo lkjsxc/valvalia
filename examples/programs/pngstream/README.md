@@ -523,3 +523,7 @@ Stage 45 keeps a concrete selector, including empty and out-of-bounds
 suffixes. The sealed row crosses a module boundary. The checker compares
 matching with Result::ok and tries storing the selector as a dyn Fn.
 The same-module free function must also fail to construct a row directly.
+
+Stage 46 reuses the same row buffer on continuing loop paths. Both exits
+and the explicitly scoped variant check the second and third iterations.
+Moving a write before the last read must still conflict.
