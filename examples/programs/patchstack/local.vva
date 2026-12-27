@@ -1,0 +1,30 @@
+// Caller holds the publication lock. Only use reserved private basenames.
+use crate::error::{Fault, at};
+
+pub fn read(root: &mut Directory, name: &str, limit: usize) -> Result<Vec<u8>, Fault> {
+    let mut file = root.open_regular(name)?;
+    let mut data = Vec::new();
+    let mut block = [0u8; 256];
+    loop {
+        let used = file.read(&mut block)?;
+        if used == 0 { return Ok(data); }
+        if data.len() + used > limit { return Err(at("local-size", limit)); }
+        data.extend_from_slice(&block[..used]);
+    }
+}
+
+pub fn replace(root: &mut Directory, name: &str, bytes: &[u8]) -> Result<(), Fault> {
+    let temp = format!("{name}-next");
+    match root.remove(&temp) {
+        Ok(()) => {}
+        Err(2) => {}
+        Err(e) => return Err(at("local-cleanup", e as usize)),
+    }
+    let mut file = root.create_private(&temp)?;
+    file.write_all(bytes)?;
+    file.sync()?;
+    drop(file);
+    root.rename(&temp, name)?;
+    if let Err(e) = root.sync() { return Err(at("uncertain", e as usize)); }
+    Ok(())
+}

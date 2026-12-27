@@ -1,3 +1,5 @@
+mod local;
+mod index;
 mod audit;
 mod queue;
 mod transfer;
@@ -127,6 +129,13 @@ fn serve(cache: &mut Option<Cache>, source: &mut ReadDirectory, store: &mut Dire
         Some(data) => data,
         None => return Err(at("missing", 0)),
     };
+    if words.len() == 2 && words[0] == "indexed" && pos == request.len() {
+        return index::lookup(store, &bytes, &words[1]);
+    }
+    if words.len() == 1 && words[0] == "index" && pos == request.len() {
+        let (history, _) = content::reopen(store, &bytes)?;
+        return index::build(store, &history, &bytes);
+    }
     let (mut history, pool) = reopen(store, &bytes, cache)?;
     if words.len() == 1 && words[0] == "receive" {
         transfer::receive(&mut history, &request[pos..])?;

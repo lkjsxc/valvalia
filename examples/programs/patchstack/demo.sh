@@ -63,3 +63,6 @@ printf 'audit 6\n' | nice -n 19 ionice -c 3 timeout 90 "$VALVALIA_COMPILER" run 
     --grant input --grant out --grant threads=2 > "$work/audit"
 printf 'audit 6 4 0 0 0\npatch 0\ninverse 0\n' | cmp - "$work/audit"
 cat "$work/audit"
+
+printf 'index\n' | run_stack imported | grep -qx 'indexed 7'
+printf 'indexed 3\n' | run_stack imported | cmp - "$work/picked"

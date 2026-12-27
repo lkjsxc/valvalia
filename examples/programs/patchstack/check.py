@@ -19,6 +19,7 @@ TARGET.mkdir(parents=True, exist_ok=True)
 
 def emit(program):
     digest = hashlib.sha256(Path(COMPILER).read_bytes())
+    digest.update(os.fsencode(program.resolve() / "main.vva") + b"\0")
     for path in sorted(program.glob("*.vva")):
         digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
     ir = TARGET / (digest.hexdigest() + ".vvair")
@@ -1175,10 +1176,62 @@ class Test:
         self.rejected_bundle(b"stack 1 87\n", b"number")
 
 
+    def stage14(self):
+        import recovery
+        import time
+        old = b"\x01\x00"
+        model = Oracle(self, {"f": old})
+        model.fork("split", "side")
+        model.change("edit", "main", {"f": b"now"}, record("splice", "f", old, b"now"))
+        model.change("also", "side", {"f": b"copy"}, record("splice", "f", old, b"copy"))
+        self.expect(b"index\n", b"indexed 3\n")
+        path = self.store / "index"
+        saved = path.read_bytes()
+        refs = model.storage()["history"]
+        offsets = [refs.index(f"tree 1\nf {i}\n".encode()) for i in range(3)]
+        table = b"index 1 3\n" + b"".join(f"{i}\n".encode() for i in offsets)
+        hashes = b"".join(hashlib.sha256(x).digest() for x in (refs, old, b"now", b"copy"))
+        assert saved == table + hashlib.sha256(hashes + table).digest()
+        self.close()
+        for verb in ("export", "indexed"):
+            started = time.monotonic_ns()
+            actual = self.once(f"{verb} 2\n".encode())
+            elapsed = time.monotonic_ns() - started
+            assert actual == archive(model.trees[2]), actual
+            print(self.engine, "cold", verb, "revisions=3 elapsed_ns", elapsed, flush=True)
+            self.count += 1
+        for i, files in enumerate(model.trees):
+            self.expect(f"indexed {i}\n".encode(), archive(files))
+        self.expect(b"indexed 3\n", b"error index-revision 3\n")
+        path.write_bytes(saved[:-1] + bytes([saved[-1] ^ 1]))
+        self.expect(b"indexed 1\n", b"error stale-index 0\n")
+        self.expect(b"verify\n", model.summary())
+        path.write_bytes(saved)
+        historical = self.store / blob(0, old)
+        historical.write_bytes(b"\x00\xfb")  # Same rolling checksum.
+        self.expect(b"indexed 2\n", b"error stale-index 0\n")
+        self.close()
+        self.expect(b"export 2\n", b"error preimage 0\n")
+        historical.write_bytes(old)
+        self.expect(b"indexed 2\n", archive({"f": b"copy"}))
+        self.close()
+        original = self.ir
+        cuts = self.root / "cuts"
+        self.ir = emit(cuts) if cuts.exists() else recovery.instrument(HERE, cuts, emit)
+        request = b"commit main 1 next\ncreate new 0\n"
+        recovery.interrupt(self, "durable", request)
+        self.ir = original
+        self.expect(b"indexed 1\n", b"error stale-index 0\n")
+        self.expect(request, b"written 3\n")
+        self.expect(b"export 3\n", archive({"f": b"now", "new": b""}))
+        self.expect(b"index\n", b"indexed 4\n")
+        self.expect(b"indexed 3\n", archive({"f": b"now", "new": b""}))
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 14), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 15), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")

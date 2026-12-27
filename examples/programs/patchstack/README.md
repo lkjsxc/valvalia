@@ -17,8 +17,8 @@ transfers the suffix, materializes an offline tree and audits the copy.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 13
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 13
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 14
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 14
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -333,7 +333,7 @@ a functioning filesystem. They make no prediction about power loss.
   history only after comparing metadata and every referenced body under
   lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–13 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–14 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
@@ -368,3 +368,22 @@ after generic lock and object helpers. The [settled twin](controls/settled.vva)
 cancels it. Publication keeps the token through index verification and
 explicitly cancels, publishes or reports uncertainty. A local copy of
 the index at the write boundary avoids a conservative loan refusal.
+
+### Indexed cold export
+
+With the usual grants, `index` forces replay of a `refs 1` store and
+publishes `index` via synced `index-next`. Its reply is `indexed COUNT`.
+`indexed REV` returns the same archive as `export REV` by seeking directly
+to a revision's tree in memory. It still reads all objects under lock.
+A missing index gives an I/O error. A changed table, history or object
+can give `stale-index` or a decoding error. Rebuild with `index` after
+writes. The side file is disposable. Verification and publication ignore it.
+
+The [index](index.vva) has a 1 KiB limit. Its table is `index 1 COUNT`
+followed by one decimal byte offset per revision in order, each line
+ending in LF. Append SHA-256 over the concatenation of the history
+digest, each body digest in slot order (all SHA-256), and the table.
+This assumes a trusted builder and private files. It detects accidental
+changes and provides no sender authentication. Checkpoint 14 reports
+one fresh process per lookup, including engine startup and warm filesystem
+caches. These measurements alone cannot establish a speed advantage.
