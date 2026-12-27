@@ -33,7 +33,7 @@ fn finish(ops: &mut Vec<Op>, answer: usize, slots: usize) {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Case {
     True, Two, LengthCopy, BoolCopy, DescriptorCopy, Boundary, Max, Zero, Other,
-    ForgedLength, OverwrittenBool, Reinitialized, ConditionalReinit, MovedDescriptor,
+    ForgedLength, OverwrittenBool, Reinitialized, ConditionalReinit, MovedDescriptor, ReinitializedOuterBreak,
     Subview, Projection, AfterReturn, AfterTrap, BadLength, Uninitialized, BadNesting,
 }
 
@@ -57,7 +57,8 @@ fn program(case: Case) -> ir::Program {
         Case::LengthCopy => locals.push(local(ir::U64)),
         Case::BoolCopy => locals.push(local(ir::BOOL)),
         Case::Projection => locals.push(local(double)),
-        Case::Reinitialized | Case::ConditionalReinit | Case::MovedDescriptor => locals.push(local(shared)),
+        Case::Reinitialized | Case::ConditionalReinit | Case::MovedDescriptor
+        | Case::ReinitializedOuterBreak => locals.push(local(shared)),
         Case::Subview => { locals.push(local(shared)); locals.push(local(ir::U64)); locals.push(local(ir::U64)); }
         Case::Two => { locals.push(local(ir::U64)); locals.push(local(ir::I64)); }
         _ => {}
@@ -70,6 +71,10 @@ fn program(case: Case) -> ir::Program {
     } else if case == Case::AfterTrap {
         ops.push(Op::Trap { message: "unreachable index".to_string() });
     } else if case == Case::BadNesting { ops.push(Op::Else); }
+    if case == Case::ReinitializedOuterBreak {
+        ops.push(Op::Loop);
+        ops.push(Op::Loop);
+    }
     if case == Case::DescriptorCopy {
         ops.push(Op::Read { dst: 2, place: Place::local(0), moving: false });
     } else if case == Case::Projection {
@@ -102,11 +107,20 @@ fn program(case: Case) -> ir::Program {
     }
     ops.push(Op::If { condition });
     let mut root = 0usize;
-    if matches!(case, Case::Reinitialized | Case::ConditionalReinit) {
+    if matches!(case, Case::Reinitialized | Case::ConditionalReinit | Case::ReinitializedOuterBreak) {
         if case == Case::ConditionalReinit { ops.push(Op::DropIf { place: Place::local(0) }); }
         else { ops.push(Op::Drop { place: Place::local(0) }); }
         ops.push(Op::Read { dst: 8, place: Place::local(1), moving: false });
         ops.push(Op::Assign { place: Place::local(0), src: 8 });
+        if case == Case::ReinitializedOuterBreak {
+            // Only the replacement reaches the index beyond both loops.
+            ops.push(Op::BreakTo { depth: 1 });
+            ops.push(Op::End);
+            ops.push(Op::Int { dst: 7, value: 42 });
+            finish(&mut ops, 7, slots);
+            ops.push(Op::End);
+            ops.push(Op::End);
+        }
     } else if case == Case::MovedDescriptor {
         ops.push(Op::Read { dst: 8, place: Place::local(0), moving: true });
         root = 8;
@@ -129,9 +143,11 @@ fn program(case: Case) -> ir::Program {
         ops.push(Op::Read { dst: 9, place: element(0, 8), moving: false });
     }
     finish(&mut ops, 7, slots);
-    ops.push(Op::End);
-    ops.push(Op::Int { dst: 7, value: 42 });
-    finish(&mut ops, 7, slots);
+    if case != Case::ReinitializedOuterBreak {
+        ops.push(Op::End);
+        ops.push(Op::Int { dst: 7, value: 42 });
+        finish(&mut ops, 7, slots);
+    }
     let guarded = function("guarded", 2, locals, ops);
 
     let mut ops = Vec::new();
@@ -156,7 +172,7 @@ fn cases() -> Vec<Case> {
         Case::Boundary, Case::Max, Case::Zero, Case::Other, Case::ForgedLength,
         Case::OverwrittenBool, Case::Reinitialized, Case::ConditionalReinit, Case::MovedDescriptor,
         Case::Subview, Case::Projection, Case::AfterReturn, Case::AfterTrap,
-        Case::BadLength, Case::Uninitialized, Case::BadNesting]
+        Case::BadLength, Case::Uninitialized, Case::BadNesting, Case::ReinitializedOuterBreak]
 }
 fn count(case: Case) -> usize {
     match case {
@@ -171,7 +187,7 @@ fn rejected(case: Case) -> bool {
 fn trap(case: Case) -> &'static str {
     match case {
         Case::Boundary | Case::Max | Case::Other | Case::ForgedLength | Case::OverwrittenBool
-        | Case::Reinitialized | Case::ConditionalReinit | Case::Subview => "R0003",
+        | Case::Reinitialized | Case::ConditionalReinit | Case::ReinitializedOuterBreak | Case::Subview => "R0003",
         Case::AfterTrap => "R0016",
         _ => "",
     }
@@ -227,7 +243,7 @@ pub fn main(mut out: Stdout) {
     }
 
     assert_eq!(positive, 15usize);
-    assert_eq!(unsupported, 39usize);
+    assert_eq!(unsupported, 42usize);
     assert_eq!(refused, 9usize);
     let original = program(Case::True);
     let text = ir_text::write(&original);
@@ -241,5 +257,5 @@ pub fn main(mut out: Stdout) {
     assert_eq!(function[end - 2usize], 28u8);
     function[end - 2usize] = 255u8;
     assert!(ir_binary::read_function(&function).is_none());
-    out.write(b"proved bounds core: 15 positive, 39 unsupported, 9 rejected checker routes; text and 2 binary proof forgeries refused\n");
+    out.write(b"proved bounds core: 15 positive, 42 unsupported, 9 rejected checker routes; text and 2 binary proof forgeries refused\n");
 }

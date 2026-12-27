@@ -114,7 +114,7 @@ mkdir "$work/core"
 sh tools/harness-closure.sh tests/fixtures/proved_bounds_core.vva "$work/core"
 for engine in native interpreter; do
     "$compiler" run main.vva --source-dir "$work/core" --library-dir "$library" --grant out --engine "$engine" --no-store > "$work/core-$engine.out" 2> "$work/core-$engine.err" || fail "raw checker $engine"
-    grep -Fxq 'proved bounds core: 15 positive, 39 unsupported, 9 rejected checker routes; text and 2 binary proof forgeries refused' "$work/core-$engine.out" || fail "raw checker $engine output"
+    grep -Fxq 'proved bounds core: 15 positive, 42 unsupported, 9 rejected checker routes; text and 2 binary proof forgeries refused' "$work/core-$engine.out" || fail "raw checker $engine output"
     [[ ! -s "$work/core-$engine.err" ]] || fail "raw checker $engine stderr"
 done
 cmp "$work/core-native.out" "$work/core-interpreter.out" || fail 'raw harness output disagreement'
@@ -124,7 +124,7 @@ awk -v dir="$work" '
     $0=="END_RAW" { close(file); file=""; next }
     file!="" { print > file }
 ' "$work/core-native.out"
-[[ $(wc -l < "$work/raw-cases") == 18 ]] || fail 'raw fixture population'
+[[ $(wc -l < "$work/raw-cases") == 19 ]] || fail 'raw fixture population'
 raw_routes=0
 while read -r variant expected; do
     [[ -s "$work/raw-$variant.vvair" ]] || fail "$variant raw fixture missing"
@@ -142,4 +142,4 @@ while read -r variant expected; do
     cmp "$work/native.out" "$work/interpreter.out" || fail "$variant raw stdout disagreement"
     cmp "$work/native.err" "$work/interpreter.err" || fail "$variant raw stderr disagreement"
 done < "$work/raw-cases"
-echo "ok proved bounds raw: 126 checker routes across outer engines, 6 decoder refusals, $raw_routes direct raw engine routes; runtime bounds retained"
+echo "ok proved bounds raw: 132 checker routes across outer engines, 6 decoder refusals, $raw_routes direct raw engine routes; runtime bounds retained"
