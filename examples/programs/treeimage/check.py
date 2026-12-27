@@ -1567,10 +1567,30 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 24
 
 
+    def stage25(self):
+        src, model = self.pack({"a": b"a", "b": b"b"})
+        src, model = self.compact(src, model, 8, [])
+        previous = []
+        for i in range(6):
+            path = "ab"[i % 2]
+            edits = ["snapshot pin", f"write {path} 0 {65+i:02x}"]
+            if i:
+                edits.insert(0, "drop pin")
+            src, model = self.edit(src, model, *edits)
+            self.verify_roots(src, model)
+            free = sorted(set(range(8)) - model.owners().keys())
+            self.invoke(src, "available 5", struct.pack("<5H", *free))
+            self.invoke(src, "available 6", b"error space 8 0\n")
+            previous.append(model.live.pages[model.live.paths[path]][0])
+        assert previous == [2, 0, 1, 2, 0, 1], previous
+        self.invoke(src, "available 9", b"error slot-count 9 0\n")
+        self.completed = 25
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 25), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 26), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

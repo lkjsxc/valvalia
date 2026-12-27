@@ -168,6 +168,9 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
         let names: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
         return retain::relocation(&image.catalog, &names);
     }
+    if words[0] == "available" && words.len() == 2 {
+        return ownership::available(&image.catalog, export::number(words[1])?);
+    }
     if words[0] == "changes" && words.len() == 3 {
         return change::send(&image.catalog, &store, words[1], words[2]);
     }

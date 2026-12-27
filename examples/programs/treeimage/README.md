@@ -507,6 +507,14 @@ parent and prefix I/O each time. Resume with the same arguments except
 for the page budget or cancel with `fetch reset`. Keep the transfer
 names private. A generation change or different plan invalidates progress.
 
+## Predicting reuse
+
+`available N` reports the first N free slots in allocator order as
+little-endian u16 values. Insufficient space returns a single error with
+no partial list. The prediction applies only to the observed image.
+Alternating copy-on-write edits and snapshot drops check the next actual
+allocations and the complete free list against an independent owner map.
+
 ## Check
 
 Use Python with tarfile extraction filters, Git with the pinned peer object
@@ -514,10 +522,10 @@ and a host with flock. The [driver](check.py) compares decoded records and the e
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 24.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 25.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 24
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 25
 done
 ```
