@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 25
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 26
 done
 ```
 
@@ -128,8 +128,9 @@ totals over iterators, calls the stored replacement closure, then clears the
 block. The boxed closure captures the owned parsed template. No erased call
 or capability enters a scan.
 
-The Python harness requires GNU grep and the selected compiler. It caches
-emitted valvalia IR under `target/spangrep` by compiler and source digest.
+The Python 3.10+ harness requires GNU grep and the selected compiler. It
+caches emitted valvalia IR under `target/spangrep` by compiler digest,
+absolute entry path and source digest. Run one check at a time.
 For the shared grammar it runs C-locale `grep -aEnbo` and `grep -aEn`
 independently and splices replacements from reported offsets. The
 [pattern list](patterns.txt) is tested against all 31 lines of length
@@ -150,6 +151,19 @@ zero through four over a and b. Each stage includes the previous stages.
 | 11 | Include and exclude precedence |
 | 12 | Held pages and replay at widths 1 and 2 |
 | 13 | Directory export, sibling names and late refusal |
+| 14 | Exact ticket replay and stale sources |
+| 15 | Work slicing and changed-file refusal at a pause |
+| 16 | Borrowed captures, segmented views and the reset mutant |
+| 17 | Joined context against GNU grep |
+| 18 | Per-pattern path policies and changed filters |
+| 19 | Serial and paired file budgets, including late failure |
+| 20 | Configurable record ceiling and captures across the old limit |
+| 21 | NUL framing and GNU grep binary offsets |
+| 22 | Process interruption, checkpoint contention and modeled loss |
+| 23 | Exact plans, expansions and second-file replacement |
+| 24 | Piece Text undo, redo and revision refusal |
+| 25 | Reverse cursors and bounded match retention |
+| 26 | Resumable ordered union against separate searches |
 
 Changing the accepting update to return immediately in a scratch copy
 must produce spans [0,1) and [1,2) for `a|aa` on `aa` LF. The unchanged
@@ -398,6 +412,10 @@ ticket store and stable enumeration. Indexes are seekable and unsigned.
 
 ## Work slices
 
+Except for checkpoint.vva, the modes below use forest.vva with the same
+grants as the ticket example. Numbers are unsigned decimal with at most
+ten digits. Inputs use LF after each field except raw blob payloads.
+
 The directory mode `walk` reads one capture expression and a positive work
 allowance, each followed by LF. It searches for nonempty spans only. After
 each F header it reports M:line:start:end and participating G:id:start:end
@@ -466,7 +484,7 @@ an empty record, and a final nonempty suffix needs no LF. Both window
 modes now borrow their pieces directly from held file storage. A piece
 starts every width bytes within a record. Metadata uses one slice per
 piece. The first excess byte gives E:line with its absolute offset.
-Only long mode raises the 16384-byte line ceiling.
+The windows mode keeps its 16384-byte line ceiling.
 
 ## Zero-delimited input
 
@@ -563,3 +581,14 @@ the cursor. A crossing match is omitted and the cursor never becomes an
 artificial end anchor. Use the oldest returned file and start as the next
 cursor. This rescans the prefix and stores only a bounded ring of results.
 Insufficient work returns E:work:allowance without any matches.
+
+## Resumable pattern union
+
+The directory mode `union` takes filter and capture declaration fields,
+then the same positive work allowances as walk. Pauses add a one-based
+pattern ID between line and candidate start. After a complete record the
+program emits every M:id:start:end, including duplicates and overlaps
+between different expressions. Each expression still chooses nonoverlapping
+spans. Sort by start, decreasing end and increasing ID. This mode retains
+up to 16 match streams for one line, revalidates selected files after each
+pause and reports total forward work with D. It emits no edits.

@@ -1335,10 +1335,37 @@ def reverse_pages(ir, engine):
         compare("position", run(1, 10, 1, 1, b"a"), b"E:position:10\n")
 
 
+def resumed_union(ir, engine):
+    rules = TIE + [(b"duplicate", b"a.", b""), (b"late", b"b+", b""),
+                   (b"long", b"ab+", b""), (b"nullable", b"a*", b"")]
+    files = {"a": b"abbba\nab\n", "dir/b": b"ab baaabb", "z": b""}
+    expected = []
+    for name, data in sorted(files.items()):
+        expected.append(b"F:%d:%s\n" % (len(name), name.encode()))
+        hits = [(a, -b, i) for i, (_, pattern, _) in enumerate(rules, 1)
+                for _, a, b, _ in grep(pattern, data)[0]]
+        expected.extend(b"M:%d:%d:%d\n" % (i, a, -b) for a, b, i in sorted(hits))
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        populate(Path(work), files)
+        request = b"union\n" + spec_for(rules)
+        def run(data):
+            return forest(ir, engine, work, request + data)
+        full = run(b"10000\n")
+        rows, count = full.rsplit(b"D:", 1)
+        compare("ordered union", rows, b"".join(expected))
+        for n in (3, 11, 31):
+            result = run((b"%d\n" % n)*(int(count)//n+1)).splitlines(keepends=True)
+            paused = [line.split(b":") for line in result if line.startswith(b"P:")]
+            assert [int(p[-1]) for p in paused] == list(range(n, int(count), n))
+            assert any(int(p[3]) > 1 for p in paused)
+            compare("exact resumed union", b"".join(r for r in result if not r.startswith(b"P:")), full)
+        compare("late zero", run(b"1\n0\n"), b"F:1:a\nP:0:1:1:0:1:1\nE:work:0\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 26))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 27))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -1395,6 +1422,8 @@ def main():
         additions.append(editor_history)
     if args.through >= 25:
         additions.append(reverse_pages)
+    if args.through >= 26:
+        additions.append(resumed_union)
     total += len(additions)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())

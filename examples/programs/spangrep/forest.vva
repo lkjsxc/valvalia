@@ -21,6 +21,7 @@ mod pairs;
 mod review;
 mod editor;
 mod reverse;
+mod union_scan;
 mod walk;
 mod bundle;
 mod many;
@@ -72,6 +73,9 @@ fn search(out: &mut Stdout, file: &snapshot::Source, machine: &graph::Machine) -
 
 fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
     let mode = cursor::field(src, 16)?;
+    if &mode[..] == b"union" {
+        return union_scan::run(root, src, out);
+    }
     if &mode[..] == b"reverse" {
         return reverse::run(root, src, out);
     }

@@ -7,7 +7,7 @@ use crate::stride::{self, Event};
 use crate::wire::number;
 use crate::winners::Range;
 
-fn budget<C: Cursor<u8>>(src: &mut C) -> Result<usize, Fault> {
+pub fn budget<C: Cursor<u8>>(src: &mut C) -> Result<usize, Fault> {
     let value = number(src)?;
     if value == 0 {
         return Err(fault("work", 0));
