@@ -1,0 +1,91 @@
+// Reverse order is defined by forward non-overlapping matches on the
+// entire record. Cutting the record at the cursor would invent $ hits.
+use crate::cursor::{self, Cursor};
+use crate::diagnostics::{Fault, fault};
+use crate::stride::{self, Event};
+use crate::wire::number;
+
+#[derive(Clone, Copy)]
+struct Hit {
+    file: usize,
+    start: usize,
+    end: usize,
+}
+
+struct Ring {
+    entries: Vec<Hit>,
+    limit: usize,
+    next: usize,
+}
+
+impl Ring {
+    fn push(&mut self, hit: Hit) {
+        if self.entries.len() < self.limit {
+            self.entries.push(hit);
+        } else {
+            self.entries[self.next] = hit;
+        }
+        self.next = (self.next + 1) % self.limit;
+    }
+
+    fn write(&self, out: &mut Stdout) {
+        let n = self.entries.len();
+        for i in 0..n {
+            let hit = self.entries[(self.next + n - 1 - i) % n];
+            out.write(format!("M:{}:{}:{}\n", hit.file, hit.start, hit.end).as_bytes());
+        }
+    }
+}
+
+pub fn run<C: Cursor<u8>>(
+    root: &mut ReadDirectory, src: &mut C, out: &mut Stdout,
+) -> Result<(), Fault> {
+    let index = number(src)?;
+    let cursor = number(src)?;
+    let limit = number(src)?;
+    let allowance = number(src)?;
+    if limit == 0 || limit > 1024 {
+        return Err(fault("count", limit));
+    }
+    let machine = crate::graph::compile(&cursor::pattern(src)?)?;
+    let held = crate::snapshot::hold(root, &crate::paths::all())?;
+    if index >= held.files.len() {
+        return Err(fault("file", index));
+    }
+    if cursor > held.files[index].bytes.len() {
+        return Err(fault("position", cursor));
+    }
+    let mut ring = Ring { entries: Vec::new(), next: 0, limit };
+    let mut left = allowance;
+    for i in 0..index + 1 {
+        let file = &held.files[i];
+        let stop = if i == index { cursor } else { file.bytes.len() };
+        let mut reader = crate::lines::begin();
+        let mut input = crate::slices::cursor(&file.bytes);
+        while let Some(line) = reader.read(&mut input)? {
+            if line.base >= stop {
+                break;
+            }
+            let data = crate::windows::Flat { bytes: &line.text };
+            let mut runner = stride::begin(&machine);
+            loop {
+                match runner.advance(&machine, &data, &mut left) {
+                    Event::Hit(a, b) => {
+                        if line.base + b > stop {
+                            break;
+                        }
+                        ring.push(Hit { file: i, start: line.base + a, end: line.base + b });
+                    }
+                    Event::Done => break,
+                    Event::Pause => return Err(fault("work", allowance)),
+                }
+            }
+            if line.base + line.text.len() >= stop {
+                break;
+            }
+        }
+    }
+    ring.write(out);
+    out.write(format!("D:{}\n", allowance - left).as_bytes());
+    Ok(())
+}

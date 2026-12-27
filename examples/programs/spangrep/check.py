@@ -1314,10 +1314,31 @@ def editor_history(ir, engine):
         compare("bisected CRLF", run(b"review\n"+review_fields(bad, versions)), b"E:crlf:3\n")
 
 
+def reverse_pages(ir, engine):
+    files = {"a": b"aaaa\naa", "d/b": b"aaa\naaaab"}
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        populate(Path(work), files)
+        def run(index, stop, n, budget, pattern):
+            data = b"reverse\n%d\n%d\n%d\n%d\n%s\n" % (index, stop, n, budget, pattern)
+            return forest(ir, engine, work, data)
+        for pattern in (b"aa", b"a+$", b"aa|a", b"nomatch"):
+            rows = [(i, a, b) for i, path in enumerate(sorted(files))
+                    for _, a, b, _ in grep(pattern, files[path])[0]]
+            for stop, count in [(0, 1024), (2, 3), (6, 2), (9, 1), (9, 4)]:
+                wanted = [r for r in rows if (r[0], r[2]) <= (1, stop)][-count:][::-1]
+                result, steps = run(1, stop, count, 500, pattern).rsplit(b"D:", 1)
+                compare("reverse cursor", result, b"".join(b"M:%d:%d:%d\n" % r for r in wanted))
+                assert 0 <= int(steps) <= 500
+        compare("last work", run(0, 4, 1, 4, b"a"), b"M:0:3:4\nD:4\n")
+        compare("exhaustion", run(0, 4, 1, 3, b"a"), b"E:work:3\n")
+        compare("count", run(1, 0, 1025, 1, b"a"), b"E:count:1025\n")
+        compare("position", run(1, 10, 1, 1, b"a"), b"E:position:10\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 25))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 26))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -1372,6 +1393,8 @@ def main():
         additions.append(reviews)
     if args.through >= 24:
         additions.append(editor_history)
+    if args.through >= 25:
+        additions.append(reverse_pages)
     total += len(additions)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())

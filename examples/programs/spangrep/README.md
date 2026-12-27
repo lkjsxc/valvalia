@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 24
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 25
 done
 ```
 
@@ -551,3 +551,15 @@ Unchanged documents get only export. Script and bundle caps include these
 commands. Feed the B blobs to separate peer invocations as for bundle with
 one source parent and a fresh destination per file. Files must remain equal
 to the accepted snapshot until opened. The scripts do not save to disk.
+
+## Previous matches
+
+Directory mode `reverse` takes five lines. Supply a sorted zero-based file
+index, exclusive byte end, result count (1–1024), work allowance and
+expression. M:file:start:end records come newest first, followed by D:work.
+Search earlier files and the cursor file in forward order with the normal
+line bound. Retain the last requested number of hits ending at or before
+the cursor. A crossing match is omitted and the cursor never becomes an
+artificial end anchor. Use the oldest returned file and start as the next
+cursor. This rescans the prefix and stores only a bounded ring of results.
+Insufficient work returns E:work:allowance without any matches.
