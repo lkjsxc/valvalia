@@ -1,0 +1,8 @@
+reg A 1 B
+reg B 0 A
+tick -
+assert A 0
+assert B 1
+tick -
+assert A 1
+assert B 0

@@ -1,0 +1,110 @@
+use std::arena::{Arena, Handle};
+use crate::parse::{Error, Netlist, Op};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Kind;
+pub type Wire = Handle<Kind>;
+
+pub struct Node {
+    pub slot: usize,
+    pub line: usize,
+    pub name: String,
+    pub op: Op,
+    pub initial: u8,
+}
+
+pub struct Check {
+    pub line: usize,
+    pub tick: usize,
+    pub wire: Wire,
+    pub expected: u8,
+}
+
+// Only the declaration order is used to index dense tables. Never derive
+// a slot from a handle's representation.
+pub struct Circuit {
+    nodes: Arena<Node, Kind>,
+    pub wires: Vec<Wire>,
+    pub inputs: Vec<Wire>,
+    pub registers: Vec<Wire>,
+    pub sources: Vec<Vec<Wire>>,
+    pub users: Vec<Vec<Wire>>,
+    pub checks: Vec<Check>,
+}
+
+impl Circuit {
+    pub fn new() -> Circuit {
+        Circuit {
+            nodes: Arena::new(),
+            wires: Vec::new(),
+            inputs: Vec::new(),
+            registers: Vec::new(),
+            sources: Vec::new(),
+            users: Vec::new(),
+            checks: Vec::new(),
+        }
+    }
+
+    pub fn node(&self, wire: Wire) -> &Node {
+        self.nodes.get(&wire).unwrap()
+    }
+
+    fn find(&self, name: &str) -> Option<Wire> {
+        for &wire in &self.wires {
+            if self.node(wire).name.as_str() == name { return Some(wire); }
+        }
+        None
+    }
+
+    fn resolve(&self, line: usize, name: &str) -> Result<Wire, Error> {
+        match self.find(name) {
+            Some(wire) => Ok(wire),
+            None => Err(Error { line, reason: format!("unknown wire {}", name) }),
+        }
+    }
+
+    pub fn declare(&mut self, line: usize, name: &str, op: Op, initial: u8) -> Result<Wire, Error> {
+        if let Some(other) = self.find(name) {
+            let first = self.node(other).line;
+            return Err(Error { line, reason: format!("duplicate {} first line {}", name, first) });
+        }
+        let slot = self.wires.len();
+        let wire = self.nodes.insert(Node {
+            slot, line, name: name.to_string(), op, initial,
+        });
+        self.wires.push(wire);
+        self.sources.push(Vec::new());
+        self.users.push(Vec::new());
+        if op == Op::Reg { self.registers.push(wire); }
+        if op == Op::Input { self.inputs.push(wire); }
+        Ok(wire)
+    }
+}
+
+pub fn bind(net: &Netlist<'_>) -> Result<Circuit, Error> {
+    let mut circuit = Circuit::new();
+    for decl in &net.declarations {
+        circuit.declare(decl.line, decl.name, decl.op, decl.initial)?;
+    }
+
+    // Bind both directions, retaining repeated operands and clock edges.
+    for (slot, decl) in net.declarations.iter().enumerate() {
+        let user = circuit.wires[slot];
+        for &name in &decl.sources {
+            let source = circuit.resolve(decl.line, name)?;
+            let from = circuit.node(source).slot;
+            circuit.sources[slot].push(source);
+            circuit.users[from].push(user);
+        }
+    }
+    for assertion in &net.assertions {
+        let wire = circuit.resolve(assertion.line, assertion.name)?;
+        circuit.checks.push(Check {
+            line: assertion.line,
+            tick: assertion.tick,
+            wire,
+            expected: assertion.bit,
+        });
+    }
+    Ok(circuit)
+}

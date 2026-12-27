@@ -1,0 +1,18 @@
+input x
+input y
+const one 1
+or result doubled selected
+and doubled shared shared
+xor shared q r
+mux selected y one shared
+reg q 0 sample
+reg r 1 q
+and sample x y
+tick 00
+assert result 1
+tick 11
+assert sample 1
+assert result 0
+assert q 0
+tick 00
+assert q 1
