@@ -51,3 +51,27 @@ def policies(here, target, compiler, emit, engine, timeout):
             else:
                 assert " 1 1 - - S 0 " in image
     print("5 policy schedules, incompatible choice, tied ranks, timely human and refusal")
+
+
+def roster(here, target, compiler, emit, engine, timeout):
+    # Both policies stay armed across messages. A can transfer its last
+    # charge to a stranded B. At equal weights B must instead prefer wait.
+    for missing, floor, expected in [(0, 0, (7, 0)), (0, 1, None), (1, 0, (0, 0))]:
+        energy = 0 if missing == 0 else 1
+        mission = f"M 4 1 5 0 1 1 {energy} 0002 0100"
+        initial = Board(mission)
+        with TemporaryDirectory(dir=target) as tmp, ExitStack() as stack:
+            root = Path(tmp)
+            (root / "pack").write_text(f"relay1\n11 Drift 0 1 - {mission}\n")
+            ir = scripted(here, root, emit, "    if frames == 5 { deadline } else { deadline - 1 }")
+            proc, peers, _, replies, send = connect(stack, compiler, ir, engine, root, timeout)
+            send(0, "host 11")
+            send(0, f"delegate 1 0 xxxxxxx0xxxx {floor}")
+            send(1, "delegate 1 1 0x0xxxxxxxxx 0")
+            send(1-missing, f"order 1 {1-missing} 1 0")
+            peers[missing].sendall(b"sync\n")
+            out, err = proc.communicate(timeout=timeout)
+            compare(replies, [f"1 0 - - {initial.record()} 1", "armed", "armed", f"await {missing}"])
+            want = "E peer 0 timeout" if expected is None else "fallback " + trace(initial, [expected])[1][1]
+            assert not proc.returncode and out.decode() == want + "\n", (out, err, want)
+    print("two stored partners, tie, exact transfer and reserve refusal")

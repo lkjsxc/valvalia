@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 28` with `--stage N`. Each stage includes the three frozen
+replace `--through 29` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 28
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 29
 done
 ```
 
@@ -587,3 +587,8 @@ and compares both consumers with SQLite on one-row pages. The checker
 archives the peer, LICENSE and NOTICE locally, adds a [second entry](fixtures/query_rank.vva)
 with only a read grant on the export and stdout, and verifies the shared
 [ranking module](ranked.vva) byte for byte. The earlier peer pin stays in use.
+
+A fifth `delegate` field optionally sets a reserve of 0–12. Each stored
+choice checks the robot's charge after resolution, including transfers
+and pad gain. With no reserve the floor is zero. Stage 29 arms both
+partners and checks a tie, a last-unit rescue and a blocked transfer.

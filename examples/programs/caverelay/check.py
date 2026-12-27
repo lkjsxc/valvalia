@@ -247,6 +247,7 @@ CASES = {
     26: ("sync_errors",),
     27: ("interrupted_delivery",),
     28: ("ranked_pages",),
+    29: ("roster",),
 }
 SAMPLE = ("rescue/no-mission", "rescue/demo-start", "rescue/limit40")
 
@@ -342,6 +343,9 @@ def execute(stage, name, engine):
     elif name == "ranked_pages":
         from ranked_check import ranked_pages
         ranked_pages(*common, invoke)
+    elif name == "roster":
+        from fallback_check import roster
+        roster(*common)
     elif name == "selection":
         selection()
     else:
