@@ -40,23 +40,14 @@ impl Heap {
         })
     }
 
-    fn find(&self, pairs: &[(Handle, Value)], key: Handle, at: Site) -> Result<usize, Fault> {
-        let text = self.text(key, at)?;
-        for i in (0..pairs.len()).rev() {
-            if pairs[i].0 == key || self.text(pairs[i].0, at)? == text {
-                return Ok(i);
-            }
-        }
-        Ok(pairs.len())
-    }
-
     pub fn lookup(&self, obj: Value, key: Value, at: Site) -> Result<Value, Fault> {
         let h = handle(obj, at)?;
         match self.get(h, at)? {
             Object::List(values) => Ok(values[offset(key, values.len(), at)?]),
             Object::Map(pairs) => {
-                let i = self.find(pairs, handle(key, at)?, at)?;
-                if i == pairs.len() { Ok(Value::Nil) } else { Ok(pairs[i].1) }
+                let id = handle(key, at)?;
+                self.text(id, at)?;
+                Ok(pairs.get(&id).copied().unwrap_or(Value::Nil))
             }
             _ => Err(at.error("expected list or map")),
         }
@@ -66,17 +57,16 @@ impl Heap {
         let h = handle(obj, at)?;
         let i = match self.get(h, at)? {
             Object::List(values) => offset(key, values.len(), at)?,
-            Object::Map(pairs) => self.find(pairs, handle(key, at)?, at)?,
+            Object::Map(_) => {
+                self.text(handle(key, at)?, at)?;
+                0
+            }
             _ => return Err(at.error("expected list or map")),
         };
         match self.get_mut(h, at)? {
             Object::List(values) => values[i] = v,
             Object::Map(pairs) => {
-                if i == pairs.len() {
-                    pairs.push((handle(key, at)?, v));
-                } else {
-                    pairs[i].1 = v;
-                }
+                pairs.insert(handle(key, at)?, v);
             }
             _ => return Err(at.error("expected list or map")),
         }

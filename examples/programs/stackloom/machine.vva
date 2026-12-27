@@ -1,5 +1,6 @@
 use crate::code::{Binary, Op, Program, Source, Value};
 use crate::memo::Memo;
+use crate::table::Table;
 use crate::native::{registry, Entry, Outcome};
 use crate::heap::{empty, Handle, Heap, Object};
 use crate::error::{Fault, Site};
@@ -83,7 +84,7 @@ struct Machine {
     open: Vec<Open>,
     frames: Vec<Frame>,
     stack: Vec<Value>,
-    globals: Vec<Option<Value>>,
+    globals: Table<usize, Value>,
     pc: usize,
     output: String,
 }
@@ -98,14 +99,14 @@ pub fn execute(p: &Program, stress: bool) -> Result<String, Fault> {
         open: Vec::new(),
         frames: Vec::new(),
         stack: Vec::new(),
-        globals: vec![None; p.names.len()],
+        globals: Table::new(),
         pc: 0,
         output: String::new(),
     };
     for i in 0..p.names.len() {
         for j in 0..vm.natives.len() {
             if p.names[i] == vm.natives[j].name {
-                vm.globals[i] = Some(Value::Native(j));
+                vm.globals.insert(i, Value::Native(j));
             }
         }
     }
@@ -123,6 +124,11 @@ impl Machine {
     // Collection is after insertion. The new object is a temporary root,
     // including list elements just removed from the operand stack.
     fn allocate(&mut self, obj: Object) -> Handle {
+        if let Object::Text(text) = &obj {
+            if let Some(h) = self.heap.intern(text) {
+                return h;
+            }
+        }
         let h = self.heap.allocate(obj);
         if self.stress || self.heap.occupied() >= self.threshold {
             self.stack.push(Value::Ref(h));
@@ -217,7 +223,7 @@ impl Machine {
         }
         let mut cache_key = None;
         if f.memo {
-            if let Some(Value::Ref(current)) = self.globals[f.name] {
+            if let Some(Value::Ref(current)) = self.globals.get(&f.name).copied() {
                 if current == closure {
                     if let Value::Number(n) = self.stack[base] {
                         if let Some(result) = self.memo.lookup(id, n) {
@@ -282,7 +288,7 @@ impl Machine {
                     self.stack.push(Value::Ref(h));
                 }
                 Op::Map => {
-                    let h = self.allocate(Object::Map(Vec::new()));
+                    let h = self.allocate(Object::Map(Table::new()));
                     self.stack.push(Value::Ref(h));
                 }
                 Op::Index => {
@@ -298,20 +304,20 @@ impl Machine {
                     self.stack.push(v);
                 }
                 Op::Literal(value) => self.stack.push(value),
-                Op::Load(i) => match self.globals[i] {
+                Op::Load(i) => match self.globals.get(&i).copied() {
                     Some(v) => self.stack.push(v),
                     None => return Err(at.error("unknown name")),
                 },
                 Op::Define(i) => {
                     let v = self.pop();
-                    self.globals[i] = Some(v);
+                    self.globals.insert(i, v);
                 }
                 Op::Store(i) => {
-                    if self.globals[i].is_none() {
+                    if self.globals.get(&i).is_none() {
                         return Err(at.error("unknown name"));
                     }
                     let v = self.pop();
-                    self.globals[i] = Some(v);
+                    self.globals.insert(i, v);
                 }
                 Op::Closure(id) => self.closure(p, id, at)?,
                 Op::Capture(i) => {

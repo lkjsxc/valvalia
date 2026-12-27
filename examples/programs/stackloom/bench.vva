@@ -7,6 +7,8 @@ mod error;
 mod heap;
 mod items;
 mod machine;
+mod table;
+mod keys;
 mod memo;
 mod native;
 mod scan;

@@ -1,0 +1,48 @@
+use crate::heap::Handle;
+use crate::table::{Bucket, Key};
+
+impl Bucket for usize {
+    fn bucket(&self, mask: usize) -> usize {
+        *self & mask
+    }
+}
+
+impl Key for usize {
+    type Hash = usize;
+
+    fn hash(&self) -> usize {
+        *self
+    }
+
+    fn same(&self, other: &usize) -> bool {
+        *self == *other
+    }
+}
+
+impl Key for Handle {
+    type Hash = usize;
+
+    fn hash(&self) -> usize {
+        self.index ^ self.generation.wrapping_mul(31)
+    }
+
+    fn same(&self, other: &Handle) -> bool {
+        *self == *other
+    }
+}
+
+impl Key for String {
+    type Hash = usize;
+
+    fn hash(&self) -> usize {
+        let mut hash = 5381usize;
+        for b in self.as_bytes() {
+            hash = hash.wrapping_mul(33) ^ (*b as usize);
+        }
+        hash
+    }
+
+    fn same(&self, other: &String) -> bool {
+        self == other
+    }
+}

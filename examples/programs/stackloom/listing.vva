@@ -26,7 +26,7 @@ fn literal(v: Value) -> String {
     }
 }
 
-fn describe(p: &Program, op: Op) -> String {
+fn describe(p: &Program, locals: &[Vec<&str>], op: Op) -> String {
     match op {
         Op::Literal(v) => literal(v),
         Op::String(i) => format!("string \"{}\"", p.names[i]),
@@ -43,8 +43,9 @@ fn describe(p: &Program, op: Op) -> String {
         Op::Assign(i) => format!("assign {i}"),
         Op::Closure(i) => {
             let f = &p.functions[i];
-            format!("closure {}/{} entry {} cells {}", p.names[f.name], f.arity,
-                    f.entry, f.captures.len())
+            let names = locals[i].join(",");
+            format!("closure {}/{} entry {} cells {} slots [{}]", p.names[f.name], f.arity,
+                    f.entry, f.captures.len(), names)
         }
         Op::Call(argc) => format!("call {argc}"),
         Op::Return => "return".to_string(),
@@ -59,10 +60,13 @@ fn describe(p: &Program, op: Op) -> String {
 }
 
 pub fn disassemble(p: &Program) -> String {
+    let locals: Vec<Vec<&str>> = p.functions.iter().map(|f| {
+        f.locals.iter().map(|i| p.names[*i].as_str()).collect::<Vec<&str>>()
+    }).collect();
     let mut text = format!("{} instructions\n", p.code.len());
     for pc in 0..p.code.len() {
         let inst = p.code[pc];
-        let name = describe(p, inst.op);
+        let name = describe(p, &locals, inst.op);
         text.push_str(&format!("{pc} {}:{} {name}\n", inst.at.line, inst.at.col));
     }
     text

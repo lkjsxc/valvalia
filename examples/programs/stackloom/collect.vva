@@ -1,4 +1,5 @@
 use crate::code::Value;
+use crate::table::Table;
 use crate::heap::{Handle, Heap, Object};
 use crate::machine::{Frame, Open};
 
@@ -20,7 +21,7 @@ fn value(heap: &Heap, marked: &mut [bool], stack: &mut Vec<Value>, v: Value) {
 pub fn mark(
     heap: &Heap,
     stack: &mut Vec<Value>,
-    globals: &[Option<Value>],
+    globals: &Table<usize, Value>,
     frames: &[Frame],
     open: &[Open],
 ) -> Vec<bool> {
@@ -30,10 +31,8 @@ pub fn mark(
         let v = stack[i];
         value(heap, &mut marked, stack, v);
     }
-    for slot in globals {
-        if let Some(v) = slot {
-            value(heap, &mut marked, stack, *v);
-        }
+    for slot in globals.rows() {
+        value(heap, &mut marked, stack, slot.1);
     }
     for frame in frames {
         visit(heap, &mut marked, stack, frame.closure);
@@ -61,6 +60,7 @@ impl Heap {
                 self.release(i);
             }
         }
+        self.prune();
         live
     }
 }
@@ -91,7 +91,7 @@ impl<'a> Iterator for Edges<'a> {
                 Object::Closure(_, cells) => return cells.get(i).copied(),
                 Object::List(items) => *items.get(i)?,
                 Object::Map(pairs) => {
-                    let pair = pairs.get(i / 2)?;
+                    let pair = pairs.rows().get(i / 2)?;
                     if i % 2 == 0 { return Some(pair.0); }
                     pair.1
                 }

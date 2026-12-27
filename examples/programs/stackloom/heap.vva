@@ -1,4 +1,5 @@
 use crate::code::Value;
+use crate::table::Table;
 use crate::error::{Fault, Site};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -10,7 +11,7 @@ pub struct Handle {
 pub enum Object {
     Text(String),
     List(Vec<Value>),
-    Map(Vec<(Handle, Value)>),
+    Map(Table<Handle, Value>),
     Cell(Value),
     Closure(usize, Vec<Handle>),
 }
@@ -23,26 +24,56 @@ pub struct Slot {
 pub struct Heap {
     pub slots: Vec<Slot>,
     free: Vec<usize>,
+    interned: Table<String, Handle>,
 }
 
 pub fn empty() -> Heap {
-    Heap { slots: Vec::new(), free: Vec::new() }
+    Heap { slots: Vec::new(), free: Vec::new(), interned: Table::new() }
 }
 
 impl Heap {
+    // Interning is weak. A script map holds the canonical key strongly.
+    // Discard dead names after sweep, before a slot can be reused.
+    pub fn prune(&mut self) {
+        let mut dead = false;
+        for row in self.interned.rows() {
+            if !self.live(row.1) {
+                dead = true;
+                break;
+            }
+        }
+        if dead {
+            let old = std::mem::replace(&mut self.interned, Table::new());
+            for (text, h) in old.into_rows() {
+                if self.live(h) {
+                    self.interned.insert(text, h);
+                }
+            }
+        }
+    }
+
+    pub fn intern(&self, text: &String) -> Option<Handle> {
+        self.interned.get(text).copied()
+    }
+
     pub fn occupied(&self) -> usize {
         self.slots.len() - self.free.len()
     }
 
     pub fn allocate(&mut self, obj: Object) -> Handle {
-        if let Some(index) = self.free.pop() {
+        let h = if let Some(index) = self.free.pop() {
             let slot = &mut self.slots[index];
-            slot.object = Some(obj);
-            return Handle { index, generation: slot.generation };
+            Handle { index, generation: slot.generation }
+        } else {
+            let index = self.slots.len();
+            self.slots.push(Slot { generation: 0, object: None });
+            Handle { index, generation: 0 }
+        };
+        if let Object::Text(s) = &obj {
+            self.interned.insert(s.clone(), h);
         }
-        let index = self.slots.len();
-        self.slots.push(Slot { generation: 0, object: Some(obj) });
-        Handle { index, generation: 0 }
+        self.slots[h.index].object = Some(obj);
+        h
     }
 
     pub fn release(&mut self, index: usize) {

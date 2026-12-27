@@ -60,7 +60,7 @@ impl Native for Keys {
         match heap.get(h, at)? {
             Object::Map(pairs) => {
                 let mut keys = Vec::new();
-                for pair in pairs {
+                for pair in pairs.rows() {
                     keys.push(Value::Ref(pair.0));
                 }
                 Ok(Outcome::New(Object::List(keys)))
