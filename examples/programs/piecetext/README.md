@@ -671,3 +671,13 @@ Two host-free calls resolve edits into disjoint output slices. The driver
 checks all four cuts with thread grants 1 and 2, including empty halves,
 a tie at the first piece boundary and stable document order. It samples
 the native child via Linux procfs and checks an overlapping write separately.
+
+Checkpoint 49 builds [an edit workload](probes/fragment.vva) using the
+product store, index and UTF-16 lookup. Seed 17 generates 16 or 160
+eight-byte pieces. Alternate zero-width insertions and replacements
+across seams. The driver checks every offset and output byte with an
+independent Python model. It builds IR and native code separately and
+measures elapsed time with wait4 on Linux. A separate checked run via
+GNU time reports peak resident KiB without the Python launch footprint. Each
+size has one warmup and three measured processes, including startup,
+input, index construction and output. Use a quiet host for comparisons.

@@ -1,0 +1,89 @@
+"""Measure the engine child directly. Build receipts and complete answers stay separate."""
+import os
+import signal
+import shutil
+import statistics
+import subprocess
+import time
+from check import COMPILER, HERE
+from probes import FIXTURES
+
+
+def measured(root, args, data=b""):
+    (root/"input").write_bytes(data)
+    with (root/"input").open("rb") as src, (root/"output").open("wb") as dst:
+        before = time.monotonic_ns()
+        with subprocess.Popen(args, stdin=src, stdout=dst) as child:
+            def limit(*_):
+                child.kill()
+            previous = signal.signal(signal.SIGALRM, limit)
+            signal.alarm(210)
+            try:
+                _, status, usage = os.wait4(child.pid, 0)
+                child.returncode = os.waitstatus_to_exitcode(status)
+            finally:
+                signal.alarm(0)
+                signal.signal(signal.SIGALRM, previous)
+        duration = (time.monotonic_ns()-before)/1e9
+    assert child.returncode == 0, (args, child.returncode)
+    return (root/"output").read_bytes(), duration, usage.ru_maxrss
+
+
+def build(root, engine, grants, code, product=True):
+    root.mkdir()
+    if product:
+        for source in HERE.glob("*.vva"):
+            shutil.copy(source, root)
+        code = (HERE/"main.vva").read_text().split("pub fn main")[0] + code
+    path = root/"main.vva"
+    path.write_text(code)
+    ir = root/"case.vvair"
+    _, secs, rss = measured(root, [COMPILER, "ir", path, "-o", ir])
+    print("ir", root.name, secs, rss, flush=True)
+    options = [arg for grant in grants for arg in ("--grant", grant)]
+    if engine == "interpreter":
+        return [COMPILER, "run", ir, "--engine", engine, *options]
+    binary = root/"case"
+    _, secs, rss = measured(root, [COMPILER, "build", ir, "-o", binary, *options])
+    print("build", root.name, secs, rss, flush=True)
+    return [binary]
+
+
+def expected(n):
+    text = bytes(97+(17+i)%26 for i in range(8*n))
+    offsets = []
+    for i in range(n):
+        a, b = (8*i-1, 8*i+1) if i%2 else (8*i, 8*i)
+        offsets.append(a)
+        text = text[:a+i%2] + (b"Y" if i%2 else b"X") + text[b+i%2:]
+    return ("".join(f"{x} " for x in offsets)+"\n").encode()+text
+
+
+def times(label, samples):
+    print(label, "seconds", samples, "median", statistics.median(samples),
+          "range", min(samples), max(samples), flush=True)
+
+
+def scale(suite, tree):
+    root = suite.root/"scale"
+    code = (FIXTURES/"fragment.vva").read_text()
+    command = build(root, suite.engine, ["input", "out"], code)
+    for n in (16, 160):
+        want = expected(n)
+        print("answer", n, n*8, want.hex(), flush=True)
+        # The Python parent may have hashed a large compiler. Its pre-exec
+        # high-water mark can swamp the smaller engine in raw wait4 data.
+        # Use a separate small launcher for the RSS observation only.
+        report = root/"rss"
+        memory = subprocess.run(["/usr/bin/time", "-o", report, "-f", "%M", *command],
+                                input=bytes([n]), capture_output=True, check=True, timeout=210)
+        assert memory.stdout == want
+        peak = int(report.read_text())
+        samples = []
+        for i in range(4):
+            result, elapsed, _ = measured(root, command, bytes([n]))
+            assert result == want, (n, result[:150], want[:150])
+            if i:
+                samples.append(elapsed)
+
+        times(f"{suite.engine} {n} RSS KiB {peak}", samples)

@@ -703,6 +703,7 @@ CASES = [
     "joined.selection",
     "joined.pages",
     "joined.parallel",
+    "timing.scale",
 ]
 SAMPLE = ("read.mixed", "read.empty", "read.bad")
 
