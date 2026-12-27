@@ -18,7 +18,7 @@ STEPS = [f"{name} {op}" for name in ("HISTORY", "CURRENT")
 def args(c, ir, engine, root, parent, new):
     return [c.COMPILER, "run", ir, "--entry", "publish", "--engine", engine,
             "--grant", f"state={root}", "--grant", f"root={root}", "--grant", "args",
-            "--grant", "input", "--grant", "output", "--", str(new)]
+            "--grant", "input", "--grant", "output", "--", str(parent), str(new)]
 
 
 def install(c, ir, engine, root, parent, new):
@@ -121,3 +121,41 @@ def check(c, engine, ir, stage=18):
         (root/"HISTORY").write_bytes(history(2))
         install(c, publisher, engine, root, 2, 3)
         restart(c, engine, ir, root, b"3\n", history(3))
+
+
+def race(c, engine, ir):
+    publisher = c.emit(c.HERE, function="publish")
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp)
+        setup(c, root)
+        old = f.sample(2)["r7"][3]["log"]
+        new = f.sample(3)["r7"][3]["log"]
+        with c.server(ir, engine, root, publishing=True) as port:
+            with paused(c, publisher, engine, root, 2, 3) as winner:
+                barrier(c, winner, STEPS[0])
+                with paused(c, publisher, engine, root, 2, 4) as loser:
+                    barrier(c, loser, "waiting")
+                    resume(loser)
+                    c.fetch(port, LOG, old)
+                    for step in STEPS[1:]:
+                        resume(winner)
+                        barrier(c, winner, step)
+                        if step == "CURRENT renamed":
+                            c.fetch(port, "/prepare", dict(generation=3), "POST")
+                            c.fetch(port, LOG, old)
+                            c.fetch(port, "/commit", dict(generation=3), "POST")
+                            c.fetch(port, LOG, new)
+                            c.fetch(port, LOG+"?generation=2", old)
+                            c.fetch(port, "/runs/r7?generation=2", c.record("r7", f.sample(2)))
+                            c.fetch(port, "/runs/r7", c.record("r7", f.sample(3)))
+                    resume(winner)
+                    c.verify(winner.communicate(timeout=c.TIMEOUT)[0], b"published 3\n")
+                    c.verify(loser.communicate(timeout=c.TIMEOUT)[0],
+                             b"catalog error row=0 op=parent subject=CURRENT errno=0\n")
+                    c.verify((winner.returncode, loser.returncode), (0, 0))
+            c.verify((root/"CURRENT").read_bytes(), b"3\n")
+            c.verify((root/"HISTORY").read_bytes(), history(3))
+            install(c, publisher, engine, root, 3, 4)
+            c.fetch(port, "/refresh", dict(generation=4), "POST")
+            c.fetch(port, LOG+"?generation=2", 404)
+            c.fetch(port, LOG+"?generation=3", new)

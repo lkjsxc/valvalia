@@ -1039,12 +1039,14 @@ def run(engine, stage):
     if stage >= 18:
         import check_publish
         check_publish.check(c, engine, ir)
+    if stage >= 19:
+        check_publish.race(c, engine, ir)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 19))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 20))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

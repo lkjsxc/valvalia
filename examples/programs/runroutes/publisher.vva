@@ -63,13 +63,27 @@ fn number(bytes: &[u8]) -> Result<usize, Problem> {
 
 pub fn publish(root: ReadDirectory, state: &mut Directory, args: Vec<Vec<u8>>,
     input: &mut Stdin, output: &mut Stdout) -> Result<usize, Failure> {
-    let enabled = args.len() == 2usize && args[1usize].as_slice() == b"step";
-    if args.len() != 1usize && !enabled { return Err(Failure::Storage(22i64)); }
-    let next = number(&args[0usize])?;
+    let enabled = args.len() == 3usize && args[2usize].as_slice() == b"step";
+    if args.len() != 2usize && !enabled { return Err(Failure::Storage(22i64)); }
+    let expected = number(&args[0usize])?;
+    let next = number(&args[1usize])?;
     let barrier = Barrier { enabled };
+    let mut lock = state.open_append(".publish.lock")?;
+    match lock.lock_exclusive() {
+        Ok(()) => {}
+        Err(11i64) => {
+            barrier.step("waiting", input, output)?;
+            lock.lock_wait()?;
+        }
+        Err(code) => return Err(Failure::Storage(code)),
+    }
     let mut store = generations::open(root)?;
+    if store.current.number != expected {
+        return Err(Failure::Catalog(invalid(0usize, "parent", "CURRENT")));
+    }
     let history = store.checkpoint(next)?;
     barrier.replace(state, "HISTORY", &history, input, output)?;
     barrier.replace(state, "CURRENT", &format!("{next}\n"), input, output)?;
+    drop(lock);
     Ok(next)
 }

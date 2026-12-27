@@ -22,14 +22,14 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 18 for snapshots, routing, comparison, publication,
+stage number from 1 to 19 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
 are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 18
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 18
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 19
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 19
 ```
 
 ## Snapshot
@@ -349,12 +349,12 @@ return owned strings in source order. No worker messaging is required.
 
 Prepare and sync immutable `gN` files, their directories and the parent
 before publication. Grant the [publisher](publisher.vva) read and write
-access to the same private live root. Use one writer. For example,
+access to the same private live root. Pass the expected parent and the new number. For example,
 with generation 2 active and generation 3 prepared, run
 
 ```sh
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --entry publish --engine native \
-  --grant root="$ROOT" --grant state="$ROOT" --grant args --grant input --grant output -- 3
+  --grant root="$ROOT" --grant state="$ROOT" --grant args --grant input --grant output -- 2 3
 ```
 
 It validates the target, writes and syncs `.pending`, renames it to
@@ -371,3 +371,11 @@ A newer journal alongside the old selector forces a reset for older
 subscribers. [Tests](check_publish.py) kill the process at eight barriers
 and separately restore three possible durable states under a loss model.
 These checks simulate no device failures or physical power loss.
+
+Writers take an exclusive advisory lock on the permanent
+`.publish.lock` before opening the archive and hold it through the final
+directory sync. Never remove that file or mix in noncooperating writers.
+A waiting writer rechecks its expected parent under the lock. A mismatch
+reports `op=parent` and leaves both files unchanged. A prepared HTTP
+view remains private until commit, and the prior view stays available
+by number until the following publication.
