@@ -18,11 +18,11 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 23
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 23
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 24
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 24
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 23.
+[The check](check.py) accepts a cumulative stage from 1 to 24.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -114,6 +114,9 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 23
 
 23. Reattach to Build Mill through a stored hub replacement. Read the
     slow subscriber's original bytes and audit exactly two manifests.
+
+24. Resume a byte-limited page across eviction and restart. Check
+    gap-only and exact frame floors, maximum and first excluded sizes.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -428,3 +431,10 @@ reserves it before a later flush. Reusing an old ticket after detach,
 cancellation or replacement is rejected. A lost command may never execute.
 Check the artifact before issuing a new ticket. This guards only ticketed
 requests. Ordinary send and mill commands have no deduplication.
+
+`chunk NAME FIRST LAST BYTES` bounds a range payload including its THR1
+header to 21..147456 bytes. A page never splits a record. If the first
+snapshot cannot fit, `needed NAME FIRST BYTES` gives the exact minimum.
+Otherwise use NEXT with the original LAST. This continuation is a sequence
+in one logical session and survives resealing and process restart. Do not
+reuse it after retiring the name. Recheck gaps on each page.

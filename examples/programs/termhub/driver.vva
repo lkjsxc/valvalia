@@ -66,7 +66,7 @@ fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
                 partial_until = 0;
                 match script::parse(&record) {
                     Ok(c) => {
-                        if c.verb == "preview" || c.verb == "archive" || c.verb == "pull" || c.verb == "range" {
+                        if c.verb == "chunk" || c.verb == "preview" || c.verb == "archive" || c.verb == "pull" || c.verb == "range" {
                             if let Some(ref mut dir) = *store {
                                 if let Err(e) = super::journal::fetch(dir, &mut service.hub) {
                                     let _ = out.take();

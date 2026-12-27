@@ -322,3 +322,35 @@ def paired(engine):
                     ledger(validate(path), 1, (1, 'pair', 3, reader.scanned, 0, reader.ack, 0, b''))
     assert images[0] == images[1]
     print('paired checksums widths 1,2 identical, 4/5 replay, invalid indexed sum with valid envelope', flush=True)
+
+
+def chunks(engine):
+    from journal_check import decode_range
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        grant = ['--grant', f'store={d}']
+
+        def chunk(c, start, limit, more, *expected):
+            [(head, data)] = c.run(f'chunk docs {start} 10 {limit}')
+            assert head == f'range docs {start} {more}'
+            assert len(data) <= limit
+            assert decode_range(data) == [
+                ('frame', i, 1, i, item(i)[1]) if isinstance(i, int) else ('gap', *i)
+                for i in expected]
+            return int(head.split()[-1])
+
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('replay docs', ['open docs 1'])
+            publish(c, 1, 10)
+            for limit in (20, 147457):
+                c.expect(f'chunk docs 1 10 {limit}', ['reject'])
+            start = chunk(c, 1, 21, 3, (1, 2))
+            need = 29 + len(item(3)[1])
+            c.expect(f'chunk docs {start} 10 {need-1}', [f'needed docs 3 {need}'])
+            start = chunk(c, start, need, 4, 3)
+            publish(c, 11, 13)
+        with channels(engine, ir, grant) as (c, _, _):
+            start = chunk(c, start, 17+need, 7, (4, 5), 6)
+            start = chunk(c, start, 2*need-4, 9, 7, 8)
+            chunk(c, start, 147456, 0, 9, 10)
+    print('byte continuation 3/4/7/9 across seal, gaps 1..2 and 4..5, exact frame floor', flush=True)

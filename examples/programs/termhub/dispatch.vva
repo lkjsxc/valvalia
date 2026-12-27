@@ -139,11 +139,12 @@ impl Hub {
             return super::cast::export(c.args[0].parse::<usize>().ok()?,
                 c.args[1].parse::<usize>().ok()?, c.data, out);
         }
-        if c.verb == "range" {
+        if c.verb == "range" || c.verb == "chunk" {
             let i = self.book.slot(c.args[0])?;
             let first = c.args[1].parse::<usize>().ok()?;
             let end = c.args[2].parse::<usize>().ok()?;
-            return super::export::range(c.args[0], &self.logs[i], first, end, out);
+            let budget = if n == 4 { c.args[3].parse::<usize>().ok()? } else { super::export::MAX };
+            return super::export::range(c.args[0], &self.logs[i], first, end, budget, out);
         }
         if c.verb == "follow" {
             let i = self.book.slot(c.args[1])?;

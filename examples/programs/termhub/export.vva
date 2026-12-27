@@ -2,17 +2,18 @@
 // continuation field denotes the end. No query state outlives a command.
 use super::{frame::Snapshot, history::History, sinks::Records, wire};
 
-const MAX: usize = 147456;
+pub const MAX: usize = 147456;
 
 pub struct Page {
     bytes: Vec<u8>,
     after: usize,
     frames: usize,
+    budget: usize,
 }
 
 impl Page {
     pub fn try_row(&mut self, seq: usize, generation: usize, frame: &Snapshot) -> bool {
-        if self.frames == 4 || self.bytes.len() + 25 + frame.text.len() > MAX { return false; }
+        if self.frames == 4 || self.bytes.len() + 25 + frame.text.len() > self.budget { return false; }
         self.bytes.push(1);
         self.bytes.extend_from_slice(&(seq as u64).to_le_bytes());
         self.bytes.extend_from_slice(&(generation as u64).to_le_bytes());
@@ -30,7 +31,7 @@ impl Page {
 }
 
 pub fn begin(first: usize, omitted: usize) -> Page {
-    let mut p = Page { bytes: b"THR1".to_vec(), after: first - 1, frames: 0 };
+    let mut p = Page { bytes: b"THR1".to_vec(), after: first - 1, frames: 0, budget: MAX };
     if first <= omitted {
         p.after = omitted;
         p.bytes.push(0);
@@ -40,14 +41,23 @@ pub fn begin(first: usize, omitted: usize) -> Page {
     p
 }
 
-pub fn range(name: &str, log: &History, first: usize, end: usize, out: &mut Records) -> Option<()> {
+pub fn range(name: &str, log: &History, first: usize, end: usize,
+             budget: usize, out: &mut Records) -> Option<()> {
+    if budget < 21 || budget > MAX { return None; }
     if first == 0 || first > end || end > log.count { return None; }
     let omitted = log.count - log.cold.len() - log.entries.len();
     let mut p = begin(first, end.min(omitted));
+    p.budget = budget;
     while p.after < end && p.frames < 4 {
         let seq = p.after + 1;
         let (generation, frame) = log.retained(seq)?;
-        if !p.try_row(seq, generation, frame) { break; }
+        if !p.try_row(seq, generation, frame) {
+            if seq == first {
+                out.write(format!("needed {} {} {}\n", name, seq, 29 + frame.text.len()).as_bytes());
+                return Some(());
+            }
+            break;
+        }
     }
     let next = if p.after == end { 0 } else { p.after + 1 };
     p.emit(name, first, next, out);

@@ -125,8 +125,10 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         if c.data.is_empty() { return Ok(()); }
         return literal(c, start);
     }
-    if v == "range" {
-        arity(c, 3, 3)?;
+    if v == "range" || v == "chunk" {
+        let count = if v == "chunk" { 4 } else { 3 };
+        arity(c, count, count)?;
+        if count == 4 { number(c, 3, usize::MAX)?; }
         name(c, 0)?;
         number(c, 1, usize::MAX)?;
         number(c, 2, usize::MAX)?;

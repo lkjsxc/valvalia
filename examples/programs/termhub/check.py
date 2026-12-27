@@ -678,7 +678,7 @@ def borrowed(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 24))
+    parser.add_argument('--through', required=True, type=int, choices=range(1, 25))
     args = parser.parse_args()
     completed = 0
     try:
@@ -784,6 +784,10 @@ def main():
         if args.through >= 23:
             from mill_check import reattach
             reattach(args.engine)
+            completed += 1
+        if args.through >= 24:
+            from delivery_check import chunks
+            chunks(args.engine)
             completed += 1
     except Exception as exc:
         print(args.engine, 'expected', args.through, 'completed', completed,
