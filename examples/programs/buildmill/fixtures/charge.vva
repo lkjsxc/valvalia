@@ -1,0 +1,51 @@
+mod budget;
+mod error;
+mod manifest;
+mod encoding;
+mod recipe;
+mod local;
+mod record;
+mod retention;
+mod publication;
+use budget::{Budget, Measured};
+
+struct Artifact { bytes: Vec<u8> }
+struct Entry { bytes: Vec<u8> }
+
+impl Measured for Artifact {
+    type Unit = usize;
+    fn measure(&self) -> usize { self.bytes.len() }
+}
+
+impl Measured for Entry {
+    type Unit = usize;
+    fn measure(&self) -> usize { self.bytes.len() }
+}
+
+fn charge<T: Measured<Unit = usize>>(ledger: &mut Budget<T>, item: T, out: &mut Stdout) -> bool {
+    let accepted = ledger.reserve(item);
+    out.write(format!("{} {} {}\n", accepted, ledger.used(), ledger.items().len()).as_bytes());
+    accepted
+}
+
+pub fn main(mut work: Directory, mut out: Stdout) {
+    let plan = manifest::parse("build *\na file copy - src\n").unwrap();
+    let mut artifacts = Budget::<Artifact>::new(5);
+    let mut cache = Budget::<Entry>::new(180);
+    let mut id = 0usize;
+    for input in [b"ab".to_vec(), b"FAIL".to_vec(), b"cde".to_vec(), Vec::new(), b"x".to_vec()] {
+        let parts = vec![input];
+        let job = local::job(&plan.targets[0], &parts);
+        let bytes = recipe::evaluate(&job, 1).unwrap();
+        let key = record::key(&job, Vec::new());
+        let encoded = record::encode(&key, &bytes);
+        assert_eq!(record::compare(&key, &encoded).unwrap(), bytes.as_slice());
+        let allowed = charge(&mut artifacts, Artifact { bytes }, &mut out);
+        if allowed && charge(&mut cache, Entry { bytes: encoded }, &mut out) {
+            let entry = cache.items().last().unwrap();
+            publication::write(&mut work, format!("entry{}", id).as_str(), &entry.bytes).unwrap();
+        }
+        id += 1;
+    }
+    for artifact in artifacts.items() { out.write(&artifact.bytes); }
+}

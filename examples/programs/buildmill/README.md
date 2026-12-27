@@ -653,3 +653,15 @@ representation access even when a field is visible. Only out is granted.
 shared scratch buffer on the first iteration. Stage 44 compares an early
 return with conditional and scoped variants. A write before the last
 read must fail. The only grant is out.
+
+### PNG Stream reservations (45)
+
+Run the focused driver with --stage 45 on either engine. Git must contain
+PNG Stream commit 81f9ba67ae2901b66c2fd04da1576c7e054c55da. The driver
+archives the sources, LICENSE and NOTICE, checks the extracted bytes
+against Git and places the unchanged budget.vva beside
+[charge](fixtures/charge.vva) and the Build Mill modules. The entry needs
+out and a fresh work directory. Two implementations of Measured charge
+five artifact bytes and up to 180 encoded record bytes. Only accepted
+items can create files. The oracle checks every decision, count and
+byte of each MILL03 record. An empty artifact fits at the exact limit.

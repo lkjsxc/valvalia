@@ -2402,6 +2402,62 @@ fn barrier(work: &mut Directory, point: u8) {
                 self.expression(variant, want)
 
 
+    def png_root(self, label, *modules):
+        import tarfile
+        rev = "81f9ba67ae2901b66c2fd04da1576c7e054c55da"
+        peer = "examples/programs/pngstream"
+        root = self.root / label
+        root.mkdir()
+        archive = root / "peer.tar"
+        subprocess.run(["git", "archive", "-o", archive, rev, peer, "LICENSE", "NOTICE"],
+                       check=True, timeout=TIMEOUT)
+        with tarfile.open(archive) as bundle:
+            bundle.extractall(root, filter="data")
+        for path in ("LICENSE", "NOTICE", peer + "/budget.vva"):
+            assert (root / path).read_bytes() == subprocess.check_output(["git", "show", f"{rev}:{path}"], timeout=TIMEOUT)
+        shutil.copy(root / peer / "budget.vva", root)
+        assert (root / "budget.vva").read_bytes() == (root / peer / "budget.vva").read_bytes()
+        for module in modules:
+            source = HERE / (module + ".vva")
+            if not source.exists():
+                source = HERE / "fixtures" / (module + ".vva")
+            shutil.copy(source, root)
+        return root
+
+    def budget(self):
+        root = self.png_root("png-budget", "charge", "error", "manifest", "encoding", "recipe", "local",
+                             "record", "retention", "publication")
+        ir = emit(root / "charge.vva", root)
+        self.reset()
+        got = command("run", ir, "--engine", self.engine, "--grant", f"work={self.work}", "--grant", "out")
+        expected = bytearray()
+        entries = {"writer": b""}
+        artifacts, records = [], []
+
+        def charge(queue, limit, data):
+            ok = sum(map(len, queue)) + len(data) <= limit
+            if ok:
+                queue.append(data)
+            expected.extend(f"{str(ok).lower()} {sum(map(len, queue))} {len(queue)}\n".encode())
+            return ok
+
+        def field(data):
+            return len(data).to_bytes(4, "little") + data
+
+        for i, data in enumerate([b"ab", b"FAIL", b"cde", b"", b"x"]):
+            order = (1).to_bytes(4, "little") + field(b"src") + field(data)
+            body = b"MILL03\x01" + field(b"file") + field(b"") + field(order) + field(b"") + field(data)
+            record = body + zlib.adler32(body).to_bytes(4, "little")
+            if charge(artifacts, 5, data) and charge(records, 180, record):
+                entries[f"entry{i}"] = record
+        assert artifacts == [b"ab", b"cde", b""] and got == expected + b"".join(artifacts), (expected, got)
+        self.passed()
+        assert snapshot(self.work) == entries
+        self.passed()
+        assert set(entries) == {"writer", "entry0", "entry2", "entry3"}
+        self.passed()
+
+
 # Group and ordinal identify legacy requests in their original local order.
 LEGACY = {
     1: dict(bundles=16), 2: dict(history=12, mutation=6), 3: dict(fragments=15),
@@ -2429,6 +2485,7 @@ LEGACY = {
     42: dict(offsets=4),
     43: dict(pick=5),
     44: dict(row_exit=4),
+    45: dict(budget=3),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}
