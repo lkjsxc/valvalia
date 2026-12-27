@@ -1,0 +1,127 @@
+//! Cut a subtitle file according to an ordered list of source intervals.
+mod source;
+mod time;
+mod clips;
+mod writer;
+mod traversal;
+
+use writer::Output;
+
+const SOURCE_BYTES: usize = 1024 * 1024;
+const EDIT_BYTES: usize = 4096;
+
+enum Reason {
+    Read(i64),
+    Size,
+    Encoding,
+    LineEnding,
+    Number,
+    Timing,
+    Payload,
+    Count,
+    Clip,
+    Overflow,
+}
+
+struct Error {
+    edits: bool,
+    line: usize,
+    reason: Reason,
+}
+
+impl Error {
+    fn record(&self) -> String {
+        let input = if self.edits { "edits" } else { "source" };
+        let at = self.line;
+        let code = match &self.reason {
+            Reason::Read(errno) => return format!("error {input} {at} read {errno}\n"),
+            Reason::Size => "size",
+            Reason::Encoding => "encoding",
+            Reason::LineEnding => "line-ending",
+            Reason::Number => "number",
+            Reason::Timing => "timing",
+            Reason::Payload => "payload",
+            Reason::Count => "count",
+            Reason::Clip => "clip",
+            Reason::Overflow => "output-overflow",
+        };
+        format!("error {input} {at} {code}\n")
+    }
+}
+
+fn read_error(edits: bool, errno: i64) -> Error {
+    Error { edits, line: 0, reason: Reason::Read(errno) }
+}
+
+// Reject the first excess byte while the offending line can still be
+// identified, without buffering the remainder of an unbounded stream.
+fn append(
+    data: &mut Vec<u8>,
+    chunk: &[u8],
+    edits: bool,
+    limit: usize,
+) -> Result<(), Error> {
+    let room = limit - data.len();
+    if chunk.len() > room {
+        data.extend_from_slice(&chunk[..room]);
+        let line = source::line_at(data);
+        return Err(Error { edits, line, reason: Reason::Size });
+    }
+    data.extend_from_slice(chunk);
+    Ok(())
+}
+
+fn read_source(files: &mut ReadDirectory) -> Result<Vec<u8>, Error> {
+    let mut file = match files.open("source.srt") {
+        Ok(file) => file,
+        Err(errno) => return Err(read_error(false, errno)),
+    };
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return Ok(bytes),
+            Ok(n) => append(&mut bytes, &buffer[..n], false, SOURCE_BYTES)?,
+            Err(errno) => return Err(read_error(false, errno)),
+        }
+    }
+}
+
+fn read_edits(input: &mut Stdin) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 1024];
+    loop {
+        match input.read(&mut buffer) {
+            Ok(0) => return Ok(bytes),
+            Ok(n) => append(&mut bytes, &buffer[..n], true, EDIT_BYTES)?,
+            Err(errno) => return Err(read_error(true, errno)),
+        }
+    }
+}
+
+fn edit(files: &mut ReadDirectory, input: &mut Stdin) -> Result<Output, Error> {
+    let source = read_source(files)?;
+    let cues = source::parse(&source)?;
+    let edits = read_edits(input)?;
+    let plan = clips::plan(&cues, &edits)?;
+    Ok(traversal::encode(&plan, &cues))
+}
+
+pub fn main(
+    mut files: ReadDirectory,
+    mut input: Stdin,
+    mut out: Stdout,
+    mut err: Stderr,
+    mut status: ExitStatus,
+) {
+    match edit(&mut files, &mut input) {
+        Ok(result) => {
+            out.write(result.subtitles.as_bytes());
+            err.write(result.mapping.as_bytes());
+        }
+        Err(problem) => {
+            err.write(problem.record().as_bytes());
+            status.set_status(2);
+        }
+    }
+}
