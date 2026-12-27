@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 18
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 18
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 19
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 19
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -322,3 +322,13 @@ The 128-bit membership set counts repeated prerequisites once. The tests
 compare a 128-node chain and fan-out mixture against the serial invocation
 and Python ordering, including a cycle crossing the split. Width grants
 permission to schedule. These tests do not measure overlap.
+
+## Interrupted results
+
+A worker may send one tag 6 preview before a normal complete result. It
+carries the same identity and 1–256 initial result bytes. A preview never
+advances the job number. Its bytes must be a strict prefix of the final
+answer. A disconnected worker loses the preview. The retry uses a fresh
+attempt on the surviving session under the original deadline.
+The checks terminate only a private fixture worker after send and after
+preview receipt, then check the installed bytes and a stale attempt echo.

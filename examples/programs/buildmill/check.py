@@ -977,6 +977,8 @@ class Suite:
             self.put("test", b"O")
             self.run(pair, error="identity 1")
             self.put("test", b"ok")
+        if self.stage >= 19:
+            self.deaths(scratch)
         # Move only the post-receive deadline to the present. Even a completely
         # valid response must be refused once its absolute deadline has passed.
         remote = scratch / "remote.vva"
@@ -988,6 +990,57 @@ class Suite:
         self.program = emit(scratch / "parent.vva", scratch)
         self.extra[3] = f"image={child}"
         self.run(one, error="deadline 1")
+
+    def deaths(self, probe):
+        # Instrument the parent only in a fresh copy. terminate() acts on
+        # its own attached fixture worker and reaps it before the retry.
+        original = self.program
+        text = "build *\na result copy - test\n"
+        self.reset()
+        self.put("test", b"Honest")
+        self.run(text)
+        self.put("test", b"Junk")
+        self.run(text, error="prefix 1")
+        for name, point in (("sent", "        let n = self.receive(clock, pending.sequence)?;"),
+                            ("prefix", "            let size = self.receive(clock, pending.sequence)?;")):
+            dest = self.root / name
+            dest.mkdir()
+            for source in HERE.glob("*.vva"):
+                shutil.copyfile(source, dest / source.name)
+            parent = dest / "parent.vva"
+            parent.write_text(parent.read_text().replace("        build::report(&mut out, result);",
+                '        let (sent, completed) = engine.counts();\n'
+                '        out.write(format!("{} {}\\n", sent, completed).as_bytes());\n'
+                '        build::report(&mut out, result);'))
+            remote = dest / "remote.vva"
+            source = remote.read_text()
+            assert source.count(point) == 1
+            remote.write_text(source.replace(point, """
+        if pending.identity[0] == 1 {
+            self.child.terminate().unwrap();
+            self.lost = true;
+            return Err(fault("early-exit", pending.sequence));
+        }
+""" + point))
+            program = emit(parent, dest)
+            for payload in (b"Kill", b"Wrong"):
+                self.reset()
+                self.put("test", payload)
+                before = snapshot(self.work)
+                result = command("run", program, "--engine", self.engine, "--grant", f"src={self.src}",
+                                 "--grant", f"work={self.work}", "--grant", "input", "--grant", "out",
+                                 *self.extra, data=text.encode())
+                if payload == b"Kill":
+                    assert result == b"2 1\nrun a cold\ngeneration 1\n", result
+                    assert snapshot(self.active("files")) == clean(text, snapshot(self.src))[1]
+                    assert list(self.work.glob("files*")) == [self.work / "files1"]
+                    print(name, "selected=1 sent=2 discarded=1 installed=1")
+                else:
+                    assert result == b"2 0\nerror identity 1\n", result
+                    assert snapshot(self.work) == before
+                    print(name, "selected=1 sent=2 discarded=2 installed=0")
+                self.count += 1
+        self.program = original
 
     def mutation(self):
         correct = self.program
@@ -1020,9 +1073,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 19))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 20))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220, 19: 226}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
