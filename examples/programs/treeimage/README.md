@@ -360,6 +360,17 @@ echo scrub 2 | treeimage "$work/src" "$work/packed"
 echo scrub 6 | treeimage "$work/src" "$work/packed"
 ```
 
+## Offline restore
+
+Send the literal line `offline` with LF followed by one complete binary image
+on stdin. This request bypasses text decoding and permits the maximum
+header, metadata and pool size. Both wire readers check it before an exact
+copy is published to empty dest and the directory synced. A failed directory
+sync leaves publication uncertain. Start scrub afresh on the receiving side.
+Stage 13 passes a Linux anonymous shmem file on a second device as stdin,
+then reopens and scrubs in fresh processes. This tests transport across
+filesystems and restart. The memory copy has no persistence guarantee.
+
 ## Check
 
 Use Python with tarfile extraction filters, Git with the pinned peer object
@@ -367,10 +378,10 @@ and a host with flock. The [driver](check.py) compares decoded records and the e
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 12.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 13.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 12
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 13
 done
 ```

@@ -1078,10 +1078,50 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 12
 
 
+    def request(self, src, dest, op, expected):
+        with self.writer(src, dest) as p:
+            reply, _ = p.communicate((op + "\n").encode(), timeout=120)
+            assert p.returncode == 0 and reply == expected, (op, reply[:100], expected)
+            self.results += 1
+
+    def stage13(self):
+        src, model = self.pack({"a": b"abc", "b": b"\xff"}, 2)
+        src, model = self.edit(src, model, "snapshot old", "truncate b 520", "write b 519 41")
+        src, model = self.compact(src, model, 8, ["old"])
+        raw = (src / IMAGE).read_bytes()
+        wire = Wire(raw, model)
+
+        def restore(data, reply):
+            dest = self.folder()
+            # An anonymous shmem file on a distinct device. Only the
+            # descriptor crosses into the reader. No shared path needed.
+            with os.fdopen(os.memfd_create("offline"), "w+b") as transport:
+                assert os.fstat(transport.fileno()).st_dev != src.stat().st_dev
+                transport.write(b"offline\n" + data)
+                transport.seek(0)
+                result = subprocess.run(self.command(src, dest), stdin=transport,
+                                        env=dict(os.environ, TREE_SOURCE=str(src), TREE_DEST=str(dest)),
+                                        capture_output=True, check=True, timeout=90)
+                assert result.stdout == reply, (result.stdout, result.stderr)
+            if reply.startswith(b"error"):
+                assert not list(dest.iterdir())
+            self.results += 1
+            return dest
+
+        dest = restore(raw, b"ok 3\n")
+        assert (dest / IMAGE).read_bytes() == raw
+        self.request(src, dest, "scrub 1", b"partial 3 0 1 8\n")
+        self.request(src, dest, "scrub 7", b"complete 3 1 8 8\n")
+        self.verify_roots(dest, model)
+        restore(raw[:-1], b"error size 12 0\n")
+        restore(raw[:wire.base] + b"!" + raw[wire.base+1:], b"error payload 28 0\n")
+        self.completed = 13
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 14), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

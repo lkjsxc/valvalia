@@ -33,7 +33,7 @@ use crate::error::{Error, error, io};
 use crate::layout::{HEADER, MAX_METADATA, IMAGE};
 use crate::inodes::LIMIT;
 
-fn commands(input: &mut Stdin) -> Result<String, Error> {
+fn commands(input: &mut Stdin) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
     let mut buffer = [0u8; 4096];
     loop {
@@ -41,15 +41,15 @@ fn commands(input: &mut Stdin) -> Result<String, Error> {
         if n == 0 {
             break;
         }
-        if bytes.len() + n > 131072 {
+        let limit = if bytes.starts_with(b"offline\n") {
+            8 + HEADER + MAX_METADATA + LIMIT
+        } else { 131072 };
+        if bytes.len() + n > limit {
             return Err(error("input-size", bytes.len()));
         }
         bytes.extend_from_slice(&buffer[..n]);
     }
-    match String::from_utf8(bytes) {
-        Ok(s) => Ok(s),
-        Err(_) => Err(error("input-utf8", 0)),
-    }
+    Ok(bytes)
 }
 
 fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Result<Vec<u8>, Error> {
@@ -153,8 +153,14 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
 }
 
 fn run(source: &mut ReadDirectory, dest: &mut Directory, input: &mut Stdin) -> Result<Vec<u8>, Error> {
-    let text = commands(input)?;
-    execute(source, dest, &text)
+    let bytes = commands(input)?;
+    if bytes.starts_with(b"offline\n") {
+        return recovery::offline(dest, &bytes[8..]);
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => execute(source, dest, &text),
+        Err(_) => Err(error("input-utf8", 0)),
+    }
 }
 
 pub fn main(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mut out: Stdout, workers: Threads) {
