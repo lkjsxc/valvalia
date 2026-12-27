@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0594"}
+// Index alone does not let an element be written.
+use std::ops::Index;
+struct Pair([usize; 2]);
+impl Index<usize> for Pair { type Output = usize; fn index(&self, at: usize) -> &usize { &self.0[at] } }
+pub fn probe() -> usize { let mut pair = Pair([1, 0]); pair[1] = 4; pair[1] }

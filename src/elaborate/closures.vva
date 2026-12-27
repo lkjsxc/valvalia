@@ -1626,7 +1626,7 @@ impl Builder<'_, '_> {
                 carriers: BTreeMap::new(),
                 dependents: BTreeMap::new(), narrowed: BTreeMap::new(), exclusive: None,
                 assignment_types: BTreeMap::new(),
-                range_borrows: BTreeMap::new(),
+                range_borrows: BTreeMap::new(), index_calls: BTreeMap::new(),
                 inferred: self.inferred.clone(),
                 written: live.clone(),
                 definite_live: live.clone(),

@@ -108,6 +108,38 @@ fn match_terms(
     Some(substitutions)
 }
 
+/// The trait of an implementation and the wanted one, ready to match: the
+/// implementation's own lifetime for a reference argument stands for the wanted one.
+fn regional_application(source: &Program, implementation: &Impl, trait_ty: TypeId, implemented: usize,
+    wanted: usize, terms: &mut Vec<Term>) -> Option<(usize, usize)> {
+    let Term::DeclaredTrait(declaration, arguments) = terms[wanted].clone() else { return None; };
+    let regional = arguments.iter().position(|argument: &usize| {
+        matches!(&terms[*argument], Term::Named(name, _) if name.starts_with("$trait-region:"))
+    });
+    let Type::Path(path) = &source.types[trait_ty].kind else { return None; };
+    let region = trait_regions::argument(source, path);
+    let mut implemented = implemented;
+    let mut query = wanted;
+    if region.as_ref().map(|region| region.position) != regional {
+        let position = regional?;
+        if region.is_some() || !trait_regions::independent_type_argument(source, implementation, path, position) { return None; }
+        let Term::Named(_, reference) = terms[arguments[position]].clone() else { return None; };
+        let mut applied = arguments.clone();
+        applied[position] = reference[0];
+        query = push(terms, Term::DeclaredTrait(declaration, applied));
+    }
+    if let Some(region) = region {
+        if trait_regions::independent(source, &region.region) {
+            let Term::DeclaredTrait(_, mut pattern) = terms[implemented].clone() else { return None; };
+            let Term::Named(_, referent) = terms[pattern[region.position]].clone() else { return None; };
+            let Term::Named(key, _) = terms[arguments[region.position]].clone() else { return None; };
+            pattern[region.position] = push(terms, Term::Named(key, referent));
+            implemented = push(terms, Term::DeclaredTrait(declaration, pattern));
+        }
+    }
+    Some((implemented, query))
+}
+
 fn prerequisites(
     source: &Program,
     index: &ImplementationIndex,
@@ -143,9 +175,6 @@ fn prerequisites(
     if let Some((member, expected)) = &equality {
         if own_member(terms, (ty, selected_bound), member, *expected) { return Ok(Some(vec![(ty, selected_bound)])); }
     }
-    let regional = arguments.iter().position(|argument: &usize| {
-        matches!(&terms[*argument], Term::Named(name, _) if name.starts_with("$trait-region:"))
-    });
     let Some(candidates) = index.by_trait.get(&TraitIdentity::Declared(declaration)) else {
         return Ok(None);
     };
@@ -167,27 +196,9 @@ fn prerequisites(
             }
         }
         let target = signature_type(source, implementation.target, &environment, terms)?;
-        let mut implemented = bound_type(source, trait_ty, target, &environment, terms)?;
-        let Type::Path(path) = &source.types[trait_ty].kind else { continue; };
-        let region = trait_regions::argument(source, path);
-        let mut query = selected_bound;
-        if region.as_ref().map(|region| region.position) != regional {
-            let Some(position) = regional else { continue; };
-            if region.is_some() || !trait_regions::independent_type_argument(source, implementation, path, position) { continue; }
-            let Term::Named(_, reference) = terms[arguments[position]].clone() else { continue; };
-            let mut applied = arguments.clone();
-            applied[position] = reference[0];
-            query = push(terms, Term::DeclaredTrait(declaration, applied));
-        }
-        if let Some(region) = region {
-            if trait_regions::independent(source, &region.region) {
-                let Term::DeclaredTrait(_, mut pattern) = terms[implemented].clone() else { continue; };
-                let Term::Named(_, referent) = terms[pattern[region.position]].clone() else { continue; };
-                let Term::Named(key, _) = terms[arguments[region.position]].clone() else { continue; };
-                pattern[region.position] = push(terms, Term::Named(key, referent));
-                implemented = push(terms, Term::DeclaredTrait(declaration, pattern));
-            }
-        }
+        let implemented = bound_type(source, trait_ty, target, &environment, terms)?;
+        let Some((implemented, query)) = regional_application(source, implementation, trait_ty, implemented, selected_bound, terms)
+            else { continue; };
         let Some(substitutions) = match_terms(
             terms,
             vec![(target, ty), (implemented, query)],
@@ -279,7 +290,12 @@ fn prerequisites(
             }
         }
         for parameter in &source.traits[declaration].generics {
-            let Some(value) = declared.get(&parameter.name).copied() else { continue; };
+            let Some(argument) = declared.get(&parameter.name).copied() else { continue; };
+            // What the parameter itself has to be does not depend on a lifetime.
+            let value = match &terms[argument] {
+                Term::Named(name, inner) if name.starts_with("$trait-region:") => inner[0usize],
+                _ => argument,
+            };
             if parameter_requires_sized(source, parameter) {
                 let sized = push(terms, Term::Named("Sized".to_string(), Vec::new())); children.push((value, sized));
             }
@@ -516,7 +532,9 @@ fn implementation_equations(source: &Program, index: &ImplementationIndex, terms
         }
         let target = signature_type(source, implementation.target, &environment, terms)?;
         let implemented = bound_type(source, trait_type, target, &environment, terms)?;
-        let Some(substitutions) = match_terms(terms, vec![(target, receiver), (implemented, bound)],
+        let Some((implemented, query)) = regional_application(source, implementation, trait_type, implemented, bound, terms)
+            else { continue; };
+        let Some(substitutions) = match_terms(terms, vec![(target, receiver), (implemented, query)],
             &flexible, BTreeMap::new()) else { continue; };
         let substitutions = determined_parameters(
             source, implementation, &environment, &flexible, substitutions, terms, known)?;
@@ -555,7 +573,8 @@ fn implementation_equations(source: &Program, index: &ImplementationIndex, terms
         if selected.is_some() { return Ok(BTreeMap::new()); }
         let mut members = BTreeMap::<String, usize>::new();
         let trait_key = format!("$self-trait:{owner}");
-        if let Some(value) = resolved.get(&trait_key) { members.insert(trait_key, *value); }
+        // The equations are those of the wanted trait, under its lifetime.
+        if resolved.contains_key(&trait_key) { members.insert(trait_key, bound); }
         for member in &source.traits[owner].associated {
             let key = format!("$self-projection:{owner}:{}", member.name);
             if let Some(value) = resolved.get(&key) { members.insert(key, *value); }

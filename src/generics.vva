@@ -3834,7 +3834,12 @@ fn signatures(source: &Program) -> Result<(), Diagnostic> {
                 "trait type argument count differs",
             ));
         }
+        // A parent such as Index<Idx> takes the argument with its lifetime.
+        let mut regional: Vec<(String, usize)> = Vec::new();
         for (generic, argument) in declaration.generics.iter().zip(arguments) {
+            if matches!(&terms[argument], Term::Named(name, _) if name.starts_with("$trait-region:")) {
+                regional.push((generic.name.clone(), argument));
+            }
             let argument = match &terms[argument] {
                 Term::Named(name, inner) if name.starts_with("$trait-region:") => inner[0usize],
                 _ => argument,
@@ -3947,7 +3952,9 @@ fn signatures(source: &Program) -> Result<(), Diagnostic> {
             let before = parents.len();
             let mut waiting: Vec<TypeId> = Vec::new();
             for bound in parents {
-                let constraint = signature_type(source, bound, &expected_env, &mut terms)?;
+                let mut environment = expected_env.clone();
+                for (name, argument) in &regional { environment.insert(name.clone(), *argument); }
+                let constraint = signature_type(source, bound, &environment, &mut terms)?;
                 // The payload of an object established its supertraits.
                 if !signature_bounds::prove(source, &implementations, &mut terms, target, constraint, &known)?
                     && !dyn_traits::own_implementation(source, implementation) {
