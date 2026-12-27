@@ -3,7 +3,7 @@ use super::{membership::Book, history::History, sinks::Records, script::Command,
 pub fn read(book: &Book, logs: &[History], c: &Command, out: &mut Records) -> Option<()> {
     let label = c.args[0];
     let slot = book.slot(label)?;
-    let member = book.session(book.key(slot));
+    let member = book.lookup(book.key(slot))?;
     let log = &logs[slot];
     if log.bytes == usize::MAX { return None; }
     if c.verb == "member" {
@@ -18,18 +18,21 @@ pub fn read(book: &Book, logs: &[History], c: &Command, out: &mut Records) -> Op
         return Some(());
     }
     if offset > log.bytes || limit == 0 || limit > 131072 { return None; }
-    let first = log.count - log.cold.len() - log.entries.len();
+    let cold = &log.cold[..];
+    let hot = &log.entries[..];
     let mut base = log.bytes;
-    for i in first..log.count {
-        base -= log.retained(i + 1)?.1.text.len();
+    for frame in cold.iter().map(|c| &c.frame).chain(hot.iter().map(|e| &e.frame)) {
+        base -= frame.text.len();
     }
     if offset < base {
         out.write(format!("bytegap {} {} {}\n", label, offset, base).as_bytes());
         return Some(());
     }
     let mut data = Vec::new();
-    for i in first..log.count {
-        let bytes = log.retained(i + 1)?.1.text.as_bytes();
+    for bytes in cold.iter().map(|c| c.frame.text.as_bytes())
+        .chain(hot.iter().map(|e| e.frame.text.as_bytes()))
+        .filter(|part| !part.is_empty()) {
+        if data.len() == limit { break; }
         let start = offset.saturating_sub(base).min(bytes.len());
         let n = (limit - data.len()).min(bytes.len() - start);
         data.extend_from_slice(&bytes[start..start + n]);

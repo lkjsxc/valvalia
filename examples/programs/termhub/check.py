@@ -710,6 +710,7 @@ STAGES = (
     'worst',  # 25
     'inventory',  # 26
     'identity',  # 27
+    'slices',  # 28
 )
 
 
@@ -842,6 +843,9 @@ def run_case(name, engine):
     elif name == 'identity':
         from byte_check import identity
         identity(engine)
+    elif name == 'slices':
+        from byte_check import slices
+        slices(engine)
     else:
         raise AssertionError(name)
 

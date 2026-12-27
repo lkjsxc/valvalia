@@ -98,3 +98,19 @@ def identity(engine):
         else:
             raise AssertionError('stale continuation survived')
         print('old expired, fresh and independent reader resumed, mutant returned', wrong)
+
+
+def slices(engine):
+    from check import borrowed
+    borrowed(engine)
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        grant = ['--grant', f'store={d}']
+        with channels(engine, ir, grant) as (c, _, _):
+            for label, key in [('docs', 4), ('test', 2)]:
+                c.expect('replay '+label, [f'open {label} 1'])
+                frames = [f'{label}{i}\n.\n'.encode() for i in range(6)]
+                feed(c, label, 1, frames)
+                c.expect(f'bytes {label} {key} 14 7', reply(label, key, b''.join(frames), 14, 7))
+                c.expect(f'bytes {label} {6-key} 14 7', [f'expired {label} {6-key}'])
+    print('two branded labels at byte 14, cold to hot across byte 16')
