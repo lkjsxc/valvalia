@@ -478,3 +478,94 @@ def generations(suite, tree):
                 suite.run(src, out, script(["workspace/1", "recover", "do 1 1 export", "do 2 1 export"]),
                           ["ok 1", "ok x616263", "ok x6f74686572"])
         print(suite.engine, "four process cuts, two sync errors, six modeled loss boundaries")
+
+
+def writers(suite, tree):
+    import contextlib
+    import fcntl
+    import os
+    import select
+    import signal
+    import time
+    import zlib
+    from check import COMPILER
+
+    @contextlib.contextmanager
+    def editor():
+        args = [COMPILER, "run", suite.ir, "--engine", suite.engine, "--entry", "live",
+                "--grant", f"source={src}", "--grant", f"dest={dest}",
+                "--grant", "input", "--grant", "out", "--grant", "threads=1"]
+        with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              bufsize=0, start_new_session=True) as proc:
+            def send(cmd, expected):
+                data = (cmd + "\n").encode()
+                assert proc.stdin.write(data) == len(data)
+                reply = b""
+                stop = time.monotonic() + 90
+                while not reply.endswith(b"\n"):
+                    assert select.select([proc.stdout], [], [], max(0, stop-time.monotonic()))[0], cmd
+                    chunk = proc.stdout.read(4096)
+                    assert chunk and len(reply) < 1024, (cmd, reply, proc.poll())
+                    reply += chunk
+                assert reply == (expected + "\n").encode(), (cmd, expected, reply)
+                suite.rows += 1
+
+            try:
+                yield send
+                proc.stdin.close()
+                assert proc.wait(timeout=30) == 0 and not proc.stdout.read()
+                suite.runs += 1
+            finally:
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait(timeout=10)
+
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        src, dest = Path(folder) / "source", Path(folder) / "dest"
+        src.mkdir()
+        dest.mkdir()
+        raw = b"A\nB\nC"
+        (src / "a").write_bytes(raw)
+        suite.run(src, dest, script(["workspace/1", "open a", "checkpoint"]), ["ok 1", "ok 1"])
+        lock = dest / ".pt-lock"
+        odd = dest / ".pt-odd"
+        with editor() as one, editor() as two:
+            one("recover", "ok 1")
+            two("recover", "ok 1")
+            one("do 1 0 edit 0 1 x580a57", "ok 7")
+            two("do 1 0 edit 4 5 x59", "ok 5")
+            with lock.open("ab") as f:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                one("checkpoint", "err checkpoint lock 11")
+            (dest / ".pt-staging").write_bytes(b"orphan")
+            one("checkpoint", "ok 2")
+            two("checkpoint", "err checkpoint stale 2")
+            two("do 1 1 export", "ok " + encoded(b"A\nB\nY"))
+            two("rebase 1 1", "ok 2")
+            two("do 1 2 export", "ok " + encoded(b"X\nW\nB\nY"))
+            two("checkpoint", "ok 3")
+        first, docs = decode_generation(odd.read_bytes())
+        assert first == 3 and docs[b"a"][3][-1][1] == b"X\nW\nB\nY"
+        with editor() as one, editor() as two:
+            for send in one, two:
+                send("recover", "ok 3")
+            one("do 1 2 edit 0 1 x50", "ok 7")
+            two("do 1 2 edit 0 1 x51", "ok 7")
+            one("checkpoint", "ok 4")
+            two("rebase 1 3", "err rebase conflict 0")
+            two("do 1 3 export", "ok " + encoded(b"Q\nW\nB\nY"))
+            two("checkpoint", "err checkpoint stale 4")
+        with editor() as one:
+            one("recover", "ok 4")
+            even = dest / ".pt-even"
+            wire = even.read_bytes()
+            altered = wire[:-4].replace(raw, b"Z\nB\nC")
+            assert altered != wire[:-4]
+            with lock.open("ab") as f:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                even.write_bytes(altered + zlib.adler32(altered).to_bytes(4, "little"))
+            one("checkpoint", "err checkpoint stale 4")
+        suite.run(src, dest, script(["workspace/1", "recover", "do 1 3 export", "do 1 3 undo",
+                  "do 1 4 export"]), ["ok 4", "ok " + encoded(b"P\nW\nB\nY"), "ok 2",
+                  "ok " + encoded(b"X\nW\nB\nY")])
+        print(suite.engine, "writer barriers, flock contention, stale bytes, disjoint rebase and conflict")

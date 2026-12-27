@@ -136,8 +136,34 @@ fn publish(dest: &mut Directory, next: &Session) -> Result<(), Fault> {
 }
 
 impl Session {
+    fn lock(dest: &mut Directory) -> Result<File, Fault> {
+        let mut lock = match dest.open_append(".pt-lock") {
+            Ok(file) => file,
+            Err(e) => return Err(Fault { reason: "lock", at: e as usize }),
+        };
+        if let Err(e) = lock.lock_exclusive() {
+            return Err(Fault { reason: "lock", at: e as usize });
+        }
+        Ok(lock)
+    }
+
+    fn rebase(&mut self, space: &mut Space, dest: &mut Directory, w: &[&str]) -> Result<String, Fault> {
+        let lock = Session::lock(dest)?;
+        let Some(mut full) = latest(dest)? else { return Err(corrupt(0)); };
+        drop(lock);
+        if self.id == 0 || full.session.id <= self.id {
+            return Err(Fault { reason: "stale", at: full.session.id });
+        }
+        let opened = archive::decode(&self.wire[12..self.wire.len() - 4])?;
+        crate::rebase::apply(&opened, space, &mut full.space, w)?;
+        *space = full.space;
+        *self = full.session;
+        Ok(self.id.to_string())
+    }
+
     fn save(&mut self, space: &Space, dest: &mut Directory) -> Result<String, Fault> {
         let next = encode(space, self.id + 1)?;
+        let lock = Session::lock(dest)?;
         match latest(dest)? {
             Some(previous) => {
                 if previous.session.wire != self.wire {
@@ -146,13 +172,19 @@ impl Session {
             }
             None => { if self.id != 0 { return Err(Fault { reason: "stale", at: 0 }); } }
         }
+        // The exclusive writer owns any leftover private file.
+        if let Err(e) = dest.remove(STAGING) {
+            if e != 2 { return Err(Fault { reason: "cleanup", at: e as usize }); }
+        }
         publish(dest, &next)?;
+        drop(lock);
         *self = next;
         Ok(self.id.to_string())
     }
 
     pub fn request(&mut self, space: &mut Space, source: &mut ReadDirectory, dest: &mut Directory,
                    w: &[&str]) -> Result<String, Fault> {
+        if w[0] == "rebase" && w.len() == 3 { return self.rebase(space, dest, w); }
         if w[0] == "checkpoint" && w.len() == 1 { return self.save(space, dest); }
         if w[0] == "recover" && w.len() == 1 {
             if space.next != 1 { return Err(Fault { reason: "busy", at: space.docs.len() }); }

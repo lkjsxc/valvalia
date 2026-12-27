@@ -19,7 +19,7 @@ fn policy(choice: String) -> Result<Merger, Fault> {
     }) })
 }
 
-fn overlap(a: Hunk, b: Hunk) -> bool {
+pub fn overlap(a: Hunk, b: Hunk) -> bool {
     a.a == b.a || (a.a < b.b && b.a < a.b)
 }
 

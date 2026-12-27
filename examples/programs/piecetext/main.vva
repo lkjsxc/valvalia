@@ -6,6 +6,7 @@ mod paired;
 mod patch;
 mod budget;
 mod generation;
+mod rebase;
 mod hunks;
 mod line_diff;
 mod multi;
@@ -89,5 +90,39 @@ pub fn main(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mu
             Err(fault) => format!("err {} {} {}\n", words[0], fault.reason, fault.at),
         };
         out.write(reply.as_bytes());
+    }
+}
+
+// Line-at-a-time workspace transport. A complete reply is a barrier for
+// the next request. An incomplete trailing command is never executed.
+pub fn live(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut space = workspace::empty();
+    let mut session = generation::begin();
+    let mut line = Vec::new();
+    let mut buf = [0u8; 4096];
+    let mut total = 0;
+    let mut count = 0;
+    loop {
+        let Ok(n) = input.read(&mut buf) else { out.write(b"err stream\n"); return; };
+        if n == 0 {
+            if !line.is_empty() { out.write(b"err stream\n"); }
+            return;
+        }
+        for byte in &buf[..n] {
+            total += 1;
+            if total > 1048576 { out.write(b"err stream\n"); return; }
+            if *byte != 10 { line.push(*byte); continue; }
+            if count == 256 { out.write(b"err limit\n"); return; }
+            count += 1;
+            let Ok(text) = String::from_utf8(line) else { out.write(b"err stream\n"); return; };
+            line = Vec::new();
+            let words: Vec<&str> = text.split_ascii_whitespace().collect();
+            if words.is_empty() { out.write(b"err empty\n"); continue; }
+            let reply = match session.request(&mut space, &mut source, &mut dest, &words) {
+                Ok(value) => format!("ok {value}\n"),
+                Err(fault) => format!("err {} {} {}\n", words[0], fault.reason, fault.at),
+            };
+            out.write(reply.as_bytes());
+        }
     }
 }

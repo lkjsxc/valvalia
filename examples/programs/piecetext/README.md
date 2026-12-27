@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 20
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 20
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 21
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 21
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -431,3 +431,26 @@ local filesystem with atomic rename, file sync persisting data and directory
 sync persisting names. After rename and before successful directory sync
 either old or new may survive power loss. A failed directory sync reports
 `uncertain`. Reopen before retrying. No physical power loss was tested.
+
+### 21. Concurrent generation writers
+
+For incremental operation use the same grants with `run ... --entry live`.
+Send LF-terminated workspace commands directly, omitting the `workspace/1`
+header. Each reply completes one command. EOF ends the session. A partial
+last line fails without undoing earlier replies. The same 1 MiB and 256
+command caps apply.
+
+Use a private directory on a local filesystem and keep the `.pt-lock` inode
+stable. All generation writers take the same nonblocking advisory lock from
+the exact saved-byte comparison through directory sync. Contention reports
+`lock 11`. The next eligible writer clears abandoned staging under lock.
+A stale or uncertain save does not advance the session's base. Inspect a
+fresh recovery before retrying. The ordinary export operations retain their
+single-writer contract.
+
+`rebase KEY` explicitly moves one direct, unmarked local text revision with
+one hunk into a newer generation of the same single-document workspace.
+Overlapping lines or shared starts refuse. Earlier remote insertions and
+deletions shift the destination. Success adopts the newest tree and makes
+one undoable edit on it, returning that generation number. Checkpoint again
+to publish. Another intervening writer can still make that save stale.
