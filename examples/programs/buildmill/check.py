@@ -1,6 +1,8 @@
 """Independent clean builder and observable history checks for Build Mill."""
 
 import argparse
+import time
+import socket
 import select
 import os
 from pathlib import Path
@@ -98,16 +100,40 @@ def clean(manifest, files):
 
 
 class Suite:
-    def __init__(self, root, engine, program):
+    def __init__(self, root, engine, completed):
         self.root = root
         self.engine = engine
-        self.program = program
+        self._program = None
         self.extra = []
-        self.count = 0
+        self.completed = completed
         self.src = root / "src"
         self.work = root / "work"
         shutil.copytree(HERE / "fixtures/src", self.src)
         self.reset()
+
+    @property
+    def program(self):
+        if self._program is None:
+            self._program = emit(HERE / "main.vva", self.root)
+        return self._program
+
+    @program.setter
+    def program(self, value):
+        self._program = value
+
+    def record(self, case):
+        if case in self.completed:
+            raise AssertionError(f"duplicate {case}")
+        self.completed.add(case)
+
+    def group(self, name):
+        self.section = name
+        self.ordinal = 0
+
+    def passed(self, count=1):
+        for _ in range(count):
+            self.ordinal += 1
+            self.record(f"{self.section}.{self.ordinal}")
 
     def reset(self):
         if self.work.exists():
@@ -162,7 +188,7 @@ class Suite:
                 actual.splitlines(), observed, log, expected)
             if not dry:
                 assert after["current"] == generation.to_bytes(1 if generation < 256 else 2, "little")
-        self.count += 1
+        self.passed()
         return actual
 
     def bundles(self):
@@ -303,6 +329,7 @@ class Suite:
         self.run("build *\nx out join - letter other\n", reasons={"x": "absent"})
 
     def bounds(self):
+        self.put("letter", b"B")
         self.reset()
         targets = "".join(f"t{i} o{i} copy - letter\n" for i in range(32))
         self.run("build *\n" + targets)
@@ -349,7 +376,7 @@ class Suite:
                              data=manifest.replace("build", "why", 1).encode())
             assert actual.decode() == want, (actual, want)
             assert snapshot(self.work) == before
-            self.count += 1
+            self.passed()
 
         self.put("leaf", b"D")
         self.put("sibling", b"E")
@@ -393,7 +420,7 @@ class Suite:
                     assert answer == expected, answer
                     if not expected.startswith(b"error"):
                         assert snapshot(self.active("files")) == clean(text, snapshot(self.src))[1]
-                    self.count += 1
+                    self.passed()
 
                 tick(b"run x cold\ngeneration 1\n")
                 original = self.src / "watched"
@@ -418,7 +445,7 @@ class Suite:
                     tick(b"hit x exact\ngeneration 3\n")
                 assert service.wait(timeout=TIMEOUT) == 0
                 assert service.stdout.read() == b""
-                self.count += 1
+                self.passed()
             finally:
                 if service.poll() is None:
                     service.kill()
@@ -442,14 +469,14 @@ class Suite:
                       data=batch.encode())
         assert log.endswith(b"generation 2\nerror open 1\ncatalog 3\n"), log
         assert (self.work / "current").read_bytes() == b"\x02"
-        self.count += 1
+        self.passed()
         for i, artifacts in enumerate(expected, 1):
             assert snapshot(archive / f"r{i}") == artifacts
             if i < 3:
                 assert snapshot(self.work / f"files{i}") == artifacts
-        self.count += 1
+        self.passed()
         peer.verify(self.root, self.engine, archive, expected, emit)
-        self.count += 8
+        self.passed(8)
         self.reset()
 
     def retention(self):
@@ -464,7 +491,7 @@ class Suite:
             try:
                 assert select.select([pin.stdout], [], [], TIMEOUT)[0]
                 assert pin.stdout.readline() == b"generation 1\n"
-                self.count += 1
+                self.passed()
                 # A partially staged reservation must count but never be deleted.
                 interrupted = self.work / "files2"
                 interrupted.mkdir()
@@ -513,7 +540,7 @@ class Suite:
                 out, _ = contender.communicate(one.encode(), timeout=TIMEOUT)
                 assert contender.returncode == 0 and out == b"run x inputs\ngeneration 11\n", out
                 assert snapshot(self.active("files")) == clean(one, snapshot(self.src))[1]
-                self.count += 1
+                self.passed()
             finally:
                 if contender.poll() is None:
                     contender.kill()
@@ -564,7 +591,7 @@ class Suite:
             assert (self.work / "current").read_bytes() == bytes([selector])
             assert (self.active("files") / "result").read_bytes() == (b"C" if point == "before" else b"D")
             assert old.read_bytes() == b"A"
-            self.count += 1
+            self.passed()
             self.program = correct
             if point == "before":
                 self.put("data", b"C")
@@ -593,7 +620,7 @@ class Suite:
                              data=swapped.replace("build", "audit", 1).encode())
             assert result == b"plan a inputs\npath a -> right\n" + target + b"generation 1\n", result
             assert snapshot(self.work) == before
-            self.count += 1
+            self.passed()
 
         explain(b"hit b exact\nreuse b via @a equal-bytes after a -> right\n")
         self.put("right", b"y")
@@ -613,7 +640,7 @@ class Suite:
             actual = command("run", program, "--engine", self.engine, "--grant", f"src={self.src}",
                              "--grant", f"work={self.work}", "--grant", "out")
             assert actual == want, actual
-            self.count += 1
+            self.passed()
 
         discover(b"partial 2 0 8\n")
         assert not (self.work / "result").exists()
@@ -654,7 +681,7 @@ class Suite:
                           "--grant", f"work={self.work}", "--grant", f"archive={archive}",
                           "--grant", "input", "--grant", "out", data=request.encode())
             assert log == expected, log
-            self.count += 1
+            self.passed()
 
         def selected():
             id = (archive / "latest").read_bytes()
@@ -674,7 +701,7 @@ class Suite:
                       for item in latest["artifacts"]}
             assert actual == expected
             get(f"/runs/r{3-id}/artifacts/first", 404)
-            self.count += 1
+            self.passed()
 
         offer(text, b"offered 1\n")
         first = clean(text, snapshot(self.src))[1]
@@ -716,7 +743,7 @@ class Suite:
                                 ("left", "a/b", b"error make-source 2\n"),
                                 ("left", "$(X)", b"error path 2\n")]:
             assert export(text.replace(old, new)) == error
-            self.count += 1
+            self.passed()
         root = self.root / "make"
         root.mkdir()
         file = export(text)
@@ -744,7 +771,7 @@ class Suite:
         assert build() == cold != changed
         assert build("-B") == snapshot(self.active("files")) == changed
         print("make -j1 matched cold closure and forced bytes, timestamp-only run kept xy")
-        self.count += 1
+        self.passed()
         self.reset()
 
     def cuts(self):
@@ -864,7 +891,7 @@ fn barrier(work: &mut Directory, point: u8) {
                         assert snapshot(root / "files9") == clean(text, snapshot(self.src))[1]
                     assert (root / "files2").exists() == (point == 1 and root == model)
                     assert (root / "cache2").exists() == (point == 1 and root == model)
-            self.count += 1
+            self.passed()
         self.reset()
 
     def epochs(self):
@@ -933,7 +960,7 @@ fn barrier(work: &mut Directory, point: u8) {
                         proc.kill()
                         proc.wait(timeout=TIMEOUT)
             assert snapshot(self.work) == before
-            self.count += 1
+            self.passed()
             if point == 0:
                 swap(".epoch", b"7")
                 swap("epoch-leaf", b"xy")
@@ -941,28 +968,36 @@ fn barrier(work: &mut Directory, point: u8) {
         self.run(text, reasons={"a": "dependencies"})
         self.reset()
 
-    def wide(self):
+    def wide(self, crossing_only=False):
         self.reset()
         self.put("s", b"v")
         fan = ["base root copy - s"] + [f"t{i} o{i} join - @base @base" for i in range(66)]
         chain = ["c0 b0 copy - s"] + [f"c{i} b{i} copy - @c{i-1}" for i in range(1, 61)]
         rows = list(reversed(fan + chain))
         text = "dry *\n" + "\n".join(rows) + "\n"
-        self.run(text + "too extra copy - s\n", error="target-limit 129")
-        direct = self.program
-        expected = self.run(text)
+        direct = self._program
+        if not crossing_only:
+            self.run(text + "too extra copy - s\n", error="target-limit 129")
+            expected = self.run(text)
+            direct = self.program
         self.program = emit(HERE / "parallel.vva", self.root)
         for width in (1, 2):
             self.extra = ["--grant", f"threads={width}"]
-            assert self.run(text) == expected
-            self.run(text.replace("c0 b0 copy - s", "c0 b0 copy - @c60"), error="cycle 0")
-            crossing = text.replace("c0 b0 copy - s", "c0 b0 copy - @base")
-            crossing = crossing.replace("base root copy - s", "base root copy - @c60")
-            self.run(crossing, error="cycle 0")
+            if crossing_only:
+                crossing = text.replace("c0 b0 copy - s", "c0 b0 copy - @base")
+                crossing = crossing.replace("base root copy - s", "base root copy - @c60")
+                self.run(crossing, error="cycle 0")
+            else:
+                assert self.run(text) == expected
+                self.run(text.replace("c0 b0 copy - s", "c0 b0 copy - @c60"), error="cycle 0")
         self.extra = []
         self.program = direct
-        self.run(text.replace("dry", "build", 1))
+        if not crossing_only:
+            self.run(text.replace("dry", "build", 1))
         self.reset()
+
+    def crossing(self):
+        self.wide(True)
 
     def policies(self):
         text = (HERE / "fixtures/policy").read_text()
@@ -989,7 +1024,7 @@ fn barrier(work: &mut Directory, point: u8) {
             actual = command("run", program, "--engine", self.engine, "--grant", "input",
                              "--grant", "out", data="\n%%\n".join(groups).encode())
             assert actual.decode() == want, (actual, want)
-            self.count += 1
+            self.passed()
 
         def line(order, names):
             fields = len(names).to_bytes(4, "little") + b"".join(
@@ -1006,21 +1041,34 @@ fn barrier(work: &mut Directory, point: u8) {
         query(["a: b", "a: c"], "error duplicate 2\n")
         query(["a: b"], "error groups 0\n")
 
-    def depfiles(self):
+    def depfiles(self, selected):
         program = emit(HERE / "imports.vva", self.root)
         def parse(data):
             return command("run", program, "--engine", self.engine, "--grant", "input",
                            "--grant", "out", data=data)
-        assert parse((HERE / "fixtures/sample.d").read_bytes()) == b"out.o\troot.c\tpath/one two.h\tother.h\troot.c\n"
-        self.count += 1
-        for data in (b"a: ../b", b"a: /b", b"a: c//d", b"a: b:c", b"a: x#y", b"a: $(b)",
-                     b"a: b\nc: d", b"a b: c", b"a: b\\", b"a: b\\\n", b"a:" + b" b"*65):
-            assert parse(data).startswith(b"error dep-syntax "), data
-            self.count += 1
-        assert parse(b"a:" + b" b"*64) == b"a" + b"\tb"*64 + b"\n"
-        assert parse(b"a: b".ljust(8192)) == b"a\tb\n"
-        assert parse(b"a: b".ljust(8193)) == b"error dep-size 0\n"
-        self.count += 3
+        cases = {
+            "sample": ((HERE / "fixtures/sample.d").read_bytes(), b"out.o\troot.c\tpath/one two.h\tother.h\troot.c\n"),
+            "max": (b"a:" + b" b"*64, b"a" + b"\tb"*64 + b"\n"),
+            "parent": (b"a: ../b", None),
+            "absolute": (b"a: /b", None), "empty": (b"a: c//d", None),
+            "colon": (b"a: b:c", None), "comment": (b"a: x#y", None),
+            "variable": (b"a: $(b)", None), "multiple": (b"a: b\nc: d", None),
+            "targets": (b"a b: c", None), "escape": (b"a: b\\", None),
+            "continuation": (b"a: b\\\n", None), "overflow": (b"a:" + b" b"*65, None),
+            "limit": (b"a: b".ljust(8192), b"a\tb\n"),
+            "size": (b"a: b".ljust(8193), b"error dep-size 0\n"),
+        }
+        for name, (data, expected) in cases.items():
+            case = "dep." + name
+            if case in selected:
+                observed = parse(data)
+                if expected is None:
+                    assert observed.startswith(b"error dep-syntax "), data
+                else:
+                    assert observed == expected, (case, observed)
+                self.record(case)
+        if "dep.limit" not in selected:
+            return
         if shutil.which("cc"):
             root = self.root / "headers"
             root.mkdir()
@@ -1070,7 +1118,7 @@ fn barrier(work: &mut Directory, point: u8) {
             before = snapshot(self.work)
             assert sample(program) == hits + "generation 1\n"
             assert snapshot(self.work) == before
-            self.count += 1
+            self.passed()
 
             self.put("next", b"xz")
             (self.src / "next").replace(self.src / "seed")
@@ -1090,7 +1138,7 @@ fn barrier(work: &mut Directory, point: u8) {
                 assert actual != expected and actual["b"] == b"xy" and expected["b"] == b"xz"
                 assert actual["final"] == b"xy,xy" and expected["final"] == b"xz,xz"
                 print("same-size mutant kept xy,xy instead of xz,xz after unchanged xy hit")
-            self.count += 1
+            self.passed()
         self.reset()
 
     def recovery(self):
@@ -1117,7 +1165,7 @@ fn barrier(work: &mut Directory, point: u8) {
             result = command("run", program, "--engine", self.engine,
                              "--grant", f"work={self.work}", "--grant", "out")
             assert result == want, result
-            self.count += 1
+            self.passed()
         recover(b"recovered 2\n")
         assert snapshot(self.work) == before
         recover(b"recovered 0\n")
@@ -1129,6 +1177,7 @@ fn barrier(work: &mut Directory, point: u8) {
         self.reset()
 
     def sequences(self):
+        self.put("letter", b"B")
         self.reset()
         targets = "".join(f"t{i} o{i} copy - letter\n" for i in range(64))
         self.run("build *\n" + targets)
@@ -1173,13 +1222,13 @@ fn barrier(work: &mut Directory, point: u8) {
                          "--grant", "input", "--grant", "out", *self.extra, data=batch.encode())
         assert actual.decode() == trace("run", "cold") + trace("hit", "exact") * 7, actual
         assert snapshot(self.active("files")) == outputs
-        self.count += 1
+        self.passed()
 
     def ceiling(self):
         passing = HERE / "fixtures/authority.vva"
         twin = emit(passing, self.root)
         assert command("run", twin, "--engine", self.engine, "--grant", "out") == b""
-        self.count += 1
+        self.passed()
         bad = self.root / "effect.vva"
         bad.write_text(passing.read_text().replace("let _ = out;", 'out.write(b"unexpected");'))
         refused = subprocess.run([COMPILER, "check", bad, "--no-store"],
@@ -1189,7 +1238,7 @@ fn barrier(work: &mut Directory, point: u8) {
             ":5:1: E_AUTHORITY function calculate exceeds declared authority: stdout_write; "
             "call path: calculate -> helper -> stdout_write") in diagnostic, diagnostic
         print(diagnostic.splitlines()[0].split("effect.vva")[-1])
-        self.count += 1
+        self.passed()
 
     def isolated(self):
         self.reset()
@@ -1198,9 +1247,10 @@ fn barrier(work: &mut Directory, point: u8) {
         manifest = ("build *\npack all archive - @alpha @beta @page\n"
                     "alpha copy copy - detail\nbeta both join 007c @alpha heading\n"
                     "page page expand - page\n")
-        self.run(manifest)
-        direct = snapshot(self.active("files"))
-        self.reset()
+        if self.stage == 4:
+            self.run(manifest)
+            direct = snapshot(self.active("files"))
+            self.reset()
         key = self.root / "private/key"
         key.parent.mkdir(mode=0o700)
         with key.open("xb") as handle:
@@ -1208,24 +1258,27 @@ fn barrier(work: &mut Directory, point: u8) {
             handle.write(os.urandom(32))
         child = self.root / "child"
         self.program = emit(HERE / "parent.vva", self.root)
-        command("build-child", HERE / "worker.vva", "--no-store", "--image-key", key,
-                "-o", child)
+        if self.stage != 19:
+            command("build-child", HERE / "worker.vva", "--no-store", "--image-key", key,
+                    "-o", child)
         self.extra = ["--grant", "clock", "--grant", f"image={child}", "--image-key", key]
-        self.extra.extend(["--grant", "threads=1"])
-        self.run(manifest)
-        assert snapshot(self.active("files")) == direct
-        self.extra[-1] = "threads=2"
-        hits = dict(alpha="exact", beta="exact", page="exact", pack="exact")
-        self.run(manifest, reasons=hits, publish=False)
-        self.put("heading", b"new heading\n")
-        self.run(manifest, reasons=dict(hits, beta="inputs", page="dependencies", pack="inputs"))
-        self.put("full", b"x" * 2048)
-        self.run("build *\nx x archive - " + "full " * 8 + "\n", error="output-size 1")
-        self.run("build *\nx x join - " + "full " * 8 + "\n", reasons={"x": "absent"})
-        if self.stage >= 6:
+        self.extra.extend(["--grant", "threads=1" if self.stage == 4 else "threads=2"])
+        if self.stage == 4:
+            self.run(manifest)
+            assert snapshot(self.active("files")) == direct
+            self.extra[-1] = "threads=2"
+            hits = dict(alpha="exact", beta="exact", page="exact", pack="exact")
+            self.run(manifest, reasons=hits, publish=False)
+            self.put("heading", b"new heading\n")
+            self.run(manifest, reasons=dict(hits, beta="inputs", page="dependencies", pack="inputs"))
+            self.put("full", b"x" * 2048)
+            self.run("build *\nx x archive - " + "full " * 8 + "\n", error="output-size 1")
+            self.run("build *\nx x join - " + "full " * 8 + "\n", reasons={"x": "absent"})
+        if self.stage == 6:
             self.batch()
-        if self.stage >= 7:
+        if self.stage == 7:
             self.verification(child, key)
+            return
         self.faults(child, key)
 
     def verification(self, child, key):
@@ -1286,7 +1339,7 @@ fn barrier(work: &mut Directory, point: u8) {
                 except AssertionError as failure:
                     got, files, expected, wanted = failure.args[0]
                     assert got == expected and files == {"out": b"A,C"} and wanted == {"out": b"A,B"}
-                    self.count += 1
+                    self.passed()
                     print("byte bypass published A,C instead of A,B, rejected by clean oracle")
                 else:
                     raise AssertionError("byte bypass survived")
@@ -1294,7 +1347,7 @@ fn barrier(work: &mut Directory, point: u8) {
         self.extra[3] = f"image={child}"
         twin = HERE / "fixtures/twin.vva"
         assert command("run", emit(twin, self.root), "--engine", self.engine, "--grant", "out") == b""
-        self.count += 1
+        self.passed()
         bad = scratch / "effect.vva"
         bad.write_text(twin.read_text().replace("let _ = out;", 'out.write(b"effect");'))
         rejected = subprocess.run([COMPILER, "check", bad, "--no-store"],
@@ -1302,7 +1355,7 @@ fn barrier(work: &mut Directory, point: u8) {
         message = rejected.stderr.decode()
         assert rejected.returncode and ":2:5: E_AUTHORITY" in message and "helper -> stdout_write" in message, message
         print(message.splitlines()[0].split("effect.vva")[-1])
-        self.count += 1
+        self.passed()
 
     def faults(self, child, key):
         scratch = self.root / "probe"
@@ -1316,16 +1369,17 @@ fn barrier(work: &mut Directory, point: u8) {
         command("build-child", worker, "--no-store", "--image-key", key, "-o", scratch / "child")
         self.extra[3] = f"image={scratch}/child"
         one = "build *\na a copy - test\n"
-        for mode, error in [
-                (b"I", "frame-id 1"), (b"T", "frame-tag 1"), (b"L", "frame-length 1"),
-                (b"V", "frame-version 1"), (b"S", "result-length 1"), (b"R", "frame-refusal 1"),
-                (b"E", "early-exit 1"), (b"N", "early-exit 2"), (b"X", "trailing 2"),
-                (b"F", "worker-result 2"), (b"P", "worker-status 2")]:
-            self.put("test", mode)
-            self.run(one, error=error)
-        self.put("test", b"D")
-        self.run(one + "b b copy - @a\n", error="frame-id 2")
-        if self.stage >= 6:
+        if self.stage == 4:
+            for mode, error in [
+                    (b"I", "frame-id 1"), (b"T", "frame-tag 1"), (b"L", "frame-length 1"),
+                    (b"V", "frame-version 1"), (b"S", "result-length 1"), (b"R", "frame-refusal 1"),
+                    (b"E", "early-exit 1"), (b"N", "early-exit 2"), (b"X", "trailing 2"),
+                    (b"F", "worker-result 2"), (b"P", "worker-status 2")]:
+                self.put("test", mode)
+                self.run(one, error=error)
+            self.put("test", b"D")
+            self.run(one + "b b copy - @a\n", error="frame-id 2")
+        if self.stage == 6:
             self.reset()
             pair = one + "b b copy - other\nc c archive - @a @b\n"
             self.put("test", b"Q")
@@ -1342,8 +1396,10 @@ fn barrier(work: &mut Directory, point: u8) {
             self.put("test", b"O")
             self.run(pair, error="identity 1")
             self.put("test", b"ok")
-        if self.stage >= 19:
+        if self.stage == 19:
             self.deaths(scratch)
+        if self.stage != 4:
+            return
         # Move only the post-receive deadline to the present. Even a completely
         # valid response must be refused once its absolute deadline has passed.
         remote = scratch / "remote.vva"
@@ -1354,6 +1410,7 @@ fn barrier(work: &mut Directory, point: u8) {
             "        self.deadline = now(clock)?;\n" + anchor))
         self.program = emit(scratch / "parent.vva", scratch)
         self.extra[3] = f"image={child}"
+        self.put("test", b"ok")
         self.run(one, error="deadline 1")
 
     def deaths(self, probe):
@@ -1404,7 +1461,7 @@ fn barrier(work: &mut Directory, point: u8) {
                     assert result == b"2 0\nerror identity 1\n", result
                     assert snapshot(self.work) == before
                     print(name, "selected=1 sent=2 discarded=2 installed=0")
-                self.count += 1
+                self.passed()
         self.program = original
 
     def mutation(self):
@@ -1427,7 +1484,7 @@ fn barrier(work: &mut Directory, point: u8) {
         except AssertionError as failure:
             assert failure.args == ((["hit x exact", "generation 1"], {"out": b"A,B"},
                                      ["run x inputs", "generation 2"], {"out": b"B,A"}),), failure
-            self.count += 1
+            self.passed()
             print("mutant cold B,A but warm hit x exact A,B rejected")
         else:
             raise AssertionError("ordered input mutant survived")
@@ -1435,85 +1492,100 @@ fn barrier(work: &mut Directory, point: u8) {
             self.program = correct
 
 
+# Group and ordinal identify legacy requests in their original local order.
+LEGACY = {
+    1: dict(bundles=16), 2: dict(history=12, mutation=6), 3: dict(fragments=15),
+    4: dict(integrity=6, bounds=12, ceiling=2, isolated=19),
+    5: dict(sequences=11), 6: dict(isolated=7), 7: dict(isolated=14),
+    8: dict(generations=10), 9: dict(retention=15), 10: dict(archive=10),
+    11: dict(watch=9), 12: dict(explanations=8), 13: dict(recovery=6),
+    14: dict(resume=4), 16: dict(views=7), 17: dict(policies=9),
+    18: dict(wide=7), 19: dict(isolated=6), 20: dict(epochs=6),
+    21: dict(cuts=20), 22: dict(make=6), 23: dict(rolling=6),
+    24: dict(checkpoint=7), 25: dict(audit=4, crossing=2),
+}
+SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
+CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}
+         for n, groups in LEGACY.items()}
+CASES[15] = SAMPLE | {"dep." + key for key in
+                     "absolute empty colon comment variable multiple targets escape continuation overflow limit size".split()}
+CASES[26] = {"inventory.full", "inventory.omitted"}
+
+
+def account(expected, completed):
+    if not expected or expected != completed:
+        raise AssertionError((sorted(expected - completed), sorted(completed - expected)))
+
+
+def selection(n, focused):
+    if focused:
+        return CASES[n] | SAMPLE
+    return set().union(*(CASES[i] for i in range(1, n + 1)))
+
+
+def inventory(record):
+    assert len(selection(25, False)) == 277
+    full = selection(max(CASES), False)
+    assert len(full) == sum(map(len, CASES.values()))
+    for n, cases in CASES.items():
+        account(cases | SAMPLE, selection(n, True))
+        assert cases <= full
+    record("inventory.full")
+    try:
+        account(full, full - {"dep.max"})
+    except AssertionError as error:
+        assert error.args == ((["dep.max"], []),)
+        record("inventory.omitted")
+    else:
+        raise AssertionError("omitted dep.max passed")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 26))
+    mode = parser.add_mutually_exclusive_group(required=True)
+    for name in ("stage", "through"):
+        mode.add_argument("--" + name, type=int, choices=range(1, max(CASES) + 1))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220, 19: 226, 20: 232, 21: 252, 22: 258, 23: 264, 24: 271, 25: 277}[args.through]
-    Path("target").mkdir(exist_ok=True)
-    suite = None
-    with tempfile.TemporaryDirectory(dir="target") as tmp:
-        root = Path(tmp).resolve()
-        try:
-            suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
-            suite.stage = args.through
-            if args.through >= 25:
-                suite.audit()
-            if args.through >= 24:
-                suite.checkpoint()
-            if args.through >= 23:
-                suite.rolling()
-            if args.through >= 22:
-                suite.make()
-            if args.through >= 21:
-                suite.cuts()
-            if args.through >= 20:
-                suite.epochs()
-            if args.through >= 18:
-                suite.wide()
-            if args.through >= 17:
-                suite.policies()
-            if args.through >= 16:
-                suite.views()
-            if args.through >= 15:
-                suite.depfiles()
-            if args.through >= 14:
-                suite.resume()
-            if args.through >= 13:
-                suite.recovery()
-            if args.through >= 12:
-                suite.explanations()
-            if args.through >= 11:
-                suite.watch()
-            if args.through >= 10:
-                suite.archive()
-            if args.through >= 8:
-                suite.generations()
-                if args.through >= 9:
-                    suite.retention()
-                suite.reset()
-            if args.through >= 6:
-                pool = root / "pool"
-                pool.mkdir()
-                workers = Suite(pool, args.engine, suite.program)
-                workers.stage = args.through
-                try:
-                    workers.isolated()
-                finally:
-                    suite.count += workers.count
-            suite.bundles()
-            if args.through >= 2:
-                suite.history()
-                suite.mutation()
-            if args.through >= 3:
-                suite.fragments()
-            if args.through >= 4:
-                suite.integrity()
-                suite.bounds()
-                suite.ceiling()
-                if args.through >= 5:
-                    suite.sequences()
-                if args.through < 6:
-                    suite.isolated()
-            assert suite.count == expected
-        except Exception as error:
-            count = suite.count if suite else 0
-            print(f"{args.engine} through {args.through} expected={expected} completed={count} "
-                  f"results={count} failed {type(error).__name__}", flush=True)
-            raise
-        print(f"{args.engine} through {args.through} expected={expected} completed={suite.count} "
-              f"results={suite.count} complete PASS")
+    n = args.stage or args.through
+    expected = selection(n, args.stage)
+    completed = set()
+    start = time.monotonic()
+    label = f"{socket.gethostname()} {args.engine} {'stage' if args.stage else 'through'} {n}"
+
+    def report(result):
+        print(f"{label} expected={len(expected)} completed={len(completed)} results={len(completed)} "
+              f"seconds={time.monotonic()-start:.3f} {result}", flush=True)
+
+    try:
+        Path("target").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir="target") as tmp:
+            root = Path(tmp).resolve()
+            suite = Suite(root, args.engine, completed)
+            if expected & SAMPLE:
+                suite.depfiles(expected)
+                print(f"depfiles seconds={time.monotonic()-start:.3f}", flush=True)
+            for number in ([n] if args.stage else range(1, n + 1)):
+                if number == 26:
+                    inventory(suite.record)
+                for method in LEGACY.get(number, {}):
+                    group = f"{number}.{method}"
+                    if method == "isolated":
+                        pool = root / group
+                        pool.mkdir()
+                        runner = Suite(pool, args.engine, completed)
+                    else:
+                        runner = suite
+                    runner.stage = number
+                    runner.group(group)
+                    if method == "bundles":
+                        runner.reset()
+                    getattr(runner, method)()
+            account(expected, completed)
+    except Exception as error:
+        report(f"failed {type(error).__name__} {str(error)[:160]}")
+        raise
+    report("complete PASS")
 
 
 if __name__ == "__main__":

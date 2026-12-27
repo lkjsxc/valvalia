@@ -12,8 +12,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 25
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 25
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 26
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 26
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -434,3 +434,10 @@ edge. The reuse line names the first such prerequisite in input order and
 its first changed path. Reversing two equal fragments reruns the join and
 keeps a downstream copy. A changed fragment with different bytes plans
 both jobs instead.
+
+## Focused checks
+
+Replace `--through 26` with `--stage N` to run only checkpoint N plus
+`dep.sample` (escaped space), `dep.max` (64 prerequisites) and
+`dep.parent` (parent path refused). Checkpoint 26 checks the inventory
+and deliberately omits one ID. The cumulative mode runs each case once.
