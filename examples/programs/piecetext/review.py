@@ -144,3 +144,34 @@ def borrowed(suite, tree):
     target.travel()
     f.update(2)
     f.run(suite)
+
+
+def subsets(suite, tree):
+    f = Family(tree, {"a": "A\r\nB\nC\nD\nE"})
+    f.open("a")
+    doc = f.docs[1]
+    doc.mark("whole", 0, "L", 10, "R")
+    f.update(1)
+    edits = [(0, 3, "α\n"), (5, 7, ""), (9, 10, "😀")]
+    doc.batch(edits)
+    f.update(1)
+    f.check("stage 1 2 1 2 0", "stage base 1", True)
+    doc.travel()
+    f.update(1)
+    for command, reason in [("1 2 1 2 0", "version 2"), ("1 3 1 7 1", "revision 7"),
+                            ("1 3 1 2 1 1", "hunk 1"), ("1 3 1 2 2 0", "hunk 0"),
+                            ("1 3 1 2 3", "hunk 3")]:
+        f.check("stage " + command, "stage " + reason, True)
+    for mask in range(8):
+        indices = [i for i in range(3) if mask >> i & 1]
+        cmd = f"stage {f.key(1)} 1 2" + "".join(f" {i}" for i in indices)
+        doc.batch([edits[i] for i in indices])
+        if mask:
+            f.update(1, cmd)
+            f.check(f"stage {f.key(1)} 1 2 0", "stage base 1", True)
+            doc.travel()
+            f.update(1)
+        else:
+            f.check(cmd, len(doc.text.encode()))
+        f.check(f"do {f.key(1)} audit", len(doc.nodes))
+    f.run(suite)

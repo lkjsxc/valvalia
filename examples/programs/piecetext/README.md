@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 14
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 14
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 15
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 15
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -344,3 +344,11 @@ return a dash and leave the target alone. Stage 14 checks every borrowed
 run against flat bytes across UTF-16 conversion and the target edit.
 The [generic lookup](lookup.vva) uses handles from a particular revision
 arena. A foreign handle of the same type fails with `E_BRAND`.
+
+## Stage selected hunks
+
+`stage KEY baseRevision headRevision [index ...]` uses the current base
+and a retained head. Give zero-based hunk numbers in strictly increasing
+order. An empty list leaves history unchanged. Version, branch, selection,
+overlap and capacity checks precede the single transaction. Stage 15 tests
+all eight subsets of a three-hunk fork and one undo per nonempty subset.

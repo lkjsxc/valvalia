@@ -178,6 +178,7 @@ impl Space {
             "matches" if n == 5 => crate::peer::replace(&mut self.docs[i], source, w),
             "notify" if n >= 4 => crate::change::notify(&mut self.docs[i], w),
             "receive" if n == 4 => crate::change::receive(&mut self.docs[i], source, w[3]),
+            "stage" if n >= 5 => crate::stage::execute(&mut self.docs[i], w),
             "hunks" if n == 4 || n == 5 => crate::hunks::review(&self.docs[i], dest, w),
             "preview" if n == 6 => crate::hunks::review(&self.docs[i], dest, w),
             "delta" if n == 4 => crate::line_diff::delta(&self.docs[i], number(w, 3)?),
