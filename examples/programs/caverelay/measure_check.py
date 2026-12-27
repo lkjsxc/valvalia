@@ -63,3 +63,34 @@ def scale(here, target, compiler, emit, engine, timeout, invoke):
             print("scale", engine, SEED, len(rows), len(data), samples,
                   "median", median(t for t, _ in samples), "peak KiB", max(k for _, k in samples))
             print("answer", size, actual.decode().replace("\n", "|"))
+
+
+def phase_run(here, root, compiler, emit, engine, timeout, rows):
+    path = prepare(root, here)
+    text = path.read_text()
+    start = text.index("    let rows = decode")
+    stop = text.index("        for i in 0..rows.len()", start)
+    snippet = (here / "fixtures/phases.vva").read_text()
+    text = text[:start] + snippet + text[stop:]
+    path.write_text(text.replace("fn run(input:", "fn run(clock: &mut Clock, input:").replace(
+        "pub fn main(mut input:", "pub fn main(mut clock: Clock, mut input:").replace(
+        "run(&mut input,", "run(&mut clock, &mut input,"))
+    argv = command(root, compiler, emit(root), engine, timeout,
+                   ["clock", "input", "out", "threads=1"])
+    data, expected = sample(rows, [len(rows)//2])
+    actual, seconds, kib = timed(root, argv, data, timeout)
+    chunks = actual.split(expected)
+    assert len(chunks) == 5 and chunks[-1] == b"", actual
+    samples = []
+    for i, line in enumerate(chunks[:-1]):
+        label, number, *fields = line.split()
+        assert label == b"ns" and int(number) == i and len(fields) == 4
+        if i:
+            samples.append([int(v) for v in fields])
+    print("profile", engine, len(rows), len(data), seconds, kib, "ns", samples,
+          "median", [median(col) for col in zip(*samples)])
+
+
+def phases(here, target, compiler, emit, engine, timeout, invoke):
+    with TemporaryDirectory(dir=target) as tmp:
+        phase_run(here, Path(tmp), compiler, emit, engine, timeout, attempts(10))

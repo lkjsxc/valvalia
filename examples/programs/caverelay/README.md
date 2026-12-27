@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 46` with `--stage N`. Each stage includes the three frozen
+replace `--through 47` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 46
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 47
 done
 ```
 
@@ -740,3 +740,9 @@ uses Linux wait4 on the interpreter running checked IR or on the native
 executable. It records wall seconds and peak KiB for three launches after
 one warmup, including process startup and I/O. IR preparation is outside
 the timer. Native build is measured separately. Width is one.
+
+Stage 47 adds a clock grant to a private [timed loop](fixtures/phases.vva)
+over the thirty rows. It measures decode, replay, slot lookup and ranking
+in nanoseconds within one process. All four batches must print every
+expected answer. The first warms up. The other three give the median.
+Validation and printing follow the last clock read.
