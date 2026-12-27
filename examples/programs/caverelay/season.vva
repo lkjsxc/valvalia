@@ -54,9 +54,12 @@ fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, P
     let mut lock = storage::io(store.open_append("season.lock"), "lock")?;
     storage::io(lock.lock_exclusive(), "busy")?;
     match row[0] {
-        "generation" => {
+        "generation" | "recover" => {
             arity(row, 1)?;
             let current = history::load(pack, store)?;
+            if row[0] == "recover" {
+                storage::discard(store)?;
+            }
             Ok(format!("generation {}", current.rows.len()))
         }
         "slice" => slices::command(pack, row),

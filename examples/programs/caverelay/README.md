@@ -467,3 +467,20 @@ immutable attempts. A writer that observed generation g must submit
 attempt g+1. After a stale sequence rejection, read the new history
 before explicitly choosing another number. Stage 19 stops a process
 while it owns the lock and checks contention, recovery and both scores.
+
+### Interrupted publication
+
+`recover` validates the campaign, discards an abandoned staging file
+under the writer lock and returns the generation. Duo `resume` also
+cleans staging after validation. Keep the stores private and separate.
+Assume a local filesystem with advisory locks, atomic same-directory
+rename, durable file sync and durable directory sync. A reader sees
+the old name until rename, then the new one. Before directory sync a
+crash can lose the rename. A failed final sync leaves durability unknown.
+Reopen and verify before retrying.
+
+Stage 20 uses real process stops in a scratch build at all eight
+boundaries from before cleanup through successful directory sync.
+A second model discards unsynced bytes and name changes, starting
+from a durable old file. These two outcomes do not cover media damage,
+filesystem bugs or physical power-loss testing.

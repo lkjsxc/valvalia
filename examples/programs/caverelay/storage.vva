@@ -27,14 +27,17 @@ pub fn read(root: &mut Directory, name: &str, cap: usize) -> Result<String, Prob
     }
 }
 
-// Private, single-writer directory. An abandoned staging file never counts
-// as a published generation. A directory sync error leaves publication uncertain.
-pub fn replace(root: &mut Directory, name: &str, text: &str) -> Result<(), Problem> {
+// The caller holds the directory's writer lock.
+pub fn discard(root: &mut Directory) -> Result<(), Problem> {
     match root.remove("pending") {
-        Ok(_) => {},
-        Err(2) => {},
-        Err(_) => return Err(bad("disk", 0, "cleanup")),
+        Ok(_) => io(root.sync(), "uncertain"),
+        Err(2) => Ok(()),
+        Err(_) => Err(bad("disk", 0, "cleanup")),
     }
+}
+
+pub fn replace(root: &mut Directory, name: &str, text: &str) -> Result<(), Problem> {
+    discard(root)?;
     let mut file = io(root.create_private("pending"), "stage")?;
     io(file.write_all(text.as_bytes()), "write")?;
     io(file.sync(), "sync")?;

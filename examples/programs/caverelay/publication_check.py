@@ -83,6 +83,116 @@ def writers(here, target, compiler, emit, engine, timeout, run):
         print("campaign writer contention, owner killed, stale write, retry, 2 reopened scores")
 
 
+def probes(here, root):
+    for source in here.glob("*.vva"):
+        shutil.copyfile(source, root / source.name)
+    path = root / "storage.vva"
+    original = path.read_text()
+    start = original.index("    discard(root)?;")
+    lines = original[start:].splitlines()
+    assert [line.strip().split("(")[0] for line in lines] == [
+        "discard", "let mut file = io", "io", "io", "drop", "io", "io", "}"]
+    # Preserve all effects, including the final sync, with a socket stop
+    # between each pair. The parent selects exactly one stop by filename.
+    lines[-2] += "?;"
+    lines[-1] = "    Ok(())\n}"
+    script = original[:start]
+    for index, line in enumerate(lines):
+        script += f'    if root.open_regular("cut{index}").is_ok() {{\n'
+        script += pause("root") + "    }\n" + line + "\n"
+    path.write_text(script)
+
+
+def published(cut, loss):
+    # A sync of the new inode does not commit its directory name.
+    # Loss discards all directory changes since the last directory sync.
+    inode, visible, durable = False, False, False
+    for step in ("discard", "open", "write", "sync", "close", "rename", "directory")[:cut]:
+        if step == "sync":
+            inode = True
+        if step == "rename":
+            visible = inode
+        if step == "directory":
+            durable = visible
+    return durable if loss else visible
+
+
+def kill_turn(root, compiler, ir, engine, timeout, initial):
+    from contextlib import ExitStack
+    from duo_check import connect
+    with ExitStack() as stack:
+        path = root / "barrier"
+        path.unlink(missing_ok=True)
+        listener = stack.enter_context(socket.socket(socket.AF_UNIX))
+        listener.settimeout(timeout)
+        listener.bind(str(path.resolve()))
+        listener.listen(1)
+        proc, peers, _, replies, send = connect(stack, compiler, ir, engine, root, timeout)
+        send(0, "resume 11")
+        compare(replies, [initial])
+        peers[1].sendall(b"order 1 1 2 0\n")
+        peer = stack.enter_context(listener.accept()[0])
+        peer.settimeout(timeout)
+        assert peer.recv(1) == b"!"
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=timeout)
+        assert proc.returncode == -signal.SIGKILL
+        assert peers[1].recv(1) == b""
+
+
+def recovery(here, target, compiler, emit, engine, timeout, run):
+    from journal_check import session
+    from season_check import levels, trace
+    first = [(11, "5", "0")]
+    both = first + [(11, "52", "00")]
+    history = [saved(first), saved(both)]
+    board = levels()[11][2]
+    before = trace(board, [(5, 0)])[0]
+    after, records = trace(board, [(5, 0), (2, 0)])
+    states = [f"1 1 5 0 {before.record()} 2", f"1 0 52 00 {after.record()} 3"]
+    turns = [(f"turn1 11 {len(SOURCE)}\n{SOURCE}\npending {slot} 12 0 {state}\n").encode()
+             for slot, state in zip([2, 12], states)]
+    with TemporaryDirectory(dir=target) as tmp:
+        root = Path(tmp)
+        probes(here, root)
+        season = season_args(root, compiler, emit(root, "season.vva"), engine)
+        duo = emit(root, "duo.vva")
+        clean = emit(here, "duo.vva")
+        (root / "pack").write_text(SOURCE)
+        campaign, turn, pending = root / "campaign", root / "turn", root / "pending"
+        for cut in range(8):
+            marker = root / f"cut{cut}"
+            marker.touch()
+            campaign.write_text(history[0][0])
+            with interrupted(root, season, "record 2 11 52 00\n", timeout):
+                pass
+            for loss in [False, True]:
+                index = int(published(cut, loss))
+                if loss:
+                    campaign.write_text(history[index][0])
+                    pending.unlink(missing_ok=True)
+                assert campaign.read_text() == history[index][0]
+                compare(run(root, ["recover", "audit"]),
+                        [f"generation {1+index}", *history[index][1]])
+                assert not pending.exists()
+            turn.write_bytes(turns[0])
+            kill_turn(root, compiler, duo, engine, timeout, states[0])
+            for loss in [False, True]:
+                index = int(published(cut, loss))
+                if loss:
+                    turn.write_bytes(turns[index])
+                    pending.unlink(missing_ok=True)
+                assert turn.read_bytes() == turns[index]
+                check = [(0, "resume 11"), (1, ("receipt" if index else "order") + " 1 1 2 0"),
+                         (0, "rewind 1 1")]
+                replies = session(root, compiler, clean, engine, timeout, check)
+                compare(replies, [states[index], records[2], f"rewound 2 0 5 0 {before.record()} 2",
+                                  "closed"])
+                assert not pending.exists()
+            marker.unlink()
+    print("16 publication stops, 16 process restarts and 16 modeled loss recoveries")
+
+
 def foreign_parent(here, target, compiler, emit, engine, timeout):
     # Parent keys are meaningful only in the issuing mission. Give each
     # graph a child and ask for the path ending at the child's parent.
