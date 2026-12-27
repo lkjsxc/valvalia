@@ -6,13 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod debug;
 mod hash;
+pub(super) mod object;
 pub(super) mod macros;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Expansion { Default, Debug, Hash, Macro(usize) }
+pub(super) enum Expansion { Default, Debug, Hash, Object, Macro(usize) }
 impl Expansion {
     pub fn name(self) -> &'static str {
-        match self { Self::Default => "derive-default", Self::Debug => "derive-debug", Self::Hash => "derive-hash", Self::Macro(_) => "macro-rules" }
+        match self { Self::Default => "derive-default", Self::Debug => "derive-debug", Self::Hash => "derive-hash", Self::Object => "object", Self::Macro(_) => "macro-rules" }
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,6 +42,8 @@ pub(super) struct Origins {
     pub expressions: BTreeMap<usize, usize>,
     pub blocks: BTreeMap<usize, usize>,
     pub patterns: BTreeMap<usize, usize>,
+    /// The trait path of each implementation declared for an object type.
+    pub objects: BTreeSet<usize>,
 }
 struct Written {
     functions: BTreeSet<usize>,
@@ -295,7 +298,7 @@ pub(super) fn collect_with<F: FnMut(&a::Program) -> Result<a::Program, a::Diagno
     }
     let mut result = Origins { macros: macro_origins, functions: vec![None; program.functions.len()],
         implementations: vec![None; program.impls.len()], types: BTreeMap::new(),
-        expressions: BTreeMap::new(), blocks: BTreeMap::new(), patterns: BTreeMap::new() };
+        expressions: BTreeMap::new(), blocks: BTreeMap::new(), patterns: BTreeMap::new(), objects: BTreeSet::new() };
     for index in 0usize..program.impls.len() {
         if !written.implementations.contains(&index) {
             let value = &program.impls[index];
@@ -305,7 +308,9 @@ pub(super) fn collect_with<F: FnMut(&a::Program) -> Result<a::Program, a::Diagno
             let hash = value.trait_ty.is_some_and(|ty| {
                 matches!(&program.types[ty].kind, a::Type::Path(path) if path.name == "$std::hash::Hash")
             });
-            let owner = if debug { debug::validate(program, resolver, &written, index, &mut result)? }
+            let object = program.types.get(value.target).is_some_and(|target| matches!(target.kind, a::Type::Dyn(_)));
+            let owner = if object { object::validate(program, &written, index, &mut result)? }
+                else if debug { debug::validate(program, resolver, &written, index, &mut result)? }
                 else if hash { hash::validate(program, resolver, &written, index, &mut result)? }
                 else { derived_default(program, resolver, &written, index, &mut result)? };
             result.implementations[index] = Some(owner);

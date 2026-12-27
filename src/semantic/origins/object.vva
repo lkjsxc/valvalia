@@ -1,0 +1,136 @@
+//! Exact validation of the implementations that name resolution declares for
+//! object types: `dyn Shape: Shape + Named`, each method a call of one slot.
+//! Every resolution declares them again from the traits, so they depend on no
+//! source spelling and leave no reference that an edit would have to rewrite.
+use super::*;
+
+fn ensure(value: bool, detail: &str) -> Result<(), String> {
+    if value { Ok(()) } else { Err(failure("object", detail)) }
+}
+
+/// The trait that a resolved path names.
+fn named(program: &a::Program, ty: usize) -> Option<(usize, usize)> {
+    let a::Type::Path(path) = &program.types.get(ty)?.kind else { return None; };
+    let declaration = path.declaration?;
+    match program.declarations.get(declaration)?.item { a::Item::Trait(index) => Some((declaration, index)), _ => None }
+}
+
+/// The object's trait, then its supertraits in declaration order, each once.
+fn closure(program: &a::Program, owner: usize) -> Vec<usize> {
+    let mut found = vec![owner];
+    let mut at = 0usize;
+    while at < found.len() {
+        for bound in &program.traits[found[at]].bounds {
+            if let Some((_, parent)) = named(program, *bound) {
+                if !found.contains(&parent) { found.push(parent); }
+            }
+        }
+        at += 1usize;
+    }
+    found
+}
+
+fn expression<'a>(program: &'a a::Program, index: usize, span: a::Span, scope: usize,
+    function: usize, origins: &mut Origins) -> Result<&'a a::Expr, String> {
+    let node = program.exprs.get(index).ok_or_else(|| -> String { failure("object", "generated expression is absent") })?;
+    ensure(same_span(node.span, span) && node.scope == scope, "generated expression has a different definition anchor")?;
+    mark(&mut origins.expressions, index, function)?;
+    Ok(&node.kind)
+}
+
+fn local(program: &a::Program, index: usize, name: &str, span: a::Span, scope: usize,
+    function: usize, origins: &mut Origins) -> Result<(), String> {
+    let a::Expr::Path(path) = expression(program, index, span, scope, function, origins)? else {
+        return Err(failure("object", "generated argument is not a path"));
+    };
+    ensure(path.name.as_str() == name && path.declaration.is_none() && path.args.is_empty()
+        && path.bindings.is_empty() && path.qualification.is_none(), "generated argument names another value")
+}
+
+pub(super) fn validate(program: &a::Program, written: &Written, implementation: usize,
+    origins: &mut Origins) -> Result<Origin, String> {
+    let value = &program.impls[implementation];
+    let target = program.types.get(value.target).ok_or_else(|| -> String { failure("object", "generated target is absent") })?;
+    let a::Type::Dyn(bounds) = &target.kind else { return Err(failure("object", "generated target is not an object")); };
+    ensure(bounds.len() == 1usize, "generated target is not an object of one trait")?;
+    let (home, owner) = named(program, bounds[0usize])
+        .ok_or_else(|| -> String { failure("object", "object trait does not resolve") })?;
+    let interface = &program.traits[owner];
+    let (span, scope) = (interface.span, program.declarations[home].scope);
+    ensure(written.traits.contains(&owner), "object trait has no parsed declaration")?;
+    ensure(same_span(value.span, span) && value.module == interface.module && value.authored.is_none()
+        && value.generics.is_empty() && value.predicates.is_empty() && value.associated.is_empty()
+        && value.constants.is_empty(), "unwritten implementation differs from its object trait")?;
+    let bound = value.trait_ty.ok_or_else(|| -> String { failure("object", "generated trait is absent") })?;
+    let (_, member) = named(program, bound).ok_or_else(|| -> String { failure("object", "generated trait does not resolve") })?;
+    let node = &program.types[bound];
+    ensure(same_span(node.span, span) && node.scope == scope && matches!(&node.kind, a::Type::Path(path)
+        if path.args.is_empty() && path.bindings.is_empty() && path.qualification.is_none()),
+        "generated trait path differs from its declaration")?;
+    let members = closure(program, owner);
+    ensure(members.contains(&member), "object does not have the generated trait")?;
+    ensure(origins.objects.insert(bound), "generated trait path has more than one owner")?;
+    let mut slots: Vec<(usize, usize)> = Vec::new();
+    let mut position = 0usize;
+    for index in &members {
+        for method in &program.traits[*index].methods {
+            if *index == member { slots.push((position, *method)); }
+            position += 1usize;
+        }
+    }
+    ensure(value.methods.len() == slots.len(), "generated methods differ from the slots of the trait")?;
+    let origin = Origin { declaration: Some(home), expansion: Expansion::Object };
+    for (at, function) in value.methods.iter().enumerate() {
+        let (slot, declared) = slots[at];
+        let signature = &program.functions[declared];
+        let method = program.functions.get(*function).ok_or_else(|| -> String { failure("object", "generated method is absent") })?;
+        ensure(program.function_owner(a::FunctionId { index: *function })
+            == a::FunctionOwner::Implementation(a::ImplId { index: implementation }),
+            "generated method has a different implementation owner")?;
+        ensure(method.name == signature.name && method.module == signature.module && method.public == signature.public
+            && same_span(method.span, signature.span) && method.result == signature.result
+            && method.const_qualified == signature.const_qualified && method.template.is_none()
+            && method.type_results.is_empty() && method.comptime.is_empty()
+            && method.generics == signature.generics && method.predicates == signature.predicates
+            && method.outlives == signature.outlives && method.params.len() == signature.params.len()
+            && !method.params.is_empty() && method.params[0usize] == signature.params[0usize],
+            "generated method differs from the signature of its slot")?;
+        let mut promises = signature.attrs.clone();
+        promises.retain(|attribute: &a::Attribute| attribute.name == "authority");
+        ensure(method.attrs == promises, "generated method differs from the authority of its slot")?;
+        let block = method.body.ok_or_else(|| -> String { failure("object", "generated method has no body") })?;
+        let body = program.blocks.get(block).ok_or_else(|| -> String { failure("object", "generated block is absent") })?;
+        ensure(body.statements.is_empty() && same_span(body.span, span), "generated body is more than one call")?;
+        mark(&mut origins.blocks, block, *function)?;
+        let tail = body.tail.ok_or_else(|| -> String { failure("object", "generated body has no call") })?;
+        let a::Expr::Method { receiver, name, types, args } = expression(program, tail, span, scope, *function, origins)? else {
+            return Err(failure("object", "generated body is not a method call"));
+        };
+        // Resolution spells a slot this way; no source name can hold the `$`.
+        ensure(*name == format!("$slot:{slot}") && types.is_empty() && args.len() + 1usize == method.params.len(),
+            "generated call selects another slot")?;
+        local(program, *receiver, "self", span, scope, *function, origins)?;
+        for (index, argument) in args.iter().enumerate() {
+            let parameter = &method.params[index + 1usize];
+            let authored = &signature.params[index + 1usize];
+            let expected = format!("$argument:{}", index + 1usize);
+            ensure(parameter.name == expected && !parameter.mutable && parameter.ty == authored.ty
+                && same_span(parameter.span, authored.span), "generated parameter differs from its slot")?;
+            local(program, *argument, &expected, span, scope, *function, origins)?;
+        }
+        origins.functions[*function] = Some(origin);
+    }
+    Ok(origin)
+}
+
+/// What the generated bodies of an object depend on: the declaration of every
+/// trait that gives it a slot.
+pub fn sources(program: &a::Program, origin: Origin) -> Vec<a::Span> {
+    let mut found = Vec::new();
+    if let Some(declaration) = origin.declaration {
+        if let a::Item::Trait(owner) = program.declarations[declaration].item {
+            for member in closure(program, owner) { found.push(program.traits[member].span); }
+        }
+    }
+    found
+}

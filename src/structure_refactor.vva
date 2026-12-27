@@ -1559,6 +1559,9 @@ pub mod relocation {
             if !recorded.trait_key.starts_with("type@") { continue; }
             if nominal_head(catalog, semantic::source_path(&recorded.trait_key))? != Some(trait_id.clone()) { continue; }
             let implementation = edit::item(catalog, identity)?;
+            // An object has no source of its own: resolution declares its
+            // methods again from the renamed trait.
+            if implementation.generated_expansion == "object" { continue; }
             if trait_of(catalog, inputs, implementation)? != Some(trait_id.clone()) {
                 return Err(fail(identity, "TRAIT_COHORT", "implementation metadata lacks matching resolved trait evidence"));
             }

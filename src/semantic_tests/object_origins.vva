@@ -1,0 +1,89 @@
+//! The catalog accepts exactly the implementations that resolution declares for
+//! object types. Any other unwritten implementation of an object is refused.
+use crate::ast::{Expr, FunctionId, FunctionOwner, ImplId, Program, Type};
+use crate::{semantic, syntax};
+
+const SOURCE: &str = r#"
+trait Named { fn name(&self) -> usize; fn twice(&self, _: usize) -> usize { self.name() * 2 } }
+trait Quiet {}
+trait Shape: Named + Quiet { fn area(&self, side: usize) -> usize; fn edge(&self, side: usize) -> usize; }
+fn show(shape: &dyn Shape) -> usize { shape.area(3) + shape.name() }
+"#;
+
+fn resolved() -> Program { crate::elaborate::resolve(&syntax::parse(SOURCE).unwrap()).unwrap() }
+
+/// The implementation of the trait at this position for the object.
+fn implementation(program: &Program, member: usize) -> usize {
+    let name = program.traits[member].name.clone();
+    program.impls.iter().position(|value| match &program.types[value.trait_ty.unwrap()].kind {
+        Type::Path(path) => path.name.ends_with(&name),
+        _ => false,
+    }).unwrap()
+}
+
+fn call(program: &Program, function: usize) -> usize {
+    program.blocks[program.functions[function].body.unwrap()].tail.unwrap()
+}
+
+fn refused(program: &Program) {
+    let message = semantic::validate_replay_origins(program).err().expect("altered object implementation accepted");
+    assert!(message.contains("E_IDENTITY_ORIGIN"));
+}
+
+fn every_trait_of_an_object_is_recognized() {
+    let program = resolved();
+    assert_eq!(program.impls.len(), 3usize);
+    semantic::validate_replay_origins(&program).unwrap();
+}
+
+fn altered_object_implementations_are_refused() {
+    let program = resolved();
+    let shape = implementation(&program, 2usize);
+    let named = implementation(&program, 0usize);
+    let area = program.impls[shape].methods[0usize];
+    let edge = program.impls[shape].methods[1usize];
+    // Another slot of the same signature.
+    let mut slot = program.clone();
+    let other = match &program.exprs[call(&program, edge)].kind { Expr::Method { name, .. } => name.clone(), _ => String::new() };
+    if let Expr::Method { name, .. } = &mut slot.exprs[call(&program, area)].kind { *name = other; }
+    refused(&slot);
+    // An ordinary method in place of a slot.
+    let mut ordinary = program.clone();
+    if let Expr::Method { name, .. } = &mut ordinary.exprs[call(&program, area)].kind { *name = "area".to_string(); }
+    refused(&ordinary);
+    // The receiver as the argument.
+    let mut argument = program.clone();
+    if let Expr::Method { receiver, args, .. } = &mut argument.exprs[call(&program, area)].kind { args[0usize] = *receiver; }
+    refused(&argument);
+    // Methods in another order, one missing, and one of another trait.
+    let mut order = program.clone();
+    order.impls[shape].methods.swap(0usize, 1usize);
+    refused(&order);
+    let mut missing = program.clone();
+    missing.impls[shape].methods.pop();
+    refused(&missing);
+    let mut foreign = program.clone();
+    foreign.impls[shape].trait_ty = program.impls[named].trait_ty;
+    refused(&foreign);
+    // A signature, a promise or an owner that the slot does not have.
+    let mut result = program.clone();
+    result.functions[area].result = program.impls[shape].target;
+    refused(&result);
+    let mut owner = program.clone();
+    owner.function_owners[area] = FunctionOwner::Implementation(ImplId { index: named });
+    refused(&owner);
+    assert!(program.function_owner(FunctionId { index: area }) == FunctionOwner::Implementation(ImplId { index: shape }));
+    let mut anchor = program.clone();
+    anchor.impls[shape].span = program.functions[area].span;
+    refused(&anchor);
+    // The body calls more than one slot.
+    let mut nested = program.clone();
+    if let Expr::Method { args, .. } = &mut nested.exprs[call(&program, area)].kind { args[0usize] = call(&program, edge); }
+    refused(&nested);
+}
+
+pub fn run() -> usize {
+    every_trait_of_an_object_is_recognized();
+    altered_object_implementations_are_refused();
+    2usize
+}

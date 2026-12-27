@@ -4,6 +4,7 @@ mod array_repeat;
 mod diagnostic_contracts;
 mod entry_grants;
 mod function_owners;
+mod object_origins;
 mod interpreter_contracts;
 mod library_demand;
 
@@ -172,6 +173,7 @@ pub fn core() -> usize {
     let mut count = units::run();
     count += diagnostic_contracts::run();
     count += function_owners::run();
+    count += object_origins::run();
     count += library_demand::run();
     count += reference_capture::run();
     count += incremental_fingerprint::run();

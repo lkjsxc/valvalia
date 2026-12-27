@@ -177,6 +177,43 @@ grep -Eq 'frontend-resumed=[1-9][0-9]*' "$fixture/resumed-edit.out"
 test "$("$compiler" run main.vva --source-dir "$fixture/source" --no-store)" = 7
 query text "$generated" "$fixture/historical-text"
 grep -Fq 'fact=text-unavailable' "$fixture/historical-text"
+# An object type implements its trait and every supertrait without source of its own.
+mkdir "$fixture/objects" "$fixture/objects-store"
+cat > "$fixture/objects/main.vva" <<'SOURCE'
+trait Named { fn name(&self) -> i64; fn twice(&self, _: i64) -> i64 { self.name() * 2i64 } }
+trait Quiet {}
+trait Shape: Named + Quiet { fn area(&self, side: i64) -> i64; }
+struct Square { id: i64 }
+impl Named for Square { fn name(&self) -> i64 { self.id } }
+impl Quiet for Square {}
+impl Shape for Square { fn area(&self, side: i64) -> i64 { side * side } }
+fn show(shape: &dyn Shape) -> i64 { shape.area(3i64) + shape.name() }
+fn main() -> i64 { show(&Square { id: 4i64 }) }
+SOURCE
+common=(main.vva --source-dir "$fixture/objects" --store "$fixture/objects-store" --store-key "$fixture/key" --store-bytes 268435456)
+build
+query meta '<dyn Shape as Named>::name' "$fixture/object-meta"
+grep -Fq 'origin=generated definition="type@Shape" expansion=object source-projection=false span=definition-anchor' "$fixture/object-meta" || fail 'object method metadata'
+query outline crate "$fixture/object-outline"
+for name in Shape Named Quiet; do
+    grep -Eq "^\"impl:<dyn Shape as $name>#.*origin=generated definition=\"type@Shape\"" "$fixture/object-outline" || fail "object implementation of $name"
+done
+request replace-body '<dyn Shape as Named>::name' '{ 0i64 }'
+cp "$fixture/objects/main.vva" "$fixture/objects-before"
+if edit "$fixture/request.json"; then fail 'object method edit accepted'; fi
+grep -Fq E_EDIT_GENERATED_SOURCE "$fixture/edit.err" || fail 'object method edit diagnostic'
+cmp "$fixture/objects-before" "$fixture/objects/main.vva"
+# The object follows its traits, so their names stay editable.
+cat > "$fixture/objects.json" <<'JSON'
+{"version":1,"operations":[{"op":"rename","id":"type@Named","name":"Titled"},{"op":"rename","id":"type@Shape","name":"Form"},{"op":"rename","id":"Shape::area","name":"extent"}]}
+JSON
+edit "$fixture/objects.json" || fail 'rename of an object trait'
+grep -Fq 'trait Form: ' "$fixture/objects/main.vva"
+grep -Fq 'shape.extent(3i64)' "$fixture/objects/main.vva"
+test "$("$compiler" run main.vva --source-dir "$fixture/objects" --no-store)" = 13
+build
+query meta '<dyn Form as Titled>::name' "$fixture/object-meta-after"
+grep -Fq 'definition="type@Form" expansion=object' "$fixture/object-meta-after" || fail 'renamed object method metadata'
 # Classifier contract: exact production dependencies, only reporting data stubbed.
 cat > "$fixture/contracts/main.vva" <<'SOURCE'
 mod ast; mod diagnostic; mod ir; mod names; mod syntax; mod resolve; mod source; mod origins;

@@ -174,6 +174,7 @@ pub(super) fn derived_epoch(epoch: &mut Vec<u8>, files: &[SourceText], program: 
         let included = match program.declarations[declaration].item {
             a::Item::Struct(id) => expansion.start.structs <= id && id < expansion.end.structs,
             a::Item::Enum(id) => expansion.start.enums <= id && id < expansion.end.enums,
+            a::Item::Trait(id) => expansion.start.traits <= id && id < expansion.end.traits,
             _ => false,
         };
         if included { selected = Some(index); }

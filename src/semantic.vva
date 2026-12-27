@@ -929,9 +929,15 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
             a::FunctionOwner::Implementation(owner) => implementation_identity(program, owner.index),
             a::FunctionOwner::Trait(owner) => type_identity(&program.traits[owner.index].module, &program.traits[owner.index].name),
         };
-        let body = value.body.or(value.template).map(|body| (program.blocks[body].span.start, program.blocks[body].span.end));
+        // A method of an object is anchored, like its implementation, at the
+        // object's trait. Its slot may be declared in another file.
+        let object = origins.functions[index].filter(|origin| origin.expansion == origins::Expansion::Object)
+            .map(|origin| origin.span(program));
+        let body = if object.is_some() { None } else {
+            value.body.or(value.template).map(|body| (program.blocks[body].span.start, program.blocks[body].span.end))
+        };
         append(&mut result, &files, identity.clone(), parent, "function", &value.name,
-            value.span, body, function_signature(program, index), true)?;
+            object.unwrap_or(value.span), body, function_signature(program, index), true)?;
         if let Some(structure) = origins.functions[index] {
             generated_projection(&mut result, &files, program, &identity, structure, function_signature(program, index), true)?;
         }
@@ -940,7 +946,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
             if program.function_patterns.get(&index)
                 .is_some_and(|patterns| patterns.iter().any(|entry| entry.0 == position)) { continue; }
             append_typed(&mut result, &files, program, parameter_identity(&identity, &parameter.name, position), identity.clone(),
-                "parameter", &parameter.name, parameter.span, Some(parameter.ty), false)?;
+                "parameter", &parameter.name, object.unwrap_or(parameter.span), Some(parameter.ty), false)?;
         }
         for parameter in &value.generics {
             if parameter.implicit { continue; }
@@ -1052,6 +1058,8 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
     // Their edges never require editable source spelling or body inference.
     let mut generated_calls: BTreeMap<String, usize> = BTreeMap::new();
     for (expression, function) in &origins.expressions {
+        // A slot call is declared again from the traits: there is nothing to rewrite.
+        if origins.functions[*function].is_some_and(|origin| origin.expansion == origins::Expansion::Object) { continue; }
         generated_expression(&mut result, &files, program, &resolver, *expression, *function, &mut generated_calls, evidence)?;
     }
     macro_sources::generated_nodes(&mut result, &files, program, &resolver, &origins, &mut generated_calls, evidence)?;
@@ -1075,6 +1083,7 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
         visibility_qualifications(&mut result, &files, &owners);
         // Every declaration-backed type path is a resolved reference, including aliases.
         for (type_index, node) in program.types.iter().enumerate() {
+            if origins.objects.contains(&type_index) { continue; }
             let dimension = if let a::Type::Array { len, .. } = &node.kind {
                 crate::dimension_syntax::call(len)
             } else {
@@ -1576,6 +1585,12 @@ fn generated_projection(catalog: &mut Catalog, files: &[SourceText], program: &a
         macro_sources::epoch(&mut epoch, files, program, index);
     } else {
         macro_sources::derived_epoch(&mut epoch, files, program, origin);
+    }
+    if origin.expansion == origins::Expansion::Object {
+        for span in origins::object::sources(program, origin) {
+            let file = &files[span.file];
+            bytes(&mut epoch, token_digest(&file.tokens, preceding(&file.tokens, span.start), span.end).as_bytes());
+        }
     }
     let index = *catalog.by_identity.get(&identity.to_string())
         .ok_or_else(|| -> String { format!("{} E_IDENTITY_ORIGIN generated item is absent", quote(identity)) })?;

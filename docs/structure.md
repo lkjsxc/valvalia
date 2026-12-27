@@ -318,6 +318,12 @@ recognizes the exact resolved Default expansion of a defining struct and Debug e
 orphan functions or implementations refuse with `E_IDENTITY_ORIGIN`; the loader's
 injected module declarations are outside this narrower authorship rule.
 
+An object type implements its trait and every supertrait. Name resolution declares
+these implementations again from the traits each time, with `expansion=object` and
+the object's trait as `definition`. The catalog checks each method against the
+signature of its slot and the one slot call in its body. They leave no generated
+reference: renaming such a trait or method is an ordinary edit.
+
 Generated facts carry `origin=generated`, the `definition` identity and
 `source-projection=false`. Their spans are labelled definition anchors.
 Signatures describe the generated callable or implementation; `text` returns
