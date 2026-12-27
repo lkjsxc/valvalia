@@ -75,5 +75,7 @@ pub fn restore(store: &mut Directory, pack: &Pack, id: usize) -> Result<Round, P
         return Err(bad("turn", 0, "mismatch"));
     }
     storage::discard(store)?;
+    // A previous rename may be visible even though its directory sync failed.
+    storage::io(store.sync(), "uncertain")?;
     Ok(game)
 }

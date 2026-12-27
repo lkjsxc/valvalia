@@ -244,6 +244,7 @@ CASES = {
     14: ("journal",), 15: ("slices",), 16: ("policies",), 17: ("duet",),
     18: ("segments",), 19: ("writers",), 20: ("recovery",), 21: ("exchange",),
     22: ("league",), 23: ("brackets",), 24: ("transfers",), 25: ("selection",),
+    26: ("sync_errors",),
 }
 SAMPLE = ("rescue/no-mission", "rescue/demo-start", "rescue/limit40")
 
@@ -330,6 +331,9 @@ def execute(stage, name, engine):
     elif name == "league":
         from league_check import league
         league(HERE, TARGET, COMPILER, compiler, emit, engine, TIMEOUT, invoke)
+    elif name == "sync_errors":
+        from sync_check import sync_errors
+        sync_errors(*common)
     elif name == "selection":
         selection()
     else:

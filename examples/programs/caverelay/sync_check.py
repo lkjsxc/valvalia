@@ -1,0 +1,86 @@
+"""Inject errno 5 at the publication call, never at a peer or an oracle."""
+from contextlib import ExitStack
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
+
+from duo_check import connect
+from journal_check import session
+from season_check import SOURCE, compare, levels, trace
+
+REOPEN = (0, "resume 11")
+FINISH = (1, "order 1 1 2 0")
+RECEIPT = (1, "receipt 1 1 2 0")
+
+
+def fixture(here, root, emit, mutant=False):
+    for src in here.glob("*.vva"):
+        shutil.copyfile(src, root / src.name)
+    path = root / "storage.vva"
+    body = path.read_text()
+    for marker, call in [("file", "file.sync()"), ("directory", "root.sync()")]:
+        start = body.index("pub fn replace_bytes")
+        prefix, replace = body[:start], body[start:]
+        assert replace.count(call) == 1
+        failure = "Ok(())" if mutant and marker == "directory" else "Err(5i64)"
+        site = f'if root.open_regular("{marker}").is_ok() {{ {failure} }} else {{ {call} }}'
+        body = prefix + replace.replace(call, site)
+    path.write_text(body)
+    return emit(root, "duo.vva")
+
+
+def states(a="52", b="00"):
+    initial = levels()[11][2]
+    before = trace(initial, [(5, 0)])[0]
+    after, rows = trace(initial, [(5, 0), (int(a[1]), int(b[1]))])
+    pending = f"1 1 5 0 {before.record()} 2"
+    done = f"1 0 {a} {b} {after.record()} 3"
+    header = f"turn1 11 {len(SOURCE)}\n{SOURCE}\npending "
+    return pending, done, rows[2], header + "2 12 0 " + pending + "\n", header + "12 12 0 " + done + "\n"
+
+
+def publish(root, compiler, ir, engine, timeout, pending):
+    with ExitStack() as stack:
+        proc, peers, _, replies, send = connect(stack, compiler, ir, engine, root, timeout)
+        send(*REOPEN)
+        compare(replies, [pending])
+        peers[1].sendall((FINISH[1] + "\nquit\n").encode())
+        out, err = proc.communicate(timeout=timeout)
+        assert proc.returncode == 0 and not err, (out, err)
+        with peers[1].makefile("rb") as channel:
+            return channel.read().decode().splitlines(), out.decode()
+
+
+def sync_errors(here, target, compiler, emit, engine, timeout):
+    pending, done, reply, old, new = states()
+    clean = emit(here, "duo.vva")
+    for mutant in (False, True):
+        with TemporaryDirectory(dir=target) as tmp:
+            root = Path(tmp)
+            (root / "pack").write_text(SOURCE)
+            turn = root / "turn"
+            ir = fixture(here, root, emit, mutant)
+            for fault, error in [("", ""), ("file", "sync"), ("directory", "uncertain")]:
+                turn.write_text(old)
+                if fault:
+                    (root / fault).touch()
+                got = publish(root, compiler, ir, engine, timeout, pending)
+                want = ([], f"E disk 0 {error}\n") if fault else ([reply, "closed"], "")
+                if got != want:
+                    assert mutant and fault == "directory" and got == ([reply, "closed"], ""), got
+                    print("premature receipt before reopen", reply)
+                else:
+                    assert not (mutant and fault == "directory"), "premature success survived"
+                if fault:
+                    (root / fault).unlink()
+                assert turn.read_text() == (old if fault == "file" else new)
+                stage = root / "pending"
+                assert stage.exists() == (fault == "file")
+                if stage.exists():
+                    assert stage.read_text() == new
+                retry = fault == "file"
+                events = [REOPEN, FINISH if retry else RECEIPT, (0, "sync")]
+                compare(session(root, compiler, clean, engine, timeout, events),
+                        [pending if retry else done, reply, done, "closed"])
+                assert turn.read_text() == new and not stage.exists()
+    print("file and directory errors, restart, exactly one successful receipt, mutant detected")

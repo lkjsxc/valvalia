@@ -550,13 +550,24 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 25` with `--stage N`. Each stage includes the three frozen
+replace `--through 26` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 25
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 26
 done
 ```
+
+### Resolving failed sync
+
+A failed file sync returns `E disk 0 sync` and leaves the old turn in
+place. A failed directory sync after rename returns `E disk 0 uncertain`.
+Neither sends a receipt. Resume validates the visible image, removes stale
+staging and syncs the directory again before reporting status. Retry the
+missing order only if its tick is still pending. Otherwise request its
+receipt. Stage 26 substitutes an I/O error at each sync call in a private
+build and catches a premature reply before reopening. This simulates
+errors separately from the stage 20 interruption and loss model.
