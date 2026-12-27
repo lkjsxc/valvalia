@@ -46,6 +46,7 @@ pub(in super::super) struct Observation {
     signature: bool,
     complete: bool,
     contracts: BTreeMap<usize, Vec<NamedLeaf>>,
+    signed: BTreeSet<(usize, InputLeaf)>,
 }
 fn append(place: &Place, suffix: &[Projection]) -> Place {
     let mut result = place.clone();
@@ -140,6 +141,7 @@ impl Observation {
             signature: false,
             complete: true,
             contracts: scope.contracts.clone(),
+            signed: scope.signed.clone(),
         };
         for annotation in &annotations.bindings {
             if annotation.place.projections.contains(&Projection::Deref) {
@@ -286,7 +288,9 @@ impl Observation {
     }
     /// The routes recorded next are those of one leaf in a callee's contract.
     /// A store without a name is one that the callee's own body states: a
-    /// closure has no signature for its captures. Such a store does happen.
+    /// closure has no signature for its captures. Such a store does happen. An
+    /// exchange inside another input, as `rows.swap(0, 1)`, lists every view that
+    /// has the type of the place, not only those that can reach it.
     fn through(&mut self, index: usize, at: usize, target: usize, leaf: &ReturnLeaf, args: &[usize]) {
         if let Some(known) = self.contracts.get(&target) {
             for named in known {
@@ -296,7 +300,11 @@ impl Observation {
                 }
             }
         }
-        if leaf.store.is_some() { self.views.direct(); } else { self.views.through((index, at), None, args); }
+        let mut stated = false;
+        if let Some(parameter) = leaf.store {
+            stated = !self.signed.contains(&(target, InputLeaf { index: parameter, projections: leaf.projections.clone() }));
+        }
+        if stated { self.views.direct(); } else { self.views.through((index, at), None, args); }
     }
     fn paths(&mut self, types: &[Type], ty: usize) -> Paths {
         if !self.paths.contains_key(&ty) {

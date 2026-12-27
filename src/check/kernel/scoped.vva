@@ -75,6 +75,9 @@ pub(crate) struct Scope {
     pub covered: bool,
     // What the signature of each called function says about its views.
     pub contracts: BTreeMap<usize, Vec<NamedLeaf>>,
+    // The views in the inputs of each such function that lie in no closure. The
+    // definition of the function answers for what it moves between them.
+    pub signed: BTreeSet<(usize, InputLeaf)>,
     // The views of the parameters whose region has no name in the signature.
     pub unnamed: BTreeSet<InputLeaf>,
     // The body can put a view into storage that has a declared region.
@@ -676,6 +679,7 @@ fn keeps_storage(program: &Program, function: &Function, facts: &TypeFacts, scop
         parameter_sites: scope.parameter_sites.clone(),
         outlives: scope.outlives.clone(),
         contracts: scope.contracts.clone(),
+        signed: scope.signed.clone(),
         ..Scope::default()
     };
     kept.annotations.bindings = scope.annotations.bindings.clone();

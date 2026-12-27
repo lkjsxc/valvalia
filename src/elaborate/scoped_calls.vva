@@ -690,7 +690,29 @@ impl Compiler<'_> {
             let Some(callee) = instances.get(&target) else { continue; };
             if !contracts.contains_key(&target) { contracts.insert(target, self.named_leaves(callee, target)); }
             if let Some(named) = contracts.get(&target) { scope.contracts.insert(target, named.clone()); }
+            for leaf in self.signed_leaves(callee, target) { scope.signed.insert((target, leaf)); }
         }
+    }
+
+    /// The views in the inputs of a function that no closure holds.
+    fn signed_leaves(&self, callee: &Instance, target: usize) -> Vec<ir::InputLeaf> {
+        let function = &self.functions[target];
+        let source = &self.source.functions[callee.source];
+        let mut signed = Vec::new();
+        for (index, parameter) in source.params.iter().enumerate() {
+            let ty = function.locals[index].ty;
+            for leaf in self.region_leaves(callee.source, parameter.ty, ty) {
+                let mut called = false;
+                for cut in 0usize..=leaf.path.len() {
+                    match crate::check::projected_type(&self.types, ty, &leaf.path[..cut]) {
+                        Some(inner) => called |= self.callable_signature(inner).is_some(),
+                        None => called = true,
+                    }
+                }
+                if !called { signed.push(ir::InputLeaf { index, projections: leaf.path }); }
+            }
+        }
+        signed
     }
 
     /// `results` names functions of which only the result's regions are asked.

@@ -1,0 +1,15 @@
+// expect: value 2212
+// witness: {}
+// Moving whole elements inside one list keeps the regions of each field apart.
+struct Pair<'a, 'b> { left: &'a str, right: &'b str }
+fn turn<T>(list: &mut Vec<T>) { let first = list.remove(0); list.push(first); }
+fn swapped<'a, 'b>(mut list: Vec<(&'a str, &'b str)>) -> usize { list.swap(0, 1); list[0].0.len() }
+fn kept<'a, 'b>(mut list: Vec<Pair<'a, 'b>>) -> usize { list.retain(|pair| pair.left != pair.right); list.len() }
+fn turned<'a, 'b>(mut list: Vec<(&'a str, &'b str)>) -> usize { turn(&mut list); list[1].1.len() }
+pub fn probe() -> usize {
+    let (one, two) = (String::from("x"), String::from("oak"));
+    let (a, b) = (&one[..], &two[..]);
+    let first = swapped(vec![(b, a), (&b[1..], b)]);
+    let second = kept(vec![Pair { left: a, right: b }, Pair { left: b, right: a }, Pair { left: a, right: a }]);
+    first * 1000 + second * 100 + turned(vec![(b, a), (a, b)]) * 12
+}
