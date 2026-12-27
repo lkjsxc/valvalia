@@ -253,6 +253,7 @@ CASES = {
     32: ("shared_search",),
     33: ("sealed_scores",),
     34: ("spend_checks",),
+    35: ("rejoin",),
 }
 SAMPLE = ("rescue/no-mission", "rescue/demo-start", "rescue/limit40")
 
@@ -366,6 +367,9 @@ def execute(stage, name, engine):
     elif name == "spend_checks":
         from contract_check import spend_checks
         spend_checks(*common, invoke)
+    elif name == "rejoin":
+        from sync_check import rejoin
+        rejoin(*common)
     elif name == "selection":
         selection()
     else:

@@ -30,7 +30,19 @@ fn finish(root: &mut Directory, pack: &pack::Pack, id: usize, game: &mut Round,
     let pairs = tracks::retry(row, attempt, tick)?;
     let conflict = |reason: &str| TurnError { operation: String::from("verify"),
         issue: bad("resolve", 3, reason), uncertain: false, attempt, tick };
-    if game.attempt != attempt || tick != game.log.state.tick + 1 || pairs.len() != tick {
+    if game.attempt != attempt || tick <= game.origin || pairs.len() != tick {
+        return Err(conflict("stale"));
+    }
+    if tick == game.log.state.tick {
+        // A lost reply after a synced retry. Compare both complete tracks,
+        // including the other seat and all orders before this tick.
+        if game.slots[0].is_some() || game.slots[1].is_some()
+            || tracks::encode(&pairs) != tracks::encode(&game.log.pairs) {
+            return Err(conflict("conflict"));
+        }
+        return Ok(format!("resolved {}", round::status(game)));
+    }
+    if tick != game.log.state.tick + 1 {
         return Err(conflict("stale"));
     }
     let pair = pairs[tick - 1];

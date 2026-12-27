@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 34` with `--stage N`. Each stage includes the three frozen
+replace `--through 35` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 34
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 35
 done
 ```
 
@@ -627,3 +627,10 @@ checks exact exhaustion and a refused fourth transfer. A direct cost of
 six against five fails at the call with E_CONTRACT. Returning five after
 spending one traps at the postcondition with R0010. A malformed order
 remains an ordinary input error.
+
+After a lost `resolve` reply, reconnect with `resume` and resend both
+tracks. The latest completed tick after the rewind origin returns its
+status only on an exact match, with no new pending action. A changed
+prefix or either changed last order fails with conflict. Stage 35 drops
+a successful retry's reply and checks five reconnects against the same
+inode, exact journal bytes, receipt and charge.

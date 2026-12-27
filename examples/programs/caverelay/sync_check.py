@@ -193,3 +193,40 @@ pub fn forge(game: &crate::round::Round) -> crate::confirmed::Confirmed {
                 "through a declared member of confirmed::Confirmed in scoring::forge")
         assert proc.returncode == 1 and site in proc.stderr, proc
         print("pending and changed replay refused, verified", score, site)
+
+
+def rejoin(here, target, compiler, emit, engine, timeout):
+    pending, done, reply, old, new = states()
+    with TemporaryDirectory(dir=target) as tmp:
+        root = Path(tmp)
+        (root / "pack").write_text(SOURCE)
+        turn = root / "turn"
+        turn.write_text(old)
+        request = "resolve 1 2 52 00"
+        fault = fixture(here, root, emit)
+        (root / "file").touch()
+        got = resolve(root, compiler, fault, engine, timeout, pending, request)
+        assert got == ([], "E resolve 0 save sync 0 1 2\n") and turn.read_text() == old
+        (root / "file").unlink()
+        # Interrupt the retry after sync, before sending the peer's answer.
+        for src in here.glob("*.vva"):
+            shutil.copyfile(src, root / src.name)
+        path = root / "duo.vva"
+        marker = "                    send(&mut seat.peer, &answer)?;"
+        stop = '                    if row[0] == "resolve" { return Ok(None); }\n'
+        assert path.read_text().count(marker) == 1
+        path.write_text(path.read_text().replace(marker, stop + marker))
+        lost = emit(root, "duo.vva")
+        assert resolve(root, compiler, lost, engine, timeout, pending, request) == ([], "")
+        assert turn.read_text() == new
+        identity = turn.stat().st_ino
+        clean = emit(here, "duo.vva")
+        for suffix in ["52 00", "52 04", "02 00", "54 00", "52 00"]:
+            got = resolve(root, compiler, clean, engine, timeout, done, "resolve 1 2 " + suffix)
+            want = (["resolved " + done, "closed"], "") if suffix == "52 00" else (
+                [], "E resolve 3 verify conflict 0 1 2\n")
+            assert got == want, (got, want)
+            assert turn.read_text() == new and turn.stat().st_ino == identity
+        compare(session(root, compiler, clean, engine, timeout, [REOPEN, RECEIPT, (0, "confirm")]),
+                [done, reply, "Q 0 2 5", "closed"])
+        print("lost retry reply, equal twice and three divergent tracks, one energy debit")
