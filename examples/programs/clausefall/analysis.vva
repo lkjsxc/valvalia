@@ -1,0 +1,49 @@
+use crate::arena::Arena;
+use crate::dimacs::var;
+use crate::trail::Trail;
+
+pub struct Cut {
+    pub clause: Vec<i32>,
+    pub jump: usize,
+}
+
+// Resolve the latest marked variable until precisely one path to
+// the current level remains. A reason contains its implied literal.
+pub fn analyze(arena: &Arena, trail: &Trail, conflict: usize) -> Cut {
+    let level = trail.limits.len();
+    let mut seen = vec![false; trail.values.len()];
+    let mut clause = vec![0i32];
+    let mut open = 0;
+    let mut jump = 0;
+    let mut cursor = trail.order.len();
+    let mut id = conflict;
+    loop {
+        for &lit in &arena.clauses[id] {
+            let v = var(lit);
+            let depth = trail.levels[v];
+            if seen[v] || depth == 0 { continue; }
+            seen[v] = true;
+            if depth == level {
+                open += 1;
+            } else {
+                clause.push(lit);
+                // The second watch must survive until the jump level.
+                if depth > jump {
+                    jump = depth;
+                    let last = clause.len() - 1;
+                    clause.swap(1, last);
+                }
+            }
+        }
+
+        cursor -= 1;
+        while !seen[var(trail.order[cursor])] { cursor -= 1; }
+        let pivot = trail.order[cursor];
+        open -= 1;
+        if open == 0 {
+            clause[0] = -pivot;
+            return Cut { clause, jump };
+        }
+        id = trail.reason[var(pivot)].unwrap();
+    }
+}

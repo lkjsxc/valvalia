@@ -52,6 +52,10 @@ def small():
 
 
 def verify(answer, n, clauses, truth):
+    answer, stats = answer.split(" | ")
+    conflicts, decisions, skipped = map(int, stats.split())
+    if n == 12:
+        assert conflicts > 1 and decisions > 0
     fields = answer.split()
     if truth:
         assert fields[0] == "SAT", (answer, clauses)

@@ -19,7 +19,7 @@ impl Arena {
         };
         for clause in &f.clauses {
             if clause.is_empty() { return None; }
-            if clause.len() == 1 && !t.assign(clause[0]) { return None; }
+            if clause.len() == 1 && !t.assign(clause[0], None) { return None; }
             arena.add(clause.clone());
         }
         Some(arena)
@@ -64,7 +64,7 @@ impl Arena {
                     }
                 }
                 if moved { continue; }
-                if !t.assign(other) { return Some(id); }
+                if !t.assign(other, Some(id)) { return Some(id); }
                 cursor += 1;
             }
         }

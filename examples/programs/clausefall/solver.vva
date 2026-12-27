@@ -1,26 +1,38 @@
+use crate::analysis::analyze;
 use crate::arena::Arena;
 use crate::dimacs::Formula;
 use crate::trail::Trail;
 
-pub fn solve(f: &Formula) -> Option<Vec<i32>> {
+pub struct Stats {
+    pub conflicts: usize,
+    pub decisions: usize,
+    pub skipped: usize,
+}
+
+impl Stats {
+    pub fn new() -> Self {
+        Stats { conflicts: 0, decisions: 0, skipped: 0 }
+    }
+}
+
+pub fn solve(f: &Formula, stats: &mut Stats) -> Option<Vec<i32>> {
     let mut t = Trail::new(f.vars);
     let mut arena = Arena::new(f, &mut t)?;
     loop {
-        if arena.propagate(&mut t).is_some() {
-            loop {
-                let level = t.limits.len();
-                if level == 0 { return None; }
-                let last = t.order[t.limits[level - 1]];
-                t.undo(level - 1);
-                if last > 0 {
-                    t.decide(-last);
-                    break;
-                }
-            }
+        if let Some(id) = arena.propagate(&mut t) {
+            stats.conflicts += 1;
+            if t.limits.is_empty() { return None; }
+            let cut = analyze(&arena, &t, id);
+            stats.skipped += t.limits.len() - cut.jump - 1;
+            t.undo(cut.jump);
+            let unit = cut.clause[0];
+            let reason = arena.add(cut.clause);
+            assert!(t.assign(unit, Some(reason)));
         } else {
             let mut next = 1;
             while next <= f.vars && t.values[next] != 0 { next += 1; }
             if next > f.vars { return Some(t.values); }
+            stats.decisions += 1;
             t.decide(next as i32);
         }
     }

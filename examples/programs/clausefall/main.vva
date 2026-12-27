@@ -1,3 +1,4 @@
+mod analysis;
 mod arena;
 mod trail;
 mod dimacs;
@@ -11,13 +12,17 @@ impl From<dimacs::Syntax> for Error {
 
 fn run(text: &str) -> Result<String, Error> {
     let f = dimacs::parse(text)?;
-    match solver::solve(&f) {
-        None => Ok(String::from("UNSAT")),
+    let mut stats = solver::Stats::new();
+    let result = solver::solve(&f, &mut stats);
+    let counts = format!(" | {} {} {}", stats.conflicts, stats.decisions, stats.skipped);
+    match result {
+        None => Ok(format!("UNSAT{counts}")),
         Some(model) => {
             let mut line = String::from("SAT");
             for i in 1..model.len() {
                 line.push_str(&format!(" {}", model[i]));
             }
+            line.push_str(&counts);
             Ok(line)
         }
     }
