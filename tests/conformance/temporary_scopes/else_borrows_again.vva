@@ -1,0 +1,8 @@
+// expect: value 7
+// The guard of the tested value is dropped before the else, which borrows the cell itself.
+// Edition 2021 keeps the guard through the else and panics.
+use std::cell::RefCell;
+pub fn probe() -> u64 {
+    let names: RefCell<Vec<u64>> = RefCell::new(Vec::new());
+    if let Some(n) = names.borrow().first().copied() { n } else { names.borrow_mut().push(7); 7 }
+}
