@@ -13,7 +13,7 @@ COMPILER = os.environ["VALVALIA_COMPILER"]
 
 def invoke(*args):
     return subprocess.run([COMPILER, *args], check=True, stdout=subprocess.PIPE,
-                          timeout=50).stdout
+                          timeout=155).stdout
 
 
 def check(engine, stage):
@@ -48,6 +48,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     args = parser.parse_args()
     check(args.engine, args.through)

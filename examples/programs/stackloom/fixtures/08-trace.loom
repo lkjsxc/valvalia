@@ -1,0 +1,7 @@
+fn divide(x) {
+    return 1 / x;
+}
+fn wrapper(n) {
+    return divide(n);
+}
+print wrapper(0);

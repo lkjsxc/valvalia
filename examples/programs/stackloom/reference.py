@@ -17,6 +17,10 @@ def truth(x):
     return x is not None and x is not False
 
 
+class Diagnostic(Exception):
+    pass
+
+
 def parse(source):
     root = []
     blocks = [root]
@@ -38,6 +42,12 @@ def parse(source):
                 tail = ""
             if head in ("let", "set"):
                 name, tail = map(str.strip, tail.split("=", 1))
+            if head == "return" and len(blocks) == 1:
+                raise Diagnostic(f"{line_no}:{start+1}: return outside function")
+            if "@" in text:
+                raise Diagnostic(f"{line_no}:{start+text.index('@')+1}: unexpected byte")
+            if head == "print" and not tail:
+                raise Diagnostic(f"{line_no}:{m.end()}: expected expression")
             value = ast.parse(tail.replace("!", "~") if "!=" not in tail else tail,
                               mode="eval").body if tail else None
             children = []
@@ -51,9 +61,6 @@ def evaluate(source):
     class Return(Exception):
         pass
 
-    class Diagnostic(Exception):
-        pass
-
     env = ChainMap({"nil": None, "true": True, "false": False,
                     "len": lambda x: len(x.encode() if isinstance(x, str) else x),
                     "push": lambda x, v: x.append(v) or x,
@@ -61,11 +68,13 @@ def evaluate(source):
     output = []
 
     def expr(t):
-        nonlocal env
+        nonlocal env, line_no, offset
         if isinstance(t, ast.List):
             return [expr(x) for x in t.elts]
         if isinstance(t, ast.Subscript):
             obj, key = expr(t.value), expr(t.slice)
+            if isinstance(obj, list) and not 0 <= key < len(obj):
+                raise Diagnostic(f"{line_no}:{offset+t.value.end_col_offset}: bad index")
             return obj.get(key) if isinstance(obj, dict) else obj[key]
         if isinstance(t, ast.Call):
             if isinstance(t.func, ast.Name) and t.func.id == "map":
@@ -78,22 +87,30 @@ def evaluate(source):
             args = [expr(x) for x in t.args]
             if callable(fn):
                 return fn(*args)
-            params, nodes, captured = fn
+            site = f"{line_no}:{offset+t.func.end_col_offset}"
+            if not isinstance(fn, tuple):
+                raise Diagnostic(f"{site}: not callable")
+            ident, params, nodes, captured = fn
             if len(args) != len(params):
                 raise Diagnostic(f"{line_no}:{offset+t.func.end_col_offset}: expected "
                                  f"{len(params)} arguments, got {len(args)}")
-            old = env
+            old, pos = env, (line_no, offset)
             env = captured.new_child(dict(zip(params, args)))
             try:
                 block(nodes)
             except Return as r:
                 return r.args[0]
+            except Diagnostic as e:
+                raise Diagnostic(f"{e}\n  in {ident} at {site}") from e
             finally:
                 env = old
+                line_no, offset = pos
             return None
         if isinstance(t, ast.Constant):
             return t.value
         if isinstance(t, ast.Name):
+            if t.id not in env:
+                raise Diagnostic(f"{line_no}:{offset+t.col_offset}: unknown name")
             return env[t.id]
         if isinstance(t, ast.UnaryOp):
             x = expr(t.operand)
@@ -102,10 +119,23 @@ def evaluate(source):
             return OPS[type(t.ops[0])](expr(t.left), expr(t.comparators[0]))
         if isinstance(t, ast.BinOp):
             a, b = expr(t.left), expr(t.right)
+            col = offset + t.left.end_col_offset
+            line = source.splitlines()[line_no-1]
+            while col <= len(line) and line[col-1].isspace():
+                col += 1
+            if isinstance(t.op, ast.Add) and isinstance(a, str) and isinstance(b, str):
+                return a + b
+            if type(a) is not int or type(b) is not int:
+                raise Diagnostic(f"{line_no}:{col}: expected number")
             if isinstance(t.op, (ast.Div, ast.Mod)):
+                if b == 0:
+                    raise Diagnostic(f"{line_no}:{col}: division by zero")
                 q = abs(a) // abs(b) * (-1 if (a < 0) != (b < 0) else 1)
                 return q if isinstance(t.op, ast.Div) else a - q * b
-            return OPS[type(t.op)](a, b)
+            result = OPS[type(t.op)](a, b)
+            if not -(2 ** 63) <= result < 2 ** 63:
+                raise Diagnostic(f"{line_no}:{col}: integer overflow")
+            return result
         raise ValueError(ast.dump(t))
 
     line_no = offset = 0
@@ -116,7 +146,7 @@ def evaluate(source):
             line_no, offset = line, col + (0 if head == "do" else len(head) + 1)
             if head == "fn":
                 ident, params = name
-                env[ident] = params, children, env
+                env[ident] = ident, params, children, env
             elif head == "return":
                 raise Return(expr(t))
             elif head == "while":

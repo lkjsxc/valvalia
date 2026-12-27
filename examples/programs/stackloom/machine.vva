@@ -105,7 +105,13 @@ pub fn execute(p: &Program, stress: bool) -> Result<String, Fault> {
             }
         }
     }
-    vm.run(p)?;
+    if let Err(mut e) = vm.run(p) {
+        while let Some(frame) = vm.frames.pop() {
+            let name = p.functions[frame.function].name;
+            e.caller(&p.names[name], frame.site);
+        }
+        return Err(e);
+    }
     Ok(vm.output)
 }
 
