@@ -684,6 +684,7 @@ CASES = [
     "review.offer", "review.bounded_plans", "inventory",
     "continuation.sparse",
     "continuation.budget",
+    "continuation.projection",
 ]
 SAMPLE = ("read.mixed", "read.empty", "read.bad")
 

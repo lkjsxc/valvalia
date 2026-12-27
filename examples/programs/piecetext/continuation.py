@@ -82,3 +82,17 @@ def budget(suite, tree):
                     f.run(suite)
                 f.run(suite, ir=wrong)
                 print(op, count+32, "both heads checked")
+
+
+def projection(suite, tree):
+    f = Family(tree, {"a": "a\nkeep\nb", "b": "x\nkeep\ny", "c": ""})
+    for name in "abc":
+        f.open(name)
+    f.docs[2].batch([(0, 0, "😀"), (7, 7, "終")])
+    f.update(2)
+    f.docs[3].batch([(0, 0, "😀x\n終y")])
+    f.version[3] += 1
+    f.check("clip 3 0 1 0 2 1", "x610a xf09f9880780a|x62 xe7b58279")
+    f.docs[3].travel()
+    f.update(3)
+    f.run(suite)
