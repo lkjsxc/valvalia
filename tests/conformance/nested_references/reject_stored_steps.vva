@@ -1,0 +1,16 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+// A view read through several references keeps the loan of what it views.
+pub fn probe() -> usize {
+    let low = 3usize;
+    let first = &low;
+    let mut kept: &usize = &low;
+    {
+        let short = 4usize;
+        let second = &short;
+        let pairs: Vec<[&&usize; 2]> = vec![[&first, &second]];
+        let pair = pairs.first().unwrap();
+        kept = *pair[1];
+    }
+    *kept
+}

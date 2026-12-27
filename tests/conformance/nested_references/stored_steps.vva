@@ -1,0 +1,30 @@
+// expect: value 42
+// witness: {}
+// A view is read through several references out of a value that a call lent.
+use std::collections::BTreeMap;
+struct Card<'a> { text: &'a str, rank: usize }
+fn length<'a>(card: &&&Card<'a>) -> &'a str { card.text }
+pub fn probe() -> usize {
+    let (low, high) = (3usize, 4usize);
+    let (first, second) = (&low, &high);
+    let pairs: Vec<[&&usize; 2]> = vec![[&first, &second]];
+    let pair = pairs.first().unwrap();
+    let inner: &usize = *pair[1];
+    let mut keys: BTreeMap<[&&usize; 1], usize> = BTreeMap::new();
+    keys.insert([&first], 5);
+    let mut sum = **pair[0] + *inner;
+    for (key, value) in &keys { sum += **key[0] + *value; }
+    let card = Card { text: "abcd", rank: 6 };
+    let cards = vec![&card];
+    let mut open: Vec<&&Card> = Vec::new();
+    open.push(&cards[0]);
+    let text: &str;
+    {
+        let held = open.pop().unwrap();
+        text = held.text;
+        let one: &Card = *held;
+        sum += held.text.len() + held.rank + length(&&one).len();
+    }
+    drop(open);
+    sum + text.len() + 9
+}

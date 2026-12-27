@@ -2552,7 +2552,37 @@ impl Builder<'_, '_> {
             .is_some_and(|ty| matches!(self.compiler.types[ty].kind, ir::TypeKind::Struct { must_consume: true, .. }))
             && !borrowed_projection(&self.compiler.types, self.function, place)
     }
+    /// Copy a stored shared reference before a place goes on through it to a view
+    /// that lies behind another one. A checked bound names what a value can store
+    /// itself, so a view further away is reached by one such step at a time. A step
+    /// would lose a tag that was tested on the whole path, and it would hide that a
+    /// cursor behind an exclusive reference moves on from its own referent.
+    fn stepped_place(&mut self, mut place: ir::Place, line: usize) -> ir::Place {
+        loop {
+            let mut ty = self.ty(place.local);
+            let mut passed = 0usize;
+            let mut inner = None;
+            for at in 0usize..place.projections.len() {
+                if let ir::TypeKind::Ref { mutable, .. } = self.compiler.types[ty].kind {
+                    if mutable { return place; }
+                    passed += 1usize;
+                    if inner.is_none() && at > 0usize { inner = Some((at, ty)); }
+                } else if inner.is_some() && matches!(place.projections[at], ir::Projection::VariantField(_, _)) { return place; }
+                let prefix = ir::Place { local: place.local, projections: place.projections[..at + 1usize].to_vec() };
+                let Some(next) = place_type(&self.compiler.types, self.function, &prefix) else { return place; };
+                ty = next;
+            }
+            let Some((at, reference)) = inner else { return place; };
+            if passed < 2usize || passed == 2usize && crate::check::reference_paths(&self.compiler.types, ty).is_empty() { return place; }
+            let stored = ir::Place { local: place.local, projections: place.projections[..at].to_vec() };
+            let dst = self.temp(reference);
+            self.emit(ir::Op::Read { dst, place: stored, moving: false }, line);
+            let rest = place.projections[at..].to_vec();
+            place = ir::Place { local: dst, projections: rest };
+        }
+    }
     fn read_place(&mut self, place: ir::Place, take_payload: bool, line: usize) -> Result<(usize, usize)> {
+        let place = self.stepped_place(place, line);
         let ty = place_type(&self.compiler.types, self.function, &place).ok_or_else(|| {
             err(
                 a::Span {
@@ -2574,6 +2604,7 @@ impl Builder<'_, '_> {
             self.promote_range_place(&place, span)?;
             self.guard_write(&place, span)?;
         }
+        let place = if mutable { place } else { self.stepped_place(place, line) };
         let ty = place_type(&self.compiler.types, self.function, &place).ok_or_else(|| {
             err(
                 a::Span {
