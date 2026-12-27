@@ -1,0 +1,6 @@
+// expect: reject E_UNSUPPORTED
+// witness: {"rustAccept":false}
+// The header takes 'static text only, so the method may not promise more.
+struct Name(usize);
+impl TryFrom<&'static str> for Name { type Error = (); fn try_from(text: &str) -> Result<Name, ()> { Ok(Name(text.len())) } }
+pub fn probe() -> usize { let own = String::from("abc"); Name::try_from(own.as_str()).unwrap().0 }

@@ -1,0 +1,8 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// TryFromSliceError has no PartialEq in Rust.
+pub fn probe() -> bool {
+    let values = vec![4u8, 5, 6];
+    let first: Result<[u8; 2], std::array::TryFromSliceError> = values[..2].try_into();
+    first == Ok([4, 5])
+}

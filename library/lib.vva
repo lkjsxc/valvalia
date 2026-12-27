@@ -73,6 +73,7 @@ pub mod vec {
     pub type Splice<'a, I> = crate::sequence::Splice<'a, <I as crate::iter::Iterator>::Item, I>;
 }
 pub mod array {
+    pub use crate::convert::TryFromSliceError;
     pub use crate::sequence::array_from_fn as from_fn;
     pub use crate::iter::ArrayIntoIter as IntoIter;
 }

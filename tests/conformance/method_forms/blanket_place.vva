@@ -1,0 +1,15 @@
+// expect: value 38
+// witness: {}
+// Text or a slice as a place cannot go into a method by value. A blanket
+// implementation for sized types takes the borrow of the place instead.
+trait Pick { fn pick(self) -> usize; }
+impl<T: Copy> Pick for T { fn pick(self) -> usize { 5 } }
+trait Seen { fn seen(self) -> Self; }
+impl<T> Seen for T { fn seen(self) -> T { self } }
+pub fn probe() -> usize {
+    let text = String::from("abcd");
+    let words = [7u32, 9, 4];
+    let part: &str = text[1..].seen();
+    let rest: &[u32] = words[1..].seen();
+    text[0..1].pick() + words[0..1].pick() * 5 + part.len() + rest.len() + rest[1] as usize - 1
+}

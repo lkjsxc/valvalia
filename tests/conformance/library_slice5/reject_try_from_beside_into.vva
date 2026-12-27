@@ -1,0 +1,7 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+struct Name;
+struct Text;
+impl Into<Name> for Text { fn into(self) -> Name { Name } }
+impl TryFrom<Text> for Name { type Error = u8; fn try_from(_: Text) -> Result<Name, u8> { Err(9) } }
+pub fn probe() -> u8 { 0 }

@@ -823,6 +823,83 @@ fn conversion_overlap(source: &Program, implementation: usize, previous: usize) 
             previous.line, previous.column))
 }
 
+/// Rust derives `TryFrom<U> for T` from every `U: Into<T>`, and so from every
+/// `From<U> for T`. The library has those of its own types written out, so a
+/// program's implementation is compared with the ones that Rust would derive.
+struct Conversions {
+    fallible: Option<TraitIdentity>,
+    from: Option<TraitIdentity>,
+    into: Option<TraitIdentity>,
+    /// Target, source and implementation of each conversion, by whether it can fail.
+    found: Vec<(usize, usize, usize, bool)>,
+}
+
+impl Conversions {
+    fn new(source: &Program) -> Self {
+        let named = |name: &str| -> Option<TraitIdentity> {
+            source.traits.iter().position(|item| item.module == "$std::convert" && item.name == name).map(|index| TraitIdentity::Declared(index))
+        };
+        Self { fallible: named("TryFrom"), from: named("From"), into: named("Into"), found: Vec::new() }
+    }
+
+    fn insert(&mut self, terms: &[Term], identity: &TraitIdentity, target: usize, bound: usize, implementation: usize) {
+        let identity = Some(identity.clone());
+        let fallible = identity == self.fallible;
+        let into = identity == self.into;
+        if !fallible && !into && identity != self.from { return; }
+        let Term::DeclaredTrait(_, arguments) = &terms[bound] else { return; };
+        let Some(argument) = arguments.first().copied() else { return; };
+        // The lifetime of the argument does not separate two conversions.
+        let argument = match &terms[argument] {
+            Term::Named(name, inner) if name.starts_with("$trait-region:") && inner.len() == 1usize => inner[0],
+            _ => argument,
+        };
+        let (target, from) = if into { (argument, target) } else { (target, argument) };
+        self.found.push((target, from, implementation, fallible));
+    }
+
+    fn check(&self, source: &Program, terms: &[Term]) -> Result<(), Diagnostic> {
+        let library = |index: usize| source.impls[index].module.starts_with("$std");
+        for (target, from, implementation, fallible) in &self.found {
+            if !*fallible { continue; }
+            if !library(*implementation) && downstream(terms, *from) {
+                return Err(Diagnostic::new(source.impls[*implementation].span, "E_TRAIT",
+                    "overlapping trait implementations; a type can implement Into for its own reference, which already gives TryFrom"));
+            }
+            for (other, given, previous, fails) in &self.found {
+                if *fails || library(*implementation) && library(*previous) || every_into(terms, *other, *given) { continue; }
+                if unify(source, terms, vec![(*target, *other), (*from, *given)], &[0usize; 0]) {
+                    let previous = source.impls[*previous].span;
+                    return Err(Diagnostic::new(source.impls[*implementation].span, "E_TRAIT",
+                        &format!("overlapping trait implementations; every From or Into already gives TryFrom; previous implementation at {}:{}:{}",
+                            source.files.get(previous.file).map(|file| file.path.as_str()).unwrap_or("<source>"),
+                            previous.line, previous.column)));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `impl<T, U: From<T>> Into<U> for T`: its header fits every pair of types, and
+/// its bound holds for those that a From of the same list already names.
+fn every_into(terms: &[Term], target: usize, from: usize) -> bool {
+    matches!((&terms[target], &terms[from]), (Term::Variable(target), Term::Variable(from)) if target != from)
+}
+
+/// `&T`, `&mut T` or `Box<T>` for a parameter T: a crate that has a type for T
+/// can implement a trait for it.
+fn downstream(terms: &[Term], ty: usize) -> bool {
+    let mut inner = ty;
+    loop {
+        match &terms[inner] {
+            Term::Named(name, values) if matches!(name.as_str(), "&" | "&mut" | "Box") && values.len() == 1usize => { inner = values[0]; }
+            Term::Variable(_) => return inner != ty,
+            _ => return false,
+        }
+    }
+}
+
 /// Whether the type behind the exclusive references of a conversion's target
 /// can be an Iterator. Any other target meets the conversion directly.
 fn referent_iterates(source: &Program, terms: &[Term], target: usize, iterator: &TraitIdentity,
@@ -864,6 +941,7 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
     let mut sized_parameters = Vec::<Vec<usize>>::new();
     // Conversions of `&mut X` that meet an Iterator for every `&mut I`.
     let mut forwarded = Vec::<(usize, usize, usize)>::new();
+    let mut conversions = Conversions::new(source);
     // Each Iterator already has the library's conversion.
     let mut protocols = None;
     for implementation in &source.impls {
@@ -952,6 +1030,7 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
                 }
             }
         }
+        conversions.insert(&terms, &identity, a, at, i);
         let index = normalized.len();
         normalized.push((a, at, i));
         sized_parameters.push(sized);
@@ -1058,6 +1137,7 @@ fn coherence(source: &Program) -> Result<(), Diagnostic> {
             }
         }
     }
+    conversions.check(source, &terms)?;
     if let Some((iterator, _)) = &protocols {
         for (target, implementation, previous) in forwarded {
             if referent_iterates(source, &terms, target, iterator, &normalized) {
@@ -2292,6 +2372,13 @@ pub(crate) fn value_operator(source: &Program, bound: TypeId) -> bool {
     matches!(source.declarations[declaration].name.as_str(), "$std::ops::Add" | "$std::ops::Sub" | "$std::ops::Mul"
         | "$std::ops::Div" | "$std::ops::Rem" | "$std::ops::BitOr" | "$std::ops::BitAnd" | "$std::ops::BitXor"
         | "$std::ops::Shl" | "$std::ops::Shr" | "$std::ops::Neg" | "$std::ops::Not")
+}
+
+/// Whether this blanket implementation leaves out str and slices, which it then
+/// reaches only through a borrow: `words[0..1].try_into()`.
+pub(crate) fn blanket_requires_sized(source: &Program, implementation: &Impl) -> bool {
+    blanket_parameter(source, implementation)
+        .is_some_and(|parameter| parameter_requires_sized(source, &implementation.generics[parameter]))
 }
 
 /// A method declared with plain `self`.

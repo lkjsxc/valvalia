@@ -1,0 +1,14 @@
+// expect: value 16
+// witness: {}
+// Conversions from different types stand side by side.
+struct Small(u8);
+impl From<u8> for Small { fn from(value: u8) -> Small { Small(value) } }
+impl From<&u16> for Small { fn from(value: &u16) -> Small { Small(*value as u8) } }
+impl TryFrom<u16> for Small { type Error = u8; fn try_from(value: u16) -> Result<Small, u8> { if value > 255 { Err(9) } else { Ok(Small(value as u8)) } } }
+impl TryFrom<&str> for Small { type Error = u8; fn try_from(value: &str) -> Result<Small, u8> { Err(value.len() as u8) } }
+impl<T> TryFrom<Vec<T>> for Small { type Error = u8; fn try_from(value: Vec<T>) -> Result<Small, u8> { Err(value.len() as u8) } }
+fn failed(value: Result<Small, u8>) -> u8 { match value { Ok(_) => 100, Err(error) => error } }
+pub fn probe() -> u8 {
+    failed(Small::try_from(300u16)) + failed(Small::try_from("abc")) + failed(Small::try_from(vec![true]))
+        + Small::from(1u8).0 + Small::from(&2u16).0
+}

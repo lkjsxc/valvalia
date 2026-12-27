@@ -1,0 +1,32 @@
+// expect: value 0
+// witness: {}
+use std::array::TryFromSliceError;
+
+fn copy<T: Copy, const N: usize>(src: &[T]) -> Result<[T; N], TryFromSliceError> {
+    src.try_into()
+}
+
+pub fn probe() -> i32 {
+    let src: &[u8] = &[1, 0, 0, 0];
+    if u32::from_le_bytes(src.try_into().unwrap()) != 1 { return 1; }
+    let pair: [u8; 2] = copy(&src[..2]).unwrap();
+    if pair != [1, 0] { return 2; }
+    let empty: [u8; 0] = copy(&src[0..0]).unwrap();
+    if empty.len() != 0 { return 3; }
+    if <[u8; 5]>::try_from(src).is_ok() { return 4; }
+    let error = <[u8; 3]>::try_from(src).unwrap_err();
+    if error.to_string() != "could not convert slice to array" { return 5; }
+    if format!("{:?}", error) != "TryFromSliceError(())" { return 6; }
+    let text = String::from("abc");
+    let words = [text.as_str()];
+    let parts: &[&str] = &words;
+    let first: [&str; 1] = parts.try_into().unwrap();
+    if first[0] != "abc" { return 7; }
+    let mut source = [11u16; 33];
+    source[32] = 22;
+    let view: &[u16] = &source;
+    let copied: [u16; 33] = view.try_into().unwrap();
+    source[0] = 33;
+    if copied[0] != 11 || copied[32] != 22 || source[0] != 33 { return 8; }
+    0
+}

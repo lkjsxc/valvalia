@@ -309,7 +309,17 @@ derives an infallible `TryFrom` from every `Into`. That blanket would overlap th
 integer implementations here, so a type with only `From` has no `try_into`. Only
 [a type into itself](../tests/conformance/method_forms/reflexive_try_from.vva) is
 general, and a program [cannot write it again](../tests/conformance/method_forms/reject_reflexive_try_from.vva).
+As in Rust, a program cannot write `TryFrom` beside [a `From`](../tests/conformance/library_slice5/reject_try_from_beside_from.vva)
+or [an `Into`](../tests/conformance/library_slice5/reject_try_from_beside_into.vva) between the same types, nor for
+[`&T` of any T](../tests/conformance/library_slice5/reject_try_from_any_reference.vva).
 `char` converts from `u32` and `u8` with `try_from`.
+
+For `T: Copy`, [converting a shared slice](../tests/conformance/library_slice5/slice_try_into.vva)
+to an owned `[T; N]` copies its elements in order if its length equals `N`,
+including zero. A different length returns `std::array::TryFromSliceError`.
+An [indexed slice](../tests/conformance/library_slice5/indexed_slice_try_into.vva)
+can be borrowed implicitly for `try_into()`. The copy uses `std::array::from_fn`
+and its temporary vector. Conversion to a borrowed `&[T; N]` is unavailable.
 
 The source operator family in `std::ops` provides these contracts:
 
@@ -2420,6 +2430,8 @@ A method of a blanket implementation such as `impl<T: Clone> Own for T` applies 
 [gives the `&str`](../tests/conformance/nested_references/owned_inner.vva), not a String.
 A method that takes `self` by value [takes the reference itself](../tests/conformance/nested_references/blanket_value.vva),
 not [a copy of its target](../tests/conformance/nested_references/reject_blanket_value_bound.vva).
+For text or a slice as a place, such as `words[1..]`, it [takes the borrow of the place](../tests/conformance/method_forms/blanket_place.vva).
+A blanket method with `&self` [does not reach the slice](../tests/conformance/method_forms/reject_blanket_place_by_reference.vva) unless its parameter is `?Sized`.
 Direct Box/array/Vec clone_from is unsupported pending forwarding/reuse/truncation/order contracts; general source trait-default execution is unfinished.
 
 Executables remain monomorphic. Generic definition evidence is not a complete independently replayable generic/witness IR contract and does not fully model arbitrary hidden reference content or external mutation effects.

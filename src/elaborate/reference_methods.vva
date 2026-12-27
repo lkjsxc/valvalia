@@ -400,8 +400,8 @@ impl Builder<'_, '_> {
     pub(super) fn reference_method_selection(&mut self, original: usize, name: &str, expression: a::ExprId,
         span: a::Span) -> Result<Option<MethodSelection>> {
         let referenced = matches!(self.compiler.types[original].kind, ir::TypeKind::Ref { .. });
-        let blanket = referenced && self.compiler.implementations.blanket_method(name);
-        let covering = referenced && self.compiler.implementations.covering_method(name);
+        let blanket = (referenced || self.compiler.unsized_place(original)) && self.compiler.implementations.blanket_method(name);
+        let covering = (referenced || self.compiler.unsized_place(original)) && self.compiler.implementations.covering_method(name);
         let mut owners = vec![original];
         let mut references = Vec::new();
         let mut base = original;
@@ -617,19 +617,22 @@ impl Builder<'_, '_> {
         let mut refused: Option<a::Diagnostic> = None;
         for (owner, depth, autoref) in variants {
             let by_value = blanket && autoref.is_none() && depth < references.len();
+            let place = autoref.is_some() && self.compiler.unsized_place(owners[depth]);
+            let lent = blanket && place;
             let implementations = if depth == references.len() && autoref.is_none() {
                 self.compiler.implementations.receiver_method_candidates(self.compiler.source,
                     &self.compiler.types, &self.compiler.applications, owner, name)
             } else { candidates(self.compiler.source, &self.compiler.implementations, None, name) };
             for index in implementations {
-                let universal = by_value && universal_by_value(self.compiler.source, index, name);
+                let lent = lent && crate::generics::blanket_requires_sized(self.compiler.source, &self.compiler.source.impls[index]);
+                let universal = (by_value || lent) && universal_by_value(self.compiler.source, index, name);
                 if methods::own_member(self.compiler.source, index, name)
                     || methods::view_member(self.compiler.source, index, name)
                     || name == "clone" && builtin_trait(self.compiler.source, index)
                     || !contested && !universal && !authored(self.compiler.source, index)
-                        && !(!references.is_empty()
+                        && !((place || !references.is_empty())
                             && crate::generics::covers_references(self.compiler.source, &self.compiler.source.impls[index]))
-                        && !(by_value && references[depth] && blanket_by_value(self.compiler.source, index, name))
+                        && !((lent || by_value && references[depth]) && blanket_by_value(self.compiler.source, index, name))
                     || contested && methods::library_fallback(self.compiler.source, index, name) != fallback { continue; }
                 let implementation = self.compiler.source.impls[index].clone();
                 let mut substitutions = BTreeMap::new();

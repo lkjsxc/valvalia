@@ -106,11 +106,28 @@ fn sized(source: &Program, bound: TypeId) -> bool {
     matches!(&source.types[bound].kind, Type::Path(path) if path.name == "Sized" && path.declaration.is_none())
 }
 
-fn check_trait(source: &Program, owner: usize, position: usize, span: Span) -> Result<(), Diagnostic> {
+/// Whether an implementation gives every associated type a value without
+/// lifetimes. Such a value is the same for each lifetime of the trait's
+/// argument, so no projection has to record which one was meant.
+fn region_free_members(source: &Program, implementation: &Impl, owner: usize, name: &str) -> bool {
+    source.traits[owner].associated.iter().all(|declared: &AssociatedType| {
+        declared.generics.is_empty() && declared.predicates.is_empty()
+            && !declared.bounds.iter().any(|bound| uses_parameter(source, *bound, name))
+            && implementation.associated.iter().any(|given: &AssociatedType| given.name == declared.name
+                && given.value.is_some_and(|value| trait_argument_regions(source, value) == (false, false)))
+    })
+}
+
+fn check_trait(source: &Program, owner: usize, position: usize, header: Option<usize>, span: Span) -> Result<(), Diagnostic> {
     let declaration = &source.traits[owner];
     let name = declaration.generics[position].name.as_str();
+    // A bound says nothing about the value of the member.
+    let members = match header {
+        Some(index) => region_free_members(source, &source.impls[index], owner, name),
+        None => declaration.associated.is_empty(),
+    };
     if !standard_operator(source, owner, position)
-        && (!declaration.associated.is_empty() || !declaration.constants.is_empty()
+        && (!members || !declaration.constants.is_empty()
             || !declaration.bounds.iter().all(|bound| sized(source, *bound)) || !declaration.predicates.is_empty()
             || declaration.generics.iter().any(|p: &GenericParam| !p.bounds.is_empty() || p.default.is_some())) {
         return Err(Diagnostic::new(span, "E_UNSUPPORTED",
@@ -192,9 +209,13 @@ fn check_impl(source: &Program, index: usize, owner: usize, position: usize,
         return Err(Diagnostic::new(source.types[target].span, "E_UNSUPPORTED",
             "regional trait implementations require a receiver with no nested regions"));
     }
-    if !implementation.predicates.is_empty()
-        || implementation.generics.iter().any(|parameter: &GenericParam| {
-            parameter.bounds.iter().any(|bound| !source.relaxed_bounds.contains(bound))
+    // A prerequisite that names no lifetime asks the same for each of them.
+    let regional = |bound: &TypeId| -> bool {
+        !source.relaxed_bounds.contains(bound) && trait_argument_regions(source, *bound) != (false, false)
+    };
+    if implementation.generics.iter().any(|parameter: &GenericParam| parameter.bounds.iter().any(|bound| regional(bound)))
+        || implementation.predicates.iter().any(|predicate: &WherePredicate| {
+            regional(&predicate.target) || predicate.bounds.iter().any(|bound| regional(bound))
         }) {
         return Err(Diagnostic::new(span, "E_UNSUPPORTED",
             "regional implementation prerequisites require region substitution"));
@@ -208,8 +229,15 @@ fn check_impl(source: &Program, index: usize, owner: usize, position: usize,
         let Some(parameter) = function.params.get(input) else { continue; };
         // Whether the method accepts what its trait promises is checked with the
         // other signatures; a static input belongs to the application.
-        if lifetime == "'static" && matches!(&source.types[parameter.ty].kind,
-            Type::Ref { lifetime: written, .. } if written == "'static") {
+        if lifetime == "'static" {
+            let Type::Ref { lifetime: written, .. } = &source.types[parameter.ty].kind else { continue; };
+            if written != "'static" {
+                // A call by path or by dot sees this parameter, not the application, so it
+                // would accept any lifetime. Traits without members keep that older form.
+                if source.traits[owner].associated.is_empty() || standard_operator(source, owner, position) { continue; }
+                return Err(Diagnostic::new(source.types[parameter.ty].span, "E_UNSUPPORTED",
+                    "a method of an implementation for a 'static argument must take it for 'static; help: write &'static here too"));
+            }
             annotations.push((parameter.ty, TraitRegion::Static));
         }
     }
@@ -318,7 +346,7 @@ pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
             if let Some(index) = headers.get(&id).copied() {
                 if !direct && position < source.traits[owner].generics.len()
                     && holds_for_every(source, &source.impls[index], id, *ty) {
-                    check_trait(source, owner, position, node.span)?;
+                    check_trait(source, owner, position, Some(index), node.span)?;
                     check_impl(source, index, owner, position, "", argument.span, &mut annotations)?;
                     annotations.push((*ty, TraitRegion::Every));
                     continue;
@@ -371,7 +399,7 @@ pub(super) fn annotate(source: &mut Program) -> Result<(), Diagnostic> {
                 return Err(Diagnostic::new(argument.span, "E_UNSUPPORTED",
                     "named trait argument lifetime requires a function bound or implementation header"));
             };
-            check_trait(source, owner, position, node.span)?;
+            check_trait(source, owner, position, header, node.span)?;
             if let Some(index) = header {
                 check_impl(source, index, owner, position, lifetime, argument.span, &mut annotations)?;
             }
