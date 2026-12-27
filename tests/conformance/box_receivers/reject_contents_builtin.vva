@@ -1,0 +1,5 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// Neither the box nor what lies in it has a clone.
+struct Plain(u64);
+pub fn probe() -> u64 { let boxed = Box::new(Plain(3)); let other = boxed.clone(); other.0 }

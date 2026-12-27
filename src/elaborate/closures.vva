@@ -433,15 +433,29 @@ impl Compiler<'_> {
                 || !matches!(self.types[arguments[0]].kind, ir::TypeKind::Ref { inner, .. } if plain(inner)) {
                 return Err(err(span, "E_BORROW", "named item input needs a concrete view-free referent"));
             }
-            let output = &self.source.types[declaration.result].kind;
-            if let a::Type::Ref { lifetime: name, inner, .. } = output {
-                if (name.is_empty() || name == "'_" || name == lifetime)
-                    && self.lifetimes(*inner).is_empty()
-                    && matches!(self.types[result].kind, ir::TypeKind::Ref { inner, .. } if plain(inner)) {
-                    return Ok(());
+            // The input holds no views. A view in the result that has the input's
+            // lifetime therefore comes from the input, in whatever type it lies.
+            // The lifetime written on an `impl Trait` result bounds what it hides.
+            let bounded = match super::opaque::result_lifetime(self.source, declaration.result) {
+                Some(name) => name == *lifetime || name == "'_",
+                None => false,
+            };
+            if bounded || !self.depends_on_rigid(result) {
+                let labels = self.region_leaves(source, declaration.result, result);
+                let mut borrowed = true;
+                for (path, _) in crate::check::reference_paths(&self.types, result) {
+                    let mut from_input = false;
+                    for leaf in &labels {
+                        if leaf.path != path { continue; }
+                        match &leaf.label {
+                            Label::Lifetime(name) => { if name == lifetime { from_input = true; } }
+                            Label::Elided { .. } => from_input = true,
+                            _ => {}
+                        }
+                    }
+                    if !from_input { borrowed = false; }
                 }
-            } else if plain(result) && self.lifetimes(declaration.result).is_empty() {
-                return Ok(());
+                if borrowed { return Ok(()); }
             }
             return Err(err(span, "E_BORROW", "named item result must be owned or borrow its one input"));
         }
@@ -530,7 +544,11 @@ impl Compiler<'_> {
             // An explicit lifetime already gives the target a leaf bound.
             // Observe its body before refining the forwarding entry, just
             // as for an elided input. A bound alone cannot prove identity.
-            if matches!(contract.return_source, Some(ir::ReturnSource::Leaves(_))) {
+            // An `impl Trait` result is abstract while a definition is checked,
+            // so no body shows its origins there. The written bound stays, as
+            // it does for a direct call.
+            let hidden = self.contracts.is_some() && super::opaque::result_lifetime(self.source, declaration.result).is_some();
+            if !hidden && matches!(contract.return_source, Some(ir::ReturnSource::Leaves(_))) {
                 self.return_inference.insert(target);
             }
         }

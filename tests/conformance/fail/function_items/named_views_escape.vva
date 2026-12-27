@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+fn first<'a>(row: &'a Vec<u64>) -> Option<&'a u64> { row.first() }
+pub fn probe() -> u64 {
+    let mut rows = vec![vec![1u64, 2]];
+    let kept = rows.iter().map(first).next().unwrap();
+    rows.push(vec![3]);
+    *kept.unwrap()
+}

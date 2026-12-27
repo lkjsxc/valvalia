@@ -200,6 +200,8 @@ pub(super) struct DefinitionTypes {
     direct_iterators: BTreeSet<a::ExprId>,
     defaulted_indices: BTreeSet<a::ExprId>,
     operator_arguments: BTreeMap<a::ExprId, Variable>,
+    // The declaration that has the field, where a call of `deref` leads to it.
+    field_owners: BTreeMap<a::ExprId, a::DeclarationId>,
     once_closures: BTreeSet<a::ExprId>,
     closures: BTreeMap<a::ExprId, closures::Closure>,
     local_paths: Vec<(a::ExprId, super::semantic::LocalTarget)>,
@@ -657,8 +659,10 @@ enum Obligation {
         span: a::Span,
     },
     Field {
+        expression: a::ExprId,
         source: Variable,
         name: String,
+        scope: a::ModuleId,
         result: Variable,
         span: a::Span,
     },
@@ -2920,8 +2924,10 @@ impl Infer<'_, '_, '_> {
                 let source = self.expr(value)?;
                 let result = self.operation_type();
                 self.obligation(Obligation::Field {
+                    expression: id,
                     source,
                     name,
+                    scope: node.scope,
                     result,
                     span,
                 });
@@ -3542,49 +3548,13 @@ impl Infer<'_, '_, '_> {
                     _ => return Ok(false),
                 }
             }
-            Obligation::Field {
-                mut source,
-                name,
-                result,
-                span,
-            } => {
-                let shape = loop {
-                    if let Some(inner) = self.counted_payload(source) { source = inner; continue; }
-                    match self.shape(source) {
-                        Some(Shape::Ref(_, inner) | Shape::Box(inner)) => source = inner,
-                        Some(Shape::Nominal(declaration, arguments)) if arguments.len() == 1usize
-                            && super::cells::guard_name(&self.source.declarations[declaration].name) =>
-                        {
-                            source = arguments[0usize]
-                        }
-                        Some(shape) => break shape,
-                        None => {
-                            self.watch(source, id);
-                            return Ok(false);
-                        }
-                    }
-                };
-                match shape {
-                    Shape::Tuple(fields) => {
-                        let index = match name.as_str().parse::<usize>().ok() {
-                            Some(index) => index,
-                            None => return Ok(false),
-                        };
-                        let field = match fields.get(index) {
-                            Some(field) => *field,
-                            None => return Ok(false),
-                        };
-                        self.unify(result, field, span)?;
-                    }
-                    Shape::Nominal(declaration, args) => {
-                        let Some(field_type) = self.struct_field_type(declaration, &name) else {
-                            return Ok(false);
-                        };
-                        let environment = self.nominal_environment(declaration, &args)?;
-                        let ty = self.source_type(field_type, &environment)?;
+            Obligation::Field { expression, source, name, scope, result, span } => {
+                match self.field_member(source, &name, (id, scope, span))? {
+                    deref_methods::Member::Unknown => return Ok(false),
+                    deref_methods::Member::Found { owner, ty } => {
+                        if let Some(owner) = owner { self.definition.field_owners.insert(expression, owner); }
                         self.unify(result, ty, span)?;
                     }
-                    _ => return Ok(false),
                 }
             }
             Obligation::Associated { callee, receiver, name, types, scope, arguments, result, span } => {
@@ -4202,7 +4172,7 @@ fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
             call_applications: BTreeMap::new(),
             owner_calls: BTreeMap::new(),
             direct_iterators: BTreeSet::new(),
-            defaulted_indices: BTreeSet::new(), operator_arguments: BTreeMap::new(), once_closures: BTreeSet::new(),
+            defaulted_indices: BTreeSet::new(), operator_arguments: BTreeMap::new(), field_owners: BTreeMap::new(), once_closures: BTreeSet::new(),
             closures: BTreeMap::new(), local_paths: Vec::new(), semantic_bindings: Vec::new(), dimension_equations: Vec::new(),
         },
         bindings: semantic::SourceBindings::default(),
@@ -4388,7 +4358,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
                 call_applications: BTreeMap::new(),
                 owner_calls: BTreeMap::new(),
                 direct_iterators: BTreeSet::new(),
-                defaulted_indices: BTreeSet::new(), operator_arguments: BTreeMap::new(), once_closures: BTreeSet::new(),
+                defaulted_indices: BTreeSet::new(), operator_arguments: BTreeMap::new(), field_owners: BTreeMap::new(), once_closures: BTreeSet::new(),
                 closures: BTreeMap::new(),
                 local_paths: Vec::new(),
                 semantic_bindings: Vec::new(), dimension_equations: Vec::new(),

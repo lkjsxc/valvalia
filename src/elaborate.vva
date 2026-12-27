@@ -2784,10 +2784,9 @@ impl Builder<'_, '_> {
                 }
             }
             a::Expr::Field { value, name } => {
-                let mut t = self.hint(value)?;
-                while let Some(inner) = self.compiler.pointee(t) {
-                    t = inner;
-                }
+                let from = self.hint(value)?;
+                let span = self.compiler.source.exprs[id].span;
+                let (_, t) = self.field_path(id, from, &name, span).ok()??;
                 let index = self.compiler.field_index(t, &name)?;
                 match &self.compiler.types[t].kind {
                     ir::TypeKind::Struct { fields, .. } => Some(fields[index].ty),
@@ -2875,26 +2874,24 @@ impl Builder<'_, '_> {
             }
             a::Expr::Field { value, name } => {
                 let mut place = self.project_addressable(value, mutable, borrowing)?;
-                let mut ty = match place_type(&self.compiler.types, self.function, &place) {
+                let mut base = match place_type(&self.compiler.types, self.function, &place) {
                     Some(ty) => ty,
                     None => return Err(err(node.span, "E_TYPE", "invalid field base")),
                 };
-                while let Some(inner) = self.compiler.pointee(ty) {
-                    place.projections.push(ir::Projection::Deref);
-                    ty = inner;
-                }
-                if matches!(&self.compiler.types[ty].kind, ir::TypeKind::Struct { .. }) {
-                    let index = match self.compiler.field_index(ty, &name) {
-                        Some(index) => index,
-                        None => return Err(err(node.span, "E_TYPE", "unknown field")),
-                    };
-                    self.compiler
-                        .field_access(ty, &name, self.scope, node.span)?;
-                    place.projections.push(ir::Projection::Field(index));
-                    Ok(place)
-                } else {
-                    Err(err(node.span, "E_TYPE", "field access requires a struct"))
-                }
+                let Some((steps, ty)) = self.field_path(id, base, &name, node.span)? else {
+                    while let Some(inner) = self.compiler.pointee(base) { base = inner; }
+                    let problem = if matches!(self.compiler.types[base].kind, ir::TypeKind::Struct { .. }) { "unknown field" }
+                        else { "field access requires a struct" };
+                    return Err(err(node.span, "E_TYPE", problem));
+                };
+                let Some(index) = self.compiler.field_index(ty, &name) else {
+                    return Err(err(node.span, "E_TYPE", "unknown field"));
+                };
+                self.compiler.field_access(ty, &name, self.scope, node.span)?;
+                place = self.walked_place(place, steps, node.span)?;
+                if mutable { self.promote_range_place(&place, node.span)?; }
+                place.projections.push(ir::Projection::Field(index));
+                Ok(place)
             }
             a::Expr::Index { value, index } => {
                 if self.is_range(index) {

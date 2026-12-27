@@ -1,0 +1,8 @@
+// expect: reject E_BORROW 8
+// witness: {"rustCode":"E0596"}
+// The alias names an exclusive reference, which a shared one does not give.
+struct P(u8);
+trait Code { fn code(self) -> usize; }
+type Edit<'a> = &'a mut P;
+impl<'a> Code for Edit<'a> { fn code(self) -> usize { 4 } }
+pub fn probe() -> usize { let p = P(1); let view = &p; view.code() }

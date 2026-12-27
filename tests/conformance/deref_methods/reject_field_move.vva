@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// A call lends the field. It cannot be moved out.
+use std::ops::Deref;
+struct Row { name: String }
+struct Wrap(Row);
+impl Deref for Wrap { type Target = Row; fn deref(&self) -> &Row { &self.0 } }
+pub fn probe() -> u64 { let wrap = Wrap(Row { name: "ab".to_string() }); let name = wrap.name; name.len() as u64 }

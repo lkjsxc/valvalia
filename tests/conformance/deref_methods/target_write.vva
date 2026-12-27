@@ -1,0 +1,45 @@
+// expect: value 1111111
+// witness: {}
+// A write through `*w` or a field behind it calls `deref_mut` once.
+use std::ops::{Deref, DerefMut};
+
+struct Row { count: u64, items: Vec<u64>, name: String }
+struct Wrap<T> { inner: T, changes: u64 }
+impl<T> Deref for Wrap<T> { type Target = T; fn deref(&self) -> &T { &self.inner } }
+impl<T> DerefMut for Wrap<T> { fn deref_mut(&mut self) -> &mut T { self.changes += 1; &mut self.inner } }
+fn wrap<T>(inner: T) -> Wrap<T> { Wrap { inner, changes: 0 } }
+fn set<W: DerefMut<Target = Row>>(target: &mut W) { target.count = 40; (*target).count += 2; }
+
+pub fn probe() -> u64 {
+    let mut score = 0u64;
+    let mut number = wrap(3u64);
+    *number += 2;
+    *number = *number * 2;
+    if number.inner == 10 && number.changes == 2 { score += 1; }
+    let mut row = wrap(Row { count: 1, items: vec![4, 5], name: String::new() });
+    row.count += 2;
+    (*row).count += 3;
+    if row.inner.count == 6 && row.changes == 2 { score += 10; }
+    row.items[1] = 9;
+    row.items.push(7);
+    row.name.push('a');
+    row.name = "bc".to_string();
+    if row.items.len() == 3 && row.items[1] == 9 && row.name == "bc" && row.changes == 6 { score += 100; }
+    let mut list = wrap(vec![1u64, 2]);
+    (*list)[1] = 8;
+    if list.inner[1] == 8 { score += 1000; }
+    let mut boxed = Box::new(wrap(3u64));
+    **boxed += 2;
+    let lent = &mut boxed;
+    ***lent += 1;
+    if boxed.inner == 6 { score += 10000; }
+    set(&mut row);
+    if row.count == 42 { score += 100000; }
+    let mut add = |by: u64| row.count += by;
+    add(1);
+    add(2);
+    let slot = &mut row.count;
+    *slot += 1;
+    if row.count == 46 { score += 1000000; }
+    score
+}

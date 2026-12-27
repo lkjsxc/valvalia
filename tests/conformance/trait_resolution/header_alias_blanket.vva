@@ -1,0 +1,11 @@
+// expect: value 2
+// witness: {}
+// An alias of its own parameter makes a header for every type: a blanket one.
+struct P(u8);
+trait Code { fn code(self) -> usize; }
+trait Named { fn number(&self) -> usize; }
+type Id<T> = T;
+impl Named for P { fn number(&self) -> usize { 1 } }
+impl<'a> Named for &'a P { fn number(&self) -> usize { 2 } }
+impl<T: Named> Code for Id<T> { fn code(self) -> usize { self.number() } }
+pub fn probe() -> usize { let p = P(1); let view = &p; view.code() }

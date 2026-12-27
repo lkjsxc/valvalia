@@ -1,7 +1,6 @@
 //! Equations of a dot call through a plain `Box<T>`. The ordinary selector
 //! repeats the choice between the box and its contents and proves it.
 use super::*;
-use super::super::generic_check::BuiltinMethod;
 use super::super::primitive_methods::candidates;
 use super::super::deref_methods::LIMIT;
 use super::super::reference_methods::authored;
@@ -82,7 +81,7 @@ impl Infer<'_, '_, '_> {
             let mut boxed = receiver;
             while let Some(Shape::Ref(_, inner)) = self.shape(boxed) { boxed = inner; }
             if let Some(inner) = self.counted_payload(boxed) {
-                if BuiltinMethod::named(name).is_some() || self.box_has_method(receiver, boxed, name, scope, span)? {
+                if self.keeps_builtin(receiver, boxed, name) || self.box_has_method(receiver, boxed, name, scope, span)? {
                     return Ok(Some(receiver));
                 }
                 receiver = inner;
@@ -102,7 +101,7 @@ impl Infer<'_, '_, '_> {
                 Some(Shape::Dyn(_) | Shape::Function(_, _, a::CallableForm::Object(_))) => return Ok(Some(receiver)),
                 _ => {}
             }
-            if BuiltinMethod::named(name).is_some() || self.box_has_method(receiver, boxed, name, scope, span)? {
+            if self.keeps_builtin(receiver, boxed, name) || self.box_has_method(receiver, boxed, name, scope, span)? {
                 return Ok(Some(receiver));
             }
             receiver = inner;

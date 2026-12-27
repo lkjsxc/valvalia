@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 enum HintStep {
     Deref,
-    Field(String),
+    Field(usize),
     Index(usize),
 }
 
@@ -26,8 +26,8 @@ impl Builder<'_, '_> {
                     steps.push(HintStep::Deref);
                     expression = *value;
                 }
-                a::Expr::Field { value, name } => {
-                    steps.push(HintStep::Field(name.clone()));
+                a::Expr::Field { value, .. } => {
+                    steps.push(HintStep::Field(expression));
                     expression = *value;
                 }
                 a::Expr::Index { value, .. } => {
@@ -40,23 +40,13 @@ impl Builder<'_, '_> {
         while let Some(step) = steps.pop() {
             ty = match step {
                 HintStep::Deref => self.compiler.pointee(ty)?,
-                HintStep::Field(name) => {
-                    while let Some(inner) = self.compiler.pointee(ty) {
-                        ty = inner;
-                    }
-                    match &self.compiler.types[ty].kind {
-                        ir::TypeKind::Struct { fields, .. } => {
-                            let mut found = None;
-                            for field in fields {
-                                if field.name == name {
-                                    found = Some(field.ty);
-                                    break;
-                                }
-                            }
-                            found?
-                        }
-                        _ => return None,
-                    }
+                HintStep::Field(selected) => {
+                    let node = self.compiler.source.exprs[selected].clone();
+                    let a::Expr::Field { name, .. } = node.kind else { return None; };
+                    let (_, owner) = self.field_path(selected, ty, &name, node.span).ok()??;
+                    let index = self.compiler.field_index(owner, &name)?;
+                    let ir::TypeKind::Struct { fields, .. } = &self.compiler.types[owner].kind else { return None; };
+                    fields[index].ty
                 }
                 HintStep::Index(indexed) => {
                     let (_, ty) = self.indexed_path(indexed, ty);

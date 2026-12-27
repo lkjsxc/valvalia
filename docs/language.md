@@ -2776,9 +2776,11 @@ select this lifetime explicitly. Its definition must work for every choice
 of the lifetime. A helper that requires a borrow for the full named
 lifetime can receive the input, but cannot receive a short-lived local.
 This form admits no generic bounds or where predicates. After substitution the
-referent must be concrete and contain no views. The result may be view-free
-or a direct reference to concrete view-free data with the same or elided
-lifetime. An unresolved caller type cannot establish this condition.
+referent must be concrete and contain no views. The result must be concrete, and
+each view in it must have the same or an elided lifetime. So it can be a
+reference, an `Option` or a struct of them, or an `impl Trait + 'x`
+([case](../tests/conformance/pass/function_items/named_views.vva)).
+An unresolved caller type cannot establish this condition.
 
 The checked body determines the origin of a returned view. Returning
 the input itself preserves its identity. Returning an array element
@@ -2974,7 +2976,8 @@ object, a callable, or a cell that stores a reference.
 
 A dot call tries the receiver type, then `&`, then `&mut`, and repeats this
 after each dereference. An implementation for `&T` thus wins over one for
-`T` when a by-value method is called on a reference. A `&mut` receiver taken by
+`T` when a by-value method is called on a reference, also when its header
+[names `&T` by an alias](../tests/conformance/trait_resolution/header_alias.vva). A `&mut` receiver taken by
 value is reborrowed, so it stays usable. Two traits at the same step are
 ambiguous (`E_TRAIT`). All implementations of one trait for one type are
 [one candidate](../tests/conformance/method_forms/one_trait_twice.vva): with `Score<usize>` and `Score<u16>`
@@ -3005,7 +3008,9 @@ A method that a trait [only provides](../tests/conformance/method_forms/reject_p
 [Cases](../tests/conformance/method_forms).
 
 A `Box<T>` is one such dereference: a method that the box does not have itself
-is looked up on `T`, as if the call were `(*b).m()`. A `self` method consumes the
+is looked up on `T`, as if the call were `(*b).m()`. A box has `clone`, `eq` and
+the comparisons only if its contents do, and an `Rc` has the comparisons only then
+([case](../tests/conformance/box_receivers/contents_builtin.vva)). A `self` method consumes the
 box and a `&mut self` method needs a `mut` box. `as_ref` and `as_mut` borrow the
 contents. The contents belong to the local that owns the box, so a loan of them ends
 before it is released ([case](../tests/conformance/box_receivers/stored_view.vva)). A box of an iterator is an iterator, and a box displays as its contents.
@@ -3026,7 +3031,14 @@ returns to a type ends there, and one longer than 32 steps is `E_TYPE`.
 the same way. An exclusive method on `str` is refused, because `&mut str` has no
 representation. An index and a range [follow `Deref` too](../tests/conformance/deref_methods/index_target.vva)
 where the type has no `Index` of its own, except in generic code on a type parameter. Other
-operators and fields do not; write `(*w).field`.
+operators do not.
+
+A field is looked up on the same chain: `w.f` is the field of the nearest type that
+has one of this name which the code may see
+([reads](../tests/conformance/deref_methods/field_read.vva)). A write, `w.f = x`,
+`*w = x` or `*w += x`, calls `deref_mut` once, after the new value
+([writes](../tests/conformance/deref_methods/target_write.vva)). Each call borrows the
+whole owner, so two fields behind `deref_mut` cannot be borrowed exclusively at once.
 [Cases](../tests/conformance/deref_methods).
 
 A build with `--index` keeps the method that each call of the program chose. The

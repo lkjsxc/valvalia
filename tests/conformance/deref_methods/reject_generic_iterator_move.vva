@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The step finds the method, but its target cannot be moved out.
+use std::ops::Deref;
+struct Down(usize);
+impl Iterator for Down { type Item = usize; fn next(&mut self) -> Option<usize> { None } }
+fn count<T: Deref<Target = Down>>(value: &T) -> usize { value.count() }
+pub fn probe() -> usize { count(&Box::new(Down(2))) }
