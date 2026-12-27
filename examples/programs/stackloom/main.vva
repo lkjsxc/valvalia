@@ -1,0 +1,34 @@
+mod error;
+mod scan;
+mod code;
+mod compile;
+mod machine;
+
+fn run(source: &str) -> Result<String, error::Fault> {
+    let program = compile::compile(source)?;
+    machine::execute(&program)
+}
+
+pub fn main(mut args: Arguments, mut files: ReadDirectory, mut out: Stdout) {
+    for arg in args.args() {
+        let path = match std::str::from_utf8(&arg) {
+            Ok(name) => name,
+            Err(_) => { out.write(b"1:1: invalid path\n"); continue; }
+        };
+        let mut file = match files.open(path) {
+            Ok(f) => f,
+            Err(_) => { out.write(b"1:1: cannot open script\n"); continue; }
+        };
+        let bytes = match file.read_to_end() {
+            Ok(data) => data,
+            Err(_) => { out.write(b"1:1: cannot read script\n"); continue; }
+        };
+        match std::str::from_utf8(&bytes) {
+            Ok(source) => match run(source) {
+                Ok(text) => out.write(text.as_bytes()),
+                Err(e) => out.write(e.render().as_bytes()),
+            },
+            Err(_) => out.write(b"1:1: expected UTF-8\n"),
+        }
+    }
+}

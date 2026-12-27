@@ -1,0 +1,138 @@
+use crate::code::{Binary, Op, Program, Value};
+use crate::error::{Fault, Site};
+
+pub fn render(value: Value) -> String {
+    match value {
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Nil => "nil".to_string(),
+    }
+}
+
+fn truth(value: Value) -> bool {
+    match value {
+        Value::Bool(b) => b,
+        Value::Nil => false,
+        _ => true,
+    }
+}
+
+fn number(x: Value, at: Site) -> Result<i64, Fault> {
+    match x {
+        Value::Number(n) => Ok(n),
+        _ => Err(at.error("expected number")),
+    }
+}
+
+fn equal(a: Value, b: Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x == y,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Nil, Value::Nil) => true,
+        _ => false,
+    }
+}
+
+fn apply(op: Binary, a: Value, b: Value, at: Site) -> Result<Value, Fault> {
+    if op == Binary::Eq || op == Binary::Ne {
+        return Ok(Value::Bool(equal(a, b) == (op == Binary::Eq)));
+    }
+    let x = number(a, at)?;
+    let y = number(b, at)?;
+    let result = match op {
+        Binary::Lt => return Ok(Value::Bool(x < y)),
+        Binary::Le => return Ok(Value::Bool(x <= y)),
+        Binary::Gt => return Ok(Value::Bool(x > y)),
+        Binary::Ge => return Ok(Value::Bool(x >= y)),
+        Binary::Add => x.checked_add(y),
+        Binary::Sub => x.checked_sub(y),
+        Binary::Mul => x.checked_mul(y),
+        Binary::Div | Binary::Mod => {
+            if y == 0 {
+                return Err(at.error("division by zero"));
+            }
+            if op == Binary::Div { x.checked_div(y) } else { x.checked_rem(y) }
+        }
+        _ => None,
+    };
+    match result {
+        Some(n) => Ok(Value::Number(n)),
+        None => Err(at.error("integer overflow")),
+    }
+}
+
+struct Machine {
+    stack: Vec<Value>,
+    globals: Vec<Option<Value>>,
+    pc: usize,
+    output: String,
+}
+
+pub fn execute(p: &Program) -> Result<String, Fault> {
+    let mut vm = Machine {
+        stack: Vec::new(),
+        globals: vec![None; p.names.len()],
+        pc: 0,
+        output: String::new(),
+    };
+    vm.run(p)?;
+    Ok(vm.output)
+}
+
+impl Machine {
+    fn pop(&mut self) -> Value {
+        self.stack.pop().unwrap()
+    }
+
+    fn run(&mut self, p: &Program) -> Result<(), Fault> {
+        while self.pc < p.code.len() {
+            let inst = p.code[self.pc];
+            let at = inst.at;
+            self.pc += 1;
+            match inst.op {
+                Op::Literal(value) => self.stack.push(value),
+                Op::Load(i) => match self.globals[i] {
+                    Some(v) => self.stack.push(v),
+                    None => return Err(at.error("unknown name")),
+                },
+                Op::Define(i) => {
+                    let v = self.pop();
+                    self.globals[i] = Some(v);
+                }
+                Op::Store(i) => {
+                    if self.globals[i].is_none() {
+                        return Err(at.error("unknown name"));
+                    }
+                    let v = self.pop();
+                    self.globals[i] = Some(v);
+                }
+                Op::Neg => {
+                    let n = apply(Binary::Sub, Value::Number(0), self.pop(), at)?;
+                    self.stack.push(n);
+                }
+                Op::Not => {
+                    let b = !truth(self.pop());
+                    self.stack.push(Value::Bool(b));
+                }
+                Op::Apply(op) => {
+                    let rhs = self.pop();
+                    let lhs = self.pop();
+                    self.stack.push(apply(op, lhs, rhs, at)?);
+                }
+                Op::Jump(pc) => self.pc = pc,
+                Op::Branch(pc) => {
+                    if !truth(self.pop()) {
+                        self.pc = pc;
+                    }
+                }
+                Op::Print => {
+                    let line = render(self.pop());
+                    self.output.push_str(&line);
+                    self.output.push('\n');
+                }
+                Op::Drop => { self.pop(); }
+            }
+        }
+        Ok(())
+    }
+}

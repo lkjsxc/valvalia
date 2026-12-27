@@ -1,0 +1,46 @@
+"""Run from the repository root. All compiler outputs go under target/."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from reference import evaluate
+
+ROOT = Path(__file__).resolve().parent
+COMPILER = os.environ["VALVALIA_COMPILER"]
+
+
+def invoke(*args):
+    return subprocess.run([COMPILER, *args], check=True, stdout=subprocess.PIPE,
+                          timeout=50).stdout
+
+
+def check(engine, stage):
+    scripts = sorted(f for f in (ROOT / "fixtures").glob("*.loom")
+                     if int(f.name[:2]) <= stage)
+    expected = bytearray()
+    for script in scripts:
+        data = script.with_suffix(".out").read_bytes()
+        actual = evaluate(script.read_text()).encode()
+        if data != actual:
+            raise AssertionError((script, data, actual))
+        expected.extend(data)
+    Path("target").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir="target") as tmp:
+        ir = Path(tmp) / "loom.vvair"
+        invoke("ir", ROOT / "main.vva", "--no-store", "-o", ir)
+        grants = ["--grant", "args", "--grant", "out", "--grant", f"files={ROOT}/fixtures"]
+        result = invoke("run", ir, "--engine", engine, *grants, "--",
+                        *(f.name for f in scripts))
+        if result != expected:
+            raise AssertionError((expected, result))
+    print(f"{engine} through {stage} complete {len(scripts)}/{len(scripts)}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("engine", choices=["interpreter", "native"])
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 2))
+    args = parser.parse_args()
+    check(args.engine, args.through)

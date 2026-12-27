@@ -1,0 +1,196 @@
+use crate::scan::{scanner, Kind, Scanner, Token};
+use crate::code::{Binary, Instruction, Op, Program, Value};
+use crate::error::{Fault, Site};
+
+struct Compiler<'a> {
+    input: Scanner<'a>,
+    current: Token<'a>,
+    program: Program,
+    depth: usize,
+}
+
+pub fn compile(source: &str) -> Result<Program, Fault> {
+    let mut input = scanner(source);
+    let current = input.next()?;
+    let mut c = Compiler {
+        input,
+        current,
+        program: Program { code: Vec::new(), names: Vec::new() },
+        depth: 0,
+    };
+    while c.current.kind != Kind::End {
+        c.statement()?;
+    }
+    Ok(c.program)
+}
+
+fn infix(s: &str) -> Option<(u8, Binary)> {
+    match s {
+        "==" => Some((1, Binary::Eq)),
+        "!=" => Some((1, Binary::Ne)),
+        "<" => Some((2, Binary::Lt)),
+        "<=" => Some((2, Binary::Le)),
+        ">" => Some((2, Binary::Gt)),
+        ">=" => Some((2, Binary::Ge)),
+        "+" => Some((3, Binary::Add)),
+        "-" => Some((3, Binary::Sub)),
+        "*" => Some((4, Binary::Mul)),
+        "/" => Some((4, Binary::Div)),
+        "%" => Some((4, Binary::Mod)),
+        _ => None,
+    }
+}
+
+impl<'a> Compiler<'a> {
+    fn take(&mut self) -> Result<Token<'a>, Fault> {
+        let t = self.current;
+        self.current = self.input.next()?;
+        Ok(t)
+    }
+
+    fn eat(&mut self, s: &str) -> Result<bool, Fault> {
+        if self.current.text == s {
+            self.take()?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn expect(&mut self, s: &str) -> Result<(), Fault> {
+        if !self.eat(s)? {
+            return Err(self.current.at.error(&format!("expected {s}")));
+        }
+        Ok(())
+    }
+
+    fn name(&mut self) -> Result<usize, Fault> {
+        if self.current.kind != Kind::Word {
+            return Err(self.current.at.error("expected name"));
+        }
+        let t = self.take()?;
+        Ok(self.program.symbol(t.text))
+    }
+
+    fn emit(&mut self, at: Site, op: Op) -> usize {
+        let pc = self.program.code.len();
+        self.program.code.push(Instruction { at, op });
+        pc
+    }
+
+    fn patch(&mut self, pc: usize) {
+        let dest = self.program.code.len();
+        self.program.code[pc].op = match self.program.code[pc].op {
+            Op::Branch(_) => Op::Branch(dest),
+            _ => Op::Jump(dest),
+        };
+    }
+
+    fn enter(&mut self) -> Result<(), Fault> {
+        if self.depth >= 128 {
+            return Err(self.current.at.error("nesting limit"));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
+    fn expression(&mut self, min: u8) -> Result<(), Fault> {
+        self.enter()?;
+        let t = self.take()?;
+        let at = t.at;
+        match t.text {
+            "(" => {
+                self.expression(1)?;
+                self.expect(")")?;
+            }
+            "-" | "!" => {
+                self.expression(5)?;
+                self.emit(at, if t.text == "-" { Op::Neg } else { Op::Not });
+            }
+            "true" | "false" => {
+                self.emit(at, Op::Literal(Value::Bool(t.text == "true")));
+            }
+            "nil" => {
+                self.emit(at, Op::Literal(Value::Nil));
+            }
+            _ => match t.kind {
+                Kind::Number => {
+                    let n = match t.text.parse::<i64>() {
+                        Ok(n) => n,
+                        Err(_) => return Err(at.error("integer out of range")),
+                    };
+                    self.emit(at, Op::Literal(Value::Number(n)));
+                }
+                Kind::Word => {
+                    let id = self.program.symbol(t.text);
+                    self.emit(at, Op::Load(id));
+                }
+                _ => return Err(at.error("expected expression")),
+            },
+        }
+        while let Some((level, op)) = infix(self.current.text) {
+            if level < min {
+                break;
+            }
+            let token = self.take()?;
+            self.expression(level + 1)?;
+            self.emit(token.at, Op::Apply(op));
+        }
+        self.depth -= 1;
+        Ok(())
+    }
+
+    fn block(&mut self) -> Result<(), Fault> {
+        self.enter()?;
+        self.expect("{")?;
+        while !self.eat("}")? {
+            if self.current.kind == Kind::End {
+                return Err(self.current.at.error("expected }"));
+            }
+            self.statement()?;
+        }
+        self.depth -= 1;
+        Ok(())
+    }
+
+    fn statement(&mut self) -> Result<(), Fault> {
+        let t = self.current;
+        let at = t.at;
+        match t.text {
+            "while" | "if" => {
+                self.take()?;
+                let head = self.program.code.len();
+                self.expression(1)?;
+                let branch = self.emit(at, Op::Branch(0));
+                self.block()?;
+                if t.text == "while" {
+                    self.emit(at, Op::Jump(head));
+                } else if self.eat("else")? {
+                    let end = self.emit(at, Op::Jump(0));
+                    self.patch(branch);
+                    self.block()?;
+                    self.patch(end);
+                    return Ok(());
+                }
+                self.patch(branch);
+                return Ok(());
+            }
+            "let" | "set" => {
+                self.take()?;
+                let id = self.name()?;
+                self.expect("=")?;
+                self.expression(1)?;
+                self.emit(at, if t.text == "let" { Op::Define(id) } else { Op::Store(id) });
+            }
+            "print" => {
+                self.take()?;
+                self.expression(1)?;
+                self.emit(at, Op::Print);
+            }
+            _ => {
+                self.expression(1)?;
+                self.emit(at, Op::Drop);
+            }
+        }
+        self.expect(";")
+    }
+}
