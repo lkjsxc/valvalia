@@ -1264,13 +1264,33 @@ def squared_rows(run):
         yield f"squared scores including zero ties and -128 {count=} {depth=}"
 
 
+def pairs(run):
+    for stride in (3, 4, 6, 8):
+        pitch = 3 * stride
+        raw = bytes((i*51 + i//3 + 195) % 256 for i in range(pitch)) * 5
+        png = source(3, 5, 2 if stride in (3, 6) else 6, 16 if stride > 4 else 8,
+                     force(raw, pitch, stride, [4, 2, 1, 3, 0]))
+        expected, kinds = choose(raw, 3, "x"*stride)
+        assert kinds[1:] == [2]*4
+        serial = run(png, "bands", 0, threads=1)
+        assert stream_bytes(serial)[2] == expected
+        for cut in (1, 4, 5):
+            for width in (1, 2):
+                assert run(png, "bands", cut, threads=width) == serial
+        assert run(serial, "decode") == raw
+        yield f"explicit prior row {stride=}, cuts 0/1/4/5"
+    run(png, "bands", 6, error="bands.split 6")
+    yield "first excess band"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 28), (compression, 4),
           (archive, 12), (indexed, 10), (crops, 15),
           (regions, 8),
           (typed_rows, 8),
           (palette_limits, 9),
-          (squared_rows, 4)]
+          (squared_rows, 4),
+          (pairs, 5)]
 
 
 def main():

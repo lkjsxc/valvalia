@@ -172,6 +172,11 @@ pngstream decode < target/small.png > target/small.rgba
 cmp target/small.rgba "$p/fixtures/samples.rgba"
 ```
 
+Stage 17 adds `bands CUT`, equivalent to `compress` with an explicit split
+at row 0..height. The second arm reads one extra preceding row when present.
+Cut zero at width one runs a single nonempty band. Only the join scores rows
+and compresses the ordered stream.
+
 ## Build Mill archive
 
 `archive` consumes 1..64 PNG members in Build Mill order. Each member
@@ -249,8 +254,8 @@ permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 16 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 16 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 17 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 17 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,

@@ -51,3 +51,16 @@ pub fn squared(input: &[u8]) -> Result<Vec<u8>, Error> {
     let plan = encode::plan(frame.layout, 32768)?;
     Ok(encode::file(frame.layout, &filtered, plan))
 }
+
+pub fn bands(input: &[u8], split: usize) -> Result<Vec<u8>, Error> {
+    let frame = decode::read(input, 0, false)?.frame;
+    if split > frame.layout.height {
+        return Err(crate::error::fail("bands.split", split));
+    }
+    let mut scratch = candidates::workspace(frame.layout);
+    let groups = candidates::bands(frame.layout, &frame.pixels, &mut scratch, split);
+    let filtered = costs::signed().select(frame.layout, &groups);
+    let result = crate::fixed::compress(&filtered);
+    let plan = encode::sized(result.stream.len(), 32768)?;
+    Ok(encode::container(frame.layout, &result.stream, plan))
+}
