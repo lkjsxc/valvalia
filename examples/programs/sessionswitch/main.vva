@@ -1,0 +1,50 @@
+mod packet;
+mod frame;
+mod transport;
+mod session;
+mod script;
+mod router;
+
+use router::Router;
+use script::{MAX_LINE, MAX_LINES};
+
+fn execute(router: &mut Router, line: &[u8], number: usize, out: &mut Stdout) {
+    match script::parse(line) {
+        Ok(command) => router.route(command, out),
+        Err(e) => out.write(format!("script {} {:?} {}\n", number, e.problem, e.offset).as_bytes()),
+    }
+}
+
+pub fn main(a: File, b: File, mut input: Stdin, mut out: Stdout) {
+    let mut router = router::start(a, b, &mut out);
+    let mut line = Vec::new();
+    let mut block = [0u8; 4096];
+    let mut count = 0usize;
+    loop {
+        let n = match input.read(&mut block) {
+            Ok(n) => n,
+            Err(_) => {
+                out.write(format!("script {} Read {}\n", count + 1, line.len()).as_bytes());
+                return;
+            }
+        };
+        if n == 0 {
+            if !line.is_empty() { execute(&mut router, &line, count + 1, &mut out); }
+            return;
+        }
+        for &byte in &block[..n] {
+            if count == MAX_LINES {
+                out.write(format!("script {} Limit 0\n", count + 1).as_bytes());
+                return;
+            }
+            if byte == b'\n' {
+                count += 1;
+                execute(&mut router, &line, count, &mut out);
+                line.clear();
+            } else if line.len() <= MAX_LINE {
+                // One extra byte marks overflow. Drain to LF before resuming.
+                line.push(byte);
+            }
+        }
+    }
+}

@@ -1,0 +1,41 @@
+// Exercise actual short reads regardless of how the kernel coalesces writes.
+mod packet;
+mod frame;
+use packet::{Source, Fault};
+use frame::Event;
+
+struct Fragments {
+    data: Vec<u8>,
+    cursor: usize,
+    width: usize,
+}
+
+impl Source for Fragments {
+    fn read_some(&mut self, dst: &mut [u8]) -> Result<usize, i64> {
+        let mut n = 0usize;
+        while n < dst.len() && n < self.width && self.cursor < self.data.len() {
+            dst[n] = self.data[self.cursor];
+            self.cursor += 1;
+            n += 1;
+        }
+        Ok(n)
+    }
+}
+
+pub fn main() {
+    let mut body = 7u32.to_le_bytes().to_vec();
+    body.extend_from_slice(&4u64.to_le_bytes());
+    body.extend_from_slice("🙂".as_bytes());
+    for width in 1..9usize {
+        let mut data = packet::encode(packet::CONTENT, &body);
+        data.extend_from_slice(&[4u8, 0, 0]);
+        let mut source = Fragments { data, cursor: 0, width };
+        let mut decoder = frame::new();
+        let Ok(packet) = packet::read(&mut source, 0) else { panic!("short read"); };
+        assert!(matches!(decoder.accept(&packet), Ok(Event::Published)));
+        assert_eq!(decoder.complete.as_ref().unwrap().text.as_str(), "🙂");
+        let Err(failure) = packet::read(&mut source, 24) else { panic!("extra packet"); };
+        assert!(matches!(failure.fault, Fault::HeaderEof));
+        assert_eq!(failure.offset, 27usize);
+    }
+}

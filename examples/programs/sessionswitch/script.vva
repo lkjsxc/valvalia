@@ -1,0 +1,122 @@
+use super::packet::MAX_BODY;
+
+pub const MAX_LINES: usize = 128;
+pub const MAX_LINE: usize = 9 + 2 * MAX_BODY;
+
+#[derive(Debug, Clone, Copy)]
+pub enum Id { A, B }
+
+pub enum Command {
+    Focus(Id),
+    Send(Vec<u8>),
+    Resize(Id, u16, u16),
+    Receive(Id),
+    Inspect(Id),
+    Detach(Id),
+}
+
+#[derive(Debug)]
+pub enum Problem {
+    Verb,
+    Session,
+    Hex,
+    Dimension,
+    Separator,
+    Long,
+}
+
+pub struct Syntax {
+    pub problem: Problem,
+    pub offset: usize,
+}
+
+fn id(bytes: &[u8], at: usize) -> Result<Id, Syntax> {
+    if bytes == b"A" { return Ok(Id::A); }
+    if bytes == b"B" { return Ok(Id::B); }
+    Err(Syntax { problem: Problem::Session, offset: at })
+}
+
+fn digit(b: u8, at: usize) -> Result<u8, Syntax> {
+    match b {
+        b'0'..=b'9' => Ok(b - b'0'),
+        b'a'..=b'f' => Ok(b - b'a' + 10),
+        b'A'..=b'F' => Ok(b - b'A' + 10),
+        _ => Err(Syntax { problem: Problem::Hex, offset: at }),
+    }
+}
+
+fn send(line: &[u8]) -> Result<Command, Syntax> {
+    let mut bytes = Vec::new();
+    let mut pos = 9usize;
+    if pos == line.len() {
+        return Err(Syntax { problem: Problem::Hex, offset: pos });
+    }
+    while pos < line.len() {
+        let high = digit(line[pos], pos)?;
+        if pos + 1 == line.len() {
+            return Err(Syntax { problem: Problem::Hex, offset: pos + 1 });
+        }
+        let low = digit(line[pos + 1], pos + 1)?;
+        bytes.push(high * 16 + low);
+        pos += 2;
+    }
+    Ok(Command::Send(bytes))
+}
+
+fn dimension(line: &[u8], start: usize, end: usize) -> Result<u16, Syntax> {
+    let mut n = 0u32;
+    for i in start..end {
+        let b = line[i];
+        if b < b'0' || b > b'9' {
+            return Err(Syntax { problem: Problem::Dimension, offset: i });
+        }
+        n = n * 10 + (b - b'0') as u32;
+        if n > 65535 {
+            return Err(Syntax { problem: Problem::Dimension, offset: i });
+        }
+    }
+    if n == 0 {
+        return Err(Syntax { problem: Problem::Dimension, offset: start });
+    }
+    Ok(n as u16)
+}
+
+fn resize(line: &[u8]) -> Result<Command, Syntax> {
+    if line.len() < 8 {
+        return Err(Syntax { problem: Problem::Session, offset: 7 });
+    }
+    let target = id(&line[7..8], 7)?;
+    if line.len() < 9 || line[8] != b' ' {
+        return Err(Syntax { problem: Problem::Separator, offset: 8 });
+    }
+    let mut end = 9usize;
+    while end < line.len() && line[end] != b' ' { end += 1; }
+    let rows = dimension(line, 9, end)?;
+    if end == line.len() {
+        return Err(Syntax { problem: Problem::Separator, offset: end });
+    }
+    let cols = dimension(line, end + 1, line.len())?;
+    Ok(Command::Resize(target, rows, cols))
+}
+
+#[authority()]
+pub fn parse(line: &[u8]) -> Result<Command, Syntax> {
+    if line.len() > MAX_LINE {
+        return Err(Syntax { problem: Problem::Long, offset: MAX_LINE });
+    }
+    if line.starts_with(b"focus ") {
+        return Ok(Command::Focus(id(&line[6..], 6)?));
+    }
+    if line.starts_with(b"send-hex ") { return send(line); }
+    if line.starts_with(b"resize ") { return resize(line); }
+    if line.starts_with(b"receive ") {
+        return Ok(Command::Receive(id(&line[8..], 8)?));
+    }
+    if line.starts_with(b"inspect ") {
+        return Ok(Command::Inspect(id(&line[8..], 8)?));
+    }
+    if line.starts_with(b"detach ") {
+        return Ok(Command::Detach(id(&line[7..], 7)?));
+    }
+    Err(Syntax { problem: Problem::Verb, offset: 0 })
+}

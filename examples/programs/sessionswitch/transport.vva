@@ -1,0 +1,59 @@
+use super::packet::{self, Failure, Fault, Packet, Source};
+
+// The two offsets are independent. A failed write points at the start of
+// the attempted packet, since write_all need not report partial progress.
+pub struct Stream {
+    socket: File,
+    received: usize,
+    sent: usize,
+}
+
+impl Source for Stream {
+    fn read_some(&mut self, dst: &mut [u8]) -> Result<usize, i64> {
+        self.socket.read(dst)
+    }
+}
+
+pub fn open(mut socket: File) -> Result<Stream, Failure> {
+    if socket.set_nonblocking(false).is_err() {
+        return Err(Failure { fault: Fault::Blocking, offset: 0 });
+    }
+    let mut stream = Stream { socket, received: 0, sent: 0 };
+    stream.send(packet::ATTACH, &[0u8; 4])?;
+    stream.resize(3, 8)?;
+    Ok(stream)
+}
+
+impl Stream {
+    pub fn receive(&mut self, buffered: usize) -> Result<Packet, Failure> {
+        let start = self.received;
+        match packet::read(self, start) {
+            Ok(p) => {
+                self.received += 8 + p.body.len();
+                Ok(p)
+            }
+            Err(e) => {
+                // EOF exactly between packets can still cut a frame short.
+                if buffered != 0 && e.offset == start && matches!(e.fault, Fault::HeaderEof) {
+                    return Err(Failure { fault: Fault::FrameEof, offset: buffered });
+                }
+                Err(e)
+            }
+        }
+    }
+
+    pub fn send(&mut self, kind: u32, body: &[u8]) -> Result<(), Failure> {
+        let bytes = packet::encode(kind, body);
+        if self.socket.write_all(&bytes).is_err() {
+            return Err(Failure { fault: Fault::Write, offset: self.sent });
+        }
+        self.sent += bytes.len();
+        Ok(())
+    }
+
+    pub fn resize(&mut self, rows: u16, cols: u16) -> Result<(), Failure> {
+        let mut body = rows.to_le_bytes().to_vec();
+        body.extend_from_slice(&cols.to_le_bytes());
+        self.send(packet::RESIZE, &body)
+    }
+}

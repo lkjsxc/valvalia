@@ -1,0 +1,66 @@
+use super::frame::{self, Decoder, Event, Inspect, Snapshot};
+use super::packet::{self, Failure, Fault};
+use super::transport::{self, Stream};
+
+// Closing a transport never discards the last published snapshot.
+pub struct Session {
+    stream: Option<Stream>,
+    frames: Decoder,
+}
+
+impl Inspect for Session {
+    fn last(&self) -> Option<&Snapshot> {
+        self.frames.complete.as_ref()
+    }
+}
+
+pub fn start(file: File) -> (Session, Option<Failure>) {
+    let frames = frame::new();
+    match transport::open(file) {
+        Ok(s) => (Session { stream: Some(s), frames }, None),
+        Err(e) => (Session { stream: None, frames }, Some(e)),
+    }
+}
+
+impl Session {
+    pub fn close(&mut self) {
+        self.stream = None;
+    }
+
+    fn active(&mut self) -> Result<&mut Stream, Failure> {
+        match self.stream.as_mut() {
+            Some(s) => Ok(s),
+            None => Err(Failure { fault: Fault::Closed, offset: 0 }),
+        }
+    }
+
+    pub fn receive(&mut self) -> Result<Event, Failure> {
+        let buffered = self.frames.buffered();
+        let packet = self.active()?.receive(buffered)?;
+        self.frames.accept(&packet)
+    }
+
+    pub fn interrupted(&self) -> Option<Failure> {
+        let n = self.frames.buffered();
+        if n > 0 { Some(Failure { fault: Fault::FrameEof, offset: n }) }
+        else { None }
+    }
+
+    pub fn send(&mut self, body: &[u8]) -> Result<(), Failure> {
+        self.active()?.send(packet::CONTENT, body)
+    }
+
+    pub fn resize(&mut self, rows: u16, cols: u16) -> Result<(), Failure> {
+        self.active()?.resize(rows, cols)
+    }
+
+    pub fn acknowledge(&mut self, status: u32) -> Result<(), Failure> {
+        self.active()?.send(packet::EXIT, &status.to_le_bytes())
+    }
+
+    pub fn detach(&mut self) -> Result<(), Failure> {
+        self.active()?.send(packet::DETACH, &[])?;
+        self.close();
+        Ok(())
+    }
+}
