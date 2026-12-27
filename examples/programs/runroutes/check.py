@@ -113,9 +113,9 @@ def startup(proc):
 
 
 @contextlib.contextmanager
-def server(ir, engine, root, *, publishing=False, peer=None):
+def server(ir, engine, root, *, publishing=False, peer=None, width=1):
     before = contents(root)
-    args = command(ir, engine, root)
+    args = command(ir, engine, root) + ["--grant", f"threads={width}"]
     if peer is not None:
         args.extend(["--entry", "cached", "--grant", f"peer=127.0.0.1:{peer}", "--grant", "timer"])
     with subprocess.Popen(args, stdout=subprocess.PIPE,
@@ -908,6 +908,72 @@ def exports(ir, engine):
             fetch(port, f"{url}&budget={limit-1}", 400)
 
 
+def three_builds(runs, base, left, right):
+    stores = [runs[k][3] for k in (base, left, right)]
+    items = []
+    for name in sorted(set().union(*stores)):
+        a, b, d = [s.get(name) for s in stores]
+        if a == b == d:
+            change = "unchanged"
+        elif b == d:
+            change = "both"
+        elif a == b:
+            change = "right"
+        elif a == d:
+            change = "left"
+        else:
+            change = "conflict"
+        sizes = [len(x) if x is not None else None for x in (a, b, d)]
+        items.append(dict(name=name, change=change, base=sizes[0], left=sizes[1], right=sizes[2]))
+    return dict(base=base, left=left, right=right, artifacts=items)
+
+
+def triples(ir, engine):
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        root = Path(tmp)
+        sets = [
+            {"same": b"\x00", "gone": b"", "prefix": b"a", "line": b"a\r\n",
+             "equal_size": b"a", "empty": b""},
+            {"same": b"\x00", "prefix": b"ab", "line": b"a\r\n",
+             "equal_size": b"b", "added": b"", "empty": b""},
+            {"same": b"\x00", "prefix": b"ab", "line": b"a\n",
+             "equal_size": b"c", "added": b""},
+        ]
+        runs = {key: ("core", n, "success", files) for n, (key, files)
+                in enumerate(zip(["base", "left", "right"], sets))}
+        for i in range(3):
+            runs[f"full{i}"] = ("core", i, "success", {f"a{i}_{j}": b"" for j in range(16)})
+        boundary = ("a"*32, "b"*32, "d"*32)
+        for key in boundary:
+            runs[key] = ("core", 1, "success", {})
+        generation(root, 1, runs)
+        newer = dict(runs, right=("core", 2, "success", sets[1]))
+        generation(root, 2, newer)
+        for width in [1, 2]:
+            publish(root, 1)
+            with server(ir, engine, root, publishing=True, width=width) as port:
+                cases = list(itertools.permutations(["base", "left", "right"]))
+                cases.extend([("base", "base", "base"), ("full0", "full1", "full2")])
+                for a, b, d in cases:
+                    body = f"base={a}&left={b}&right={d}".encode()
+                    fetch(port, "/triple?generation=1", three_builds(runs, a, b, d), "POST", body)
+                body = b"base="+b"a"*32+b"&left="+b"b"*32+b"&right="+b"d"*32
+                assert len(body) == 114
+                fetch(port, "/triple", three_builds(runs, *boundary), "POST", body)
+                fetch(port, "/triple", 404, "POST", b"base=x&left=base&right=left")
+                preflight(port, "/triple", 115)
+                for bad in [b"base=base&right=right", b"base=base&left=left&right=left&right=right",
+                            b"base=latest&right=right&left=left", b"base=a&right=a&left=\xff"]:
+                    fetch(port, "/triple", 400, "POST", bad)
+                fetch(port, "/triple", ("POST",), "HEAD")
+                publish(root, 2)
+                fetch(port, "/refresh", {"generation": 2}, "POST")
+                body = b"base=base&left=left&right=right"
+                ids = ("base", "left", "right")
+                fetch(port, "/triple?generation=1", three_builds(runs, *ids), "POST", body)
+                fetch(port, "/triple", three_builds(newer, *ids), "POST", body)
+
+
 def run(engine, stage):
     WORK.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE)
@@ -957,12 +1023,14 @@ def run(engine, stage):
         check_cache.resilience(c, engine, archive, peer)
     if stage >= 11:
         exports(ir, engine)
+    if stage >= 12:
+        triples(ir, engine)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

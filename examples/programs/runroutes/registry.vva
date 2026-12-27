@@ -14,6 +14,7 @@ pub enum Action {
     Generation,
     Events,
     Changes,
+    Triple,
     Cache,
 }
 
@@ -38,5 +39,6 @@ pub fn build() -> Result<Table<Action>, String> {
     add(&mut table, "GET", "/events", Action::Events)?;
     reads(&mut table, "/cache", Action::Cache)?;
     reads(&mut table, "/changes", Action::Changes)?;
+    add(&mut table, "POST", "/triple", Action::Triple)?;
     Ok(table)
 }

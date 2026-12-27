@@ -2,8 +2,8 @@
 
 From the repository root, select a built valvalia compiler. The demo starts
 a private archive and Cache Log, prints two build records with hit counts
-and stops both. It needs
-Python 3, Git with the pinned writer commit, tar and Linux loopback.
+and stops both. It needs Python 3, Git with the pinned writer commit,
+tar and Linux loopback.
 
 ```sh
 export VALVALIA_COMPILER="$PWD/target/valvalia"
@@ -16,19 +16,20 @@ To keep the service available to local clients, use the same variables.
 ```sh
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
   --grant output --grant root="$D/fixture" --grant listener=127.0.0.1:0 \
-  --grant clock --grant ready --grant stop --grant scratch
+  --grant clock --grant ready --grant stop --grant scratch --grant threads=2
 ```
 
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 11 for snapshots, routing, comparison, publication,
-events and cache checks. The runner uses a 20-second I/O timeout and a 120-second IR
-emission timeout. These are local test limits.
+stage number from 1 to 12 for snapshots, routing, comparison, publication,
+events, cache checks, change exports and three-way comparison. The runner
+uses a 20-second I/O timeout and a 120-second IR emission timeout. These
+are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 11
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 11
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 12
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 12
 ```
 
 ## Snapshot
@@ -107,9 +108,10 @@ differs at its length. A valid unknown ID returns 404.
 Queries (512 bytes maximum) and POST bodies consist of key=value
 pairs separated by ampersands. Split before percent decoding, with no plus
 substitution. Duplicate or unknown keys, malformed escapes, invalid IDs
-and invalid numbers return 400. See consistent reading for generation queries. Only
-comparison and batch accept bodies. Preflight rejects oversized declared
-lengths before waiting for bytes and closes the connection.
+and invalid numbers return 400. See consistent reading for generation
+queries. Only `/compare`, `/triple` and `/batch` accept bodies. Preflight
+rejects oversized declared lengths before waiting for bytes and closes
+the connection.
 
 ## Batch and method handling
 
@@ -225,7 +227,7 @@ printed port at startup. Keep the endpoint and files private.
 ```sh
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --entry cached --engine native \
   --grant output --grant root="$ROOT" --grant listener=127.0.0.1:0 \
-  --grant clock --grant ready --grant stop --grant scratch \
+  --grant clock --grant ready --grant stop --grant scratch --grant threads=2 \
   --grant timer --grant peer="127.0.0.1:$PORT"
 ```
 
@@ -247,14 +249,14 @@ under its old immutable key.
 GET `/cache` reports pending operations, verified remote hits, misses,
 acknowledged fills, responses served from verified bytes, conflicts,
 failures, bypasses and cancellations. The ordinary entry returns 404.
-The [test](check_cache.py) forwards raw frames, inspects both writer
+The [cache integration test](check_cache.py) forwards raw frames, inspects both writer
 keys independently and repeats with generation omitted in a scratch copy.
 
 ### Failure and recovery
 
 Keep up to three pending jobs. A duplicate key shares its existing work.
 Other requests at capacity immediately use their snapshots. One job takes
-one step every 25 ms in round-robin order. Waiting for a peer to read or
+one step per 25 ms event tick in round-robin order. Waiting for a peer to read or
 write never blocks an HTTP request. Establishing a connection may delay
 one turn by up to the connect allowance. A disconnected HTTP client leaves
 at most the bounded cache work for a later request. Refresh and Stop close
@@ -270,12 +272,28 @@ value limits, and shutdown with an outstanding read.
 
 ## Change exports
 
-GET or HEAD `/changes?from=1&to=2&budget=256` compares two retained views
-in ascending ID order. Optional project and result filters apply independently
-to each side. Removing or adding a match yields `removed` or `added`.
+Use GET or HEAD on `/changes?from=1&to=2&budget=256`. The [export](changes.vva)
+compares two retained views in ascending ID order. Optional project and
+result filters apply independently to each side. Removing or adding a
+match yields `removed` or `added`.
 A change in sequence, result, project, file set or any file byte yields
 `modified`. Each page includes the longest prefix that fits the required
 1–4096 byte JSON budget including its continuation or a final null.
 A budget too small for progress gives 400. Repeat the request with
 `&after=FROM.TO.PROJECT.RESULT.ID` from `next`. The budget may change.
 The named ID must be a changed row and both views must still be retained.
+
+## Three-way comparison
+
+For a [three-way comparison](triple.vva), POST `/triple` with
+`base=r6&left=r7&right=r8` (114 bytes maximum).
+Use `?generation=N` for a retained view. The sorted union contains at
+most 48 artifacts. Each item contains three byte lengths with null for
+absence. Compared with the base, changes are `unchanged`, `left`, `right`,
+`both` for identical edits on both sides, and `conflict` for different
+edits. Equality compares all bytes and distinguishes empty from absent.
+
+The two base comparisons run in concrete, host-free `par` arms. Tests
+give Threads widths 1 and 2 and compare both answers with a direct
+three-value Python model. The width grants scheduling permission.
+These checks do not measure concurrent execution.

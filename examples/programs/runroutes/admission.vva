@@ -17,6 +17,7 @@ fn unmatched(table: &Table<Action>, path: &str) -> Answer {
 
 fn body_limit(action: Action) -> usize {
     match action {
+        Action::Triple => crate::triple::LIMIT,
         Action::Compare => compare_body::MAX_BYTES,
         Action::Batch => batch::MAX_BODY,
         _ => 0usize,
@@ -35,7 +36,7 @@ pub fn select<'a, 'b>(table: &'a Table<Action>, request: &'b Request)
     };
     let action = hit.route.id;
     if !request.query.is_empty() && !matches!(action, Action::List | Action::Changes)
-        && !(matches!(action, Action::Batch | Action::Compare | Action::Artifact | Action::Detail)
+        && !(matches!(action, Action::Triple | Action::Batch | Action::Compare | Action::Artifact | Action::Detail)
             && pin(&request.query).is_some()) {
         return Err(Answer::Error(400u16));
     }

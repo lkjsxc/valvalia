@@ -55,7 +55,7 @@ impl Handler for Archive {
     }
 
     fn retain_body(&self, request: &Request) -> bool {
-        // Preflight accepts nonempty bodies only for compare and batch.
+        // Preflight accepts nonempty bodies only for compare, triple and batch.
         request.body != 0usize
     }
 
