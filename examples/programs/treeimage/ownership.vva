@@ -85,3 +85,15 @@ pub fn available(catalog: &Catalog, count: usize) -> Result<Vec<u8>, Error> {
     }
     Ok(reply)
 }
+
+pub struct NoSpare { pub capacity: usize }
+
+// Only called on a verified catalog with an exact allocation bitmap.
+pub fn spare(catalog: &Catalog) -> Result<usize, NoSpare> {
+    for i in 0..catalog.slots() {
+        if catalog.bits[i / 8] & (1u8 << (i % 8)) == 0 {
+            return Ok(i);
+        }
+    }
+    Err(NoSpare { capacity: catalog.slots() })
+}

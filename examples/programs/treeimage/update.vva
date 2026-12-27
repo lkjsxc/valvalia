@@ -195,7 +195,7 @@ fn restore<R: crate::reader::Reader<usize>>(dest: &mut Directory, pending: Pendi
 }
 
 pub fn mend(source: &mut ReadDirectory, dest: &mut Directory,
-            expected: usize, slot: usize) -> Result<Vec<u8>, Error> {
+            expected: usize, slot: usize, strict: bool) -> Result<Vec<u8>, Error> {
     if expected >= 4294967295usize {
         return Err(error("generation", 8));
     }
@@ -203,6 +203,9 @@ pub fn mend(source: &mut ReadDirectory, dest: &mut Directory,
     let mut file = io(source.open(IMAGE), "witness")?;
     let good = crate::import::read_file(&mut file, HEADER + MAX_METADATA + LIMIT)?;
     let image = verify(&good)?;
+    if strict {
+        crate::rescue::plan(&image.catalog, expected)?;
+    }
     let reader = blocks::open(&good[image.data..]);
     let bad = load(dest, IMAGE)?;
     crate::scrub::before_repair(dest, &bad, slot)?;

@@ -1831,10 +1831,33 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 33
 
 
+    def stage34(self):
+        src, model = self.pack({"a": b"a" * 2048})
+        src, model = self.edit(src, model, "snapshot pin")
+        for capacity in (8, 16):
+            witness, before = self.compact(src, model, capacity, ["pin"])
+            wire = Wire((witness / IMAGE).read_bytes(), before)
+            store = self.damage(wire, wire.base + 7 * BLOCK, b"!", False)
+            selector = store / IMAGE
+            original = selector.read_bytes()
+            inode = selector.stat().st_ino
+            self.request(witness, store, "rescue 2 7", b"error witness-generation 3 0\n")
+            if capacity == 8:
+                self.request(witness, store, "rescue 3 7", b"error no-spare 8 0\n")
+            assert selector.stat().st_ino == inode and selector.read_bytes() == original
+            if capacity == 16:
+                self.request(witness, store, "rescue 3 7", b"ok 4\n")
+                before.edit([])
+                for root in before.roots.values():
+                    root.pages[1][7] = 8
+                self.verify_roots(store, before)
+        self.completed = 34
+
+
 # Each legacy ID is its checkpoint and original result ordinal. A batch
 # contributes one result per query. Freeze the three cross-stage probes.
 COUNTS = (0, 14, 13, 20, 60, 33, 23, 38, 34, 57, 40, 20, 20, 18, 43,
-          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10)
+          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10, 17)
 LAST = len(COUNTS) - 1
 SAMPLE = {1: "1.pack", 9: "1.get-z-255-2", 10: "1.range-256"}
 

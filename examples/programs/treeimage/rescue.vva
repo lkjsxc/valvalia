@@ -1,0 +1,33 @@
+use crate::{sibling, ownership};
+use crate::inodes::Catalog;
+use crate::error::{Error, error};
+
+pub enum RepairError {
+    Witness(sibling::WrongGeneration),
+    Full(ownership::NoSpare),
+}
+
+impl From<sibling::WrongGeneration> for RepairError {
+    fn from(reason: sibling::WrongGeneration) -> Self { Self::Witness(reason) }
+}
+
+impl From<ownership::NoSpare> for RepairError {
+    fn from(reason: ownership::NoSpare) -> Self { Self::Full(reason) }
+}
+
+impl From<RepairError> for Error {
+    fn from(reason: RepairError) -> Error {
+        match reason {
+            RepairError::Witness(wrong) => error("witness-generation", wrong.actual),
+            RepairError::Full(pool) => error("no-spare", pool.capacity),
+        }
+    }
+}
+
+// The source was verified before planning. Publication separately
+// compares the entire destination outside the single damaged page.
+pub fn plan(catalog: &Catalog, expected: usize) -> Result<usize, RepairError> {
+    sibling::generation(catalog, expected)?;
+    let slot = ownership::spare(catalog)?;
+    Ok(slot)
+}

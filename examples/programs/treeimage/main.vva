@@ -1,3 +1,5 @@
+mod rescue;
+mod sibling;
 mod references;
 mod release;
 mod receive;
@@ -66,8 +68,8 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     if words.is_empty() {
         return Err(error("syntax", 0));
     }
-    if words[0] == "mend" && words.len() == 3 {
-        return update::mend(source, dest, export::number(words[1])?, export::number(words[2])?);
+    if (words[0] == "mend" || words[0] == "rescue") && words.len() == 3 {
+        return update::mend(source, dest, export::number(words[1])?, export::number(words[2])?, words[0] == "rescue");
     }
     if words[0] == "scrub" && words.len() == 2 {
         return scrub::run(dest, words[1]);

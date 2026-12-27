@@ -1,0 +1,10 @@
+use crate::inodes::Catalog;
+
+pub struct WrongGeneration { pub actual: usize }
+
+pub fn generation(catalog: &Catalog, expected: usize) -> Result<(), WrongGeneration> {
+    if catalog.generation != expected {
+        return Err(WrongGeneration { actual: catalog.generation });
+    }
+    Ok(())
+}
