@@ -1,0 +1,46 @@
+// expect: value 42
+// witness: {}
+// Each arm moves one parameter. The other one is not used again, so its loan ends there.
+struct Held<'a> { list: &'a mut Vec<usize> }
+fn index(a: &mut Vec<usize>, b: &mut Vec<usize>, first: bool) { (if first { a } else { b })[0] += 7; }
+fn named(a: &mut Vec<usize>, b: &mut Vec<usize>, first: bool) -> usize {
+    let chosen = if first { a } else { b };
+    chosen.push(1);
+    chosen[0] += 1;
+    chosen.len()
+}
+fn scalar(a: &mut usize, b: &mut usize, pick: usize) {
+    let chosen = match pick { 0 => a, 1 => b, _ => return };
+    *chosen += 5;
+}
+fn part(a: &mut Vec<usize>, b: &mut usize, first: bool) {
+    let chosen = if first { &mut a[0] } else { b };
+    *chosen += 2;
+    a.push(9);
+}
+fn held<'a>(a: Held<'a>, b: Held<'a>, first: bool) { let chosen = if first { a } else { b }; chosen.list[0] += 1; }
+fn longest<'a>(a: &'a mut Vec<usize>, b: &'a mut Vec<usize>) -> &'a mut Vec<usize> { if a.len() > b.len() { a } else { b } }
+fn repeated(a: &mut Vec<usize>, b: &mut Vec<usize>) {
+    for turn in 0..4 { let chosen = if turn % 2 == 0 { &mut *a } else { &mut *b }; chosen[0] += turn; }
+    let last = if a[0] > b[0] { a } else { b };
+    last[0] += 100;
+}
+pub fn probe() -> usize {
+    let (mut a, mut b, mut n) = (vec![1], vec![2], 3);
+    index(&mut a, &mut b, true);
+    index(&mut a, &mut b, false);
+    assert_eq!((a[0], b[0]), (8, 9));
+    assert_eq!(named(&mut a, &mut b, false), 2);
+    scalar(&mut n, &mut a[0], 1);
+    scalar(&mut n, &mut a[0], 2);
+    part(&mut b, &mut n, false);
+    part(&mut b, &mut n, true);
+    assert_eq!((a[0], n), (13, 5));
+    assert_eq!(b, [12, 1, 9, 9]);
+    held(Held { list: &mut a }, Held { list: &mut b }, true);
+    longest(&mut a, &mut b)[0] += 1;
+    assert_eq!((a[0], b[0]), (14, 13));
+    repeated(&mut a, &mut b);
+    assert_eq!((a[0], b[0]), (16, 117));
+    42
+}
