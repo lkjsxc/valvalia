@@ -1,0 +1,75 @@
+use crate::chunks::DOCUMENT;
+use crate::utf8;
+
+pub fn basename(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." &&
+        !name.as_bytes().contains(&47u8) && !name.as_bytes().contains(&0u8)
+}
+
+pub fn load(source: &mut ReadDirectory, name: &str) -> Result<Vec<u8>, &'static str> {
+    if !basename(name) { return Err("name"); }
+    let mut file = match source.open(name) {
+        Ok(file) => file,
+        Err(_) => return Err("open"),
+    };
+    let mut data = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = match file.read(&mut buf) {
+            Ok(n) => n,
+            Err(_) => return Err("read"),
+        };
+        if n == 0 { break; }
+        if data.len() + n > DOCUMENT { return Err("size"); }
+        data.extend_from_slice(&buf[..n]);
+    }
+    if !utf8::valid(&data) { return Err("utf8"); }
+    Ok(data)
+}
+
+pub fn commands(input: &mut Stdin) -> Option<String> {
+    let mut data = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = input.read(&mut buf).ok()?;
+        if n == 0 { break; }
+        if data.len() + n > 1048576 { return None; }
+        data.extend_from_slice(&buf[..n]);
+    }
+    String::from_utf8(data).ok()
+}
+
+use crate::chunks::Store;
+use crate::errors::{Fault, syntax};
+use crate::index::Index;
+use crate::views::Reader;
+
+// Stream the current root directly to an exclusive descriptor. A late
+// write or sync failure leaves that new file for the caller to inspect.
+// Reopening by name to clean up could remove a different file.
+pub fn save(
+    dest: &mut Directory,
+    index: &Index,
+    store: &Store,
+    words: &[&str],
+) -> Result<String, Fault> {
+    if words.len() != 2 { return Err(syntax(0)); }
+    if !basename(words[1]) { return Err(Fault { reason: "name", at: 1 }); }
+    let mut file = match dest.create_new(words[1]) {
+        Ok(file) => file,
+        Err(errno) => return Err(Fault { reason: "create", at: errno as usize }),
+    };
+    let mut written = 0;
+    for block in &index.blocks {
+        for piece in &block.body.items {
+            let bytes = store.lend(piece.span);
+            if file.write_all(bytes).is_err() {
+                return Err(Fault { reason: "write", at: written });
+            }
+            written += bytes.len();
+        }
+    }
+    if file.sync().is_err() { return Err(Fault { reason: "sync", at: written }); }
+    if dest.sync().is_err() { return Err(Fault { reason: "directory", at: written }); }
+    Ok(written.to_string())
+}

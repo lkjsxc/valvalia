@@ -1,0 +1,24 @@
+use crate::chunks::Store;
+use crate::index::Index;
+use crate::utf8;
+
+pub struct Invalid {
+    pub at: usize,
+}
+
+pub fn boundary(index: &Index, store: &Store, at: usize) -> Result<(), Invalid> {
+    if at > index.total.bytes { return Err(Invalid { at }); }
+    if at > 0 && at < index.total.bytes {
+        let b = index.byte(store, at);
+        if utf8::continuation(b) || (b == 10 && index.byte(store, at - 1) == 13) {
+            return Err(Invalid { at });
+        }
+    }
+    Ok(())
+}
+
+pub fn locate(index: &Index, store: &Store, at: usize) -> Result<(usize, usize), Invalid> {
+    boundary(index, store, at)?;
+    let sum = index.prefix(store, at);
+    Ok((sum.lines, sum.column))
+}

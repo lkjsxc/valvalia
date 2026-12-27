@@ -1,0 +1,142 @@
+# Piece Text
+
+From the repository root, set `VALVALIA_COMPILER` to an absolute compiler path.
+
+```sh
+p=examples/programs/piecetext
+mkdir -p target
+out=$(mktemp -d target/piece.XXXXXX)
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
+  --grant source="$p/fixtures" --grant dest="$out" --grant input --grant out <"$p/demo.txt"
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 4
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 4
+```
+
+The first stdin line names a regular UTF-8 file in the read directory. Keep the
+output directory separate. Each subsequent line is one whitespace-delimited
+command. The script is at most 1 MiB and execution stops after 256 commands.
+The file may hold 65,536 bytes. Coordinates are zero-based decimal. Offsets
+inside a scalar or CRLF and columns inside a surrogate pair are invalid.
+
+- `pos byte` gives the line and UTF-16 column. `at line column` reverses it.
+- `starts` lists byte offsets, including a final empty line after a break.
+- `select start end [start end ...]` returns half-open byte ranges as
+  comma-separated x-prefixed hex. A single selection command may request up
+  to 1 MiB in total including repeated ranges. `export` selects everything.
+- `stats` reports bytes, scalars, logical breaks, pieces and blocks.
+
+Responses begin with `ok` or `err`. A failed query names the operation,
+reason and offending number. Input preserves original bytes including NUL.
+
+## Piece edits
+
+- `edit start end xHEX` replaces a half-open range and returns the new byte
+  count. Use equal offsets to insert and `x` to delete. All literals are
+  valid UTF-8 encoded as hex pairs. The retained insertion pool is 128 KiB.
+- `find xHEX [low high]` lists overlapping byte starts in order, or `-`.
+  A window keeps only hits contained in that range. Empty patterns fail.
+  Search is byte-literal, so it can identify just the LF of a CRLF, even
+  though that hit cannot be used alone as an edit range.
+
+The index packs up to 16 pieces per block. It binary-searches cumulative
+byte offsets and composes cached summaries with one partial piece for a
+position. Edits rebuild the block directory from retained descriptors,
+coalescing adjacent ranges from the same source. Full blocks can be shared
+by reference across revisions. Their cumulative prefixes are local to each
+root. Splits and merges copy at most 24 descriptors at a time. A multi-block
+root has at least eight pieces per block. Only changed fragments need
+scanning. Inverse positions use a temporary map built from the pieces.
+Search carries its matched prefix across every fragment boundary.
+
+## Transactions and diagnostics
+
+- `batch start end xHEX [start end xHEX ...]` uses coordinates in the current
+  snapshot. Triples can arrive in any order. Ranges may touch but cannot
+  overlap or share a start. Validation precedes publication and pool use.
+- `replace xPATTERN xREPLACEMENT` takes leftmost nonoverlapping matches from
+  one frozen search. Zero matches leave the revision unchanged. Both commands
+  return the final byte count.
+- `mark name byte L byte R` sets or replaces a directed selection. Each endpoint
+  can use either affinity. Names use 1–64 ASCII letters, digits, underscores
+  or hyphens. `unmark name` removes it. Both return a new revision ID.
+- `marks` lists name, base and tip in creation order. `resolve name` returns
+  base and tip as line and UTF-16 column pairs followed by the selected bytes
+  in document order as x-prefixed hex.
+- `undo` and `redo childID` return the restored revision ID. `children`
+  lists immediate redo choices. Empty lists of children or marks use `-`.
+  `tree` returns the current ID and the parent IDs in revision order.
+  Root 0 has parent 0. Each successful batch creates a single child.
+
+At an insertion, L stays before the new text and R moves after it. Endpoints
+inside a removed interval (including its start) collapse to its start before
+applying insertion affinity. An endpoint at the old end follows the replacement.
+When two edits touch, the second controls affinity at their shared edge. If
+the result would bisect CRLF, L moves before CR and R after LF.
+
+## Editor coordinates
+
+- `line n` returns start byte, end before the break, next start (or EOF),
+  UTF-16 content length, content hex and break hex. A missing break is `x`.
+- `mark16 name line column L line column R` uses the same affinity rules as
+  `mark`. `batch16` accepts one or more groups of
+  `startLine startColumn endLine endColumn xHEX` in snapshot coordinates.
+- `type xHEX` replaces all named selections in one transaction. Empty
+  selections act as carets. Missing, overlapping or duplicate ranges fail.
+- `find16` takes the same literal and optional byte window as `find` and
+  returns comma-separated `line:column-line:column` ranges. A hit ending or
+  starting inside CRLF fails the whole conversion.
+
+## Storage and saving
+
+- `compact` returns the new piece count. It copies a fragmented live root to
+  one frozen chunk and checks its ranges against the old layout. It preserves
+  revision IDs, marks and redo choices. Empty and single-piece roots stay put.
+- `storage` reports retained insertion bytes, compacted bytes, total chunks,
+  roots and revisions. Compaction does not reclaim the insertion pool. Old
+  snapshots can reference removed text. Each compaction adds at most one
+  document of storage, bounded by the command count.
+- `shared` counts live block bodies held by more than one retained root.
+- `walk` checks each live fragment and prefix and returns bytes, scalars and
+  breaks. `audit` also checks retained roots, pool accounting, history edges
+  and anchor boundaries. It returns the revision count.
+- `save basename` creates a new regular file in the output directory and
+  returns its byte length after file and directory sync. It refuses path
+  components and existing names. A late write or sync error can leave a new
+  partial file. The program leaves that name alone. An existing destination
+  is never truncated.
+
+The `source` grant is a ReadDirectory for stable inputs. `dest` is a separate
+Directory for new files. `input` and `out` carry the command stream and replies.
+Only the file module and entry point use these capabilities. No normalization,
+BOM stripping or newline rewriting takes place. CR, LF and CRLF are preserved.
+
+## Copied source example
+
+[The recorded batch](source.txt) edits two ranges of [hello.vva](fixtures/hello.vva),
+an unchanged copy of [examples/hello.vva](../../hello.vva) at 87425776e
+under the repository's [Apache 2.0 licence](../../../LICENSE). It resolves a
+diagnostic, saves the compacted result and undoes the batch in one step.
+Run from the repository root with the compiler variable set as above.
+
+```sh
+p=examples/programs/piecetext
+mkdir -p target
+saved=$(mktemp -d target/saved.XXXXXX)
+fresh=$(mktemp -d target/reopen.XXXXXX)
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
+  --grant source="$p/fixtures" --grant dest="$saved" --grant input --grant out <"$p/source.txt"
+printf 'edited.vva\nline 2\nexport\n' | \
+  nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
+    --grant source="$saved" --grant dest="$fresh" --grant input --grant out
+```
+
+## Checks
+
+[check.py](check.py) keeps compiler- and source-keyed valvalia IR under
+`target/piecetext`. It checks each script against a whole-string Python model,
+including every tiny-sample position, all history branches in the fixtures,
+a seeded edit trace and a save followed by a fresh read grant. The negative
+controls change only the cross-piece CRLF correction in a scratch copy and
+pass a literal length one byte beyond a fixed array to the same contracted
+helper used for piece slices. `--through 1`, `2`, `3` and `4` select cumulative
+reading, editing, history and storage checks.

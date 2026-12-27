@@ -1,0 +1,159 @@
+// One short-lived translation table for a batch from an editor integration.
+// Each scalar boundary has a byte offset and a UTF-16 column. Line records
+// index slices in the boundary array. CRLF has no interior entry.
+use crate::chunks::Store;
+use crate::index::Index;
+use crate::positions::Invalid;
+use crate::utf8;
+use crate::views::Reader;
+
+#[derive(Clone, Copy)]
+struct Boundary {
+    offset: usize,
+    column: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Line {
+    pub start: usize,
+    pub end: usize,
+    pub next: usize,
+    pub units: usize,
+    first: usize,
+    last: usize,
+}
+
+pub struct Map {
+    lines: Vec<Line>,
+    boundaries: Vec<Boundary>,
+}
+
+struct Scanner {
+    lines: Vec<Line>,
+    boundaries: Vec<Boundary>,
+    start: usize,
+    first: usize,
+    column: usize,
+    at: usize,
+    cr: bool,
+}
+
+impl Scanner {
+    fn finish_line(&mut self, end: usize) {
+        let last = self.boundaries.len();
+        self.boundaries.push(Boundary { offset: end, column: self.column });
+        self.lines.push(Line {
+            start: self.start,
+            end,
+            next: self.at,
+            units: self.column,
+            first: self.first,
+            last,
+        });
+        self.first = last + 1;
+        self.start = self.at;
+        self.column = 0;
+    }
+
+    fn feed(&mut self, byte: u8) {
+        if self.cr {
+            self.cr = false;
+            let end = self.at - 1;
+            if byte == 10 {
+                self.at += 1;
+                self.finish_line(end);
+                return;
+            }
+            self.finish_line(end);
+        }
+        let offset = self.at;
+        self.at += 1;
+        if byte == 13 {
+            self.cr = true;
+        } else if byte == 10 {
+            self.finish_line(offset);
+        } else if !utf8::continuation(byte) {
+            self.boundaries.push(Boundary { offset, column: self.column });
+            self.column += utf8::units(byte);
+        }
+    }
+}
+
+pub fn build(index: &Index, store: &Store) -> Map {
+    let mut scanner = Scanner {
+        lines: Vec::with_capacity(index.total.lines + 1),
+        boundaries: Vec::with_capacity(index.total.scalars + 1),
+        start: 0,
+        first: 0,
+        column: 0,
+        at: 0,
+        cr: false,
+    };
+    for block in &index.blocks {
+        for piece in &block.body.items {
+            for byte in store.lend(piece.span) {
+                scanner.feed(*byte);
+            }
+        }
+    }
+    let end = scanner.at;
+    if scanner.cr { scanner.finish_line(end - 1); }
+    scanner.finish_line(end);
+    Map { lines: scanner.lines, boundaries: scanner.boundaries }
+}
+
+impl Map {
+    pub fn line(&self, number: usize) -> Result<Line, Invalid> {
+        if number >= self.lines.len() { return Err(Invalid { at: number }); }
+        Ok(self.lines[number])
+    }
+
+    pub fn offset(&self, number: usize, column: usize) -> Result<usize, Invalid> {
+        let line = self.line(number)?;
+        let mut lo = line.first;
+        let mut hi = line.last + 1;
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let point = self.boundaries[mid];
+            if point.column == column { return Ok(point.offset); }
+            if point.column < column {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        Err(Invalid { at: column })
+    }
+
+    pub fn starts(&self) -> Vec<usize> {
+        self.lines.iter().map(|line| line.start).collect()
+    }
+
+    pub fn locate(&self, offset: usize) -> Result<(usize, usize), Invalid> {
+        let mut lo = 0;
+        let mut hi = self.lines.len();
+        while lo + 1 < hi {
+            let mid = (lo + hi) / 2;
+            if self.lines[mid].start <= offset {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let number = lo;
+        let line = self.lines[number];
+        lo = line.first;
+        hi = line.last + 1;
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let point = self.boundaries[mid];
+            if point.offset == offset { return Ok((number, point.column)); }
+            if point.offset < offset {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        Err(Invalid { at: offset })
+    }
+}

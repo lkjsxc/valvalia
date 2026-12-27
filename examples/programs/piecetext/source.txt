@@ -1,0 +1,12 @@
+hello.vva
+mark greeting 89 L 108 R
+batch 100 108 x76c3a96e7573 89 94 x48c3a96c6c6f
+resolve greeting
+walk
+compact
+audit
+save edited.vva
+undo
+resolve greeting
+redo 2
+export

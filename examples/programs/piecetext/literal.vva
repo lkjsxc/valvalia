@@ -1,0 +1,28 @@
+use crate::errors::{Fault, syntax};
+use crate::utf8;
+
+fn nibble(b: u8, field: usize) -> Result<u8, Fault> {
+    match b {
+        48..=57 => Ok(b - 48),
+        97..=102 => Ok(b - 87),
+        65..=70 => Ok(b - 55),
+        _ => Err(syntax(field)),
+    }
+}
+
+// Hex keeps CR, LF, NUL, whitespace and empty replacements unambiguous.
+pub fn decode(words: &[&str], field: usize) -> Result<Vec<u8>, Fault> {
+    if field >= words.len() { return Err(syntax(field)); }
+    let raw = words[field].as_bytes();
+    if raw.len() % 2 == 0 || raw[0] != 120 { return Err(syntax(field)); }
+    let mut data = Vec::with_capacity(raw.len() / 2);
+    let mut i = 1;
+    while i < raw.len() {
+        let hi = nibble(raw[i], field)?;
+        let lo = nibble(raw[i + 1], field)?;
+        data.push(hi * 16 + lo);
+        i += 2;
+    }
+    if !utf8::valid(&data) { return Err(Fault { reason: "utf8", at: field }); }
+    Ok(data)
+}
