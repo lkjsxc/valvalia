@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 48` with `--stage N`. Each stage includes the three frozen
+replace `--through 49` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 48
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 49
 done
 ```
 
@@ -737,9 +737,12 @@ Stage 46 grows seed 422030 from three to thirty rows. Each triple contains
 two separate campaigns tied on score and an exact retry. Each answer
 contains all input assignments and the stable unique league. The checker
 uses Linux wait4 on the interpreter running checked IR or on the native
-executable. It records wall seconds and peak KiB for three launches after
+executable. It records wall seconds for three launches after
 one warmup, including process startup and I/O. IR preparation is outside
 the timer. Native build is measured separately. Width is one.
+A further checked run under GNU `/usr/bin/time -f %M` records peak KiB
+without inheriting the Python driver’s memory at fork. A reading of zero
+means the host did not report a measurable peak.
 
 Stage 47 adds a clock grant to a private [timed loop](fixtures/phases.vva)
 over the thirty rows. It measures decode, replay, slot lookup and ranking
@@ -751,3 +754,8 @@ Stage 48 [clones four cells](fixtures/clone.vva) 1200 times per batch
 with clock and out. Removing the vector constructor makes a fixed array.
 Both versions must give the same sum and final cells in every batch.
 The clock includes clone, update, accumulation and replacement.
+
+Stage 49 repeats all four intervals at 10×, then adds one wait for
+both robots at the start of every attempt. Compare the product with
+a private four-cell array variant for both shapes. Only this test
+specializes the overlay. Real caves have 2 to 100 cells.

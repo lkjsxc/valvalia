@@ -267,6 +267,7 @@ CASES = {
     46: ("scale",),
     47: ("phases",),
     48: ("reduction",),
+    49: ("overlay",),
 }
 SAMPLE = ("rescue/no-mission", "rescue/demo-start", "rescue/limit40")
 
@@ -286,7 +287,8 @@ def selection():
         partners history audit edits challenges full_season races journal slices policies duet
         segments writers recovery exchange league brackets transfers""".split()
     continuation = """selection sync_errors interrupted_delivery ranked_pages roster expansion
-        turn_errors shared_search sealed_scores spend_checks rejoin rebuild award origins lost_reply views windows branch_loans frames batches split_replay scale phases reduction""".split()
+        turn_errors shared_search sealed_scores spend_checks rejoin rebuild award
+        origins lost_reply views windows branch_loans frames batches split_replay scale phases reduction overlay""".split()
     inventory = SAMPLE + tuple(legacy + continuation)
     account(inventory, selected(max(CASES), True))
     assert list(CASES) == list(range(1, max(CASES) + 1))
@@ -423,6 +425,9 @@ def execute(stage, name, engine):
     elif name == "reduction":
         from measure_check import reduction
         reduction(*common, invoke)
+    elif name == "overlay":
+        from measure_check import overlay
+        overlay(*common, invoke)
     elif name == "selection":
         selection()
     else:
