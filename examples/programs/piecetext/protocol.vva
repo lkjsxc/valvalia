@@ -75,13 +75,14 @@ pub fn query(index: &Index, store: &Store, words: &[&str]) -> Result<String, Fau
             Ok(format!("{line} {column}"))
         }
         "at" if n == 3 => {
-            let at = crate::coordinates::build(index, store).offset(number(words, 1)?, number(words, 2)?)?;
+            let at = positions::offset(index, store, number(words, 1)?, number(words, 2)?)?;
             Ok(at.to_string())
         }
         "line" if n == 2 => crate::integration::line(index, store, number(words, 1)?),
         "starts" if n == 1 => Ok(list(&crate::coordinates::build(index, store).starts())),
         "select" if n >= 3 && n % 2 == 1 => selected(index, store, words),
         "export" if n == 1 => selected(index, store, words),
+        "rescored" if n == 1 => Ok(index.rescored.to_string()),
         "stats" if n == 1 => {
             let sum = index.total;
             Ok(format!("{} {} {} {} {}", sum.bytes, sum.scalars, sum.lines, index.count, index.blocks.len()))

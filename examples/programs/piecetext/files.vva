@@ -6,7 +6,7 @@ pub fn basename(name: &str) -> bool {
         !name.as_bytes().contains(&47u8) && !name.as_bytes().contains(&0u8)
 }
 
-pub fn load(source: &mut ReadDirectory, name: &str) -> Result<Vec<u8>, &'static str> {
+pub fn load(source: &mut ReadDirectory, name: &str) -> Result<Vec<Vec<u8>>, &'static str> {
     if !basename(name) { return Err("name"); }
     let mut file = match source.open(name) {
         Ok(file) => file,
@@ -14,16 +14,33 @@ pub fn load(source: &mut ReadDirectory, name: &str) -> Result<Vec<u8>, &'static 
     };
     let mut data = Vec::new();
     let mut buf = [0u8; 4096];
+    let mut total = 0;
+    let mut used = 0;
     loop {
-        let n = match file.read(&mut buf) {
+        let n = match file.read(&mut buf[used..]) {
             Ok(n) => n,
             Err(_) => return Err("read"),
         };
-        if n == 0 { break; }
-        if data.len() + n > DOCUMENT { return Err("size"); }
-        data.extend_from_slice(&buf[..n]);
+        total += n;
+        if total > DOCUMENT { return Err("size"); }
+        used += n;
+        if n == 0 {
+            if !utf8::valid(&buf[..used]) { return Err("utf8"); }
+            if used > 0 || data.is_empty() { data.push(buf[..used].to_vec()); }
+            break;
+        }
+        if used < buf.len() { continue; }
+        // At most three trailing bytes can be an incomplete scalar.
+        let mut cut = used;
+        if !utf8::valid(&buf[..used]) {
+            cut -= 1;
+            while used - cut < 4 && utf8::continuation(buf[cut]) { cut -= 1; }
+            if used - cut > 3 || !utf8::valid(&buf[..cut]) { return Err("utf8"); }
+        }
+        data.push(buf[..cut].to_vec());
+        used -= cut;
+        for i in 0..used { buf[i] = buf[cut + i]; }
     }
-    if !utf8::valid(&data) { return Err("utf8"); }
     Ok(data)
 }
 

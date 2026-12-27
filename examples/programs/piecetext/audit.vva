@@ -100,7 +100,7 @@ fn storage(store: &Store) -> Result<(), Fault> {
         if bytes.len() > DOCUMENT || !utf8::valid(bytes) {
             return Err(fault("chunk", i));
         }
-        if i > 0 {
+        if i >= store.originals {
             if store.kinds[i] {
                 packed += bytes.len();
             } else {

@@ -15,7 +15,7 @@ COMPILER = Path(os.environ["VALVALIA_COMPILER"]).resolve()
 
 def invoke(*args, data=b"", success=True):
     command = ["nice", "-n", "19", "ionice", "-c", "3", COMPILER, *args]
-    proc = subprocess.run(command, input=data, capture_output=True, timeout=55)
+    proc = subprocess.run(command, input=data, capture_output=True, timeout=220)
     if (proc.returncode == 0) != success:
         raise AssertionError((command, proc.returncode, proc.stdout[-500:], proc.stderr[-3000:]))
     return (proc.stdout if success else proc.stdout + proc.stderr).decode()
@@ -350,10 +350,40 @@ class Suite:
         s.inspect()
         self.case("a\rb", s)
         s = Session("a" * 65536)
-        s.reject("edit 0 0 x61", "size", 65537)
-        s.add("stats", "65536 65536 0 1 1")
+        s.add("edit 0 0 x61", 65537)
+        s.add("undo", 0)
+        s.add("stats", "65536 65536 0 16 1")
         s.reject("select" + " 0 65536" * 17, "selection", 17 * 65536)
         self.case(s.text, s)
+
+    def large(self):
+        s = Session("b" * 65537)
+        s.add("stats", "65537 65537 0 17 2")
+        self.case(s.text, s)
+        # The CR ends a full block and the scalar straddles a physical read.
+        raw = bytearray(b"a" * 131072)
+        raw[65535:65537] = b"\r\n"
+        raw[69630:69634] = "😀".encode()
+        initial = raw.decode()
+        s = Session(initial)
+        s.add("stats", "131072 131069 1 33 3")
+        s.reject("edit 0 0 x61", "size", 131073)
+        s.add("edit 72000 72001 x62", 131072)
+        s.add("shared", 1)
+        s.add("rescored", 2)
+        s.reject("pos 65536", "position", 65536)
+        s.reject("pos 69631", "position", 69631)
+        s.reject("at 1 4094", "position", 4094)
+        raw[72000] = 98
+        seams = [*range(4096, 65536, 4096), 65535, 65537, 69630, 69634,
+                 *range(73726, len(raw), 4096), 72000, 72001, len(raw)]
+        for offset in seams:
+            parts = raw[:offset].decode().split("\r\n")
+            line = len(parts) - 1
+            column = len(parts[-1].encode("utf-16-le")) // 2
+            s.add(f"pos {offset}", f"{line} {column}")
+            s.add(f"at {line} {column}", offset)
+        self.case(initial, s)
 
     def changes(self):
         initial = "a😀bcde\rZ\n"
@@ -617,7 +647,7 @@ class Suite:
         dest = self.root / "unused"
         dest.mkdir()
         (source / "bad").write_bytes(b"\xed\xa0\x80")
-        (source / "large").write_bytes(b"b" * 65537)
+        (source / "large").write_bytes(b"b" * 131073)
         (source / "dir").mkdir()
         for name, reason in [("bad", "utf8"), ("dir", "open"), ("large", "size"), ("../bad", "name")]:
             self.run(source, dest, (name + "\n").encode(), ["err " + reason])
@@ -626,7 +656,7 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
     args = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as temp:
@@ -647,7 +677,9 @@ def main():
             suite.save()
             suite.examples()
             suite.limits()
-        print(f"PASS {args.engine} through {args.through}: {suite.runs} sessions, {suite.rows} replies")
+        if args.through >= 5:
+            suite.large()
+        print(f"PASS {args.engine} through {args.through}: {suite.runs} sessions, {suite.rows} replies, complete 1..{args.through}")
 
 
 if __name__ == "__main__":

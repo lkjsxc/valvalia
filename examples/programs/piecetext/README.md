@@ -15,7 +15,7 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 4
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
 output directory separate. Each subsequent line is one whitespace-delimited
 command. The script is at most 1 MiB and execution stops after 256 commands.
-The file may hold 65,536 bytes. Coordinates are zero-based decimal. Offsets
+The file may hold 131,072 bytes. Coordinates are zero-based decimal. Offsets
 inside a scalar or CRLF and columns inside a surrogate pair are invalid.
 
 - `pos byte` gives the line and UTF-16 column. `at line column` reverses it.
@@ -45,7 +45,11 @@ coalescing adjacent ranges from the same source. Full blocks can be shared
 by reference across revisions. Their cumulative prefixes are local to each
 root. Splits and merges copy at most 24 descriptors at a time. A multi-block
 root has at least eight pieces per block. Only changed fragments need
-scanning. Inverse positions use a temporary map built from the pieces.
+scanning. Regular file reads keep chunks of at most 4096 bytes and
+carry incomplete scalars to the next chunk. `at` binary-searches the line and
+UTF-16 prefix at each block and skips whole pieces before scanning the final
+fragment. Bulk coordinate conversions still share a temporary map. `rescored`
+counts block summaries constructed for this root, excluding shared blocks.
 Search carries its matched prefix across every fragment boundary.
 
 ## Transactions and diagnostics
@@ -139,4 +143,4 @@ a seeded edit trace and a save followed by a fresh read grant. The negative
 controls change only the cross-piece CRLF correction in a scratch copy and
 pass a literal length one byte beyond a fixed array to the same contracted
 helper used for piece slices. `--through 1`, `2`, `3` and `4` select cumulative
-reading, editing, history and storage checks.
+reading, editing, history and storage checks. Stage 5 checks larger files and chunk seams.
