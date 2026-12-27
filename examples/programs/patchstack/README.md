@@ -17,8 +17,8 @@ transfers the suffix, materializes an offline tree and audits the copy.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 24
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 24
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 25
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 25
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -341,7 +341,7 @@ a functioning filesystem. They make no prediction about power loss.
   history only after comparing metadata and every referenced body under
   lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–24 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–25 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
@@ -508,3 +508,17 @@ Tree Image page and name restrictions apply. Stage 24 uses the pinned peer
 to save a snapshot, change live data, restore, reopen and extract it. After
 a one-byte working copy change, the inverse from audit restores the archive
 as a new revision. The original read grant receives no writes.
+
+### Restartable picks (25)
+
+Send "series BRANCH BASE NAME SOURCE ..." and LF with 1–16 distinct
+nonroot revision IDs and a component of at most 45 bytes as NAME.
+Reserve NAME-1 through NAME-16 as action IDs for this plan. Inspect the
+returned step and submit its exact bytes as a separate ordinary action
+(or prefix with preview and LF). Repeat the unchanged series request.
+A completed series returns "complete COUNT FINAL_REV" and LF. The
+receipts in history and in bundles contain the entire plan. Reusing the
+name for a changed plan, skipping a step, moving the unfinished target
+or failing the ordinary edit preconditions prevents advancement. Each
+successful pick remains committed if a later step fails. Retry lost
+replies with the same step bytes or query the plan after reopening.

@@ -31,7 +31,7 @@ pub fn retry(history: &History, id: &str, request: &[u8])
 }
 
 pub fn mutation(name: &str) -> bool {
-    name == "merge" || name == "resolve" || name == "apply" || name == "apply-set" || name == "commit" || name == "guarded" || name == "pick" || name == "revert" || name == "fork"
+    name == "merge" || name == "resolve" || name == "apply" || name == "apply-set" || name == "commit" || name == "guarded" || name == "pick" || name == "step" || name == "revert" || name == "fork"
 }
 
 fn fork(history: &mut History, parent: usize, name: &str) -> Result<(), Fault> {
@@ -74,7 +74,7 @@ fn produce(history: &History, head: &[String], parent: usize, request: &[u8], po
             return Err(at("root", 0));
         }
         let original = &history.revisions[source];
-        if head[0] == "pick" {
+        if head[0] == "pick" || head[0] == "step" {
             original.edits.clone()
         } else {
             original.inverse.clone()
@@ -108,6 +108,9 @@ pub fn advance(history: &mut History, request: &[u8]) -> Result<(), Fault> {
         if head.len() != 4 {
             return Err(at("command", 0));
         }
+    } else if head[0] == "step" {
+        if head.len() != 5 { return Err(at("command", 0)); }
+        crate::series::verify(history, request, pos)?;
     } else if head[0] == "merge" || head[0] == "resolve" {
         if head.len() != 6 || (head[0] == "merge" && pos != request.len()) {
             return Err(at("command", 0));

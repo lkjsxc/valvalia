@@ -73,3 +73,11 @@ printf 'bases 5 1\n' | run_stack imported > "$work/bases"
 printf 'bases 1\n1\n' | cmp - "$work/bases"
 printf 'patchset 0 3\n' | run_stack imported > "$work/selected"
 grep -qx 'new file mode 100644' "$work/selected"
+printf 'fork main 1 sandbox review\n' | run_stack imported | grep -qx 'forked review 1'
+printf 'series review 1 selected 2 6\n' | run_stack imported > "$work/step"
+run_stack imported < "$work/step" | grep -qx 'written 7'
+printf 'series review 1 selected 2 6\n' | run_stack imported > "$work/step"
+run_stack imported < "$work/step" | grep -qx 'written 8'
+printf 'series review 1 selected 2 6\n' | run_stack imported | grep -qx 'complete 2 8'
+printf 'export 8\n' | run_stack imported > "$work/reviewed"
+printf 'export 6\n' | run_stack imported | cmp - "$work/reviewed"

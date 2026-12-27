@@ -1768,11 +1768,63 @@ class Test:
         self.close()
         self.source = self.root / "source"
 
+    def stage25(self):
+        import recovery
+        model = Oracle(self, {})
+        model.fork("branch", "work")
+        patches = [record("create", "a", new=b"A"), record("create", "b"),
+                   record("splice", "a", b"A", b"B")]
+        trees = [{"a": b"A"}, {"a": b"A", "b": b""}, {"a": b"B", "b": b""}]
+        for i, (tree, patch) in enumerate(zip(trees, patches)):
+            model.change(str(i), "main", tree, patch)
+        plan = b"series work 0 review 1 2 3\n"
+        first = b"step work 0 review-1 1\n" + plan
+        self.expect(plan, first)
+        before = walk(self.store)
+        self.expect(plan.replace(b"2 3", b"2 2"), b"error source 2\n")
+        self.expect(b"series work 0 x" + b" 1" * 17 + b"\n", b"error series 0\n")
+        self.expect(first.replace(b"-1 ", b"-2 "), b"error series-step 0\n")
+        assert walk(self.store) == before
+        self.close()
+        cuts = self.root / "cuts"
+        original = self.ir
+        self.ir = emit(cuts) if cuts.exists() else recovery.instrument(HERE, cuts, emit)
+        recovery.interrupt(self, "durable", first)
+        self.ir = original
+        model.derived("review-1", "work", first, trees[0], patches[0], 1)
+        model.reopened()
+        self.expect(plan.replace(b"2 3", b"3 2"), b"error series-conflict 1\n")
+        model.change("later", "main", trees[2] | {"later": b""}, record("create", "later"))
+        second = b"step work 4 review-2 2\n" + plan
+        self.expect(plan, second)
+        model.derived("review-2", "work", second, trees[1], patches[1], 2)
+        self.close()
+        prefix = model.bundle()
+        third = b"step work 6 review-3 3\n" + plan
+        self.expect(plan, third)
+        model.change("drift", "work", trees[1] | {"c": b""}, record("create", "c"))
+        self.close()
+        before = walk(self.store)
+        self.expect(plan, b"error stale 7\n")
+        self.expect(third, b"error stale 7\n")
+        assert walk(self.store) == before
+        self.close()
+        self.reset()
+        self.expect(b"import\n" + prefix, b"verified 7 2 7\n")
+        self.expect(plan, third)
+        self.expect(third, b"written 7\n")
+        self.close()
+        self.expect(plan, b"complete 3 7\n")
+        self.expect(first, b"written 4\n")
+        self.expect(third, b"written 7\n")
+        self.expect(b"export 7\n", archive(trees[-1]))
+        self.expect(b"inverse 7\n", record("splice", "a", b"B", b"A"))
+
 
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 25), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 26), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")
