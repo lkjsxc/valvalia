@@ -543,3 +543,8 @@ to export Row Query at `394a50339cc6136dc472e6f3316dfa807c227b21` with
 LICENSE and NOTICE, copy [Groups](groups.vva) unchanged and run the
 [second entry](peer/movements.vva) with input and out. The adapter
 expects the test subset of simple keys and non-null quantities.
+
+`TOLERANCE,jan,3` installs or replaces one of twelve stream-local rules.
+`ASSESS,jan,A1:C3,PLAN!A1:B2` counts blocked differences. Numeric
+differences up to and including the period tolerance pass. Missing,
+unrepresentable or unmatched blank values block.

@@ -1870,6 +1870,13 @@ def shared_groups(ir, engine):
                                                    "--grant", "input", "--grant", "out", data=data))
         return count
 
+def period_rules(ir, engine):
+    request = ("IMPORT,1\nA,-2,,A,1\nTOLERANCE,jan,2\nTOLERANCE,feb,3\n"
+               "ASSESS,jan,A1:C1,D1:E1\nASSESS,feb,A1:C1,D1:E1\n"
+               "TOLERANCE,jan,-1\nASSESS,jan,A1:C1,D1:E1\n")
+    return compare(ir, engine, [(request, "OK,0\nPERIODS,1\nPERIODS,2\nBLOCKED,1\nBLOCKED,0\n"
+                                          "ERR,TOLERANCE\nBLOCKED,1\n")])
+
 # Case IDs are the original generator name and one-based yield number.
 # Freeze the old population independently of the generators' current lengths.
 GENERATORS = [
@@ -1928,8 +1935,9 @@ CONTROLS = [
     (31, opening),
     (32, range_delta),
     (33, shared_groups),
+    (34, period_rules),
 ]
-LAST = 33
+LAST = 34
 
 
 def batches(stages, focused):

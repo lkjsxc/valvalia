@@ -215,6 +215,7 @@ fn dispatch(book: &mut Book, journal: &mut snapshot::Journal, lines: &mut stream
 }
 
 fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Result<(), String> {
+    let mut periods = Vec::new();
     let mut months = Vec::new();
     let mut rules = Vec::new();
     let mut lines = stream::start();
@@ -253,6 +254,12 @@ fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Resu
             }
             "MOVEMENTS" => {
                 out = match reconcile::movements(&book, &args[1..]) {
+                    Ok(data) => data,
+                    Err(reason) => format!("ERR,{}\n", reason),
+                };
+            }
+            "TOLERANCE" | "ASSESS" if args.len() == (if args[0] == "ASSESS" { 4 } else { 3 }) => {
+                out = match exceptions::audit(&book, &mut periods, &args) {
                     Ok(data) => data,
                     Err(reason) => format!("ERR,{}\n", reason),
                 };

@@ -102,3 +102,37 @@ pub fn run(book: &Book, rules: &mut Vec<Rule>, args: &[String]) -> Result<String
     }
     Ok(data)
 }
+
+pub struct PeriodRule {
+    period: String,
+    test: Box<dyn Fn(i64, i64) -> bool>,
+}
+
+fn tolerance(limit: i64) -> Box<dyn Fn(i64, i64) -> bool> {
+    Box::new(move |actual, declared| distance(actual, declared).is_some_and(|n| n <= limit))
+}
+
+pub fn audit(book: &Book, rules: &mut Vec<PeriodRule>, args: &[String]) -> Result<String, String> {
+    let index = rules.iter().position(|r| r.period == args[1]);
+    if args[0] == "TOLERANCE" {
+        let n = args[2].parse::<i64>().map_err(|_| String::from("TOLERANCE"))?;
+        if n < 0 { return Err(String::from("TOLERANCE")); }
+        let rule = PeriodRule { period: args[1].clone(), test: tolerance(n) };
+        if let Some(i) = index { rules[i] = rule; }
+        else if rules.len() < 12 { rules.push(rule); }
+        else { return Err(String::from("RULE_LIMIT")); }
+        return Ok(format!("PERIODS,{}\n", rules.len()));
+    }
+    let rule = &rules[index.ok_or(String::from("PERIOD"))?];
+    let rows = reconcile::compare(book, &args[2], &args[3])?;
+    let mut blocked = 0usize;
+    for row in &rows {
+        if row.category == "EQUAL" { continue; }
+        let allowed = match (row.actual, row.declared) {
+            (Some(a), Some(b)) => (rule.test)(a, b),
+            _ => false,
+        };
+        if !allowed { blocked += 1; }
+    }
+    Ok(format!("BLOCKED,{}\n", blocked))
+}
