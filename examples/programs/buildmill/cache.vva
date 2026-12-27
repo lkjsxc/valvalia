@@ -39,3 +39,13 @@ pub fn exact_set(work: &mut Directory, current: u8, count: usize) -> bool {
     }
     true
 }
+
+// Detailed explanations are opt-in. Reopen just a mismatching record
+// under the writer lock, after the normal exact-key comparison.
+pub fn changed(work: &mut Directory, current: u8, spec: &Target,
+               key: &Key, expanded: bool) -> Option<usize> {
+    let path = format!("cache{}", current);
+    let mut dir = work.open_directory(path.as_str()).ok()?;
+    let bytes = read(&mut dir, spec.name.as_str(), MAX_RECORD)?;
+    crate::record::difference(key, &bytes, expanded)
+}

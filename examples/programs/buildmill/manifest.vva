@@ -11,6 +11,7 @@ pub struct Target {
 
 pub struct Manifest {
     pub dry: bool,
+    pub why: bool,
     pub goal: String,
     pub targets: Vec<Target>,
 }
@@ -94,8 +95,11 @@ pub fn parse(text: &str) -> Result<Manifest, Fault> {
     let mut rows = text.lines();
     let head = rows.next().ok_or(fault("command", 0))?;
     let mut words = head.split_ascii_whitespace();
-    let dry = match words.next() {
+    let mode = words.next();
+    let why = mode == Some("why");
+    let dry = match mode {
         Some("build") => false,
+        Some("why") => true,
         Some("dry") => true,
         _ => return Err(fault("command", 0)),
     };
@@ -113,5 +117,5 @@ pub fn parse(text: &str) -> Result<Manifest, Fault> {
         targets.push(target);
     }
     if targets.is_empty() { return Err(fault("empty", 0)); }
-    Ok(Manifest { dry, goal: goal.to_string(), targets })
+    Ok(Manifest { dry, why, goal: goal.to_string(), targets })
 }

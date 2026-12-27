@@ -60,20 +60,22 @@ struct Ready {
     id: usize,
     parts: Vec<Vec<u8>>,
     key: record::Key,
+    cause: String,
     cached: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 fn prepare(id: usize, node: &Node, src: &mut ReadDirectory, sources: &mut Snapshot,
            work: &mut Directory, current: u8, staged: &[Artifact],
            trace: &mut explain::Trace) -> Result<Ready, Fault> {
-    let (parts, dependencies) = if node.spec.kind == 4 {
-        let expanded = crate::expansion::expand(src, sources, node.inputs[0].identity, node.spec.line)?;
-        (vec![expanded.bytes], expanded.dependencies)
+    let (parts, dependencies, paths) = if node.spec.kind == 4 {
+        let expanded = crate::expansion::expand(src, sources, node.inputs[0].identity, node.spec.line, trace.why)?;
+        (vec![expanded.bytes], expanded.dependencies, expanded.paths)
     } else {
-        (collect(node, src, sources, staged)?, Vec::new())
+        (collect(node, src, sources, staged)?, Vec::new(), Vec::new())
     };
     let job = Local { spec: node.spec, parts: &parts };
     let key = record::key(&job, dependencies);
+    let mut cause = String::new();
     let cached = match cache::lookup(work, current, node.spec, &key) {
         Ok(result) => {
             trace.decision(node.spec.name.as_str(), "exact");
@@ -81,10 +83,17 @@ fn prepare(id: usize, node: &Node, src: &mut ReadDirectory, sources: &mut Snapsh
         }
         Err(reason) => {
             trace.decision(node.spec.name.as_str(), reason);
+            if trace.why && (reason == "inputs" || reason == "dependencies") {
+                let expanded = reason == "dependencies";
+                if let Some(index) = cache::changed(work, current, node.spec, &key, expanded) {
+                    cause = explain::cause(node, staged, &paths, index, expanded);
+                    trace.path(cause.as_str());
+                }
+            }
             None
         }
     };
-    Ok(Ready { id, parts, key, cached })
+    Ok(Ready { id, parts, key, cause, cached })
 }
 
 fn complete(item: Ready, node: &Node, result: Vec<u8>) -> Artifact {
@@ -97,7 +106,7 @@ fn complete(item: Ready, node: &Node, result: Vec<u8>) -> Artifact {
     };
     Artifact {
         id: item.id, name: node.spec.output.clone(), target: node.spec.name.clone(),
-        record: encoded, bytes,
+        record: encoded, bytes, cause: item.cause,
     }
 }
 
@@ -109,7 +118,7 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     let current = selected(work)?;
     let mut staged = Vec::new();
     let mut sources = snapshot();
-    let mut trace = explain::start(manifest.dry);
+    let mut trace = explain::start(manifest.dry, manifest.why);
     // Drain the longest ready prefix that fits. Later jobs stay queued
     // until their prerequisites have been accepted into staged.
     let mut index = 0usize;

@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 11
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 11
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 12
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 12
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -239,3 +239,15 @@ selected inputs. Send EOF or let the loop exit after eight ticks. The caller
 controls cadence and keeps inputs stable during each sample. A tick reports
 one normal build result. The loop recovers after missing sources. It rereads
 content even after an equal-size atomic replacement with unchanged mtime.
+
+## Incremental explanations
+
+Replace `build` by `why` for a dry run that also emits a path after each
+inputs or dependencies miss. Compare identity and bytes in declaration
+order, then follow the first changed target edge to its own first cause.
+Expansion paths follow the first visit from root to changed fragment.
+An unchanged prerequisite moved to a new position appears as `@NAME`.
+A removed trailing input is identified by its old zero-based index.
+A recipe, option or output-name change already has a direct reason.
+Detailed explanations reopen mismatching records under the writer lock.
+They never publish a generation.

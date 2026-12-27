@@ -327,6 +327,48 @@ class Suite:
         self.run(volumes, reasons={f"v{i}": "absent" for i in range(4)})
         self.run(volumes + "z excess copy - letter\n", error="source-total 5")
 
+    def explanations(self):
+        self.reset()
+        text = ("build *\na one expand - doc\nb two copy - @a\nc three copy - extra\n"
+                "top final join 2c @c @b\n")
+        self.put("doc", b"!include mid\n")
+        self.put("mid", b"!include leaf\n!include sibling\n")
+        self.put("leaf", b"A")
+        self.put("sibling", b"B")
+        self.put("extra", b"C")
+        self.run(text)
+
+        def why(manifest, want):
+            before = snapshot(self.work)
+            actual = command("run", self.program, "--engine", self.engine,
+                             "--grant", f"src={self.src}", "--grant", f"work={self.work}",
+                             "--grant", "input", "--grant", "out",
+                             data=manifest.replace("build", "why", 1).encode())
+            assert actual.decode() == want, (actual, want)
+            assert snapshot(self.work) == before
+            self.count += 1
+
+        self.put("leaf", b"D")
+        self.put("sibling", b"E")
+        path = "a -> doc -> mid -> leaf"
+        prefix = f"plan a dependencies\npath {path}\nplan b inputs\npath b -> {path}\n"
+        why(text, prefix + f"hit c exact\nplan top inputs\npath top -> b -> {path}\ngeneration 1\n")
+        self.put("extra", b"F")
+        why(text, prefix + "plan c inputs\npath c -> extra\nplan top inputs\n"
+                           "path top -> c -> extra\ngeneration 1\n")
+        self.run(text, reasons=dict(a="dependencies", b="inputs", c="inputs", top="inputs"))
+        warm = snapshot(self.active("files"))
+        hits = "hit a exact\nhit b exact\nhit c exact\n"
+        why(text, hits + "hit top exact\ngeneration 2\n")
+        why(text.replace("@c @b", "@b @c"), hits +
+            "plan top inputs\npath top -> @b\ngeneration 2\n")
+        why(text.replace("@c @b", "@c"), hits +
+            "plan top inputs\npath top -> removed[1]\ngeneration 2\n")
+        self.reset()
+        self.run(text)
+        assert snapshot(self.active("files")) == warm
+        self.reset()
+
     def watch(self):
         self.reset()
         text = "build *\nx out expand - root\n"
@@ -789,9 +831,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 12))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 13))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -799,6 +841,8 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 12:
+                suite.explanations()
             if args.through >= 11:
                 suite.watch()
             if args.through >= 10:
