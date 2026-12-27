@@ -74,13 +74,18 @@ impl History {
         let mut size = self.text().total.bytes;
         for edit in &changes { size = size - (edit.end - edit.start) + edit.data.len(); }
         self.capacity(size)?;
+        self.publish(store, changes);
+        Ok(())
+    }
+
+    // Both callers validate the full edit list and resulting live size.
+    pub fn publish(&mut self, store: &mut Store, changes: Vec<Edit>) {
         let map = anchors::shifts(&changes);
         let next = edits::apply(self.text(), store, changes);
         let marks = anchors::moved(&self.node().marks, &map, &next, store);
         let root = self.roots.len();
         self.roots.push(next);
         self.commit(root, marks);
-        Ok(())
     }
 
     pub fn capacity(&self, size: usize) -> Result<(), Fault> {

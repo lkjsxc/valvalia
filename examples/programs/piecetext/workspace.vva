@@ -62,7 +62,7 @@ impl Document {
 }
 
 impl Space {
-    fn total(&self) -> usize {
+    pub fn total(&self) -> usize {
         let mut bytes = 0;
         for doc in &self.docs { bytes += doc.size(); }
         bytes
@@ -144,6 +144,7 @@ impl Space {
     }
 
     pub fn request(&mut self, source: &mut ReadDirectory, dest: &mut Directory, w: &[&str]) -> Result<String, Fault> {
+        if w[0] == "multi" || w[0] == "wrap" { return crate::multi::execute(self, w); }
         let n = w.len();
         if w[0] == "persist" && n == 2 {
             let bytes = crate::archive::encode(self)?;

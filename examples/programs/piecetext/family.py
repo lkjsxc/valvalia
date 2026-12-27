@@ -295,3 +295,57 @@ def reclaim(suite, tree):
     d.add("tree", "3 0,-,-,0")
     d.add("audit", 2)
     suite.case(initial, d)
+
+
+def multi(suite, tree):
+    f = Family(tree, {"a": "a😀b\r\nz", "b": "éé", "c": ""})
+    for name in f.files:
+        f.open(name)
+    a, b, c = f.docs.values()
+    a.mark("span", 1, "L", 5, "R")
+    f.update(1)
+    prefix = "multi 1 1 2 1 0 1 1 x5a 0 1 0 3 x41 "
+    f.check(prefix + "2 4 1 0 1 0 3 x42", "multi version 4", True)
+    f.check(prefix + "2 0 1 0 1 0 9 x42", "multi position 9", True)
+    f.check(prefix + "2 0 2 0 0 0 2 x 0 1 0 2 x", "multi overlap 1", True)
+    f.check(prefix + "1 1 1 0 0 0 1 x", "multi duplicate 1", True)
+    f.check("do 1 1 storage", "0 0 1 1 2")
+    a.batch([(8, 9, "Z"), (1, 5, "A")])
+    b.batch([(1, 5, "B")])
+    c.batch([(0, 0, "😀")])
+    for i in f.docs:
+        f.version[i] += 1
+    f.check(prefix + "2 0 1 0 1 0 3 x42 3 0 1 0 0 0 0 xf09f9880", 12)
+    f.check("wrap x28 x29 2 1 1 0 0 0 2 3 1 1 0 1 0 2", "wrap position 1", True)
+    b.batch([(0, 2, "(eB)")])
+    c.batch([(0, 4, "(😀)")])
+    f.version[2] += 1
+    f.version[3] += 1
+    f.check("wrap x28 x29 2 1 1 0 0 0 2 3 1 1 0 0 0 2", 16)
+    b.travel()
+    f.update(2)
+    f.run(suite)
+    # A single extra byte fails, but a simultaneous deletion in a later
+    # document makes that same insertion legal at the aggregate limit.
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        root = Path(folder)
+        dest = root / "out"
+        dest.mkdir()
+        for name in "abc":
+            (root / name).write_bytes(b"x" * 65536)
+        commands = [
+            "workspace/1", "open a", "open b", "open c",
+            "multi 1 0 1 0 0 0 0 x61 2 0 1 0 0 0 1 x62",
+            "do 1 0 storage", "do 2 0 storage",
+            "multi 1 0 1 0 0 0 0 x61 2 0 1 0 0 0 1 x",
+            "do 1 1 save first", "do 2 1 save second", "do 2 1 undo",
+            "do 1 1 undo", "do 2 1 undo", "do 2 2 save restored",
+        ]
+        suite.run(root, dest, ("\n".join(commands) + "\n").encode(), [
+            "ok 1", "ok 2", "ok 3", "err multi aggregate 196609",
+            "ok 0 0 16 1 1", "ok 0 0 16 1 1", "ok 196608", "ok 65537",
+            "ok 65535", "err do aggregate 65536", "ok 0", "ok 0", "ok 65536",
+        ])
+        assert (dest / "first").read_bytes() == b"a" + b"x" * 65536
+        assert (dest / "second").read_bytes() == b"x" * 65535
+        assert (dest / "restored").read_bytes() == b"x" * 65536

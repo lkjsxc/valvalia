@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 10
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 10
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 11
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 11
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -273,3 +273,22 @@ for input in restart resume; do
       --grant input --grant out <"$p/$input.txt"
 done
 ```
+
+## Versioned multi-file changes
+
+`multi KEY count edits... [KEY count edits...]` accepts one group per
+document in any order. Give 1–64 edits per group, each with the five
+fields of `batch16`. For example, with two open ASCII documents at
+version zero, `multi 1 0 1 0 0 0 1 x41 2 0 1 0 0 0 1 x42` changes
+the first characters to A and B.
+
+`wrap xPREFIX xSUFFIX KEY count ranges... [KEY count ranges...]` takes
+four UTF-16 coordinates per range and surrounds the selected bytes with
+the same prefix and suffix in each document. All ranges refer to the
+original snapshots. Validation covers every key, range, overlap, insertion
+pool and the final aggregate size before any publication. Each participating
+document gains one independently undoable revision and one version.
+Both operations return the new total live byte count. Allocation and
+host traps end a process. These in-memory commands have no disk effects.
+Stage 11 checks stale, invalid and overlapping later edits, wrapper
+reuse and rollback against all open buffers.
