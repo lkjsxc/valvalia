@@ -18,12 +18,12 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 39
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 39
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 40
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 40
 ```
 
 [The check](check.py) accepts either `--through N` for all stages up to N or
-`--stage N` for one stage (1 to 39). Both run three fixed cases first,
+`--stage N` for one stage (1 to 40). Both run three fixed cases first,
 `brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
 selection, including the refusal of an incomplete result set.
 
@@ -139,6 +139,7 @@ selection, including the refusal of an incomplete result set.
 37. Interrupt retirement and registration at each publication barrier.
 38. Resume independent byte positions across restart and reader reuse.
 39. Issue the last member ID and check exhaustion across restart.
+40. Freeze two independent byte exports while the same member appends.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -313,7 +314,7 @@ protection as the terminal. Unregistered viewers and retired targets are
 excluded when restoring marks. Focus, watches and recurring group thresholds are local
 to one process.
 
-A [segment](segment.vva) starts with HUB9 and two u32 words for payload
+A [segment](segment.vva) starts with HUBA and two u32 words for payload
 length and its bitwise complement. A final u32 Adler-32 covers the payload.
 All payload counts and integers use u64, strings use byte count and UTF-8.
 All fields are little endian. Three segments of at most 9 MiB each cover the eight slots. A file sync,
@@ -480,7 +481,7 @@ gives `expired NAME ID`. A trimmed prefix gives `bytegap NAME OFFSET BASE`
 with BASE the first available byte. This is raw data, so a split UTF-8
 sequence or NUL can occur inside a reply.
 
-HUB9 adds a high-water mark and unique live member IDs to the name
+HUBA adds a high-water mark and unique live member IDs to the name
 table and byte totals to the histories. Start a fresh private store.
 IDs are scoped to a single journal timeline (one process without store).
 Registration refuses counter exhaustion. Byte access stops at a saturated
@@ -545,3 +546,17 @@ acknowledges two bytes, resumes, then tries the prior ID on another label.
 counter. The number of vacant session slots separately limits registration.
 Issuing the final ID is allowed. After that, retiring a member frees a
 slot but registration still fails, including after restart.
+
+## Fixed byte exports
+
+Run the workspace demo with `python3 -B "$p/demo.py" native --workspace`.
+Use `freeze READER EPOCH` after follow. The reply is
+`frozen READER MEMBER_ID EPOCH CONFIRMED END`. A retry returns the same
+exclusive end and current confirmed position. A stale epoch gives
+`expired receipt`. A missing reader or saturated byte count gives reject.
+Resume and hold stop at END, including an empty reply at completion.
+Ackbytes cannot advance beyond END. Freeze does not retain frames.
+Use unfollow and a new reader epoch for a new export. Unfrozen readers
+continue following live data. HUBA stores member ID and end after each
+byte position as little-endian u64 words. The maximum end denotes live
+mode. Start with a fresh store. Checkpoint 40 uses the stored grants above.

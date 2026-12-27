@@ -49,9 +49,9 @@ def resume(engine, ir, path, member):
         c.expect('follow a docs 0 0', [])
         c.expect('ackbytes a', ['expired receipt'], OLD)
         c.expect('atbyte a', ['atbyte a 5 2 0'])
-        ledger(validate(sealed), 2, (2, 'a', 3, 0, 0, 0, 0, b''))
+        ledger(validate(sealed), 2, (2, 'a', 3, 0, 0, 0, 0, b''), bounds={'a': (5, 2**64-1)})
         c.expect('ackbytes a', [], receipt(5, 2, 2))
-        ledger(validate(sealed), 2, (2, 'a', 3, 0, 0, 0, 0, b''), offsets={'a': 2})
+        ledger(validate(sealed), 2, (2, 'a', 3, 0, 0, 0, 0, b''), bounds={'a': (5, 2**64-1)}, offsets={'a': 2})
     assert validate(sealed) == validate(path/'standby')
 
 

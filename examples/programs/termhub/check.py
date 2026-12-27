@@ -722,6 +722,7 @@ STAGES = (
     'retirement',  # 37
     'resumed',  # 38
     'exhaustion',  # 39
+    'frozen',  # 40
 )
 
 
@@ -746,6 +747,7 @@ def inventory():
         cursors ranges paging deliveries epochs gaps filters paired contention cuts
         limits recording reattach chunks worst inventory identity slices windows policies
         paused receipts scans sealed obligations compaction retirement resumed exhaustion
+        frozen
     """.split())
     for n, name in enumerate(STAGES, 1):
         assert scope(n, None) == SAMPLE + (name,)
@@ -897,6 +899,9 @@ def run_case(name, engine):
     elif name == 'exhaustion':
         from byte_check import exhaustion
         exhaustion(engine)
+    elif name == 'frozen':
+        from freeze_check import frozen
+        frozen(engine)
     else:
         raise AssertionError(name)
 

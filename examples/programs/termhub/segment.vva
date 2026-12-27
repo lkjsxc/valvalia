@@ -1,7 +1,7 @@
 // Publish sealed first. A second durable name gets identical bytes
 // before success reaches the controller. Never recover pending.
 const MAX: usize = 9 * 1024 * 1024;
-const TAG: u32 = 0x39425548;
+const TAG: u32 = 0x41425548;
 
 fn sum(bytes: &[u8]) -> u32 {
     let mut a = 1u32;

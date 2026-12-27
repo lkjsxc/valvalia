@@ -270,14 +270,15 @@ def filters(engine):
     print('owned filters through 2 restarts, pending 7 and 8 then 11 and 9, literal 256/257', flush=True)
 
 
-def ledger(raw, high, *rows, offsets=None):
+def ledger(raw, high, *rows, offsets=None, bounds=None):
     """Compare the complete reader table, independent of the hub decoder."""
     import struct
     table = bytearray(struct.pack('<QQ', high, len(rows)))
     for epoch, label, slot, scanned, pending, ack, minimum, literal in rows:
         table += struct.pack('<QQ', epoch, len(label)) + label.encode('ascii')
-        table += struct.pack('<7Q', slot, scanned, pending, ack, (offsets or {}).get(label, 0),
-                             minimum, len(literal)) + literal
+        identity, end = (bounds or {}).get(label, (slot + 1, 2**64-1))
+        table += struct.pack('<9Q', slot, scanned, pending, ack, (offsets or {}).get(label, 0),
+                             identity, end, minimum, len(literal)) + literal
     assert raw[12:-4].endswith(table), rows
 
 

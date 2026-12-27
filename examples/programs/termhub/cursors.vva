@@ -13,6 +13,7 @@ struct Cursor {
     pending: usize,
     confirmed: usize,
     byte: usize,
+    end: usize, // MAX follows live appends. A frozen total cannot saturate.
     held: Option<super::transcript::Pin>,
     predicate: super::predicate::Predicate,
 }
@@ -44,7 +45,7 @@ impl Readers {
             if cursor.label.as_str() == label { return None; }
         }
         self.high = self.high.checked_add(1)?;
-        self.cursors.push(Cursor { epoch: self.high, label: label.to_string(), key, after, pending: 0, confirmed: after, byte: 0, held: None,
+        self.cursors.push(Cursor { epoch: self.high, label: label.to_string(), key, after, pending: 0, confirmed: after, byte: 0, end: usize::MAX, held: None,
             predicate: super::predicate::create(after, minimum, String::new()) });
         Some(())
     }
@@ -162,6 +163,8 @@ impl Readers {
             w.number(pending);
             w.number(confirmed);
             w.number(c.byte);
+            w.number(book.session(c.key).identity);
+            w.number(c.end);
             w.number(c.predicate.minimum as usize);
             w.string(&c.predicate.literal);
         }
@@ -182,6 +185,9 @@ impl Readers {
             let pending = r.limited(logs[i].count)?;
             let confirmed = r.limited(after)?;
             let byte = r.limited(logs[i].bytes)?;
+            if r.number()? != book.session(key).identity { return None; }
+            let end = r.number()?;
+            if end != usize::MAX && (byte > end || end > logs[i].bytes) { return None; }
             if pending != 0 && pending <= after { return None; }
             let minimum = r.limited(u32::MAX as usize)? as u32;
             let literal = r.string(256)?;
@@ -192,6 +198,7 @@ impl Readers {
             cursor.pending = pending;
             cursor.confirmed = confirmed;
             cursor.byte = byte;
+            cursor.end = end;
         }
         self.high = high;
         Some(())
@@ -213,7 +220,7 @@ impl Cursor {
         let (identity, epoch, next) = segment::receipt(data)?;
         let slot = book.resolve(self.key, identity)?;
         if epoch != self.epoch { return Err(DeliveryError::Expired); }
-        if next < self.byte || next > logs[slot].bytes { return Err(DeliveryError::Bounds); }
+        if next < self.byte || next > self.end || next > logs[slot].bytes { return Err(DeliveryError::Bounds); }
         self.byte = next;
         Ok(())
     }
@@ -250,7 +257,7 @@ impl Readers {
                 c.held.take()?.emit(out);
             } else {
                 if c.held.is_some() { return None; }
-                c.held = super::transcript::pin(book, logs, c.key, c.byte, 131072, out)?;
+                c.held = super::transcript::pin(book, logs, c.key, c.byte, c.end, 131072, out)?;
             }
             return Some(());
         }
@@ -259,6 +266,26 @@ impl Readers {
 }
 
 impl Readers {
+    pub fn freeze(&mut self, label: &str, epoch: usize, book: &Book,
+                  logs: &[History], out: &mut Records) -> Option<()> {
+        for c in &mut self.cursors {
+            if c.label.as_str() != label { continue; }
+            if c.epoch != epoch {
+                out.write(b"expired receipt\n");
+                return Some(());
+            }
+            let member = book.session(c.key);
+            if c.end == usize::MAX {
+                let total = logs[member.slot].bytes;
+                if total == usize::MAX { return None; }
+                c.end = total;
+            }
+            out.write(format!("frozen {} {} {} {} {}\n", label, member.identity, epoch, c.byte, c.end).as_bytes());
+            return Some(());
+        }
+        None
+    }
+
     // Resume is read-only. The client separately acknowledges the exact next byte.
     pub fn resume(&self, label: &str, epoch: usize, limit: usize, book: &Book,
                   logs: &[History], out: &mut Records) -> Option<()> {
@@ -268,7 +295,7 @@ impl Readers {
                 out.write(b"expired receipt\n");
                 return Some(());
             }
-            if let Some(pin) = super::transcript::pin(book, logs, cursor.key, cursor.byte, limit, out)? {
+            if let Some(pin) = super::transcript::pin(book, logs, cursor.key, cursor.byte, cursor.end, limit, out)? {
                 pin.emit(out);
             }
             return Some(());
