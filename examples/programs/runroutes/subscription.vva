@@ -1,0 +1,32 @@
+//! Select complete builds. A nonmatch consumes a cursor position but
+//! never produces a delivery. The capture outlives the query fields.
+use std::collections::BTreeSet;
+use crate::fields::{Fields, Invalid, invalid};
+use crate::names;
+
+pub struct Subscription {
+    pub test: Box<dyn Fn(&[String]) -> bool>,
+    pub filtered: bool,
+}
+
+pub fn take(fields: &mut Fields) -> Result<Subscription, Invalid> {
+    let mut projects = BTreeSet::<String>::new();
+    if let Some(field) = fields.take("projects") {
+        for name in field.text.split(',') {
+            if !names::token(name) || projects.len() == 8usize || !projects.insert(name.to_string()) {
+                return Err(invalid("projects", field.offset));
+            }
+        }
+    }
+    let filtered = !projects.is_empty();
+    Ok(Subscription {
+        filtered,
+        test: Box::new(move |names| {
+            if projects.is_empty() { return true; }
+            for name in names {
+                if projects.contains(name) { return true; }
+            }
+            false
+        }),
+    })
+}

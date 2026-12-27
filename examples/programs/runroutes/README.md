@@ -1,9 +1,9 @@
 # Run Routes
 
 From the repository root, select a built valvalia compiler. The demo starts
-a private archive and Cache Log, prints two build records with hit counts
-and stops both. It needs Python 3, Git with the pinned writer commit,
-tar and Linux loopback.
+a private archive and Cache Log, reports cache hits, publishes through
+build 10, restarts the archive and prints the replay and rebuilt index.
+It needs Python 3, Git with the pinned writer commit, tar and Linux loopback.
 
 ```sh
 export VALVALIA_COMPILER="$PWD/target/valvalia"
@@ -22,14 +22,15 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 12 for snapshots, routing, comparison, publication,
-events, cache checks, change exports and three-way comparison. The runner
+stage number from 1 to 25 for snapshots, routing, comparison, publication,
+events, cache checks, change exports and three-way comparison. Stages 13–25 add replay,
+publication recovery, conditional transfers and subscriber pressure. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
 are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 12
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 25
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 25
 ```
 
 ## Snapshot
@@ -297,3 +298,172 @@ The two base comparisons run in concrete, host-free `par` arms. Tests
 give Threads widths 1 and 2 and compare both answers with a direct
 three-value Python model. The width grants scheduling permission.
 These checks do not measure concurrent execution.
+
+## Rollover and capacity
+
+With builds 1 through 10, a subscriber at 3 can replay 4 through 10.
+A subscriber at 2 must reset to 10. Only 9 and 10 are readable views.
+An exact SET refusal `-ERR full` adds one bypass, retires the pending
+job and leaves existing keys readable. No eviction or automatic retry.
+The [rollover check](check_feed.py) compares the ordinary and cached
+entries, including the 32nd accepted and 33rd attempted insertion.
+
+## Restoring cursors
+
+An optional trusted `HISTORY` at the archive root holds one to eight
+consecutive `generation count` lines in ascending order, each terminated
+by LF. Both fields are positive canonical decimals. Limit 256 bytes.
+The [same cursor check](replay.vva) validates continuity on load and
+classifies live requests. A gap, invalid file or disagreement with the
+active number or count discards the history. Startup still serves the
+current build. No previous object view is restored.
+
+## Event pages
+
+GET or HEAD `/history?after=3&budget=1024` returns an array named
+`events` and a numeric `cursor`. Each event carries the same generation
+and run count as the stream, plus ordered `records` or null after view
+eviction. Supply the returned cursor to continue. A current cursor
+returns an empty array. A position requiring reset returns 404.
+The 1–262144 byte budget includes all UTF-8 JSON bytes. Malformed
+queries and budgets too small for any complete answer return 400.
+
+Add `&projects=core,tools` to select builds containing at least one
+listed project. Supply one to eight distinct project tokens. The page
+contains whole matching builds. The cursor advances through skipped
+builds, even with no deliveries. To reconsider them after changing a
+filter, replay from the earlier cursor. A summary restored without
+project membership causes a filtered request spanning it to return 404.
+
+## Staged comparisons
+
+With a previous view and a prepared candidate, GET or HEAD `/review`
+compares previous to current, then current to the selected candidate.
+Otherwise return 404. This intentionally exposes staged path metadata
+to local readers before commit. Each comparison lists changed
+`ID/basename` paths in byte order with addition, removal or modification
+and the first differing byte for modifications. Empty files participate.
+The two [independent calls](review.vva) share immutable inputs and
+return owned strings in source order. No worker messaging is required.
+
+## Durable publication
+
+Prepare and sync immutable `gN` files, their directories and the parent
+before publication. Grant the [publisher](publisher.vva) read and write
+access to the same private live root. Pass the expected parent and the
+new number. With generation 2 active and generation 3 prepared, run
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --entry publish --engine native \
+  --grant root="$ROOT" --grant state="$ROOT" --grant args --grant input --grant output -- 2 3
+```
+
+It validates the target, writes and syncs `.pending`, renames it to
+`HISTORY`, syncs the directory, then repeats for `CURRENT`. A gap
+starts a new history. The successful selector rename makes the new
+build visible. Check stdout for `published N` before relying on success.
+The publisher also returns normally on a reported error. A failed sync leaves the outcome uncertain. Reopen the
+root before deciding whether to publish again. A private test argument
+`step` requires a plus byte on stdin after each reported operation.
+
+Assume stable, unique generation identities, trusted files, atomic
+same-directory rename and storage honoring file and directory sync.
+On restart the selected generation must agree with the final summary.
+A newer journal alongside the old selector forces a reset for older
+subscribers. [Tests](check_publish.py) kill the process at eight barriers
+and separately restore three possible durable states under a loss model.
+These checks simulate no device failures or physical power loss.
+
+Writers take an exclusive advisory lock on the permanent
+`.publish.lock` before opening the archive and hold it through the final
+directory sync. Never remove that file or mix in noncooperating writers.
+A waiting writer rechecks its expected parent under the lock. A mismatch
+reports `op=parent` and leaves both files unchanged. A prepared HTTP
+view remains private until commit, and the prior view stays available
+by number until the following publication.
+
+## Conditional transfers
+
+The common handler sees parsed paths but lacks Range and If-None-Match.
+Use the [download entry](transfer.vva) on a live archive to retain those
+fields alongside the shared framing parser.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --entry download --engine native \
+  --grant root="$ROOT" --grant listener=127.0.0.1:0 --grant clock --grant ready --grant stop --grant output
+```
+
+It accepts one HTTP/1.1 request per connection, up to 8192 header
+bytes and no body. It supports POST /refresh and GET or HEAD on
+/generation, /history, /runs, run detail and artifacts. Strong artifact
+ETags quote the generation, run ID and lowercase hex UTF-8 basename,
+separated by slashes. Never reuse IDs within the same archive.
+If-None-Match accepts one tag, its weak form or `*`. A match returns
+304 before range selection. HEAD ignores Range. GET accepts a single
+`bytes=A-B`, `bytes=A-` or `bytes=-N` with canonical unsigned decimals.
+A satisfiable range returns 206 with inclusive endpoints. An empty
+intersection returns 416 with total size. Reversed endpoints, duplicate
+fields and multiple ranges return 400. Other conditions are outside
+this local subset. See [wire checks](check_download.py).
+
+## Acknowledged streams
+
+The download entry accepts GET `/events?subscriber=NAME` with optional
+Last-Event-ID. After consuming each complete batch, POST
+`/ack?subscriber=NAME&id=N` on another connection with the last ID
+in that batch. The current-position comment requires no acknowledgement.
+Wait for the full batch before acknowledging. Wrong IDs, premature
+acknowledgements and duplicate names return 400. Use a private trusted
+loopback network. Names provide no authentication.
+
+Each of four streams holds one batch of at most eight summaries until
+acknowledged. Catch up from the acknowledged cursor or reset. GET
+`/drain` reports active streams, outstanding and peak batches and
+resets. The loop admits eight connections and attempts at most one
+write per client per turn, 64 stream or 4096 ordinary bytes. It scans
+nonblocking sockets every 5 ms with a 15 s request or write limit and
+60 s between complete stream writes. Stop closes every socket. Tests
+stall acknowledgements across 17 updates and trickle a second stream
+one byte at a time. They measure application backlog, not kernel buffers.
+
+## Rebuilding after reset
+
+GET or HEAD `/index?generation=N` exports the entire retained manifest
+in run order with its generation. Omit the query for the current one.
+Pin each artifact request to that number. If a view expires (404),
+discard the partial export and begin again. [Deployment checks](check_deploy.py)
+publish 19 builds, restart the Cache Log writer at 7 and the archive at
+13, then compare three final local indexes and bytes with the archive.
+The relay keeps one granted endpoint while the writer restarts.
+
+## Resuming a transfer
+
+Send the original strong ETag as If-Range with a byte range. An exact
+match permits resumption. A stale or weak validator, or an unsupported
+date, returns the full representation. Process If-None-Match first.
+After refresh a pinned prior view can still return 206. A 404 after
+eviction requires a fresh request. Never append a 200 body to a prefix.
+
+## Cached partial writes
+
+Use the download command with `--entry cached_download` and add
+`--grant timer --grant peer="127.0.0.1:$PORT"` for the same Cache Log
+writer. The name selects caching only. No speedup is measured. Verify
+the whole object before slicing. An outstanding range owns its selected
+bytes and headers across refresh. This entry writes at most 64 bytes
+per 206 turn. GET /cache wraps normal counters in `cache`, with
+`partial` for unfinished 206 writes and `overlap` for refreshes during
+those writes. The check requires two such refreshes before finishing
+the old response, then compares both stored objects with the archive.
+
+## Per-stream recovery
+
+On either download entry, GET `/drain?subscriber=NAME` reports the
+last batch cursor, whether it awaits acknowledgement, the latest
+generation, the action after acknowledgement (`current`, `replay` or
+`reset`) and whether that batch cursor still has a view. A missing
+name returns 404. A malformed query returns 400. This snapshot pins
+nothing. Read a complete batch before acknowledging even if the
+server already reports its cursor. The final test holds four streams
+open during publication with the writer full and compares these
+predictions with the actual events.

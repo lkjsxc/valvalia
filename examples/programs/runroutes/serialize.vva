@@ -65,3 +65,33 @@ pub fn comparison(report: &Comparison) -> String {
     text.push_str("]}");
     text
 }
+
+pub fn event(view: &crate::history::Event) -> String {
+    let id = view.summary.id;
+    let count = view.summary.count;
+    let prefix = format!("{{\"generation\":{id},\"runs\":{count},\"records\":");
+    let Some(rows) = view.records else { return format!("{prefix}null}}"); };
+    let mut out = String::new();
+    for fragment in std::iter::once(prefix).chain(rows.iter().enumerate().map(|(i, run)| {
+        let separator = if i == 0usize { "[" } else { "," };
+        format!("{separator}{}", record(run))
+    })) {
+        out.push_str(&fragment);
+    }
+    out.push_str("]}");
+    out
+}
+
+// The catalog limits the number of rows and names. Return one complete
+// manifest so clients can replace their local index after losing history.
+pub fn index(view: &crate::generations::View) -> String {
+    let mut text = format!("{{\"generation\":{},\"runs\":[", view.number);
+    let mut comma = "";
+    for run in &view.runs {
+        text.push_str(comma);
+        text.push_str(&record(run));
+        comma = ",";
+    }
+    text.push_str("]}");
+    text
+}

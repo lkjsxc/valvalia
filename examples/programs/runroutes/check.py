@@ -72,7 +72,7 @@ def emit(folder, entry="main.vva", function="main"):
     if function != "main":
         h.update(b"\0" + function.encode())
     sources = sorted(folder.glob("*.vva"))
-    if entry in ("authority_probe.vva", "matcher_probe.vva"):
+    if entry in ("authority_probe.vva", "matcher_probe.vva", "selector_probe.vva"):
         sources = [folder / entry]
     elif entry == "client_probe.vva":
         sources = [folder / entry, folder / "resp.vva"]
@@ -113,10 +113,14 @@ def startup(proc):
 
 
 @contextlib.contextmanager
-def server(ir, engine, root, *, publishing=False, peer=None, width=1):
+def server(ir, engine, root, *, publishing=False, peer=None, width=1, download=False):
     before = contents(root)
     args = command(ir, engine, root) + ["--grant", f"threads={width}"]
-    if peer is not None:
+    if download:
+        args = command(ir, engine, root)[:-2] + ["--entry", "download" if peer is None else "cached_download"]
+        if peer is not None:
+            args.extend(["--grant", f"peer=127.0.0.1:{peer}", "--grant", "timer"])
+    elif peer is not None:
         args.extend(["--entry", "cached", "--grant", f"peer=127.0.0.1:{peer}", "--grant", "timer"])
     with subprocess.Popen(args, stdout=subprocess.PIPE,
                           start_new_session=True) as proc:
@@ -1025,12 +1029,44 @@ def run(engine, stage):
         exports(ir, engine)
     if stage >= 12:
         triples(ir, engine)
+    if stage >= 13:
+        import check_feed
+        check_feed.rollover(c, engine, ir, archive, peer)
+    if stage >= 14:
+        check_feed.classify(c, engine, ir)
+    if stage >= 15:
+        check_feed.pages(c, engine, ir)
+    if stage >= 16:
+        check_feed.subscriptions(c, engine, ir)
+    if stage >= 17:
+        check_feed.review(c, engine, ir)
+    if stage >= 18:
+        import check_publish
+        check_publish.check(c, engine, ir)
+    if stage >= 19:
+        check_publish.race(c, engine, ir)
+    if stage >= 20:
+        import check_download
+        download = emit(HERE, function="download")
+        check_download.ranges(c, engine, download)
+    if stage >= 21:
+        check_download.drain(c, engine, download)
+    if stage >= 22:
+        import check_deploy
+        check_deploy.deployment(c, engine, archive, peer)
+    if stage >= 23:
+        check_download.resume(c, engine, download)
+    if stage >= 24:
+        transfers = emit(HERE, function="cached_download")
+        check_download.partial(c, engine, transfers, peer)
+    if stage >= 25:
+        check_download.pressure(c, engine, transfers, peer)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 26))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

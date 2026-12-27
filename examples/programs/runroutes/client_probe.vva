@@ -26,6 +26,7 @@ pub fn main(mut peer: Connector, mut clock: Clock, mut ready: Readiness, mut out
         match exchange(&mut peer, &mut clock, &mut ready, &key, value) {
             Err(errno) => output.write(format!("error {errno}\n").as_bytes()),
             Ok(Reply::Stored) => output.write(b"stored\n"),
+            Ok(Reply::Full) => output.write(b"full\n"),
             Ok(Reply::Null) => output.write(b"null\n"),
             Ok(Reply::Bulk(bytes)) => {
                 output.write(format!("bulk {}\n", bytes.len()).as_bytes());

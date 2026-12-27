@@ -1,0 +1,119 @@
+//! Parse just the conditional and range fields that the common HTTP
+//! parser does not retain. Framing and path checks run before this layer.
+use crate::names;
+
+pub struct Conditions {
+    validator: Option<String>,
+    range: Option<String>,
+    resume: Option<String>,
+}
+
+pub fn headers(bytes: &[u8]) -> Option<Conditions> {
+    let text = String::from_utf8(bytes.to_vec()).ok()?;
+    let mut result = Conditions { validator: None, range: None, resume: None };
+    let mut lines = text.lines();
+    if !lines.next()?.ends_with(" HTTP/1.1") { return None; }
+    for line in lines {
+        if line.is_empty() { break; }
+        let (key, raw) = line.split_once(':')?;
+        let value = raw.trim();
+        match key.to_ascii_lowercase().as_str() {
+            "if-none-match" => {
+                if result.validator.is_some() || value.is_empty() { return None; }
+                result.validator = Some(value.to_string());
+            }
+            "if-range" => {
+                if result.resume.is_some() || value.is_empty() { return None; }
+                result.resume = Some(value.to_string());
+            }
+            "range" => {
+                if result.range.is_some() { return None; }
+                result.range = Some(value.to_string());
+            }
+            _ => {}
+        }
+    }
+    Some(result)
+}
+
+pub fn message(status: &str, fields: &str, body: &[u8], head: bool) -> Vec<u8> {
+    let mut text = format!("HTTP/1.1 {status}\r\nConnection: close\r\n{fields}");
+    if !status.starts_with("304 ") && !status.starts_with("204 ") {
+        text.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    text.push_str("\r\n");
+    let mut response = text.as_bytes().to_vec();
+    if !head { response.extend_from_slice(body); }
+    response
+}
+
+pub fn error(status: &str) -> Vec<u8> {
+    message(status, "", b"", false)
+}
+
+enum Selection {
+    Part(usize, usize),
+    Unsatisfied,
+}
+
+fn interval(text: &str, length: usize) -> Option<Selection> {
+    let (left, right) = text.strip_prefix("bytes=")?.split_once('-')?;
+    if left.is_empty() {
+        let suffix = names::number(right)?;
+        if suffix == 0usize || length == 0usize { return Some(Selection::Unsatisfied); }
+        return Some(Selection::Part(length.saturating_sub(suffix), length));
+    }
+    let start = names::number(left)?;
+    let end = if right.is_empty() {
+        length
+    } else {
+        let last = names::number(right)?;
+        if last < start { return None; }
+        last.saturating_add(1usize).min(length)
+    };
+    if start >= length { return Some(Selection::Unsatisfied); }
+    Some(Selection::Part(start, end))
+}
+
+pub fn artifact(conditions: &Conditions, id: usize, run: &str, name: &str,
+    bytes: &[u8], head: bool) -> Vec<u8> {
+    // ASCII-safe exact object identity, scoped to one immutable archive.
+    let mut tag = format!("\"{id}/{run}/");
+    for byte in name.bytes() {
+        tag.push_str(&format!("{byte:02x}"));
+    }
+    tag.push('"');
+    let mut fields = format!("ETag: {tag}\r\nAccept-Ranges: bytes\r\n");
+    if let Some(value) = &conditions.validator {
+        let weak = value.strip_prefix("W/").unwrap_or(value);
+        if value == "*" || weak == tag {
+            return message("304 Not Modified", &fields, b"", true);
+        }
+        if weak.len() < 2usize || !weak.starts_with('"') || !weak.ends_with('"')
+            || weak[1usize..weak.len()-1usize].contains('"') {
+            return error("400 Bad Request");
+        }
+    }
+    let length = bytes.len();
+    fields.push_str("Content-Type: application/octet-stream\r\n");
+    if !head {
+        // Weak tags and dates never authorize splicing in this subset.
+        if let Some(resume) = &conditions.resume {
+            if resume != &tag { return message("200 OK", &fields, bytes, false); }
+        }
+        if let Some(value) = &conditions.range {
+            match interval(value, length) {
+                None => return error("400 Bad Request"),
+                Some(Selection::Unsatisfied) => {
+                    fields.push_str(&format!("Content-Range: bytes */{length}\r\n"));
+                    return message("416 Range Not Satisfiable", &fields, b"", false);
+                }
+                Some(Selection::Part(start, end)) => {
+                    fields.push_str(&format!("Content-Range: bytes {start}-{}/{length}\r\n", end - 1usize));
+                    return message("206 Partial Content", &fields, &bytes[start..end], false);
+                }
+            }
+        }
+    }
+    message("200 OK", &fields, bytes, head)
+}

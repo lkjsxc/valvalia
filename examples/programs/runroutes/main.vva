@@ -1,6 +1,14 @@
 //! The archive retains only a read grant for refresh and owns all published bytes.
 mod generations;
 mod feed;
+mod replay;
+mod publisher;
+mod ranges;
+mod transfer;
+mod windows;
+mod history;
+mod review;
+mod subscription;
 mod changes;
 mod triple;
 mod cache;
@@ -58,4 +66,23 @@ fn serve(mut output: Stdout, root: ReadDirectory, scratch: TemporaryFiles, liste
     };
     let archive = service::Archive { store, scratch, cache, table: registry::build().unwrap() };
     http_server::serve(output, listener, clock, ready, stop, policy, archive);
+}
+
+pub fn publish(root: ReadDirectory, mut state: Directory, mut args: Arguments,
+    mut input: Stdin, mut output: Stdout) {
+    let result = publisher::publish(root, &mut state, args.args(), &mut input, &mut output);
+    match result {
+        Ok(id) => output.write(format!("published {id}\n").as_bytes()),
+        Err(problem) => output.write(problem.message().as_bytes()),
+    }
+}
+
+pub fn download(output: Stdout, root: ReadDirectory, listener: Listener,
+    clock: Clock, ready: Readiness, stop: Stop) {
+    transfer::serve(output, root, listener, clock, ready, stop, None);
+}
+
+pub fn cached_download(output: Stdout, root: ReadDirectory, listener: Listener,
+    clock: Clock, ready: Readiness, stop: Stop, peer: Connector, timer: Clock) {
+    transfer::serve(output, root, listener, clock, ready, stop, Some(cache::open(peer, timer)));
 }
