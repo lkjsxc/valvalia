@@ -1,0 +1,27 @@
+use super::{Source, read_exact};
+
+struct Drip {
+    next: usize,
+}
+
+impl Source for Drip {
+    fn receive(&mut self, buf: &mut [u8]) -> Result<usize, i64> {
+        let frame = [0u8, 3, 65, 0, 255];
+        if self.next == frame.len() { return Ok(0); }
+        buf[0] = frame[self.next];
+        self.next += 1;
+        Ok(1)
+    }
+}
+
+#[test]
+fn one_byte_at_a_time() {
+    let mut stream = Drip { next: 0 };
+    let mut header = [0u8; 2];
+    let mut body = [0u8; 3];
+    assert!(read_exact(&mut stream, &mut header).is_ok());
+    assert_eq!(header, [0u8, 3]);
+    assert!(read_exact(&mut stream, &mut body).is_ok());
+    assert_eq!(body, [65u8, 0, 255]);
+    assert!(read_exact(&mut stream, &mut header).is_err());
+}
