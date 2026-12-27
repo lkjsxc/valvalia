@@ -2,6 +2,7 @@
 mod candidates;
 mod costs;
 mod repack;
+mod passes;
 mod samples;
 mod packed;
 mod palette;

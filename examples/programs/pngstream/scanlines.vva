@@ -39,25 +39,77 @@ fn restore_row(filter: u8, stride: usize, residuals: &[u8], previous: &[u8],
     }
 }
 
-pub fn restore(layout: Layout, filtered: &[u8]) -> Result<Decoded, Error> {
-    let mut samples = vec![0u8; layout.samples];
-    let mut filters = Vec::with_capacity(layout.height);
-    let mut counts = [0usize; 5];
-    for y in 0..layout.height {
-        let offset = y * (layout.row + 1);
-        let filter = filtered[offset];
-        if filter > 4 {
-            return Err(fail("row.filter", offset));
-        }
-        counts[filter as usize] += 1;
-        filters.push(filter);
-        let start = y * layout.row;
-        let (prefix, tail) = samples.split_at_mut(start);
-        let previous = if y == 0 { &prefix[..0] } else { &prefix[start - layout.row..] };
-        let row = &mut tail[..layout.row];
-        let residuals = &filtered[offset + 1..offset + 1 + layout.row];
+use crate::passes::{Bands, Canvas, Pass, Plan, Sink};
+use crate::packed;
+
+/// A fresh reader is scoped to one pass. Previous is the packed row,
+/// including padding. Dropping this scratch never invalidates a band.
+struct Reader {
+    previous: Vec<u8>,
+    line: Vec<u8>,
+}
+
+impl Reader {
+    fn next(&mut self, layout: Layout, filter: u8, residuals: &[u8], dest: &mut [u8]) {
         let stride = layout.stride;
-        restore_row(filter, stride, residuals, previous, row);
+        restore_row(filter, stride, residuals, &self.previous, &mut self.line);
+        packed::unpack(layout, &self.line, dest);
+        self.previous.copy_from_slice(&self.line);
     }
-    Ok(Decoded { samples, filters, counts })
+}
+
+fn band<'a>(pass: Pass, first: usize, filtered: &[u8], reader: &mut Reader,
+            decoded: &mut Decoded, dest: &'a mut [u8]) -> Result<&'a [u8], Error> {
+    let layout = pass.layout;
+    let pitch = layout.width * layout.stride;
+    for i in 0..dest.len() / pitch {
+        let at = pass.start + (first + i) * (layout.row + 1);
+        let filter = filtered[at];
+        if filter > 4 {
+            return Err(fail("row.filter", at));
+        }
+        decoded.filters.push(filter);
+        decoded.counts[filter as usize] += 1;
+        reader.next(layout, filter, &filtered[at + 1..at + 1 + layout.row],
+                    &mut dest[i * pitch..(i + 1) * pitch]);
+    }
+    Ok(&dest[..])
+}
+
+fn read_pass<'a>(pass: Pass, filtered: &[u8], decoded: &mut Decoded,
+                 scratch: &'a mut [u8]) -> Result<Bands<'a>, Error> {
+    let layout = pass.layout;
+    let mut reader = Reader {
+        previous: vec![0u8; layout.row],
+        line: vec![0u8; layout.row],
+    };
+    let half = layout.height / 2;
+    let pitch = layout.width * layout.stride;
+    let dest = &mut scratch[..layout.height * pitch];
+    let (lo, hi) = dest.split_at_mut(half * pitch);
+    let top = band(pass, 0, filtered, &mut reader, decoded, lo)?;
+    let bottom = band(pass, half, filtered, &mut reader, decoded, hi)?;
+    Ok(Bands { top, bottom })
+}
+
+fn deliver<S: Sink>(sink: &mut S, plan: &Plan, filtered: &[u8],
+                    decoded: &mut Decoded, scratch: &mut [u8]) -> Result<(), Error> {
+    for pass in &plan.passes {
+        let bands = read_pass(*pass, filtered, decoded, scratch)?;
+        sink.scatter(*pass, bands);
+    }
+    Ok(())
+}
+
+pub fn restore(plan: &Plan, filtered: &[u8]) -> Result<Decoded, Error> {
+    let layout = plan.image;
+    let size = layout.width * layout.height * layout.stride;
+    let mut canvas = Canvas { width: layout.width, bytes: vec![0u8; size] };
+    let mut decoded = Decoded {
+        samples: Vec::new(), filters: Vec::new(), counts: [0usize; 5],
+    };
+    let mut scratch = vec![0u8; size];
+    deliver(&mut canvas, plan, filtered, &mut decoded, &mut scratch)?;
+    decoded.samples = canvas.bytes;
+    Ok(decoded)
 }

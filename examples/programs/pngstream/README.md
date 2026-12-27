@@ -39,7 +39,9 @@ cmp target/pair.rgb target/decoded.rgb
   field's file offset, type and payload length. `sizes` gives total IDAT bytes,
   inflated bytes and packed source bytes. Each `row` gives the zero-based row
   index, filter-byte offset in the inflated stream, packed offset and filter
-  number. `filters` counts rows using filters 0 through 4 in that order.
+  number. For Adam7, `pass` precedes the rows of each nonempty pass
+  with its one-based number, width, height and filtered offset. Row and
+  packed offsets count across passes, including row padding. `filters` counts rows using filters 0 through 4 in that order.
 - `repack [SPLIT]` emits a canonical RGB or RGBA PNG. Indexed samples
   become RGBA. SPLIT (1..262144, default 32768) limits each IDAT payload.
   All IDATs belong to one zlib stream. A split that would exceed the
@@ -49,8 +51,9 @@ cmp target/pair.rgb target/decoded.rgb
   Omit it for a contiguous borrow. Both modes buffer the bounded input.
 
 Input is limited to 256 KiB, each dimension to 1..128, depth to 8, 16 (except indexed) or 1, 2 or 4 (types 0 and 3), interlace
-to none, compression and filter methods to zero. The largest filtered stream
-is 131,200 bytes. The zlib window must be 32 KiB with no preset dictionary.
+to none or Adam7, compression and filter methods to zero. The largest filtered stream
+is 131,200 bytes for ordinary rows. Adam7 adds at most 7 × 128 filter
+bytes to 131,072 sample bytes. Empty passes have no filter bytes. The zlib window must be 32 KiB with no preset dictionary.
 Stored, fixed and dynamic DEFLATE blocks are accepted. Text chunks (tEXt,
 iTXt, zTXt) are CRC-checked and discarded without interpreting the payload.
 Grayscale (type 0) expands to RGB with values scaled to 0..255. Each
@@ -126,12 +129,12 @@ From the root, set `VALVALIA_COMPILER` as above. The harness needs Python
 the grants above, repeating small repacks with `threads=2`.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 6 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 6 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 7 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 7 --controls
 ```
 
 `--through` selects encoding (1), reading (2), palettes and failures (3)
-deterministic repacking (4), packed rows (5) or sample precision (6), cumulatively.
+deterministic repacking (4), packed rows (5), sample precision (6) or Adam7 (7), cumulatively.
 The native harness builds once per source and thread width in each run.
 `--controls` checks that reversing depth-2 samples reverses 0x1b levels
 while 0x55 is unchanged. Filling another draft must produce `E_BRAND`,
@@ -147,3 +150,7 @@ independent Python chunk and filter calculations, zlib and Pillow.
 translates Mark Adler's puff.c from zlib 1.4 and retains its copyright notice.
 The wrapper passes the exact filtered size as the output limit and checks
 the returned code, consumed bytes, produced bytes and Adler-32.
+
+[Pass reconstruction](scanlines.vva) returns two disjoint bands after
+dropping its row reader. The generic sink scatters both before reusing
+scratch. A scratch edit writes early and must fail the borrow check.

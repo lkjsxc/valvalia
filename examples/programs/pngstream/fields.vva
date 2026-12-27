@@ -72,7 +72,7 @@ pub fn header(data: &[u8]) -> Result<Layout, Error> {
     if data[11] != 0 {
         return Err(fail("ihdr.filter", 27));
     }
-    if data[12] != 0 {
+    if data[12] > 1 {
         return Err(fail("ihdr.interlace", 28));
     }
     Layout::source(width, height, data[9], data[8] as usize)

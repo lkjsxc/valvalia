@@ -318,7 +318,7 @@ def malformed():
     yield first + body[:-1] + bytes([body[-1] ^ 1]) + end, f"chunk.crc {len(base) - 4}"
     yield first + body[:4] + b"tEXt" + body[8:] + end, f"chunk.crc {len(base) - 4}"
     for i, v, error in [(8, 12, "depth"), (9, 1, "color"), (10, 1, "compression"),
-                        (11, 1, "filter"), (12, 1, "interlace")]:
+                        (11, 1, "filter"), (12, 2, "interlace")]:
         payload = bytearray(rgb[8:-4])
         payload[i] = v
         yield SIGNATURE + chunk(b"IHDR", payload) + body + end, f"ihdr.{error} {16+i}"
@@ -647,8 +647,91 @@ def precision(run):
         yield error
 
 
+# Classify original coordinates by an 8x8 periodic pass map. This does
+# not use the decoder's origin, step or extent arithmetic.
+TILE = ("16462646", "77777777", "56565656", "77777777",
+        "36463646", "77777777", "56565656", "77777777")
+
+
+def adam_rows(w, h, depth, count, pixels):
+    by_pass = {}
+    for y in range(h):
+        for x in range(w):
+            number = int(TILE[y % 8][x % 8])
+            by_pass.setdefault(number, {}).setdefault(y, []).append(pixels[y*w+x])
+    data = bytearray()
+    passes = []
+    for number, lines in sorted(by_pass.items()):
+        prev = b""
+        passes.append((number, len(next(iter(lines.values()))), len(lines), len(data)))
+        for i, line in enumerate(lines.values()):
+            if depth < 8:
+                packed = pack_row([p[0] for p in line], depth)
+            else:
+                packed = b"".join(line)
+            data.extend(residuals(packed, prev, max(1, count*depth//8), (2+i) % 5))
+            prev = packed
+    return bytes(data), passes
+
+
+def adam(run):
+    for w, h, depth, color, count in [(1, 1, 1, 0, 1), (1, 11, 4, 0, 1),
+            (13, 1, 2, 3, 1), (5, 5, 2, 0, 1), (9, 7, 16, 6, 4),
+            (8, 8, 8, 2, 3), (11, 13, 8, 6, 4)]:
+        before = b""
+        if depth < 8:
+            n = 1 << depth
+            pixels = [bytes([(i * 17 + i//3) % n]) for i in range(w*h)]
+            if color == 3:
+                palette = bytes(range(3*n))
+                before = chunk(b"PLTE", palette)
+                raw = b"".join(palette[p[0]*3:p[0]*3+3] + b"\xff" for p in pixels)
+            else:
+                raw = b"".join(bytes([p[0]*255//(n-1)]) * 3 for p in pixels)
+        else:
+            size = count * depth // 8
+            raw = bytes((i * 73 + i//13) % 256 for i in range(w*h*size))
+            pixels = [raw[i:i+size] for i in range(0, len(raw), size)]
+        channels = 4 if color in (3, 6) else 3
+        rows, passes = adam_rows(w, h, depth, count, pixels)
+        png = source(w, h, color, depth, rows, before, 1, True)
+        if depth <= 8:
+            mode = "RGBA" if channels == 4 else "RGB"
+            assert Image.open(io.BytesIO(png)).convert(mode).tobytes() == raw
+        assert run(png, "decode", 3) == raw
+        details = run(png, "inspect").splitlines()
+        assert [line for line in details if line.startswith(b"pass ")] == [
+            ("pass %d %d %d %d" % p).encode() for p in passes]
+        verify_samples(run(png, "repack"), w, h, channels, max(depth, 8), raw)
+        yield f"Adam7 {w}x{h} depth {depth} type {color} {len(passes)} passes"
+    assert len(passes) == 7
+    last = passes[-1][3]
+    for cut in (passes[2][3], last+1, len(rows)-1):
+        run(source(w, h, color, depth, rows[:cut], interlace=1), "decode", error=f"rows.short {cut}")
+        yield f"short pass {cut}"
+    bad = rows[:last] + b"\5" + rows[last+1:]
+    run(source(w, h, color, depth, bad, interlace=1), "inspect", error=f"row.filter {last}")
+    yield "last pass bad filter"
+
+
+def reuse_control(run):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp)
+        for path in HERE.glob("*.vva"):
+            (root / path.name).write_bytes(path.read_bytes())
+        path = root / "scanlines.vva"
+        text = path.read_text()
+        line = "sink.scatter(*pass, bands);"
+        assert text.count(line) == 1
+        path.write_text(text.replace(line, "scratch[0] = 42;\n        " + line))
+        p = subprocess.run([run.compiler, "check", root / "main.vva"],
+                           capture_output=True, text=True, timeout=55)
+        assert p.returncode != 0 and "E_BORROW" in p.stderr, p.stderr
+        yield p.stderr.splitlines()[0]
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
-          (precision, 23)]
+          (precision, 23), (adam, 11)]
 
 
 def main():
@@ -662,6 +745,8 @@ def main():
         stages.append((controls, 2))
         if options.through >= 5:
             stages.extend([(order_control, 1), (draft_control, 2)])
+        if options.through >= 7:
+            stages.append((reuse_control, 1))
     scope = f"{options.engine} through {options.through}"
     expected = sum(n for _, n in stages)
     completed = 0

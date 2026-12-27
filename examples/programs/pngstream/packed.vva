@@ -11,21 +11,11 @@ fn row<const BITS: usize>(packed: &[u8], out: &mut [u8]) {
     }
 }
 
-pub fn unpack(layout: Layout, bytes: Vec<u8>) -> Vec<u8> {
-    if layout.depth >= 8 {
-        return bytes;
+pub fn unpack(layout: Layout, line: &[u8], dest: &mut [u8]) {
+    match layout.depth {
+        1 => row::<1>(line, dest),
+        2 => row::<2>(line, dest),
+        4 => row::<4>(line, dest),
+        _ => dest.copy_from_slice(line),
     }
-    let mut samples = vec![0u8; layout.width * layout.height];
-    for y in 0..layout.height {
-        let start = y * layout.row;
-        let line = &bytes[start..start + layout.row];
-        let base = y * layout.width;
-        let dest = &mut samples[base..base + layout.width];
-        match layout.depth {
-            1 => row::<1>(line, dest),
-            2 => row::<2>(line, dest),
-            _ => row::<4>(line, dest),
-        }
-    }
-    samples
 }
