@@ -120,3 +120,16 @@ def join(engine):
         pages = {0: b'aa\0', 3: b'bcd'}
         encoded = b''.join(pos.to_bytes(8, 'little')+body for pos, body in pages.items())
         run(engine, entry, encoded*2 + (3).to_bytes(8, 'little')+b'!')
+
+
+def late(engine):
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        entry = stage(Path(d), 'late.vva', 'page.vva', 'batch.vva')
+        expected = b'!' + b''.join(i.to_bytes(8, 'little') for i in (0, 2, 5))
+        run(engine, entry, expected+b'!'+(5).to_bytes(8, 'little'))
+        page = entry.parent/'page.vva'
+        page.write_text(page.read_text().replace('type Position = u64', 'type Position = u32')
+                        .replace('-> u64 { self.pos }', '-> u32 { self.pos as u32 }'))
+        probe(engine, entry, entry.read_text(), None, 'E_TRAIT associated-type equality binding does not match', 'mismatch.vva')
+        run(engine, FIX/'scope.vva', b'ok')
+        probe(engine, entry, (FIX/'holder.vva').read_text(), b'ok', 'E_BORROW', 'holder.vva')
