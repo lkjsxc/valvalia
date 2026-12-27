@@ -39,6 +39,17 @@ containers, in-image foreign calls,
 unwinding and compile-time evaluation with the formal stream as needs arise.
 Specify ownership, effects, failures, execution refinement and trust boundaries.
 
+## Equality under partial information
+
+[Finite families](language.md#finite-families) preserve the correlation
+between observations. Equal sets of possible times can hide disagreement
+in every individual reconstruction. Intern an anonymous type by its
+resolved family and exact nonempty column of world and value pairs.
+Keep a unanimous value separate from a single choice valid in every
+world. Evaluate with existing checked const functions. The IR checker
+continues to enforce concrete type identity and ownership. The source
+model supplies the premises about the observations.
+
 ## Levels for compile-time records
 
 A [compile-time record](language.md#compile-time-records) can choose

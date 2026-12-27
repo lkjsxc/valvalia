@@ -1,0 +1,7 @@
+// expect: reject E_STAGE 6
+const fn first() -> usize across w in 0..3 { 42 }
+fn other() -> usize { 7 }
+pub fn probe() -> usize {
+    let first = other;
+    first()
+}

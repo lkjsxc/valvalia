@@ -1,0 +1,4 @@
+// expect: reject E_WORLD 4
+// Equality of relative positions supplies no absolute address.
+const fn address() -> usize across w in 0..3 { w + 2 }
+pub fn probe() -> usize { address() }

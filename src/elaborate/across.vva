@@ -1,0 +1,111 @@
+//! Finite extensional equality, consensus and one uniform choice. Evaluate
+//! ordinary checked const code. Never accept evidence from only a prefix.
+use super::{a, err, ir, qualified, Compiler, Result, TypeKey};
+use super::const_arguments::Purpose;
+use crate::interpreter::{run_constant, Scalar};
+
+impl Compiler<'_> {
+    pub(super) fn evaluate_across(&mut self, index: usize, family: a::Across, args: &[usize],
+        span: a::Span) -> Result<usize> {
+        let (checked, entry) = self.prepare_constant(index, args, span, Purpose::Constant)?;
+        let mut words = Vec::new();
+        for value in args { words.push(*value as u64); }
+        words.push(0u64);
+        if family.choices.is_some() { words.push(0u64); }
+        let mut rows = Vec::new();
+        let mut failed: Vec<Option<usize>> = vec![None; family.choices.unwrap_or(0usize)];
+        for world in 0usize..family.count {
+            words[args.len()] = world as u64;
+            for candidate in 0usize..family.choices.unwrap_or(1usize) {
+                if family.choices.is_some() { words[args.len() + 1usize] = candidate as u64; }
+                let mut parts = run_constant(checked.program(), entry, &words).map_err(|problem| {
+                    let name = &checked.program().functions[problem.function].name;
+                    let detail = if family.choices.is_some() { format!(", candidate {candidate}") } else { String::new() };
+                    err(span, "E_CONST_EVAL", &format!("{} at line {} in {name}, world {world}{detail}", problem.message, problem.line))
+                })?;
+                let answer = parts.pop();
+                let value = match (parts.pop(), answer) {
+                    (Some(Scalar::Bool(false)), _) => continue,
+                    (Some(Scalar::Bool(true)), Some(Scalar::Int { value, bits: 64, signed: false }))
+                        if family.choices.is_none() => value as usize,
+                    (Some(Scalar::Bool(true)), Some(Scalar::Bool(value)))
+                        if family.choices.is_some() => value as usize,
+                    _ => return Err(err(span, "E_STAGE", "invalid across result")),
+                };
+                if candidate == 0usize { rows.push(world); rows.push(value); }
+                if family.choices.is_some() && value == 0usize && failed[candidate].is_none() {
+                    failed[candidate] = Some(world);
+                }
+            }
+        }
+        if rows.is_empty() { return Err(err(span, "E_WORLD_EMPTY", "no world satisfies the across guard")); }
+        if family.select { return Ok(self.across_type(index, rows)); }
+        if family.choices.is_some() {
+            if let Some(choice) = failed.iter().position(|world| world.is_none()) { return Ok(self.constant(choice)); }
+            let mut reason = "no single candidate works in every world".to_string();
+            for (i, world) in failed.iter().enumerate() {
+                if i == 8usize { reason.push_str(&format!(", and {} more", failed.len() - i)); break; }
+                reason.push_str(&format!(", {i} fails in world {}", world.unwrap()));
+            }
+            return Err(err(span, "E_WORLD_CHOICE", &reason));
+        }
+        let mut at = 2usize;
+        while at < rows.len() {
+            if rows[at + 1usize] != rows[1] {
+                return Err(err(span, "E_WORLD", &format!("world {} gives {}, world {} gives {}",
+                    rows[0], rows[1], rows[at], rows[at + 1usize])));
+            }
+            at += 2usize;
+        }
+        Ok(self.constant(rows[1]))
+    }
+
+    /// Sorted pairs, including the original world number. The caller's inputs
+    /// do not identify the type. Different inputs can denote the same column.
+    fn across_type(&mut self, index: usize, rows: Vec<usize>) -> usize {
+        let f = &self.source.functions[index];
+        let mut name = format!("$across:{}", qualified(&f.module, &f.name));
+        for number in &rows { name.push_str(&format!(":{number}")); }
+        let key = TypeKey::Across(index, rows);
+        if let Some(id) = self.type_keys.get(&key) { return *id; }
+        let id = self.types.len();
+        self.types.push(ir::Type { seal_members: None, name,
+            kind: ir::TypeKind::Struct { sealed: false, must_consume: false, fields: Vec::new(), copy: true } });
+        self.type_keys.insert(key, id);
+        id
+    }
+
+    // Only the diagnostic path copies rows out of the interning table.
+    fn across_rows(&self, ty: usize) -> Option<(usize, Vec<usize>)> {
+        if self.source.across.is_empty() { return None; }
+        for (key, id) in &self.type_keys {
+            if *id == ty {
+                if let TypeKey::Across(index, rows) = key { return Some((*index, rows.clone())); }
+            }
+        }
+        None
+    }
+
+    pub(super) fn dimension_difference(&self, left: usize, right: usize, span: a::Span) -> a::Diagnostic {
+        if let (Some((a, xs)), Some((b, ys))) = (self.across_rows(left), self.across_rows(right)) {
+            let first = &self.source.functions[a];
+            let other = &self.source.functions[b];
+            let name = qualified(&first.module, &first.name);
+            if a != b {
+                return err(span, "E_WORLD", &format!("distinct across families {name} and {}", qualified(&other.module, &other.name)));
+            }
+            let mut i = 0usize;
+            while i < xs.len() || i < ys.len() {
+                if xs.get(i) != ys.get(i) {
+                    let world = xs.get(i).copied().unwrap_or(usize::MAX).min(ys.get(i).copied().unwrap_or(usize::MAX));
+                    return err(span, "E_WORLD", &format!("{name} includes world {world} on only one side"));
+                }
+                if xs[i + 1usize] != ys[i + 1usize] {
+                    return err(span, "E_WORLD", &format!("{name} differs in world {} ({} and {})", xs[i], xs[i + 1usize], ys[i + 1usize]));
+                }
+                i += 2usize;
+            }
+        }
+        err(span, "E_TYPE", "computed dimensions differ")
+    }
+}

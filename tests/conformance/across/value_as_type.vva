@@ -1,0 +1,7 @@
+// expect: reject E_STAGE 5
+const fn index() -> usize across w in 0..1 { w }
+struct Id<T> { value: usize }
+pub fn probe() -> usize {
+    let x: Id<index()> = Id { value: 42 };
+    x.value
+}

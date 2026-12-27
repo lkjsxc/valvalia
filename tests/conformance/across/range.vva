@@ -1,0 +1,4 @@
+// expect: reject E_CONST_EVAL 3
+// The range product would overflow before a multiplication-based limit check.
+const fn pick() -> usize across w in 0..9223372036854775808 choose i in 0..2 { i > w }
+pub fn probe() -> usize { pick() }

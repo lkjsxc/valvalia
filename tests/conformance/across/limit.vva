@@ -1,0 +1,4 @@
+// expect: value 42
+// The last pair on the inclusive implementation limit determines the answer.
+const fn reserve() -> usize across w in 0..64 choose i in 0..64 { i >= w }
+pub fn probe() -> usize { reserve() - 21 }

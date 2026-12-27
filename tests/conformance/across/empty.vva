@@ -1,0 +1,7 @@
+// expect: reject E_WORLD_EMPTY 5
+const fn pin(n: usize) -> type across w in 0..2 if w == 3 { n }
+struct Tag<P> { value: usize }
+pub fn probe() -> usize {
+    let a: Tag<pin(0)> = Tag { value: 42 };
+    a.value
+}

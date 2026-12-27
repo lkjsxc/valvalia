@@ -1,0 +1,6 @@
+// expect: value 42
+// Guarded-away rows do not execute the body. No spare value is used as a sentinel.
+const fn last() -> usize across w in 0..2 if w < 1 { 18446744073709551615usize / (1 - w) }
+const fn zero() -> usize across w in 0..2 { w - w }
+const fn choose_first() -> usize across w in 0..4 choose i in 0..3 { i > 0 }
+pub fn probe() -> usize { last() - 18446744073709551574usize + zero() + choose_first() }

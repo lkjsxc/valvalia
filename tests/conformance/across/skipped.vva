@@ -1,0 +1,11 @@
+// expect: value 42
+// Excluding the differing world changes the conclusion of permuted.vva.
+const fn pin(input: usize) -> type across w in 0..3 if w == 1 {
+    if input == 0 { w } else { 2 - w }
+}
+struct Tag<P> { value: usize }
+fn read(a: Tag<pin(0)>) -> usize { a.value }
+pub fn probe() -> usize {
+    let b: Tag<pin(1)> = Tag { value: 42 };
+    read(b)
+}

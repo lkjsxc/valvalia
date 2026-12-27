@@ -1,0 +1,9 @@
+// expect: value 42
+// Within the definition both positions carry the same symbolic input.
+const fn pin(i: usize) -> type across w in 0..3 { i % 2 + w }
+struct Pin<P> { n: usize }
+fn same<const A: usize>(p: Pin<pin(A)>) -> Pin<pin(A)> { p }
+pub fn probe() -> usize {
+    let value: Pin<pin(0)> = Pin { n: 42 };
+    same::<2>(value).n
+}

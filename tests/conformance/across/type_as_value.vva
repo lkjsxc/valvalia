@@ -1,0 +1,3 @@
+// expect: reject E_STAGE 3
+const fn pin(i: usize) -> type across w in 0..2 { w + i }
+pub fn probe() -> usize { pin(1) }

@@ -11,6 +11,19 @@ target/valvalia run examples/hello.vva
 target/valvalia run examples/hello.vva --engine interpreter
 ```
 
+## Two clocks with missing start times
+
+[`synchronise.vva`](synchronise.vva) combines voltage and current into
+42 W. A shared flash makes those readings simultaneous under every
+possible alignment. Changing `current::<3>` to `current::<2>` makes the
+type checker point to a conflicting alignment.
+[Finite families](../docs/language.md#finite-families) explains the rule.
+
+```sh
+target/valvalia run examples/synchronise.vva
+target/valvalia run examples/synchronise.vva --engine interpreter
+```
+
 ## A length before its body
 
 [`antivalue.vva`](antivalue.vva) writes a packet's length and checksum before the

@@ -1620,10 +1620,49 @@ fn resolve_names(source: &Program, demand: bool) -> Result<(Program, constants::
         .expect("unresolved source has indexed owners");
     result.resolved = true;
     header_projections::replace(&mut result)?;
+    prepare_across(&mut result)?;
     trait_lifetimes::separate(&mut result)?;
     trait_regions::annotate(&mut result)?;
     let found = if demand { constants::demand(&result, &resolver)? } else { constants::Demand::default() };
     Ok((result, found))
+}
+
+pub(crate) fn prepare_across(program: &mut Program) -> Result<()> {
+    for (index, f) in program.functions.iter().enumerate() {
+        let Some(attr) = f.attrs.iter().find(|attr| attr.name == "$across") else { continue; };
+        if !f.const_qualified || program.function_owners[index] != FunctionOwner::Free {
+            return Err(Diagnostic::new(attr.span, "E_STAGE", "across requires a free const fn"));
+        }
+        for param in &f.params {
+            if !matches!(&program.types[param.ty].kind, Type::Path(p) if p.name == "usize"
+                && p.declaration.is_none() && p.qualification.is_none() && p.args.is_empty() && p.bindings.is_empty()) {
+                return Err(Diagnostic::new(param.span, "E_STAGE", "across requires usize inputs"));
+            }
+        }
+        let Some(body) = f.body else { return Err(Diagnostic::new(attr.span, "E_STAGE", "across requires a body")); };
+        for id in walk::block_expressions(program, body) {
+            if matches!(program.exprs[id].kind, Expr::Return(_)) {
+                return Err(Diagnostic::new(program.exprs[id].span, "E_STAGE", "use the tail expression of an across body instead of return"));
+            }
+        }
+        if attr.args.len() != 4usize || !matches!(attr.args[0].as_str(), "type" | "usize") {
+            return Err(Diagnostic::new(attr.span, "E_STAGE", "invalid across declaration"));
+        }
+        let count = attr.args[1].as_str().parse::<usize>()
+            .map_err(|_| Diagnostic::new(attr.span, "E_STAGE", "invalid across bound"))?;
+        let choices = if attr.args[2].is_empty() { None } else {
+            Some(attr.args[2].as_str().parse::<usize>()
+                .map_err(|_| Diagnostic::new(attr.span, "E_STAGE", "invalid choose bound"))?)
+        };
+        if count == 0usize || choices == Some(0usize) {
+            return Err(Diagnostic::new(attr.span, "E_WORLD_EMPTY", "across requires nonempty ranges"));
+        }
+        if count > 4096usize / choices.unwrap_or(1usize) {
+            return Err(Diagnostic::new(attr.span, "E_CONST_EVAL", "across exceeds 4096 world and candidate pairs"));
+        }
+        program.across.insert(index, Across { count, choices, select: attr.args[0] == "type" });
+    }
+    Ok(())
 }
 
 impl Resolver<'_> {

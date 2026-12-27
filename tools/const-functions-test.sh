@@ -247,6 +247,94 @@ for engine in native interpreter; do
     [[ $("$compiler" run main.vva --source-dir "$fixture/source" --no-library --no-store --engine "$engine") == 512 ]]
 done
 
+# A transcribed family also needs its guard in the query signature.
+sed 's/pub fn probe()/fn main()/' tests/conformance/across/macro.vva > "$fixture/source/main.vva"
+publish macro-family
+query type gate::least > "$fixture/macro-type"
+grep -Fq 'const fn(usize) -> usize across w in 0..3 if w != 1 choose i in 0..6' "$fixture/macro-type"
+
+# A type family and a choice both depend on their guard. Keep the first
+# edit the same width so a stale body-only result would still look plausible.
+sed 's/pub fn probe()/fn main()/' tests/conformance/across/jig.vva > "$fixture/source/main.vva"
+publish jig
+query type slot > "$fixture/slot-type"
+grep -Fq 'const fn(usize) -> type across w in 0..12' "$fixture/slot-type"
+query references slot > "$fixture/references"
+grep -Fq 'fits' "$fixture/references"
+execute 42
+# Replacing a family body keeps the guard. The changed placement must
+# fail on the first admitted row and leave the authored text untouched.
+cp "$fixture/source/main.vva" "$fixture/jig"
+printf '%s\n' '{"version":1,"operations":[{"op":"replace-body","id":"slot","source":"{ if item < 3 { w / 3 + item } else { w % 3 + (item - 2) } }"}]}' > "$fixture/request"
+if "$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/offset.log" 2>&1; then
+    echo 'published a contact shifted by one position' >&2
+    exit 1
+fi
+grep -Fq 'E_WORLD slot differs in world 3' "$fixture/offset.log"
+cmp "$fixture/jig" "$fixture/source/main.vva"
+header_build two-nicks
+header_build two-nicks-warm
+grep -Eq '"build_reused":1' "$fixture/two-nicks-warm.log"
+sed -i 's/fits(w, 2)/fits(w, 3)/' "$fixture/source/main.vva"
+if header_build three-nicks; then
+    echo 'accepted a join when the strips can have different origins' >&2
+    exit 1
+fi
+grep -Fq 'E_WORLD slot differs in world 1' "$fixture/three-nicks.log"
+
+sed 's/pub fn probe()/fn main()/' tests/conformance/across/album.vva > "$fixture/source/main.vva"
+publish album
+query type sale > "$fixture/sale-type"
+grep -Fq 'const fn(usize) -> usize across w in 0..6 if fits(w, origins) choose i in 0..5' "$fixture/sale-type"
+execute 42
+cp "$fixture/source/main.vva" "$fixture/album"
+sed '/let (sold, kept)/a\    let second = identified.sell();' "$fixture/album" > "$fixture/source/main.vva"
+if "$compiler" check "${common[@]}" > "$fixture/duplicate.log" 2>&1; then
+    echo 'sold the same book twice' >&2
+    exit 1
+fi
+grep -Fq 'E_MOVE identified' "$fixture/duplicate.log"
+sed '/let identified/,$d' "$fixture/album" > "$fixture/source/main.vva"
+printf '    spare\n}\n' >> "$fixture/source/main.vva"
+if "$compiler" check "${common[@]}" > "$fixture/dropped.log" 2>&1; then
+    echo 'dropped the exhibited book' >&2
+    exit 1
+fi
+grep -Fq 'E_OBLIGATION cannot drop book' "$fixture/dropped.log"
+sed 's/book.with_right_margin()/book/' "$fixture/album" > "$fixture/source/main.vva"
+if "$compiler" check "${common[@]}" > "$fixture/no-sale.log" 2>&1; then
+    echo 'sold a serial without knowing which strip starts the row' >&2
+    exit 1
+fi
+grep -Fq 'E_WORLD_CHOICE no single candidate works in every world' "$fixture/no-sale.log"
+for pair in '0 1' '1 4' '2 4' '3 1' '4 1'; do
+    grep -Fq "${pair% *} fails in world ${pair#* }" "$fixture/no-sale.log"
+done
+
+# The two tags have the same fields. Cross the call boundary by changing
+# just the type of read's parameter to the other emitted type number.
+"$compiler" ir tests/conformance/across/identity.vva --no-store --no-library > "$fixture/identity.vvair"
+"$compiler" check "$fixture/identity.vvair" --no-store
+awk '
+    $1 == "type" {
+        if ($2 ~ /^"Tag<t[0-9]+>"$/ && $3 == "struct" && $4 == "move" && $5 == "\"value\"" && $6 == 4)
+            tag[++tags] = types + 0
+        ++types
+    }
+    $1 == "fn" { reading = $2 == "\"read\"" }
+    reading && $1 == "local" && $2 == "\"a\"" && ($3 == tag[1] || $3 == tag[2]) {
+        $3 = ($3 == tag[1] ? tag[2] : tag[1])
+        ++changed
+    }
+    { print }
+    END { if (tags != 2 || changed != 1) exit 1 }
+' "$fixture/identity.vvair" > "$fixture/forged.vvair"
+if "$compiler" check "$fixture/forged.vvair" --no-store > "$fixture/forged.log" 2>&1; then
+    echo 'accepted a tag of a different column in checked IR' >&2
+    exit 1
+fi
+grep -Fq 'E_TYPE call read argument 1 expects Tag<' "$fixture/forged.log"
+
 # The same wide operation must use the selected overflow mode when the
 # interpreter computes a dimension and when the ordinary program runs.
 cat > "$fixture/source/main.vva" <<'SOURCE'
@@ -273,4 +361,4 @@ if "$compiler" check "${common[@]}" --debug-assertions on > "$fixture/dimension-
     exit 1
 fi
 grep -Fq ':5:28: E_CONST_EVAL integer overflow at line 2 in width' "$fixture/dimension-overflow.log"
-printf 'ok const fn: checked edits, references, qualification, warm cache, dimension and type dependencies, reflected layouts and overflow modes on both engines\n'
+printf 'ok const fn: checked edits, references, qualification, warm cache, dimension and type dependencies, finite families, reflected layouts and overflow modes on both engines\n'

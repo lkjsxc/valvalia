@@ -267,7 +267,7 @@ impl DefinitionTypes {
             let right = self.materialize(*right, compiler, substitutions, &mut known, *span)?;
             match (left, right) {
                 (Some(left), Some(right)) if left == right => {}
-                (Some(_), Some(_)) => return Err(err(*span, "E_TYPE", "computed dimensions differ")),
+                (Some(left), Some(right)) => return Err(compiler.dimension_difference(left, right, *span)),
                 _ => return Err(err(*span, "E_TYPE", "computed dimensions need explicit const arguments")),
             }
         }

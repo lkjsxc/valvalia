@@ -1,0 +1,8 @@
+// expect: value 42
+const fn spare(n: usize) -> usize across w in 0..3 choose i in 0..5 { i >= n + w }
+const NEED: usize = 1;
+const SELECTED: usize = spare(NEED);
+pub fn probe() -> usize {
+    let data: [usize; spare(NEED)] = [14; SELECTED];
+    data.len() * data[0]
+}

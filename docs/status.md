@@ -89,6 +89,12 @@
   returned 511 and 42 on both engines. The [llama cursor](../examples/llama/cursor.vva)
   groups a read width and two integer types. General record consumers
   beyond a projected cast remain open.
+- [Finite families](language.md#finite-families) let two readings share a
+  type when they coincide in every possible alignment. The [clock
+  example](../examples/synchronise.vva) prints 42 W on both engines.
+  The [album](../tests/conformance/across/README.md) proves it has one
+  spare. A sale needs one item removable in every reconstruction. The
+  compiler checks up to 4,096 world and candidate pairs per application.
 - [Field reflection](language.md#field-reflection) lets one function read or
   write every record. `f.name`, `f.ty` and `value.(f)` work for any struct whose
   fields are in scope. [Cases](../tests/conformance/reflection/)

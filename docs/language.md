@@ -581,6 +581,67 @@ A selector cannot be a runtime function or a source of integer tags.
 an alias. A [compile-time record](#compile-time-records) can carry that
 choice alongside values and higher-order types.
 
+### Finite families
+
+A free `const fn` can describe a result across a finite set of possible
+worlds. Each world is a number. Its meaning comes from the program.
+For instance, two instruments started in the first six milliseconds.
+A common flash links their clocks. The second instrument samples every
+two milliseconds.
+
+```rust
+const fn fits(w: usize) -> bool { w / 6 + 4 == w % 6 + 2 }
+const fn tick(channel: usize, index: usize) -> type across w in 0..36 if channel < 2 && fits(w) {
+    if channel == 0 { w / 6 + index } else { w % 6 + 2 * index }
+}
+```
+
+In the [running example](../examples/synchronise.vva), `tick(0, 8)`
+and `tick(1, 3)` name the same type. Their common time can be 8, 9, 10 or
+11. A function taking `Volts<At>` and `Amps<At>` accepts this pair.
+Changing the current index to 2 gives a different type.
+
+The optional `if` guard admits worlds. Each application needs at least one
+admitted world. There are three ways to use the rows.
+
+| Declaration after the inputs | Body | Result |
+| --- | --- | --- |
+| `-> type across w in 0..N` | `usize` | An anonymous type identified by the resolved declaration and all admitted `(w, value)` pairs |
+| `-> usize across w in 0..N` | `usize` | The common value, if all admitted worlds agree |
+| `-> usize across w in 0..N choose i in 0..M` | `bool` | The least single `i` that works in every admitted world |
+
+A guard goes before `choose`. It can read the inputs and `w`. Only the
+body can read the candidate `i`. Each candidate is checked in every
+admitted world, even after finding a solution. An excluded world skips
+the body. A trap is an error, including in the guard.
+
+The [album](../tests/conformance/across/album.vva) covers four slots
+with five items. Both reconstructions have a spare. Their removable
+indices are {1, 2} and {0, 4}. The compiler can supply the coverage
+to `Display<4>`. The book carries its possible origins as a const
+parameter. A call to `book.sell()` fails on `Book<3>`. After a right
+margin rules out origin zero, the same method on `Book<2>` removes
+item 1 and preserves the other four.
+
+Use a nongeneric declaration with simple `usize` parameters. Calls take
+[computed dimension operands](#computed-dimensions), including a caller's
+const parameters. During definition checking,
+[repeating the same symbolic input](../tests/conformance/across/symbolic.vva)
+preserves the type. [Two independent parameters](../tests/conformance/across/symbolic_mismatch.vva)
+cannot promise the same type just because one call has matching columns.
+Use a type result in a type position, and a numeric result in a dimension
+or ordinary expression. These declarations have no runtime entry.
+Write a tail expression. An explicit `return` cannot leave a family.
+Helpers have ordinary const semantics.
+
+Ranges are half open, starting at zero, with positive decimal literal
+bounds. The compiler accepts up to 4,096 world and candidate pairs per
+application, counting one candidate without `choose`. The ordinary
+[constant evaluation limits](#computed-dimensions) apply to each pair.
+An empty domain gives `E_WORLD_EMPTY`, disagreement gives `E_WORLD`,
+and no uniform choice gives `E_WORLD_CHOICE`. The model is a premise
+supplied by the program. Every conclusion is relative to that model.
+
 ### Field reflection
 
 A free function can take `comptime T: type`. A field loop then visits the

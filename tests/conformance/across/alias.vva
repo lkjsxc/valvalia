@@ -1,0 +1,12 @@
+// expect: value 42
+mod board {
+    pub const fn pin(i: usize) -> type across w in 0..3 { w + i % 2 }
+}
+use board::pin as renamed;
+struct Signal<P> { value: usize }
+const ORIGIN: usize = 2;
+fn forward<const N: usize>(a: Signal<renamed(N)>) -> usize { a.value }
+pub fn probe() -> usize {
+    let a: Signal<board::pin(ORIGIN)> = Signal { value: 42 };
+    forward::<0>(a)
+}

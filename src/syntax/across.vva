@@ -1,0 +1,116 @@
+//! Lower a finite family to an ordinary function returning (admitted, value).
+//! Only the body can see the candidate. The separate flag keeps every usize
+//! available for an admitted world, including zero and usize::MAX.
+use super::{Attribute, Block, BlockId, Diagnostic, Expr, Param, Parser, Pattern, Span, Stmt, TokenKind, Type, TypeId};
+use super::comptime::plain;
+use crate::ast::macros::{local_name, source_name};
+
+impl Parser {
+    fn across_binder(&mut self, params: &[Param]) -> Result<(String, Span, String), Diagnostic> {
+        let span = self.token().span;
+        let context = self.token().context;
+        let name = local_name(&self.ident()?, context);
+        let mut duplicate = name == "_";
+        for param in params { if param.name == name { duplicate = true; } }
+        if duplicate {
+            return Err(Diagnostic::new(span, "E_STAGE", "across requires fresh named binders"));
+        }
+        self.expect("in")?;
+        if self.token().kind != TokenKind::Number || self.token().text != "0" {
+            return Err(Diagnostic::new(self.token().span, "E_STAGE", "across ranges start at zero"));
+        }
+        self.at += 1usize;
+        self.expect("..")?;
+        let token = self.token();
+        let bound = token.text.replace('_', "");
+        if token.kind != TokenKind::Number || bound.as_str().parse::<usize>().is_err() {
+            return Err(Diagnostic::new(token.span, "E_STAGE", "expected a decimal usize bound"));
+        }
+        self.at += 1usize;
+        Ok((name, span, bound))
+    }
+
+    pub(super) fn across_body(&mut self, attrs: &mut Vec<Attribute>, params: &mut Vec<Param>,
+        select: bool, result: &mut TypeId) -> Result<BlockId, Diagnostic> {
+        let span = self.token().span;
+        self.expect("across")?;
+        if !matches!(&self.program.types[*result].kind, Type::Path(p) if p.name == "usize"
+            && p.qualification.is_none() && p.args.is_empty() && p.bindings.is_empty()) {
+            return Err(Diagnostic::new(span, "E_STAGE", "across requires a type or usize result"));
+        }
+        let (name, site, count) = self.across_binder(params)?;
+        params.push(Param { name, ty: self.stage_word(site), mutable: false, span: site });
+        let outer = self.program.blocks.len();
+        let parent = self.block;
+        self.program.blocks.push(Block { scope: self.scope, parent, statements: Vec::new(), tail: None, span });
+        self.block = Some(outer);
+        let parsed = self.across_guard(attrs, params, select, outer, count, span);
+        self.block = parent;
+        let choose = parsed?;
+        let flag = self.add_type(Type::Path(plain("bool".to_string())), span);
+        let answer = if choose { flag } else { *result };
+        *result = self.add_type(Type::Tuple(vec![flag, answer]), span);
+        Ok(outer)
+    }
+
+    fn across_guard(&mut self, attrs: &mut Vec<Attribute>, params: &mut Vec<Param>, select: bool,
+        outer: BlockId, count: String, span: Span) -> Result<bool, Diagnostic> {
+        let guard = self.at;
+        let condition = if self.take("if") { self.expr(false)? } else { self.add_expr(Expr::Bool(true), span) };
+        // A transcribed header often has only the invocation as its source
+        // span. Keep its guard visible in queries. Preserve the names of
+        // opaque macro fragments instead of printing a guessed expression.
+        let mut expanded = String::new();
+        if self.fragment || self.expansion.is_some() {
+            let world = source_name(&params.last().unwrap().name);
+            expanded = format!("across {world} in 0..{count}");
+            for token in &self.tokens[guard..self.at] {
+                expanded.push(' ');
+                match token.kind {
+                    TokenKind::Expression(id) | TokenKind::Type(id) | TokenKind::Block(id)
+                    | TokenKind::Pattern(id) | TokenKind::Path(id) | TokenKind::Literal(id) => {
+                        expanded.push('$');
+                        expanded.push_str(&self.program.macro_captures[id].name);
+                    }
+                    _ if !token.literal_spelling.is_empty() => expanded.push_str(&token.literal_spelling),
+                    _ => expanded.push_str(&token.text),
+                }
+            }
+        }
+        let then_block = self.program.blocks.len();
+        self.program.blocks.push(Block { scope: self.scope, parent: self.block, statements: Vec::new(), tail: None, span });
+        self.block = Some(then_block);
+        let mut choices = String::new();
+        let choose = self.take("choose");
+        if choose {
+            if select { return Err(Diagnostic::new(span, "E_STAGE", "choose returns a usize")); }
+            let (name, site, bound) = self.across_binder(params)?;
+            choices = bound;
+            if !expanded.is_empty() { expanded.push_str(&format!(" choose {} in 0..{choices}", source_name(&name))); }
+            let private = "$candidate".to_string();
+            params.push(Param { name: private.clone(), ty: self.stage_word(site), mutable: false, span: site });
+            let pattern = self.add_pattern(Pattern::Bind { name, mutable: false, by_ref: false, ref_mut: false }, site);
+            let value = self.add_expr(Expr::Path(plain(private)), site);
+            self.program.blocks[then_block].statements.push(Stmt::Let { pattern, ty: None, value: Some(value), span: site });
+        }
+        let clause = self.finish_span(span);
+        let body = self.block()?;
+        let extent = self.program.blocks[body].span;
+        let value = self.add_expr(Expr::Block(body), extent);
+        let yes = self.add_expr(Expr::Bool(true), span);
+        let present = self.add_expr(Expr::Tuple(vec![yes, value]), span);
+        self.program.blocks[then_block].tail = Some(present);
+        self.program.blocks[then_block].span = extent;
+        self.block = Some(outer);
+        let no = self.add_expr(Expr::Bool(false), span);
+        let empty = if choose { Expr::Bool(false) } else { Expr::Int("0usize".to_string()) };
+        let zero = self.add_expr(empty, span);
+        let missing = self.add_expr(Expr::Tuple(vec![no, zero]), span);
+        let tail = self.add_expr(Expr::If { condition, then_block, otherwise: Some(missing) }, span);
+        self.program.blocks[outer].tail = Some(tail);
+        self.program.blocks[outer].span = extent;
+        let kind = if select { "type" } else { "usize" };
+        attrs.push(Attribute { name: "$across".to_string(), args: vec![kind.to_string(), count, choices, expanded], span: clause });
+        Ok(choose)
+    }
+}
