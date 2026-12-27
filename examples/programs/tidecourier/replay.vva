@@ -1,0 +1,112 @@
+//! Each request owns the preceding observation, including any search result.
+//! The caller may finish replay by replying with None.
+use crate::board::Board;
+use crate::history::Game;
+use crate::rules::{self, Action, State};
+use crate::search::{self, Failure};
+
+pub struct Request {
+    pub completed: usize,
+    pub record: String,
+}
+
+pub trait Provider {
+    fn next(&mut self, request: Request) -> Option<String>;
+}
+
+fn observation(board: &Board, state: State, result: &str) -> String {
+    let hand = if state.hand == 0 {
+        '-'
+    } else {
+        board.letters[state.hand - 1] as char
+    };
+    let mut delivered = String::new();
+    for i in 0..board.letters.len() {
+        if state.delivered & rules::bit(i + 1) != 0 {
+            delivered.push(board.letters[i] as char);
+        }
+    }
+    if delivered.is_empty() {
+        delivered.push('-');
+    }
+    format!("{} {} {} {} {} {} {}\n",
+        state.tick, state.row + 1, state.col + 1, hand, delivered,
+        state.won(board) as usize, result)
+}
+
+fn query(board: &Board, state: State, at: usize, hint: bool, budget: usize) -> String {
+    match search::shortest(board, state, budget) {
+        Ok(path) => {
+            if hint {
+                let first = path.chars().next().unwrap_or('-');
+                format!("hint {} {}", first, path.len())
+            } else if path.is_empty() {
+                String::from("path -")
+            } else {
+                format!("path {}", path)
+            }
+        }
+        Err(Failure::Budget(count)) => format!("budget {} {}", at, count),
+        Err(Failure::Unreachable(count)) => format!("unreachable {} {}", at, count),
+    }
+}
+
+fn movement(line: &str) -> Option<Action> {
+    match line {
+        "north" => Some(Action::North),
+        "east" => Some(Action::East),
+        "south" => Some(Action::South),
+        "west" => Some(Action::West),
+        "wait" => Some(Action::Wait),
+        _ => None,
+    }
+}
+
+// Reject signed, empty and out-of-range budgets before entering the solver.
+fn budget_arg(line: &str) -> Option<usize> {
+    let number = line.strip_prefix("solve ")?;
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let budget = number.parse::<usize>().ok()?;
+    if budget > search::LIMIT {
+        return None;
+    }
+    Some(budget)
+}
+
+fn apply(game: &mut Game, board: &Board, at: usize, line: &str) -> String {
+    if let Some(action) = movement(line) {
+        return if game.play(board, action) {
+            String::from("move")
+        } else {
+            String::from("blocked")
+        };
+    }
+    match line {
+        "undo" => {
+            if game.undo() { String::from("undo") } else { String::from("empty") }
+        }
+        "hint" => query(board, game.now, at, true, search::LIMIT),
+        "solve" => query(board, game.now, at, false, search::LIMIT),
+        _ => {
+            match budget_arg(line) {
+                Some(limit) => query(board, game.now, at, false, limit),
+                None => format!("invalid {}", at),
+            }
+        }
+    }
+}
+
+pub fn play<'a, P: Provider>(provider: &mut P, board: &'a Board) {
+    let mut game = Game::new(board);
+    let mut completed = 0;
+    let mut record = observation(board, game.now, "start");
+    loop {
+        let reply = provider.next(Request { completed, record });
+        let Some(command) = reply else { break; };
+        completed += 1;
+        let result = apply(&mut game, board, completed, &command);
+        record = observation(board, game.now, &result);
+    }
+}

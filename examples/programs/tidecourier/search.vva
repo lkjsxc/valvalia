@@ -1,0 +1,73 @@
+use crate::board::Board;
+use crate::rules::{self, Action, State};
+
+pub const LIMIT: usize = 12000;
+
+pub enum Failure {
+    Budget(usize),
+    Unreachable(usize),
+}
+
+struct Node {
+    state: State,
+    parent: usize,
+    via: Action,
+}
+
+// Direct addressing covers even impossible (carried and delivered) pairs.
+// Two states with the same key have identical legal futures.
+fn key(state: State) -> usize {
+    let square = state.row * 6 + state.col;
+    let phase = state.tick % 3;
+    ((square * 3 + phase) * 4 + state.hand) * 8 + state.delivered
+}
+
+fn route(nodes: &[Node], mut index: usize) -> String {
+    let mut reversed = Vec::new();
+    while index != 0 {
+        reversed.push(nodes[index].via.symbol());
+        index = nodes[index].parent;
+    }
+    let mut path = String::new();
+    while let Some(symbol) = reversed.pop() {
+        path.push(symbol);
+    }
+    path
+}
+
+pub fn shortest(board: &Board, start: State, budget: usize) -> Result<String, Failure> {
+    if budget == 0 {
+        return Err(Failure::Budget(0));
+    }
+    let mut seen = vec![false; 36 * 3 * 4 * 8];
+    seen[key(start)] = true;
+    // Keep expanded nodes in the queue for reconstruction. The root has no edge.
+    let mut nodes = vec![Node { state: start, parent: 0, via: Action::Wait }];
+    if start.won(board) {
+        return Ok(String::new());
+    }
+    let order = [
+        Action::North, Action::East, Action::South, Action::West, Action::Wait,
+    ];
+    let mut head = 0;
+    while head < nodes.len() {
+        let state = nodes[head].state;
+        for action in order {
+            let Some(next) = rules::step(board, state, action) else { continue; };
+            let id = key(next);
+            if seen[id] {
+                continue;
+            }
+            if nodes.len() >= budget.min(LIMIT) {
+                return Err(Failure::Budget(nodes.len()));
+            }
+            seen[id] = true;
+            nodes.push(Node { state: next, parent: head, via: action });
+            if next.won(board) {
+                return Ok(route(&nodes, nodes.len() - 1));
+            }
+        }
+        head += 1;
+    }
+    Err(Failure::Unreachable(nodes.len()))
+}

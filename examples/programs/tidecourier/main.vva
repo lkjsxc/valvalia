@@ -1,0 +1,112 @@
+mod board;
+mod rules;
+mod history;
+mod search;
+mod replay;
+mod driver;
+
+use driver::{Case, Script};
+use std::collections::VecDeque;
+
+const MAX_COMMANDS: usize = 96;
+const MAX_BYTES: usize = 65536;
+
+fn read_case(block: &str) -> Result<Case, String> {
+    let mut rows = Vec::new();
+    let mut lines = block.lines();
+    while let Some(line) = lines.next() {
+        if line.is_empty() {
+            break;
+        }
+        rows.push(line);
+        if rows.len() > 6 {
+            break;
+        }
+    }
+    let board = match board::load(&rows) {
+        Ok(board) => board,
+        Err(e) => return Err(format!("level {} {} {}\n", e.row, e.col, e.code)),
+    };
+    let mut commands = VecDeque::new();
+    for line in lines {
+        if commands.len() == MAX_COMMANDS {
+            return Err(String::from("commands 97\n"));
+        }
+        commands.push_back(line.to_string());
+    }
+    Ok(Case { board, script: Script::new(commands) })
+}
+
+fn paired(blocks: &str, cancel: Option<usize>) -> Result<String, String> {
+    let Some((first, second)) = blocks.split_once("\n--\n") else {
+        return Err(String::from("pair count\n"));
+    };
+    if second.contains("\n--\n") {
+        return Err(String::from("pair count\n"));
+    }
+    let left = read_case(first)?;
+    let right = read_case(second)?;
+    if let Some(n) = cancel {
+        if n > left.script.pending() {
+            return Err(String::from("pair index\n"));
+        }
+    }
+    Ok(driver::pair(left, right, cancel))
+}
+
+fn run(text: &str) -> Result<String, String> {
+    if let Some(blocks) = text.strip_prefix("@pair\n") {
+        return paired(blocks, None);
+    }
+    if let Some(rest) = text.strip_prefix("@cancel ") {
+        if let Some((number, blocks)) = rest.split_once('\n') {
+            if let Ok(n) = number.parse::<usize>() {
+                if n <= MAX_COMMANDS {
+                    return paired(blocks, Some(n));
+                }
+            }
+        }
+        return Err(String::from("pair index\n"));
+    }
+    let mut log = String::new();
+    for block in text.split("\n--\n") {
+        match read_case(block) {
+            Ok(case) => log.push_str(&driver::direct(case)),
+            Err(error) => log.push_str(&error),
+        }
+    }
+    Ok(log)
+}
+
+fn input_text(input: &mut Stdin) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        let count = match input.read(&mut chunk) {
+            Ok(count) => count,
+            Err(_) => return Err(String::from("input read\n")),
+        };
+        if count == 0 {
+            break;
+        }
+        if bytes.len() + count > MAX_BYTES {
+            return Err(String::from("input size\n"));
+        }
+        bytes.extend_from_slice(&chunk[..count]);
+    }
+    match std::str::from_utf8(&bytes) {
+        Ok(text) => Ok(text.to_string()),
+        Err(_) => Err(String::from("input encoding\n")),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let result = match input_text(&mut input) {
+        Ok(text) => run(&text),
+        Err(error) => Err(error),
+    };
+    match result {
+        Ok(log) => out.write(log.as_bytes()),
+        Err(error) => out.write(error.as_bytes()),
+    }
+}
