@@ -662,3 +662,31 @@ back to the checkpoint plus suffix. The extra window is process-local,
 bounded by 32 times MAX_FRAME and available to all matching readers.
 It never blocks rotation. TOUCHES and WATCH still use the checkpoint
 boundary. Checkpoint 38 tests the oldest serviceable cursor and one before it.
+
+## Promote a stopped follower
+
+First fence the old writer externally, stop polling and confirm the exact
+stream, last committed cursor and highest former writer generation.
+A local lock cannot stop a writer on another root. With those decimal
+values and a private follower directory, run
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/promote.vva \
+  --engine native --grant args --grant out --grant status --grant "root=$follower" \
+  -- "$stream" "$cursor" "$generation"
+```
+
+Use a nonempty validated replica, an empty tail and an existing lock.
+A successful promotion publishes intent, the generation floor and the
+checkpoint before switching identity. Only that last rename selects
+the writer. Restart the exact command after an interruption, keeping the
+root offline. A different intent fails. An identical retry after switching
+leaves subsequent writes alone. Start main.vva on the promoted directory.
+Its next generation advances past the supplied floor. Use FENCE on retries.
+This is a one-way local operation. The old replica becomes inert.
+
+[Checkpoint 39](promotion.py) kills the tool at each side of the role
+rename. The separate name-loss model permits any synced prefix of the four
+replacements. Until the role changes the saved replica governs, afterwards
+the writer snapshot and tail govern. This assumes atomic rename and effective
+file and directory syncs on one local filesystem. No power loss was induced.

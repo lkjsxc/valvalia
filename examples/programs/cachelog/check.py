@@ -932,6 +932,11 @@ def retained(suite):
     exercise(suite)
 
 
+def promotion(suite):
+    from promotion import promotion as exercise
+    exercise(suite)
+
+
 SAMPLE = {"2.length", "2.unsettled", "6.packet"}
 CASES = [
     "carry pipeline capacity framing",  # 1
@@ -972,6 +977,7 @@ CASES = [
     "reopen seal",  # 36
     "pre post",  # 37
     "rotation",  # 38
+    "interrupt model",  # 39
 ]
 
 
@@ -1035,6 +1041,7 @@ STAGES = [
     sealed_ticket,
     contracts,
     retained,
+    promotion,
 ]
 
 
