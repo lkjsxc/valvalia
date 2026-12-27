@@ -1809,6 +1809,8 @@ impl Builder<'_, '_> {
             scoped_body.remap_places(&remap)?;
         }
         super::array_drop_order::refuse_optional_drop(self.compiler, &function)?;
+        let moved = super::array_drop_order::lower(self.compiler, &mut function);
+        scoped_body.move_positions(&moved, &function.body);
         scoped_body.environment = Some(crate::check::scoped::Environment {
             prefix: if kind == Kind::Once {
                 Vec::new()
