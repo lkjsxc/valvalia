@@ -731,6 +731,7 @@ STAGES = (
     'late',  # 46
     'spans',  # 47
     'scale',  # 48
+    'phases',  # 49
 )
 
 
@@ -764,6 +765,7 @@ def inventory():
         late
         spans
         scale
+        phases
     """.split())
     for n, name in enumerate(STAGES, 1):
         assert scope(n, None) == SAMPLE + (name,)
@@ -942,6 +944,9 @@ def run_case(name, engine):
     elif name == 'scale':
         from specimen_check import scale
         scale(engine)
+    elif name == 'phases':
+        from specimen_check import phases
+        phases(engine)
     else:
         raise AssertionError(name)
 

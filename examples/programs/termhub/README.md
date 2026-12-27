@@ -18,12 +18,12 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 48
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 48
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 49
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 49
 ```
 
 [The check](check.py) accepts either `--through N` for all stages up to N or
-`--stage N` for one stage (1 to 48). Both run three fixed cases first,
+`--stage N` for one stage (1 to 49). Both run three fixed cases first,
 `brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
 selection, including the refusal of an incomplete result set.
 
@@ -148,6 +148,7 @@ selection, including the refusal of an incomplete result set.
 46. Pause the joined iterator, convert a late error and reject a wrong position type.
 47. Compute ordered spans on one shared transcript at both thread widths.
 48. Measure fixed width transcript exports at 32 and 320 frames.
+49. Time lookup, clipping, copying and receipt insertion with the clock grant.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute

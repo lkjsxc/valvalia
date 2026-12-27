@@ -242,3 +242,31 @@ def scale(engine):
                       hashlib.sha256(answer).hexdigest(), flush=True)
         for data in (b'', bytes([16, 0, 1]), transcript(321, 16)[0]):
             assert timed(cmd, data, root)[0] == b''
+
+
+def instrument(entry):
+    """Keep the measured work byte-identical between clocks."""
+    text = entry.read_text().replace('mut out: Stdout)', 'mut out: Stdout, mut clock: Clock)')
+    for i, name in enumerate(('offsets = locate', 'stops = clip', 'pages = copy_pages',
+                              'set = insert', 'mut bytes = Vec')):
+        site = '    let '+name
+        assert text.count(site) == 1
+        text = text.replace(site, f'    let t{i} = clock.nanoseconds().unwrap();\n'+site)
+    times = ''.join(f'    out.write(&((t{i+1}-t{i}) as u64).to_le_bytes());\n' for i in range(4))
+    entry.write_text(text.replace('    out.write(&bytes);', times+'    out.write(&bytes);'))
+
+
+def phases(engine):
+    import struct
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        root = Path(d)
+        entry = stage(root, 'work.vva', 'page.vva')
+        instrument(entry)
+        cmd = build(engine, entry, True)
+        for width in (16, 4):
+            data, expected = transcript(320, width)
+            for i in range(4):
+                answer, ns, rss = timed(cmd, data, root)
+                assert answer[32:] == expected
+                print('phases', engine, width, i, *struct.unpack('<4Q', answer[:32]),
+                      ns, rss, flush=True)
