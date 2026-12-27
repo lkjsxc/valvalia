@@ -1,0 +1,17 @@
+// expect: value 30
+// witness: {}
+trait Shape { fn area(&self) -> i64; }
+struct Square(i64);
+impl Shape for Square { fn area(&self) -> i64 { self.0 * self.0 } }
+struct Own<T: ?Sized> { item: Box<T> }
+enum Entry<T: ?Sized> { One(Box<T>), Empty }
+fn add<T: Shape + ?Sized>(first: &T, second: Box<T>) -> i64 {
+    first.area() + second.area()
+}
+pub fn probe() -> i64 {
+    let owned: Own<dyn Shape> = Own { item: Box::new(Square(3)) };
+    let entry: Entry<dyn Shape> = Entry::One(Box::new(Square(4)));
+    let area = match entry { Entry::One(item) => item.area(), Entry::Empty => 0 };
+    let reference: &dyn Shape = &Square(1);
+    owned.item.area() + area + add(reference, Box::new(Square(2)))
+}
