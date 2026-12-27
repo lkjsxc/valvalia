@@ -1755,6 +1755,69 @@ def span_contracts(_, engine):
     compare("ordinary error", search(ir, engine, request+b"1\n2\n"), b"E:direction:2\n")
 
 
+def expected_multi(rules, docs, picks=None):
+    script = b"multi"
+    heads = []
+    ordinal = 0
+    for i, v, line in docs:
+        edits = []
+        new = b""
+        pos = 0
+        for a, neg, _, hit, repl in priority(matches(rules, line)):
+            ordinal += 1
+            if picks is None or ordinal in picks:
+                insert = hit.expand(repl)
+                edits.append(b" 0 %d 0 %d x" % (a, -neg) + insert.hex().encode())
+                new += line[pos:a] + insert
+                pos = -neg
+        if edits:
+            script += b" %d %d %d" % (i, v, len(edits)) + b"".join(edits)
+            v += 1
+        heads.append((i, v, new+line[pos:]))
+    return script+b"\n", heads
+
+
+def family(docs):
+    def describe(i, v, text):
+        parents = b"0" + b"".join(b",%d" % n for n in range(v))
+        return b"%d %d %d " % (i, v, v) + parents + b" - x" + text.hex().encode()
+    return b"ok " + b"|".join(describe(*doc) for doc in docs) + b"\n"
+
+
+def editor_apply(engine, script, heads):
+    peer = emit(piece_root(), "workspace")
+    prefix = (b"workspace/1\nopen a\nopen b\ndo 1 0 edit 2 2 x78\n"
+              b"do 2 0 edit 0 0 x61\ndo 2 1 edit 0 0 x7a\nfamily\n")
+    before = b"ok 1\nok 2\nok 3\nok 2\nok 3\n" + family(HEADS)
+    with tempfile.TemporaryDirectory(dir=BUILD) as name:
+        root = Path(name)
+        (root/"a").write_bytes(b"ab")
+        (root/"b").write_bytes(b"b")
+        dest = root/"dest"
+        dest.mkdir()
+        def apply(inject=b""):
+            return invoke([COMPILER, "run", peer, "--engine", engine, "--grant", "input",
+                           "--grant", "out", "--grant", "threads=1", "--grant", f"source={root}",
+                           "--grant", f"dest={dest}"], prefix+inject+script+b"family\n").stdout
+        compare("both revisions", apply(),
+                before+b"ok %d\n" % sum(len(d) for _, _, d in heads) + family(heads))
+        changed = family([HEADS[0], (2, 3, b"yab")])
+        compare("second stale", apply(b"do 2 2 edit 0 1 x79\nfamily\n"),
+                before+b"ok 3\n"+changed+b"err multi version 2\n"+changed)
+
+
+def versioned_edits(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    fields, token, _ = offer(GROUP_TIE, HEADS)
+    request = b"multi\n"+fields+blob(token)
+    script = search(ir, engine, request+documents(HEADS))
+    want, heads = expected_multi(GROUP_TIE, HEADS)
+    compare("versioned script", script, want)
+    compare("second changed", search(ir, engine, request+documents([HEADS[0], (2, 2, b"yab")])),
+            b"E:fresh:0:2\n")
+    editor_apply(engine, script, heads)
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1821,8 +1884,9 @@ EXTRA = {
     35: shared_groups,
     36: sealed_review,
     37: span_contracts,
+    38: versioned_edits,
 }
-STANDALONE = {37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

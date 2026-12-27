@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 37
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 38
 done
 ```
 
@@ -696,3 +696,13 @@ equal to end minus begin postcondition. This determines whether to advance
 past an empty winner. Stage 37 checks a statically reversed call and both
 dynamic failure sites in scratch. Reversed spans supplied to the selection
 library itself are skipped before the width call.
+
+Mode multi takes the same fields as release and emits one Piece Text
+multi command including exact document versions. Edited records exclude
+CR so byte offsets are UTF-16 columns on line zero. Insertions must be
+ASCII and the command fits in 1 MiB. Omit documents without hits and
+reject an empty command. The editor enforces its own budgets. Stage 38
+opens two buffers at the shared pin, builds revisions 1 and 2, and checks
+both family histories after success and after a later version conflict.
+Keep the workspace stable between review and use. The editor checks
+versions in that workspace. There is no disk transaction.

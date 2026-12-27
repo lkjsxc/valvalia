@@ -35,6 +35,21 @@ pub sealed struct Token {
     pub batch: Vec<u8>,
 }
 
+fn edit(command: &mut Vec<u8>, hit: crate::winners::Range, bytes: &[u8]) -> Result<(), Fault> {
+    let digits = b"0123456789abcdef";
+    let fields = format!(" 0 {} 0 {} x", hit.start, hit.end);
+    if command.len()+fields.len()+2*bytes.len() >= 1048576 {
+        return Err(fault("script", hit.start));
+    }
+    command.extend_from_slice(fields.as_bytes());
+    for byte in bytes {
+        if *byte > 127 { return Err(fault("replacement-ascii", hit.start)); }
+        command.push(digits[(*byte/16) as usize]);
+        command.push(digits[(*byte%16) as usize]);
+    }
+    Ok(())
+}
+
 impl Token {
     pub fn apply(self, src: &mut Stream) -> Result<Vec<u8>, Fault> {
         if number(src)? != self.heads.len() { return Err(fault("fresh", 0)); }
@@ -57,6 +72,8 @@ impl Token {
         let mut token = b"SG5\n".to_vec();
         wire::append(&mut token, &spec);
         token.extend_from_slice(format!("{}\n", count).as_bytes());
+        let multi = mode == b"multi";
+        let mut command = b"multi".to_vec();
         let mut batch = Vec::new();
         let mut heads = Vec::new();
         let mut previous = 0;
@@ -71,9 +88,16 @@ impl Token {
             let all = crate::candidates(&plan, &line)?;
             let hits = crate::selection::select(all).winners;
             if hits.len() > 64 { return Err(fault("edits", id).into()); }
+            if multi && !hits.is_empty() {
+                for byte in &line.text {
+                    if *byte == 13 { return Err(fault("carriage", id).into()); }
+                }
+                command.extend_from_slice(format!(" {} {} {}", id, version, hits.len()).as_bytes());
+            }
             batch.extend_from_slice(format!("B:{}:{}:{}\n", id, version, hits.len()).as_bytes());
             for hit in hits {
-                let row = crate::render(&plan, &line, hit);
+                let (row, bytes) = crate::describe(&plan, &line, hit);
+                if multi { edit(&mut command, hit, &bytes)?; }
                 if batch.len()+row.len() > 1048576 { return Err(fault("batch", id).into()); }
                 batch.extend_from_slice(&row);
             }
@@ -87,8 +111,13 @@ impl Token {
         }
         let saved = wire::blob(src, 1200000)?;
         binding::compare(&token, &saved)?;
+        if multi {
+            if command.len() == 5 { return Err(fault("empty", 0).into()); }
+            command.push(10);
+            batch = command;
+        }
         let approved = Token { heads, batch };
-        if mode == b"release" {
+        if mode == b"release" || multi {
             return Ok(crate::script::release(approved, src)?);
         }
         Ok(approved.batch)
