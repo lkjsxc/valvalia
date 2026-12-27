@@ -18,7 +18,7 @@ pub struct Namespace {
     pub manifest: Vec<u8>,
 }
 
-fn basename(name: &[u8], max: usize) -> bool {
+pub fn basename(name: &[u8], max: usize) -> bool {
     if name.is_empty() || name.len() > max || name == b"." || name == b".." {
         return false;
     }

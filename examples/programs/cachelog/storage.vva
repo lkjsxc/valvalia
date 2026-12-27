@@ -11,6 +11,7 @@ pub struct Storage {
     lock: File,
     pub records: Vec<Record>,
     pub last: u64,
+    pub generation: u64,
     pub base: u64,
     pub snapshot: Vec<u8>,
     pub stream: u64,
@@ -48,7 +49,7 @@ impl Storage {
         io(root.sync(), "directory-sync", 0)?;
         Ok(Storage {
             stream, replica, outcome: "idle".to_string(), quota, budget, base: 0, snapshot: Vec::new(),
-            root, log, lock, records: Vec::new(), last: 0, end: 0, uncertain: false,
+            root, log, lock, generation: 0, records: Vec::new(), last: 0, end: 0, uncertain: false,
         })
     }
 

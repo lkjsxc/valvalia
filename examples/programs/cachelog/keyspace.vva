@@ -11,6 +11,7 @@ pub struct Entry {
 #[derive(Clone)]
 pub struct Table {
     pub book: crate::receipt::Book,
+    pub versions: Vec<crate::revision::Version>,
     pub rows: Vec<Entry>,
 }
 
@@ -27,7 +28,7 @@ fn increment(bytes: &[u8]) -> Option<i64> {
 }
 
 impl Table {
-    pub fn empty() -> Table { Table { book: crate::receipt::Book::new(), rows: Vec::new() } }
+    pub fn empty() -> Table { Table { versions: Vec::new(), book: crate::receipt::Book::new(), rows: Vec::new() } }
 
     fn slot(&self, key: &[u8]) -> usize {
         self.rows.partition_point(|row| row.key.as_slice() < key)
@@ -44,6 +45,11 @@ impl Table {
 
     #[authority()]
     pub fn prepare(&self, change: &Change) -> Result<Plan, &'static [u8]> {
+        for stamp in &self.versions {
+            if stamp.key.as_slice() == change.key && stamp.counter == u64::MAX {
+                return Err(b"-ERR version-limit\r\n");
+            }
+        }
         let slot = self.slot(change.key);
         let found = slot < self.rows.len() && self.rows[slot].key.as_slice() == change.key;
         if !found && self.rows.len() == 64 && change.kind != Kind::Delete {
@@ -61,6 +67,9 @@ impl Table {
 
     // The sole writer keeps the table unchanged between prepare and apply.
     pub fn apply(&mut self, change: &Change, plan: Plan, out: &mut Vec<u8>) {
+        for stamp in &mut self.versions {
+            if stamp.key.as_slice() == change.key { stamp.counter += 1; }
+        }
         if change.kind == Kind::Delete {
             if plan.found { self.rows.remove(plan.slot); }
             resp::integer(out, if plan.found { 1 } else { 0 });
@@ -81,9 +90,21 @@ impl Table {
     }
 }
 
-impl Table {
-    pub fn stage(&self, request: &crate::receipt::Request) -> Result<Table, &'static [u8]> {
-        let mut candidate = self.clone();
+impl crate::revision::Mutation for crate::receipt::Request {
+    type Outcome = Result<Table, Vec<u8>>;
+
+    fn validate(&self, before: &Table) -> Self::Outcome {
+        let request = self;
+        let mut candidate = before.clone();
+        // All conditions observe one committed view, including repeated keys.
+        for op in &request.changes {
+            if let Some(expected) = op.expected {
+                if before.version(&op.key) != Some(expected) {
+                    return Err(b"-ERR version\r\n".to_vec());
+                }
+                candidate.enroll(&op.key).map_err(|e| e.to_vec())?;
+            }
+        }
         let mut ticket = request.ticket.clone();
         let mut result = Vec::new();
         if request.batch {
@@ -91,17 +112,20 @@ impl Table {
         }
         for mutation in &request.changes {
             let change = mutation.borrow();
-            let plan = candidate.prepare(&change)?;
+            let plan = candidate.prepare(&change).map_err(|e| e.to_vec())?;
             candidate.apply(&change, plan, &mut result);
         }
         if !ticket.reply.is_empty() && ticket.reply != result {
-            return Err(b"-ERR replay\r\n");
+            return Err(b"-ERR replay\r\n".to_vec());
         }
         ticket.reply = result;
         candidate.book.remember(ticket);
         Ok(candidate)
     }
 
+}
+
+impl Table {
     pub fn replay(&mut self, action: &crate::journal::Action) -> Result<(), &'static [u8]> {
         match action {
             crate::journal::Action::Plain(change) => {
@@ -110,7 +134,8 @@ impl Table {
             }
             crate::journal::Action::Once(request) => {
                 if self.book.lookup(&request.ticket)?.is_some() { return Err(b"-ERR replay\r\n"); }
-                *self = self.stage(request)?;
+                *self = crate::revision::check(request, self)
+                    .map_err(|_| &b"-ERR replay\r\n"[..])?;
             }
         }
         Ok(())

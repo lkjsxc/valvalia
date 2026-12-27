@@ -1,0 +1,44 @@
+//! Resolve one CLM index and every listed file from the same immutable view.
+use crate::artifact::{self, Artifact, Generation};
+use crate::binary::{checksum, word};
+use crate::failure::{Failure, invalid};
+use crate::keyspace::Table;
+use crate::source::span;
+
+fn lookup<'a>(table: &'a Table, key: &[u8]) -> Result<&'a [u8], Failure> {
+    for row in &table.rows {
+        if row.key.as_slice() == key { return Ok(&row.value); }
+    }
+    Err(invalid("missing", 0))
+}
+
+pub fn resolve(table: &Table, build: &[u8]) -> Result<Generation, Failure> {
+    let namespace = artifact::namespace(build)?;
+    let bytes = lookup(table, &namespace.manifest)?;
+    let mut at = 0usize;
+    let header = span(bytes, &mut at, 6)?;
+    let slot = header[4];
+    let count = header[5] as usize;
+    if &header[..4] != b"CLM\x01" || !(slot == 1 || slot == 2) || count == 0 || count > 16 {
+        return Err(invalid("index", 0));
+    }
+    let mut outputs = Vec::new();
+    let mut previous: &[u8] = b"";
+    for _ in 0..count {
+        let len = span(bytes, &mut at, 1)?[0] as usize;
+        let name = span(bytes, &mut at, len)?;
+        if !artifact::basename(name, 48) || name <= previous {
+            return Err(invalid("name", at - len));
+        }
+        previous = name;
+        let size = word(bytes, &mut at)? as usize;
+        let sum = word(bytes, &mut at)?;
+        let value = lookup(table, &(namespace.key)(name))?;
+        if size != value.len() || checksum(value) != sum {
+            return Err(invalid("artifact", at));
+        }
+        outputs.push(Artifact { name: name.to_vec(), bytes: value.to_vec() });
+    }
+    if at != bytes.len() { return Err(invalid("trailing", at)); }
+    Ok(Generation { slot, outputs })
+}

@@ -5,7 +5,11 @@ import tempfile
 
 from continuous import at, polling
 from rotate import budget
-from check import Suite, client, replicated, same, manifest, OK, status
+from check import STREAM, u64, Suite, client, replicated, request, same, manifest, OK, status
+from compare import cas
+from receipts import packet
+from touches import notice, subscribe
+from two_replicas import observed
 
 
 def demo(suite):
@@ -48,6 +52,26 @@ def demo(suite):
             reader.get(b"n", b"11")
             suite.passed(f"follower port={rp} caught up to cursor=7 n=11")
 
+        pair = request(*cas(1, (0, b"INCR", b"x"), (0, b"INCR", b"y")))
+        with client(port) as notices, client(port) as lost:
+            subscribe(notices, 7, 1)
+            lost.send(b"FENCE", b"2", pair)
+            notices.expect(notice(8, b"x", b"y"))
+        writer.ask(OK, b"CHECKPOINT")
+        suite.passed("lost acknowledgment after notice 8, checkpointed x and y")
+    with suite.server(leader) as port, client(port) as writer, client(port) as stale:
+        writer.ask(b"-ERR generation\r\n", b"FENCE", b"2", pair)
+        writer.ask(b"*2\r\n:1\r\n:1\r\n", b"FENCE", b"3", pair)
+        subscribe(stale, 7, 1)
+        stale.expect(b"-ERR gap 8\r\n")
+        with suite.follow(follower, port) as rp, client(rp) as reader:
+            at(reader, 8)
+            for conn in (writer, reader):
+                saved = packet(pair, b"*2\r\n:1\r\n:1\r\n")
+                conn.ask(request(b"8", saved), b"RECEIPT", u64(STREAM), b"cas")
+                conn.ask(observed(8, b"1", b"1"), b"OBSERVE", b"x", b"y")
+            suite.passed("generation 3 replayed both ones, follower recovered at cursor 8")
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -62,9 +86,9 @@ def main():
             demo(suite)
         except Exception as error:
             n = suite.count if suite else 0
-            print(f"expected=4 completed={n} results={n} failed {error}")
+            print(f"expected=6 completed={n} results={n} failed {error}")
             raise
-        print(f"expected=4 completed={suite.count} results={suite.count} complete")
+        print(f"expected=6 completed={suite.count} results={suite.count} complete")
 
 
 if __name__ == "__main__":

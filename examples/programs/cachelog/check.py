@@ -378,6 +378,7 @@ def durable(suite):
         c.get(b"n", None)
         c.ask(b"-ERR uncertain 0 0\r\n", b"INCR", b"n")
         second.get(b"n", None)
+        second.ask(b"-ERR uncertain\r\n", b"RECEIPT", u64(0), b"absent")
         status(second, 0, 0)
         same((root / "tail").read_bytes(), first)
     with suite.server(root) as port, client(port) as c:
@@ -781,9 +782,93 @@ def subscriptions(suite):
     exercise(suite)
 
 
+def restore(suite):
+    from restore import restore as exercise
+    exercise(suite)
+
+
+def resume(suite):
+    from resume import resume as exercise
+    exercise(suite)
+
+
+def compare(suite):
+    from compare import compare as exercise
+    exercise(suite)
+
+
+def fragments(suite):
+    from fragments import fragments as exercise
+    exercise(suite)
+
+
+def prefixes(suite):
+    from prefixes import prefixes as exercise
+    exercise(suite)
+
+
+def paired(suite):
+    from paired import paired as exercise
+    exercise(suite)
+
+
+def fencing(suite):
+    from fencing import fencing as exercise
+    exercise(suite)
+
+
+def persistence(suite):
+    from persistence import persistence as exercise
+    exercise(suite)
+
+
+def rejoin(suite):
+    from rejoin import rejoin as exercise
+    exercise(suite)
+
+
+def peers(suite):
+    from peers import peers as exercise
+    exercise(suite)
+
+
+def publication(suite):
+    from publication import publication as exercise
+    exercise(suite)
+
+
+def touches(suite):
+    from touches import touches as exercise
+    exercise(suite)
+
+
+def two_replicas(suite):
+    from two_replicas import two_replicas as exercise
+    exercise(suite)
+
+
+def lookup(suite):
+    from lookup import lookup as exercise
+    exercise(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
+    restore,
+    resume,
+    compare,
+    fragments,
+    prefixes,
+    paired,
+    fencing,
+    persistence,
+    rejoin,
+    peers,
+    publication,
+    touches,
+    two_replicas,
+    lookup,
 ]
 
 
