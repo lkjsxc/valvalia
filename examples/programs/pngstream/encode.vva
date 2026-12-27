@@ -64,11 +64,11 @@ pub fn container(layout: Layout, stream: &[u8], plan: Plan) -> Vec<u8> {
     emit(layout, stream, plan, b"", b"", false)
 }
 
-pub fn indexed(layout: Layout, stream: &[u8], rgb: &[u8], alpha: &[u8], interlace: bool)
+pub fn with_passes(layout: Layout, stream: &[u8], rgb: &[u8], alpha: &[u8], interlace: bool)
     -> Result<Vec<u8>, Error>
 {
     let mut plan = sized(stream.len(), 32768)?;
-    plan.total += 12 + rgb.len();
+    if !rgb.is_empty() { plan.total += 12 + rgb.len(); }
     if !alpha.is_empty() {
         plan.total += 12 + alpha.len();
     }

@@ -1,7 +1,8 @@
 # PNG Stream
 
 This example reads one bounded byte stream from stdin. Commands write
-the requested bytes to stdout, except for `export`, which publishes a file.
+the requested bytes to stdout. Export publishes a file and cleanup removes
+a private staging name.
 Input errors write the operation and a decimal position to stderr and
 exit with status 1. The program validates the entire input before publishing
 output. See the staging and export sections for publication failures.
@@ -266,8 +267,8 @@ permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 26 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 26 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 40 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 40 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,
@@ -327,7 +328,7 @@ Stage 20 uses [stage.vva](stage.vva) and the live input subset. Supply
 the live grants and a private, stable, single-writer directory. The three
 decimal ceilings count retained rows (output height plus three work rows),
 encoded bytes and logical temporary file bytes. They exclude allocator
-overhead, encoded work buffers and filesystem block rounding. The output
+overhead, encoded work buffers and filesystem block rounding. The default output
 uses ordinary rows, filter zero, stored blocks and at most 270,336 bytes.
 Packed gray expands to gray8. Other channels retain their input depth.
 
@@ -381,6 +382,8 @@ modeled restarts drop unsynced data or directory changes. An unsynced
 rename may be absent or present. The model assumes a synced file and
 a completed atomic rename whenever the new name survives. It makes
 no physical power-loss claim.
+
+## Live region modes
 
 Stage 27 accepts indexed live input at 1, 2, 4 or 8 bits. PLTE and optional
 tRNS occupy at most 256 RGBA entries. Live and staged crops expand to RGBA8,
@@ -461,3 +464,28 @@ then exercises cleanup and no-replace retry in fresh processes.
 Stage 39 passes a sealed slot to the export and cleanup helpers.
 Only the slot parser constructs it. Trying to construct a slot for
 image.png inside the cleanup function must fail with E_SEAL.
+
+Stage 40 accepts packed in place of crop for 1-, 2- or 4-bit grayscale.
+The held iterator returns source levels directly for Adam7 repacking.
+Other formats report packed.format. As in indices mode, the stored
+blocks contain filter zero, zero pad bits and no bytes for empty passes.
+
+Run the two-selection demo below from the repository root with the same
+compiler and p variables. It compares the reopened samples with the
+corresponding two pieces of the known right-edge crop.
+
+~~~sh
+mkdir -p target
+work=$(mktemp -d "$PWD/target/png-packed.XXXXXXXX")
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stage.vva" --engine native \
+    --grant args --grant input --grant out --grant errors --grant status \
+    --grant root="$work" -- export a 11 256 256 packed 120 5 9 4 120 1 9 4 \
+    < "$p/fixtures/wide.png"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stream.vva" --engine native \
+    --grant args --grant input --grant out --grant errors --grant status \
+    < "$work/image.png" > "$work/result"
+{ tail -c 36 "$p/fixtures/right.gray"; head -c 36 "$p/fixtures/right.gray"; } > "$work/want"
+cmp "$work/result" "$work/want"
+rm "$work/image.png" "$work/result" "$work/want"
+rmdir "$work"
+~~~

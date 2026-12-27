@@ -47,11 +47,13 @@ struct Packed<'a> {
     bit: usize,
     end: usize,
     depth: usize,
+    scale: u8,
 }
 
-fn samples<'a>(row: &'a [u8], layout: crate::raw::Layout, i: usize) -> Packed<'a> {
+fn samples<'a>(row: &'a [u8], layout: crate::raw::Layout, i: usize, preserve: bool) -> Packed<'a> {
     let bit = i * layout.depth;
-    Packed { row, bit, end: layout.width * layout.depth, depth: layout.depth }
+    let scale = if preserve { 1 } else { 255 / ((1u8 << layout.depth) - 1) };
+    Packed { row, bit, scale, end: layout.width * layout.depth, depth: layout.depth }
 }
 
 impl<'a> Iterator for Packed<'a> {
@@ -62,7 +64,7 @@ impl<'a> Iterator for Packed<'a> {
         let shift = 8 - self.depth - self.bit % 8;
         let sample = (self.row[self.bit / 8] >> shift) & mask;
         self.bit += self.depth;
-        Some(sample * (255 / mask))
+        Some(sample * self.scale)
     }
 }
 
@@ -78,20 +80,20 @@ impl<'a> CropReader<'a> {
     }
 }
 
-fn gray(pass: Pass, row: &[u8], area: &Rect, dest: &mut [u8]) {
+fn gray(pass: Pass, row: &[u8], preserve: bool, area: &Rect, dest: &mut [u8]) {
     let delta = area.x.saturating_sub(pass.x);
     let first = (delta + pass.dx - 1) / pass.dx;
     let x = pass.x + first * pass.dx - area.x;
     if first >= pass.layout.width || x >= area.width { return; }
     let count = (1 + (area.width - 1 - x) / pass.dx).min(pass.layout.width - first);
-    let mut reader = CropReader { levels: samples(row, pass.layout, first) };
+    let mut reader = CropReader { levels: samples(row, pass.layout, first, preserve) };
     // A one-sample head can end inside a packed byte. Resume at the next bit.
     reader.write(dest, x, pass.dx, 1);
     reader.write(dest, x + pass.dx, pass.dx, count - 1);
 }
 
 pub fn deliver<S: Sink>(sink: &S, pass: Pass, line: usize, current: &[u8],
-                        width: usize, area: &Rect, pixels: &mut [u8]) {
+                        width: usize, preserve: bool, area: &Rect, pixels: &mut [u8]) {
     let layout = pass.layout;
     let y = pass.y + pass.dy * line;
     if y < area.y || y >= area.y + area.height {
@@ -100,7 +102,7 @@ pub fn deliver<S: Sink>(sink: &S, pass: Pass, line: usize, current: &[u8],
     let start = (y - area.y) * area.width;
     let right = crate::bounds::end(area.x, area.width, width);
     if layout.depth < 8 {
-        gray(pass, current, area, &mut pixels[start..start+(right - area.x)]);
+        gray(pass, current, preserve, area, &mut pixels[start..start+(right - area.x)]);
         return;
     }
     let size = sink.size();

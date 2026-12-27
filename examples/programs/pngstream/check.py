@@ -2174,6 +2174,35 @@ def forged_slot(run):
     yield "destination"
 
 
+def retained_gray(run):
+    with stage_fixture(run) as (cmd, work):
+        for depth, label in [(1, "one"), (2, "two"), (4, "four")]:
+            png, gray = wide_gray(19, 5, depth)
+            crop = [3, 1, 7, 2, 11, 3, 7, 1]
+            selected = gray[22:29] + gray[41:48] + gray[68:75]
+            args = ["export", "b", 6, 150, 150, "packed", *crop]
+            assert staged(cmd, args, png) == b""
+            dest = work/"image.png"
+            got = dest.read_bytes()
+            with Image.open(dest) as image:
+                assert image.convert("L").tobytes() == selected
+            ihdr = struct.pack(">IIBBBBB", 7, 3, depth, 0, 0, 0, 1)
+            rows = bytearray()
+            for order in "1234567":
+                for y in range(3):
+                    line = [selected[y*7+x] // (255//((1 << depth)-1))
+                            for x in range(7) if TILE[y][x] == order]
+                    if line:
+                        rows.append(0)
+                        rows.extend(pack_row(line + [0]*(-len(line) % (8//depth)), depth))
+            assert got == SIGNATURE + chunk(b"IHDR", ihdr) + chunk(b"IDAT", stored(rows)) + chunk(b"IEND")
+            dest.unlink()
+            yield label
+        staged(cmd, args, source(19, 5, 0, 8, bytes(100)), "packed.format 24")
+        assert not list(work.iterdir())
+        yield "format"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2220,7 +2249,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (sample_end, 2),
           (sparse_indices, 5),
           (race_recovery, 5),
-          (slot_names, 3)]
+          (slot_names, 3),
+          (retained_gray, 4)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

@@ -69,5 +69,5 @@ pub fn file(input: &[u8], limit: usize, interlace: bool) -> Result<Vec<u8>, Erro
     let rows = crate::packed::pack(layout, &indices, interlace)?;
     let result = fixed::compress(&rows);
     let alpha = &table.alpha[..table.used_alpha];
-    encode::indexed(layout, &result.stream, &table.triples, alpha, interlace)
+    encode::with_passes(layout, &result.stream, &table.triples, alpha, interlace)
 }

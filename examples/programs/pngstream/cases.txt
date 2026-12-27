@@ -394,3 +394,7 @@ slot_names export
 slot_names cleanup
 slot_names invalid
 forged_slot destination
+retained_gray one
+retained_gray two
+retained_gray four
+retained_gray format

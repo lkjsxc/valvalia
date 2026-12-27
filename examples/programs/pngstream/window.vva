@@ -10,7 +10,7 @@ const WINDOW: usize = 32768;
 pub struct Output {
     plan: Plan,
     areas: Vec<Rect>,
-    indices: bool,
+    preserve: bool,
     palette: Vec<[u8; 4]>,
     pass: usize,
     previous: Vec<u8>,
@@ -24,15 +24,15 @@ pub struct Output {
 }
 
 impl Output {
-    pub fn new(plan: Plan, areas: Vec<Rect>, palette: Vec<[u8; 4]>, indices: bool) -> Output {
+    pub fn new(plan: Plan, areas: Vec<Rect>, palette: Vec<[u8; 4]>, preserve: bool) -> Output {
         let pitch = plan.image.row;
-        let stride = if plan.image.kind == 3 && !indices { 4 } else { plan.image.stride };
+        let stride = if plan.image.kind == 3 && !preserve { 4 } else { plan.image.stride };
         let mut size = 0usize;
         for area in &areas {
             size += area.width * area.height * stride;
         }
         Output {
-            plan, areas, palette, indices, pass: 0, history: vec![0u8; WINDOW], row: vec![0u8; pitch + 1],
+            plan, areas, palette, preserve, pass: 0, history: vec![0u8; WINDOW], row: vec![0u8; pitch + 1],
             previous: vec![0u8; pitch], current: vec![0u8; pitch],
             written: 0, low: 1, high: 0, pixels: vec![0u8; size],
         }
@@ -47,18 +47,20 @@ impl Output {
         let filtered = &self.row[..width+1];
         crate::scanlines::restore_row(filtered[0], layout.stride, &filtered[1..],
                                       rows.previous, rows.current);
-        let stride = if layout.kind == 3 && !self.indices { 4 } else { layout.stride };
+        let stride = if layout.kind == 3 && !self.preserve { 4 } else { layout.stride };
         let mut at = 0usize;
         for area in &self.areas {
             let end = at + area.width * area.height * stride;
             let target = &mut self.pixels[at..end];
             if layout.kind == 3 {
                 sink::indexed(pass, line, self.plan.image.width, rows.current, &self.palette,
-                              self.indices, area, target)?;
+                              self.preserve, area, target)?;
             } else if layout.depth == 16 {
-                sink::deliver(&sink::Words {}, pass, line, rows.current, self.plan.image.width, area, target);
+                sink::deliver(&sink::Words {}, pass, line, rows.current, self.plan.image.width,
+                              self.preserve, area, target);
             } else {
-                sink::deliver(&sink::Bytes {}, pass, line, rows.current, self.plan.image.width, area, target);
+                sink::deliver(&sink::Bytes {}, pass, line, rows.current, self.plan.image.width,
+                              self.preserve, area, target);
             }
             at = end;
         }
