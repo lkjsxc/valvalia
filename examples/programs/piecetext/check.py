@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import os
+import random
 from pathlib import Path
 import shutil
 import subprocess
@@ -87,6 +88,21 @@ class Session:
     def reject(self, command, reason, at):
         self.commands.append(command)
         self.expected.append(f"err {command.split()[0]} {reason} {at}")
+
+    def walk(self):
+        text = self.text
+        breaks = text.count("\r") + text.count("\n") - text.count("\r\n")
+        self.add("walk", f"{len(text.encode())} {len(text)} {breaks}")
+
+    def line(self, line):
+        points = positions(self.text)
+        raw = self.text.encode()
+        offsets = [k for k, (n, _) in points.items() if n == line]
+        start, end = min(offsets), max(offsets)
+        last = next((k for k in points if k > end), len(raw))
+        units = points[end][1]
+        self.add(f"line {line}", f"{start} {end} {last} {units} "
+                 f"{encoded(raw[start:end])} {encoded(raw[end:last])}")
 
     def export(self):
         self.add("export", encoded(self.text.encode()))
@@ -212,6 +228,13 @@ class Tree(Session):
             changes.append((start, at, new))
         self.batch(changes, f"replace {encoded(needle)} {encoded(new.encode())}")
 
+    def resolve(self, name):
+        (a, _), (b, _) = self.marks[name]
+        coords = positions(self.text)
+        numbers = " ".join(map(str, (*coords[a], *coords[b])))
+        data = self.text.encode()[min(a, b):max(a, b)]
+        self.add("resolve " + name, numbers + " " + encoded(data))
+
     def state(self):
         self.export()
         parents = ",".join(str(n[0]) for n in self.nodes)
@@ -220,11 +243,8 @@ class Tree(Session):
         self.add("children", ",".join(children) or "-")
         description = [f"{name}:{a}{s}:{b}{t}" for name, ((a, s), (b, t)) in self.marks.items()]
         self.add("marks", ",".join(description) or "-")
-        coords = positions(self.text)
-        for name, ((a, _), (b, _)) in self.marks.items():
-            numbers = " ".join(map(str, (*coords[a], *coords[b])))
-            data = self.text.encode()[min(a, b):max(a, b)]
-            self.add("resolve " + name, numbers + " " + encoded(data))
+        for name in self.marks:
+            self.resolve(name)
 
 
 class Suite:
@@ -245,11 +265,12 @@ class Suite:
         for name, content in existing.items():
             assert (dest / name).read_bytes() == content
         actual = reply.splitlines()
+        assert len(actual) == len(expected), (len(expected), len(actual), actual[-1:])
         for i, (want, got) in enumerate(zip(expected, actual)):
             if want != got:
-                command = script.splitlines()[i+1][:100]
+                lines = script.splitlines()
+                command = lines[min(i + 1, len(lines) - 1)][:100]
                 raise AssertionError((i, command, want[:200], got[:200]))
-        assert len(actual) == len(expected), (len(expected), len(actual), actual[-1:])
         self.runs += 1
         self.rows += len(actual)
 
@@ -331,6 +352,7 @@ class Suite:
         s = Session("a" * 65536)
         s.reject("edit 0 0 x61", "size", 65537)
         s.add("stats", "65536 65536 0 1 1")
+        s.reject("select" + " 0 65536" * 17, "selection", 17 * 65536)
         self.case(s.text, s)
 
     def changes(self):
@@ -381,6 +403,210 @@ class Suite:
         s.state()
         self.case(initial, s)
 
+    def sharing(self):
+        # Put CR and LF on either side of the first full-block boundary.
+        initial = "a" * 48
+        s = Tree(initial)
+        data = "b" * 15 + "\r\n" + "d" * 31
+        s.batch([(i, i + 1, text) for i, text in enumerate(data)])
+        s.add("stats", "48 48 1 48 3")
+        s.add("shared", 0)
+        s.add("pos 17", "1 0")
+        s.line(1)
+        s.walk()
+        # A replacement shifts the byte and scalar prefixes of two whole
+        # retained blocks. The first retained block starts with LF.
+        s.batch([(0, 1, "😀e")])
+        s.add("shared", 2)
+        s.add("pos 21", "1 0")
+        s.add("stats", "52 49 1 48 3")
+        s.walk()
+        s.state()
+        s.batch([(52, 52, "!")])
+        s.add("shared", 2)
+        s.add("stats", "53 50 1 49 4")
+        s.state()
+        s.add("compact", 1)
+        s.add("shared", 0)
+        s.add("audit", len(s.nodes))
+        s.travel()
+        s.state()
+        s.travel()
+        s.state()
+        self.case(initial, s)
+
+    def compact(self):
+        initial = "a\rb"
+        s = Tree(initial)
+        s.mark("cr", 1, "L", 2, "R")
+        s.batch([(2, 2, "\n")])
+        s.state()
+        s.reject("batch 0 0 x41 1 2 x", "position", 2)
+        s.add("storage", "1 0 2 2 3")
+        s.add("compact", 1)
+        s.add("storage", "1 4 3 3 3")
+        s.walk()
+        s.add("stats", "4 4 1 1 1")
+        s.state()
+        s.travel()
+        s.state()
+        s.travel(2)
+        s.state()
+        s.batch([(0, 4, "")])
+        s.add("compact", 0)
+        s.walk()
+        s.state()
+        s.add("audit", len(s.nodes))
+        self.case(initial, s)
+
+    def integration(self):
+        initial = "A😀\r\nβ\rZ\n"
+        s = Tree(initial)
+        for i in range(4):
+            s.line(i)
+        s.reject("line 4", "position", 4)
+        s.add("find16 xf09f98800d0aceb2", "0:1-1:1")
+        s.reject("find16 x0a", "position", 6)
+        s.reject("type x31", "missing", 0)
+        s.mark("one", 1, "L", 5, "R")
+        s.commands[-1] = "mark16 one 0 1 L 0 3 R"
+        s.mark("two", 9, "R", 7, "L")
+        s.commands[-1] = "mark16 two 1 1 R 1 0 L"
+        s.reject("batch16 1 0 1 1 x 0 1 0 2 x", "position", 2)
+        s.state()
+        s.batch([(7, 9, "之"), (1, 5, "0")], "batch16 1 0 1 1 xe4b98b 0 1 0 3 x30")
+        s.state()
+        s.line(0)
+        s.line(1)
+        s.travel()
+        s.batch([(1, 5, "✨"), (7, 9, "✨")], "type xe29ca8")
+        s.state()
+        s.add("find16 xe29ca8", "0:1-0:2,1:0-1:1")
+        s.add("compact", 1)
+        s.add("audit", len(s.nodes))
+        self.case(initial, s)
+
+    def seeded(self):
+        rng = random.Random(422030)
+        initial = "é\r\n😀☃\naaaa\r"
+        s = Tree(initial)
+        s.mark("selection", 0, "L", len(initial.encode()), "R")
+        s.mark("cursor", 5, "R", 5, "L")
+        choices = ["", "a", "ab", "🦉", "\r", "\n", "\r\n", "β", "\0", "é"]
+        for step in range(26):
+            points = list(positions(s.text))
+            i = rng.randrange(len(points))
+            j = min(len(points) - 1, i + rng.randrange(3))
+            s.batch([(points[i], points[j], rng.choice(choices))])
+            s.state()
+            s.walk()
+            s.find(rng.choice(["a", "aa", "β", "\0", "\r\n"]))
+            if step in (4, 13, 20):
+                s.add("compact", int(bool(s.text)))
+            if step in (9, 17):
+                s.travel()
+                s.state()
+        s.add("audit", len(s.nodes))
+        assert len(s.commands) <= 256
+        self.case(initial, s)
+
+    def limits(self):
+        s = Session("a" * 128)
+        # The same 128 original matches feed two different history branches.
+        for b in ["62", "63"]:
+            s.add("replace x61 x" + b * 512, 65536)
+            if b == "62":
+                s.add("undo", 0)
+        s.reject("edit 0 1 x64", "pool", 131073)
+        s.add("storage", "131072 0 257 3 3")
+        s.add("stats", "65536 65536 0 128 8")
+        s.add("select 0 1 65535 65536", "x63,x63")
+        s.add("tree", "2 0,0,0")
+        s.add("undo", 0)
+        s.add("redo 1", 1)
+        s.add("select 0 1 65535 65536", "x62,x62")
+        self.case(s.text, s)
+        s = Session("")
+        for _ in range(256):
+            s.export()
+        s.commands.append("save forbidden")
+        s.expected.append("err limit")
+        self.case("", s)
+
+    def save(self):
+        source = self.root / "stable"
+        source.mkdir()
+        dest = self.root / "exclusive"
+        dest.mkdir()
+        reopen = self.root / "fresh"
+        reopen.mkdir()
+        initial = "A\r\n😀\ré\n\0"
+        (source / "old").write_bytes(initial.encode())
+        (dest / "taken").write_bytes(b"prior\0contents")
+        for name, reason, pos in [("taken", "create", 17), ("../bad", "name", 1)]:
+            self.run(source, dest, f"old\nsave {name}\n".encode(), [f"err save {reason} {pos}"])
+            assert sorted(p.name for p in dest.iterdir()) == ["taken"]
+        s = Tree(initial)
+        s.batch([(3, 7, "🦉"), (0, 1, "β")])
+        s.add("save new", len(s.text.encode()))
+        script = "\n".join(["old", *s.commands, ""]).encode()
+        self.run(source, dest, script, s.expected)
+        assert (dest / "new").read_bytes() == s.text.encode()
+        self.run(source, dest, b"old\nsave new\n", ["err save create 17"])
+        check = Session(s.text)
+        check.inspect()
+        self.run(dest, reopen, "\n".join(["new", *check.commands, ""]).encode(), check.expected)
+        assert not list(reopen.iterdir())
+
+    def examples(self):
+        fixtures = HERE / "fixtures"
+        dest = self.root / "demo"
+        dest.mkdir()
+        initial = (fixtures / "mixed.txt").read_bytes().decode()
+        s = Tree(initial)
+        s.add("starts", "0,12,15,17")
+        s.add("pos 7", "0 4")
+        s.add("at 0 4", "7")
+        s.add("select 0 1 1 7", "x41,xc3a9f09f9880")
+        s.export()
+        s.batch([(1, 3, "+")], "edit 1 3 x2b")
+        s.find("A+😀")
+        s.add("stats", "16 11 3 3 1")
+        s.export()
+        s.mark("issue", 0, "L", 6, "R")
+        s.batch([(0, 1, "B"), (2, 6, "a")])
+        s.resolve("issue")
+        s.travel()
+        s.resolve("issue")
+        s.add("tree", "2 0,0,1,2")
+        s.travel(3)
+        s.line(0)
+        s.add("compact", 1)
+        s.walk()
+        s.add("audit", len(s.nodes))
+        s.add("save edited.txt", len(s.text.encode()))
+        self.example(dest, s, "mixed.txt", "demo.txt", "edited.txt")
+        initial = (fixtures / "hello.vva").read_text()
+        s = Tree(initial)
+        s.mark("greeting", 89, "L", 108, "R")
+        s.batch([(100, 108, "vénus"), (89, 94, "Héllo")])
+        s.resolve("greeting")
+        s.walk()
+        s.add("compact", 1)
+        s.add("audit", len(s.nodes))
+        s.add("save edited.vva", len(s.text.encode()))
+        s.travel()
+        s.resolve("greeting")
+        s.travel(2)
+        s.export()
+        self.example(dest, s, "hello.vva", "source.txt", "edited.vva")
+
+    def example(self, dest, session, name, commands, saved):
+        script = (HERE / commands).read_bytes()
+        assert script == "\n".join([name, *session.commands, ""]).encode()
+        self.run(HERE / "fixtures", dest, script, session.expected)
+        assert (dest / saved).read_bytes() == session.text.encode()
+
     def read(self):
         for text in [(HERE / "fixtures/mixed.txt").read_bytes().decode(), "", "\0𐐀\r\r\n\n界\r"]:
             s = Session(text)
@@ -400,7 +626,7 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as temp:
@@ -413,6 +639,14 @@ def main():
             suite.correction()
         if args.through >= 3:
             suite.changes()
+        if args.through >= 4:
+            suite.sharing()
+            suite.compact()
+            suite.integration()
+            suite.seeded()
+            suite.save()
+            suite.examples()
+            suite.limits()
         print(f"PASS {args.engine} through {args.through}: {suite.runs} sessions, {suite.rows} replies")
 
 

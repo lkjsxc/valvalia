@@ -39,7 +39,11 @@ impl History {
     }
 
     pub fn mark(&mut self, store: &Store, words: &[&str]) -> Result<(), Fault> {
-        let next = anchors::change(&self.node().marks, self.text(), store, words)?;
+        let next = if words[0] == "mark16" {
+            crate::integration::mark(&self.node().marks, self.text(), store, words)?
+        } else {
+            anchors::change(&self.node().marks, self.text(), store, words)?
+        };
         let root = self.node().root;
         self.commit(root, next);
         Ok(())

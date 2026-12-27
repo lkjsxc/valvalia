@@ -14,3 +14,9 @@ resolve issue
 undo
 resolve issue
 tree
+redo 3
+line 0
+compact
+walk
+audit
+save edited.txt

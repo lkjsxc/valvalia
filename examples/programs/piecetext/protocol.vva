@@ -38,12 +38,19 @@ fn selected(index: &Index, store: &Store, words: &[&str]) -> Result<String, Faul
             plan.push(index.spans(0, index.total.bytes));
         } else {
             let mut i = 1;
+            let mut selected_bytes = 0;
             while i < words.len() {
                 let start = number(words, i)?;
                 let end = number(words, i + 1)?;
                 positions::boundary(index, store, start)?;
                 positions::boundary(index, store, end)?;
                 if end < start { return Err(Fault { reason: "order", at: end }); }
+                // Repetition can otherwise turn one short command into
+                // several gigabytes of temporary descriptors and hex.
+                selected_bytes += end - start;
+                if selected_bytes > 1048576 {
+                    return Err(Fault { reason: "selection", at: selected_bytes });
+                }
                 plan.push(index.spans(start, end));
                 i += 2;
             }
@@ -68,10 +75,11 @@ pub fn query(index: &Index, store: &Store, words: &[&str]) -> Result<String, Fau
             Ok(format!("{line} {column}"))
         }
         "at" if n == 3 => {
-            let at = positions::offset(index, store, number(words, 1)?, number(words, 2)?)?;
+            let at = crate::coordinates::build(index, store).offset(number(words, 1)?, number(words, 2)?)?;
             Ok(at.to_string())
         }
-        "starts" if n == 1 => Ok(list(&positions::starts(index, store))),
+        "line" if n == 2 => crate::integration::line(index, store, number(words, 1)?),
+        "starts" if n == 1 => Ok(list(&crate::coordinates::build(index, store).starts())),
         "select" if n >= 3 && n % 2 == 1 => selected(index, store, words),
         "export" if n == 1 => selected(index, store, words),
         "stats" if n == 1 => {
@@ -107,16 +115,20 @@ fn csv(values: &[usize]) -> String {
 pub fn execute(history: &mut History, store: &mut Store, words: &[&str]) -> Result<String, Fault> {
     let n = words.len();
     match words[0] {
-        "edit" | "batch" | "replace" => {
+        "edit" | "batch" | "replace" | "batch16" | "type" => {
             let changes = if words[0] == "replace" {
                 crate::replace::plan(history.text(), store, words)?
+            } else if words[0] == "batch16" {
+                crate::integration::batch(history.text(), store, words)?
+            } else if words[0] == "type" {
+                crate::integration::type_at(&history.node().marks, words)?
             } else {
                 crate::edits::parse(words)?
             };
             history.transaction(store, changes)?;
             Ok(history.text().total.bytes.to_string())
         }
-        "mark" | "unmark" => {
+        "mark" | "mark16" | "unmark" => {
             history.mark(store, words)?;
             Ok(history.current.to_string())
         }
@@ -130,9 +142,27 @@ pub fn execute(history: &mut History, store: &mut Store, words: &[&str]) -> Resu
             history.redo(number(words, 1)?)?;
             Ok(history.current.to_string())
         }
+        "compact" if n == 1 => {
+            crate::compact::rebuild(history, store)?;
+            Ok(history.text().count.to_string())
+        }
+        "walk" if n == 1 => {
+            crate::audit::index(history.text(), store)?;
+            let sum = history.text().total;
+            Ok(format!("{} {} {}", sum.bytes, sum.scalars, sum.lines))
+        }
+        "audit" if n == 1 => {
+            crate::audit::all(history, store)?;
+            Ok(history.nodes.len().to_string())
+        }
+        "shared" if n == 1 => Ok(history.text().shared_blocks().to_string()),
+        "storage" if n == 1 => {
+            Ok(format!("{} {} {} {} {}", store.retained, store.packed, store.data.len(),
+                       history.roots.len(), history.nodes.len()))
+        }
         "tree" if n == 1 => Ok(history.tree()),
         "children" if n == 1 => Ok(csv(&history.children())),
-        "find" if words.len() == 2 || words.len() == 4 => {
+        "find" | "find16" if words.len() == 2 || words.len() == 4 => {
             let index = history.text();
             let pattern = crate::literal::decode(words, 1)?;
             let mut low = 0;
@@ -146,7 +176,11 @@ pub fn execute(history: &mut History, store: &mut Store, words: &[&str]) -> Resu
             }
             let filter = crate::search::window(low, high);
             let hits = crate::search::find(index, store, &pattern, &filter)?;
-            Ok(csv(&hits))
+            if words[0] == "find16" {
+                crate::integration::hits(index, store, &hits, pattern.len())
+            } else {
+                Ok(csv(&hits))
+            }
         }
         _ => query(history.text(), store, words),
     }

@@ -20,13 +20,11 @@ pub struct Selection {
     pub tip: Anchor,
 }
 
-fn parse(index: &Index, store: &Store, words: &[&str], field: usize) -> Result<Anchor, Fault> {
-    let offset = number(words, field)?;
-    positions::boundary(index, store, offset)?;
-    let right = match words[field + 1] {
+pub fn endpoint(offset: usize, side: &str, field: usize) -> Result<Anchor, Fault> {
+    let right = match side {
         "L" => false,
         "R" => true,
-        _ => return Err(syntax(field + 1)),
+        _ => return Err(syntax(field)),
     };
     Ok(Anchor { offset, right })
 }
@@ -52,15 +50,22 @@ pub fn change(
         return Ok(next);
     }
     if words.len() != 6 { return Err(syntax(0)); }
-    let name = words[1];
+    let a = number(words, 2)?;
+    let b = number(words, 4)?;
+    positions::boundary(index, store, a)?;
+    positions::boundary(index, store, b)?;
+    let base = endpoint(a, words[3], 3)?;
+    let tip = endpoint(b, words[5], 5)?;
+    set(current, words[1], base, tip)
+}
+
+pub fn set(current: &[Selection], name: &str, base: Anchor, tip: Anchor) -> Result<Vec<Selection>, Fault> {
     if name.len() > 64 { return Err(syntax(1)); }
     for b in name.as_bytes() {
         if !b.is_ascii_alphanumeric() && *b != 95 && *b != 45 {
             return Err(syntax(1));
         }
     }
-    let base = parse(index, store, words, 2)?;
-    let tip = parse(index, store, words, 4)?;
     let item = Selection { name: name.to_string(), base, tip };
     let mut next = current.to_vec();
     if let Ok(i) = lookup(current, name) {

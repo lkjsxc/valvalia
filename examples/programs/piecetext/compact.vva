@@ -1,0 +1,79 @@
+use crate::audit;
+use crate::chunks::Store;
+use crate::errors::Fault;
+use crate::history::History;
+use crate::index::{Builder, Index};
+use crate::views::{self, Reader, Span};
+
+// The compact reader uses document-relative offsets. The piece reader
+// instead uses chunk-relative offsets from the old position map.
+struct Flat {
+    bytes: Vec<u8>,
+}
+
+impl Reader<Span> for Flat {
+    fn lend(&self, key: Span) -> &[u8] {
+        &self.bytes[key.start..key.end]
+    }
+}
+
+fn copy(index: &Index, store: &Store) -> Flat {
+    let mut bytes = Vec::with_capacity(index.total.bytes);
+    let groups = {
+        let plan = vec![index.spans(0, index.total.bytes)];
+        views::select(store, &plan)
+    };
+    for group in &groups {
+        for part in group { bytes.extend_from_slice(*part); }
+    }
+    Flat { bytes }
+}
+
+// Run the same selector with two different backing layouts. Check every
+// old fragment against its proposed new range before committing the root.
+fn compare(index: &Index, store: &Store, flat: &Flat) -> Result<(), Fault> {
+    let (old, new) = {
+        let mut source = Vec::new();
+        let mut target = Vec::new();
+        let mut start = 0;
+        for block in &index.blocks {
+            let mut old_row = Vec::new();
+            let mut new_row = Vec::new();
+            for piece in &block.body.items {
+                let end = start + piece.metrics.bytes;
+                old_row.push(piece.span);
+                new_row.push(Span { source: 0, start, end });
+                start = end;
+            }
+            source.push(old_row);
+            target.push(new_row);
+        }
+        (views::select(store, &source), views::select(flat, &target))
+    };
+    for i in 0..old.len() {
+        for j in 0..old[i].len() {
+            if old[i][j] != new[i][j] {
+                return Err(Fault { reason: "copy", at: i });
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn rebuild(history: &mut History, store: &mut Store) -> Result<(), Fault> {
+    audit::index(history.text(), store)?;
+    if history.text().count < 2 { return Ok(()); }
+    let flat = copy(history.text(), store);
+    compare(history.text(), store, &flat)?;
+    // The old and new views are dead here. Appending can move both
+    // descriptor arrays. No original byte or historical root is modified.
+    let span = store.freeze(flat.bytes);
+    let mut builder = Builder::new();
+    builder.append(store, span);
+    let next = builder.finish();
+    let root = history.roots.len();
+    history.roots.push(next);
+    let current = history.current;
+    history.nodes[current].root = root;
+    Ok(())
+}

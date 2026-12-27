@@ -40,7 +40,7 @@ pub fn find(index: &Index, store: &Store, pattern: &[u8], filter: &Filter) -> Re
     let mut matched = 0;
     let mut end = 0;
     for block in &index.blocks {
-        for piece in &block.items {
+        for piece in &block.body.items {
             for b in store.lend(piece.span) {
                 end += 1;
                 while matched > 0 && *b != pattern[matched] {

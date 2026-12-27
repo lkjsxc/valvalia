@@ -1,3 +1,7 @@
+mod coordinates;
+mod integration;
+mod audit;
+mod compact;
 mod history;
 mod anchors;
 mod replace;
@@ -14,7 +18,7 @@ mod protocol;
 mod utf8;
 mod views;
 
-pub fn main(mut source: ReadDirectory, dest: Directory, mut input: Stdin, mut out: Stdout) {
+pub fn main(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mut out: Stdout) {
     let Some(text) = files::commands(&mut input) else {
         out.write(b"err stream\n");
         return;
@@ -43,7 +47,12 @@ pub fn main(mut source: ReadDirectory, dest: Directory, mut input: Stdin, mut ou
             out.write(b"err empty\n");
             continue;
         }
-        let reply = match protocol::execute(&mut history, &mut store, &words) {
+        let result = if words[0] == "save" {
+            files::save(&mut dest, history.text(), &store, &words)
+        } else {
+            protocol::execute(&mut history, &mut store, &words)
+        };
+        let reply = match result {
             Ok(value) => format!("ok {value}\n"),
             Err(fault) => format!("err {} {} {}\n", words[0], fault.reason, fault.at),
         };

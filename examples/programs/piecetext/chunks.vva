@@ -7,10 +7,13 @@ pub const DOCUMENT: usize = 65536;
 pub struct Store {
     pub data: Vec<Vec<u8>>,
     pub retained: usize,
+    // True for frozen compact snapshots. Slot zero is always original.
+    pub kinds: Vec<bool>,
+    pub packed: usize,
 }
 
 pub fn original(data: Vec<u8>) -> Store {
-    Store { data: vec![data], retained: 0 }
+    Store { data: vec![data], retained: 0, kinds: vec![false], packed: 0 }
 }
 
 impl Reader<Span> for Store {
@@ -30,6 +33,15 @@ impl Store {
     pub fn append(&mut self, data: Vec<u8>) -> Span {
         self.retained += data.len();
         let span = Span { source: self.data.len(), start: 0, end: data.len() };
+        self.kinds.push(false);
+        self.data.push(data);
+        span
+    }
+
+    pub fn freeze(&mut self, data: Vec<u8>) -> Span {
+        self.packed += data.len();
+        let span = Span { source: self.data.len(), start: 0, end: data.len() };
+        self.kinds.push(true);
         self.data.push(data);
         span
     }
