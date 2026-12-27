@@ -520,3 +520,15 @@ Checkpoint 36 projects `rank() over w`. Ties compare only the window
 keys. Stable input position orders peers for ROWS and output. The
 fixture cuts three times inside one rank across three external runs,
 including NULL contributions and the final short page.
+
+## A reader across replacement
+
+Use the material entry's `hold` action with the original size, generation
+and query. It captures the descriptor and index under the store lock,
+releases the lock and writes `held` followed by LF. Send one `+` byte
+on stdin to read that page without advancing the store. The returned
+offset is the captured starting position. Checkpoint 37 builds a new
+export in another process and unlinks the old run before allowing the
+read. New opens at the same offset require the new binding. This assumes
+Unix open-file lifetime and a cooperative private store with immutable
+runs, distinct generation names and local locking.

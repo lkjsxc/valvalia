@@ -340,3 +340,56 @@ def ties(here, s, engine, command, emit, wire):
         else:
             assert "next" not in meta
     print("complete 30/30 top rows, 29 tied over three runs, four pages and three exact cursors")
+
+
+def retirement(here, s, engine, command, emit, wire):
+    import os
+    import signal
+    import race
+    import recovery
+    from advanced import publish
+    catalog = s.root / "rotated"
+    catalog.mkdir()
+    store = s.root / "rotate-store"
+    store.mkdir()
+    for gen, base in [("old", 1), ("new", 11)]:
+        s.dataset("rotate"+gen, T=("n:i64", [(base+i,) for i in (3, 0, 1, 2)]))
+        shutil.copytree(s.root / ("rotate"+gen), catalog / gen)
+    program = emit(here / "material.vva", s.root / "rotate.vvair")
+    line = "@rotated\tscan\tselect n from T order by n"
+    children = []
+
+    def launch(action, gen):
+        return race.launch(children, program, engine, *recovery.grants(s.root, store),
+                           action, "2", "rotated/"+gen, line)
+
+    def read(child, release=None):
+        out, err = child.communicate(release, timeout=90)
+        assert child.returncode == 0, err
+        return out.decode()
+
+    def page(data, first, offset):
+        [(cols, rows, meta)] = frames(data)
+        assert cols == ["n"] and rows == [(wire(first),), (wire(first+1),)], rows
+        assert meta == dict(emitted="2", total="4", offset=str(offset))
+
+    try:
+        publish(catalog, "old")
+        assert read(launch("build", "old")) == "stored\n"
+        page(read(launch("next-0", "old")), 1, 2)
+        held = launch("hold", "old")
+        race.ready(held, b"held\n")
+        publish(catalog, "new")
+        shutil.rmtree(catalog / "old")
+        assert read(launch("build", "new")) == "stored\n"
+        assert not (store / "run0").exists() and (store / "run1").is_file()
+        page(read(launch("next-0", "new")), 11, 2)
+        assert read(launch("next-2", "old")) == "!\tstale\t0\n"
+        page(read(held, b"+"), 3, 2)
+        page(read(launch("next-2", "new")), 13, 4)
+    finally:
+        for child in children:
+            if child.poll() is None:
+                os.killpg(child.pid, signal.SIGKILL)
+                child.communicate()
+    print("complete 4/4 old and new pages, old binding stale at the same offset")

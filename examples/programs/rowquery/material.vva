@@ -60,6 +60,7 @@ fn request(root: &mut ReadDirectory, store: &mut Directory, host: &mut journal::
         return Err(fail("arguments", 0));
     }
     let binding = format!("{}\t{}\t{}", size, generation, line);
+    if action == "hold" { return journal::hold(store, &binding, size, host); }
     let Ok(mut lock) = store.open_append("lock") else { return Err(fail("lock", 0)); };
     if lock.lock_wait().is_err() { return Err(fail("lock", 0)); }
     if action == "next" || action == "status" {
