@@ -831,6 +831,11 @@ def peers(suite):
     exercise(suite)
 
 
+def publication(suite):
+    from publication import publication as exercise
+    exercise(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
@@ -844,6 +849,7 @@ STAGES = [
     persistence,
     rejoin,
     peers,
+    publication,
 ]
 
 

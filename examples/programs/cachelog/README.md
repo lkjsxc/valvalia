@@ -8,8 +8,8 @@ They export Build Mill at
 including both licenses, into a temporary directory under target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 22
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 22
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 23
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 23
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -475,3 +475,16 @@ When redis-server is installed they also use an isolated Unix socket
 with TCP and persistence disabled. Compare canonical decimal inputs,
 binary values and UTF-8 keys containing NUL and CRLF. Each peer's
 overflow error has its own spelling.
+
+## Atomic build publication
+
+For small, fixed sets of 1..3 outputs use the same upload command with a
+second argument, the canonical decimal generation starting at 1. Use an
+unused namespace. Reserve `@build` as the client name. Each
+[publication](publication.vva) compares the previous generation on every
+file and the CLM entry in one CAS. The usual 4096-byte inner and 4352-byte
+total request bounds include all framing. On a lost acknowledgment retry
+the identical files, slot and sequence. Use MGET for one consistent read
+of the known keys and index. Never mix ordinary upload with this mode.
+[Checks](publication.py) run the pinned builder, fail one build, hold a
+writer just before sync while reading the follower, then reopen both.

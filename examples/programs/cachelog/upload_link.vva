@@ -40,7 +40,13 @@ impl Link {
         resp::bulk(&mut bytes, key);
         resp::bulk(&mut bytes, value);
         self.send(&bytes, ready, clock)?;
-        let mut ack = [0u8; 5];
+        self.expect(b"+OK\r\n", ready, clock)
+    }
+
+    pub fn expect(
+        &mut self, expected: &[u8], ready: &mut Readiness, clock: &mut Clock,
+    ) -> Result<(), Failure> {
+        let mut ack = vec![0u8; expected.len()];
         let mut at = 0usize;
         while at < ack.len() {
             self.wait(ready, clock, at)?;
@@ -50,7 +56,7 @@ impl Link {
                 Err(4i64) | Err(11i64) => {}
                 Err(errno) => return Err(Failure { op: "receive", errno, at }),
             }
-            if &ack[..at] != &b"+OK\r\n"[..at] { return Err(invalid("ack", at)); }
+            if &ack[..at] != &expected[..at] { return Err(invalid("ack", at)); }
         }
         Ok(())
     }
