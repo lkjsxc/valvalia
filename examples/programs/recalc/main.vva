@@ -264,6 +264,12 @@ fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Resu
                     Err(reason) => format!("ERR,{}\n", reason),
                 };
             }
+            "CONTRIBUTIONS" if args.len() == 4 => {
+                out = match provenance::contributions_for(&book, &args) {
+                    Ok(data) => data,
+                    Err(reason) => format!("ERR,{}\n", reason),
+                };
+            }
             "RULE" | "RULES" | "EXCEPTIONS" => {
                 out = match exceptions::run(&book, &mut rules, &args) {
                     Ok(data) => data,

@@ -42,3 +42,44 @@ pub fn explain(book: &Book, args: &[String], out: &mut String) -> Result<(), Str
     out.push_str(&format!("SOURCES,{},{},{}\n", book.version, queue.len(), edges));
     Ok(())
 }
+
+struct Contribution<'a> {
+    id: usize,
+    cell: Option<&'a crate::book::Cell>,
+}
+
+struct Explanation<'a> {
+    rest: std::slice::Iter<'a, Contribution<'a>>,
+}
+
+fn contributions<'a>(cells: &'a [Contribution<'a>]) -> std::slice::Iter<'a, Contribution<'a>> {
+    cells.iter()
+}
+
+fn page(record: &mut Explanation<'_>, labels: &[String], width: usize, out: &mut String) {
+    for _ in 0..width {
+        let Some(part) = record.rest.next() else { break };
+        out.push_str(&name(labels, part.id));
+        out.push(',');
+        if let Some(cell) = part.cell {
+            if let Value::Number(n) = cell.value { out.push_str(&n.to_string()); }
+        }
+        out.push('\n');
+    }
+}
+
+pub fn contributions_for(book: &Book, args: &[String]) -> Result<String, String> {
+    let rows = reconcile::compare(book, &args[1], &args[2])?;
+    let row = rows.iter().find(|r| r.sku == args[3]).ok_or(String::from("SKU"))?;
+    let mut cells = Vec::new();
+    for first in row.sources.iter().chain(row.declaration.iter()) {
+        let id = *first + 1;
+        cells.push(Contribution { id, cell: book.cell(id) });
+    }
+    let mut record = Explanation { rest: contributions(&cells) };
+    let mut data = String::new();
+    page(&mut record, &book.labels, row.sources.len(), &mut data);
+    data.push_str("DECLARATION\n");
+    page(&mut record, &book.labels, 1, &mut data);
+    Ok(data)
+}

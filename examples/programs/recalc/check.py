@@ -1877,6 +1877,13 @@ def period_rules(ir, engine):
     return compare(ir, engine, [(request, "OK,0\nPERIODS,1\nPERIODS,2\nBLOCKED,1\nBLOCKED,0\n"
                                           "ERR,TOLERANCE\nBLOCKED,1\n")])
 
+def resume_cells(ir, engine):
+    request = "CONTRIBUTIONS,A1:C3,PLAN!A1:B1,A\n"
+    page = "B1,4\nB3,-1\nDECLARATION\nPLAN!B1,3\n"
+    data = ("IMPORT,3\nA,4\nB,3\nA,-1\nBATCH,0,2\nPLAN!A1,A\nPLAN!B1,=STOCK!B1-1\n"
+            + request + "BATCH,1,2\nB1,9\nB1,10\n" + request + "VERIFY\n")
+    return compare(ir, engine, [(data, "OK,0\nOK,1\n" + page + "ERR,BATCH,2,DUP,B1\n" + page + "OK,1\n")])
+
 # Case IDs are the original generator name and one-based yield number.
 # Freeze the old population independently of the generators' current lengths.
 GENERATORS = [
@@ -1936,8 +1943,9 @@ CONTROLS = [
     (32, range_delta),
     (33, shared_groups),
     (34, period_rules),
+    (35, resume_cells),
 ]
-LAST = 34
+LAST = 35
 
 
 def batches(stages, focused):

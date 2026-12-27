@@ -548,3 +548,8 @@ expects the test subset of simple keys and non-null quantities.
 `ASSESS,jan,A1:C3,PLAN!A1:B2` counts blocked differences. Numeric
 differences up to and including the period tolerance pass. Missing,
 unrepresentable or unmatched blank values block.
+
+`CONTRIBUTIONS,A1:C3,PLAN!A1:B1,A` reads delivery quantities,
+then resumes the same borrowed iterator for the declaration.
+Each page shows the cell address and its current numeric value or blank.
+The borrow ends before the next edit.
