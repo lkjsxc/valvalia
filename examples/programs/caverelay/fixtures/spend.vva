@@ -1,0 +1,4 @@
+mod charge;
+pub fn main(mut out: Stdout) {
+    out.write(format!("{}\n", charge::spend(5, 5)).as_bytes());
+}
