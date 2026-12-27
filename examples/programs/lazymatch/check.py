@@ -77,6 +77,15 @@ def cases(stage):
             yield ["find", p, t], "".join("|" + m[0] for m in re.finditer(p, t) if m[0])
 
 
+    if stage >= 5:
+        pairs = [("(a|b)*abbbb", "ababbbb")]
+        pairs.extend((args[1], args[2]) for args, _ in cases(4))
+        for p, t in dict.fromkeys(pairs):
+            yield ["dfa", p, t], str(bool(re.search(p, t))).lower()
+            yield ["dfa-long", p, t], span(longest(p, t))
+            yield ["long", p, t], span(longest(p, t))
+
+
 def run(engine, stage):
     rows = list(cases(stage))
     cmd = [os.environ["VALVALIA_COMPILER"], "run", str(HERE / "main.vva"),

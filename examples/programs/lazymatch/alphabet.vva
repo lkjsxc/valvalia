@@ -1,0 +1,31 @@
+//! Two bytes share a column exactly when all consuming instructions agree.
+use crate::nfa::{Op, Program};
+
+pub struct Alphabet {
+    pub columns: Vec<usize>,
+    pub width: usize,
+}
+
+pub fn partition(p: &Program) -> Alphabet {
+    let mut columns = vec![0; 256];
+    let mut width = 1;
+    // Each predicate bisects some of the existing blocks. Use the old
+    // column and truth value as the address of a compact new column.
+    for op in &p.ops {
+        if let Op::Byte(node, _) = *op {
+            let mut ids = vec![0; width * 2];
+            let mut count = 0;
+            for i in 0..256 {
+                let mut key = columns[i] * 2;
+                if p.accepts(node, i as u8) { key += 1; }
+                if ids[key] == 0 {
+                    count += 1;
+                    ids[key] = count;
+                }
+                columns[i] = ids[key] - 1;
+            }
+            width = count;
+        }
+    }
+    Alphabet { columns, width }
+}

@@ -1,0 +1,120 @@
+//! Anchored walks share a transition table across starting positions.
+//! A transition to the final byte boundary may cross an end assertion,
+//! so each alphabet column has a separate final transition.
+use crate::alphabet::{Alphabet, partition};
+use crate::nfa::{Op, Program};
+
+struct State {
+    pcs: Vec<usize>,
+    accepting: bool,
+    live: bool,
+    edges: Vec<usize>,
+}
+
+pub struct Cache {
+    alphabet: Alphabet,
+    states: Vec<State>,
+    starts: Vec<usize>,
+}
+
+// Keep the discovery order separate from the state identity. In particular
+// a cycle through Split and Save can reach the same PCs in different orders.
+fn closure(p: &Program, mut stack: Vec<usize>, first: bool, last: bool) -> Vec<usize> {
+    let mut seen = vec![false; p.ops.len()];
+    let mut pcs = Vec::new();
+    while let Some(pc) = stack.pop() {
+        if seen[pc] { continue; }
+        seen[pc] = true;
+        pcs.push(pc);
+        match p.ops[pc] {
+            Op::Assert(start, dest) => {
+                if if start { first } else { last } { stack.push(dest); }
+            }
+            Op::Split(a, b) => {
+                stack.push(b);
+                stack.push(a);
+            }
+            Op::Save(_, dest) => stack.push(dest),
+            _ => {}
+        }
+    }
+    pcs
+}
+
+impl Cache {
+    pub fn new(p: &Program) -> Cache {
+        Cache {
+            alphabet: partition(p),
+            states: Vec::new(),
+            starts: vec![0; 4],
+        }
+    }
+
+    fn intern(&mut self, p: &Program, mut pcs: Vec<usize>) -> usize {
+        pcs.sort_unstable();
+        for (i, state) in self.states.iter().enumerate() {
+            if state.pcs == pcs { return i; }
+        }
+        let id = self.states.len();
+        let mut live = false;
+        let mut accepting = false;
+        for &pc in &pcs {
+            match p.ops[pc] {
+                Op::Accept => accepting = true,
+                Op::Byte(_, _) => live = true,
+                _ => {}
+            }
+        }
+        self.states.push(State {
+            pcs,
+            accepting,
+            live,
+            edges: vec![0; self.alphabet.width * 2],
+        });
+        id
+    }
+
+    fn start(&mut self, p: &Program, first: bool, last: bool) -> usize {
+        let k = if first { 2 } else { 0 } + if last { 1 } else { 0 };
+        if self.starts[k] != 0 { return self.starts[k] - 1; }
+        let pcs = closure(p, vec![p.start], first, last);
+        let id = self.intern(p, pcs);
+        self.starts[k] = id + 1;
+        id
+    }
+
+    fn step(&mut self, p: &Program, id: usize, b: u8, last: bool) -> usize {
+        let column = self.alphabet.columns[b as usize] * 2 + if last { 1 } else { 0 };
+        let cached = self.states[id].edges[column];
+        if cached != 0 { return cached - 1; }
+        let mut seeds = Vec::new();
+        for &pc in &self.states[id].pcs {
+            if let Op::Byte(node, dest) = p.ops[pc] {
+                if p.accepts(node, b) { seeds.push(dest); }
+            }
+        }
+        let pcs = closure(p, seeds, false, last);
+        let next = self.intern(p, pcs);
+        self.states[id].edges[column] = next + 1;
+        next
+    }
+
+    pub fn search(&mut self, p: &Program, text: &[u8], from: usize, longest: bool) -> Option<(usize, usize)> {
+        for start in from..=text.len() {
+            let mut pos = start;
+            let mut id = self.start(p, pos == 0, pos == text.len());
+            let mut best = None;
+            loop {
+                if self.states[id].accepting {
+                    best = Some((start, pos));
+                    if !longest { return best; }
+                }
+                if pos == text.len() || !self.states[id].live { break; }
+                id = self.step(p, id, text[pos], pos + 1 == text.len());
+                pos += 1;
+            }
+            if best.is_some() { return best; }
+        }
+        None
+    }
+}

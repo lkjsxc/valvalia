@@ -1,3 +1,5 @@
+mod alphabet;
+mod dfa;
 mod find;
 mod capture;
 mod syntax;
@@ -11,6 +13,15 @@ fn execute(mode: &[u8], pattern: &[u8], text: &[u8]) -> String {
         Err(e) => return format!("error {} {}", e.at, e.reason),
     };
     let program = nfa::compile(tree);
+    if mode == b"dfa" || mode == b"dfa-long" {
+        let mut cache = dfa::Cache::new(&program);
+        let answer = cache.search(&program, text, 0, mode == b"dfa-long");
+        if mode == b"dfa" { return format!("{}", answer.is_some()); }
+        return match answer {
+            Some((a, b)) => format!("{}-{}", a, b),
+            None => "-".to_string(),
+        };
+    }
     if mode == b"find" {
         let hits: Vec<&[u8]> = find::find_iter(&program, text)
             .filter(|m| m.start != m.end)
