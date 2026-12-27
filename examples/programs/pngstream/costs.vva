@@ -8,12 +8,17 @@ pub struct Rule {
 }
 
 /// Interpret residuals as signed bytes, then widen before taking magnitude.
-/// In particular 0x80 contributes 128. One row costs at most 1024 * 128.
+/// In particular 0x80 contributes 128. Even squared scores fit 1024 * 128².
 pub fn signed() -> Rule {
+    table(false)
+}
+
+pub fn table(squared: bool) -> Rule {
     let mut weights = Vec::with_capacity(256);
     for code in 0usize..256 {
         let value = code as u8 as i8 as i32;
-        weights.push(value.abs() as u32);
+        let magnitude = value.abs() as u32;
+        weights.push(if squared { magnitude * magnitude } else { magnitude });
     }
     Rule {
         score: Box::new(move |bytes| {

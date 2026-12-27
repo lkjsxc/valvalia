@@ -134,6 +134,8 @@ signed byte values widened before taking the magnitude. The lowest filter
 number wins ties. The resulting rows go through the same stored-block
 encoder as `encode`. This policy gives reproducible bytes without trying to
 minimize the compressed file length.
+Stage 16 adds `squared`. It ranks the same predictors by sum of squared
+signed residuals, with the same tie rule, stored blocks and 32,768-byte split.
 
 [The chunk writer](encode.vva) places big-endian lengths with
 `std::antivalue`, passes its vector of unfinished holes to a helper and
@@ -247,8 +249,8 @@ permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 15 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 15 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 16 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 16 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,

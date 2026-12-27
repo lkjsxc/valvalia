@@ -1239,12 +1239,38 @@ def palette_limits(run):
         yield f"invalid palette limit {n}"
 
 
+def squared_rows(run):
+    for depth, count in [(8, 3), (8, 4), (16, 3), (16, 4)]:
+        stride = count * depth//8
+        pitch = 5*stride
+        raw = bytes(pitch) + bytes((i*213 + i*i//5 + 128) % 256 for i in range(pitch*12))
+        rows = []
+        prev = b""
+        for i in range(13):
+            line = raw[i*pitch:(i+1)*pitch]
+            choices = [residuals(line, prev, stride, k) for k in range(5)]
+            scores = [sum((b if b < 128 else b-256)**2 for b in r[1:]) for r in choices]
+            rows.append(choices[scores.index(min(scores))])
+            prev = line
+        want = b"".join(rows)
+        assert rows[0] == bytes(pitch+1)
+        assert want != choose(raw, 5, "x"*stride)[0]
+        color = 2 if count == 3 else 6
+        png = source(5, 13, color, depth, force(raw, pitch, stride, [4]*13))
+        result = run(png, "squared")
+        assert stream_bytes(result)[2] == want and run(result, "decode") == raw
+        if depth == 8:
+            assert pillow(result, "RGB" if count == 3 else "RGBA") == raw
+        yield f"squared scores including zero ties and -128 {count=} {depth=}"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 28), (compression, 4),
           (archive, 12), (indexed, 10), (crops, 15),
           (regions, 8),
           (typed_rows, 8),
-          (palette_limits, 9)]
+          (palette_limits, 9),
+          (squared_rows, 4)]
 
 
 def main():

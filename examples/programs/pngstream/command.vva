@@ -8,6 +8,7 @@ pub enum Command {
     Repack(usize),
     Compress(bool),
     Archive,
+    Squared,
     Indexed(usize),
     Crop(crate::crop::Rect),
 }
@@ -39,6 +40,9 @@ pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
         return Ok(Command::Indexed(limit));
     }
     if args.len() == 1 {
+        if args[0].as_slice() == b"squared" {
+            return Ok(Command::Squared);
+        }
         if args[0].as_slice() == b"archive" {
             return Ok(Command::Archive);
         }
@@ -93,6 +97,7 @@ pub fn execute(task: Command, bytes: &[u8]) -> Result<Vec<u8>, Error> {
     match task {
         Command::Crop(area) => crate::crop::file(bytes, area),
         Command::Indexed(limit) => crate::indexed::file(bytes, limit),
+        Command::Squared => crate::repack::squared(bytes),
         Command::Archive => crate::archive::decode(bytes),
         Command::Compress(stats) => crate::repack::compress(bytes, stats),
         Command::Repack(split) => crate::repack::file(bytes, split),
