@@ -115,7 +115,7 @@ pub fn artifact(pending: &mut Option<Transfer>, conditions: &Conditions, id: usi
 }
 
 impl Transfer {
-    pub fn finish(self) -> Vec<u8> {
+    pub fn finish(self, body: &mut Option<crate::sender::Sender>) -> Vec<u8> {
         let mut fields = self.fields;
         let bytes = self.bytes;
         if let Some(resume) = self.candidate {
@@ -130,7 +130,9 @@ impl Transfer {
             }
             Some(Selection::Part(start, end)) => {
                 fields.push_str(&format!("Content-Range: bytes {start}-{}/{length}\r\n", end - 1usize));
-                message("206 Partial Content", &fields, &bytes[start..end], false)
+                let header = message("206 Partial Content", &fields, &bytes[start..end], true);
+                *body = Some(crate::sender::Sender::new(bytes, start, end));
+                header
             }
         }
     }

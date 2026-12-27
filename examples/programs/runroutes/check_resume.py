@@ -217,3 +217,26 @@ def closures(c, engine):
                     reply.begin()
                     c.verify((reply.status, dict(reply.getheaders()), reply.read()), want)
                 c.mark(name)
+
+
+def chunks(c, engine):
+    import subprocess
+    probe = c.emit(c.HERE, "sender_probe.vva")
+    run = subprocess.run([c.COMPILER, "run", probe, "--engine", engine, "--grant", "output"],
+                         check=True, capture_output=True, timeout=c.TIMEOUT)
+    data = bytes(range(256))*5
+    c.verify(run.stdout, b"1024\n"+data[3:1024]+b"3\n"+data[1024:1026]+b"1\n"+data[1026:1027]+b"23\n"+data[1027:1050])
+    c.mark("short")
+    ir = c.emit(c.HERE, function="download")
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp)
+        rows = sample(1)
+        rows["r7"][3].update(log=data, empty=b"")
+        c.generation(root, 1, rows)
+        c.publish(root, 1)
+        with c.server(ir, engine, root, download=True) as port:
+            c.verify(get(c, port, LOG, [("Range", "bytes=3-1049")]), expected(1, data, 206, (3, 1050)))
+            c.mark("crossing")
+            c.verify(get(c, port, LOG.replace("log", "empty"), [("Range", "bytes=0-")]),
+                     expected(1, b"", 416, name="empty"))
+            c.mark("empty")

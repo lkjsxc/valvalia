@@ -95,6 +95,7 @@ impl Server {
 }
 
 struct Client {
+    body: Option<crate::sender::Sender>,
     pending: Option<ranges::Transfer>,
     subscriber: String,
     partial: bool,
@@ -109,7 +110,7 @@ impl Client {
     fn advance(&mut self, server: &mut Server, now: usize) -> Result<bool, i64> {
         if now >= self.expires { return Ok(false); }
         if let Some(transfer) = self.pending.take() {
-            self.output = transfer.finish();
+            self.output = transfer.finish(&mut self.body);
         }
         if self.output.is_empty() && !self.subscriber.is_empty() {
             let mut byte = [0u8; 1];
@@ -140,11 +141,17 @@ impl Client {
         }
         let quota = if !self.subscriber.is_empty() || (server.cache.is_some()
             && self.output.starts_with(b"HTTP/1.1 206 ")) { 64usize } else { 4096usize };
+        if self.sent == self.output.len() {
+            if let Some(sender) = self.body.as_mut() {
+                let n = self.socket.write(sender.window(quota))?;
+                return Ok(n != 0usize && sender.advance(n));
+            }
+        }
         let end = (self.sent + quota).min(self.output.len());
         let n = self.socket.write(&self.output[self.sent..end])?;
         self.sent += n;
         if n == 0usize { return Ok(false); }
-        if self.sent != self.output.len() {
+        if self.sent != self.output.len() || self.body.is_some() {
             if !self.partial && self.output.starts_with(b"HTTP/1.1 206 ") {
                 self.partial = true;
                 server.in_flight += 1usize;
@@ -184,7 +191,7 @@ pub fn serve(mut output: Stdout, root: ReadDirectory, mut listener: Listener,
         if let Ok(mut socket) = listener.accept_nodelay() {
             if clients.len() < 8usize && socket.set_nonblocking(true).is_ok() {
                 clients.push(Client {
-                    pending: None,
+                    pending: None, body: None,
                     subscriber: String::new(), partial: false, socket, request: Vec::new(), output: Vec::new(), sent: 0usize,
                     expires: now.saturating_add(15_000_000_000usize),
                 });

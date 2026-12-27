@@ -22,7 +22,7 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 30 for snapshots, routing, comparison, publication,
+stage number from 1 to 32 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. Stages 13–25 add replay,
 publication recovery, conditional transfers and subscriber pressure. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
@@ -31,8 +31,8 @@ route cases (ordinary capture, UTF-8 basename and empty segment).
 Checkpoint 26 checks inventory and the missing-case control.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 30
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 30
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 32
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 32
 ```
 
 ## Snapshot
@@ -520,3 +520,9 @@ Checkpoint 31 saves a policy closure and an owned object per ranged
 request. The next service turn checks the candidate against the strong
 tag captured at selection. A stale client receives the complete bytes
 while a second client can resume with the current validator.
+
+Checkpoint 32 keeps a [lazy iterator](sender.vva) over the selected
+object. A short write advances the current slice only by bytes accepted.
+The [probe](sender_probe.vva) accepts 1021, 2 and 1 bytes before the
+next 1024-byte chunk starts. It also checks an empty sender. This is
+a controlled short write, with a separate loopback range check.

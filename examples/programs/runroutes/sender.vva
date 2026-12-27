@@ -1,0 +1,49 @@
+//! Advance the iterator only after every byte of its last item was written.
+struct Chunks {
+    next: usize,
+    end: usize,
+}
+
+impl Iterator for Chunks {
+    type Item = (usize, usize);
+    fn next(&mut self) -> Option<(usize, usize)> {
+        let start = self.next;
+        if start == self.end { return None; }
+        self.next = (start + 1024usize).min(self.end);
+        Some((start, self.next))
+    }
+}
+
+fn chunks(start: usize, end: usize) -> Chunks {
+    Chunks { next: start, end }
+}
+
+pub struct Sender {
+    bytes: Vec<u8>,
+    parts: Chunks,
+    pos: usize,
+    limit: usize,
+}
+
+impl Sender {
+    pub fn new(bytes: Vec<u8>, start: usize, end: usize) -> Sender {
+        assert!(start <= end && end <= bytes.len());
+        Sender { bytes, parts: chunks(start, end), pos: start, limit: start }
+    }
+
+    pub fn window(&mut self, quota: usize) -> &[u8] {
+        if self.pos == self.limit {
+            if let Some((start, end)) = self.parts.next() {
+                self.pos = start;
+                self.limit = end;
+            }
+        }
+        &self.bytes[self.pos..self.limit.min(self.pos + quota)]
+    }
+
+    pub fn advance(&mut self, written: usize) -> bool {
+        assert!(written <= self.limit - self.pos);
+        self.pos += written;
+        self.pos < self.parts.end
+    }
+}

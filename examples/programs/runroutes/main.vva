@@ -4,6 +4,7 @@ mod feed;
 mod replay;
 mod publisher;
 mod ranges;
+mod sender;
 mod transfer;
 mod windows;
 mod history;
