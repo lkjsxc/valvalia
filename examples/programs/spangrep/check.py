@@ -2048,6 +2048,20 @@ def borrowed_results(_, engine):
         refused(path, b"E_SEAL", b"chosen::Capture")
 
 
+def path_exit(_, engine):
+    root = specimen("path-exit", "path.vva")
+    path = root/"path.vva"
+    scoped = path.read_text()
+    plain = scoped.replace("        {\n", "").replace("        }\n        buf.clear();", "        buf.clear();")
+    conditional = plain.replace("return;", "if seen == 1 { return; }")
+    for name, source in (("scoped", scoped), ("early", plain), ("conditional", conditional)):
+        path.write_text(source)
+        ir = emit(root, name, path.name)
+        compare(name, invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "out"]).stdout, b"aab")
+    path.write_text(plain.replace("if row[0]", "buf.clear(); if row[0]"))
+    refused(path, b"E_BORROW", b"shared borrow")
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -2122,8 +2136,9 @@ EXTRA = {
     43: recovered_pages,
     44: borrowed_captures,
     45: borrowed_results,
+    46: path_exit,
 }
-STANDALONE = {45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 
