@@ -642,3 +642,9 @@ The outer loop collects each row with an inferred region. Stage 42 also
 tries nested map, an explicitly named collect and dropping the byte owner
 before reading. The fixture needs only out. Reproduce focused checks with
 the commands above, replacing --through 39 with --stage 42.
+
+[Selection](fixtures/selection.vva) returns a whole sealed name across
+a module boundary. [Its caller](fixtures/pick.vva) uses a concrete closure
+and a match for the optional view. Stage 43 also tries an erased callable,
+Result::ok and a caller forging the public field. The seal restricts
+representation access even when a field is visible. Only out is granted.

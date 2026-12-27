@@ -2357,6 +2357,32 @@ fn barrier(work: &mut Directory, point: u8) {
             self.expression(variant, want, code, reason, name == "escape")
 
 
+    def pick(self):
+        entry = HERE / "fixtures/pick.vva"
+        want = b"root.c\nshared.h\nshared.h\nend 3\n"
+        self.expression(entry, want)
+        source = entry.read_text()
+        base = self.root / "selection"
+        base.mkdir()
+        shutil.copy(HERE / "fixtures/selection.vva", base)
+        concrete = source[source.index("let pick ="):source.index("    for i in")]
+        erased = "let pick: Box<dyn Fn(usize) -> Result<&'static [u8], usize>> = Box::new(" + concrete.split(" = ", 1)[1].rstrip(";\n") + ");\n"
+        matched = "match Name::pick(data, index) { Ok(v) => v, Err(_) => return None }"
+        for name, before, after, code, reason in [
+                ("erased", concrete, erased, "E_UNSUPPORTED", "static lifetime constraint"),
+                ("converted", matched, "Name::pick(data, index).ok()?", "E_SEAL", "prelude::ok"),
+                ("forge", "Some(name.read())", "Some(Name { bytes: data }.read())", "E_SEAL", "Name")]:
+            variant = base / f"{name}.vva"
+            assert source.count(before) == 1
+            variant.write_text(source.replace(before, after))
+            self.expression(variant, want, code, reason, name == "forge")
+        forward = base / "forward.vva"
+        forward.write_text(source.replace(concrete, "let pick = |i: usize| Name::pick(INPUT, i);\n")
+                           .replace("unwrap(), name);", "unwrap(), name.read());")
+                           .replace("out.write(name);", "out.write(name.read());"))
+        self.expression(forward, want, "E_SEAL", "$closure")
+
+
 # Group and ordinal identify legacy requests in their original local order.
 LEGACY = {
     1: dict(bundles=16), 2: dict(history=12, mutation=6), 3: dict(fragments=15),
@@ -2382,6 +2408,7 @@ LEGACY = {
     40: dict(paired=6),
     41: dict(pair_recovery=7),
     42: dict(offsets=4),
+    43: dict(pick=5),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}
