@@ -1,0 +1,69 @@
+use crate::code::{Binary, Op, Program, Value};
+
+fn operator(op: Binary) -> &'static str {
+    match op {
+        Binary::Add => "add",
+        Binary::Sub => "sub",
+        Binary::Mul => "mul",
+        Binary::Div => "div",
+        Binary::Mod => "mod",
+        Binary::Lt => "lt",
+        Binary::Le => "le",
+        Binary::Gt => "gt",
+        Binary::Ge => "ge",
+        Binary::Eq => "eq",
+        Binary::Ne => "ne",
+    }
+}
+
+fn literal(v: Value) -> String {
+    match v {
+        Value::Number(n) => format!("number {n}"),
+        Value::Bool(b) => format!("bool {b}"),
+        Value::Nil => "nil".to_string(),
+        Value::Native(i) => format!("native {i}"),
+        Value::Ref(h) => format!("ref {}.{}", h.index, h.generation),
+    }
+}
+
+fn describe(p: &Program, op: Op) -> String {
+    match op {
+        Op::Literal(v) => literal(v),
+        Op::String(i) => format!("string \"{}\"", p.names[i]),
+        Op::List(n) => format!("list {n}"),
+        Op::Map => "map".to_string(),
+        Op::Index => "index".to_string(),
+        Op::Update => "update".to_string(),
+        Op::Load(i) => format!("load {}", p.names[i]),
+        Op::Define(i) => format!("define {}", p.names[i]),
+        Op::Store(i) => format!("store {}", p.names[i]),
+        Op::Local(i) => format!("local {i}"),
+        Op::Put(i) => format!("put {i}"),
+        Op::Capture(i) => format!("capture {i}"),
+        Op::Assign(i) => format!("assign {i}"),
+        Op::Closure(i) => {
+            let f = &p.functions[i];
+            format!("closure {}/{} entry {} cells {}", p.names[f.name], f.arity,
+                    f.entry, f.captures.len())
+        }
+        Op::Call(argc) => format!("call {argc}"),
+        Op::Return => "return".to_string(),
+        Op::Neg => "neg".to_string(),
+        Op::Not => "not".to_string(),
+        Op::Apply(op) => operator(op).to_string(),
+        Op::Jump(dest) => format!("jump {dest}"),
+        Op::Branch(dest) => format!("branch-false {dest}"),
+        Op::Print => "print".to_string(),
+        Op::Drop => "drop".to_string(),
+    }
+}
+
+pub fn disassemble(p: &Program) -> String {
+    let mut text = format!("{} instructions\n", p.code.len());
+    for pc in 0..p.code.len() {
+        let inst = p.code[pc];
+        let name = describe(p, inst.op);
+        text.push_str(&format!("{pc} {}:{} {name}\n", inst.at.line, inst.at.col));
+    }
+    text
+}

@@ -29,7 +29,7 @@ fn equal(a: Value, b: Value) -> bool {
     }
 }
 
-fn apply(op: Binary, a: Value, b: Value, at: Site) -> Result<Value, Fault> {
+pub fn apply(op: Binary, a: Value, b: Value, at: Site) -> Result<Value, Fault> {
     if op == Binary::Eq || op == Binary::Ne {
         return Ok(Value::Bool(equal(a, b) == (op == Binary::Eq)));
     }

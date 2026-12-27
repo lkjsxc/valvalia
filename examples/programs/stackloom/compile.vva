@@ -7,10 +7,11 @@ struct Compiler<'a> {
     current: Token<'a>,
     program: Program,
     depth: usize,
+    fold: bool,
     scopes: Vec<usize>,
 }
 
-pub fn compile(source: &str) -> Result<Program, Fault> {
+pub fn compile(source: &str, fold: bool) -> Result<Program, Fault> {
     let mut input = scanner(source);
     let current = input.next()?;
     let mut c = Compiler {
@@ -19,6 +20,7 @@ pub fn compile(source: &str) -> Result<Program, Fault> {
         scopes: Vec::new(),
         program: Program { functions: Vec::new(), code: Vec::new(), names: Vec::new() },
         depth: 0,
+        fold,
     };
     while c.current.kind != Kind::End {
         c.statement()?;
@@ -172,6 +174,25 @@ impl<'a> Compiler<'a> {
         pc
     }
 
+    // An arithmetic instruction consumes the last two results. Their
+    // producers are adjacent literal instructions only for constant inputs.
+    // Keep exceptional operations in the stream, including in dead arms.
+    fn binary(&mut self, at: Site, op: Binary) {
+        let n = self.program.code.len();
+        if self.fold && n >= 2 {
+            let a = self.program.code[n - 2];
+            let b = self.program.code[n - 1];
+            if let (Op::Literal(x), Op::Literal(y)) = (a.op, b.op) {
+                if let Ok(result) = crate::machine::apply(op, x, y, at) {
+                    self.program.code.truncate(n - 2);
+                    self.emit(at, Op::Literal(result));
+                    return;
+                }
+            }
+        }
+        self.emit(at, Op::Apply(op));
+    }
+
     fn patch(&mut self, pc: usize) {
         let dest = self.program.code.len();
         self.program.code[pc].op = match self.program.code[pc].op {
@@ -273,7 +294,7 @@ impl<'a> Compiler<'a> {
             }
             let token = self.take()?;
             self.expression(level + 1)?;
-            self.emit(token.at, Op::Apply(op));
+            self.binary(token.at, op);
         }
         self.depth -= 1;
         Ok(())

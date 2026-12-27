@@ -35,6 +35,11 @@ def check(engine, stage):
         if stage >= 5:
             names += ["--stress", *names]
             expected *= 2
+        if stage >= 9:
+            fold = "09-fold.loom"
+            names += ["--plain", fold, "--dump", fold, "--fold", fold]
+            expected += (ROOT / "fixtures/09-fold.out").read_bytes()
+            expected += (ROOT / "fixtures/09-fold.list").read_bytes()
         if stage >= 4:
             names.insert(0, "--audit")
             expected = b"stale rejected\n" + expected
@@ -48,6 +53,6 @@ def check(engine, stage):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
     args = parser.parse_args()
     check(args.engine, args.through)
