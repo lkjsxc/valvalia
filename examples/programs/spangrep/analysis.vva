@@ -28,6 +28,11 @@ fn repeat(body: Facts, bounds: Bounds) -> Facts {
 
 fn measure(expr: Expr, known: &[Facts]) -> Facts {
     match expr {
+        Expr::Group(_, child) => Facts {
+            nullable: known[child].nullable,
+            minimum: known[child].minimum,
+            states: known[child].states + 2,
+        },
         Expr::Byte(_) => Facts { nullable: false, minimum: 1, states: 1 },
         Expr::Sequence(a, b) => Facts {
             nullable: known[a].nullable && known[b].nullable,

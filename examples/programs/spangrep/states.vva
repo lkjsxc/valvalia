@@ -49,7 +49,7 @@ impl Closure {
                         self.enqueue(next);
                     }
                 }
-                Action::Jump => self.enqueue(next),
+                Action::Jump | Action::Open(_) | Action::Close(_) => self.enqueue(next),
                 Action::Fork => {
                     self.enqueue(next);
                     self.enqueue(m.second[id] as usize);

@@ -22,6 +22,7 @@ struct Fragment {
 }
 
 pub struct Machine {
+    pub groups: usize,
     pub start: usize,
     pub facts: Facts,
     pub classes: Vec<Class>,
@@ -118,6 +119,13 @@ impl Builder {
 
     fn build(&mut self, tree: &Tree, index: usize) -> Fragment {
         match tree.nodes[index].expr {
+            Expr::Group(group, child) => {
+                let open = self.leaf(Action::Open(group));
+                let inner = self.build(tree, child);
+                let close = self.leaf(Action::Close(group));
+                let prefix = self.concatenate(open, inner);
+                self.concatenate(prefix, close)
+            }
             Expr::Empty => self.leaf(Action::Jump),
             Expr::Begin => self.leaf(Action::Begin),
             Expr::End => self.leaf(Action::End),
@@ -157,13 +165,18 @@ impl Builder {
             first.push(a as u16);
             second.push(b as u16);
         }
-        Machine { start: root.entry.index(), facts, classes: tree.classes, actions, first, second }
+        Machine { groups: tree.groups, start: root.entry.index(), facts, classes: tree.classes, actions, first, second }
     }
 }
 
 #[authority()]
 pub fn compile(p: &[u8]) -> Result<Machine, PatternError> {
-    let tree = grammar::parse(p)?;
+    build_machine(p, false)
+}
+
+#[authority()]
+pub fn build_machine(p: &[u8], capture: bool) -> Result<Machine, PatternError> {
+    let tree = grammar::parse(p, capture)?;
     let facts = analysis::analyze(&tree)?;
     let mut builder = Builder { states: Arena::new(), order: Vec::new() };
     let root = builder.build(&tree, tree.root());

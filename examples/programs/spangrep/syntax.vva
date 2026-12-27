@@ -5,6 +5,7 @@ use crate::classes::Class;
 #[derive(Clone, Copy)]
 pub enum Expr {
     Empty,
+    Group(usize, usize),
     Begin,
     End,
     Byte(usize),
@@ -25,12 +26,13 @@ pub struct Node {
 }
 
 pub struct Tree {
+    pub groups: usize,
     pub nodes: Vec<Node>,
     pub classes: Vec<Class>,
 }
 
 pub fn new() -> Tree {
-    Tree { nodes: Vec::new(), classes: Vec::new() }
+    Tree { groups: 0, nodes: Vec::new(), classes: Vec::new() }
 }
 
 impl Tree {

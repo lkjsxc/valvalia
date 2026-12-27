@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 8
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 9
 done
 ```
 
@@ -39,8 +39,7 @@ Escape a backslash or one of `.^$*+?()[]{}|` with a backslash for a literal.
 In brackets a leading caret negates, an initial closing bracket represents
 itself and a hyphen is literal at either edge. Brackets exclude backslashes,
 ordinary nested opening brackets and hyphen range endpoints.
-There are no captures,
-backreferences or multiline expressions.
+Patterns have no backreferences or multiline expressions.
 
 Nesting stops at 16 groups and the expanded graph at 2048 states including
 accept. The postorder syntax tree gives a capped expansion count and minimum
@@ -230,3 +229,26 @@ to a jump. For an unbounded positive count, only the last required copy
 loops. Expansion accounting precedes graph allocation. Nullable bodies
 can loop without consuming input, so closure visits each state once per
 boundary. Escape both braces to match a literal count.
+
+## Captures
+
+Change the set operation to `capture`. Each opening parenthesis
+numbers a group from 1 to 9 in source order. Open and close instructions
+each cost one extra state per expanded group. In a replacement, `\0` inserts
+the whole hit, `\1` through `\9` the named number and `\\` a backslash.
+All other escapes and undeclared numbers fail at the backslash before
+the first file, even for rules that never win. Ampersands are literal.
+
+Every M record is followed by one G record per group, in number order.
+The fields are G, rule ID, whole start, group number and either a hyphen
+for absence or start, end, byte length and exact bytes, separated by
+colons. Matched empty groups have equal endpoints. Both absence and an
+empty group expand to zero bytes.
+
+The engine replays the exact chosen span independently of its transition
+cache. In source order try left alternatives first and repetition before
+exit. The first history to reach a state at a boundary wins. Tags never
+affect suffix feasibility. Skip a cycle returning to that same state and
+boundary, even if it writes tags. A repeated group retains its last
+completed participation. Stage 9 compares unambiguous edits with GNU sed
+-E and exhausts small competing decompositions of runs of a's.

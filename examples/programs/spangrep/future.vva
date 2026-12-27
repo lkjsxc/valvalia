@@ -103,7 +103,7 @@ impl Pass {
                     self.future.enqueue(at, source, &mut self.here);
                 }
             }
-            Action::Jump | Action::Fork => self.future.enqueue(at, source, &mut self.here),
+            Action::Jump | Action::Open(_) | Action::Close(_) | Action::Fork => self.future.enqueue(at, source, &mut self.here),
             Action::Accept => unreachable!(),
         }
     }

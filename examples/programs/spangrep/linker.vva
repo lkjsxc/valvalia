@@ -5,6 +5,8 @@ pub enum Action {
     Consume(usize),
     Fork,
     Jump,
+    Open(usize),
+    Close(usize),
     Begin,
     End,
     Accept,

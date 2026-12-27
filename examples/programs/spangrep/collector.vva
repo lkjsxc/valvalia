@@ -14,7 +14,7 @@ pub trait Sink<T> {
 #[authority()]
 pub fn collect<'a, S: Sink<usize>>(records: &[Record<'a>], sink: &mut S) -> usize {
     let mut total = 0;
-    for item in records.iter().filter(|r| !r.bytes.is_empty()) {
+    for item in records.iter() {
         total += sink.push(item);
     }
     total

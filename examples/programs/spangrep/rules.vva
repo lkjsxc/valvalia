@@ -1,4 +1,5 @@
 use crate::cache;
+use crate::expand::{self, Format};
 use crate::cursor::{self, Cursor};
 use crate::diagnostics::{Fault, fault};
 use crate::graph::{self, Machine};
@@ -7,11 +8,11 @@ use crate::lines;
 pub struct Rule {
     pub name: Vec<u8>,
     pub machine: Machine,
-    pub replacement: Vec<u8>,
 }
 
 pub struct Plan {
     pub rules: Vec<Rule>,
+    pub formats: Vec<Format>,
     pub limit: usize,
     pub chunk: usize,
 }
@@ -20,7 +21,7 @@ fn number<C: Cursor<u8>>(src: &mut C) -> Result<usize, Fault> {
     cursor::decimal(&cursor::field(src, 10)?)
 }
 
-pub fn read<C: Cursor<u8>>(src: &mut C) -> Result<Plan, Fault> {
+pub fn read<C: Cursor<u8>>(src: &mut C, capture: bool) -> Result<Plan, Fault> {
     let limit = number(src)?;
     let chunk = number(src)?;
     let count = number(src)?;
@@ -33,6 +34,7 @@ pub fn read<C: Cursor<u8>>(src: &mut C) -> Result<Plan, Fault> {
     if count == 0 || count > 16 {
         return Err(fault("rules", count));
     }
+    let mut formats = Vec::new();
     let mut rules: Vec<Rule> = Vec::new();
     for i in 0..count {
         let name = cursor::field(src, 32)?;
@@ -45,11 +47,12 @@ pub fn read<C: Cursor<u8>>(src: &mut C) -> Result<Plan, Fault> {
             }
         }
         let pattern = cursor::pattern(src)?;
-        let machine = graph::compile(&pattern)?;
+        let machine = graph::build_machine(&pattern, capture)?;
         let replacement = cursor::field(src, 256)?;
-        rules.push(Rule { name, machine, replacement });
+        formats.push(expand::compile(&replacement, machine.groups, capture)?);
+        rules.push(Rule { name, machine });
     }
-    Ok(Plan { rules, limit, chunk })
+    Ok(Plan { rules, formats, limit, chunk })
 }
 
 pub fn names(out: &mut Stdout, plan: &Plan) {

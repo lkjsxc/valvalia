@@ -444,7 +444,7 @@ def merge(candidates):
             cursor = end
 
 
-def set_answer(files, rules):
+def set_answer(files, rules, capture=False):
     rows = [b"N:%d:%d:%s\n" % (i, len(name), name)
             for i, (name, _, _) in enumerate(rules, 1)]
     for name, log in sorted(files.items()):
@@ -458,14 +458,99 @@ def set_answer(files, rules):
                 for n, start, end, data in hits:
                     if n == line:
                         rows.append(b"M:%d:%d:%d:%d:%d:%s\n" % (i, n, start, end, len(data), data))
+                        if capture:
+                            groups = capture_answer(rules[i - 1][1], data)
+                            for g, pair in enumerate(groups, 1):
+                                rows.append(b"G:%d:%d:%d:" % (i, start, g))
+                                if pair is None:
+                                    rows.append(b"-\n")
+                                else:
+                                    a, b = pair
+                                    rows.append(b"%d:%d:%d:%s\n" % (start+a, start+b, b-a, data[a:b]))
                         candidates.append((start, end, i, data))
             for start, end, i, data in merge(candidates):
                 replacement = rules[i - 1][2]
+                if capture:
+                    replacement = expand(replacement, data, capture_answer(rules[i - 1][1], data))
                 rows.append(b"W:%d:%d:%d:%d:%s\n" % (i, start, end, len(replacement), replacement))
         for i, (hits, selected) in enumerate(references, 1):
             size = sum(len(data) for _, _, _, data in hits)
             rows.append(b"T:%d:%d:%d:%d\n" % (i, len(selected), len(hits), size))
     return b"".join(rows)
+
+
+def decompositions(n, order, prefix=()):
+    """All concatenations of one or two a's followed by optional a."""
+    for width in order:
+        if n >= width:
+            yield from decompositions(n - width, order, prefix + (width,))
+    if n <= 1:
+        yield prefix, n
+
+
+def capture_answer(pattern, data):
+    # Return half-open local ranges, with None for an absent group.
+    n = len(data)
+    if pattern == b"([a-z]+):([0-9]+)":
+        colon = data.index(b":")
+        return [(0, colon), (colon + 1, n)]
+    if pattern in (b"((a|aa)*)(a?)", b"((aa|a)*)(a?)"):
+        order = (1, 2) if pattern.startswith(b"((a|") else (2, 1)
+        paths = list(decompositions(n, order))
+        lengths, tail = paths[0]
+        stop = n - tail
+        return [(0, stop), (stop - lengths[-1], stop), (stop, n)]
+    if pattern == b"((a)|(b))+":
+        last = [data.rfind(letter) for letter in (b"a", b"b")]
+        return [(n - 1, n)] + [None if i == -1 else (i, i + 1) for i in last]
+    if pattern == b"(a)?()b":
+        return [(0, 1) if n == 2 else None, (n - 1, n - 1)]
+    if pattern == b"((a?)*)b":
+        return [(0, n - 1), (n - 2, n - 1) if n > 1 else None]
+    if pattern == b"((a)|(a))":
+        return [(0, 1), (0, 1), None]
+    if pattern == b"(a)" * 9:
+        return [(i, i + 1) for i in range(9)]
+    raise ValueError(pattern)
+
+
+def capture_cases():
+    pattern = b"([a-z]+):([0-9]+)"
+    template = rb"\2<\1>"
+    log = b"foo:123 bar:45\nhello:101\n"
+    spans, _ = grep(pattern, log)
+    sed = invoke(["sed", "-E", b"s/" + pattern + b"/" + template + b"/g"], log).stdout
+    compare("sed nonempty", splice(log, spans, lambda d: d.split(b":")[1] + b"<" + d.split(b":")[0] + b">"), sed)
+    paths = [b"((a|aa)*)(a?)", b"((aa|a)*)(a?)", b"((a)|(b))+", b"((a)|(a))"]
+    for rules, data in [
+            ([(b"pair", pattern, template)], log),
+            ([(str(i).encode(), p, rb"\3|\2|\1:\0") for i, p in enumerate(paths)],
+             b"".join(b"a" * n + b"\n" for n in range(1, 7)) + b"ba\nabb\nabab\naba"),
+            ([(b"empty", b"(a)?()b", rb"\1\\\2"), (b"loop", b"((a?)*)b", rb"(\2)")],
+             b"b\nab\naab\nbb"),
+            ([(b"nine", b"(a)" * 9, rb"\9\1")], b"aaaaaaaaa")]:
+        files = {"f": data}
+        expected = set_answer(files, rules, capture=True)
+        for cache, width, chunk in [(0, 1, 1), (1, 2, 2), (32, 2, 32)]:
+            yield files, pattern_file(rules, cache, chunk, b"capture"), width, expected
+    for pattern, template, err in [(b"(a)", rb"xx\2", b"reference:2"),
+                                   (b"(a)" * 10, b"", b"groups:27"),
+                                   (b"(ab)", b"\\", b"reference:0")]:
+        rules = TIE + [(b"late", pattern, template)]
+        yield {"f": b"ab\n"}, pattern_file(rules, mode=b"capture"), 2, b"E:" + err + b"\n"
+
+
+def expand(template, data, groups):
+    values = [data] + [b"" if pair is None else data[slice(*pair)] for pair in groups]
+    result = bytearray()
+    stream = iter(template)
+    for b in stream:
+        if b == 92:
+            ref = next(stream)
+            result.extend(b"\\" if ref == 92 else values[ref - 48])
+        else:
+            result.append(b)
+    return bytes(result)
 
 
 def rule_cases():
@@ -534,7 +619,7 @@ def authority(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 10))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -549,6 +634,8 @@ def main():
         errors = list(protocol_cases())
         total += len(errors) + len(paired) * 2 + len(cached) + len(boundaries)
     sets = list(rule_cases()) if args.through >= 7 else []
+    if args.through >= 9:
+        sets.extend(capture_cases())
     if sets:
         total += len(sets) + 6
     trees = list(directories()) if args.through >= 5 else []

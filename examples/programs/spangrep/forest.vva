@@ -5,6 +5,8 @@ mod named;
 mod cursor;
 mod collector;
 mod rules;
+mod history;
+mod expand;
 mod many;
 mod winners;
 mod diagnostics;
@@ -54,8 +56,9 @@ fn search(out: &mut Stdout, file: &snapshot::Source, machine: &graph::Machine) -
 
 fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
     let mode = cursor::field(src, 16)?;
-    if &mode[..] == b"set" {
-        let plan = rules::read(src)?;
+    let capture = &mode[..] == b"capture";
+    if capture || &mode[..] == b"set" {
+        let plan = rules::read(src, capture)?;
         let held = snapshot::hold(root)?;
         rules::names(out, &plan);
         for file in &held.files {

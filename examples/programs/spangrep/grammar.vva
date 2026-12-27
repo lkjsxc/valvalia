@@ -30,6 +30,7 @@ fn atom(p: &[u8], at: usize) -> Result<(Class, usize), PatternError> {
 struct Parser<'a> {
     p: &'a [u8],
     i: usize,
+    capture: bool,
     tree: Tree,
 }
 
@@ -91,9 +92,19 @@ impl<'a> Parser<'a> {
             if depth == 16 {
                 return Err(syntax("depth", at));
             }
+            if self.capture {
+                if self.tree.groups == 9 {
+                    return Err(syntax("groups", at));
+                }
+                self.tree.groups += 1;
+            }
+            let number = self.tree.groups;
             let inner = self.expression(depth + 1)?;
             if !self.eat(b')') {
                 return Err(syntax("group", at));
+            }
+            if self.capture {
+                return Ok(self.tree.add(Expr::Group(number, inner), at));
             }
             return Ok(inner);
         }
@@ -164,7 +175,7 @@ impl<'a> Parser<'a> {
 }
 
 #[authority()]
-pub fn parse(p: &[u8]) -> Result<Tree, PatternError> {
+pub fn parse(p: &[u8], capture: bool) -> Result<Tree, PatternError> {
     if p.len() > 256 {
         return Err(syntax("pattern", 256));
     }
@@ -173,7 +184,7 @@ pub fn parse(p: &[u8]) -> Result<Tree, PatternError> {
             return Err(syntax("printable", i));
         }
     }
-    let mut parser = Parser { p, i: 0, tree: syntax::new() };
+    let mut parser = Parser { capture, p, i: 0, tree: syntax::new() };
     parser.expression(0)?;
     if parser.i != p.len() {
         return Err(syntax("close", parser.i));
