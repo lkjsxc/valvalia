@@ -1,0 +1,55 @@
+//! clox translated from Robert Nystrom's C implementation. See LICENSE.
+mod op;
+mod number;
+mod scanner;
+mod compiler;
+mod heap;
+mod vm;
+
+fn interpret(source: String, stress: bool, clock: &mut Clock) -> (u8, String, String) {
+    match compiler::compile(source) {
+        Ok(program) => {
+            let (out, err) = vm::run(program, stress, clock);
+            let code = if err.is_empty() { 0 } else { 70 };
+            (code, out, err)
+        }
+        Err(err) => (65, String::new(), err),
+    }
+}
+
+pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout, mut errors: Stderr,
+            mut status: ExitStatus, mut clock: Clock) {
+    let options = args.args();
+    let batch = !options.is_empty() && options[0].as_slice() == b"--batch";
+    let option = batch as usize;
+    let stress = options.len() == option + 1 && options[option].as_slice() == b"--stress-gc";
+    if options.len() != option && !stress {
+        errors.write(b"usage: clox [--batch] [--stress-gc] < script.lox\n");
+        status.set_status(64);
+        return;
+    }
+    let bytes = input.read_to_end().unwrap();
+    let source = String::from_utf8(bytes).unwrap();
+    // Test driver: one fresh compiler and VM per NUL-terminated source.
+    if batch {
+        let mut start = 0usize;
+        for i in 0..source.len() {
+            if source.as_bytes()[i] == 0 {
+                let script = String::from(&source[start..i]);
+                let (code, stdout, stderr) = interpret(script, stress, &mut clock);
+                out.write(&[code]);
+                out.write(stdout.as_bytes());
+                out.write(&[0u8]);
+                out.write(stderr.as_bytes());
+                out.write(&[0u8]);
+                start = i + 1;
+            }
+        }
+        if start != source.len() { status.set_status(64); }
+        return;
+    }
+    let (code, stdout, stderr) = interpret(source, stress, &mut clock);
+    out.write(stdout.as_bytes());
+    errors.write(stderr.as_bytes());
+    status.set_status(code);
+}

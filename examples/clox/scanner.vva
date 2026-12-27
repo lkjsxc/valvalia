@@ -1,0 +1,98 @@
+//! Tokens point into a single owned source. A string token ends on its closing line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum T {
+    Left, Right, Open, Close, Comma, Dot, Minus, Plus, Semi, Slash, Star,
+    Bang, Ne, Assign, Eq, Gt, Ge, Lt, Le, Name, Text, Number,
+    And, Class, Else, False, For, Fun, If, Nil, Or, Print, Return, Super,
+    This, True, Var, While, Unexpected, Unterminated, End,
+}
+
+#[derive(Clone, Copy)]
+pub struct Token {
+    pub tag: T,
+    pub line: usize,
+    start: usize,
+    end: usize,
+}
+
+pub struct Scanner {
+    source: String,
+    at: usize,
+    line: usize,
+}
+
+fn keyword(word: &str) -> T {
+    match word {
+        "and" => T::And, "class" => T::Class, "else" => T::Else,
+        "false" => T::False, "for" => T::For, "fun" => T::Fun,
+        "if" => T::If, "nil" => T::Nil, "or" => T::Or,
+        "print" => T::Print, "return" => T::Return, "super" => T::Super,
+        "this" => T::This, "true" => T::True, "var" => T::Var,
+        "while" => T::While, _ => T::Name,
+    }
+}
+
+fn alpha(c: u8) -> bool { c.is_ascii_alphabetic() || c == b'_' }
+
+impl Scanner {
+    pub fn new(source: String) -> Scanner { Scanner { source, at: 0, line: 1 } }
+    pub fn text(&self, token: Token) -> &str { &self.source[token.start..token.end] }
+    fn peek(&self, offset: usize) -> u8 {
+        let pos = self.at + offset;
+        if pos < self.source.len() { self.source.as_bytes()[pos] } else { 0 }
+    }
+    fn step(&mut self) -> u8 {
+        let c = self.peek(0);
+        if c == b'\n' { self.line += 1; }
+        self.at += 1;
+        c
+    }
+    fn pair(&mut self, one: T, two: T) -> T {
+        if self.peek(0) == b'=' { self.step(); two } else { one }
+    }
+    fn scan(&mut self, start: usize) -> T {
+        if self.peek(0) == 0 { return T::End; }
+        let c = self.step();
+        if alpha(c) {
+            while alpha(self.peek(0)) || self.peek(0).is_ascii_digit() { self.step(); }
+            return keyword(&self.source[start..self.at]);
+        }
+        if c.is_ascii_digit() {
+            while self.peek(0).is_ascii_digit() { self.step(); }
+            if self.peek(0) == b'.' && self.peek(1).is_ascii_digit() {
+                self.step();
+                while self.peek(0).is_ascii_digit() { self.step(); }
+            }
+            return T::Number;
+        }
+        match c {
+            b'(' => T::Left, b')' => T::Right, b'{' => T::Open, b'}' => T::Close,
+            b',' => T::Comma, b'.' => T::Dot, b'-' => T::Minus, b'+' => T::Plus,
+            b';' => T::Semi, b'/' => T::Slash, b'*' => T::Star,
+            b'!' => self.pair(T::Bang, T::Ne), b'=' => self.pair(T::Assign, T::Eq),
+            b'<' => self.pair(T::Lt, T::Le), b'>' => self.pair(T::Gt, T::Ge),
+            b'"' => {
+                while self.peek(0) != b'"' {
+                    if self.peek(0) == 0 { return T::Unterminated; }
+                    self.step();
+                }
+                self.step();
+                T::Text
+            }
+            _ => T::Unexpected,
+        }
+    }
+    pub fn next(&mut self) -> Token {
+        loop {
+            let c = self.peek(0);
+            if c == b'/' && self.peek(1) == b'/' {
+                while self.peek(0) != b'\n' && self.peek(0) != 0 { self.step(); }
+            } else if c == b' ' || c == b'\t' || c == b'\n' || c == b'\r' {
+                self.step();
+            } else { break; }
+        }
+        let start = self.at;
+        let tag = self.scan(start);
+        Token { tag, line: self.line, start, end: self.at }
+    }
+}
