@@ -152,8 +152,14 @@ impl Compiler<'_> {
     /// The library collections whose destructor only drops the elements in order.
     /// The elements are fields of the type, so the caller judges them as well.
     fn only_empties_storage(&self, ty: usize) -> bool {
-        self.applications.get(&ty).is_some_and(|(name, _)| matches!(name.as_str(),
-            "$std::iter::IntoIter" | "$std::vec_deque::VecDeque" | "$std::ordered_map::BTreeMap"))
+        let Some((name, _)) = self.applications.get(&ty) else { return false; };
+        match name.as_str() {
+            "$std::iter::IntoIter" | "$std::vec_deque::VecDeque" | "$std::ordered_map::BTreeMap" => true,
+            // In Rust the destructor of these two uses the references in the
+            // elements, so they stay lent. Without a reference nothing shows.
+            "$std::iter::ArrayIntoIter" | "$std::ordered_map::IntoIter" => !self.has_view(ty),
+            _ => false,
+        }
     }
 
     pub(super) fn check_const_function(&mut self, source: usize, function: &ir::Function,

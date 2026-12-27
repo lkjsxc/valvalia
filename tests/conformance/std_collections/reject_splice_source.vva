@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+// A Splice also keeps what its replacement borrows.
+pub fn probe() -> usize {
+    let mut v = vec![1i64, 2, 3];
+    let mut other = vec![7i64, 8];
+    let removed = v.splice(..1, other.iter().cloned());
+    other.push(9);
+    removed.count() + other.len()
+}

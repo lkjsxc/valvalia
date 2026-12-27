@@ -1,0 +1,78 @@
+// expect: value 3443328
+// witness: {}
+// Views taken out of a vector by drain outlive the loan of the vector: a loop,
+// a collection, a generic function and an array of iterators may keep them.
+use std::collections::{HashMap, HashSet, VecDeque};
+
+struct Lines<'t> { queue: Vec<&'t str>, done: Vec<&'t str> }
+impl<'t> Lines<'t> {
+    fn turn(&mut self) {
+        self.done.extend(self.queue.drain(..));
+        self.queue.push("next");
+    }
+}
+struct Last<I: Iterator> { items: I, last: Option<I::Item> }
+impl<I: Iterator> Last<I> {
+    fn step(&mut self) { self.last = self.items.next(); }
+}
+fn first<'t, I: Iterator<Item = &'t str>>(mut items: I) -> &'t str { items.next().unwrap() }
+fn names<'t, I: Iterator<Item = &'t Vec<String>>>(items: I) -> Vec<&'t String> {
+    let mut out = Vec::new();
+    for item in items { out.push(&item[0]); }
+    out
+}
+fn shorter<'b, 't: 'b>(items: &'b mut Vec<&'t str>) -> impl Iterator<Item = &'t str> + 'b { items.drain(..1) }
+fn count_all(mut map: std::collections::hash_map::Drain<'_, i64, i64>) -> i64 {
+    let mut sum = 0;
+    while let Some((key, value)) = map.next() { sum += key * value; }
+    sum
+}
+
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    let mut kept: Vec<&str> = Vec::new();
+    let mut words = vec![text.as_str(), "de"];
+    let mut more = vec!["f"];
+    for (left, right) in words.drain(..).zip(more.drain(..)) { kept.push(left); kept.push(right); }
+    words.push("ghij");
+    more.push("k");
+    kept.extend(words.drain(..));
+    words.clear();
+    let one = first(more.drain(..));
+    more.push(one);
+
+    let mut lines = Lines { queue: vec![text.as_str()], done: Vec::new() };
+    lines.turn();
+    lines.turn();
+
+    let owned = vec![String::from("xyz")];
+    let found;
+    { let mut lists = vec![&owned]; found = names(lists.drain(..)); }
+
+    let mut nested = vec![vec!["a", "b"], vec!["c"]];
+    let flat: Vec<&str> = nested.drain(..).flatten().collect();
+    nested.push(Vec::new());
+
+    let mut holder = Last { items: more.drain(..), last: None };
+    holder.step();
+    let last = holder.last;
+
+    let (mut left, mut right) = (vec![1i64, 2], vec![3i64]);
+    let mut drained = 0;
+    for items in [left.drain(..), right.drain(..)] { drained += items.count(); }
+
+    let mut set: HashSet<&str> = HashSet::new();
+    set.extend(vec!["s"].drain(..));
+    let mut queue: VecDeque<&str> = VecDeque::new();
+    queue.extend(set.drain());
+    set.insert("t");
+    let mut map = HashMap::new();
+    map.insert(3i64, 4i64);
+
+    let mut short = vec!["one", "two"];
+    let taken = shorter(&mut short).count();
+
+    // kept: abc f ghij; done: abc next; xyz; a b c
+    kept.len() * 1000000 + kept[2].len() * 100000 + lines.done[1].len() * 10000 + found[0].len() * 1000
+        + flat.len() * 100 + last.unwrap().len() * 10 + drained + queue[0].len() + count_all(map.drain()) as usize + taken + short.len()
+}

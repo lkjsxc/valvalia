@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+// The vector may not be read either while the result of drain is in use.
+pub fn probe() -> usize {
+    let mut v = vec!["a", "b"];
+    let removed = v.drain(..1);
+    let left = v.len();
+    removed.count() + left
+}

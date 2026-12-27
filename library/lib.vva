@@ -69,6 +69,7 @@ pub use sequence::{SliceSplit, SliceSplitSource};
 
 pub mod vec {
     pub use crate::iter::IntoIter;
+    pub use crate::sequence::{Drain, Splice};
 }
 pub mod array {
     pub use crate::sequence::array_from_fn as from_fn;
@@ -125,10 +126,10 @@ mod alloc {
     }
     pub mod boxed {}
     pub mod vec {
-        pub use crate::vec::IntoIter;
+        pub use crate::vec::{Drain, IntoIter, Splice};
     }
     pub mod string {
-        pub use crate::string::{FromUtf8Error, String};
+        pub use crate::string::{Drain, FromUtf8Error, String};
     }
     pub mod collections {
         pub use crate::collections::{BTreeMap, BTreeSet, BinaryHeap, LinkedList, VecDeque, btree_map, btree_set, linked_list, vec_deque};

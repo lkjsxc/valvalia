@@ -237,11 +237,11 @@ impl String {
 
     /// Take a byte range out as characters. The String has its final text before
     /// the first one is read. Both ends must be char boundaries.
-    pub fn drain<R: crate::range::RangeBounds<usize>>(&mut self, range: R) -> crate::iter::IntoIter<char> {
+    pub fn drain<'a, R: crate::range::RangeBounds<usize>>(&'a mut self, range: R) -> Drain<'a> {
         let (start, end) = crate::sequence::checked_range(&range, self.len());
         let removed: Vec<char> = self.as_str()[start..end].chars().collect();
         self.exchange(start, end, "");
-        removed.into_iter()
+        Drain { items: removed.into_iter(), owner: crate::sequence::lent(self) }
     }
 
     /// Exchange a byte range for other text. Both ends must be char boundaries.
@@ -297,6 +297,15 @@ pub trait StringText {
     fn repeat(&self, count: usize) -> String;
     fn replace<P: crate::str::Pattern>(&self, pattern: P, replacement: &str) -> String;
 }
+/// The removed characters of a String, which stays lent until the iterator ends, as in Rust.
+pub struct Drain<'a> { items: crate::iter::IntoIter<char>, owner: &'a crate::sequence::Lent }
+impl<'a> crate::iter::Iterator for Drain<'a> {
+    type Item = char;
+    fn next(&mut self) -> Option<char> { self.items.next() }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.items.size_hint() }
+}
+impl<'a> crate::iter::DoubleEndedIterator for Drain<'a> { fn next_back(&mut self) -> Option<char> { self.items.next_back() } }
+impl<'a> Drop for Drain<'a> { fn drop(&mut self) {} }
 impl StringText for String {
     fn starts_with<P: crate::str::Pattern>(&self, pattern: P) -> bool {
         crate::str::__valvalia_starts_with(self.as_str(), pattern)
