@@ -1,0 +1,181 @@
+// Translated from abduco.c and server.c, Marc André Tanner (ISC, see LICENSE).
+// One trusted, writable abduco client at a time on Linux x86-64.
+const CONTENT: u32 = 0;
+const ATTACH: u32 = 1;
+const DETACH: u32 = 2;
+const RESIZE: u32 = 3;
+const EXIT: u32 = 4;
+const MAX: usize = 4088;
+
+fn read_all(file: &mut File, bytes: &mut [u8]) -> bool {
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        match file.read(&mut bytes[pos..]) {
+            Ok(0) | Err(_) => return false,
+            Ok(n) => pos += n,
+        }
+    }
+    true
+}
+
+fn send(client: &mut File, kind: u32, body: &[u8]) -> bool {
+    let mut packet = kind.to_le_bytes().to_vec();
+    packet.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    packet.extend_from_slice(body);
+    client.write_all(&packet).is_ok()
+}
+
+fn word(b: &[u8]) -> u32 {
+    u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+}
+
+struct Session {
+    host: File,
+    master: File,
+    child: Option<Child>,
+    status: Option<u32>,
+}
+
+// The private host lends a PTY pair and applies TIOCSWINSZ on request.
+// The session starts the selected executable and owns the only Child.
+fn start(world: &mut World, args: &[Vec<u8>], deadline: usize) -> Session {
+    let mut host = world.unix_connect(std::str::from_utf8(&args[0]).unwrap()).unwrap();
+    let mut tag = [0u8; 1];
+    let (n, mut files) = host.receive_message(&mut tag, 2usize, deadline).unwrap();
+    assert_eq!(n, 1usize);
+    assert_eq!(tag[0], b'P');
+    assert_eq!(files.len(), 2usize);
+    host.set_nonblocking(false).unwrap();
+    let slave = files.pop().unwrap();
+    let master = files.pop().unwrap();
+    let program = world.open_executable(std::str::from_utf8(&args[3]).unwrap()).unwrap();
+    let sink = world.temporary_file().unwrap();
+    let mut process = world.process();
+    let child = process.spawn_file(&program, &args[4..], &slave, &slave, &slave, &sink).unwrap();
+    Session { host, master, child: Some(child), status: None }
+}
+
+fn output(session: &mut Session, bytes: &mut [u8]) -> usize {
+    match session.master.read(bytes) {
+        Ok(0) | Err(5) => {
+            // Linux also reports a closed slave as EIO. Drain before waiting.
+            let mut child = session.child.take().expect("session lost child");
+            let code = child.wait().unwrap();
+            assert_eq!(child.try_wait().unwrap_err(), 10i64); // ECHILD
+            session.status = Some(code as u32);
+            session.host.write_all(&[b'E', code as u8]).unwrap();
+            0
+        }
+        Ok(n) => n,
+        Err(_) => panic!("PTY read"),
+    }
+}
+
+// The first -c client sees startup output. A -n session and a session
+// between clients continue draining the PTY without retaining a transcript.
+fn next_client(session: &mut Session, listener: &mut Listener, ready: &mut Readiness,
+               clock: &mut Clock, deadline: usize, drain: bool) -> File {
+    ready.watch_listener(listener, 1usize).unwrap();
+    if drain && session.child.is_some() {
+        ready.watch_file(&mut session.master, 2usize, 1u8).unwrap();
+    }
+    let mut bytes = [0u8; MAX];
+    loop {
+        let events = ready.wait(clock, deadline).unwrap();
+        assert!(!events.is_empty());
+        if events[0].0 == 1 {
+            ready.unwatch_listener(listener).unwrap();
+            if drain && session.child.is_some() {
+                ready.unwatch_file(&mut session.master).unwrap();
+            }
+            let mut client = listener.accept().unwrap();
+            client.set_nonblocking(false).unwrap();
+            return client;
+        }
+        if output(session, &mut bytes) == 0 {
+            ready.unwatch_file(&mut session.master).unwrap();
+        }
+    }
+}
+
+fn receive(client: &mut File, bytes: &mut [u8]) -> (u32, usize) {
+    let mut header = [0u8; 8];
+    if !read_all(client, &mut header) {
+        return (DETACH, 0);
+    }
+    let len = word(&header[4..]) as usize;
+    if len > bytes.len() || !read_all(client, &mut bytes[..len]) {
+        return (DETACH, 0);
+    }
+    (word(&header), len)
+}
+
+fn resize(session: &mut Session, body: &[u8]) {
+    let mut ack = [0u8; 1];
+    session.host.write_all(b"R").unwrap();
+    session.host.write_all(body).unwrap();
+    assert!(read_all(&mut session.host, &mut ack));
+    assert_eq!(ack[0], b'R');
+}
+
+// Return true only after a client acknowledges the exit status.
+fn attached(session: &mut Session, mut client: File, ready: &mut Readiness,
+            clock: &mut Clock, deadline: usize) -> bool {
+    let mut bytes = [0u8; MAX];
+    if receive(&mut client, &mut bytes) != (ATTACH, 4usize) || word(&bytes) != 0 {
+        return false;
+    }
+    if receive(&mut client, &mut bytes) != (RESIZE, 4usize) {
+        return false;
+    }
+    resize(session, &bytes[..4]);
+    ready.watch_file(&mut client, 1usize, 1u8).unwrap();
+    if session.status.is_none() {
+        ready.watch_file(&mut session.master, 2usize, 1u8).unwrap();
+    }
+    while session.status.is_none() {
+        let events = ready.wait(clock, deadline).unwrap();
+        assert!(!events.is_empty());
+        if events[0].0 == 1 {
+            let (kind, len) = receive(&mut client, &mut bytes);
+            match kind {
+                CONTENT => session.master.write_all(&bytes[..len]).unwrap(),
+                RESIZE if len == 4 => resize(session, &bytes[..len]),
+                _ => break,
+            }
+        } else {
+            let n = output(session, &mut bytes);
+            if n == 0 {
+                ready.unwatch_file(&mut session.master).unwrap();
+            } else if !send(&mut client, CONTENT, &bytes[..n]) {
+                break;
+            }
+        }
+    }
+    ready.unwatch_file(&mut client).unwrap();
+    if let Some(status) = session.status {
+        return send(&mut client, EXIT, &status.to_le_bytes())
+            && receive(&mut client, &mut bytes) == (EXIT, 4usize)
+            && word(&bytes) == status;
+    }
+    ready.unwatch_file(&mut session.master).unwrap();
+    false
+}
+
+pub fn main(mut world: World) {
+    let args = world.args();
+    let mut clock = world.clock();
+    let deadline = clock.nanoseconds().unwrap() + 30000000000usize;
+    let mut listener = world.unix_listen(std::str::from_utf8(&args[1]).unwrap()).unwrap();
+    let mut ready = world.readiness().unwrap();
+    let mut session = start(&mut world, &args, deadline);
+    let mut drain = args[2].as_slice() == b"-n";
+    loop {
+        let client = next_client(&mut session, &mut listener, &mut ready, &mut clock, deadline, drain);
+        if attached(&mut session, client, &mut ready, &mut clock, deadline) {
+            return;
+        }
+        session.host.write_all(b"D").unwrap();
+        drain = true;
+    }
+}
