@@ -13,6 +13,8 @@ for line in sys.stdin.buffer:
     manifest = line + sys.stdin.buffer.readline()
     if manifest != request:
         sys.exit(91)
+    with Path('requests').open('ab') as audit:
+        audit.write(manifest)
     result = subprocess.run(
         [compiler, 'run', ir, '--engine', engine,
          '--grant', 'src='+str(Path('src').resolve()),

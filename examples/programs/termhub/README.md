@@ -18,11 +18,11 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 22
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 22
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 23
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 23
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 22.
+[The check](check.py) accepts a cumulative stage from 1 to 23.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -111,6 +111,9 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 22
 
 22. Decode every [asciicast](cast.vva) line, compare millisecond timing,
     split escapes and all C0 bytes and reject invalid UTF-8.
+
+23. Reattach to Build Mill through a stored hub replacement. Read the
+    slow subscriber's original bytes and audit exactly two manifests.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -285,7 +288,7 @@ protection as the terminal. Unregistered viewers and retired targets are
 excluded when restoring marks. Focus, watches and recurring group thresholds are local
 to one process.
 
-A [segment](segment.vva) starts with HUB7 and two u32 words for payload
+A [segment](segment.vva) starts with HUB8 and two u32 words for payload
 length and its bitwise complement. A final u32 Adler-32 covers the payload.
 All payload counts and integers use u64, strings use byte count and UTF-8.
 All fields are little endian. Three segments of at most 9 MiB each cover the eight slots. A file sync,
@@ -418,3 +421,10 @@ and output events in seconds. Each event must be valid UTF-8. Invalid
 input yields “invalid utf8 OFFSET” relative to the payload and no partial
 file. Incomplete records or decreasing time yield reject. Terminal escapes
 may span events. This does not recover original child bytes from snapshots.
+
+For the same fixed request as `mill`, `buildonce TICKET` accepts a strictly
+increasing positive number scoped to this hub or journal. The stored entry
+reserves it before a later flush. Reusing an old ticket after detach,
+cancellation or replacement is rejected. A lost command may never execute.
+Check the artifact before issuing a new ticket. This guards only ticketed
+requests. Ordinary send and mill commands have no deduplication.

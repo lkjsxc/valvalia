@@ -244,13 +244,22 @@ impl Hub {
                 return Some(());
             }
         }
-        if c.verb == "mill" {
+        if c.verb == "mill" || c.verb == "buildonce" {
             // A terminal command is a request for the fixed binary join,
             // never a path, executable or caller-selected shell string.
             let key = self.book.current?;
             if self.book.session(key).slot != 0 { return None; }
             let manifest = b"build all\nall joined join 00ff left right\n";
-            return self.deferred.accept(&self.book, &self.links, packet::CONTENT, manifest, out);
+            let mut ticket = self.recovery.ticket;
+            if c.verb == "buildonce" {
+                ticket = c.args[0].parse::<usize>().ok()?;
+                if ticket <= self.recovery.ticket { return None; }
+            }
+            self.deferred.accept(&self.book, &self.links, packet::CONTENT, manifest, out)?;
+            // A stored invocation seals this reservation before any later
+            // flush. Losing a deferred packet cannot authorize resubmission.
+            self.recovery.ticket = ticket;
+            return Some(());
         }
         if c.verb == "send" && n == 0 {
             return self.deferred.accept(&self.book, &self.links, packet::CONTENT, c.data, out);

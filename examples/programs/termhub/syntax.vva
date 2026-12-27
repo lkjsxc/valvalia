@@ -185,7 +185,7 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         arity(c, 2, 2)?;
         name(c, 0)?;
         number(c, 1, usize::MAX)?;
-    } else if v == "ack" || v == "prior" || v == "budget" || v == "token" || v == "cancel" || v == "excerpt" {
+    } else if v == "buildonce" || v == "ack" || v == "prior" || v == "budget" || v == "token" || v == "cancel" || v == "excerpt" {
         arity(c, 1, 1)?;
         number(c, 0, usize::MAX)?;
     } else if v == "service" || v == "retire" || v == "replay" || v == "focus" || v == "inspect" || v == "writes"

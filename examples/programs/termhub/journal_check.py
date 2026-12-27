@@ -10,7 +10,7 @@ from sink_check import channels
 def validate(path):
     raw = path.read_bytes()
     tag, n, guard = struct.unpack_from('<III', raw)
-    assert tag == 0x37425548 and guard == n ^ 0xffffffff
+    assert tag == 0x38425548 and guard == n ^ 0xffffffff
     assert len(raw) == n + 16 <= 9*1024*1024
     assert zlib.adler32(raw[12:-4]) == int.from_bytes(raw[-4:], 'little')
     assert b'PRIVATE_KEYSTROKES' not in raw
