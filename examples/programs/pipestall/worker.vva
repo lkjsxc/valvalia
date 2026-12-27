@@ -1,0 +1,31 @@
+//! A call waits at one request. The caller decides when to issue its reply.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Action {
+    Send(u8),
+    Receive(Option<u8>),
+    Close,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Request {
+    pub channel: usize,
+    pub action: Action,
+}
+
+pub trait Channels {
+    // Only a receive uses the returned byte. None on a receive means EOF.
+    fn execute(&mut self, request: Request) -> Option<u8>;
+}
+
+pub fn worker<C: Channels>(ops: &mut C, code: &[Request]) -> bool {
+    let mut pc = 0;
+    while pc < code.len() {
+        let request = code[pc];
+        let reply = ops.execute(request);
+        if let Action::Receive(expected) = request.action {
+            if reply != expected { return false; }
+        }
+        pc += 1;
+    }
+    true
+}

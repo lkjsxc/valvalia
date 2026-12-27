@@ -1,0 +1,122 @@
+//! Replay uses the same worker directly. One instruction slice per call
+//! lets the supplied schedule place another worker between any two requests.
+use crate::fifo::{Pipes, Wait};
+use crate::parser::Pipeline;
+use crate::search::Failure;
+use crate::worker::{Action, Channels, Request, worker};
+
+#[derive(PartialEq, Eq)]
+pub enum End {
+    Complete,
+    Prefix,
+    Failed(Failure),
+    Invalid,
+}
+
+pub struct Replay {
+    pub trace: String,
+    pub end: End,
+}
+
+struct Recorder {
+    pipes: Pipes,
+    reply: Option<u8>,
+}
+
+impl Channels for Recorder {
+    fn execute(&mut self, request: Request) -> Option<u8> {
+        self.reply = self.pipes.execute(request);
+        self.reply
+    }
+}
+
+fn value(byte: Option<u8>) -> String {
+    match byte {
+        Some(n) => n.to_string(),
+        None => "eof".to_string(),
+    }
+}
+
+fn event(action: Action, name: &str, reply: Option<u8>) -> String {
+    match action {
+        Action::Send(byte) => format!("send {name} {byte}"),
+        Action::Close => format!("close {name}"),
+        Action::Receive(expected) => format!("recv {name} {} {}", value(expected), value(reply)),
+    }
+}
+
+fn reason(wait: Wait) -> &'static str {
+    match wait {
+        Wait::Full => "full",
+        Wait::Empty => "empty",
+    }
+}
+
+fn snapshot(out: &mut String, spec: &Pipeline, pipes: &Pipes, pcs: &[usize]) -> End {
+    for (index, q) in pipes.queues.iter().enumerate() {
+        let flag = if q.closed { "closed" } else { "open" };
+        *out += &format!(" {}={flag}{:?}", spec.channels[index].name, q.bytes);
+    }
+    let mut active = false;
+    let mut enabled = false;
+    for (id, code) in spec.programs.iter().enumerate() {
+        *out += &format!(" w{id}=");
+        if pcs[id] == code.len() {
+            *out += "done";
+            continue;
+        }
+        active = true;
+        let request = code[pcs[id]];
+        if let Some(wait) = pipes.blocked(request) {
+            let name = &spec.channels[request.channel].name;
+            *out += &format!("{}({name})", reason(wait));
+        } else {
+            enabled = true;
+            *out += "ready";
+        }
+    }
+    *out += "\n";
+    if enabled {
+        End::Prefix
+    } else if active {
+        End::Failed(Failure::Stuck)
+    } else {
+        End::Complete
+    }
+}
+
+pub fn replay(spec: &Pipeline, ids: &[usize]) -> Replay {
+    let mut ops = Recorder { pipes: Pipes::new(&spec.capacities()), reply: None };
+    let mut pcs = [0usize; 4];
+    let mut trace = String::from("initial");
+    let mut status = snapshot(&mut trace, spec, &ops.pipes, &pcs);
+    for (index, &id) in ids.iter().enumerate() {
+        let code = &spec.programs[id];
+        let pc = pcs[id];
+        if pc == code.len() {
+            trace += &format!("invalid {index} {id} done\n");
+            return Replay { trace, end: End::Invalid };
+        }
+        let request = code[pc];
+        let name = &spec.channels[request.channel].name;
+        if let Some(wait) = ops.pipes.blocked(request) {
+            trace += &format!("invalid {index} {id} {} {name}\n", reason(wait));
+            return Replay { trace, end: End::Invalid };
+        }
+        let matched = worker(&mut ops, &code[pc..pc + 1]);
+        pcs[id] += 1;
+        trace += &format!("step {id} {}", event(request.action, name, ops.reply));
+        status = snapshot(&mut trace, spec, &ops.pipes, &pcs);
+        if !matched {
+            trace += &format!("end mismatch unused {}\n", ids.len() - index - 1);
+            return Replay { trace, end: End::Failed(Failure::Mismatch) };
+        }
+    }
+    trace += match &status {
+        End::Complete => "end complete\n",
+        End::Prefix => "end prefix\n",
+        End::Failed(Failure::Stuck) => "end stuck\n",
+        _ => unreachable!(),
+    };
+    Replay { trace, end: status }
+}
