@@ -235,89 +235,188 @@ def brand(engine):
         print("brand twin east, refused", proc.stderr.splitlines()[0])
 
 
+# A case ID denotes one complete comparison group, including its controls.
+CASES = {
+    1: ("rescue", "follow"), 2: ("cave",), 3: ("campaign",),
+    4: ("explanations", "tactics"), 5: ("pack",), 6: ("brand", "plans"),
+    7: ("interruptions",), 8: ("partners",), 9: ("history",), 10: ("audit",),
+    11: ("edits",), 12: ("challenges", "full_season"), 13: ("races",),
+    14: ("journal",), 15: ("slices",), 16: ("policies",), 17: ("duet",),
+    18: ("segments",), 19: ("writers",), 20: ("recovery",), 21: ("exchange",),
+    22: ("league",), 23: ("brackets",), 24: ("transfers",), 25: ("selection",),
+    26: ("sync_errors",),
+    27: ("interrupted_delivery",),
+    28: ("ranked_pages",),
+    29: ("roster",),
+    30: ("expansion",),
+    31: ("turn_errors",),
+    32: ("shared_search",),
+    33: ("sealed_scores",),
+    34: ("spend_checks",),
+    35: ("rejoin",),
+    36: ("rebuild",),
+    37: ("award",),
+}
+SAMPLE = ("rescue/no-mission", "rescue/demo-start", "rescue/limit40")
+
+
+def selected(stage, cumulative):
+    stages = range(1, stage + 1) if cumulative else [stage]
+    return SAMPLE + tuple(name for n in stages for name in CASES[n])
+
+
+def account(expected, completed):
+    assert len(set(expected)) == len(expected)
+    assert sorted(expected) == sorted(completed), (expected, completed)
+
+
+def selection():
+    legacy = """rescue follow cave campaign explanations tactics pack brand plans interruptions
+        partners history audit edits challenges full_season races journal slices policies duet
+        segments writers recovery exchange league brackets transfers""".split()
+    continuation = """selection sync_errors interrupted_delivery ranked_pages roster expansion
+        turn_errors shared_search sealed_scores spend_checks rejoin rebuild award""".split()
+    inventory = SAMPLE + tuple(legacy + continuation)
+    account(inventory, selected(37, True))
+    assert list(CASES) == list(range(1, 38))
+    for stage in CASES:
+        own = CASES[stage] if stage < 25 else (continuation[stage - 25],)
+        account(SAMPLE + own, selected(stage, False))
+        account(selected(stage-1, True) + own, selected(stage, True))
+    try:
+        account(inventory, [name for name in inventory if name != "journal"])
+    except AssertionError:
+        print("missing journal refused, inventory", len(inventory))
+        return
+    raise AssertionError("omitted journal counted")
+
+
+def sample(engine):
+    batch = Batch()
+    batch.add("S", "E S 0 mission")
+    batch.start((HERE / "fixtures/demo.txt").read_text().splitlines()[0])
+    batch.start("M 2 1 40 0 12 1 0 02 10")
+    batch.verify(run(emit(HERE), engine, batch.commands))
+    assert len(batch.commands) == len(SAMPLE)
+
+
+def execute(stage, name, engine):
+    from functools import lru_cache
+
+    @lru_cache(maxsize=1)
+    def season_ir():
+        return emit(HERE, "season.vva")
+
+    def invoke(root, commands, width=1):
+        return compiler("run", season_ir(), "--engine", engine, "--grant", "input",
+                        "--grant", "out", "--grant", f"threads={width}",
+                        "--grant", f"levels={root}", "--grant", f"store={root}",
+                        data="\n".join(commands) + "\n").splitlines()
+
+    common = (HERE, TARGET, COMPILER, emit, engine, TIMEOUT)
+    if name in ("rescue", "cave", "campaign", "explanations"):
+        batch = Batch()
+        {"rescue": rescue, "cave": cave, "campaign": campaign,
+         "explanations": explanations}[name](batch)
+        batch.verify(run(emit(HERE), engine, batch.commands))
+        print(name, len(batch.commands), "records", batch.turns, "turns")
+    elif name == "follow":
+        wrong_version(emit(HERE), engine)
+    elif name == "tactics":
+        tactics(emit(HERE), engine)
+    elif name == "brand":
+        brand(engine)
+    elif name in ("partners", "races", "full_season"):
+        import duo_check
+        getattr(duo_check, name)(*common, *([invoke] if name == "full_season" else []))
+    elif stage <= 12:
+        season(stage, TARGET, invoke, compiler, emit, engine)
+    elif name == "journal":
+        from journal_check import journal
+        journal(*common)
+    elif name == "policies":
+        from fallback_check import policies
+        policies(*common)
+    elif name in ("recovery", "writers"):
+        import publication_check
+        getattr(publication_check, name)(*common, invoke)
+    elif name == "league":
+        from league_check import league
+        league(HERE, TARGET, COMPILER, compiler, emit, engine, TIMEOUT, invoke)
+    elif name == "sync_errors":
+        from sync_check import sync_errors
+        sync_errors(*common)
+    elif name == "interrupted_delivery":
+        from sync_check import interrupted_delivery
+        interrupted_delivery(*common)
+    elif name == "ranked_pages":
+        from ranked_check import ranked_pages
+        ranked_pages(*common, invoke)
+    elif name == "roster":
+        from fallback_check import roster
+        roster(*common)
+    elif name == "expansion":
+        from plan_check import expansion
+        expansion(*common, invoke)
+    elif name == "turn_errors":
+        from sync_check import turn_errors
+        turn_errors(*common)
+    elif name == "shared_search":
+        from paired_check import shared_search
+        shared_search(*common, invoke)
+    elif name == "sealed_scores":
+        from sync_check import sealed_scores
+        sealed_scores(*common)
+    elif name == "spend_checks":
+        from contract_check import spend_checks
+        spend_checks(*common, invoke)
+    elif name == "rejoin":
+        from sync_check import rejoin
+        rejoin(*common)
+    elif name == "rebuild":
+        from transfer_check import rebuild
+        rebuild(*common, invoke)
+    elif name == "award":
+        from sync_check import award
+        award(*common)
+    elif name == "selection":
+        selection()
+    else:
+        modules = {"slices": "slices", "duet": "paired", "segments": "segments",
+                   "exchange": "archive", "brackets": "bracket", "transfers": "transfer"}
+        getattr(__import__(modules[name] + "_check"), name)(TARGET, invoke)
+
+
 def main():
+    import time
+    start = time.monotonic()
     sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 25))
+    group = parser.add_mutually_exclusive_group(required=True)
+    for mode in ("stage", "through"):
+        group.add_argument("--" + mode, type=int, choices=CASES)
     args = parser.parse_args()
-    print(args.engine, "expected cumulative stages 1 through", args.through, flush=True)
-    TARGET.mkdir(parents=True, exist_ok=True)
-    if args.through >= 5:
-        season_ir = emit(HERE, "season.vva")
-
-        def invoke(root, commands, width=1):
-            return compiler("run", season_ir, "--engine", args.engine, "--grant", "input",
-                            "--grant", "out", "--grant", f"threads={width}",
-                            "--grant", f"levels={root}", "--grant", f"store={root}",
-                            data="\n".join(commands) + "\n").splitlines()
-
-        if args.through >= 24:
-            from transfer_check import transfers
-            transfers(TARGET, invoke)
-        if args.through >= 23:
-            from bracket_check import brackets
-            brackets(TARGET, invoke)
-        if args.through >= 22:
-            from league_check import league
-            league(HERE, TARGET, COMPILER, compiler, emit, args.engine, TIMEOUT, invoke)
-        if args.through >= 21:
-            from archive_check import exchange
-            exchange(TARGET, invoke)
-        if args.through >= 20:
-            from publication_check import recovery
-            recovery(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT, invoke)
-        if args.through >= 19:
-            from publication_check import writers
-            writers(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT, invoke)
-        if args.through >= 18:
-            from segments_check import segments
-            segments(TARGET, invoke)
-        if args.through >= 17:
-            from paired_check import duet
-            duet(TARGET, invoke)
-        if args.through >= 15:
-            from slices_check import slices
-            slices(TARGET, invoke)
-    if args.through >= 16:
-        from fallback_check import policies
-        policies(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT)
-    if args.through >= 14:
-        from journal_check import journal
-        journal(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT)
-    if args.through >= 13:
-        from duo_check import races
-        races(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT)
-    ir = emit(HERE)
-    batch = Batch()
-    rescue(batch)
-    if args.through >= 2:
-        cave(batch)
-    if args.through >= 3:
-        campaign(batch)
-    if args.through >= 4:
-        explanations(batch)
-    batch.verify(run(ir, args.engine, batch.commands))
-    wrong_version(ir, args.engine)
-    if args.through >= 4:
-        tactics(ir, args.engine)
-    if args.through >= 5:
-        if args.through >= 6:
-            brand(args.engine)
-        season(args.through, TARGET, invoke, compiler, emit, args.engine)
-    if args.through >= 8:
-        from duo_check import partners
-        partners(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT)
-    if args.through >= 12:
-        from duo_check import full_season
-        full_season(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT, invoke)
-    print(args.engine, "through", args.through, "PASS", len(batch.commands), "records",
-          batch.turns, "ticks including 300 strip cases, complete")
+    last = args.stage or args.through
+    expected = selected(last, args.through is not None)
+    completed = []
+    print(args.engine, "expected", *expected)
+    try:
+        TARGET.mkdir(parents=True, exist_ok=True)
+        sample(args.engine)
+        completed.extend(SAMPLE)
+        for stage in range(1, last + 1) if args.through else [last]:
+            for name in CASES[stage]:
+                execute(stage, name, args.engine)
+                completed.append(name)
+        account(expected, completed)
+    except BaseException as exc:
+        print("expected", expected, "completed", completed, "results", len(completed),
+              "failed", type(exc).__name__, str(exc)[:500])
+        raise
+    print(args.engine, "expected", len(expected), "completed", *completed,
+          "results", len(completed), "complete wall", time.monotonic() - start)
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception as error:
-        print("FAILED partial cumulative run", type(error).__name__, str(error)[:500])
-        raise
+    main()

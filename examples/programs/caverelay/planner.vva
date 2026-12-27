@@ -218,3 +218,61 @@ pub fn command(pack: &pack::Pack, root: &mut Directory, row: &[&str]) -> Result<
     }
     Ok(render(answer))
 }
+
+// Pause within a node without materializing its joint action list.
+struct LegalMoves<'a> {
+    mission: &'a Mission,
+    state: &'a State,
+    next_pair: usize,
+}
+
+fn legal_moves<'a>(mission: &'a Mission, state: &'a State) -> LegalMoves<'a> {
+    LegalMoves { mission, state, next_pair: 0 }
+}
+
+impl<'a> Iterator for LegalMoves<'a> {
+    type Item = Orders;
+
+    fn next(&mut self) -> Option<Orders> {
+        while self.next_pair < 144 {
+            let a = self.next_pair / 12;
+            let b = self.next_pair % 12;
+            self.next_pair += 1;
+            let m = self.mission;
+            let s = self.state;
+            if crate::legal::target(m, s, s.a, a).is_ok() && crate::legal::target(m, s, s.b, b).is_ok() {
+                return Some(Orders { a, b });
+            }
+        }
+        None
+    }
+}
+
+struct Expansion<'a> {
+    remaining: LegalMoves<'a>,
+}
+
+fn draw(plan: &mut Expansion<'_>, limit: usize) -> Vec<Orders> {
+    let mut page = Vec::new();
+    while page.len() < limit {
+        match plan.remaining.next() {
+            Some(pair) => page.push(pair),
+            None => break,
+        }
+    }
+    page
+}
+
+pub fn expand_page(pack: &pack::Pack, row: &[&str]) -> Result<String, Problem> {
+    arity(row, 5)?;
+    let m = &pack::find(pack, number(row, 1, 9999)?)?.mission;
+    let log = playback::replay(m, &tracks::parse(row, 2)?, "expand", 2)?;
+    let limit = number(row, 4, 144)?;
+    if log.state.status != objectives::LIVE {
+        return Err(bad("expand", 2, "terminal"));
+    }
+    let mut plan = Expansion { remaining: legal_moves(m, &log.state) };
+    let first = draw(&mut plan, limit);
+    let rest = draw(&mut plan, 144);
+    Ok(format!("page {} rest {}", tracks::encode(&first), tracks::encode(&rest)))
+}

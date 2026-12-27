@@ -53,3 +53,27 @@ def plans(run, root):
         expected.append(outcome)
     compare(run(root, commands), expected)
     print("planner", len(commands), "answers,", total, "oracle edges")
+
+
+def expansion(here, target, compiler, emit, engine, timeout, invoke):
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from season_check import SOURCE
+
+    def encode(pairs):
+        return " ".join("".join(format(i, "x") for i in col) for col in zip(*pairs)) or "- -"
+
+    commands, expected = [], []
+    for key, a, b in [(11, "-", "-"), (33, "9", "5"), (44, "77", "52")]:
+        state = trace(levels()[key][2], decode(a, b))[0]
+        pairs = sorted(product(state.actions(0), state.actions(1)))
+        for limit in [144, 0, 1, len(pairs)-1, len(pairs)]:
+            commands.append(f"expand {key} {a} {b} {limit}")
+            expected.append(f"page {encode(pairs[:limit])} rest {encode(pairs[limit:])}")
+    commands += ["expand 11 - - 145", "expand 11 5226 0000 1"]
+    expected += ["E expand 4 number", "E expand 2 terminal"]
+    with TemporaryDirectory(dir=target) as tmp:
+        root = Path(tmp)
+        (root / "pack").write_text(SOURCE)
+        compare(invoke(root, commands), expected)
+    print("15 ordered expansions, exhaustion and 2 refusals")

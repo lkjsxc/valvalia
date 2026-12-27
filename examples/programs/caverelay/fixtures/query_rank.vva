@@ -1,0 +1,42 @@
+mod ranked;
+
+struct Finish {
+    id: i64,
+    score: (i64, i64, i64),
+}
+
+impl ranked::Scored for Finish {
+    type Key = (i64, i64, i64);
+    fn key(&self) -> Self::Key { self.score }
+    fn better(&self, other: Self::Key) -> bool {
+        let (loads, turns, energy) = self.score;
+        if loads != other.0 { return loads > other.0; }
+        if turns != other.1 { return turns < other.1; }
+        energy > other.2
+    }
+}
+
+fn report(dir: &mut ReadDirectory, out: &mut Stdout) -> Result<(), error::Error> {
+    let (mut tables, kinds) = load::describe(dir)?;
+    load::populate(dir, false, &mut tables, &kinds)?;
+    let sql = "SELECT id, mission, status, loads, turns, energy FROM attempts WHERE status=1";
+    let query = prepare::prepare(sql, "scan", &tables, &[])?;
+    let mut counts = explain::Counts::default();
+    let rows = execute::filtered(&query, &tables, &[], &mut counts)?;
+    let mut finishes = Vec::new();
+    for row in rows {
+        finishes.push(Finish { id: row[0].number,
+            score: (row[3].number, row[4].number, row[5].number) });
+    }
+    let ranks = ranked::group(finishes);
+    for offset in 0..ranks.rows.len() {
+        for (place, ordinal) in ranks.page(offset, 1) {
+            out.write(format!("{} {}\n", place, ranks.rows[ordinal].id).as_bytes());
+        }
+    }
+    Ok(())
+}
+
+pub fn main(mut tables: ReadDirectory, mut out: Stdout) {
+    assert!(report(&mut tables, &mut out).is_ok());
+}

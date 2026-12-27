@@ -1,0 +1,44 @@
+// Rank the whole input before paging. A tie can straddle any page boundary.
+pub trait Scored {
+    type Key;
+    fn key(&self) -> Self::Key;
+    fn better(&self, other: Self::Key) -> bool;
+}
+
+pub struct Ranked<T> {
+    pub rows: Vec<T>,
+    groups: Vec<Vec<usize>>,
+}
+
+pub fn group<T: Scored>(rows: Vec<T>) -> Ranked<T> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for _ in &rows {
+        groups.push(Vec::new());
+    }
+    for (ordinal, row) in rows.iter().enumerate() {
+        let mut ahead = 0;
+        for other in &rows {
+            if other.better(row.key()) {
+                ahead += 1;
+            }
+        }
+        groups[ahead].push(ordinal);
+    }
+    Ranked { rows, groups }
+}
+
+impl<T> Ranked<T> {
+    pub fn page(&self, mut skip: usize, count: usize) -> Vec<(usize, usize)> {
+        let mut page = Vec::new();
+        for (index, group) in self.groups.iter().enumerate() {
+            for ordinal in group {
+                if skip > 0 {
+                    skip -= 1;
+                } else if page.len() < count {
+                    page.push((index + 1, *ordinal));
+                }
+            }
+        }
+        page
+    }
+}

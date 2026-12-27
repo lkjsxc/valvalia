@@ -4,7 +4,11 @@ use crate::round::Round;
 use crate::{moves, playback, records, tracks};
 
 pub struct Policy {
-    rank: Box<dyn Fn(usize) -> usize>,
+    rank: Box<dyn Fn(usize, usize) -> usize>,
+}
+
+fn choice(weights: Vec<usize>, floor: usize) -> Box<dyn Fn(usize, usize) -> usize> {
+    Box::new(move |order, charge| if charge >= floor { weights[order] } else { 12 })
 }
 
 pub struct Partners {
@@ -16,7 +20,12 @@ pub fn manual() -> Partners {
 }
 
 pub fn set(p: &mut Partners, game: &Round, seat: usize, row: &[&str]) -> Result<String, Problem> {
-    arity(row, 4)?;
+    let floor = if row.len() == 5 && row[3] != "-" {
+        number(row, 4, crate::power::CAP)?
+    } else {
+        arity(row, 4)?;
+        0
+    };
     if number(row, 1, 257)? != game.attempt || number(row, 2, 1)? != seat {
         return Err(bad("delegate", 1, "identity"));
     }
@@ -32,7 +41,7 @@ pub fn set(p: &mut Partners, game: &Round, seat: usize, row: &[&str]) -> Result<
         let weight = if *byte == b'x' { 12 } else { tracks::order("delegate", 3, *byte)? };
         weights.push(weight);
     }
-    p.policies[seat] = Some(Policy { rank: Box::new(move |i| weights[i]) });
+    p.policies[seat] = Some(Policy { rank: choice(weights, floor) });
     Ok(String::from("armed"))
 }
 
@@ -48,12 +57,11 @@ pub fn choose(p: &Partners, game: &mut Round, m: &Mission) -> Option<String> {
     let mut best = 12;
     let mut choice: Option<Orders> = None;
     for i in 0..12 {
-        let rank = (policy.rank)(i);
-        if rank >= best {
-            continue;
-        }
         let pair = if seat == 0 { Orders { a: i, b: present } } else { Orders { a: present, b: i } };
-        if moves::resolve(m, &game.log.state, pair).accepted == 3 {
+        let turn = moves::resolve(m, &game.log.state, pair);
+        let charge = if seat == 0 { turn.next.a.charge } else { turn.next.b.charge };
+        let rank = (policy.rank)(i, charge);
+        if turn.accepted == 3 && rank < best {
             choice = Some(pair);
             best = rank;
         }

@@ -57,3 +57,13 @@ pub fn encode(pairs: &[Orders]) -> String {
     }
     format!("{a} {b}")
 }
+
+pub struct DecodeError {
+    pub issue: Problem,
+    pub attempt: usize,
+    pub tick: usize,
+}
+
+pub fn retry(row: &[&str], attempt: usize, tick: usize) -> Result<Vec<Orders>, DecodeError> {
+    parse(row, 3).map_err(|issue| DecodeError { issue, attempt, tick })
+}
