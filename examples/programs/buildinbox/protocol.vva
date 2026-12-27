@@ -1,0 +1,107 @@
+use crate::graph::Graph;
+use crate::log::Diagnostic;
+
+pub trait Record<'a>: Sized {
+    fn read(text: &'a str) -> Option<Self>;
+}
+
+fn append<'a, T: Record<'a>>(records: &mut Vec<T>, text: &'a str) -> Option<usize> {
+    let index = records.len();
+    records.push(T::read(text)?);
+    Some(index)
+}
+
+pub enum Action {
+    Start(bool),
+    Line(usize),
+    Exit(u8),
+    Inspect,
+    Next,
+}
+
+pub struct Event {
+    pub task: usize,
+    pub id: usize,
+    pub action: Action,
+}
+
+pub struct History<'a> {
+    pub graph: Graph,
+    pub events: Vec<Event>,
+    pub records: Vec<Diagnostic<'a>>,
+}
+
+pub struct Error {
+    pub line: usize,
+    pub reason: &'static str,
+}
+
+fn number(raw: &str) -> Option<usize> {
+    if !raw.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    raw.parse::<usize>().ok()
+}
+
+fn event<'a>(graph: &Graph, records: &mut Vec<Diagnostic<'a>>, line: &'a str)
+    -> Result<Event, &'static str> {
+    if line == "next" { return Ok(Event { task: 0, id: 0, action: Action::Next }); }
+    if line == "inspect" { return Ok(Event { task: 0, id: 0, action: Action::Inspect }); }
+    let (op, tail) = line.split_once(' ').ok_or("event")?;
+    let (name, args) = tail.split_once(' ').ok_or("arguments")?;
+    let task = graph.lookup(name).ok_or("unknown_task")?;
+    let (raw, payload) = match args.split_once(' ') {
+        Some((id, tail)) => (id, Some(tail)),
+        None => (args, None),
+    };
+    let id = number(raw).ok_or("attempt")?;
+    if id == 0 || id > 1_000_000_000 { return Err("attempt"); }
+    let action = match op {
+        "start" | "retry" => {
+            if payload.is_some() { return Err("arguments"); }
+            Action::Start(op == "retry")
+        }
+        "line" => {
+            let index = append(records, payload.ok_or("diagnostic")?).ok_or("diagnostic")?;
+            Action::Line(index)
+        }
+        "exit" => {
+            let code = number(payload.ok_or("status")?).ok_or("status")?;
+            if code > 255 { return Err("status"); }
+            Action::Exit(code as u8)
+        }
+        _ => return Err("event"),
+    };
+    Ok(Event { task, id, action })
+}
+
+// Resolve every task reference before applying even the first start.
+pub fn parse(text: &str) -> Result<History, Error> {
+    let mut graph = Graph::new();
+    let mut records = Vec::new();
+    let mut events = Vec::new();
+    let mut reading_events = false;
+    let mut line = 0usize;
+    for raw in text.lines() {
+        line += 1;
+        if raw.len() > 256 { return Err(Error { line, reason: "line_limit" }); }
+        if !raw.bytes().all(|b| b >= 32 && b <= 126) {
+            return Err(Error { line, reason: "character" });
+        }
+        if !reading_events {
+            if raw == "--" {
+                if graph.tasks.is_empty() { return Err(Error { line, reason: "empty_graph" }); }
+                graph.finish();
+                reading_events = true;
+            } else if let Err(reason) = graph.declare(raw) {
+                return Err(Error { line, reason });
+            }
+        } else {
+            if events.len() == 256 { return Err(Error { line, reason: "event_limit" }); }
+            match event(&graph, &mut records, raw) {
+                Ok(item) => events.push(item),
+                Err(reason) => return Err(Error { line, reason }),
+            }
+        }
+    }
+    if !reading_events { return Err(Error { line: line + 1, reason: "separator" }); }
+    Ok(History { graph, events, records })
+}

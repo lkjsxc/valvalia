@@ -1,0 +1,6 @@
+A 5
+--
+start A 5
+exit A 5 1
+next
+start missing 4
