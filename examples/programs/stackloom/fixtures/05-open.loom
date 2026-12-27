@@ -1,0 +1,15 @@
+fn make(n) {
+    fn next() { set n = n + 1; return n; }
+    return next;
+}
+fn run() {
+    let counter = make(0);
+    fn holder() { return counter; }
+    set holder = nil;
+    # Only the open binding reaches the counter at this allocation.
+    [];
+    print counter();
+    print counter();
+    print counter();
+}
+run();

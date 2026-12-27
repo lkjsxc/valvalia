@@ -56,22 +56,24 @@ fn apply(op: Binary, a: Value, b: Value, at: Site) -> Result<Value, Fault> {
 }
 
 #[derive(Clone, Copy)]
-struct Frame {
+pub struct Frame {
     function: usize,
-    closure: Handle,
+    pub closure: Handle,
     open_base: usize,
     base: usize,
     resume: usize,
     site: Site,
 }
 
-struct Open {
+pub struct Open {
     index: usize,
-    cell: Handle,
+    pub cell: Handle,
 }
 
 struct Machine {
     heap: Heap,
+    stress: bool,
+    threshold: usize,
     open: Vec<Open>,
     frames: Vec<Frame>,
     stack: Vec<Value>,
@@ -80,9 +82,11 @@ struct Machine {
     output: String,
 }
 
-pub fn execute(p: &Program) -> Result<String, Fault> {
+pub fn execute(p: &Program, stress: bool) -> Result<String, Fault> {
     let mut vm = Machine {
         heap: empty(),
+        stress,
+        threshold: 256,
         open: Vec::new(),
         frames: Vec::new(),
         stack: Vec::new(),
@@ -95,6 +99,22 @@ pub fn execute(p: &Program) -> Result<String, Fault> {
 }
 
 impl Machine {
+    // Collection is after insertion. The new object is a temporary root,
+    // including list elements just removed from the operand stack.
+    fn allocate(&mut self, obj: Object) -> Handle {
+        let h = self.heap.allocate(obj);
+        if self.stress || self.heap.slots.len() >= self.threshold {
+            self.stack.push(Value::Ref(h));
+            let marks = crate::collect::mark(
+                &self.heap, &mut self.stack, &self.globals, &self.frames, &self.open,
+            );
+            self.stack.pop();
+            let live = self.heap.sweep(&marks);
+            self.threshold = live.saturating_mul(2).max(256);
+        }
+        h
+    }
+
     fn pop(&mut self) -> Value {
         self.stack.pop().unwrap()
     }
@@ -115,7 +135,7 @@ impl Machine {
             return h;
         }
         // The open-cell list owns the binding until the frame returns.
-        let h = self.heap.allocate(Object::Cell(self.stack[index]));
+        let h = self.allocate(Object::Cell(self.stack[index]));
         self.stack[index] = Value::Nil;
         self.open.push(Open { index, cell: h });
         h
@@ -135,7 +155,7 @@ impl Machine {
             };
             cells.push(h);
         }
-        let h = self.heap.allocate(Object::Closure(id, cells));
+        let h = self.allocate(Object::Closure(id, cells));
         self.stack.push(Value::Ref(h));
         Ok(())
     }
@@ -176,7 +196,7 @@ impl Machine {
                 if op == Binary::Add {
                     let mut text = x.clone();
                     text.push_str(y);
-                    let h = self.heap.allocate(Object::Text(text));
+                    let h = self.allocate(Object::Text(text));
                     self.stack.push(Value::Ref(h));
                     return Ok(());
                 }
@@ -197,17 +217,17 @@ impl Machine {
             self.pc += 1;
             match inst.op {
                 Op::String(id) => {
-                    let h = self.heap.allocate(Object::Text(p.names[id].clone()));
+                    let h = self.allocate(Object::Text(p.names[id].clone()));
                     self.stack.push(Value::Ref(h));
                 }
                 Op::List(n) => {
                     let base = self.stack.len() - n;
                     let values = self.stack.split_off(base);
-                    let h = self.heap.allocate(Object::List(values));
+                    let h = self.allocate(Object::List(values));
                     self.stack.push(Value::Ref(h));
                 }
                 Op::Map => {
-                    let h = self.heap.allocate(Object::Map(Vec::new()));
+                    let h = self.allocate(Object::Map(Vec::new()));
                     self.stack.push(Value::Ref(h));
                 }
                 Op::Index => {

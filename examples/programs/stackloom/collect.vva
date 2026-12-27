@@ -1,0 +1,83 @@
+use crate::code::Value;
+use crate::heap::{Handle, Heap, Object};
+use crate::machine::{Frame, Open};
+
+fn visit(heap: &Heap, marked: &mut [bool], stack: &mut Vec<Value>, h: Handle) {
+    if heap.live(h) && !marked[h.index] {
+        marked[h.index] = true;
+        stack.push(Value::Ref(h));
+    }
+}
+
+fn value(heap: &Heap, marked: &mut [bool], stack: &mut Vec<Value>, v: Value) {
+    if let Value::Ref(h) = v {
+        visit(heap, marked, stack, h);
+    }
+}
+
+// Only the suffix above the saved stack height belongs to the tracer.
+// Mark on enqueue to bound that suffix even on cyclic lists.
+pub fn mark(
+    heap: &Heap,
+    stack: &mut Vec<Value>,
+    globals: &[Option<Value>],
+    frames: &[Frame],
+    open: &[Open],
+) -> Vec<bool> {
+    let mut marked = vec![false; heap.slots.len()];
+    let base = stack.len();
+    for i in 0..base {
+        let v = stack[i];
+        value(heap, &mut marked, stack, v);
+    }
+    for slot in globals {
+        if let Some(v) = slot {
+            value(heap, &mut marked, stack, *v);
+        }
+    }
+    for frame in frames {
+        visit(heap, &mut marked, stack, frame.closure);
+    }
+    for binding in open {
+        visit(heap, &mut marked, stack, binding.cell);
+    }
+    while stack.len() > base {
+        if let Value::Ref(h) = stack.pop().unwrap() {
+            match heap.slots[h.index].object.as_ref().unwrap() {
+                Object::Text(_) => (),
+                Object::Cell(v) => value(heap, &mut marked, stack, *v),
+                Object::Closure(_, cells) => {
+                    for cell in cells {
+                        visit(heap, &mut marked, stack, *cell);
+                    }
+                }
+                Object::List(items) => {
+                    for item in items {
+                        value(heap, &mut marked, stack, *item);
+                    }
+                }
+                Object::Map(pairs) => {
+                    for pair in pairs {
+                        visit(heap, &mut marked, stack, pair.0);
+                        value(heap, &mut marked, stack, pair.1);
+                    }
+                }
+            }
+        }
+    }
+    marked
+}
+
+impl Heap {
+    pub fn sweep(&mut self, marked: &[bool]) -> usize {
+        let mut live = 0;
+        for i in 0..self.slots.len() {
+            if marked[i] {
+                live += 1;
+            } else if self.slots[i].object.is_some() {
+                self.release(i);
+            }
+        }
+        live
+    }
+}

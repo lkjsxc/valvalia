@@ -5,18 +5,24 @@ mod compile;
 mod machine;
 mod heap;
 mod items;
+mod collect;
 
-fn run(source: &str) -> Result<String, error::Fault> {
+fn run(source: &str, stress: bool) -> Result<String, error::Fault> {
     let program = compile::compile(source)?;
-    machine::execute(&program)
+    machine::execute(&program, stress)
 }
 
 pub fn main(mut args: Arguments, mut files: ReadDirectory, mut out: Stdout) {
+    let mut stress = false;
     for arg in args.args() {
         let path = match std::str::from_utf8(&arg) {
             Ok(name) => name,
             Err(_) => { out.write(b"1:1: invalid path\n"); continue; }
         };
+        if path == "--stress" {
+            stress = true;
+            continue;
+        }
         if path == "--audit" {
             if heap::audit() { out.write(b"stale rejected\n"); }
             continue;
@@ -30,7 +36,7 @@ pub fn main(mut args: Arguments, mut files: ReadDirectory, mut out: Stdout) {
             Err(_) => { out.write(b"1:1: cannot read script\n"); continue; }
         };
         match std::str::from_utf8(&bytes) {
-            Ok(source) => match run(source) {
+            Ok(source) => match run(source, stress) {
                 Ok(text) => out.write(text.as_bytes()),
                 Err(e) => out.write(e.render().as_bytes()),
             },
