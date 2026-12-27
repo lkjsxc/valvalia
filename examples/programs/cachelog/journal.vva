@@ -1,0 +1,101 @@
+//! The same validated frame is appended, retained and made available for replay.
+use crate::binary::{checksum, seal, wide, word};
+use crate::command::{Change, Kind, valid_key};
+use crate::failure::{Failure, invalid};
+use crate::source::{Source, span};
+use std::antivalue::{Be, Draft, Hole};
+
+pub const RECORD_LIMIT: usize = 256;
+pub const MAX_FRAME: usize = 4182;
+pub const MAX_LOG: usize = MAX_FRAME * RECORD_LIMIT;
+
+pub struct Record {
+    pub id: u64,
+    pub bytes: Vec<u8>,
+}
+
+pub struct Frame<'a> {
+    pub id: u64,
+    pub change: Change<'a>,
+    pub end: usize,
+}
+
+pub struct Slice<'a> {
+    pub data: &'a [u8],
+}
+
+impl<'a> Source for Slice<'a> {
+    #[authority()]
+    fn bytes(&self) -> &[u8] { self.data }
+}
+
+fn settle(draft: &mut Draft, hole: Hole<Be<u32>>, size: u32) {
+    hole.fill(draft, Be(size));
+}
+
+#[authority()]
+pub fn encode(id: u64, change: &Change) -> Record {
+    let mut draft = Draft::new();
+    let (length, len_hole) = draft.later::<Be<u32>>();
+    let (inverse, inverse_hole) = draft.later::<Be<u32>>();
+    draft.place(length);
+    draft.place(inverse);
+    let start = draft.len();
+    draft.put(Be(id));
+    let code = match change.kind {
+        Kind::Set => 1u8,
+        Kind::Delete => 2u8,
+        Kind::Increment => 3u8,
+    };
+    draft.put(Be(code));
+    draft.put(Be(change.key.len() as u8));
+    draft.write(change.key);
+    draft.write(change.value);
+    let size = (draft.len() - start) as u32;
+    settle(&mut draft, len_hole, size);
+    settle(&mut draft, inverse_hole, !size);
+    let mut bytes = draft.finish().unwrap();
+    seal(&mut bytes);
+    Record { id, bytes }
+}
+
+// Only physical exhaustion can return None. Check the length complement
+// before using a purported length to classify an incomplete final body.
+#[authority()]
+pub fn decode<S: Source>(source: &S, start: usize) -> Result<Option<Frame<'_>>, Failure> {
+    let bytes = source.bytes();
+    let remaining = bytes.len() - start;
+    if remaining < 4 { return Ok(None); }
+    let mut at = start;
+    let size = word(bytes, &mut at)?;
+    if size < 11 || size as usize > MAX_FRAME - 12 {
+        return Err(invalid("length", start));
+    }
+    if remaining < 8 { return Ok(None); }
+    if word(bytes, &mut at)? != !size {
+        return Err(invalid("header", start));
+    }
+    if remaining < 12 + size as usize { return Ok(None); }
+    let end = at + size as usize;
+    let mut next = end;
+    if word(bytes, &mut next)? != checksum(&bytes[start..end]) {
+        return Err(invalid("checksum", start));
+    }
+    let body = &bytes[..end];
+    let id = wide(body, &mut at)?;
+    if id == 0 { return Err(invalid("zero-id", start)); }
+    let kind = match span(body, &mut at, 1)?[0] {
+        1 => Kind::Set,
+        2 => Kind::Delete,
+        3 => Kind::Increment,
+        _ => return Err(invalid("opcode", at - 1)),
+    };
+    let key_len = span(body, &mut at, 1)?[0] as usize;
+    let key = span(body, &mut at, key_len)?;
+    if !valid_key(key) { return Err(invalid("key", at - key_len)); }
+    let value = &body[at..];
+    if value.len() > 4096 || (kind != Kind::Set && !value.is_empty()) {
+        return Err(invalid("value", at));
+    }
+    Ok(Some(Frame { id, change: Change { kind, key, value }, end: next }))
+}

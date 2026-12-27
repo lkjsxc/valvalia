@@ -1,4 +1,10 @@
 //! Cache Log writer entry. Every handle is supplied by the caller.
+mod failure;
+mod sequence;
+mod binary;
+mod journal;
+mod storage;
+mod recovery;
 mod source;
 mod resp;
 mod command;
@@ -7,7 +13,9 @@ mod database;
 mod peer;
 mod service;
 
-pub fn main(listener: Listener, clock: Clock, ready: Readiness, out: Stdout, store: Directory) {
-    let db = database::Database::new(store);
-    service::serve(listener, clock, ready, out, db);
+pub fn main(listener: Listener, clock: Clock, ready: Readiness, mut out: Stdout, store: Directory) {
+    match recovery::reopen(store) {
+        Ok(db) => service::serve(listener, clock, ready, out, db),
+        Err(error) => failure::report(&mut out, error),
+    }
 }

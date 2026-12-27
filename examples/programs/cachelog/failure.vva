@@ -1,0 +1,32 @@
+//! Preserve the operation and byte position through layered decoders.
+use crate::source::Fault;
+
+pub struct Failure {
+    pub op: &'static str,
+    pub at: usize,
+    pub errno: i64,
+}
+
+pub fn invalid(op: &'static str, at: usize) -> Failure {
+    Failure { op, at, errno: 0 }
+}
+
+impl From<Fault> for Failure {
+    fn from(fault: Fault) -> Failure {
+        match fault {
+            Fault::Short(at) => invalid("truncated", at),
+            Fault::Invalid(at) => invalid("invalid", at),
+        }
+    }
+}
+
+pub fn io<T>(result: Result<T, i64>, op: &'static str, at: usize) -> Result<T, Failure> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(errno) => Err(Failure { op, at, errno }),
+    }
+}
+
+pub fn report(out: &mut Stdout, error: Failure) {
+    out.write(format!("REFUSED {} {} {}\n", error.op, error.at, error.errno).as_bytes());
+}

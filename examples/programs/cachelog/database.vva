@@ -1,16 +1,13 @@
+use crate::{journal, sequence};
+use crate::storage::Storage;
 use crate::command::{Command, Visitor};
 use crate::keyspace::Table;
 
 pub struct Database {
-    table: Table,
-    root: Directory,
+    pub table: Table,
+    pub store: Storage,
 }
 
-impl Database {
-    pub fn new(root: Directory) -> Database {
-        Database { table: Table::empty(), root }
-    }
-}
 
 impl Visitor for Database {
     fn visit(&mut self, command: Command, out: &mut Vec<u8>) -> bool {
@@ -22,7 +19,15 @@ impl Visitor for Database {
             }
             Command::Get(key) => self.table.get(key, out),
             Command::Write(change) => match self.table.prepare(&change) {
-                Ok(plan) => self.table.apply(&change, plan, out),
+                Ok(plan) => {
+                    let id = sequence::next(self.store.last, self.store.end);
+                    match id.and_then(|n| self.store.append(journal::encode(n, &change))) {
+                        Ok(()) => self.table.apply(&change, plan, out),
+                        Err(error) => out.extend_from_slice(
+                            format!("-ERR {} {} {}\r\n", error.op, error.at, error.errno).as_bytes()
+                        ),
+                    }
+                }
                 Err(reason) => out.extend_from_slice(reason),
             },
         }

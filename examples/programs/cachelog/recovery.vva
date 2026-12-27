@@ -1,0 +1,31 @@
+//! Restore a complete validated prefix before accepting clients.
+use crate::database::Database;
+use crate::failure::{Failure, invalid, io};
+use crate::journal::{self, Slice, Record, MAX_LOG, RECORD_LIMIT};
+use crate::keyspace::Table;
+use crate::storage::{Storage, read};
+use crate::sequence;
+
+pub fn reopen(root: Directory) -> Result<Database, Failure> {
+    let mut store = Storage::open(root)?;
+    let mut table = Table::empty();
+    let bytes = read(&mut store.log, MAX_LOG)?;
+    let source = Slice { data: &bytes };
+    while store.end < bytes.len() {
+        let at = store.end;
+        if store.records.len() == RECORD_LIMIT { return Err(invalid("entries", at)); }
+        let frame = match journal::decode(&source, at)? {
+            Some(frame) => frame,
+            None => {
+                io(store.log.truncate(at), "repair", at)?;
+                break;
+            }
+        };
+        sequence::consecutive(store.last, frame.id, at)?;
+        let plan = table.prepare(&frame.change).map_err(|_| invalid("replay", at))?;
+        table.apply(&frame.change, plan, &mut Vec::new());
+        store.remember(Record { id: frame.id, bytes: bytes[at..frame.end].to_vec() });
+    }
+    io(store.log.sync(), "recovery-sync", store.end)?;
+    Ok(Database { table, store })
+}

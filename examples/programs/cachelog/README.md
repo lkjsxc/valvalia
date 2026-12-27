@@ -6,8 +6,8 @@ The [checks](check.py) need Python 3, Git, tar, and Cache Carry at
 client and its license under a temporary directory in target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 1
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 1
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 2
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 2
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -30,3 +30,29 @@ stand. The [decoder](resp.vva) and [visitor](command.vva) release all borrowed
 slices before [compaction](peer.vva). The implementation uses the readiness
 and bulk framing conventions of the earlier mini-redis specimen at
 `6a2fa9403`. Cache Log uses its own parser and table.
+
+## Journal and recovery
+
+One process holds the advisory exclusive lock on `lock`. Every accepted SET,
+DEL (including absent) or INCR gets the next u64 ID, starting at one. After
+semantic checks the [writer](storage.vva) appends the complete frame to
+`tail` and syncs it before applying the plan and queueing a reply. Write or
+sync errors freeze further writes. Reads then show the previously acknowledged
+state in memory. A client that missed a reply must check after restart.
+Blindly resending an INCR can increment twice.
+
+Each [frame](journal.vva) has big-endian u32 body length and bitwise inverse,
+body, then big-endian FNV-1a-32 over header and body. Body fields in order are
+u64 ID, u8 opcode (1 SET, 2 DEL, 3 INCR), u8 key length, key and remaining
+value bytes (SET only). Body size is 11..4170. The tail holds at most 256
+records and 1,070,592 bytes. Checksums detect accidental changes with
+possible collisions. Assume trusted private files, a single writer, and
+storage that honors sync. There is no authentication or power-loss proof.
+
+[Recovery](recovery.vva) verifies the contiguous sequence, record contents
+and replay preconditions. A short last frame is truncated and synced before
+serving. A bad complete frame or corrupt length pair refuses startup.
+A refusal prints `REFUSED operation byte-offset errno` instead of a port.
+The [length control](hole.vva) must reject a normal return with the hole
+still open. [Queue reuse](refill.vva) commits a retained encoded record
+after the original key and value slices have been released and overwritten.

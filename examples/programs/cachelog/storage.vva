@@ -1,0 +1,59 @@
+//! The lock spans recovery, every acknowledgement and all publication work.
+use crate::failure::{Failure, invalid, io};
+use crate::journal::{Record, RECORD_LIMIT};
+use crate::sequence;
+
+pub struct Storage {
+    pub root: Directory,
+    pub log: File,
+    lock: File,
+    pub records: Vec<Record>,
+    pub last: u64,
+    pub end: usize,
+    pub uncertain: bool,
+}
+
+pub fn read(file: &mut File, limit: usize) -> Result<Vec<u8>, Failure> {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        let room = chunk.len().min(limit + 1 - bytes.len());
+        let n = io(file.read(&mut chunk[..room]), "read", bytes.len())?;
+        if n == 0 { break; }
+        if bytes.len() + n > limit { return Err(invalid("oversized", limit)); }
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    Ok(bytes)
+}
+
+impl Storage {
+    pub fn open(mut root: Directory) -> Result<Storage, Failure> {
+        let mut lock = io(root.open_append("lock"), "lock-open", 0)?;
+        io(lock.lock_exclusive(), "lock", 0)?;
+        let log = io(root.open_append("tail"), "tail-open", 0)?;
+        io(root.sync(), "directory-sync", 0)?;
+        Ok(Storage {
+            root, log, lock, records: Vec::new(), last: 0, end: 0, uncertain: false,
+        })
+    }
+
+    pub fn remember(&mut self, record: Record) {
+        self.last = record.id;
+        self.end += record.bytes.len();
+        self.records.push(record);
+    }
+
+    pub fn append(&mut self, record: Record) -> Result<(), Failure> {
+        if self.uncertain { return Err(invalid("uncertain", self.end)); }
+        if self.records.len() == RECORD_LIMIT { return Err(invalid("full", self.end)); }
+        sequence::consecutive(self.last, record.id, self.end)?;
+        // A failed write or sync can leave a complete frame on disk.
+        // Never guess whether that ID can be reused in this process.
+        self.uncertain = true;
+        io(self.log.write_all(&record.bytes), "append", self.end)?;
+        io(self.log.sync(), "commit", self.end)?;
+        self.remember(record);
+        self.uncertain = false;
+        Ok(())
+    }
+}
