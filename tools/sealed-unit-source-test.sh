@@ -88,6 +88,34 @@ fi
 grep -Eq 'app\.vva:[0-9]+:[0-9]+: E_SEAL only the defining unit may access a sealed representation.*RangeInclusive.*emitted in unit app' \
     "$work/derive-refusal.log" || { cat "$work/derive-refusal.log" >&2; exit 1; }
 
+# A body that writes an object type declares nothing for the clients of its unit:
+# the members beside it stay with the owner of the sealed type.
+mkdir "$work/object"
+cat > "$work/object/units.vva" <<'VVA'
+const UNITS: &[&str] = &["owner=owner.vva", "app=app.vva"];
+const DEPENDS: &[&str] = &["app=owner"];
+const ENTRY: &str = "app::main";
+VVA
+cat > "$work/object/owner.vva" <<'VVA'
+pub trait Tally { fn tally(&self) -> u64; }
+struct Count { value: u64 }
+impl Tally for Count { fn tally(&self) -> u64 { self.value } }
+pub sealed struct Total { value: u64 }
+impl Total {
+    pub fn make() -> Total {
+        let count: Box<dyn Tally> = Box::new(Count { value: 42 });
+        Total { value: count.tally() }
+    }
+    pub fn value(&self) -> u64 { self.value }
+}
+VVA
+cat > "$work/object/app.vva" <<'VVA'
+use crate::owner::Total;
+pub fn main() -> u64 { Total::make().value() }
+VVA
+"$compiler" build-units units.vva --source-dir "$work/object" --library-dir library \
+    "${derive_store[@]}" -o "$work/object-image"
+[[ $("$work/object-image") == 42 ]]
 
 cat > "$work/src/units.vva" <<'VVA'
 const UNITS: &[&str] = &["even=even.vva", "app=app.vva"];

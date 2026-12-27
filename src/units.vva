@@ -258,7 +258,11 @@ fn opaque_candidates(name: &str, program: &ast::Program) -> Vec<usize> {
     // bindings and the module's declaration-owning block order survive.
     let mut implementation_files: BTreeSet<ast::FileId> = BTreeSet::new();
     for implementation in &program.impls {
-        if program.types[implementation.target].block.is_some() {
+        let target = &program.types[implementation.target];
+        // The generated implementation of an object type borrows the first place
+        // that writes the type. A body may write it without declaring anything.
+        if implementation.authored.is_none() && matches!(target.kind, ast::Type::Dyn(_)) { continue; }
+        if target.block.is_some() {
             implementation_files.insert(implementation.span.file);
         }
     }
