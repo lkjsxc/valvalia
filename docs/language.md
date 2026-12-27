@@ -3098,7 +3098,9 @@ Vec, Box, String and Cow implement `Deref`. `DerefMut` adds `deref_mut`, impleme
 Vec and Box; String has no exclusive form because `&mut str` has no representation.
 A dot call [follows the chain](../tests/conformance/deref_methods), so a `Cow<str>` has the
 [`str` methods](../tests/conformance/std_cow/text_methods.vva) and a `Cow<[T]>` those of a slice.
-Assignment through unary `*` on a source `DerefMut` remains outside this surface.
+A place behind unary `*` that is written or borrowed exclusively, as in `*w += 2` and
+`(*w).n = 5`, [calls `deref_mut`](../tests/conformance/deref_methods/written.vva) after the
+incoming value is evaluated.
 
 `Cow::from(&value)` uses the inherent borrowed constructor. Ordinary
 `From<String>` and `From<Vec<T>>` implementations support owned
