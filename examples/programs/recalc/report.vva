@@ -1,0 +1,131 @@
+//! Freeze code and active edges outside worker arms. A report is admitted
+//! only for disjoint rectangles closed under active dependencies.
+use std::collections::HashMap;
+use crate::book::Book;
+use crate::expression::{self, Expression, Value};
+use crate::ranges::{self, Rect};
+use crate::reader::Reader;
+
+struct Task {
+    id: usize,
+    expr: Expression,
+    cyclic: bool,
+    touched: bool,
+}
+
+struct Region {
+    tasks: Vec<Task>,
+}
+
+struct Values {
+    cache: HashMap<usize, Value>,
+}
+
+impl Reader<Value> for Values {
+    fn read(&self, id: usize) -> Value {
+        self.cache.get(&id).copied().unwrap_or(Value::Empty)
+    }
+}
+
+struct Bounds;
+
+impl crate::evaluate::Clamp for Bounds {
+    fn clamp(&self, n: i64) -> i64 { n.max(0).min(100) }
+}
+
+fn contains(rect: Rect, id: usize) -> bool {
+    if id < rect.first { return false; }
+    let offset = id - rect.first;
+    offset / crate::address::WIDTH < rect.height && offset % crate::address::WIDTH < rect.width
+}
+
+fn freeze(book: &Book, rect: Rect) -> Result<Region, String> {
+    let mut dirty = crate::dirty::Dirty {
+        queue: Vec::new(),
+        marked: crate::marks::empty(),
+    };
+    for i in 0..rect.len() {
+        let id = rect.member(i);
+        let Some(cell) = book.cell(id) else { continue };
+        for dep in &cell.deps {
+            if !contains(rect, *dep) {
+                return Err(format!("EXTERNAL,{}", crate::address::name(&book.labels, *dep)));
+            }
+        }
+        dirty.queue.push(id);
+        dirty.marked.add(id);
+    }
+    let mut tasks = Vec::new();
+    for component in crate::schedule::plan(book, &dirty) {
+        for key in &component.ids {
+            let id = *key;
+            let cell = book.cell(id).unwrap();
+            let expr = expression::lookup(&book.store, cell.root);
+            tasks.push(Task {
+                id,
+                expr: Expression { code: expr.code.clone() },
+                cyclic: component.cyclic,
+                touched: book.visits.contains(&id),
+            });
+        }
+    }
+    Ok(Region { tasks })
+}
+
+struct Summary {
+    occupied: usize,
+    touched: usize,
+    errors: usize,
+    numbers: usize,
+    total: Option<i64>,
+}
+
+#[authority()]
+fn evaluate(region: &Region) -> Summary {
+    let mut source = Values { cache: HashMap::new() };
+    let mut touched = 0usize;
+    let mut errors = 0usize;
+    let mut numbers = 0usize;
+    let mut total = Some(0i64);
+    for task in &region.tasks {
+        if task.touched { touched += 1; }
+        let result = if task.cyclic {
+            Value::Cycle
+        } else {
+            crate::evaluate::run(&source, &task.expr, &Bounds, &mut Vec::new())
+        };
+        source.cache.insert(task.id, result);
+        match result {
+            Value::Number(n) => {
+                numbers += 1;
+                if let Some(sum) = total { total = sum.checked_add(n); }
+            }
+            Value::Text | Value::Empty => {}
+            _ => errors += 1,
+        }
+    }
+    Summary { occupied: region.tasks.len(), touched, errors, numbers, total }
+}
+
+fn record(out: &mut String, label: &str, summary: Summary) {
+    let total = match summary.total {
+        Some(n) => n.to_string(),
+        None => String::from("#OVERFLOW"),
+    };
+    out.push_str(&format!("REGION,{},{},{},{},{},{}\n", label, summary.occupied,
+        summary.touched, summary.errors, summary.numbers, total));
+}
+
+pub fn paired(book: &Book, args: &[String], out: &mut String) -> Result<(), String> {
+    let a = ranges::parse(&book.labels, &args[1]).ok_or(String::from("RECT"))?;
+    let b = ranges::parse(&book.labels, &args[2]).ok_or(String::from("RECT"))?;
+    for i in 0..a.len() {
+        if contains(b, a.member(i)) { return Err(String::from("OVERLAP")); }
+    }
+    let left = freeze(book, a)?;
+    let right = freeze(book, b)?;
+    let (first, second) = par { evaluate(&left), evaluate(&right) };
+    record(out, &args[1], first);
+    record(out, &args[2], second);
+    Ok(())
+}

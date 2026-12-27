@@ -43,12 +43,12 @@ def emit(root, key):
     return ir
 
 
-def execute(ir, engine, data, root=None):
+def execute(ir, engine, data, root=None, width=1):
     if root is None:
         with tempfile.TemporaryDirectory(dir=TARGET) as private:
-            return execute(ir, engine, data, private)
+            return execute(ir, engine, data, private, width)
     return invoke("run", ir, "--engine", engine, "--grant", "input",
-                  "--grant", "out", "--grant", f"root={root}", data=data)
+                  "--grant", "out", "--grant", f"root={root}", "--grant", f"threads={width}", data=data)
 
 
 def scratch(key):
@@ -912,10 +912,34 @@ def eleventh():
            "OK,0\n4\nERR,PARSE,C1,13\n4\n")
 
 
+def twelfth():
+    data = ("IMPORT,2\n2,=A1*3\n4,=CLAMP(A2*100)\nBATCH,0,4\nPLAN!A1,7\n"
+            "PLAN!B1,=A1*2\nPLAN!A2,=B2\nPLAN!B2,=A2\n")
+    expected = "OK,0\nOK,1\n"
+    for i, n in enumerate([2, 3, -4]):
+        if i:
+            data += line("SET", i, "A1", n)
+            expected += line("OK", i+1)
+        data += "REPORT,A1:B2,PLAN!A1:B2\nVERIFY\n"
+        expected += line("REGION", "A1:B2", 4, 2 if i else 0, 0, 4, 104 + 4*n)
+        expected += line("REGION", "PLAN!A1:B2", 4, 0 if i else 4, 2, 2, 21)
+        expected += line("OK", i+1)
+    yield data, expected
+    yield ("IMPORT,1\n2,=A1,7\nREPORT,A1:B1,B1:C1\nREPORT,B1,C1\n"
+           "REPORT,A1:B1,C1\n",
+           "OK,0\nERR,OVERLAP\nERR,EXTERNAL,A1\nREGION,A1:B1,2,2,0,2,4\nREGION,C1,1,1,0,1,7\n")
+
+
+def paired_width(ir, engine):
+    for data, expected in twelfth():
+        assert_equal(expected, execute(ir, engine, data, width=2))
+    print(f"{engine} paired region reports width 2")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 13), required=True)
     args = cli.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE, "recalc")
@@ -965,6 +989,11 @@ def main():
             cases.append(case)
     if args.through >= 11:
         for case in eleventh():
+            count += compare(ir, args.engine, [case])
+            cases.append(case)
+    if args.through >= 12:
+        paired_width(ir, args.engine)
+        for case in twelfth():
             count += compare(ir, args.engine, [case])
             cases.append(case)
     brand(args.engine)

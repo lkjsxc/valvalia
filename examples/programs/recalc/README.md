@@ -9,16 +9,16 @@ the new total across sheets, undoes and redoes the change and saves the result.
 
 From the repository root, set `VALVALIA_COMPILER` to a built valvalia
 executable. A compiler with the embedded library is sufficient.
-The program uses `input` (Stdin), `out` (Stdout) and a private `root` (Directory).
+The program uses `input` (Stdin), `out` (Stdout) a private `root` (Directory) and `threads` (Threads).
 
 ```sh
 p=examples/programs/recalc
 mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
-"$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" < "$p/demo.txt"
-"$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 11
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 11
+"$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
+"$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 12
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 12
 ```
 
 ## Records and cells
@@ -47,7 +47,8 @@ on one sheet. A single address is a one-cell rectangle for commands.
 Start with an empty workbook at revision zero. Successful edits return
 `OK,revision` with the new revision. Substitute the current revision for
 `v` in the table. Errors start with `ERR` and preserve the previous state,
-including history and VISITS. A stale write returns `ERR,VERSION,current`.
+including history and VISITS. File publication errors have the additional
+semantics described below. A stale write returns `ERR,VERSION,current`.
 
 | Input | Result |
 | --- | --- |
@@ -129,9 +130,17 @@ The [checker](check.py) uses Python's CSV writer, unbounded integers with
 explicit range checks, expression trees, reachability and a fresh graph
 after each generated edit. Seed 422030 fixes the trees and 24 random edits.
 The cumulative stages cover calculation, incremental updates, copying and
-tracing, then persistence and revisions. Seven states are saved and reopened
+tracing, persistence and revisions, sparse imports, structural edits,
+conditional edges, named ranges, session replay, SQL export, lookup and
+paired reports. Seven states are saved and reopened
 twice in fresh processes. Scratch sources and compiler-and-source keyed
 valvalia IR go under `target/recalc`. Run checks sequentially.
+
+The [borrowed row reader](views.vva) returns a vector of labelled rows
+with nested field views. The checker modifies a disjoint sheet during
+the loan and reshapes the source after the last use. A separate negative
+control passes an identically typed handle issued by another workbook
+through the generic [name lookup](names.vva), requiring E_BRAND.
 
 The [last-member control](fixtures/last.txt) distinguishes a missed reverse
 edge from bad arithmetic. Its direct reference follows A2 even in the broken
@@ -145,14 +154,14 @@ lookup and requires E_BRAND alongside a running same-owner twin.
   `From` and `?` in the [parser](parser.vva).
 - The [generic reader](reader.vva) serves the [live book](book.vva) and a
   [frozen copy](copying.vva). [Evaluation](evaluate.vva) calls a boxed
-  closure with owned lower and upper limits. The session and evaluator
-  declare empty authority ceilings.
+  closure with owned lower and upper limits. Frame handling, command evaluation and
+  calculation declare empty authority ceilings. The stream loop owns I/O.
 - [Transactions](transactions.vva) retain a predicate over affected IDs
-  while replacing cells through disjoint sheet borrows. Retired arena
+  while replacing cells one sheet at a time. Retired arena
   handles are checked before and after insertion. The [dirty queue](dirty.vva)
   consumes borrowed reverse lists and also drives [precedent traversal](trace.vva).
-  New incoming edges end at edited roots, so walking the old reverse graph
-  before installation covers all affected cells. [Tarjan traversal](schedule.vva)
+  Starting at edited positions, the old reverse graph covers affected
+  users before branch edges are selected again. [Tarjan traversal](schedule.vva)
   then schedules the changed components in prerequisite order.
 
 ## Structural edits
@@ -216,9 +225,9 @@ Run [delivery.txt](fixtures/delivery.txt) with a fresh private directory.
 
 ```sh
 state=$(mktemp -d target/inventory.XXXXXXXX)
-"$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" < "$p/fixtures/delivery.txt"
+"$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/delivery.txt"
 printf 'RESUME,6\nCSV,PLAN!A1:A2\nUNDO,6\nCSV,PLAN!A1:A2\n' |
-  "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state"
+  "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2
 ```
 
 `AUDIT,before,A1:C4,sku:text,qty:i64,note:text` validates every cell
@@ -231,7 +240,7 @@ literal `\N` is quoted. Error cells and mismatched types refuse publication.
 Publication syncs both files and the private .audit directory, then uses
 rename_new and syncs the parent. An abandoned .audit blocks the next export.
 
-The stage 10 check requires the Git object for Row Query
+The stage 10 check and later cumulative checks require the Git object for Row Query
 `f0d4145a9baacc1a90f8d456ef95d53c929040bb`. It archives the peer with
 LICENSE and NOTICE under target, runs split-scan using grants input, out,
 tables pointing at the actual export parent and threads=1 then threads=2.
@@ -247,3 +256,18 @@ missing key gives #MISSING. Blank keys are skipped, text keys give
 #TYPE, and error keys give #DEP. The matching right-hand cell uses
 ordinary numeric reference rules. All keys and possible result cells
 contribute to DEPS, USERS and PATH. The index lives for one evaluation.
+
+## Independent recalculation
+
+`REPORT,A1:B2,PLAN!A1:B2` requires disjoint rectangles closed under
+active dependencies. Each REGION record gives the requested rectangle,
+occupied cells, occupied cells in VISITS, error and numeric counts, then
+a checked i64 sum of the numbers in dependency order. The first overflow
+is permanent for the sum. Blanks and text do not contribute. The report
+does not change cache or history.
+
+[Region evaluation](report.vva) freezes checked formulas in prerequisite
+order. Two concrete, host-free par arms evaluate into separate fresh value
+maps. The live evaluator's boxed closure stays outside both arms. Grant
+threads=1 for ordered execution or threads=2 to permit overlap. Both
+widths are tested. Output does not establish concurrent execution.

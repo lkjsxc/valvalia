@@ -6,6 +6,15 @@ pub struct Functions {
     pub clamp: Box<dyn Fn(i64) -> i64>,
 }
 
+pub trait Clamp {
+    #[authority()]
+    fn clamp(&self, n: i64) -> i64;
+}
+
+impl Clamp for Functions {
+    fn clamp(&self, n: i64) -> i64 { (self.clamp)(n) }
+}
+
 pub fn functions(low: i64, high: i64) -> Functions {
     Functions { clamp: Box::new(move |n| n.max(low).min(high)) }
 }
@@ -61,7 +70,7 @@ fn fold<R: Reader<Value>>(source: &R, kind: Aggregate, rect: Rect) -> Value {
 }
 
 #[authority()]
-pub fn run<R: Reader<Value>>(source: &R, expr: &Expression, functions: &Functions, active: &mut Vec<Op>) -> Value {
+pub fn run<R: Reader<Value>, C: Clamp>(source: &R, expr: &Expression, functions: &C, active: &mut Vec<Op>) -> Value {
     let mut stack: Vec<Value> = Vec::new();
     let mut cursor = 0usize;
     while cursor < expr.code.len() {
@@ -103,7 +112,7 @@ pub fn run<R: Reader<Value>>(source: &R, expr: &Expression, functions: &Function
                 error => error,
             },
             Op::Clamp => match stack.pop().unwrap() {
-                Value::Number(n) => Value::Number((functions.clamp)(n)),
+                Value::Number(n) => Value::Number(functions.clamp(n)),
                 error => error,
             },
             Op::Binary(symbol) => {
