@@ -86,3 +86,6 @@ def season(through, target, run, compiler, emit, engine):
         if through >= 10:
             from audit_check import audit
             audit(run, root, target, compiler, emit, engine)
+        if through >= 11:
+            from editor_check import edits
+            edits(run, root)

@@ -323,3 +323,20 @@ tab-separated line to Row Query after export.
 ```text
 data1	split-hash	SELECT m.id AS mid, COUNT(a.id) AS plays FROM missions m LEFT JOIN attempts a ON m.id=a.mission GROUP BY m.id ORDER BY mid
 ```
+
+### Branch editing
+
+The season editor appends to the same 32-entry history. Originals survive.
+A successful edit returns the new attempt trace. Invalid edits or orders
+past a terminal result leave the file alone.
+
+* `patch next base seat tick symbols` overwrites one robot's track from
+  a one-based tick. Choose seat 0 or 1 and stay within the original length.
+* `branch next base n suffixA suffixB` keeps the first n pairs and replaces
+  both tails. Two dashes trim a recording.
+* `splice next left right` uses A from left and B from right. Require
+  equal lengths and a common mission.
+* `compare left right` requires a common mission. It gives leader
+  (0 tied, 1 left, 2 right), common prefix length, state at the split
+  and both traces. Rank by win, live, loss, then Q. The stage 11 check
+  compares all four operations with independent replays.
