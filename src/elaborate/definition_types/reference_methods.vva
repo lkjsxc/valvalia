@@ -3,7 +3,7 @@
 use super::*;
 use super::super::primitive_methods::{Receiver, adapted_rank, candidates};
 use super::super::generic_check::BuiltinMethod;
-use super::super::reference_methods::{Supplied, implemented_trait, authored, blanket_by_value, builtin_form, builtin_trait, competing, supplied, view_rank, universal_by_value};
+use super::super::reference_methods::{Supplied, implemented_trait, authored, blanket_by_value, builtin_form, builtin_trait, comparison, competing, supplied, view_rank, universal_by_value};
 
 impl Infer<'_, '_> {
     /// The trait that several implementations of this method for the receiver
@@ -429,7 +429,13 @@ impl Infer<'_, '_> {
         let builtin = supplied(shape.primitive(), name);
         let named = if before.is_none() { self.named_form(base, &shape, name) } else { None };
         let slot = named.is_some() && matches!(shape, Shape::Dyn(_));
-        if before.is_none() && builtin == Supplied::Always && !slot { return self.builtin_header(base, &references, name, arguments, result, (id, scope, span)); }
+        if before.is_none() && builtin == Supplied::Always && !slot {
+            if comparison(name) && references.first() == Some(&true) && written {
+                if let Some(complete) = self.exclusive_header(&owners, &references, name, types, arguments, result, location)? { return Ok(Some(complete)); }
+            }
+            self.compared_literal(&owners, &references, name, arguments, span)?;
+            return self.builtin_header(base, &references, name, arguments, result, (id, scope, span));
+        }
         let head = self.shape_head(base);
         let implementations = candidates(self.source, self.implementations, head.as_ref().map(|head| head.as_str()), name);
         // The rank of the type's own method when a trait's method of the same
@@ -577,6 +583,13 @@ impl Infer<'_, '_> {
             let owner = *environment.get(&"Self".to_string()).unwrap();
             return Ok(Some(self.shared_method_header(expression, owner, declaration, name, types, arguments, result, span)?));
         }
+        Ok(Some(self.implementation_header((candidate, method, expression), types, arguments, result, environment, span)?))
+    }
+
+    /// The signature of the method that was chosen in this implementation.
+    fn implementation_header(&mut self, chosen: (usize, usize, a::ExprId), types: &[a::TypeId], arguments: &[Variable],
+        result: Variable, mut environment: BTreeMap<String, Variable>, span: a::Span) -> Result<bool> {
+        let (candidate, method, expression) = chosen;
         let implementation = self.source.impls[candidate].clone();
         self.parameter_equations(&implementation.generics, &mut environment, false)?;
         self.predicate_equations(&implementation.predicates, &mut environment, false)?;
@@ -585,11 +598,62 @@ impl Infer<'_, '_> {
             self.trait_equations(owner, "Self", bound, &mut environment, false)?;
         }
         if matches!(self.source.function_owner(a::FunctionId { index: method }), a::FunctionOwner::Trait(_)) {
-            return Ok(Some(self.primitive_default_header((candidate, method, expression),
-                types, arguments, result, environment, span)?));
+            return self.primitive_default_header((candidate, method, expression), types, arguments, result, environment, span);
         }
         self.method_application_header((candidate, method, expression), types, arguments, result, environment, span)?;
-        Ok(Some(true))
+        Ok(true)
+    }
+
+    /// The method of a trait that takes this exclusive reference by value, as
+    /// Iterator::eq does. It comes before the comparison that borrows the receiver.
+    fn exclusive_header(&mut self, owners: &[Variable], references: &[bool], name: &str, types: &[a::TypeId],
+        arguments: &[Variable], result: Variable, location: (usize, a::ExprId, a::ModuleId, a::Span)) -> Result<Option<bool>> {
+        let (id, expression, scope, span) = location;
+        let receiver = owners[0usize];
+        let mut selected: Option<(usize, usize, BTreeMap<String, Variable>)> = None;
+        for candidate in candidates(self.source, self.implementations, None, name) {
+            if super::super::methods::own_member(self.source, candidate, name)
+                || super::super::methods::view_member(self.source, candidate, name) || !self.visible_trait(candidate, scope, span) { continue; }
+            if !authored(self.source, candidate) && !(blanket_by_value(self.source, candidate, name)
+                && self.blanket_covers_reference(candidate, receiver, owners[1usize])?) { continue; }
+            let mut environment = match self.implementation_environment(candidate, receiver)? {
+                projection_equations::Match::No => continue,
+                projection_equations::Match::Deferred => { self.watch_shape(receiver, id); return Ok(Some(false)); }
+                projection_equations::Match::Yes(environment) => environment,
+            };
+            environment.insert("Self".to_string(), receiver);
+            let Some(method) = crate::generics::implementation_method(self.source, candidate, name) else { continue; };
+            let Some(form) = self.receiver_form(method, receiver, &environment) else { continue; };
+            if adapted_rank(references, 0usize, None, form) != Some(0usize) { continue; }
+            // The selector decides between two of them.
+            if selected.is_some() { return Ok(Some(false)); }
+            selected = Some((candidate, method, environment));
+        }
+        let Some((candidate, method, environment)) = selected else { return Ok(None); };
+        Ok(Some(self.implementation_header((candidate, method, expression), types, arguments, result, environment, span)?))
+    }
+
+    /// `r.eq(&&3)` with `r: &mut usize`: the literal has the type that `r` leads to.
+    fn compared_literal(&mut self, owners: &[Variable], references: &[bool], name: &str, arguments: &[Variable], span: a::Span) -> Result<()> {
+        if !comparison(name) || arguments.len() != 1usize || references.is_empty() { return Ok(()); }
+        // A shared reference is what the comparison takes; an exclusive one it borrows.
+        let compared = if references[0usize] { owners[0usize] } else { owners[1usize] };
+        if !matches!(self.shape(compared), Some(Shape::Ref(..))) { return Ok(()); }
+        let base = owners[owners.len() - 1usize];
+        let head = self.shape_head(base);
+        for index in candidates(self.source, self.implementations, head.as_ref().map(|head| head.as_str()), name) {
+            if !builtin_trait(self.source, index) && !self.blanket_excluded(index, base)? { return Ok(()); }
+        }
+        let Some(Shape::Ref(_, other)) = self.shape(arguments[0usize]) else { return Ok(()); };
+        let (left, right, _) = self.compared_referents(compared, other);
+        let same = match (self.shape(left), self.shape(right)) {
+            (Some(Shape::Atom(_)), None) => true,
+            (Some(Shape::Nominal(first, _)), Some(Shape::Nominal(second, _))) => first == second,
+            (Some(Shape::Tuple(_)), Some(Shape::Tuple(_))) => true,
+            _ => false,
+        };
+        if same { self.unify(left, right, span)?; }
+        Ok(())
     }
 
     pub(super) fn visible_trait(&self, implementation: usize, scope: a::ModuleId, span: a::Span) -> bool {

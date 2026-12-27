@@ -3567,6 +3567,13 @@ Rust also accepts `PartialEq` and `PartialOrd` between two types here and in
 `next_if_eq`. A trait method that takes `self` comes before a builtin comparison,
 which borrows its receiver. So `(0..3).eq(0..3)` compares items, and `a.eq(b)`
 between two `&Range` values compares the ranges.
+Behind `&mut` the reference itself is the receiver, as in Rust. `&mut I` is an
+iterator, so `a.by_ref().eq(b.by_ref())`
+[compares items](../tests/conformance/method_forms/exclusive_iterator_comparison.vva) and
+walks both. For other types `r.eq(&other)` compares two references:
+[`other` is one too](../tests/conformance/method_forms/exclusive_comparison.vva), and
+[a plain value is refused](../tests/conformance/method_forms/reject_exclusive_eq.vva).
+rustc does not walk two iterators of known, unequal length; valvalia does.
 [Cases](../tests/conformance/library_slice4/iterator_compare.vva)
 
 A type parameter fixed by an associated type or a callable result carries the

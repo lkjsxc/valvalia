@@ -1,0 +1,28 @@
+// expect: value 511111
+// `&mut I` is an iterator, so that eq and its kin compare items, not the iterators.
+#[derive(PartialEq, PartialOrd)]
+struct Count { left: usize, tag: usize }
+impl Iterator for Count {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> { if self.left == 0 { None } else { self.left -= 1; Some(self.left) } }
+}
+fn lent(a: &mut std::ops::Range<usize>, b: &mut std::ops::Range<usize>) -> bool { a.eq(b) }
+fn any<I: Iterator<Item = usize>>(a: &mut I, b: &mut I) -> bool { a.eq(b) }
+fn main() -> usize {
+    let mut total = 0;
+    let (mut a, mut b) = (3usize..3, 5usize..5);
+    if lent(&mut a, &mut b) && any(&mut a, &mut b) { total += 1; }
+    if a.by_ref().eq(b.by_ref()) && !(&mut a).ne(&mut b) { total += 10; }
+    let (mut c, mut d) = (Count { left: 2, tag: 1 }, Count { left: 2, tag: 2 });
+    let r = &mut c;
+    if !r.lt(&mut d) { total += 100; }
+    let mut e = Count { left: 3, tag: 1 };
+    let r = &mut e;
+    if r.eq(vec![2usize, 1, 0]) { total += 1000; }
+    // A shared reference still compares the values.
+    let (f, g) = (Count { left: 2, tag: 1 }, Count { left: 2, tag: 2 });
+    let s = &f;
+    if s.ne(&g) { total += 10000; }
+    // Both were walked to their end.
+    total + (c.left + d.left + e.left + 5) * 100000
+}

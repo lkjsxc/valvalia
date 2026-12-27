@@ -5833,6 +5833,7 @@ impl Builder<'_, '_> {
                 selection = self.reference_method_selection(base, name, expression, span)?;
             }
             if selection.is_none() { selection = self.boxed_object_selection(base, name, expression, span)?; }
+            if selection.is_none() && dereferences == 0 && args.len() == 1usize { self.reference_comparison(base, name, args[0usize], span)?; }
             if let Some(selected) = &mut selection { selected.dereferences += dereferences; }
             if let Some(selected) = &selection { self.record_selection(expression, selected); }
         }

@@ -1,0 +1,2 @@
+// expect: reject E_TYPE
+fn main() -> bool { let (a, m) = (3usize, 3usize); let r = &a; let s = &r; s.eq(&m) }

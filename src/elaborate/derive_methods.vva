@@ -1219,6 +1219,25 @@ impl Builder<'_, '_> {
         Ok((dst, result))
     }
 
+    /// The argument of a builtin comparison, `&m` or a longer reference as in `r.eq(&&3)`.
+    fn compared_argument(&mut self, argument: usize, receiver: usize, shared: usize, span: a::Span) -> Result<(usize, usize)> {
+        let known = match self.inferred.expressions.get(&argument) { Some(given) => Some(*given), None => None };
+        let Some(given) = known else { return self.expr(argument, Some(shared)); };
+        let mut referent = given;
+        let mut layers = 0usize;
+        while referent != receiver {
+            let ir::TypeKind::Ref { inner, .. } = self.compiler.types[referent].kind else { break; };
+            referent = inner;
+            layers += 1usize;
+        }
+        if referent != receiver || layers < 2usize { return self.expr(argument, Some(shared)); }
+        let value = self.expr(argument, Some(given))?;
+        if value.1 != given { return Err(err(span, "E_TYPE", "comparison argument changed its type")); }
+        let mut place = ir::Place::local(value.0);
+        for _ in 0..layers { place.projections.push(ir::Projection::Deref); }
+        self.borrow(place, false, span.line)
+    }
+
     pub(super) fn builtin_trait_method(
         &mut self,
         target: &ir::Place,
@@ -1261,7 +1280,7 @@ impl Builder<'_, '_> {
         let mut values = vec![borrowed];
         if let Some(argument) = arguments.first() {
             let shared = self.compiler.reference(receiver, false);
-            let value = self.expr(*argument, Some(shared))?;
+            let value = self.compared_argument(*argument, receiver, shared, span)?;
             if value.1 != shared {
                 return Err(err(
                     span,

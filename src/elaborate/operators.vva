@@ -320,6 +320,36 @@ impl Builder<'_, '_> {
         if owned.1 { return self.text(left); }
         self.compared_elements(left, right, span).is_some()
     }
+    /// `r.eq(&m)` on a reference. Rust borrows `r` before it follows it, so that the
+    /// comparison is the one of `&mut T` and the argument must borrow a reference too.
+    pub(super) fn reference_comparison(&mut self, receiver: usize, name: &str, argument: usize, span: a::Span) -> Result<()> {
+        let required = match name {
+            "eq" | "ne" => "PartialEq",
+            "lt" | "le" | "gt" | "ge" | "partial_cmp" => "PartialOrd",
+            "cmp" => "Ord",
+            _ => return Ok(()),
+        };
+        let compared = match self.compiler.types[receiver].kind {
+            ir::TypeKind::Ref { inner, mutable: false } => inner,
+            _ => receiver,
+        };
+        let mut referent = compared;
+        while let ir::TypeKind::Ref { inner, .. } = self.compiler.types[referent].kind { referent = inner; }
+        if referent == compared || !self.compiler.satisfies_bound(referent, required) { return Ok(()); }
+        let Some(given) = self.inferred.expressions.get(&argument).copied() else { return Ok(()); };
+        let ir::TypeKind::Ref { inner: mut other, .. } = self.compiler.types[given].kind else { return Ok(()); };
+        let accepted = if required == "PartialEq" { self.types_compare(compared, other, span) } else {
+            // The orders take the receiver's own type, which a longer reference reaches.
+            while other != compared {
+                let ir::TypeKind::Ref { inner, .. } = self.compiler.types[other].kind else { break; };
+                other = inner;
+            }
+            other == compared
+        };
+        if accepted { return Ok(()); }
+        Err(err(span, "E_TYPE", &format!("{name} compares {} here, found an argument of type {}; help: dereference the receiver",
+            self.compiler.display_type(compared), self.compiler.display_type(given))))
+    }
     /// Whether the type is String or Cow<str>, which compare as their text.
     fn owns_text(&self, ty: usize, span: a::Span) -> bool {
         self.library_string(ty, span) || self.text_cow(ty, span)

@@ -3642,7 +3642,7 @@ impl Infer<'_, '_> {
         }
     }
     /// The operands below the reference layers they share, and whether any was removed.
-    fn compared_referents(&self, mut left: Variable, mut right: Variable) -> (Variable, Variable, bool) {
+    pub(super) fn compared_referents(&self, mut left: Variable, mut right: Variable) -> (Variable, Variable, bool) {
         let mut shared = false;
         while let (Some(Shape::Ref(_, a)), Some(Shape::Ref(_, b))) = (self.shape(left), self.shape(right)) {
             left = a;

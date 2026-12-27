@@ -106,6 +106,10 @@ pub(super) fn universal_by_value(source: &a::Program, index: usize, name: &str) 
     }
 }
 
+/// Whether this names a comparison that the compiler supplies. An iterator has a
+/// method of the same name, which takes it by value.
+pub(super) fn comparison(name: &str) -> bool { matches!(name, "eq" | "ne" | "lt" | "le" | "gt" | "ge") }
+
 /// The form in which a builtin trait takes its receiver.
 pub(super) fn builtin_form(method: BuiltinMethod) -> Receiver {
     if method == BuiltinMethod::CloneFrom { Receiver::Mutable } else { Receiver::Shared }
@@ -402,7 +406,21 @@ impl Builder<'_, '_> {
             else { methods::receiver(&self.compiler.types[base].kind) };
         let builtin = supplied(kind, name);
         // An object has no builtin trait: such a name is one of its slots.
-        if builtin == Supplied::Always && !self.compiler.object_names(base, name) { return self.builtin_selection(base, &references, name, expression, span); }
+        if builtin == Supplied::Always && !self.compiler.object_names(base, name) {
+            // `r.eq(other)` with `r: &mut I` and I an iterator takes the reference itself,
+            // before the comparison that borrows it.
+            if comparison(name) && references.first() == Some(&true)
+                && (blanket || self.compiler.implementations.reference_method(name)) {
+                if let Some((rank, ambiguous, selection)) =
+                    self.earliest_method(&owners, &references, false, blanket, false, name, expression, span)? {
+                    if rank == 0usize {
+                        if ambiguous { return Err(err(span, "E_TRAIT", &format!("method {name} is ambiguous between traits of the receiver and its reference"))); }
+                        return Ok(Some(selection));
+                    }
+                }
+            }
+            return self.builtin_selection(base, &references, name, expression, span);
+        }
         if let Some(missing) = self.missing_member(base, name, span) {
             if let Some(own) = missing.rank(&references) {
                 // Only a trait's method in an earlier form comes before the one that is missing.

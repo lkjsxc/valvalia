@@ -1,0 +1,3 @@
+// expect: reject E_TYPE
+fn same<T: PartialEq>(r: &mut T, m: &T) -> bool { r.eq(m) }
+fn main() -> bool { let mut a = 3usize; same(&mut a, &3) }

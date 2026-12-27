@@ -1,0 +1,17 @@
+// expect: value 11111
+fn same<T: PartialEq>(a: &mut T, b: &mut T) -> bool { a.eq(&b) }
+fn main() -> usize {
+    let (mut a, mut b) = (3usize, 4usize);
+    let (r, s) = (&mut a, &mut b);
+    let mut total = 0;
+    if r.eq(&&3) && r.ne(&s) { total += 1; }
+    if r.lt(&s) && s.ge(&&mut 4) { total += 10; }
+    if !same(r, s) { total += 100; }
+    let mut some = Some(3u8);
+    let o = &mut some;
+    if o.eq(&&Some(3)) { total += 1000; }
+    let mut text = String::from("x");
+    let t = &mut text;
+    if t.eq(&"x") { total += 10000; }
+    total
+}

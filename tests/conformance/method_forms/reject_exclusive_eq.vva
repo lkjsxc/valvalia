@@ -1,0 +1,2 @@
+// expect: reject E_TYPE
+fn main() -> bool { let mut a = 3usize; let m = 3usize; let r = &mut a; r.eq(&m) }
