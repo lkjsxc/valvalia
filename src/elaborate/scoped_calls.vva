@@ -588,7 +588,10 @@ impl Compiler<'_> {
         function.body.iter().any(|instruction| {
             let place = match &instruction.op {
                 ir::Op::Assign { place, .. } | ir::Op::Borrow { place, mutable: true, .. } => place,
-                ir::Op::SliceBorrow { place, mutable: true, .. } => place,
+                ir::Op::SliceBorrow { place, mutable: true, .. } | ir::Op::ViewRange { place, mutable: true, .. } => place,
+                // The body can store through an exclusive reference under its next name.
+                ir::Op::Read { place, moving: true, .. } =>
+                    return place.local < function.params && self.lends_storage(function.locals[place.local].ty),
                 _ => return false,
             };
             place.local < function.params && self.has_view(function.locals[place.local].ty)
