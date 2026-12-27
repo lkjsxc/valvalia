@@ -3,19 +3,25 @@ mod parser;
 mod nfa;
 mod simulation;
 
-fn execute(pattern: &[u8], text: &[u8]) -> String {
+fn execute(mode: &[u8], pattern: &[u8], text: &[u8]) -> String {
     let tree = match parser::parse(pattern) {
         Ok(tree) => tree,
         Err(e) => return format!("error {} {}", e.at, e.reason),
     };
     let program = nfa::compile(tree);
+    if mode == b"span" || mode == b"long" {
+        return match simulation::search(&program, text, 0, mode == b"long") {
+            Some((a, b)) => format!("{}-{}", a, b),
+            None => "-".to_string(),
+        };
+    }
     format!("{}", simulation::is_match(&program, text))
 }
 
 pub fn main(mut args: Arguments, mut out: Stdout) {
     let argv = args.args();
-    for pair in argv.chunks_exact(2) {
-        let answer = execute(&pair[0], &pair[1]);
+    for pair in argv.chunks_exact(3) {
+        let answer = execute(&pair[0], &pair[1], &pair[2]);
         out.write(answer.as_bytes());
         out.write(b"\n");
     }

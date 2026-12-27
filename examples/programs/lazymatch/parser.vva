@@ -28,6 +28,18 @@ pub fn parse(bytes: &[u8]) -> Result<Tree, Fault> {
     let root = parser.expression(0)?;
     if parser.pos != bytes.len() { return Err(parser.error("unexpected )")); }
     parser.tree.root = root;
+    // Bound expansion before generating instructions, including empty loops.
+    let mut sizes: Vec<usize> = Vec::new();
+    for node in &parser.tree.nodes {
+        let cost = match *node {
+            Node::Either(a, b) | Node::Pair(a, b) => sizes[a] + sizes[b] + 1,
+            Node::Group(a, _) => sizes[a] + 2,
+            Node::Repeat(a, lo, hi) => (sizes[a] + 1) * hi.unwrap_or(lo + 1),
+            _ => 1,
+        };
+        if cost > 4096 { return Err(parser.error("program limit")); }
+        sizes.push(cost);
+    }
     Ok(parser.tree)
 }
 
@@ -71,6 +83,20 @@ impl<'a> Parser<'a> {
                 self.add(Node::Repeat(atom, 1, None))
             } else if self.eat(b'?') {
                 self.add(Node::Repeat(atom, 0, Some(1)))
+            } else if self.eat(b'{') {
+                let lo = self.number()?;
+                let hi = if self.eat(b',') {
+                    if self.pos < self.bytes.len() && self.bytes[self.pos] == b'}' {
+                        None
+                    } else {
+                        Some(self.number()?)
+                    }
+                } else { Some(lo) };
+                if !self.eat(b'}') { return Err(self.error("missing }")); }
+                if let Some(max) = hi {
+                    if max < lo { return Err(self.error("reversed repeat")); }
+                }
+                self.add(Node::Repeat(atom, lo, hi))
             } else {
                 atom
             };
@@ -85,6 +111,20 @@ impl<'a> Parser<'a> {
         Ok(head)
     }
 
+    fn number(&mut self) -> Result<usize, Fault> {
+        let start = self.pos;
+        let mut value = 0;
+        while self.pos < self.bytes.len() {
+            let c = self.bytes[self.pos];
+            if c < b'0' || c > b'9' { break; }
+            value = value * 10 + (c - b'0') as usize;
+            if value > 255 { return Err(self.error("repeat limit")); }
+            self.pos += 1;
+        }
+        if start == self.pos { return Err(self.error("expected count")); }
+        Ok(value)
+    }
+
     fn atom(&mut self, depth: usize) -> Result<usize, Fault> {
         if self.eat(b'(') {
             self.tree.groups += 1;
@@ -94,9 +134,11 @@ impl<'a> Parser<'a> {
             return Ok(self.add(Node::Group(inner, id)));
         }
         if self.eat(b'[') { return self.class(); }
+        if self.eat(b'^') { return Ok(self.add(Node::Start)); }
+        if self.eat(b'$') { return Ok(self.add(Node::End)); }
         if self.eat(b'.') { return Ok(self.add(Node::Any)); }
         match self.bytes[self.pos] {
-            b'*' | b'+' | b'?' => return Err(self.error("missing operand")),
+            b'*' | b'+' | b'?' | b'{' => return Err(self.error("missing operand")),
             _ => {}
         }
         let c = self.literal()?;

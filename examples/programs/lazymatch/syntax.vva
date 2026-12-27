@@ -2,6 +2,8 @@
 #[derive(Clone, Copy)]
 pub enum Node {
     Empty,
+    Start,
+    End,
     Literal(u8),
     Any,
     Class(usize),

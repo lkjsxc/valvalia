@@ -4,6 +4,7 @@ use crate::syntax::{Node, Tree, lower};
 #[derive(Clone, Copy)]
 pub enum Op {
     Accept,
+    Assert(bool, usize),
     Byte(Node, usize),
     Split(usize, usize),
     Save(usize, usize),
@@ -34,6 +35,8 @@ impl Program {
         let node = self.tree.nodes[id];
         match node {
             Node::Empty => next,
+            Node::Start => self.push(Op::Assert(true, next)),
+            Node::End => self.push(Op::Assert(false, next)),
             Node::Pair(a, b) => {
                 let right = self.emit(b, next);
                 self.emit(a, right)

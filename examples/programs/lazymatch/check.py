@@ -22,10 +22,42 @@ CORE = [
 ]
 
 
+SPANS = [
+    ("^a{2,4}$", "aaaa"), ("^a{2}$", "aaa"), ("a{2,}", "baaaa"),
+    ("(ab){0,2}c", "bababc"), ("a|aa", "baa"), ("a{0}", "abc"),
+    ("aba|a", "baba"), ("^$", ""), ("x$", "ax"), ("a*$", "bc"),
+    ("^ab", "cab"), ("(ab|a)b", "abb"), ("(a|b)*abbbb", "ababbbb"),
+]
+
+
+def longest(p, text):
+    # Force the end with a lookahead, preserving the real $ boundary.
+    m = re.search(p, text)
+    if m is None:
+        return None
+    pat = p.removeprefix("(?i)")
+    for end in range(len(text), m.end() - 1, -1):
+        test = f"(?:{pat})(?=.{{{len(text)-end}}}\\Z)"
+        hit = re.compile(test, re.I if p.startswith("(?i)") else 0).match(text, m.start())
+        if hit:
+            return hit
+    raise AssertionError((p, text))
+
+
+def span(m):
+    return f"{m.start()}-{m.end()}" if m else "-"
+
+
 def cases(stage):
     for pattern, texts in CORE:
         for text in texts:
-            yield [pattern, text], str(bool(re.search(pattern.encode(), text.encode()))).lower()
+            yield ["bool", pattern, text], str(bool(re.search(pattern.encode(), text.encode()))).lower()
+
+
+    if stage >= 2:
+        for p, t in SPANS:
+            yield ["span", p, t], span(re.search(p, t))
+            yield ["long", p, t], span(longest(p, t))
 
 
 def run(engine, stage):
