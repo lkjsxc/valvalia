@@ -1,0 +1,10 @@
+// expect: reject E_TYPE
+// witness: {}
+// The bound takes [u8; 3]. An implementation for [u8; 4] does not count, also uncalled.
+use std::ops::Add;
+const fn three() -> usize { 3 }
+struct Wrap<T>(T);
+impl<T> Add<(T, [u8; 3])> for Wrap<T> { type Output = usize; fn add(self, _r: (T, [u8; 3])) -> usize { 3 } }
+impl<T> Add<(T, [u8; 4])> for Wrap<T> { type Output = usize; fn add(self, _r: (T, [u8; 4])) -> usize { 4 } }
+fn call<T>(t: T, u: T, x: [u8; 4]) -> usize where Wrap<T>: Add<(T, [u8; three()]), Output = usize> { Wrap(t) + (u, x) }
+pub fn probe() -> usize { 1 }

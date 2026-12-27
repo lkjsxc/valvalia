@@ -1,0 +1,22 @@
+// expect: value 3333
+// A stated bound may compute a part of its argument. The operand is held to it,
+// also if the bound names only a lifetime and the operand is computed too.
+use std::ops::{Add, AddAssign};
+const fn three() -> usize { 3 }
+const N: usize = 2;
+struct Wrap<T>(T, usize);
+impl<T> Add<(T, [u8; 3])> for Wrap<T> { type Output = usize; fn add(self, r: (T, [u8; 3])) -> usize { r.1.len() } }
+impl<T> Add<(T, [u8; 4])> for Wrap<T> { type Output = usize; fn add(self, _r: (T, [u8; 4])) -> usize { 9 } }
+impl<T> AddAssign<(T, [u8; 3])> for Wrap<T> { fn add_assign(&mut self, r: (T, [u8; 3])) { self.1 += r.1.len(); } }
+impl<T> AddAssign<(T, [u8; 4])> for Wrap<T> { fn add_assign(&mut self, _r: (T, [u8; 4])) { self.1 += 9; } }
+struct View<'a>(&'a usize);
+impl<'a> Add<[u8; 3]> for View<'a> { type Output = usize; fn add(self, r: [u8; 3]) -> usize { *self.0 + r.len() } }
+impl<'a> Add<[u8; 4]> for View<'a> { type Output = usize; fn add(self, _r: [u8; 4]) -> usize { 9 } }
+fn call<T>(t: T, u: T, x: [u8; 3]) -> usize where Wrap<T>: Add<(T, [u8; three()]), Output = usize> { Wrap(t, 0) + (u, x) }
+fn sum<T>(t: T, u: T) -> usize where Wrap<T>: Add<(T, [u8; N + 1]), Output = usize> { Wrap(t, 0) + (u, [1, 2, 3]) }
+fn assign<T>(t: T, u: T, x: [u8; 3]) -> usize where Wrap<T>: AddAssign<(T, [u8; three()])> { let mut w = Wrap(t, 0); w += (u, x); w.1 }
+fn region<'a>(view: View<'a>, x: [u8; N + 1]) -> usize where View<'a>: Add<[u8; three()], Output = usize> { view + x }
+pub fn probe() -> usize {
+    let base = 0usize;
+    1000 * call(1u8, 1u8, [1u8; 3]) + 100 * sum(1u8, 1u8) + 10 * assign(1u8, 1u8, [1u8; 3]) + region(View(&base), [1u8; 3])
+}

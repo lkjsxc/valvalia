@@ -6,6 +6,7 @@
 //! its body is visited, and nothing outside this module makes one or adds to it.
 //! Still trusted: the rule in `select`.
 use super::{Result, a, definition_types};
+use super::const_arguments::Dimension;
 use super::numeric_operators::{self as contracts, Operator};
 use crate::generics::ImplementationIndex;
 use crate::resolve::Resolver;
@@ -23,10 +24,18 @@ pub(super) enum Term {
     Open,
     /// A type or length that a constant function or a product gives. It is settled, so
     /// no annotation is missing, but only the lowering can evaluate it.
-    Computed,
+    Computed(Formula, Vec<Term>),
     /// A parameter of the implementation being compared.
     Parameter(String),
     Of(Head, Vec<Term>),
+}
+/// What computes such a part from its arguments.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Formula {
+    Call(Dimension, a::Span),
+    Product,
+    /// Read here from the text of a declaration, without its arguments.
+    Text,
 }
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Head {
@@ -216,12 +225,12 @@ fn literals_apart(left: &Term, right: &Term) -> bool {
 /// Whether the lowering has to evaluate a part. If several declarations fit such a
 /// type, the choice waits for the lowering, which compares the types it computed.
 fn computed(term: &Term) -> bool {
-    match term { Term::Of(_, parts) => parts.iter().any(computed), Term::Computed => true, _ => false }
+    match term { Term::Of(_, parts) => parts.iter().any(computed), Term::Computed(_, _) => true, _ => false }
 }
 /// What the text of a length or of a constant argument means if it is no literal.
 fn evaluated(text: &str) -> Term {
     let product = match crate::dimension_syntax::factors(text) { Some(factors) => factors.len() > 1usize, None => false };
-    if product || crate::dimension_syntax::call(text).is_some() { Term::Computed } else { Term::Open }
+    if product || crate::dimension_syntax::call(text).is_some() { Term::Computed(Formula::Text, Vec::new()) } else { Term::Open }
 }
 /// Whether no part of a type is open.
 fn known(term: &Term) -> bool {
@@ -354,7 +363,7 @@ impl<'d> Declared<'d> {
         pending.push(receiver.clone());
         while let Some(term) = pending.pop() {
             // A computed part names no lifetime.
-            if term == Term::Computed { continue; }
+            if matches!(term, Term::Computed(_, _)) { continue; }
             let Term::Of(head, parts) = term else { unclear = true; continue; };
             match head {
                 Head::Rigid(_) | Head::ConstantRigid(_) | Head::Projection(_, _) => return Weight::Own,

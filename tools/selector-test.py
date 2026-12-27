@@ -82,9 +82,11 @@ pub mod a {
     #[derive(Clone, PartialEq, Eq)] pub enum CallableForm { Pointer }
     pub struct Path { pub n: usize }
     pub struct Diagnostic { pub n: usize }
+    #[derive(Clone, Copy, PartialEq, Eq)] pub struct Span { pub n: usize }
 }
 pub type Result<T> = std::result::Result<T, a::Diagnostic>;
 pub mod definition_types { pub struct DefinitionTypes { pub n: usize } }
+pub mod const_arguments { #[derive(Clone, PartialEq, Eq)] pub enum Dimension { Function(usize) } }
 pub mod numeric_operators { #[derive(Clone, Copy, PartialEq, Eq)] pub enum Operator { Add } }
 pub mod selector {
 %s
