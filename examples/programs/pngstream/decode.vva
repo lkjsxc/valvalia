@@ -1,20 +1,39 @@
-use crate::{buffers, chunks, fields, inspect, order, scanlines, zlib};
+use crate::{buffers, chunks, fields, inspect, order, palette, scanlines, zlib};
 use crate::error::Error;
+use crate::raw::{Frame, Layout};
 use crate::source::Source;
 
-fn unpack<'a, S: Source<'a, u8>>(source: &S, listing: bool) -> Result<Vec<u8>, Error> {
-    let index = chunks::read(source)?;
-    let layout = fields::header(&index.join(order::HEADER))?;
-    let stream = index.join(order::DATA);
-    let filtered = zlib::expand(&stream, layout.filtered)?;
-    let rows = scanlines::restore(layout, &filtered)?;
-    if listing {
-        return Ok(inspect::report(&index, layout, stream.len(), &rows));
-    }
-    Ok(rows.samples)
+pub struct Image {
+    pub frame: Frame,
+    pub report: Vec<u8>,
 }
 
-pub fn read(bytes: &[u8], width: usize, listing: bool) -> Result<Vec<u8>, Error> {
+fn unpack<'a, S: Source<'a, u8>>(source: &S, listing: bool) -> Result<Image, Error> {
+    let index = chunks::read(source)?;
+    let source_layout = fields::header(&index.join(order::HEADER))?;
+    let palette = palette::read(&index, source_layout)?;
+    let target = if source_layout.stride == 1 {
+        Layout::new(source_layout.width, source_layout.height, 4)?
+    } else {
+        source_layout
+    };
+    let stream = index.join(order::DATA);
+    let filtered = zlib::expand(&stream, source_layout.filtered)?;
+    let rows = scanlines::restore(source_layout, &filtered)?;
+    let report = if listing {
+        inspect::report(&index, source_layout, stream.len(), &rows)
+    } else {
+        Vec::new()
+    };
+    let pixels = match palette {
+        Some(table) => table.expand(&rows.samples, target)?,
+        None => rows.samples,
+    };
+    let frame = Frame::new(target, pixels)?;
+    Ok(Image { frame, report })
+}
+
+pub fn read(bytes: &[u8], width: usize, listing: bool) -> Result<Image, Error> {
     if width == 0 {
         let whole = buffers::Whole { bytes };
         unpack(&whole, listing)

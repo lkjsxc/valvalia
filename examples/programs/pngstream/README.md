@@ -31,7 +31,8 @@ cmp target/pair.rgb target/decoded.rgb
   width × height packed pixels, top to bottom, in the specified channel order.
   It emits filter zero and stored DEFLATE blocks of at most 65,535 bytes.
 - `decode [FRAGMENT]` emits packed RGB or straight RGBA. No row padding,
-  premultiplication, channel conversion or header is added.
+  premultiplication or header is added. Indexed input becomes straight
+  RGBA with the RGB triple copied intact at every alpha value.
 - `inspect [FRAGMENT]` runs the same validation and emits ASCII records.
   `image` gives width, height and PNG color type. Each `chunk` gives its length
   field's file offset, type and payload length. `sizes` gives total IDAT bytes,
@@ -47,7 +48,30 @@ to none, compression and filter methods to zero. The largest filtered stream
 is 65,664 bytes. The zlib window must be 32 KiB with no preset dictionary.
 Stored, fixed and dynamic DEFLATE blocks are accepted. Text chunks (tEXt,
 iTXt, zTXt) are CRC-checked and discarded without interpreting the payload.
-Other ancillary types, including color transformations, are refused.
+Color types 2 (RGB) and 6 (RGBA) may carry a suggested PLTE. Type 3
+(indexed) requires PLTE with 1..256 entries. It may have one tRNS with
+1..entry-count bytes, after PLTE and before the first IDAT. Remaining
+entries are opaque. Other ancillary types, including color transformations,
+are refused. Inspection reports source offsets and sizes before expansion.
+
+The [indexed fixture](fixtures/indices.png) includes a one-byte IDAT, an
+empty IDAT and a split Adler-32. Compare the complete result to the
+[36 expected bytes](fixtures/samples.rgba).
+
+```sh
+pngstream decode 1 < "$p/fixtures/indices.png" > target/indices.rgba
+cmp target/indices.rgba "$p/fixtures/samples.rgba"
+```
+
+## Failure positions
+
+All positions start at zero. Container errors give file offsets, usually
+the start of the offending field or chunk. Zlib and DEFLATE positions count
+bytes in the joined IDAT payload, with decoder failures giving the consumed
+prefix length. Row errors refer to the filtered stream. A bad palette index
+names a packed pixel position. Size and dimension errors give the observed
+value or the first excess byte. Argument errors give the argument index or
+argument count. No partial pixel buffer or listing escapes on a parse error.
 
 ## Provenance
 

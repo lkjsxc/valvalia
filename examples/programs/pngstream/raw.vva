@@ -24,7 +24,7 @@ impl Layout {
         if height == 0 || height > MAX_DIMENSION {
             return Err(fail("height", height));
         }
-        if stride != 3 && stride != 4 {
+        if stride != 1 && stride != 3 && stride != 4 {
             return Err(fail("stride", stride));
         }
         // The operands above bound row by 512 and both products by 65664.
@@ -45,6 +45,23 @@ impl Layout {
     }
 
     pub fn color(&self) -> u8 {
-        if self.stride == 3 { 2 } else { 6 }
+        match self.stride {
+            1 => 3,
+            3 => 2,
+            _ => 6,
+        }
+    }
+}
+
+/// The output shape is independent of the source's storage representation.
+pub struct Frame {
+    pub layout: Layout,
+    pub pixels: Vec<u8>,
+}
+
+impl Frame {
+    pub fn new(layout: Layout, pixels: Vec<u8>) -> Result<Frame, Error> {
+        layout.validate(&pixels)?;
+        Ok(Frame { layout, pixels })
     }
 }

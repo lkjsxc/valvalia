@@ -235,7 +235,142 @@ def controls(run):
         yield "skipped length " + p.stderr.splitlines()[0]
 
 
-STAGES = [(encodes, 5), (decodes, 10)]
+def indexed_fixture():
+    # Two alpha bytes leave entry 2 at its implicit opaque default.
+    rgb = bytes([41, 81, 121, 33, 1, 255, 192, 193, 194])
+    palette = chunk(b"PLTE", rgb) + chunk(b"tRNS", bytes([0, 103]))
+    indices = bytes([0, 1, 2, 2, 0, 1, 2, 1, 0])
+    kinds = [1, 4, 2]
+    stream = zlib.compress(force(indices, 3, 1, kinds))
+    parts = [stream[:1], b"", stream[1:-2], stream[-2:]]
+    source = fixture(3, 3, 3, parts, palette)
+    raw = b"".join(rgb[3*i:3*i+3] + bytes([[0, 103, 255][i]]) for i in indices)
+    return source, raw, kinds
+
+
+def palettes(run):
+    png, raw, kinds = indexed_fixture()
+    files = HERE / "fixtures"
+    assert (files / "samples.rgba").read_bytes() == raw
+    pinned = (files / "indices.png").read_bytes()
+    assert run(pinned, "decode", 1) == pillow(pinned, "RGBA") == raw
+    assert pillow(png, "RGBA") == raw
+    assert run(png, "decode") == raw
+    assert run(png, "decode", 1) == raw
+    assert run(png, "inspect", 7) == listing(png, 3, 3, 3, kinds)
+    yield "indexed alpha, hidden RGB, default opacity, IDAT splits and empty IDAT"
+    colors = bytes(range(256)) * 3
+    stream = zlib.compress(bytes([0, 255, 0]))
+    for alpha in [b"", chunk(b"tRNS", bytes(range(256)))]:
+        png = fixture(2, 1, 3, [stream], chunk(b"PLTE", colors) + alpha)
+        raw = colors[-3:] + b"\xff" + colors[:3] + (b"\x00" if alpha else b"\xff")
+        assert run(png, "decode", 17) == raw == pillow(png, "RGBA")
+        yield f"256 entries, transparency bytes {256 if alpha else 0}"
+    rgba = bytes([251, 47, 0, 0, 133, 5, 12, 255])
+    png = fixture(2, 1, 6, [zlib.compress(b"\0" + rgba)], chunk(b"PLTE", b"abc"))
+    assert run(png, "decode") == rgba == pillow(png, "RGBA")
+    yield "truecolor suggested PLTE and hidden RGB"
+
+
+def malformed():
+    rgb = header(1, 1, 2)
+    rows = b"\x00\x11\x22\x33"
+    stream = stored(rows)
+    body = chunk(b"IDAT", stream)
+    end = chunk(b"IEND")
+    first = SIGNATURE + rgb
+    base = first + body
+    # Each changed inner field is enclosed in a freshly checksummed chunk.
+    yield b"", "signature.short 0"
+    yield SIGNATURE[:6], "signature.short 4"
+    yield b"?" + first[1:], "signature 0"
+    yield SIGNATURE + b"\0", "chunk.length 8"
+    yield SIGNATURE + rgb[:6], "chunk.type 12"
+    yield SIGNATURE + rgb[:19], "chunk.payload 16"
+    yield SIGNATURE + rgb[:-1], "chunk.crc.short 29"
+    yield first + b"\xff" * 4, "chunk.length.range 33"
+    yield first + struct.pack(">I", 0x7fffffff) + b"IDAT", "chunk.payload 41"
+    yield first + chunk(b"abcD"), "chunk.reserved 39"
+    yield first + chunk(b"1BCD"), "chunk.name 37"
+    yield first + chunk(b"TEST"), "chunk.critical 33"
+    yield first + chunk(b"gAMA", struct.pack(">I", 45455)), "chunk.ancillary 33"
+    yield SIGNATURE + body + end, "ihdr.first 8"
+    yield first + rgb + body + end, "ihdr.duplicate 33"
+    yield SIGNATURE + chunk(b"IHDR", b"\0" * 12), "ihdr.size 8"
+    yield first + end, "idat.missing 33"
+    yield base, f"iend.missing {len(base)}"
+    yield base + chunk(b"IEND", b"?"), f"iend.size {len(base)}"
+    yield base + end + b"!", f"iend.trailing {len(base + end)}"
+    text = chunk(b"tEXt", b"x\0y")
+    yield base + text + body + end, f"idat.order {len(base + text)}"
+    yield first + body[:-1] + bytes([body[-1] ^ 1]) + end, f"chunk.crc {len(base) - 4}"
+    yield first + body[:4] + b"tEXt" + body[8:] + end, f"chunk.crc {len(base) - 4}"
+    for i, v, error in [(8, 16, "depth"), (9, 0, "color"), (10, 1, "compression"),
+                        (11, 1, "filter"), (12, 1, "interlace")]:
+        payload = bytearray(rgb[8:-4])
+        payload[i] = v
+        yield SIGNATURE + chunk(b"IHDR", payload) + body + end, f"ihdr.{error} {16+i}"
+    yield fixture(0, 1, 2, [stream]), "width 0"
+    yield fixture(1, 129, 2, [stream]), "height 129"
+    yield fixture(0xffffffff, 1, 2, [stream]), "width 4294967295"
+    for bad, error in [
+        (b"", "zlib.short 0"),
+        (b"\x77" + stream[1:], "zlib.method 0"),
+        (b"\x88" + stream[1:], "zlib.window 0"),
+        (stream[:2] + b"\x07" + stream[-4:], "deflate.invalid 3"),
+        # The stored reader stops on the first bad complement byte.
+        (stream[:5] + bytes([stream[5] ^ 1]) + stream[6:], "deflate.invalid 6"),
+        (stream[:6] + bytes([stream[6] ^ 1]) + stream[7:], "deflate.invalid 7"),
+        (stream[:-5] + stream[-4:], f"deflate.short {len(stream) - 5}"),
+        (zlib.compress(rows * 2), "rows.excess 4"),
+        (zlib.compress(rows * 500), "rows.excess 4"),
+    ]:
+        yield fixture(1, 1, 2, [bad]), error
+    plte = chunk(b"PLTE", b"abc")
+    alpha = chunk(b"tRNS", b"\0")
+    indexed = zlib.compress(b"\0\0")
+    yield fixture(1, 1, 3, [indexed]), "plte.missing 33"
+    for n in [0, 2, 769, 771]:
+        yield fixture(1, 1, 3, [indexed], chunk(b"PLTE", bytes(n))), "plte.size 33"
+    yield fixture(1, 1, 3, [indexed], plte * 2), "plte.duplicate 48"
+    yield fixture(1, 1, 3, [indexed], alpha + plte), "trns.order 33"
+    yield fixture(1, 1, 3, [indexed], plte + alpha * 2), "trns.duplicate 61"
+    for n in [0, 2]:
+        yield fixture(1, 1, 3, [indexed], plte + chunk(b"tRNS", bytes(n))), "trns.size 48"
+    yield fixture(1, 1, 2, [stream], plte + alpha), "trns.color 48"
+    yield fixture(1, 1, 2, [stream], after=plte), f"plte.order {len(base)}"
+    yield fixture(1, 1, 3, [indexed], plte, alpha), f"trns.order {60 + len(indexed)}"
+    yield fixture(2, 1, 3, [zlib.compress(b"\0\0\1")], plte), "palette.index 1"
+    yield bytes(262144), "signature 0"
+    yield bytes(262145), "input.limit 262144"
+
+
+def failures(run):
+    for data, error in malformed():
+        run(data, "decode", error=error)
+        yield error
+    for args, error in [
+        ([], "arguments 0"),
+        (["encode", "rgb", 129, 1], "width 129"),
+        (["encode", "rgba", 0, 1], "width 0"),
+        (["encode", "rgb", 1, "x"], "argument.number 3"),
+        (["encode", "gray", 1, 1], "argument.mode 1"),
+        (["decode", 0], "argument.fragment 1"),
+        (["decode", 262145], "argument.fragment 1"),
+    ]:
+        run(b"", *args, error=error)
+        yield error
+    bad = fixture(2, 1, 3, [zlib.compress(b"\0\0\1")], chunk(b"PLTE", b"abc"))
+    run(bad, "inspect", 1, error="palette.index 1")
+    yield "no partial inspection"
+
+
+def stage_three(run):
+    yield from palettes(run)
+    yield from failures(run)
+
+
+STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68)]
 
 
 def main():

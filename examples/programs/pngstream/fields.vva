@@ -71,6 +71,7 @@ pub fn header(data: &[u8]) -> Result<Layout, Error> {
     }
     let stride = match data[9] {
         2 => 3,
+        3 => 1,
         6 => 4,
         _ => return Err(fail("ihdr.color", 25)),
     };

@@ -18,6 +18,15 @@ pub struct Index<'a> {
 }
 
 impl<'a> Index<'a> {
+    pub fn offset(&self, name: &[u8]) -> Option<usize> {
+        for span in &self.spans {
+            if &span.name[..] == name {
+                return Some(span.offset);
+            }
+        }
+        None
+    }
+
     pub fn join(&self, group: usize) -> Vec<u8> {
         let size: usize = self.parts[group].iter().map(|p| p.len()).sum();
         let mut joined = Vec::with_capacity(size);

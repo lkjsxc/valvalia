@@ -49,7 +49,10 @@ pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
 #[authority()]
 pub fn execute(task: Command, bytes: &[u8]) -> Result<Vec<u8>, Error> {
     match task {
-        Command::Read(width, listing) => crate::decode::read(bytes, width, listing),
+        Command::Read(width, listing) => {
+            let image = crate::decode::read(bytes, width, listing)?;
+            if listing { Ok(image.report) } else { Ok(image.frame.pixels) }
+        }
         Command::Encode(layout) => {
             layout.validate(bytes)?;
             let rows = scanlines::plain(layout, bytes);
