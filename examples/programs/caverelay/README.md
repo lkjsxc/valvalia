@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 44` with `--stage N`. Each stage includes the three frozen
+replace `--through 45` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 44
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 45
 done
 ```
 
@@ -721,3 +721,14 @@ Stage 44 keeps a [lazy iterator](fixtures/adapter.vva) across a page cut
 and checks empty and partial pages. The last invalid slot must surface on
 the second page through From and `?`. Changing only the required partition
 key type must fail at the generic boundary.
+
+### Shared mission replay
+
+Stage 45 uses [a bounded entry](fixtures/work.vva) with input, out and
+threads grants. It takes a trusted mission, a list of split offsets and
+up to 32 known winning attempts (campaign, attempt and both tracks) in
+32768 bytes. Both halves share one mission and the same immutable input.
+The checker compares every assigned slot, score and rank at widths 1 and
+2 against sequential Python replay. It tries both empty halves, two
+uneven cuts and a deliberate overlap. On Linux a separate width-two run
+samples the native child's task directory during 128 batches.
