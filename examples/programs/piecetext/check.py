@@ -685,6 +685,7 @@ CASES = [
     "continuation.sparse",
     "continuation.budget",
     "continuation.projection",
+    "continuation.shared",
 ]
 SAMPLE = ("read.mixed", "read.empty", "read.bad")
 

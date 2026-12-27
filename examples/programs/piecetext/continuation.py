@@ -96,3 +96,33 @@ def projection(suite, tree):
     f.docs[3].travel()
     f.update(3)
     f.run(suite)
+
+
+def shared(suite, tree):
+    import re
+    import shutil
+    import subprocess
+    from check import invoke
+    pin = "a67a792b5e8cd623a29c1bf0458aae39fd8f7ab5"
+    prefix = "examples/programs/spangrep"
+    with tempfile.TemporaryDirectory(dir=suite.root) as temp:
+        archive = subprocess.check_output(["git", "archive", pin, prefix, "LICENSE", "NOTICE"], timeout=20)
+        subprocess.run(["tar", "-xC", temp], input=archive, timeout=20, check=True)
+        peer = Path(temp) / prefix
+        shutil.copy(HERE / "ordered.vva", peer)
+        shutil.copy(HERE / "adapter.txt", peer / "adapter.vva")
+        assert (HERE / "ordered.vva").read_bytes() == (peer / "ordered.vva").read_bytes()
+        answer = invoke("run", emit(peer, "adapter.vva"), "--engine", suite.engine, "--grant", "out")
+        rows = sorted([(m.start(), len(m[0])) for m in re.finditer(b"ab", b"abab ab")] + [(2, 0)])
+        assert answer == "".join(f"{a} {b}\n" for a, b in rows) + "overlap 1\n", answer
+    f = Family(tree, {"a": "A\nB\nC\n"})
+    f.open("a")
+    doc = f.docs[1]
+    edits = [(0, 0, "q\n"), (4, 6, "z\n")]
+    doc.batch(edits)
+    f.update(1)
+    doc.travel()
+    f.update(1)
+    doc.batch(edits)
+    f.update(1, "stage 1 2 0 1 0 1")
+    f.run(suite)

@@ -1,0 +1,27 @@
+// Half-open spans, including zero-width insertions at a boundary.
+pub trait Located {
+    type Key;
+    fn location(&self) -> Self::Key;
+    fn bounds(&self, key: Self::Key) -> (usize, usize);
+}
+
+pub struct OrderedSpans<T> {
+    pub items: Vec<T>,
+}
+
+fn range<T: Located>(value: &T) -> (usize, usize) {
+    value.bounds(value.location())
+}
+
+pub fn ordered<T: Located>(mut items: Vec<T>) -> Result<OrderedSpans<T>, usize> {
+    // Stable second sort places insertions before a replacement at that seam.
+    items.sort_by_key(|item| range(item).1);
+    items.sort_by_key(|item| range(item).0);
+    let mut end = 0;
+    for item in &items {
+        let (a, b) = range(item);
+        if b < a || a < end { return Err(a); }
+        end = b;
+    }
+    Ok(OrderedSpans { items })
+}

@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 30
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 30
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 31
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 31
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -537,3 +537,9 @@ exceeded. The 19-column table refuses more than 262144 cells with `band`.
 `multi` and `wrap` admit at most 64 ranges across all destinations.
 They scan keys and counts before expanding text. `ranges N` gives the
 first excessive running total. Refusal publishes no revisions.
+
+Checkpoint 31 stages [ordered.vva](ordered.vva) and [adapter.txt](adapter.txt)
+beside a Git archive of Span Grep at a67a792b5e8cd623a29c1bf0458aae39fd8f7ab5.
+Run `check.py ENGINE --stage 31` with the pinned object available.
+The adapter needs only stdout. Both consumers order half-open spans by
+start then end and reject intersections. A seam admits an empty insertion.

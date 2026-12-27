@@ -193,3 +193,9 @@ fn sparse(old: Text, new: Text) -> Result<Review, Fault> {
     }
     Ok(Review { old, new, changes })
 }
+
+impl crate::ordered::Located for Hunk {
+    type Key = (usize, usize);
+    fn location(&self) -> (usize, usize) { (self.a, self.b) }
+    fn bounds(&self, key: (usize, usize)) -> (usize, usize) { key }
+}

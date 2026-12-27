@@ -1,0 +1,38 @@
+mod analysis;
+mod cache;
+mod classes;
+mod diagnostics;
+mod future;
+mod grammar;
+mod graph;
+mod linker;
+mod matching;
+mod named;
+mod states;
+mod syntax;
+mod ordered;
+
+struct Found { start: usize, length: usize }
+
+impl ordered::Located for Found {
+    type Key = usize;
+    fn location(&self) -> usize { self.start }
+    fn bounds(&self, key: usize) -> (usize, usize) { (key, key + self.length) }
+}
+
+pub fn main(mut out: Stdout) {
+    let Ok(machine) = graph::compile(b"ab") else { panic!("pattern"); };
+    let mut search = matching::begin(&machine, 16);
+    let hits = search.find(b"abab ab");
+    let mut rows = vec![Found { start: 2, length: 0 }];
+    for span in hits.spans.iter().rev() {
+        rows.push(Found { start: span.start, length: span.bytes.len() });
+    }
+    let Ok(mut batch) = ordered::ordered(rows) else { panic!("touching"); };
+    for item in &batch.items {
+        out.write(format!("{} {}\n", item.start, item.length).as_bytes());
+    }
+    batch.items.push(Found { start: 1, length: 2 });
+    let Err(at) = ordered::ordered(batch.items) else { panic!("overlap"); };
+    out.write(format!("overlap {at}\n").as_bytes());
+}
