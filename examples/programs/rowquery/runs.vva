@@ -130,16 +130,54 @@ impl External {
     }
 }
 
-fn merge(file: &mut File, cursors: &mut Vec<Cursor>, rows: &Rows, keys: &[SortKey], offset: usize, limit: usize) -> Result<Vec<usize>, Error> {
-    let mut page: Vec<usize> = Vec::new();
-    for cursor in &mut *cursors { advance(file, cursor)?; }
-    let mut seen = 0usize;
-    while !cursors.is_empty() && page.len() < limit {
-        let id = next(file, cursors, rows, keys)?;
-        if seen >= offset { page.push(id); }
-        seen += 1;
+// Only head ordinals are live between calls. A held File keeps both runs
+// open even while the reader is suspended at a page boundary.
+struct Merge<'a, 'b> {
+    file: File,
+    runs: Vec<Cursor>,
+    rows: &'a Rows<'b>,
+    keys: &'a [SortKey],
+    started: bool,
+}
+
+fn merge<'a, 'b>(file: File, runs: Vec<Cursor>, rows: &'a Rows<'b>, keys: &'a [SortKey]) -> Merge<'a, 'b> {
+    Merge { file, runs, rows, keys, started: false }
+}
+
+impl<'a, 'b> Iterator for Merge<'a, 'b> {
+    type Item = Result<usize, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.runs.is_empty() { return None; }
+        if !self.started {
+            self.started = true;
+            for run in &mut self.runs {
+                if let Err(e) = advance(&mut self.file, run) { return Some(Err(e)); }
+            }
+        }
+        Some(next(&mut self.file, &mut self.runs, self.rows, self.keys))
     }
-    Ok(page)
+}
+
+struct Reader<'a, 'b> { source: Merge<'a, 'b> }
+
+impl<'a, 'b> Reader<'a, 'b> {
+    fn skip_rows(&mut self, n: usize) -> Result<(), Error> {
+        for i in 0..n {
+            let Some(item) = self.source.next() else { break; };
+            item?;
+        }
+        Ok(())
+    }
+
+    fn read_page(&mut self, limit: usize) -> Result<Vec<usize>, Error> {
+        let mut page: Vec<usize> = Vec::new();
+        while page.len() < limit {
+            let Some(item) = self.source.next() else { break; };
+            page.push(item?);
+        }
+        Ok(page)
+    }
 }
 
 fn next(file: &mut File, cursors: &mut Vec<Cursor>, rows: &Rows, keys: &[SortKey]) -> Result<usize, Error> {
@@ -229,9 +267,11 @@ impl Sorter for External {
         if rows.len() <= self.size || plan.keys.is_empty() {
             return order::Memory {}.page(rows, plan, counts);
         }
-        let (mut file, mut cursors) = self.sorted(rows, &plan.keys, counts)?;
+        let (file, cursors) = self.sorted(rows, &plan.keys, counts)?;
         counts.runs = (rows.len() + self.size - 1) / self.size;
         counts.spilled = rows.len() * 2;
-        merge(&mut file, &mut cursors, rows, &plan.keys, plan.offset + counts.skip, plan.limit)
+        let mut reader = Reader { source: merge(file, cursors, rows, &plan.keys) };
+        reader.skip_rows(plan.offset + counts.skip)?;
+        reader.read_page(plan.limit)
     }
 }

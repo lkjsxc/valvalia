@@ -483,3 +483,8 @@ locally available to reproduce both consumers and the byte comparison.
 Each prepared window stores a returned partition predicate capturing
 the bound column slot. NULL keys share a partition. Checkpoint 30
 alternates two named plans with distinct slots over the same rows.
+
+The external page reader stores a lazy merge iterator owning the final
+file and cursors. Within an invocation it suspends after skipping the
+prefix and resumes before collecting the page. Separate requests
+recreate the runs. Checkpoint 31 cuts between equal keys in two runs.

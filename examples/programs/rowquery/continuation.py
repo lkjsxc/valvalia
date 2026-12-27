@@ -110,3 +110,19 @@ def captured(here, s, engine, command, emit, wire):
         assert rows == expected[i] and meta["statement"] == "abab"[i] and meta["reuse"] == str(int(i >= 2))
     assert i == 3
     print("complete 4/4 alternating partition predicates with NULL peers")
+
+
+def lazy(here, s, engine, command, emit, wire):
+    import heapq
+    data = [(0, 3), (1, 1), (2, 3), (3, 5)]
+    s.dataset("held", T=("id:i64 score:i64", data))
+    runs = [sorted((k, i) for i, k in data[n:n+2]) for n in (0, 2)]
+    trace = list(heapq.merge(*runs))
+    assert trace == [(1, 1), (3, 0), (3, 2), (5, 3)]
+    program = emit(here / "spill.vva", s.root / "held.vvair")
+    batch = [f"held\tscan\tselect id,score from T order by score limit 2 offset {cut}" for cut in (0, 2, 4)]
+    result = frames(invoke(command, program, engine, s.root, batch, 2))
+    for cut, (cols, rows, meta) in zip((0, 2, 4), result, strict=True):
+        assert cols == ["id", "score"] and meta["runs"] == "2"
+        assert rows == [(wire(i), wire(k)) for k, i in trace[cut:cut+2]]
+    print("complete 3/3 lazy pages, equal heads 0 then 2, exhausted tail")
