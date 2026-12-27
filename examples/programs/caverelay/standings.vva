@@ -35,3 +35,34 @@ pub fn export(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String
     io(store.sync(), "uncertain")?;
     Ok(format!("export {} {} {}", name, pack.levels.len(), saved.rows.len()))
 }
+
+// Competition ranks count strictly better scores. Attempts retain their
+// original sequence within ties, independent of the pack's level order.
+pub fn league(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
+    arity(row, 1)?;
+    let saved = history::load(pack, store)?;
+    let mut ranks: Vec<Vec<usize>> = Vec::new();
+    for _ in &saved.rows {
+        ranks.push(Vec::new());
+    }
+    for entry in &saved.rows {
+        let score = scoring::measure(&entry.log.state);
+        let mut ahead = 0;
+        for other in &saved.rows {
+            if scoring::leader(scoring::measure(&other.log.state), score) == 1 {
+                ahead += 1;
+            }
+        }
+        ranks[ahead].push(entry.id);
+    }
+    let mut result = format!("league {}", saved.rows.len());
+    for (i, ids) in ranks.iter().enumerate() {
+        for id in ids {
+            let entry = history::find(&saved, *id)?;
+            let state = &entry.log.state;
+            result.push_str(&format!("\nrank {} {} {} {} {}", i + 1, *id, entry.level,
+                state.status, scoring::record(scoring::measure(state))));
+        }
+    }
+    Ok(result)
+}

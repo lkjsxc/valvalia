@@ -1,0 +1,45 @@
+// Numeric IDs are local to a pack. Compare all effective mission inputs,
+// then replay selected actions under the destination's own prerequisites.
+use crate::fields::{bad, number, Problem};
+use crate::model::Mission;
+use crate::{history, pack, records, storage, tracks};
+
+fn same(a: &Mission, b: &Mission) -> bool {
+    a.width == b.width && a.limit == b.limit && a.cargo == b.cargo
+        && a.tiles == b.tiles && records::state(&a.initial) == records::state(&b.initial)
+}
+
+pub fn command(destination: &pack::Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
+    if row.len() < 4 || row.len() > 18 || row.len() % 2 != 0 {
+        return Err(bad("import", 0, "count"));
+    }
+    let mut saved = history::load(destination, store)?;
+    if saved.rows.len() != number(row, 1, 32)? {
+        return Err(bad("import", 1, "stale"));
+    }
+    let text = storage::read(store, "guest.pack", 8192)?;
+    let source = pack::parse(&text)?;
+    let guest = history::load_file(&source, store, "guest.campaign")?;
+    let mut seen = Vec::new();
+    let mut reply = String::from("import");
+    for i in 1..row.len() / 2 {
+        let pick = number(row, 2 * i, 32)?;
+        if seen.contains(&pick) {
+            return Err(bad("import", 2 * i, "duplicate"));
+        }
+        seen.push(pick);
+        let attempt = history::find(&guest, pick)?;
+        let from = pack::find(&source, attempt.level)?;
+        let to = pack::find(destination, number(row, 2 * i + 1, 9999)?)?;
+        if !same(&from.mission, &to.mission) {
+            return Err(bad("import", 2 * i + 1, "mission"));
+        }
+        let next = saved.rows.len() + 1;
+        let line = format!("record {} {} {}", next, to.id, tracks::encode(&attempt.log.pairs));
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        history::admit(destination, &mut saved, &fields)?;
+        reply.push_str(&format!(" {} {}", pick, next));
+    }
+    storage::replace(store, "campaign", &history::encode(destination, &saved))?;
+    Ok(reply)
+}

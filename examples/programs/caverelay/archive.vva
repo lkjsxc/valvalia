@@ -1,0 +1,119 @@
+// Stored ZIP members, ASCII basenames, 1980-01-01, regular Unix 0600,
+// no extras, data descriptors, comments, compression or ZIP64.
+use crate::fields::{bad, Problem};
+
+pub struct Member {
+    pub name: String,
+    pub body: String,
+}
+
+fn crc(bytes: &[u8]) -> usize {
+    let mut value = 4294967295usize;
+    for byte in bytes {
+        value ^= *byte as usize;
+        for bit in 0..8 {
+            let mask = if value & 1 == 0 { 0 } else { 3988292384usize };
+            value = (value >> 1) ^ mask;
+        }
+    }
+    value ^ 4294967295usize
+}
+
+fn word(bytes: &mut Vec<u8>, value: usize) {
+    bytes.push((value & 255) as u8);
+    bytes.push(((value >> 8) & 255) as u8);
+}
+
+fn long(bytes: &mut Vec<u8>, value: usize) {
+    word(bytes, value);
+    word(bytes, value >> 16);
+}
+
+fn common(bytes: &mut Vec<u8>, member: &Member, sum: usize) {
+    word(bytes, 20);
+    word(bytes, 0);
+    word(bytes, 0);
+    word(bytes, 0);
+    word(bytes, 33);
+    long(bytes, sum);
+    long(bytes, member.body.len());
+    long(bytes, member.body.len());
+    word(bytes, member.name.len());
+    word(bytes, 0);
+}
+
+pub fn encode(members: &[Member]) -> Vec<u8> {
+    let mut records = Vec::new();
+    let mut directory = Vec::new();
+    for member in members {
+        let start = records.len();
+        let sum = crc(member.body.as_bytes());
+        long(&mut records, 67324752);
+        common(&mut records, member, sum);
+        records.extend_from_slice(member.name.as_bytes());
+        records.extend_from_slice(member.body.as_bytes());
+        long(&mut directory, 33639248);
+        word(&mut directory, 788);
+        common(&mut directory, member, sum);
+        word(&mut directory, 0);
+        word(&mut directory, 0);
+        word(&mut directory, 0);
+        long(&mut directory, 25165824);
+        long(&mut directory, start);
+        directory.extend_from_slice(member.name.as_bytes());
+    }
+    let start = records.len();
+    records.extend_from_slice(&directory);
+    long(&mut records, 101010256);
+    long(&mut records, 0);
+    word(&mut records, members.len());
+    word(&mut records, members.len());
+    long(&mut records, directory.len());
+    long(&mut records, start);
+    word(&mut records, 0);
+    records
+}
+
+fn short(data: &[u8], at: usize) -> usize {
+    data[at] as usize + 256 * data[at + 1] as usize
+}
+
+fn field(data: &[u8], at: usize) -> usize {
+    short(data, at) + 65536 * short(data, at + 2)
+}
+
+fn text(bytes: &[u8]) -> Result<String, Problem> {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => Ok(String::from(s)),
+        Err(_) => Err(bad("zip", 0, "encoding")),
+    }
+}
+
+pub fn decode(bytes: &[u8]) -> Result<Vec<Member>, Problem> {
+    let mut members: Vec<Member> = Vec::new();
+    let mut at = 0;
+    while at + 30 <= bytes.len() && field(bytes, at) == 67324752 {
+        let size = field(bytes, at + 18);
+        let len = short(bytes, at + 26);
+        let start = at + 30 + len;
+        if size > 512 || len > 16 || start + size > bytes.len() || members.len() == 8 {
+            return Err(bad("zip", 0, "bounds"));
+        }
+        let name = text(&bytes[at + 30..start])?;
+        if members.iter().any(|m| m.name == name) {
+            return Err(bad("zip", 0, "duplicate"));
+        }
+        let body = &bytes[start..start + size];
+        if crc(body) != field(bytes, at + 14) {
+            return Err(bad("zip", 0, "checksum"));
+        }
+        members.push(Member { name, body: text(body)? });
+        at = start + size;
+    }
+    // Rebuild both header sets, offsets and end record from the bounded
+    // content. This also rejects hidden members and trailing data.
+    if members.is_empty() || encode(&members).as_slice() != bytes {
+        return Err(bad("zip", 0, "format"));
+    }
+    Ok(members)
+}
