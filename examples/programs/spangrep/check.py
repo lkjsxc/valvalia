@@ -1993,6 +1993,42 @@ def recovered_pages(_, engine):
                     b"E:stale:0:%d\n" % at)
 
 
+def specimen(name, *files):
+    root = BUILD/name
+    if root.exists():
+        shutil.rmtree(root)
+    root.mkdir()
+    for file in files:
+        shutil.copyfile(HERE/"controls"/file, root/file)
+    return root
+
+
+def refused(path, *reasons):
+    err = invoke([COMPILER, "check", path], codes=(1,)).stderr
+    print(err.decode().splitlines()[0], flush=True)
+    assert all(reason in err for reason in reasons), err
+
+
+def borrowed_captures(_, engine):
+    root = specimen("captures", "project.vva")
+    path = root/"project.vva"
+    source = path.read_text()
+    ir = emit(root, "captures", path.name)
+    compare("plan dropped", invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "out"]).stdout,
+            b"aa\nbb\n\n")
+    nested = """    plan.iter().map(|row| {
+        row.iter().map(|h| &data[h.0..h.1]).collect::<Vec<&[u8]>>()
+    }).collect()"""
+    path.write_text(source[:source.index("    let mut rows")] + nested + source[source.index("\n}") :])
+    refused(path, b"E_BORROW returned view differs from its declared source")
+    path.write_text(source.replace(".collect()", ".collect::<Vec<&'a [u8]>>()"))
+    refused(path, b"E_UNSUPPORTED explicit named-region type arguments")
+    path.write_text(source.replace("drop(plan);", "drop(records);"))
+    refused(path, b"E_BORROW")
+    # Keep the inferred loop runnable even when the negative checks run first next time.
+    path.write_text(source)
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -2065,8 +2101,9 @@ EXTRA = {
     41: approve_pages,
     42: pending_union,
     43: recovered_pages,
+    44: borrowed_captures,
 }
-STANDALONE = {43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 
