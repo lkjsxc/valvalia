@@ -1,3 +1,4 @@
+mod parts;
 mod compare;
 mod ancestry;
 mod groups;
@@ -143,6 +144,9 @@ fn serve(cache: &mut Option<Cache>, source: &mut ReadDirectory, store: &mut Dire
         return index::build(store, &history, &bytes);
     }
     let (mut history, pool) = reopen(store, &bytes, cache)?;
+    if parts::command(&words[0]) {
+        return parts::run(&guard, store, &mut history, &words, &request[pos..]);
+    }
     if words[0] == "stage" {
         return groups::stage(&history, source, &words, &request[pos..]);
     }

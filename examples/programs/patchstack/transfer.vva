@@ -12,7 +12,7 @@ fn prefix(history: &History, actions: usize) -> Result<History, Fault> {
     Ok(base)
 }
 
-fn identity(history: &History) -> [u8; 32] {
+pub fn identity(history: &History) -> [u8; 32] {
     std::sha256::digest(&bundle::encode(history))
 }
 

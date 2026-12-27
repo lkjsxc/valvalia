@@ -1440,10 +1440,68 @@ class Test:
         assert walk(self.store) == before
 
 
+    def stage20(self):
+        def digest(data):
+            return hashlib.sha256(data).digest()
+
+        model = Oracle(self, {"k": b""})
+        offer = b"offer 0\n" + digest(model.bundle())
+        self.expect(b"offer\n", offer)
+        payload = bytes(range(256)) * 4
+        model.change("one", "main", {"k": b"", "new": payload},
+                     record("create", "new", new=payload))
+        request, reply = model.actions["one"]
+        delta = (b"delta 1 0 1\n" + offer[-32:] + f"action {len(request)}\n".encode()
+                 + request + reply + digest(model.bundle()))
+        packets = []
+        n = len(delta)
+        for i in range(0, n, 512):
+            prefix = (f"part 1 {i} {n}\n".encode() + offer[-32:] + digest(delta)
+                      + delta[i:i + 512])
+            packets.append(prefix + digest(prefix))
+            self.expect(f"part {i}\n".encode() + offer, packets[-1])
+        a, b, c = packets
+        self.expect(b"part 1\n" + offer, b"error offset 1\n")
+        bad = b"offer 0\n" + bytes(32)
+        self.expect(b"part 0\n" + bad, b"error base 0\n")
+        Oracle(self, {"k": b"x"})
+        before = walk(self.store)
+        self.expect(b"append\n" + a, b"error base 0\n")
+        assert walk(self.store) == before
+
+        Oracle(self, {"k": b""})
+        initial = walk(self.store)
+        self.expect(b"append\n" + b, b"error offset 0\n")
+        self.expect(b"append\n" + a, f"offset 512 {n}\n".encode())
+        self.close()
+        saved = self.store / "parts"
+        prefix = saved.read_bytes()
+        saved.write_bytes(prefix[:-1] + bytes([prefix[-1] ^ 1]))
+        self.expect(b"offset\n", b"error part-sum 0\n")
+        saved.write_bytes(prefix)
+        self.expect(b"offset\n", f"offset 512 {n}\n".encode())
+        self.expect(b"append\n" + a, b"error offset 512\n")
+        self.expect(b"append\n" + c, b"error offset 512\n")
+        self.expect(b"append\n" + b[:-1] + bytes([b[-1] ^ 1]), b"error part-sum 0\n")
+        self.expect(b"install\n", b"error incomplete 512\n")
+        assert walk(self.store) == initial | {"parts": prefix}
+        self.expect(b"append\n" + b, f"offset 1024 {n}\n".encode())
+        self.close()
+        wrong = c[:-33] + bytes([c[-33] ^ 1])
+        self.expect(b"append\n" + wrong + digest(wrong), b"error part-target 0\n")
+        self.expect(b"append\n" + c, f"offset {n} {n}\n".encode())
+        self.close()
+        assert (self.store / "history").read_bytes() == initial["history"]
+        self.expect(b"install\n", model.summary())
+        self.expect(b"install\n", b"error base 1\n")
+        self.expect(b"clear-parts\n", b"cleared\n")
+        model.reopened()
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 20), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 21), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")

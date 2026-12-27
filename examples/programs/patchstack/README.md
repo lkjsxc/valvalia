@@ -17,8 +17,8 @@ transfers the suffix, materializes an offline tree and audits the copy.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 19
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 19
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 20
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 20
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -341,7 +341,7 @@ a functioning filesystem. They make no prediction about power loss.
   history only after comparing metadata and every referenced body under
   lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–19 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–20 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
@@ -430,3 +430,22 @@ pairs paths before splitting the sorted rows between two host-free
 arms. Each returns a bounded result at the join. There is no worker
 queue. Tests compare every byte with serial output and Python at
 Threads widths 1 and 2. Actual overlap is unmeasured.
+
+### Resume a relative transfer
+
+The receiving store supplies `offer`, returning `offer ACTIONS` plus the
+32-byte base bundle digest. Send `part OFFSET` followed by that offer to
+the sender, starting at zero. Send `append` followed by its reply to the
+receiver. Resume with `offset` to get `offset NEXT TOTAL` after a checked
+reopen. Use NEXT as the next byte offset. At TOTAL send `install` to replay
+the complete delta under lock and publish once. Check the bundle after an
+uncertain reply. Use `clear-parts` to discard staging, also after success.
+
+A [part](parts.vva) is `part 1 OFFSET TOTAL`, the base and complete delta
+digests, up to 512 delta bytes, then a digest of everything preceding it.
+Use SHA-256 throughout. Only the last part may be short. The private
+`parts` file stores the accumulated prefix in that envelope at offset
+zero via `parts-next`. An unexpected offset, changed digest, stale base
+or incomplete installation leaves history untouched. One pending transfer,
+1 MiB maximum delta. The sender rebuilds the delta per request and the
+receiver rewrites its prefix. Only the transport is incremental.
