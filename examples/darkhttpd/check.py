@@ -23,6 +23,8 @@ PINS = {
 }
 TIMEOUT = 45
 ENGINES = ("interpreter", "native")
+LARGE_SUITES = ("TestLargeFile2G", "TestLargeFile4G")
+SPARSE = {"sparse.jpeg": 1 << 31, "sparse4.jpeg": 1 << 32}
 
 
 def require(ok, message):
@@ -107,11 +109,13 @@ def upstream_cases(tests, root, port, large):
     def collect(self, *args, **kwargs):
         os.utime(self.fn, (MTIME, MTIME))
         raw = tests["TestHelper"].get(self, *args, **kwargs)
-        responses.setdefault(self._testMethodName, []).append(normalized(raw))
+        # The two large-file suites inherit the same method names.
+        key = (type(self).__name__, self._testMethodName)
+        responses.setdefault(key, []).append(normalized(raw))
         return raw
 
     suite = unittest.TestSuite()
-    for name in ["TestFileGet"] + (["TestLargeFile2G"] if large else []):
+    for name in ("TestFileGet",) + (LARGE_SUITES if large else ()):
         case = type(name, (tests[name],), {"get": collect})
         suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(case))
     log = io.StringIO()
@@ -119,7 +123,7 @@ def upstream_cases(tests, root, port, large):
         result = unittest.TextTestRunner(stream=log).run(suite)
     finally:
         signal.alarm(0)
-    expected = 29 if large else 21
+    expected = 37 if large else 21
     require(result.wasSuccessful() and result.testsRun == len(responses) == expected, log.getvalue())
     return responses
 
@@ -150,7 +154,7 @@ def exercise(tests, root, port, large):
         ("missing.txt",),
     ]
     if large:
-        cases += [("sparse.jpeg", "2147483648-2147483650")]
+        cases.extend((path, f"{offset}-{offset + 2}") for path, offset in SPARSE.items())
     for case in cases:
         responses[case] = [request(port, *case)]
     require(responses[cases[3]][0].startswith(b"HTTP/1.1 304 "), "mtime control failed")
@@ -203,7 +207,8 @@ def check(compiler, upstream, temp):
     root.mkdir()
     (root / "empty.txt").touch()
     (root / "data.bin").write_bytes(bytes(range(256)) * 140)
-    tests["make_large_file"](root / "sparse.jpeg", 1 << 31, bytes(range(256)) * 16)
+    for path, boundary in SPARSE.items():
+        tests["make_large_file"](root / path, boundary, bytes(range(256)) * 16)
     for path in root.iterdir():
         os.utime(path, (MTIME, MTIME))
     run("cc", "-O2", upstream / "darkhttpd.c", "-o", temp / "original")
@@ -212,8 +217,7 @@ def check(compiler, upstream, temp):
             "--no-keepalive", "--no-listing"]
     with server(args, original=True) as port:
         expected = exercise(tests, root, port, True)
-    small = {k: v for k, v in expected.items() if not str(k).startswith("test_largefile")
-             and not (isinstance(k, tuple) and k[0] == "sparse.jpeg")}
+    small = {k: v for k, v in expected.items() if k[0] not in LARGE_SUITES and k[0] not in SPARSE}
     print(f"C reference passed {len(expected)} cases", flush=True)
     source = (HERE / "main.vva").read_text()
     ir = temp / "main.vvair"
@@ -230,7 +234,7 @@ def check(compiler, upstream, temp):
         for entry, reference in [("buffered", small), ("main", expected)]:
             with server(command(ir, engine, entry)) as port:
                 matched = compare(reference, exercise(tests, root, port, entry == "main"))
-            require(matched == (33 if entry == "buffered" else 42), "incomplete comparison")
+            require(matched == (33 if entry == "buffered" else 51), "incomplete comparison")
             print(f"{engine} {entry} matched {len(reference)} cases, {matched} responses", flush=True)
 
     probe = build(compiler, temp, "replace", source + REPLACE)
@@ -257,10 +261,12 @@ def check(compiler, upstream, temp):
             f"unexpected write verdict {result.stderr!r}")
     print("ReadFile.write refused", flush=True)
 
-    for name, old, new, case in [
-        ("exclusive", "to - from + 1", "to - from", ("data.bin", "5-5")),
+    for name, old, new, case, bad_body in [
+        ("exclusive", "to - from + 1", "to - from", ("data.bin", "5-5"), b""),
         ("signed", "(offset as u64)", "(offset as i32 as i64 as u64)",
-         ("sparse.jpeg", "2147483648-2147483650")),
+         ("sparse.jpeg", "2147483648-2147483650"), b""),
+        ("unsigned", "(offset as u64)", "(offset as u32 as u64)",
+         ("sparse4.jpeg", "4294967296-4294967298"), bytes(3)),
     ]:
         wrong = build(compiler, temp, name, change(source, old, new))
         for engine in ENGINES:
@@ -268,9 +274,9 @@ def check(compiler, upstream, temp):
                 raw = request(port, *case)
             head, body = raw.split(b"\r\n\r\n", 1)
             original = expected[case][0]
-            require(head.startswith(b"HTTP/1.1 206 ") and not body and raw != original
+            require(head.startswith(b"HTTP/1.1 206 ") and body == bad_body and raw != original
                     and original.endswith(b"\x05" if name == "exclusive" else b"\0\1\2"),
-                    f"wrong version did not lose the expected bytes: {name}")
+                    f"wrong version did not produce the expected mismatch: {name}")
             print(f"{engine} rejected {name} on {case[1]}", flush=True)
 
 
@@ -282,5 +288,5 @@ if __name__ == "__main__":
             check(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory))
     except Exception as error:
         sys.exit(f"failed before completing both engines and controls: {error}")
-    print("complete: pinned C, 150/150 matching responses, 2/2 replacements, "
-          "1/1 write refusal, 4/4 wrong versions rejected")
+    print("complete: pinned C, 168/168 matching responses, 2/2 replacements, "
+          "1/1 write refusal, 6/6 wrong versions rejected")
