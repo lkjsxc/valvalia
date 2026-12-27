@@ -15,6 +15,7 @@ A2,bolt
 B2,7
 C2,delivery
 VISITS
+CHANGES,PLAN!A1:A2
 CSV,PLAN!A1:A2
 AUDIT,after,A1:C5,sku:text,qty:i64,note:text
 CHECKPOINT,6

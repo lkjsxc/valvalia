@@ -19,6 +19,7 @@ pub struct Cell {
 pub const CAPACITY: usize = 320;
 
 pub struct Book {
+    pub changes: Vec<crate::difference::Difference>,
     pub names: crate::names::Names,
     pub labels: Vec<String>,
     pub slots: HashMap<usize, usize>,
@@ -34,6 +35,7 @@ pub struct Book {
 
 pub fn new() -> Book {
     Book {
+        changes: Vec::new(),
         store: Arena::new(),
         names: crate::names::empty(),
         labels: vec![String::from("STOCK"), String::from("PLAN")],

@@ -863,7 +863,9 @@ def peer_export(ir, engine):
                 "\\N\n" if v is None else '"\\N"\n' if v == r"\N" else line(v))
                 for k, n, v in rows).encode()
         assert_equal("OK,0\nOK,1\nOK,2\nOK,3\nOK,4\n" + totals[0] +
-                     "OK,4\nOK,5\nOK,6\nVISITS,A2,B2,C2,PLAN!A1\n" + totals[1] +
+                     "OK,4\nOK,5\nOK,6\nVISITS,A2,B2,C2,PLAN!A1\n" +
+                     line("CHANGE", "PLAN!A1", "N", 5, "N", 12, 0, 0, 1) +
+                     line("CHANGES", 6, 1, 1) + totals[1] +
                      "OK,6\nOK,6\nOK,7\nERR,CELL,B1\n", output)
         for width in (1, 2):
             result = invoke("run", sql_ir, "--engine", engine, "--grant", "input",
@@ -936,10 +938,43 @@ def paired_width(ir, engine):
     print(f"{engine} paired region reports width 2")
 
 
+def thirteenth():
+    data = "IMPORT,1\n2,2,=A1,=C1\nCHANGES,A1:D1\n"
+    expected = "OK,0\nCHANGES,0,0,0\n"
+    book = {"A1": 2, "B1": 2, "C1": ref("A1"), "D1": ref("C1")}
+    for i, (key, value) in enumerate([("C1", ref("B1")), ("B1", 7), ("B1", "'"),
+                                      ("B1", ""), ("B1", "'M6, bolt"), ("B1", 2)], 1):
+        old = book.copy()
+        old_graph, before = fresh(old)
+        if value == "":
+            del book[key]
+        else:
+            book[key] = value
+        graph, after = fresh(book)
+        data += line("SET", i-1, key, raw(value)) + "CHANGES,A1:D1\n"
+        answer = ""
+        rows = changed = 0
+        for cell in members("A1", "D1"):
+            field = old.get(cell) != book.get(cell)
+            edges = old_graph.get(cell, set()) != graph.get(cell, set())
+            a, b = before.get(cell, BLANK), after.get(cell, BLANK)
+            if field or edges or a != b:
+                answer += line("CHANGE", cell, *a, *b, int(field), int(edges), int(a != b))
+                rows += 1
+                changed += a != b
+        answer += line("CHANGES", i, rows, changed)
+        data += line("SET", i-1, key, 8) + "CHANGES,A1:D1\n"
+        expected += line("OK", i) + answer + line("ERR", "VERSION", i) + answer
+    yield data, expected
+    yield ("IMPORT,1\n2,=A1\nSET,0,A1,3\nUNDO,1\nCHANGES,B1\nREDO,2\nCHANGES,B1\n",
+           "OK,0\nOK,1\nOK,2\nCHANGE,B1,N,3,N,2,0,0,1\nCHANGES,2,1,1\n"
+           "OK,3\nCHANGE,B1,N,2,N,3,0,0,1\nCHANGES,3,1,1\n")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 14), required=True)
     args = cli.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE, "recalc")
@@ -994,6 +1029,10 @@ def main():
     if args.through >= 12:
         paired_width(ir, args.engine)
         for case in twelfth():
+            count += compare(ir, args.engine, [case])
+            cases.append(case)
+    if args.through >= 13:
+        for case in thirteenth():
             count += compare(ir, args.engine, [case])
             cases.append(case)
     brand(args.engine)

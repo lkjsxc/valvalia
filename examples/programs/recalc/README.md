@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 12
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 13
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 13
 ```
 
 ## Records and cells
@@ -271,3 +271,14 @@ order. Two concrete, host-free par arms evaluate into separate fresh value
 maps. The live evaluator's boxed closure stays outside both arms. Grant
 threads=1 for ordered execution or threads=2 to permit overlap. Both
 widths are tested. Output does not establish concurrent execution.
+
+## What changed
+
+`CHANGES,PLAN!A1:A2` compares positions before and after the last successful
+transaction. One CHANGE per difference gives address, old tag and value,
+new tag and value, then three independent 0/1 flags for changed field
+spelling, direct dependencies and displayed typed value. The final CHANGES
+record reports revision, difference count and value-change count. An
+equal-valued rebind can change only dependencies. Unchanged recalculations
+remain visible in VISITS. A refusal preserves the report. A fresh import
+or portable load has no differences. Session replay restores them.

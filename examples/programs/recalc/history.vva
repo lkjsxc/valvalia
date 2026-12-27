@@ -100,6 +100,7 @@ fn restore(text: &str) -> Result<Book, String> {
 }
 
 fn publish(book: &mut Book, mut next: Book) {
+    next.changes = crate::difference::rebuild(book, &next);
     next.version = book.version + 1;
     std::mem::swap(&mut book.history, &mut next.history);
     *book = next;

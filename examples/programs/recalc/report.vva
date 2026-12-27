@@ -33,12 +33,6 @@ impl crate::evaluate::Clamp for Bounds {
     fn clamp(&self, n: i64) -> i64 { n.max(0).min(100) }
 }
 
-fn contains(rect: Rect, id: usize) -> bool {
-    if id < rect.first { return false; }
-    let offset = id - rect.first;
-    offset / crate::address::WIDTH < rect.height && offset % crate::address::WIDTH < rect.width
-}
-
 fn freeze(book: &Book, rect: Rect) -> Result<Region, String> {
     let mut dirty = crate::dirty::Dirty {
         queue: Vec::new(),
@@ -48,7 +42,7 @@ fn freeze(book: &Book, rect: Rect) -> Result<Region, String> {
         let id = rect.member(i);
         let Some(cell) = book.cell(id) else { continue };
         for dep in &cell.deps {
-            if !contains(rect, *dep) {
+            if !rect.contains(*dep) {
                 return Err(format!("EXTERNAL,{}", crate::address::name(&book.labels, *dep)));
             }
         }
@@ -120,7 +114,7 @@ pub fn paired(book: &Book, args: &[String], out: &mut String) -> Result<(), Stri
     let a = ranges::parse(&book.labels, &args[1]).ok_or(String::from("RECT"))?;
     let b = ranges::parse(&book.labels, &args[2]).ok_or(String::from("RECT"))?;
     for i in 0..a.len() {
-        if contains(b, a.member(i)) { return Err(String::from("OVERLAP")); }
+        if b.contains(a.member(i)) { return Err(String::from("OVERLAP")); }
     }
     let left = freeze(book, a)?;
     let right = freeze(book, b)?;

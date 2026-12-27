@@ -55,6 +55,7 @@ pub fn install(book: &mut Book, edits: Vec<Edit>) -> Result<(), String> {
     }
     if count > crate::book::CAPACITY { return Err(String::from("FULL")); }
     let dirty = dirty::affected(&book.reverse, &roots);
+    let baseline = crate::difference::capture(book, &dirty.queue);
     let replacing = |id: usize| dirty.marked.contains(id) && roots.contains(&id);
     let mut retired: Vec<Root> = Vec::new();
     for page in &mut book.pages {
@@ -65,6 +66,7 @@ pub fn install(book: &mut Book, edits: Vec<Edit>) -> Result<(), String> {
     }
     for root in &retired { assert!(book.store.get(root).is_none()); }
     book.recalculate(&dirty);
+    book.changes = crate::difference::compare(book, baseline);
     book.version += 1;
     Ok(())
 }
