@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 16
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 16
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 17
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 17
 ```
 
 ## Records and cells
@@ -326,3 +326,13 @@ quantity addresses and the typed quantity. For lookups executed directly
 in these quantities, SEARCH gives the numeric needle followed by the same
 ordered candidates as MATCHES or FAILED for a bad key column. The last
 record gives the workbook revision and group count.
+
+## Typed ranges
+
+`NAMEDSUM,PLAN,QTY` resolves QTY in PLAN on each read. A missing name or
+broken range returns NAME. The [subtotal reader](subtotal.vva) accepts
+a sparse range or one dense numeric column imported with
+`PREVIEW,2,,3` (1–512 fields in A1 order). Both return SUM, numeric
+count and checked i64 total. A blank total means there were no numbers.
+A text or error cell and the first overflowing addition give the address.
+PREVIEW leaves the book unchanged.

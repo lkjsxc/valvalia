@@ -1,0 +1,93 @@
+//! Read one numeric rectangle from the live cache or a dense import preview.
+use std::arena::Handle;
+use crate::address;
+use crate::book::Book;
+use crate::expression::Value;
+use crate::names::{self, Kind, Names};
+use crate::ranges::Rect;
+use crate::reader::{self, Quantity, Source};
+
+impl Quantity for Value {
+    fn quantity(self) -> Result<Option<i64>, ()> {
+        match self {
+            Value::Number(n) => Ok(Some(n)),
+            Value::Empty => Ok(None),
+            _ => Err(()),
+        }
+    }
+}
+
+impl Source for Book {
+    type Cell = Value;
+
+    fn at(&self, id: usize) -> Value { reader::fetch(self, id) }
+}
+
+impl Quantity for Option<i64> {
+    fn quantity(self) -> Result<Option<i64>, ()> { Ok(self) }
+}
+
+pub struct Imported {
+    pub values: Vec<Option<i64>>,
+}
+
+impl Source for Imported {
+    type Cell = Option<i64>;
+
+    fn at(&self, id: usize) -> Option<i64> { self.values[address::row(id)] }
+}
+
+pub struct Sum {
+    pub count: usize,
+    pub value: i64,
+}
+
+pub fn total<S: Source>(source: &S, labels: &[String], rect: Rect) -> Result<Sum, String> {
+    let mut sum = Sum { count: 0, value: 0 };
+    for i in 0..rect.len() {
+        let id = rect.member(i);
+        let cell: S::Cell = source.at(id);
+        let qty = cell.quantity().map_err(|_| format!("CELL,{}", address::name(labels, id)))?;
+        if let Some(n) = qty {
+            sum.value = sum.value.checked_add(n).ok_or(format!("OVERFLOW,{}", address::name(labels, id)))?;
+            sum.count += 1;
+        }
+    }
+    Ok(sum)
+}
+
+pub fn named<S: Source>(source: &S, labels: &[String], names: &Names,
+    owner: usize, key: Handle<Kind>) -> Result<Sum, String> {
+    let definition = names::lookup(&names.store, key);
+    let rect = names.resolve(labels, owner, &definition.word)?.ok_or(String::from("NAME"))?;
+    total(source, labels, rect)
+}
+
+fn preview(labels: &[String], fields: &[String]) -> Result<Sum, String> {
+    if fields.is_empty() || fields.len() > 512 { return Err(String::from("SHAPE")); }
+    let mut values = Vec::new();
+    for (i, field) in fields.iter().enumerate() {
+        if field.is_empty() {
+            values.push(None);
+        } else {
+            let n = field.parse::<i64>().map_err(|_| format!("CELL,A{}", i + 1))?;
+            values.push(Some(n));
+        }
+    }
+    total(&Imported { values }, labels, Rect { first: 0, width: 1, height: fields.len() })
+}
+
+pub fn run(book: &Book, args: &[String], out: &mut String) -> Result<(), String> {
+    let result = if args[0] == "PREVIEW" {
+        preview(&book.labels, &args[1..])?
+    } else {
+        let page = book.labels.iter().position(|label| *label == args[1]).ok_or(String::from("SHEET"))?;
+        let i = book.names.find(page, &args[2]).or_else(|| book.names.find(names::GLOBAL, &args[2]))
+            .ok_or(String::from("NAME"))?;
+        named(book, &book.labels, &book.names, page, book.names.keys[i])?
+    };
+    out.push_str(&format!("SUM,{},", result.count));
+    if result.count != 0 { out.push_str(&result.value.to_string()); }
+    out.push('\n');
+    Ok(())
+}

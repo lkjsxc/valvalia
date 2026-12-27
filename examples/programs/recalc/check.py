@@ -1165,10 +1165,69 @@ def adjacency(ir, engine):
         raise AssertionError("adjacent grouping escaped")
 
 
+def stage17():
+    data = ("IMPORT,3\n2\n\n3\nNAME,0,*,QTY,A1:A3\nNAME,1,*,ALIAS,@QTY\n"
+            "NAMEDSUM,PLAN,ALIAS\nPREVIEW,2,,3\nINSERT,2,ROW,A2\nSET,3,A2,-5\n"
+            "NAMEDSUM,PLAN,ALIAS\nPREVIEW,2,-5,,3\nDELETE,4,ROW,A1\nNAMEDSUM,PLAN,QTY\n"
+            "UNDO,5\nNAMEDSUM,PLAN,QTY\nSET,6,A2,text\nNAMEDSUM,PLAN,QTY\nVERIFY\n")
+    yield data, ("OK,0\nOK,1\nOK,2\nSUM,2,5\nSUM,2,5\nOK,3\nOK,4\nSUM,3,0\nSUM,3,0\n"
+                 "OK,5\nERR,NAME\nOK,6\nSUM,3,0\nOK,7\nERR,CELL,A2\nOK,7\n")
+    yield (f"PREVIEW,,\nPREVIEW,2,bad\nPREVIEW,{MAX},1,-1\nPREVIEW," + ",".join(["1"]*512)
+           + "\nPREVIEW," + ",".join(["1"]*513) + "\n",
+           "SUM,0,\nERR,CELL,A2\nERR,OVERFLOW,A2\nSUM,512,512\nERR,SHAPE\n")
+
+
+def subtotal_brand(ir, engine):
+    root = scratch("subtotal-brand")
+    main = root / "main.vva"
+    preamble = main.read_text().split("pub fn main(")[0]
+    probe = r"""
+pub fn main(mut out: Stdout) {
+    let mut one = book::new();
+    let mut two = book::new();
+    let own = one.names.store.insert(names::Definition {
+        scope: 0, word: String::from("QTY"), target: String::from("A1"),
+    });
+    one.names.keys.push(own);
+    let foreign = two.names.store.insert(names::Definition {
+        scope: 0, word: String::from("QTY"), target: String::from("A1"),
+    });
+    one.labels.push(String::from("AUX"));
+    one.pages.push(Vec::new());
+    for i in 0..3 {
+        one.insert(i * address::AREA, (i + 7).to_string(),
+            expression::literal(expression::Value::Number((i + 7) as i64)));
+    }
+    one.calculate();
+    let sum = subtotal::named(&one, &one.labels, &one.names, 0, own).unwrap();
+    out.write(sum.value.to_string().as_bytes());
+    let rect = ranges::parse(&one.labels, "A1").unwrap();
+    let plan = ranges::parse(&one.labels, "PLAN!A1").unwrap();
+    {
+        let (pair, aux) = one.pages.split_at_mut(2);
+        let a = views::rows(&pair[0], &one.labels[0], rect);
+        let b = views::rows(&pair[1], &one.labels[1], plan);
+        aux[0][0].raw.push_str("9");
+        let again = views::rows(&pair[0], &one.labels[0], rect);
+        out.write(aux[0][0].raw.as_bytes());
+        out.write(again[0].fields[0].as_bytes());
+        out.write(a[0].fields[0].as_bytes());
+        out.write(b[0].fields[0].as_bytes());
+    }
+    one.pages.clear();
+}
+"""
+    main.write_text(preamble + probe)
+    assert invoke("run", emit(root, "subtotal-twin"), "--engine", engine,
+                  "--grant", "out") == "799778"
+    main.write_text(preamble + probe.replace("one.names, 0, own", "one.names, 0, foreign"))
+    invoke("check", main, reject=True)
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 17), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 18), required=True)
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
@@ -1186,7 +1245,7 @@ def main():
             cases.extend(extra)
             batches.append(extra)
         generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth, fifteenth, stage16]
+                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17]
         for generate in generators[:max(0, args.through - 3)]:
             for case in generate():
                 cases.append(case)
@@ -1201,7 +1260,7 @@ def main():
         if args.through >= 8:
             named_brand(args.engine)
         for stage, control in [(2, mutation), (6, movement), (9, recovery),
-                               (10, peer_export), (12, paired_width), (16, adjacency)]:
+                               (10, peer_export), (12, paired_width), (16, adjacency), (17, subtotal_brand)]:
             if args.through >= stage:
                 control(ir, args.engine)
         brand(args.engine)
