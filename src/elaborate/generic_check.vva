@@ -2141,7 +2141,7 @@ impl super::Builder<'_, '_> {
         }
         if let Err(problem) = self.compiler.implementation_bounds(owner, &substitutions) {
             let name = self.compiler.source.functions[index].name.clone();
-            return Err(self.compiler.open_library_problem(owner, &substitutions, &problem, &name, span).unwrap_or(problem));
+            return Err(self.open_library_problem(expression, owner, &substitutions, &problem, &name, span).unwrap_or(problem));
         }
         if let Some(values) = self.lent_values(expression, index, target, base, span)? { return Ok(values); }
         self.source_method_with_application(

@@ -24,6 +24,37 @@ impl Infer<'_, '_, '_> {
         Ok(changed)
     }
 
+    /// Note a method call whose receiver holds a number or a closure parameter that
+    /// has no type yet, also behind a coercion that is still undecided. A later use
+    /// may give it one, which Rust does not know at the call.
+    pub(super) fn read_receiver(&mut self, expression: a::ExprId, receiver: Variable) {
+        self.method_receivers.push((expression, receiver));
+        let mut pending = vec![receiver];
+        let mut seen = std::collections::BTreeSet::<Variable>::new();
+        while let Some(variable) = pending.pop() {
+            let root = self.definition.root(variable);
+            if !seen.insert(root) { continue; }
+            if let Some(shape) = self.shape(root) { pending.extend_from_slice(&shape.children()); continue; }
+            let node = &self.definition.nodes[root];
+            if node.integer || node.float || node.parameter {
+                self.definition.late_receivers.insert(expression);
+                return;
+            }
+            for id in &self.coerced_by[root] {
+                if let Some(Obligation::Coercion { source, .. }) = &self.obligations[*id] { pending.push(*source); }
+            }
+        }
+    }
+
+    /// Every ordinary constraint is known. What is still open in a receiver now was
+    /// open at its call as well.
+    pub(super) fn late_receivers(&mut self) {
+        for index in 0..self.method_receivers.len() {
+            let (expression, receiver) = self.method_receivers[index];
+            if self.open_parts(receiver) != (0usize, 0usize) { self.definition.late_receivers.insert(expression); }
+        }
+    }
+
     /// The open numbers in a type, and its other open parts.
     fn open_parts(&self, value: Variable) -> (usize, usize) {
         let mut pending = vec![value];

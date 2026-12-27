@@ -60,6 +60,9 @@ A method is looked up while the literal in its receiver is open: with `impl S fo
 `W(1).score()` calls the method of `S` with a `usize`
 ([case](../tests/conformance/open_literals/method_receiver.vva)). The receiver form decides first, and two
 implementations of one trait [leave the default](../tests/conformance/open_literals/method_receiver_default.vva).
+If the receiver may get its type only after the call and that type lacks an operator of the method's bound, the call
+[is an error](../tests/conformance/open_literals/reject_late_receiver.vva); a type known at the call
+[leads on](../tests/conformance/open_literals/method_known_receiver.vva) to the next method.
 Inside generic code the one bound that a parameter declares for a trait types the literal:
 `V: FromIterator<u64>` makes the items collected into `V` u64
 ([case](../tests/conformance/open_literals/declared_bound.vva)); two bounds that
@@ -2273,7 +2276,8 @@ references, an implementation for `&T` whose bound `T` fails
 [leaves the call to the next one](../tests/conformance/method_forms/reference_unmet.vva). A reference meets
 [the bounds that the library gives it](../tests/conformance/method_forms/reference_library_bound.vva), such as
 `Display` and [the operators of numbers](../tests/conformance/method_forms/reference_operator.vva), which take
-[borrowed numbers and any shift count](../tests/conformance/operator_traits/borrowed_numbers.vva). Of several
+[borrowed numbers](../tests/conformance/operator_traits/borrowed_numbers.vva) and
+[any shift count, borrowed or not](../tests/conformance/operator_traits/borrowed_shifts.vva). Of several
 implementations that match a receiver, [the bounds on its parts](../tests/conformance/method_forms/bounds_choose.vva)
 can leave one. An implementation with an argument that nothing tells
 [still counts](../tests/conformance/method_forms/reject_open_argument.vva), also
@@ -2282,7 +2286,8 @@ has [many of the implementations](../tests/conformance/method_forms/library_boun
 An implementation of the program whose bound names a library trait gives way only where
 [Rust surely has no such implementation](../tests/conformance/method_forms/library_bound_known.vva), as for a bound that
 [names a type of the program](../tests/conformance/method_forms/library_bound_program_type.vva) or is
-[on `Borrow`](../tests/conformance/method_forms/library_bound_borrow.vva), which the library declares in full.
+[on `Borrow`](../tests/conformance/method_forms/library_bound_borrow.vva) or
+[an operator of numbers](../tests/conformance/method_forms/number_operator_missing.vva), which the library declares in full.
 Where only this library [lacks it](../tests/conformance/method_forms/reject_open_library_bound.vva), the call is an error, for
 [a blanket implementation](../tests/conformance/method_forms/reject_open_library_bound_blanket.vva) and
 [through a trait of the program](../tests/conformance/method_forms/reject_open_library_bound_nested.vva) alike, unless

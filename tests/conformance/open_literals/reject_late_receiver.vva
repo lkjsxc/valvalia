@@ -1,0 +1,14 @@
+// expect: reject E_TRAIT
+// Rust takes the first `pick` while x is a number without a type, which makes it a
+// u8. That it becomes a u16 below does not lead on to the second `pick`.
+use std::ops::Add;
+struct W<T> { v: T }
+trait Pick { fn pick(self) -> usize; }
+impl<T: Add<u8>> Pick for &W<T> { fn pick(self) -> usize { 1 } }
+impl<T> Pick for &&W<T> { fn pick(self) -> usize { 2 } }
+pub fn main() -> usize {
+    let x = 4;
+    let picked = (&W { v: &x }).pick();
+    let y: u16 = x;
+    picked
+}

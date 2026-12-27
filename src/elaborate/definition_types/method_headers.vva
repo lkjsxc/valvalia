@@ -298,10 +298,36 @@ impl Infer<'_, '_, '_> {
         let definition = &self.source.traits[owner];
         if !super::super::library_file(self.source, definition.span.file) { return false; }
         let name = self.source.declarations[declaration].name.as_str();
+        // The library declares every operator that Rust has for numbers.
+        if self.number_operator(path, argument) && path.args.iter().all(|written| self.number_type(index, *written)) { return false; }
         if !definition.generics.is_empty() {
             return !super::super::where_predicates::complete_trait(name) && !self.names_program_type(bound, argument, name);
         }
         self.undeclared(argument, name)
+    }
+
+    pub(super) fn number_operator(&self, path: &a::Path, argument: Variable) -> bool {
+        path.declaration.is_some_and(|declaration| self.source.declarations[declaration].name.starts_with("$std::ops::"))
+            && self.number(argument)
+    }
+
+    /// A number, bool or char, or a reference to one.
+    fn number(&self, argument: Variable) -> bool {
+        match self.shape(argument) {
+            Some(Shape::Ref(_, inner)) => self.number(inner),
+            Some(Shape::Atom(name)) => number_name(name.as_str()),
+            _ => false,
+        }
+    }
+
+    /// The same for a type that a bound of this implementation names.
+    fn number_type(&self, index: usize, written: a::TypeId) -> bool {
+        match &self.source.types[written].kind {
+            a::Type::Ref { inner, .. } => self.number_type(index, *inner),
+            a::Type::Path(path) => path.declaration.is_none() && path.qualification.is_none() && number_name(path.name.as_str())
+                && !self.source.impls[index].generics.iter().any(|parameter| parameter.name == path.name),
+            _ => false,
+        }
     }
 
     /// The same as the selector's test of this name, on what is known so far.

@@ -6343,7 +6343,7 @@ impl Builder<'_, '_> {
                                 self.complete_method_application(expression, index, method, &mut application);
                                 if let Err(problem) = self.compiler.implementation_bounds(index, &application) {
                                     if self.open_application(expression, index, &application) { open[tier] = true; }
-                                    if open_problem.is_none() { open_problem = self.compiler.open_library_problem(index, &application, &problem, name, span); }
+                                    if open_problem.is_none() { open_problem = self.open_library_problem(expression, index, &application, &problem, name, span); }
                                     prerequisite_problem.get_or_insert(problem);
                                     continue;
                                 }
@@ -6359,7 +6359,7 @@ impl Builder<'_, '_> {
                                     let fallback = methods::library_fallback(self.compiler.source, index, name);
                                     if let Err(problem) = self.compiler.implementation_bounds(index, &application) {
                                         if self.open_application(expression, index, &application) { open[tier] = true; }
-                                        if open_problem.is_none() { open_problem = self.compiler.open_library_problem(index, &application, &problem, name, span); }
+                                        if open_problem.is_none() { open_problem = self.open_library_problem(expression, index, &application, &problem, name, span); }
                                         let ordered = name == "cmp" && methods::standing_order(self.compiler.source, index, name).is_some();
                                         let problem = if ordered && problem.code == "E_TRAIT" {
                                             err(span, "E_TRAIT", &format!("cannot call cmp: {}", problem.message))

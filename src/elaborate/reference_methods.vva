@@ -307,7 +307,7 @@ impl Builder<'_, '_> {
             if !self.told(expression, base, index) && (!self.form_application(expression, index, method, &mut substitutions)
                 || self.compiler.implementation_bounds(index, &substitutions).is_err()
                     && !methods::keeps_name(self.compiler.source, index, name)
-                    && !self.compiler.open_library_bounds(index, &substitutions)) { continue; }
+                    && !self.compiler.open_library_bounds(index, &substitutions, self.inferred.late_receivers.contains(&expression))) { continue; }
             let own = methods::own_member(self.compiler.source, index, name)
                 || named && crate::generics::dyn_traits::own_implementation(self.compiler.source, &implementation);
             found.push(Applicable { form, inherent: own,
@@ -619,6 +619,13 @@ impl Builder<'_, '_> {
         self.shared_identity(expression, receiver, &TraitIdentity::Declared(joined))
     }
 
+    /// The error of this call if only the library fails the bounds of its method.
+    pub(super) fn open_library_problem(&mut self, expression: a::ExprId, index: usize, substitutions: &BTreeMap<String, usize>,
+        problem: &a::Diagnostic, name: &str, span: a::Span) -> Option<a::Diagnostic> {
+        let late = self.inferred.late_receivers.contains(&expression);
+        self.compiler.open_library_problem(index, substitutions, late, problem, name, span)
+    }
+
     /// The references between two types of a lookup, which starts anew behind a guard.
     fn crossed_references(&self, start: usize, base: usize) -> Vec<bool> {
         let mut references = Vec::new();
@@ -652,39 +659,6 @@ impl Builder<'_, '_> {
         let mut meant: Vec<super::generic_check::MethodWitness> = Vec::new();
         for witness in &earliest { if witness.identity.arguments() == identity.arguments() { meant.push(witness.clone()); } }
         if meant.is_empty() { earliest } else { meant }
-    }
-
-    /// Whether a blanket implementation fails for `&i32` only at an operator
-    /// that `i32` has. Rust's library has these operators for a reference to a
-    /// number and this one lacks them. Such a candidate stays, so that its bound
-    /// refuses the call: the next one would give another value than Rust.
-    fn lacks_only_operators(&mut self, index: usize, owner: usize, substitutions: &BTreeMap<String, usize>) -> bool {
-        let ir::TypeKind::Ref { inner, mutable: false } = self.compiler.types[owner].kind else { return false; };
-        if !matches!(self.compiler.types[inner].kind, ir::TypeKind::Int { .. } | ir::TypeKind::F32
-            | ir::TypeKind::F64 | ir::TypeKind::Bool) { return false; }
-        let implementation = self.compiler.source.impls[index].clone();
-        let Some(parameter) = crate::generics::blanket_parameter(self.compiler.source, &implementation) else { return false; };
-        let name = implementation.generics[parameter].name.clone();
-        let mut referent = substitutions.clone();
-        referent.insert(name.clone(), inner);
-        referent.insert("Self".to_string(), inner);
-        let mut required: Vec<(usize, a::TypeId, a::Span)> = Vec::new();
-        for declared in &implementation.generics {
-            let Some(ty) = substitutions.get(&declared.name).copied() else { continue; };
-            for bound in &declared.bounds { required.push((ty, *bound, declared.span)); }
-        }
-        for predicate in &implementation.predicates {
-            let Ok(ty) = self.compiler.resolve(predicate.target, substitutions) else { return false; };
-            for bound in &predicate.bounds { required.push((ty, *bound, predicate.span)); }
-        }
-        let mut lacking = false;
-        for (ty, bound, span) in required {
-            if self.compiler.check_where_bound(ty, bound, substitutions, span).is_ok() { continue; }
-            if ty != owner || !crate::generics::value_operator(self.compiler.source, bound)
-                || self.compiler.check_where_bound(inner, bound, &referent, span).is_err() { return false; }
-            lacking = true;
-        }
-        lacking
     }
 
     /// The trait method of the earliest receiver form, its rank, and why it cannot be
@@ -751,8 +725,8 @@ impl Builder<'_, '_> {
                     let mut applies = self.form_application(expression, index, method, &mut substitutions);
                     if applies && !universal {
                         if let Err(problem) = self.compiler.implementation_bounds(index, &substitutions) {
-                            unmet = self.compiler.open_library_problem(index, &substitutions, &problem, name, span);
-                            applies = unmet.is_some() || self.lacks_only_operators(index, owner, &substitutions);
+                            unmet = self.open_library_problem(expression, index, &substitutions, &problem, name, span);
+                            applies = unmet.is_some();
                         }
                     }
                     if !applies {

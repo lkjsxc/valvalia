@@ -124,6 +124,9 @@ pub(super) fn integer_name(name: &str) -> bool {
         "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "u128" | "i128" | "isize" | "usize"
     )
 }
+/// The types whose operators the library declares as completely as Rust does.
+pub(super) fn number_name(name: &str) -> bool { integer_name(name) || matches!(name, "f32" | "f64" | "bool" | "char") }
+
 /// Whether the expression is a number written without a type. Evaluating it
 /// has no effect, so its type may come from an operand written after it.
 pub(super) fn open_literal(source: &a::Program, expression: a::ExprId) -> bool {
@@ -197,6 +200,7 @@ pub(super) struct DefinitionTypes {
     method_applications: BTreeMap<a::ExprId, MethodApplication>,
     call_applications: BTreeMap<a::ExprId, CallApplication>,
     owner_calls: BTreeMap<a::ExprId, OwnerCall>,
+    late_receivers: BTreeSet<a::ExprId>,
     direct_iterators: BTreeSet<a::ExprId>,
     defaulted_indices: BTreeSet<a::ExprId>,
     operator_arguments: BTreeMap<a::ExprId, Variable>,
@@ -235,6 +239,8 @@ pub(super) struct Types {
     pub(super) method_applications: BTreeMap<a::ExprId, MethodApplication>,
     pub(super) call_applications: BTreeMap<a::ExprId, CallApplication>,
     pub(super) owner_calls: BTreeMap<a::ExprId, OwnerCall>,
+    /// The method calls whose receiver may have got a part of its type after them.
+    pub(super) late_receivers: BTreeSet<a::ExprId>,
     pub(super) direct_iterators: BTreeSet<a::ExprId>,
     pub(super) draining: BTreeSet<a::ExprId>,
     pub(super) defaulted_indices: BTreeSet<a::ExprId>,
@@ -299,6 +305,7 @@ impl DefinitionTypes {
         }
         result.direct_iterators = self.direct_iterators.clone();
         result.defaulted_indices = self.defaulted_indices.clone();
+        result.late_receivers = self.late_receivers.clone();
         result.once_closures = self.once_closures.clone();
         for (expression, v) in &self.expressions {
             let span = compiler.source.exprs[*expression].span;
@@ -715,6 +722,8 @@ struct Infer<'a, 'b, 'd> {
     /// By open type, the method calls on a value that it is a part of. The
     /// arguments of an unfinished one can still decide it.
     called_by: Vec<BTreeSet<usize>>,
+    /// Every method call read so far, and its receiver.
+    method_receivers: Vec<(a::ExprId, Variable)>,
     trait_headers: Vec<Recorded>,
     /// Bounds of selected implementations that were read to type a literal.
     literal_bounds_read: Vec<(usize, Variable, Vec<Variable>)>,
@@ -2902,6 +2911,7 @@ impl Infer<'_, '_, '_> {
                 if name == "clone" && types.is_empty() && arguments.is_empty() && self.implementations.clone_trait() {
                     self.check_open_clone(receiver, node.scope, span)?;
                 }
+                self.read_receiver(id, receiver);
                 let result = self.operation_type();
                 self.obligation(Obligation::Method {
                     expression: id,
@@ -4066,6 +4076,7 @@ impl Infer<'_, '_, '_> {
         }
         self.solve()?;
         self.settle_coercions()?;
+        self.late_receivers();
         while self.settle_equalities()? || self.settle_scalar_operands()? || self.settle_literal_receivers()? || self.settle_literal_methods()? { self.settle_coercions()?; }
         // Preserve the existing usize context for unresolved builtin indices.
         // A known nominal receiver keeps ordinary integer/trait inference.
@@ -4180,7 +4191,7 @@ fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
         projections: Vec::new(),
         projection_headers: Vec::new(),
         projection_bindings: BTreeMap::new(),
-        projected_by: Vec::new(), coerced_by: Vec::new(), called_by: Vec::new(),
+        projected_by: Vec::new(), coerced_by: Vec::new(), called_by: Vec::new(), method_receivers: Vec::new(),
         trait_headers: Vec::new(), literal_bounds_read: Vec::new(),
         declared_bounds: Vec::new(), own_bounds: (0usize, 0usize), lifetime_bounds: BTreeSet::new(),
         cloned_parameters: Vec::new(),
@@ -4201,6 +4212,7 @@ fn item(source: &a::Program, names: &crate::resolve::Resolver<'_>,
             method_applications: BTreeMap::new(),
             call_applications: BTreeMap::new(),
             owner_calls: BTreeMap::new(),
+            late_receivers: BTreeSet::new(),
             direct_iterators: BTreeSet::new(),
             defaulted_indices: BTreeSet::new(), operator_arguments: BTreeMap::new(), once_closures: BTreeSet::new(),
             closures: BTreeMap::new(), local_paths: Vec::new(), semantic_bindings: Vec::new(), dimension_equations: Vec::new(),
@@ -4366,7 +4378,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
             projections: Vec::new(),
             projection_headers: Vec::new(),
             projection_bindings: BTreeMap::new(),
-            projected_by: Vec::new(), coerced_by: Vec::new(), called_by: Vec::new(),
+            projected_by: Vec::new(), coerced_by: Vec::new(), called_by: Vec::new(), method_receivers: Vec::new(),
             trait_headers: Vec::new(), literal_bounds_read: Vec::new(),
             declared_bounds: Vec::new(), own_bounds: (0usize, 0usize), lifetime_bounds: BTreeSet::new(),
             cloned_parameters: Vec::new(),
@@ -4387,6 +4399,7 @@ pub(super) fn assert_reference_capture_deferred(source: &a::Program, index: usiz
                 method_applications: BTreeMap::new(),
                 call_applications: BTreeMap::new(),
                 owner_calls: BTreeMap::new(),
+                late_receivers: BTreeSet::new(),
                 direct_iterators: BTreeSet::new(),
                 defaulted_indices: BTreeSet::new(), operator_arguments: BTreeMap::new(), once_closures: BTreeSet::new(),
                 closures: BTreeMap::new(),
