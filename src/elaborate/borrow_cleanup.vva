@@ -196,7 +196,7 @@ impl Builder<'_, '_> {
             if let Some(held) = ties.get(dst) {
                 let mut sources = Vec::new();
                 for local in held { sources.push(Source::Storage(ir::Place::local(*local))); }
-                flows.push(Flow { target: ir::Place::local(*dst), sources });
+                flows.push(Flow { target: ir::Place::local(*dst), sources, wider: Vec::new() });
             }
         }
         flows
