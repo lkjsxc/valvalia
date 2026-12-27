@@ -43,11 +43,7 @@ impl Infer<'_, '_, '_> {
         let Some(declaration) = path.declaration else { return Ok(None); };
         let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(None); };
         let implemented = match shape {
-            Shape::Vec(_) | Shape::Nominal(_, _) => {
-                let head = self.shape_head(base);
-                let head = match &head { Some(head) => Some(head.as_str()), None => None };
-                !self.implementations.trait_candidates_by_head(owner, head).is_empty()
-            }
+            Shape::Vec(_) | Shape::Nominal(_, _) => self.may_implement(owner, base)?,
             Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _) => {
                 let mut declared = false;
                 for Recorded { receiver: target, declaration: header, .. } in &self.trait_headers {
