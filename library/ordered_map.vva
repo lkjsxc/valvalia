@@ -458,15 +458,21 @@ impl<IR: Ord, V> BTreeMap<IR, V> {
         RangeMut { inner: IterMut { map: self, next, end, backward: false } }
     }
     /// Moves every entry out of `other`; its values replace those of equal keys.
-    /// As in Rust, the keys that are left over drop after the old values, last one first.
+    /// As in Rust, a refused key drops right after the old value, but the first key of
+    /// `other` drops after everything else.
     pub fn append(&mut self, other: &mut Self) {
         let taken = std::mem::replace(other, BTreeMap::new());
         if self.count == 0 { *self = taken; return; }
-        let mut refused: Vec<IR> = Vec::new();
+        let mut first = true;
+        let mut held: Option<IR> = Option::None;
         for (key, value) in taken {
-            if let Option::Some((key, _old)) = self.exchange(key, value) { refused.push(key); }
+            if let Option::Some((key, old)) = self.exchange(key, value) {
+                drop(old);
+                if first { held = Option::Some(key); }
+            }
+            first = false;
         }
-        while let Option::Some(_) = refused.pop() {}
+        drop(held);
     }
     /// Moves the entries at and after the key into a new map.
     pub fn split_off<Q: Ord + ?Sized>(&mut self, key: &Q) -> Self where IR: Borrow<Q> {
