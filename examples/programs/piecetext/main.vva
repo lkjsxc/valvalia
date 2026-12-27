@@ -1,3 +1,4 @@
+mod alternatives;
 mod ordered;
 mod lookup;
 mod runs;
@@ -57,7 +58,10 @@ pub fn main(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mu
             if i == 256 { out.write(b"err limit\n"); return; }
             let words: Vec<&str> = line.split_ascii_whitespace().collect();
             if words.is_empty() { out.write(b"err empty\n"); continue; }
-            let reply = match session.request(&mut space, &mut source, &mut dest, &words) {
+            let result = if words[0] == "alternatives" && words.len() == 5 {
+                threads.run(|| alternatives::inspect(&space, &words))
+            } else { session.request(&mut space, &mut source, &mut dest, &words) };
+            let reply = match result {
                 Ok(value) => format!("ok {value}\n"),
                 Err(fault) => format!("err {} {} {}\n", words[0], fault.reason, fault.at),
             };
@@ -122,7 +126,10 @@ pub fn live(mut source: ReadDirectory, mut dest: Directory, mut input: Stdin, mu
             line = Vec::new();
             let words: Vec<&str> = text.split_ascii_whitespace().collect();
             if words.is_empty() { out.write(b"err empty\n"); continue; }
-            let reply = match session.request(&mut space, &mut source, &mut dest, &words) {
+            let result = if words[0] == "alternatives" && words.len() == 5 {
+                threads.run(|| alternatives::inspect(&space, &words))
+            } else { session.request(&mut space, &mut source, &mut dest, &words) };
+            let reply = match result {
                 Ok(value) => format!("ok {value}\n"),
                 Err(fault) => format!("err {} {} {}\n", words[0], fault.reason, fault.at),
             };

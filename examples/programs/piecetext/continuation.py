@@ -189,3 +189,65 @@ def conversion(suite, tree):
         doc.travel()
         f.update(i)
     f.run(suite)
+
+
+def alternatives(suite, tree):
+    import subprocess
+    import time
+    from check import invoke
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        root = Path(folder)
+        bad = root / "overlap.vva"
+        bad.write_bytes((HERE / "overlap.txt").read_bytes())
+        diagnostic = invoke("check", bad, success=False)
+        assert "overlap.vva:4:36: E_BORROW slots conflicts with exclusive borrow" in diagnostic, diagnostic
+        before = b"".join(f"L{i}\n".encode() for i in range(56))
+        f = Family(tree, {"a": before.decode()})
+        f.open("a")
+        answers = []
+        for choice in ("α", "😀"):
+            doc = f.docs[1]
+            doc.batch([(0, 2, choice)])
+            f.update(1)
+            after = doc.text.encode()
+            answers.append(describe(before, after, git_ranges(root, before, after)))
+            doc.travel()
+            f.update(1)
+        f.check("alternatives 1 4 1 2", " / ".join(answers + ["1"]))
+        f.check("alternatives 1 4 2 2", " / ".join([answers[1], answers[1], "0"]))
+        for width in (1, 2):
+            f.run(suite, width)
+        if suite.engine == "native":
+            dest = root / "dest"
+            dest.mkdir()
+            (root / "a").write_bytes(before)
+            binary = root / "parallel"
+            invoke("build", suite.ir, "-o", binary, "--grant", f"source={root}",
+                   "--grant", f"dest={dest}", "--grant", "input", "--grant", "out",
+                   "--grant", "threads=2")
+            # Repeat only bounded plan reads to make the child observable.
+            cmds = f.commands[:11] + [f.commands[11]] * 36
+            expected = f.expected[:10] + [f.expected[10]] * 36
+            with (root / "reply").open("wb") as output, subprocess.Popen(
+                    [binary], stdin=subprocess.PIPE, stdout=output) as proc:
+                try:
+                    proc.stdin.write(script(cmds))
+                    proc.stdin.close()
+                    deadline = time.monotonic() + 30
+                    peak = 0
+                    while proc.poll() is None:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("bounded alternatives")
+                        try:
+                            peak = max(peak, len(list(Path(f"/proc/{proc.pid}/task").iterdir())))
+                        except FileNotFoundError:
+                            pass
+                        time.sleep(0.0001)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                    proc.wait()
+            assert proc.returncode == 0
+            assert (root / "reply").read_text().splitlines() == expected
+            print("native task peak", peak, "36 replies checked")
+            assert peak >= 2, "second native task not observed"
