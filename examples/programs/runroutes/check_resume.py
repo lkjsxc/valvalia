@@ -324,3 +324,30 @@ def threads(c, engine):
         print(text[:500], flush=True)
         assert bad.returncode and "planner.vva:" in text and "E_BORROW" in text, text
         c.mark("overlap")
+
+
+def seal(c, engine):
+    import subprocess
+    ir = c.emit(c.HERE, function="download")
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp)
+        c.generation(root, 2, sample(2))
+        c.publish(root, 2)
+        with c.server(ir, engine, root, download=True) as port:
+            c.verify(get(c, port, LOG+"?generation=2", []), expected(2, b"\x02\0\xff"))
+            c.mark("allowed")
+            c.verify(get(c, port, LOG+"?generation=1", []), expected(1, b"", 404))
+            c.mark("expired")
+        line = "let tag = selected.tag();"
+        mistake = 'let fake = crate::selected::Selected { generation: selected.number(), validator: String::from("\\"1/r7/6c6f67\\"") }; let tag = fake.tag();'
+        copy = variant(c, root, "ranges.vva", line, mistake)
+        position = (copy/"ranges.vva").read_text().split(mistake)[0].count("\n")+1
+        result = subprocess.run([c.COMPILER, "check", copy/"main.vva", "--entry", "download", "--no-store"],
+                                capture_output=True, timeout=120)
+        error = result.stderr.decode()
+        print(error[:500], flush=True)
+        reason = ("only the defining unit may access a sealed representation through a declared member "
+                  "of selected::Selected in ranges::artifact")
+        assert result.returncode and error.splitlines()[0] == f"{copy}/ranges.vva:{position}:16: E_SEAL {reason}"
+        assert all("E_BLOCKED" in line for line in error.splitlines()[1:])
+        c.mark("splice")

@@ -82,14 +82,10 @@ pub struct Transfer {
     range: String,
 }
 
-pub fn artifact(pending: &mut Option<Transfer>, conditions: &Conditions, id: usize, run: &str, name: &str,
+pub fn artifact(pending: &mut Option<Transfer>, conditions: &Conditions,
+    selected: crate::selected::Selected,
     bytes: Vec<u8>, head: bool) -> Vec<u8> {
-    // ASCII-safe exact object identity, scoped to one immutable archive.
-    let mut tag = format!("\"{id}/{run}/");
-    for byte in name.bytes() {
-        tag.push_str(&format!("{byte:02x}"));
-    }
-    tag.push('"');
+    let tag = selected.tag();
     let mut fields = format!("ETag: {tag}\r\nAccept-Ranges: bytes\r\n");
     if let Some(value) = conditions.validator {
         let weak = value.strip_prefix("W/").unwrap_or(value);

@@ -547,3 +547,9 @@ Both arms read one view and write separate slots. The Linux check samples
 the native child's tasks under /proc and requires a second task during at
 least one width-two plan. Scheduling fallback or missing the sample fails
 that check. The interpreter supplies serial reference semantics.
+
+Checkpoint 35 seals the [selected generation and strong tag](selected.vva).
+The constructor accepts retained generations only. The response helper
+can consume the tag and the cache can query the number. A helper building
+a pair with an unrelated tag fails the representation check even when
+the fields are declared public. The seal alone does not verify file bytes.

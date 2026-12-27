@@ -1,0 +1,23 @@
+//! The tag and cache generation must come from the same retained view.
+use crate::generations::{Store, Expired};
+
+pub sealed struct Selected {
+    pub generation: usize,
+    pub validator: String,
+}
+
+impl Selected {
+    pub fn select(store: &Store, id: usize, run: &str, name: &str) -> Result<Self, Expired> {
+        let view = store.require(id)?;
+        let generation = view.number;
+        let mut validator = format!("\"{generation}/{run}/");
+        for byte in name.bytes() {
+            validator.push_str(&format!("{byte:02x}"));
+        }
+        validator.push('"');
+        Ok(Selected { generation, validator })
+    }
+
+    pub fn number(&self) -> usize { self.generation }
+    pub fn tag(self) -> String { self.validator }
+}

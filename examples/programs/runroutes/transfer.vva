@@ -20,10 +20,23 @@ impl From<generations::Expired> for RequestError {
     fn from(_: generations::Expired) -> Self { RequestError::Missing }
 }
 
-fn conditions<'a>(text: &'a str, store: &Store, query: &str, head: bool)
+impl RequestError {
+    fn response(self) -> Vec<u8> {
+        match self {
+            RequestError::Syntax => ranges::error("400 Bad Request"),
+            RequestError::Missing => ranges::error("404 Not Found"),
+        }
+    }
+}
+
+fn select(store: &Store, id: usize, run: &str, name: &str)
+    -> Result<crate::selected::Selected, RequestError> {
+    Ok(crate::selected::Selected::select(store, id, run, name)?)
+}
+
+fn conditions<'a>(text: &'a str, head: bool)
     -> Result<ranges::Conditions<'a>, RequestError> {
     let parsed = ranges::parse(text, head)?;
-    if let Some(id) = admission::pin(query) { store.require(id)?; }
     Ok(parsed)
 }
 
@@ -43,10 +56,9 @@ impl Server {
             return ranges::error("400 Bad Request");
         };
         let Ok(text) = std::str::from_utf8(bytes) else { return ranges::error("400 Bad Request"); };
-        let conditions = match conditions(text, &self.store, &request.query, request.head) {
+        let conditions = match conditions(text, request.head) {
             Ok(value) => value,
-            Err(RequestError::Syntax) => return ranges::error("400 Bad Request"),
-            Err(RequestError::Missing) => return ranges::error("404 Not Found"),
+            Err(error) => return error.response(),
         };
         if request.body != 0usize { return ranges::error("400 Bad Request"); }
         if request.raw_path == "/events" && request.method == "GET" {
@@ -70,13 +82,18 @@ impl Server {
             return ranges::error("400 Bad Request");
         };
         let current = self.store.current.number;
+        let mut selected = None;
         if matches!(hit.route.id, Action::Artifact) {
+            let id = admission::pin(&request.query).unwrap_or(current);
             if let Some(cursor) = &request.last_event_id {
-                let id = admission::pin(&request.query).unwrap_or(current);
                 if crate::names::number(cursor) != Some(id) {
                     return ranges::error("409 Conflict");
                 }
             }
+            selected = match select(&self.store, id, hit.captures[0usize], hit.captures[1usize]) {
+                Ok(pair) => Some(pair),
+                Err(error) => return error.response(),
+            };
         }
         let answer = match hit.route.id {
             Action::Cache => {
@@ -101,14 +118,14 @@ impl Server {
         };
         match answer {
             Answer::Bytes(mut data) => {
-                let id = admission::pin(&request.query).unwrap_or(current);
+                let pair = selected.unwrap();
+                let id = pair.number();
                 if !request.head && id == current {
                     if let Some(cache) = self.cache.as_mut() {
                         data = cache.retrieve(id, hit.captures[0usize], hit.captures[1usize], data);
                     }
                 }
-                ranges::artifact(pending, &conditions, id, hit.captures[0usize], hit.captures[1usize],
-                    data, request.head)
+                ranges::artifact(pending, &conditions, pair, data, request.head)
             }
             Answer::Json(text) => ranges::message("200 OK", "Content-Type: application/json\r\n",
                 text.as_bytes(), request.head),
