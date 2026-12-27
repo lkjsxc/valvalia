@@ -36,3 +36,72 @@ def transfers(target, run):
         compare(run(root, ["audit"]), audit)
         assert dest.read_text() == text and source.read_text() == foreign
         print("partial import remapped 2 of 3 attempts, 5 refusals and fresh replay")
+
+
+def rebuild(here, target, compiler, emit, engine, timeout, invoke):
+    from contextlib import closing
+    import sqlite3
+    from journal_check import session
+    from sync_check import fixture, resolve, REOPEN
+
+    with TemporaryDirectory(dir=target) as tmp, closing(sqlite3.connect(":memory:")) as db:
+        root = Path(tmp)
+        (root / "pack").write_text(SOURCE)
+        compare(invoke(root, ["begin"]), ["open 11"])
+        db.execute("CREATE TABLE runs(id, loads, turns, energy)")
+        campaigns = []
+        clean = emit(here, "duo.vva")
+        faulty = fixture(here, root, emit)
+        for slot, fault in enumerate(["file", "directory"], 1):
+            key, a, b = RUNS[slot-1]
+            initial = levels()[key][2]
+            before = trace(initial, decode(a[:-1], b[:-1]))[0]
+            after, rows = trace(initial, decode(a, b))
+            assert after.status == 1
+            db.execute("insert into runs values(?,?,?,?)",
+                       (slot, after.delivered, after.time, after.energy()))
+            pending = f"1 1 {a[:-1]} {b[:-1]} {before.record()} 4"
+            done = f"1 0 {a} {b} {after.record()} 5"
+            head = f"turn1 11 {len(SOURCE)}\n{SOURCE}\npending "
+            old = head + "6 12 0 " + pending + "\n"
+            new = head + "12 12 0 " + done + "\n"
+            links = root / fault
+            links.mkdir()
+            (links / "pack").write_text(SOURCE)
+            turn = links / "turn"
+            turn.write_text(old)
+            request = f"resolve 1 4 {a} {b}"
+            (links / fault).touch()
+            reason = "sync 0" if fault == "file" else "uncertain 1"
+            got = resolve(links, compiler, faulty, engine, timeout, pending, request)
+            assert got == ([], f"E resolve 0 save {reason} 1 4\n"), got
+            (links / fault).unlink()
+            assert turn.read_text() == (old if slot == 1 else new)
+            start = pending if slot == 1 else done
+            got = session(links, compiler, clean, engine, timeout,
+                          [REOPEN, (1, request), (0, "confirm"), (0, "submit 1")])
+            compare(got, [start, "resolved " + done, rows[-1], f"record 1 11 {a} {b}", "closed"])
+            assert turn.read_text() == new
+            source = root / f"source{slot}"
+            source.mkdir()
+            (source / "pack").write_text(SOURCE)
+            content = saved([(key, a, b)])[0]
+            compare(invoke(source, ["begin", got[-2]]), ["open 11", *content.splitlines()[-2:]])
+            campaigns.append((source / "campaign").read_text())
+            assert campaigns[-1] == content
+            (root / "guest.campaign").write_text(content)
+            compare(invoke(root, [f"rebuild {slot} 1"]), [f"rebuilt {slot}"])
+        sql = ("select rank() over(order by loads desc, turns, energy desc), * "
+               "from runs order by 1,id")
+        ranks = db.execute(sql).fetchall()
+        assert [r[0] for r in ranks] == [1, 1] and campaigns[0] != campaigns[1]
+        expected = ["league 2"] + [f"rank {i} {j} 11 1 Q {d} {t} {e}" for i,j,d,t,e in ranks]
+        compare(invoke(root, ["league"]), expected)
+        league = root / "campaign"
+        identity = league.stat().st_ino
+        for slot in (2, 1):
+            (root / "guest.campaign").write_text(campaigns[slot-1])
+            compare(invoke(root, [f"rebuild {slot} 1", f"rebuild {3-slot} 1", "league"]),
+                    [f"duplicate {slot}", "E rebuild 1 conflict", *expected])
+            assert league.stat().st_ino == identity and league.read_text() == saved(RUNS[:2])[0]
+        print("two sync recoveries, two campaigns, SQLite ranks 1 1 before and after both duplicates")

@@ -43,3 +43,32 @@ pub fn command(destination: &pack::Pack, store: &mut Directory, row: &[&str]) ->
     storage::replace(store, "campaign", &history::encode(destination, &saved))?;
     Ok(reply)
 }
+
+// A rebuild binds each source attempt to a caller-selected immutable slot.
+// Two different tracks may earn the same score without being duplicates.
+pub fn rebuild(pack: &pack::Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
+    crate::fields::arity(row, 3)?;
+    let slot = number(row, 1, 32)?;
+    let pick = number(row, 2, 32)?;
+    let guest = history::load_file(pack, store, "guest.campaign")?;
+    let source = history::find(&guest, pick)?;
+    if source.log.state.status != crate::objectives::WON {
+        return Err(bad("rebuild", 2, "unfinished"));
+    }
+    let mut league = history::load(pack, store)?;
+    let orders = tracks::encode(&source.log.pairs);
+    if slot <= league.rows.len() {
+        let prior = history::find(&league, slot)?;
+        if prior.level != source.level || tracks::encode(&prior.log.pairs) != orders {
+            return Err(bad("rebuild", 1, "conflict"));
+        }
+        // An earlier publication may have lost its final sync or reply.
+        storage::io(store.sync(), "uncertain")?;
+        return Ok(format!("duplicate {}", slot));
+    }
+    let line = format!("record {} {} {}", slot, source.level, orders);
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    history::admit(pack, &mut league, &fields)?;
+    storage::replace(store, "campaign", &history::encode(pack, &league))?;
+    Ok(format!("rebuilt {}", slot))
+}

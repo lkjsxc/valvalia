@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 35` with `--stage N`. Each stage includes the three frozen
+replace `--through 36` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 35
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 36
 done
 ```
 
@@ -634,3 +634,26 @@ status only on an exact match, with no new pending action. A changed
 prefix or either changed last order fails with conflict. Stage 35 drops
 a successful retry's reply and checks five reconnects against the same
 inode, exact journal bytes, receipt and charge.
+
+### Rebuilding a league
+
+Start a new season with `begin`. In the store place a stable copy of a
+recovered season as `guest.campaign`, made with the same pack. Use
+`rebuild slot attempt` to replay a win into the next local slot (1–32).
+Keep the same slot on retry. A matching level and both identical tracks
+return duplicate after directory sync. A different history in that slot
+conflicts, even at the same score. Keep the source-to-slot mapping
+outside the store. Stage 36 recovers two final turns after different
+sync errors, confirms both, creates their campaigns and checks league
+ranks before and after duplicate imports with SQLite.
+
+Run the complete recovery demonstration using local temporary stores and
+Unix peers under `target/caverelay`. The driver supplies the entry grants
+listed above, including a private writable directory for each session.
+The pack and both tracks come from the checked fixtures and Python oracle.
+
+```sh
+for engine in interpreter native; do
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --stage 36
+done
+```
