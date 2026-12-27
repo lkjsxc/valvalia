@@ -1,0 +1,73 @@
+//! Translated from mini-redis src/db.rs (MIT, see LICENSE).
+use std::collections::{BTreeSet, HashMap};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Policy {
+    Eager,
+    Lazy,
+    // Deliberately wrong policies for the bounded search.
+    Stale,
+    InsertFirst,
+}
+
+struct Entry {
+    data: Vec<u8>,
+    expires: Option<usize>,
+    generation: usize,
+}
+
+pub struct Db {
+    entries: HashMap<String, Entry>,
+    // Generation zero gives exactly the upstream (deadline, key) identity.
+    timers: BTreeSet<(usize, String, usize)>,
+    generation: usize,
+    policy: Policy,
+}
+
+impl Db {
+    pub fn new(policy: Policy) -> Db {
+        Db { entries: HashMap::new(), timers: BTreeSet::new(), generation: 0, policy }
+    }
+
+    pub fn get(&self, key: &str) -> Option<&[u8]> {
+        self.entries.get(key).map(|entry| entry.data.as_slice())
+    }
+
+    pub fn set(&mut self, key: String, data: Vec<u8>, expires: Option<usize>) {
+        if self.policy == Policy::Lazy || self.policy == Policy::Stale {
+            self.generation += 1;
+        }
+        let generation = self.generation;
+        let old = self.entries.insert(key.clone(), Entry { data, expires, generation });
+        if self.policy == Policy::InsertFirst {
+            if let Some(when) = expires { self.timers.insert((when, key.clone(), generation)); }
+        }
+        if generation == 0 {
+            if let Some(previous) = old {
+                if let Some(when) = previous.expires {
+                    self.timers.remove(&(when, key.clone(), generation));
+                }
+            }
+        }
+        if self.policy != Policy::InsertFirst {
+            if let Some(when) = expires { self.timers.insert((when, key, generation)); }
+        }
+    }
+
+    pub fn next_expiration(&self) -> Option<usize> {
+        self.timers.first().map(|timer| timer.0)
+    }
+
+    pub fn purge(&mut self, now: usize) {
+        while let Some(when) = self.next_expiration() {
+            if when > now { break; }
+            let (_, key, generation) = self.timers.pop_first().unwrap();
+            if self.policy == Policy::Lazy {
+                if self.entries.get(&key).map(|entry| entry.generation) != Some(generation) {
+                    continue;
+                }
+            }
+            self.entries.remove(&key);
+        }
+    }
+}
