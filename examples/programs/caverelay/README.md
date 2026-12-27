@@ -550,14 +550,14 @@ to new local numbers. Stage 24 uses [another pack](fixtures/guest.pack)
 to test remapping, mismatched terrain and late refusal.
 
 Run every stage on both engines from the repository root. For a focused check
-replace `--through 27` with `--stage N`. Each stage includes the three frozen
+replace `--through 28` with `--stage N`. Each stage includes the three frozen
 rescue cases `rescue/no-mission`, `rescue/demo-start` and `rescue/limit40`
 plus its own groups and controls. Stage 25 checks exact inventories and
 deliberately omits journal to verify that accounting rejects the run.
 
 ```sh
 for engine in interpreter native; do
-  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 27
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B examples/programs/caverelay/check.py "$engine" --through 28
 done
 ```
 
@@ -576,3 +576,14 @@ Stage 27 cuts the second turn before delivery using a direct return
 conditional on the borrowed order row. The unconditional substitution
 still causes E_BORROW at the earlier shared read. Both the cut and the
 normal path must reopen the same turn and return the same receipt.
+
+### Ties across pages
+
+Season `league offset count` accepts 0–32 for each argument and keeps the
+whole league size in its header. Equal scores share a competition rank
+and retain source order. Stage 28 exports nine attempts, runs a winning
+rows query through Row Query at `394a50339cc6136dc472e6f3316dfa807c227b21`
+and compares both consumers with SQLite on one-row pages. The checker
+archives the peer, LICENSE and NOTICE locally, adds a [second entry](fixtures/query_rank.vva)
+with only a read grant on the export and stdout, and verifies the shared
+[ranking module](ranked.vva) byte for byte. The earlier peer pin stays in use.
