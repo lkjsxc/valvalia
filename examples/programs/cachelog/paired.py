@@ -27,4 +27,4 @@ def paired(suite):
         for i in [1, 32, 63]:
             corrupted = sample(64)[:-4].replace(b"k%02d" % i, b"k%02d" % (i - 1))
             verify(seal(corrupted), mode, width, b"order")
-    suite.passed("serial and Threads 1/2 exact snapshots, 32/33/64/65 rows and duplicates at both arms and seam")
+    suite.passed("18.pair", "serial and Threads 1/2 exact snapshots, 32/33/64/65 rows and duplicates at both arms and seam")

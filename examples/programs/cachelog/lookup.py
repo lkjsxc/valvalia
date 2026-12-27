@@ -64,4 +64,4 @@ def lookup(suite):
             status(conn, 3, 3)
         writer.ask(reply, *op)
         status(writer, 3, 3)
-    suite.passed("stream-bound receipt lookup, binary client 32/33, regression refusal and restart")
+    suite.passed("26.lookup", "stream-bound receipt lookup, binary client 32/33, regression refusal and restart")

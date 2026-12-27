@@ -1,6 +1,7 @@
 """Independent wire and storage oracles for Cache Log. Run from the repo root."""
 import argparse
 import contextlib
+from functools import cached_property
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -110,11 +111,28 @@ class Suite:
         self.engine = engine
         self.compiler = os.environ["VALVALIA_COMPILER"]
         self.count = 0
-        self.writer = self.emit(HERE / "main.vva", "writer")
+        self.seen = set()
+
+    @cached_property
+    def writer(self):
+        return self.emit(HERE / "main.vva", "writer")
+
+    @cached_property
+    def follower(self):
+        return self.emit(HERE / "follower.vva", "follower")
+
+    @cached_property
+    def cut_writer(self):
+        from cuts import instrument
+        return instrument(self, writer_only=True)
+
+    @cached_property
+    def carry(self):
+        work = self.work
         archive = work / "carry.tar"
         run("git", "archive", "-o", archive, PIN, CARRY, "LICENSE", "NOTICE")
         run("tar", "-xf", archive, "-C", work)
-        self.carry = self.emit(work / CARRY / "main.vva", "carry")
+        return self.emit(work / CARRY / "main.vva", "carry")
 
     def emit(self, source, name):
         path = self.work / (name + ".vvair")
@@ -189,9 +207,12 @@ class Suite:
                    "--grant", "out", "--grant", "err", "--grant", "status",
                    "--", *args, data=data)
 
-    def passed(self, name):
+    def passed(self, case, name):
+        if case in self.seen:
+            raise AssertionError(f"duplicate {case}")
+        self.seen.add(case)
         self.count += 1
-        print("PASS", name, flush=True)
+        print("PASS", case, name, flush=True)
 
 
 def quota(root, peers=8, batch=8, window=8192):
@@ -206,7 +227,7 @@ def local(suite):
         data = manifest(rows)
         same(suite.invoke(port, "restore", data=data), b"")
         same(suite.invoke(port, "capture", "d", "c", "b", "a"), data)
-        suite.passed("pinned Cache Carry v1 round trip")
+        suite.passed("1.carry", "pinned Cache Carry v1 round trip")
         with client(port) as a, client(port) as b, client(port) as c, client(port) as d:
             frame = request(b"SET", b"n", b"-2")
             a.sock.sendall(frame[:-1])
@@ -224,7 +245,7 @@ def local(suite):
                 same(extra.reader.read(1), b"")
             for key, value in rows.items():
                 d.get(key, value)
-        suite.passed("four peers, partial array, 21 queued operations")
+        suite.passed("1.pipeline", "four peers, partial array, 21 queued operations")
         with client(port) as a:
             for value in (b"9223372036854775807", b"-9223372036854775809",
                           b"\x00", b"1 ", b"", b"3.5"):
@@ -244,7 +265,7 @@ def local(suite):
             a.ask(b"-ERR full\r\n", b"INCR", b"missing")
             a.ask(b"-ERR full\r\n", b"SET", b"missing", b"x")
             a.ask(OK, b"SET", b"n", b"9")
-        suite.passed("capacity, bad requests and checked i64 boundaries")
+        suite.passed("1.capacity", "capacity, bad requests and checked i64 boundaries")
         for invalid in [b"*0\r\n", b"*x", request(b"SET", b"n", b"0")[:-2] + b"xx",
                         request(b"SET", b"n", b"x" * 4097), request(b"GET", b"x" * 65)]:
             with client(port) as a:
@@ -252,7 +273,7 @@ def local(suite):
                 a.expect(b"-ERR frame\r\n")
         with client(port) as a:
             a.get(b"n", b"9")
-        suite.passed("framing errors isolate the sender")
+        suite.passed("1.framing", "framing errors isolate the sender")
 
 
 def seal(data):
@@ -298,15 +319,20 @@ def parse_log(data, base=0, initial=None):
     return state
 
 
-def controls(suite):
+def lengths(suite):
     good = HERE / "hole.vva"
     same(run(*suite.command(good), "--grant", "out"), b"\0\0\0\x04INCR")
+    suite.passed("2.length", "settled length")
     bad = suite.work / "open.vva"
     bad.write_text(good.read_text().replace("hole.give_up(packet); ", ""))
     result = subprocess.run([suite.compiler, "check", bad], capture_output=True, timeout=TIMEOUT)
     if not result.returncode or b":3:17: E_OBLIGATION cannot drop hole" not in result.stderr:
         raise AssertionError(result)
-    suite.passed("settled length and 3:17 E_OBLIGATION")
+    suite.passed("2.unsettled", "3:17 E_OBLIGATION")
+
+
+def controls(suite):
+    lengths(suite)
     root = suite.fresh()
     seen = run(*suite.command(HERE / "refill.vva"), "--grant", f"store={root}", "--grant", "out")
     same(seen, b"ax\0yb!cnew+OK\r\n:8\r\n$1\r\n8\r\n")
@@ -314,7 +340,7 @@ def controls(suite):
     same((root / "tail").read_bytes(), frame(1, 1, b"a", b"x\0y")
          + once_frame(2, request(b"ONCE", b"A", b"1", b"SET", b"n", b"7"), OK)
          + once_frame(3, request(b"ONCE", b"A", b"2", b"INCR", b"n"), b":8\r\n"))
-    suite.passed("borrowed pipeline, compact, refill, commit original")
+    suite.passed("2.refill", "borrowed pipeline, compact, refill, commit original")
 
 
 def durable(suite):
@@ -341,7 +367,7 @@ def durable(suite):
             c.get(b"n", states[last][b"n"])
             c.ask(OK, b"SET", b"key", b"\x00\r\n")
             same(tail.read_bytes(), prefix + frame(last + 1, 1, b"key", b"\x00\r\n"))
-    suite.passed(f"writer lock and {len(final) + 1} final cuts with next commit")
+    suite.passed("2.cuts", f"writer lock and {len(final) + 1} final cuts with next commit")
     for data, reason in [
         (first + final[:-1] + bytes([final[-1] ^ 1]), "checksum"),
         (first + frame(3, 3, b"n"), "gap"),
@@ -367,7 +393,7 @@ def durable(suite):
     same((root / "snapshot").read_bytes(), snapshot({b"n": b"256"}, 256))
     tail.write_bytes(full + frame(257, 3, b"n"))
     suite.refused(root, "entries")
-    suite.passed("bad complete frames, bounds, state and sequence")
+    suite.passed("2.corrupt", "bad complete frames, bounds, state and sequence")
     # A scratch sync error after the actual append leaves an uncertain frame.
     broken = suite.variant("uncertain", "storage.vva",
                            'io(self.log.sync(), "commit", self.end)?',
@@ -383,7 +409,7 @@ def durable(suite):
         same((root / "tail").read_bytes(), first)
     with suite.server(root) as port, client(port) as c:
         c.get(b"n", b"7")
-    suite.passed("injected sync failure freezes writes, reopen resolves bytes")
+    suite.passed("2.sync", "injected sync failure freezes writes, reopen resolves bytes")
 
 
 def snapshot(rows, seq, stream=0):
@@ -436,7 +462,7 @@ def checkpoints(suite):
         c.ask(bulk(frame(5, 3, b"n")), b"CHANGES", b"4")
         c.ask(b":10\r\n", b"INCR", b"n")
         status(c, 4, 6)
-    suite.passed("published snapshot, empty and overlapping journals, stored predicate")
+    suite.passed("3.overlap", "published snapshot, empty and overlapping journals, stored predicate")
     tail.write_bytes(frame(4, 3, b"n") + frame(6, 3, b"n"))
     suite.refused(root, "gap")
     tail.write_bytes(frame(2, 3, b"n"))
@@ -448,7 +474,7 @@ def checkpoints(suite):
     with suite.server(root) as port, client(port) as c:
         c.ask(b"-ERR exhausted 0 0\r\n", b"INCR", b"n")
         c.get(b"n", None)
-    suite.passed("bad overlaps, corrupt snapshot and exhausted sequence")
+    suite.passed("3.bad", "bad overlaps, corrupt snapshot and exhausted sequence")
     root = suite.fresh()
     path = root / "import.ccm"
     rows = {b"a": None, b"b": b"", b"c": b"\0\r\n\xff", b"\xc3\xa9": b"42"}
@@ -479,7 +505,7 @@ def checkpoints(suite):
         c.get(b"other", b"not in manifest")
         status(c, 1, 2)
         same(suite.invoke(port, "capture", "a", "b", "c", "é"), data)
-    suite.passed("atomic CCM import, order, missing, empty, raw bytes, pinned recapture")
+    suite.passed("3.import", "atomic CCM import, order, missing, empty, raw bytes, pinned recapture")
 
 
 STREAM = 0x1234_5678_90AB_CDEF
@@ -561,7 +587,7 @@ def live(suite):
         (follower / "stream").write_bytes(u64(STREAM))
         (follower / "replica").write_bytes(b"CLF\x01" + bytes(24))
         suite.refused(follower, "replica-checksum", suite.follower, port)
-    suite.passed("live finite pulls, read-only restart, compaction, reconnect and root binding")
+    suite.passed("4.live", "live finite pulls, read-only restart, compaction, reconnect and root binding")
 
 
 def answer(listener, cursor, reply):
@@ -634,7 +660,7 @@ def scripted_cases(suite):
             follower_reads(c, 3, {b"n": b"8", b"x": b"ok"})
     same((root / "replica").read_bytes(),
          replica_bytes({b"n": b"8", b"x": b"ok"}, 3, [first, second, third]))
-    suite.passed("dropped replies, splits, gap, stream, version, divergent duplicates and retry")
+    suite.passed("4.split", "dropped replies, splits, gap, stream, version, divergent duplicates and retry")
     records = [frame(n, 3, b"n") for n in range(4, 39)]
     with scripted(3, bulk(envelope(38, records))) as port:
         with suite.follow(root, port) as rp, client(rp) as c:
@@ -642,7 +668,7 @@ def scripted_cases(suite):
     same((root / "replica").read_bytes(),
          replica_bytes({b"n": b"43", b"x": b"ok"}, 38, records[-32:]))
     reject_batch(suite, root, 38, bulk(envelope(38, [frame(7, 2, b"x")])), "divergent")
-    suite.passed("retained window and oldest retained duplicate")
+    suite.passed("4.window", "retained window and oldest retained duplicate")
 
 
 def duplicate_fixture(suite, ir):
@@ -665,11 +691,10 @@ def duplicate_fixture(suite, ir):
 
 
 def catchup(suite):
-    suite.follower = suite.emit(HERE / "follower.vva", "follower")
     live(suite)
     scripted_cases(suite)
     duplicate_fixture(suite, suite.follower)
-    suite.passed("duplicate ID 2 keeps n=8 at cursor 2, including reopen")
+    suite.passed("4.duplicate", "duplicate ID 2 keeps n=8 at cursor 2, including reopen")
     mutant = suite.variant("reapply", "catchup.vva",
                            "// Duplicate IDs leave both the state and cursor untouched.",
                            "apply_change(state, &frame, at)?;", entry="follower.vva")
@@ -677,7 +702,7 @@ def catchup(suite):
         duplicate_fixture(suite, mutant)
     except AssertionError as error:
         same(str(error), f"expected {bulk(b'8')!r}, got {bulk(b'9')!r}")
-        suite.passed(f"mutant at cursor 2 rejected for {error}")
+        suite.passed("4.mutant", f"mutant at cursor 2 rejected for {error}")
     else:
         raise AssertionError("duplicate mutant survived")
 
@@ -722,7 +747,7 @@ def traffic(suite):
         f.expect(b"-ERR frame\r\n")
         e.get(b"x", data)
     same(parse_log((root / "tail").read_bytes())[3], rows)
-    suite.passed("six peers, paused pipeline, fragmented 128-byte SET and 129 refusal")
+    suite.passed("5.pipeline", "six peers, paused pipeline, fragmented 128-byte SET and 129 refusal")
     root = suite.fresh()
     with suite.server(root) as port, contextlib.ExitStack() as stack:
         peers = [stack.enter_context(client(port)) for _ in range(8)]
@@ -744,7 +769,7 @@ def traffic(suite):
     for args in [(9, 8, 8192), (8, 9, 8192), (8, 8, 8193), (0, 1, 32)]:
         quota(root, *args)
         suite.refused(root, "quota")
-    suite.passed("8/9 peers, 64/65 keys, 16/17 MGET, snapshot reopen and quota limits")
+    suite.passed("5.quota", "8/9 peers, 64/65 keys, 16/17 MGET, snapshot reopen and quota limits")
 
 
 def retries(suite):
@@ -852,6 +877,150 @@ def lookup(suite):
     exercise(suite)
 
 
+def resnapshot(suite):
+    from resnapshot import resnapshot as exercise
+    exercise(suite)
+
+
+def stalled(suite):
+    from stalled import stalled as exercise
+    exercise(suite)
+
+
+def adapters(suite):
+    from adapters import adapters as exercise
+    exercise(suite)
+
+
+def shared(suite):
+    from shared import shared as exercise
+    exercise(suite)
+
+
+def watchers(suite):
+    from watchers import watchers as exercise
+    exercise(suite)
+
+
+def paused(suite):
+    from paused import paused as exercise
+    exercise(suite)
+
+
+def preflight(suite):
+    from preflight import preflight as exercise
+    exercise(suite)
+
+
+def overlap(suite):
+    from overlap import overlap as exercise
+    exercise(suite)
+
+
+def sealed_ticket(suite):
+    from sealed_ticket import sealed_ticket as exercise
+    exercise(suite)
+
+
+def contracts(suite):
+    from contracts import contracts as exercise
+    exercise(suite)
+
+
+def retained(suite):
+    from retained import retained as exercise
+    exercise(suite)
+
+
+def promotion(suite):
+    from promotion import promotion as exercise
+    exercise(suite)
+
+
+def authority(suite):
+    from authority import authority as exercise
+    exercise(suite)
+
+
+SAMPLE = {"2.length", "2.unsettled", "6.packet"}
+CASES = [
+    "carry pipeline capacity framing",  # 1
+    "length unsettled refill cuts corrupt sync",  # 2
+    "overlap bad import",  # 3
+    "live split window duplicate mutant",  # 4
+    "pipeline quota",  # 5
+    "packet lost history",  # 6
+    "receipt bytes count",  # 7
+    "stalled real",  # 8
+    "writer follower partial",  # 9
+    "build rotate selector",  # 10
+    "atomic limits",  # 11
+    "live gap",  # 12
+    "refused recover",  # 13
+    "resume mutant",  # 14
+    "versions limits",  # 15
+    "join",  # 16
+    "prefix",  # 17
+    "pair",  # 18
+    "fence",  # 19
+    "cuts model",  # 20
+    "rejoin",  # 21
+    "pipeline",  # 22
+    "publish",  # 23
+    "touches",  # 24
+    "observe",  # 25
+    "lookup",  # 26
+    "inventory",  # 27
+    "restart",  # 28
+    "inspect stale",  # 29
+    "binary",  # 30
+    "batches pages",  # 31
+    "closure",  # 32
+    "iterator",  # 33
+    "errors",  # 34
+    "workers alias",  # 35
+    "reopen seal",  # 36
+    "pre post",  # 37
+    "rotation",  # 38
+    "interrupt model",  # 39
+    "role",  # 40
+]
+
+
+def expected(number):
+    return {f"{number}.{name}" for name in CASES[number - 1].split()}
+
+
+def account(wanted, seen):
+    if wanted != seen:
+        raise AssertionError(f"missing={sorted(wanted - seen)} extra={sorted(seen - wanted)}")
+
+
+def inventory(suite):
+    same(len(STAGES), len(CASES))
+    old = set().union(*(expected(i) for i in range(1, 27)))
+    same(len(old), 56)
+    full = set().union(*(expected(i) for i in range(1, len(STAGES) + 1)))
+    same(len(full), sum(len(names.split()) for names in CASES))
+    same(len(full), 76)
+    same(SAMPLE <= old, True)
+    try:
+        account(SAMPLE, SAMPLE - {"6.packet"})
+    except AssertionError as error:
+        same(str(error), "missing=['6.packet'] extra=[]")
+    else:
+        raise AssertionError("omission escaped")
+    suite.passed("27.inventory", "exact case inventory and omitted packet detected")
+
+
+def sample(suite, stages):
+    if 2 not in stages:
+        lengths(suite)
+    if 6 not in stages:
+        from receipts import settlement
+        settlement(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
@@ -869,30 +1038,53 @@ STAGES = [
     touches,
     two_replicas,
     lookup,
+    inventory,
+    resnapshot,
+    stalled,
+    adapters,
+    shared,
+    watchers,
+    paused,
+    preflight,
+    overlap,
+    sealed_ticket,
+    contracts,
+    retained,
+    promotion,
+    authority,
 ]
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, len(STAGES) + 1),
-                        default=len(STAGES))
+    mode = parser.add_mutually_exclusive_group()
+    for name in ["--through", "--stage"]:
+        mode.add_argument(name, type=int, choices=range(1, len(STAGES) + 1))
     args = parser.parse_args()
+    stages = [args.stage] if args.stage else range(1, (args.through or len(STAGES)) + 1)
+    wanted = set().union(*(expected(i) for i in stages))
+    if args.stage:
+        wanted.update(SAMPLE)
     Path("target").mkdir(exist_ok=True)
-    done = 0
-    suite = None
     with tempfile.TemporaryDirectory(prefix="cachelog-", dir="target") as directory:
+        suite = Suite(args.engine, Path(directory))
+        def report(outcome):
+            print(f"{args.engine} expected={len(wanted)} completed={len(wanted & suite.seen)} "
+                  f"results={suite.count} {outcome}", flush=True)
         try:
-            suite = Suite(args.engine, Path(directory))
-            for stage in STAGES[:args.through]:
-                stage(suite)
-                done += 1
+            if args.stage:
+                sample(suite, stages)
+                account(SAMPLE - expected(args.stage), suite.seen)
+            for number in stages:
+                before = suite.seen.copy()
+                STAGES[number - 1](suite)
+                account(expected(number), suite.seen - before)
+            account(wanted, suite.seen)
         except Exception as error:
-            print(f"{args.engine} expected={args.through} completed={done} "
-                  f"results={suite.count if suite else 0} failed {error}", flush=True)
+            report(f"failed {error!r}")
             raise
-        print(f"{args.engine} expected={args.through} completed={done} "
-              f"results={suite.count} complete")
+        report("complete")
 
 
 if __name__ == "__main__":

@@ -24,6 +24,20 @@ pub fn request(stream: u64, after: u64) -> Vec<u8> {
     bytes
 }
 
+fn retained(store: &Storage, after: u64) -> bool {
+    if after >= store.base || store.last - after > RECORD_LIMIT as u64 { return false; }
+    let mut size = store.end;
+    let mut next = after;
+    for record in &store.retained {
+        if record.id > after {
+            if next.checked_add(1) != Some(record.id) { return false; }
+            next = record.id;
+            size += record.bytes.len();
+        }
+    }
+    next == store.base && size <= MAX_LOG
+}
+
 pub fn respond(store: &Storage, stream: u64, after: u64, out: &mut Vec<u8>) {
     if stream == 0 || stream != store.stream {
         out.extend_from_slice(b"-ERR stream\r\n");
@@ -37,15 +51,17 @@ pub fn respond(store: &Storage, stream: u64, after: u64, out: &mut Vec<u8>) {
         out.extend_from_slice(b"-ERR cursor\r\n");
         return;
     }
-    let cursor = after.max(store.base);
+    let replay = retained(store, after);
+    let cursor = if replay { after } else { after.max(store.base) };
     let mut bytes = b"CLP\x01".to_vec();
     bytes.extend_from_slice(&stream.to_be_bytes());
     bytes.extend_from_slice(&store.last.to_be_bytes());
-    let size = if after < store.base { store.snapshot.len() } else { 0 };
+    let size = if after < store.base && !replay { store.snapshot.len() } else { 0 };
     bytes.extend_from_slice(&(size as u32).to_be_bytes());
     let count = (store.last - cursor) as u32;
     bytes.extend_from_slice(&count.to_be_bytes());
     if size > 0 { bytes.extend_from_slice(&store.snapshot); }
+    if replay { Selection::after(cursor).write(&store.retained, &mut bytes); }
     Selection::after(cursor).write(&store.records, &mut bytes);
     seal(&mut bytes);
     resp::bulk(out, &bytes);

@@ -91,7 +91,7 @@ def replay(suite, ir, fresh):
 def resume(suite):
     replay(suite, suite.writer, True)
     replay(suite, suite.writer, False)
-    suite.passed("lost pair reply, stream-bound resume, whole batch and checked gap recovery")
+    suite.passed("14.resume", "lost pair reply, stream-bound resume, whole batch and checked gap recovery")
     mutant = suite.variant("drop-first", "checkpoint.vva",
                             "if !table.book.entries.is_empty() {",
                             "if table.book.entries.iter().any(|ticket| ticket.number != 1) {")
@@ -104,4 +104,4 @@ def resume(suite):
         same(str(error), f"expected {good!r}, got {bad!r}")
     else:
         raise AssertionError("rotation lost the only receipt undetected")
-    suite.passed("fresh control passed, missing sequence-1 receipt gave x=y=2 and cursor 5")
+    suite.passed("14.mutant", "fresh control passed, missing sequence-1 receipt gave x=y=2 and cursor 5")

@@ -31,7 +31,7 @@ def restore(suite):
     export(entry, tag=marker + b"!", failure=b"trailing")
     export(entry, tag=index(2, {b"..": b""}), failure=b"name")
     same(list(root.iterdir()), [])
-    suite.passed("invalid CLM, absent empty output and wrong bytes refused before staging")
+    suite.passed("13.refused", "invalid CLM, absent empty output and wrong bytes refused before staging")
     cut = suite.variant("cut-export", "restore.vva",
                         'io(dst.sync(), "file-sync", 0)?;',
                         'io(dst.sync(), "file-sync", 0)?;\n'
@@ -44,4 +44,4 @@ def restore(suite):
     export(entry)
     export(entry, {b"build/q": b""}, index(2, {b"q": b""}), b"publish")
     same({p.name.encode(): p.read_bytes() for p in (root / "ready").iterdir()}, expected)
-    suite.passed("retry after interrupted staging publishes complete files once, no replacement")
+    suite.passed("13.recover", "retry after interrupted staging publishes complete files once, no replacement")

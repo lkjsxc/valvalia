@@ -106,7 +106,7 @@ def lost(suite, ir, seq):
                                   bulk(b"0 %d %d" % (1 + seq, 1 + seq))))
 
 
-def retry_control(suite):
+def settlement(suite):
     good = HERE / "receipt_test.vva"
     same(run(*suite.command(good), "--grant", "out"), packet(b"ok", b"8"))
     bad = suite.fresh()
@@ -117,7 +117,11 @@ def retry_control(suite):
                             capture_output=True, timeout=TIMEOUT)
     if not result.returncode or b"E_OBLIGATION cannot drop hole" not in result.stderr:
         raise AssertionError(result)
-    suite.passed("receipt settlement and " + result.stderr.decode().splitlines()[0])
+    suite.passed("6.packet", "receipt settlement and " + result.stderr.decode().splitlines()[0])
+
+
+def retry_control(suite):
+    settlement(suite)
     lost(suite, suite.writer, 1)
     lost(suite, suite.writer, 2)
     mutant = suite.variant("retry-twice", "database.vva",
@@ -130,7 +134,7 @@ def retry_control(suite):
         expected = (b":8\r\n", bulk(b"8"), bulk(b"0 2 2"))
         wrong = (b":9\r\n", bulk(b"9"), bulk(b"0 3 3"))
         same(str(error), f"expected {expected!r}, got {wrong!r}")
-        suite.passed(f"lost reply and A2 control, rejected A1 mutant for {error}")
+        suite.passed("6.lost", f"lost reply and A2 control, rejected A1 mutant for {error}")
     else:
         raise AssertionError("exact retry mutant survived")
 
@@ -165,4 +169,4 @@ def retries(suite):
     same((root / "tail").read_bytes(), original)
     (root / "tail").write_bytes(once_frame(1, model.records[0][0], b":9\r\n"))
     suite.refused(root, "replay")
-    suite.passed("exact requests, replayed replies, forgotten, fresh, 16/17 clients, forged reply")
+    suite.passed("6.history", "exact requests, replayed replies, forgotten, fresh, 16/17 clients, forged reply")

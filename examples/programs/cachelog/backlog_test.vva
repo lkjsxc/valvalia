@@ -1,0 +1,6 @@
+mod backlog;
+pub fn main(mut out: Stdout) {
+    let applied = backlog::pending(4usize, 4usize);
+    let behind = backlog::pending(3usize, 4usize);
+    out.write(&[applied as u8, behind as u8]);
+}

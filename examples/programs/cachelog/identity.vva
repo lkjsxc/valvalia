@@ -16,10 +16,7 @@ pub fn configure(root: &mut Directory, replica: bool) -> Result<u64, Failure> {
     // Stream zero is local-only. Independent local roots cannot exchange
     // commits by accidentally using the same default.
     if replica && stream == 0 { return Err(invalid("stream", 0)); }
-    let mut expected = b"CLD\x01".to_vec();
-    expected.push(if replica { 1 } else { 0 });
-    expected.extend_from_slice(&stream.to_be_bytes());
-    seal(&mut expected);
+    let expected = binding(stream, replica);
     match files::load(root, "identity", expected.len())? {
         Some(bytes) => {
             if bytes != expected { return Err(invalid("identity", 0)); }
@@ -27,4 +24,12 @@ pub fn configure(root: &mut Directory, replica: bool) -> Result<u64, Failure> {
         None => files::publish(root, "identity", &expected)?,
     }
     Ok(stream)
+}
+
+pub fn binding(stream: u64, replica: bool) -> Vec<u8> {
+    let mut expected = b"CLD\x01".to_vec();
+    expected.push(if replica { 1 } else { 0 });
+    expected.extend_from_slice(&stream.to_be_bytes());
+    seal(&mut expected);
+    expected
 }

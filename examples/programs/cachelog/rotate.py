@@ -40,7 +40,7 @@ def rotations(suite):
     body = tail.read_bytes()
     tail.write_bytes(body[:-1] + bytes([body[-1] ^ 1]))
     suite.refused(root, "checksum")
-    suite.passed("three receipt rotations, replay, forgotten high-water mark and corruption")
+    suite.passed("7.receipt", "three receipt rotations, replay, forgotten high-water mark and corruption")
 
     root = suite.fresh()
     budget(root, 256, 46)
@@ -57,7 +57,7 @@ def rotations(suite):
     for count, size in [(257, 46), (0, 46), (1, 22), (256, 1070593)]:
         budget(root, count, size)
         suite.refused(root, "rotation")
-    suite.passed("byte budget equality, next rotation, oversized request, invalid policy")
+    suite.passed("7.bytes", "byte budget equality, next rotation, oversized request, invalid policy")
 
     root = suite.fresh()
     budget(root, 256, 1070592)
@@ -77,4 +77,4 @@ def rotations(suite):
     with suite.server(root) as port, client(port) as c:
         c.get(b"n", b"261")
         status(c, 256, 261)
-    suite.passed("261 consecutive acknowledged increments, 256 physical slots and reopen")
+    suite.passed("7.count", "261 consecutive acknowledged increments, 256 physical slots and reopen")

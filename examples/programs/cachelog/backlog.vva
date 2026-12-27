@@ -1,0 +1,6 @@
+//! Input positions are the last applied and last available batch IDs.
+#[requires(applied <= available)]
+#[ensures(result == available - applied)]
+pub fn pending(applied: usize, available: usize) -> usize {
+    available - applied
+}

@@ -12,7 +12,7 @@ from continuous import at, polling, pull, until, upstream
 from receipts import Model, once_frame
 
 
-def instrument(suite):
+def instrument(suite, writer_only=False):
     directory = suite.fresh()
     for source in HERE.glob("*.vva"):
         shutil.copy(source, directory)
@@ -44,6 +44,8 @@ pub fn barrier(root: &mut Directory, name: &str) {
                                              'io(root.sync(), "publish-sync", 0)?;\n    Ok(())'))
     surround("files", 'io(root.sync(), "publish-sync", 0)?;', "root", "directory",
              'name == "snapshot"')
+    if writer_only:
+        return suite.emit(directory / "main.vva", "cut-writer")
     surround("watch", 'state.commit(&mut db.store)?;', "&mut db.store.root", "replica")
     return (suite.emit(directory / "main.vva", "cut-writer"),
             suite.emit(directory / "follower.vva", "cut-follower"))
@@ -116,7 +118,7 @@ def writer_cuts(suite, writer):
                 same((root / "tail").read_bytes(), b"" if image else complete)
                 c.ask(b":9\r\n", b"ONCE", b"A", b"2", b"INCR", b"n")
                 status(c, 2 if image else 0, 3)
-    suite.passed("six writer process cuts, complete append, snapshot overlap, exact retry and A2")
+    suite.passed("9.writer", "six writer process cuts, complete append, snapshot overlap, exact retry and A2")
 
 
 def follower_cuts(suite, follower):
@@ -144,7 +146,7 @@ def follower_cuts(suite, follower):
                 at(c, 2)
                 c.get(b"n", b"8")
                 same((root / "replica").read_bytes(), latest)
-    suite.passed("before and after follower publication, recovered old/new view and duplicate")
+    suite.passed("9.follower", "before and after follower publication, recovered old/new view and duplicate")
 
 
 def cuts(suite):
@@ -170,4 +172,4 @@ def cuts(suite):
                 status(reader, 1, 1)
                 reader.get(b"n", b"7")
         same((root / "replica").read_bytes(), replica_bytes({b"n": b"7"}, 1, [first]))
-    suite.passed("bad later frame never publishes the valid batch prefix to either reader")
+    suite.passed("9.partial", "bad later frame never publishes the valid batch prefix to either reader")

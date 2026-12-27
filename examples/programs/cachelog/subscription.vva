@@ -4,7 +4,7 @@ use crate::resp;
 use crate::storage::Storage;
 
 pub struct Feed {
-    filter: Option<crate::selection::Filter>,
+    filter: Option<crate::watcher::Watcher>,
     keys_only: bool,
     cursor: u64,
     left: usize,
@@ -30,7 +30,7 @@ pub fn parse(parts: &[&[u8]], store: &Storage) -> Option<Feed> {
     let cursor = decimal(parts[start])?;
     let left = decimal(parts[start + 1])?;
     if left == 0 || left > 16 || cursor > store.last { return None; }
-    let filter = if filtered { Some(crate::selection::prefixes(&parts[4..])?) } else { None };
+    let filter = if filtered { Some(crate::watcher::prefixes(store.stream, &parts[4..])?) } else { None };
     Some(Feed { filter, keys_only, cursor, left: left as usize })
 }
 
@@ -49,7 +49,7 @@ impl Feed {
             let record = &store.records[store.records.len() - remaining];
             self.cursor = record.id;
             if let Some(filter) = &self.filter {
-                match filter.includes(record) {
+                match filter.includes(store.stream, record) {
                     Some(false) => continue,
                     Some(true) => {}
                     None => {

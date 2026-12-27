@@ -46,7 +46,7 @@ def persistence(suite):
             if published:
                 same((root / "snapshot").read_bytes(), marker)
             reopen_twice(suite, root, 3 if published else 0, 3)
-    suite.passed("six actual batch sync and publication process cuts, two successive reopens")
+    suite.passed("20.cuts", "six actual batch sync and publication process cuts, two successive reopens")
 
     # The model assumes prefix persistence of an unsynced append, atomic
     # rename and truncate, and stable names after successful directory sync.
@@ -77,4 +77,4 @@ def persistence(suite):
                 same((root / "snapshot").read_bytes(), marker)
         except Exception as error:
             raise AssertionError(phase) from error
-    suite.passed("11 modeled outcomes including independently dropped bytes and names, two restarts each")
+    suite.passed("20.model", "11 modeled outcomes including independently dropped bytes and names, two restarts each")

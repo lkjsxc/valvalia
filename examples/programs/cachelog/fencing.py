@@ -57,4 +57,4 @@ def fencing(suite):
     suite.refused(root, "generation")
     (root / "generation").write_bytes(seal(u64(2**64-1)))
     suite.refused(root, "generation-limit")
-    suite.passed("lock contention, process death, stale retries, both allowed orders and generation limit")
+    suite.passed("19.fence", "lock contention, process death, stale retries, both allowed orders and generation limit")

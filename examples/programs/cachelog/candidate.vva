@@ -1,0 +1,81 @@
+mod binary;
+mod checkpoint;
+mod command;
+mod failure;
+mod files;
+mod identity;
+mod journal;
+mod keyspace;
+mod groups;
+mod revision;
+mod manifest;
+mod packet;
+mod quota;
+mod receipt;
+mod resp;
+mod rotation;
+mod sequence;
+mod source;
+mod storage;
+
+mod image_input;
+mod replica;
+mod catchup;
+mod replication;
+mod inspect;
+mod offline;
+mod network;
+mod durable;
+
+use network::RespError;
+use failure::{Failure, invalid};
+
+struct ReplicaError { reason: &'static str }
+
+impl From<RespError> for ReplicaError {
+    fn from(e: RespError) -> ReplicaError {
+        let reason = match e { RespError::Short => "truncated", RespError::Syntax => "resp" };
+        ReplicaError { reason }
+    }
+}
+
+impl From<Failure> for ReplicaError {
+    fn from(e: Failure) -> ReplicaError { ReplicaError { reason: e.op } }
+}
+
+fn compare(data: &[u8], stream: u64, old: &mut replica::Replica) -> Result<u64, ReplicaError> {
+    let payload = network::bulk(data)?;
+    // Use the follower's full validation against this private decoded copy.
+    let mut at = 12usize;
+    if payload.len() < 20 { return Err(ReplicaError { reason: "snapshot" }); }
+    let through = binary::wide(payload, &mut at).map_err(Failure::from)?;
+    if through <= old.cursor { return Err(ReplicaError { reason: "rollback" }); }
+    let update = replication::Update { through, image: payload, count: 0, frames: &[] };
+    catchup::apply_batch(old, &update, stream)?;
+    Ok(old.cursor)
+}
+
+fn inspect(root: &mut ReadDirectory, input: &mut Stdin, out: &mut Stdout) -> Result<(), Failure> {
+    let stream = offline::stream(root)?;
+    let role = offline::read(root, "identity", 17)?;
+    durable::Follower::try_from(role)?.require(stream)?;
+    let bytes = offline::read(root, "replica", replica::LIMIT)?;
+    let mut old = replica::parse(&bytes, stream)?;
+    let prior = old.cursor;
+    let data = image_input::read(input)?;
+    match compare(&data, stream, &mut old) {
+        Ok(next) => out.write(format!("{} {}\n", prior, next).as_bytes()),
+        Err(e) => {
+            out.write(format!("{} ", prior).as_bytes());
+            return Err(invalid(e.reason, 0));
+        }
+    }
+    Ok(())
+}
+
+pub fn main(mut root: ReadDirectory, mut input: Stdin, mut out: Stdout, mut status: ExitStatus) {
+    if let Err(e) = inspect(&mut root, &mut input, &mut out) {
+        failure::report(&mut out, e);
+        status.set_status(1);
+    }
+}

@@ -24,6 +24,7 @@ mod database;
 mod peer;
 mod subscription;
 mod selection;
+mod watcher;
 mod quota;
 mod rotation;
 mod service;

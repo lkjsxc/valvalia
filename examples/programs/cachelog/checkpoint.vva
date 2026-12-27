@@ -85,6 +85,7 @@ fn install(store: &mut Storage, table: &Table, id: u64) -> Result<(), Failure> {
     files::publish(&mut store.root, "snapshot", &bytes)?;
     io(store.log.truncate(0), "rotate", store.end)?;
     io(store.log.sync(), "rotate-sync", 0)?;
+    store.retain_rotation();
     store.records.clear();
     store.end = 0;
     store.base = id;

@@ -8,7 +8,7 @@ pub struct Batch<'a> {
     pub bad: bool,
 }
 
-fn number(bytes: &[u8], at: &mut usize, tag: u8, limit: usize) -> Result<usize, Fault> {
+pub fn number(bytes: &[u8], at: &mut usize, tag: u8, limit: usize) -> Result<usize, Fault> {
     if span(bytes, at, 1)?[0] != tag {
         return Err(Fault::Invalid(*at - 1));
     }
