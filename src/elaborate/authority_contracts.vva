@@ -80,7 +80,12 @@ impl Compiler<'_> {
     }
 
     pub(super) fn instantiate_call(&mut self, source: usize, substitutions: BTreeMap<String, usize>) -> Result<usize> {
-        let target = self.instantiate(source, substitutions.clone())?;
+        self.instantiate_call_at(source, substitutions, false)
+    }
+
+    pub(super) fn instantiate_call_at(&mut self, source: usize, substitutions: BTreeMap<String, usize>,
+        direct: bool) -> Result<usize> {
+        let target = self.instantiate_at(source, substitutions.clone(), direct)?;
         self.promised_bounds(source, &substitutions)?;
         self.trait_authority_adapter(source, target)
     }
