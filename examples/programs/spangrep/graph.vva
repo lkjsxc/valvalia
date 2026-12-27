@@ -91,7 +91,13 @@ impl Builder {
         let max = match bounds.max {
             None => {
                 let body = self.build(tree, child);
-                return self.cyclic(body, bounds.min == 1);
+                // Reuse the last required copy as the loop body.
+                let mut result = self.cyclic(body, bounds.min != 0);
+                for _ in 1..bounds.min {
+                    let prefix = self.build(tree, child);
+                    result = self.concatenate(prefix, result);
+                }
+                return result;
             }
             Some(0) => return self.leaf(Action::Jump),
             Some(n) => n,

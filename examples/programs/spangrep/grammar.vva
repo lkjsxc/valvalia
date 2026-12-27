@@ -65,8 +65,14 @@ impl<'a> Parser<'a> {
 
     fn limits(&mut self) -> Result<Bounds, PatternError> {
         let min = self.number()?;
+        if self.eat(b'}') {
+            return Ok(Bounds { min, max: Some(min) });
+        }
         if !self.eat(b',') {
             return Err(syntax("comma", self.i));
+        }
+        if self.eat(b'}') {
+            return Ok(Bounds { min, max: None });
         }
         let upper = self.i;
         let max = self.number()?;

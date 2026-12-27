@@ -105,11 +105,28 @@ def fixtures(stage):
                      (b"(a", b"group:0"), (b"a)", b"close:1"),
                      (b"a$z", b"anchor:1"), (b"a**", b"atom:2"),
                      (b"a{4,2}", b"order:4"), (b"a{1,17}", b"bound:4"),
-                     (b"a{1,}", b"number:4"), (b"a{2}", b"comma:3"),
+                     (b"a{1,x}", b"number:4"), (b"a{2x}", b"comma:3"),
                      (b"a{1,2", b"brace:5"), (rb"\1", b"escape:0"),
-                     (b"[[:digit:]]", b"class:1"),
+                     (b"[[foo]]", b"class:1"),
                      (b"((a{16,16}){16,16}){16,16}", b"states:19")]:
         yield p, b"ignored\n", b"E:" + error + b"\n"
+
+
+    if stage >= 8:
+        alphabet = bytes(range(128))
+        for name in b"alnum alpha blank cntrl digit graph lower print punct space upper xdigit".split():
+            p = b"[[:" + name + b":]]+"
+            yield p, alphabet, report(p, alphabet)
+        for p in (b"a{1,}", b"a{2}", b"[[:digit:]]", b"[^[:space:]x]+", b"[-[:alnum:]_]+",
+                  b"^([[:alpha:]]{2,})$", b"a{0}", b"a{0,}", b"(a?){3,}", b"(ab){2,}$",
+                  b"x{16}", b"([[:digit:]]?){0,}", rb"\{2\}"):
+            data = b"\naa\nx\nababab\nABC\na12\n :-_\t\n{2}\n" + b"x" * 16
+            yield p, data, report(p, data)
+        for p, error in [(b"[[:word:]]", b"class-name:3"), (b"x[[:digit]", b"class-end:2"),
+                         (b"[[:alnum:]-a]", b"class:10"), (b"[a-[:digit:]]", b"range:2"),
+                         (b"ab{17}", b"bound:3"), (b"a{,}", b"number:2"),
+                         (b"((a{16}){16}){8,}", b"states:13")]:
+            yield p, b"", b"E:" + error + b"\n"
 
 
 def mutation(engine, ir):
@@ -517,7 +534,7 @@ def authority(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 9))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -562,13 +579,6 @@ def main():
                     done += 1
             print(f"{len(trees)} tree cases complete")
         ir = emit(HERE, "main")
-        if extended:
-            budgets(ir, args.engine)
-            done += 4
-            for case in extended:
-                framed_check(ir, args.engine, [case])
-                done += 1
-            print("line and frame limits complete")
         data = b"cases\n"
         wanted = b""
         for p, log, answer in cases:
@@ -576,6 +586,14 @@ def main():
             wanted += answer
         compare("cases", execute(ir, args.engine, data + b"\n"), wanted)
         done += len(cases)
+        print(f"{len(cases)} expression and input cases complete")
+        if extended:
+            budgets(ir, args.engine)
+            done += 4
+            for case in extended:
+                framed_check(ir, args.engine, [case])
+                done += 1
+            print("line and frame limits complete")
         demo = (HERE / "demo.log").read_bytes()
         compare("find", execute(ir, args.engine, b"find\naa\n" + demo), report(b"aa", demo))
         done += 1

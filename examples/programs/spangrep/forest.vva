@@ -1,6 +1,7 @@
 mod analysis;
 mod cache;
 mod classes;
+mod named;
 mod cursor;
 mod collector;
 mod rules;

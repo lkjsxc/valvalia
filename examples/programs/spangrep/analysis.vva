@@ -17,7 +17,7 @@ fn repeat(body: Facts, bounds: Bounds) -> Facts {
     let states = match bounds.max {
         Some(0) => 1,
         Some(max) => body.states * max + (max - bounds.min),
-        None => body.states + 1,
+        None => body.states * bounds.min.max(1) + 1,
     };
     Facts {
         nullable: bounds.min == 0 || body.nullable,

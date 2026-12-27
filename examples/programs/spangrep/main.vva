@@ -2,6 +2,7 @@ mod analysis;
 mod batch;
 mod cache;
 mod classes;
+mod named;
 mod cursor;
 mod diagnostics;
 mod future;

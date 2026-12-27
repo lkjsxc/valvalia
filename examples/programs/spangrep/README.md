@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 7
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 8
 done
 ```
 
@@ -28,18 +28,19 @@ empty length line.
 
 A branch is a sequence of atoms. Separate branches by `|`, and group
 branches with parentheses. Empty branches are allowed. Quantify one atom
-or group with `?`, `*`, `+` or `{m,n}`, with both decimal bounds present
-and 0 ≤ m ≤ n ≤ 16. Only an outer branch can start with `^` or end with
+or group with `?`, `*`, `+` or `{m}`, `{m,}`, `{m,n}` with decimal bounds
+from 0 through 16 and m ≤ n when both are given. Only an outer branch can start with `^` or end with
 `$`. For example, `^a|b$` anchors each branch separately. Use
 `^(a|b)$` to anchor both ends. A zero-width match selects a line and emits
 no span. At each earliest start keep the greatest accepting end across
 all alternatives, then resume there after a nonempty match.
 
-Escape one of `.^$*+?()[]{}|` with a backslash for a literal.
+Escape a backslash or one of `.^$*+?()[]{}|` with a backslash for a literal.
 In brackets a leading caret negates, an initial closing bracket represents
 itself and a hyphen is literal at either edge. Brackets exclude backslashes,
-nested opening brackets and hyphen range endpoints. There are no captures,
-backreferences, locale classes or multiline expressions.
+ordinary nested opening brackets and hyphen range endpoints.
+There are no captures,
+backreferences or multiline expressions.
 
 Nesting stops at 16 groups and the expanded graph at 2048 states including
 accept. The postorder syntax tree gives a capped expansion count and minimum
@@ -117,7 +118,7 @@ log allows the next frame to run.
 
 ## Implementation and checks
 
-The only grants are stdin (`input`), stdout (`out`) and `threads` with a
+The stream entry uses stdin (`input`), stdout (`out`) and `threads` with a
 positive width. [Paired calls](../../../docs/language.md#paired-calls) use
 two concrete scans of the same frozen block. Each scan owns its cache and
 returns a vector of per-line results with nested vectors of borrowed byte
@@ -213,3 +214,19 @@ The generic [collector](collector.vva) sends borrowed records to an
 in-memory sink after the join. Stage 7 also checks the [writer twin](authority.vva)
 and reverses only the ID tie in scratch. Widths 1 and 2 test deterministic
 results. A Threads grant permits scheduling and gives no evidence of overlap.
+
+## C-locale expressions
+
+Stage 8 supports the twelve ASCII classes inside brackets, for example
+[[:digit:]] and [^[:alnum:]_]. The names are alnum, alpha, blank, cntrl,
+digit, graph, lower, print, punct, space, upper and xdigit. They may mix
+with literal bytes and ranges but cannot serve as range endpoints. An
+unknown name reports class-name at its first byte. A missing inner
+terminator reports class-end at the nested opening bracket.
+
+An exact count repeats its operand that many times. Omitting the upper
+bound after a comma allows more repetitions. A zero exact count compiles
+to a jump. For an unbounded positive count, only the last required copy
+loops. Expansion accounting precedes graph allocation. Nullable bodies
+can loop without consuming input, so closure visits each state once per
+boundary. Escape both braces to match a literal count.
