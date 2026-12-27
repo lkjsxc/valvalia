@@ -1,0 +1,5 @@
+// The intrinsic alone would use just the common prefix.
+#[requires(window.len() == weights.len())]
+pub fn score(window: &[u8], weights: &[i8]) -> i32 {
+    std::simd::i32_dot_u8_i8(window, weights)
+}

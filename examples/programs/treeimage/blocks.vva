@@ -1,0 +1,51 @@
+// The read-only pool remains borrowed. A replacement shadows its old slot.
+use crate::inodes::{BLOCK, POOL, HOLE};
+use crate::reader::{Reader, read};
+
+pub struct Original<'a> {
+    pub pool: &'a [u8],
+}
+
+impl<'a> Reader<usize> for Original<'a> {
+    fn get_block(&self, key: usize) -> &[u8] {
+        let start = key * BLOCK;
+        &self.pool[start..start + BLOCK]
+    }
+}
+
+pub struct Stage {
+    pub replacements: Vec<Vec<u8>>,
+    pub zero: Vec<u8>,
+}
+
+impl Reader<usize> for Stage {
+    fn get_block(&self, key: usize) -> &[u8] {
+        if key == HOLE as usize {
+            return &self.zero;
+        }
+        &self.replacements[key]
+    }
+}
+
+pub struct Store<'a> {
+    pub original: Original<'a>,
+    pub stage: Stage,
+}
+
+pub fn open(pool: &[u8]) -> Store<'_> {
+    let stage = Stage {
+        replacements: vec![Vec::new(); POOL],
+        zero: vec![0u8; BLOCK],
+    };
+    Store { original: Original { pool }, stage }
+}
+
+impl<'a> Store<'a> {
+    pub fn block(&self, slot: u8) -> &[u8] {
+        let key = slot as usize;
+        if slot == HOLE || !self.stage.replacements[key].is_empty() {
+            return read(&self.stage, key);
+        }
+        read(&self.original, key)
+    }
+}

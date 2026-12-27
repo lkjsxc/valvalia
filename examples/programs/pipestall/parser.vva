@@ -1,0 +1,157 @@
+//! Each line contains a header and one | separated section per worker.
+use crate::worker::{Action, Request};
+
+#[derive(Debug)]
+pub enum InputError {
+    Read,
+    TooLarge,
+    Encoding,
+    Line,
+    Workers,
+    Mode,
+    Budget,
+    Schedule,
+    Channels,
+    Name,
+    Endpoint,
+    Capacity,
+    Instruction,
+    Byte,
+    Direction,
+    Closed,
+    MissingClose,
+    Length,
+}
+
+pub enum Mode {
+    Search(usize),
+    Replay(Vec<usize>),
+}
+
+pub struct Channel {
+    pub name: String,
+    writer: usize,
+    reader: usize,
+    capacity: usize,
+}
+
+pub struct Pipeline {
+    pub mode: Mode,
+    pub channels: Vec<Channel>,
+    pub programs: Vec<Vec<Request>>,
+}
+
+impl Pipeline {
+    pub fn capacities(&self) -> Vec<usize> {
+        self.channels.iter().map(|ch| ch.capacity).collect()
+    }
+}
+
+fn number(text: &str, low: usize, high: usize, error: InputError)
+    -> Result<usize, InputError>
+{
+    if text.bytes().all(|b| b.is_ascii_digit()) {
+        if let Ok(n) = text.parse::<usize>() {
+            if n >= low && n <= high { return Ok(n); }
+        }
+    }
+    Err(error)
+}
+
+fn mode(head: &[&str], workers: usize) -> Result<Mode, InputError> {
+    if head.len() < 2 { return Err(InputError::Mode); }
+    match head[0] {
+        "search" => Ok(Mode::Search(number(head[1], 1, 8000, InputError::Budget)?)),
+        "replay" => {
+            let mut ids = Vec::new();
+            if head[1] != "-" {
+                for b in head[1].bytes() {
+                    if b < b'0' || b >= b'0' + workers as u8 || ids.len() == 32 {
+                        return Err(InputError::Schedule);
+                    }
+                    ids.push((b - b'0') as usize);
+                }
+            }
+            Ok(Mode::Replay(ids))
+        }
+        _ => Err(InputError::Mode),
+    }
+}
+
+fn channels(fields: &[&str], workers: usize) -> Result<Vec<Channel>, InputError> {
+    if fields.len() % 4 != 0 || fields.len() > 16 {
+        return Err(InputError::Channels);
+    }
+    let mut result: Vec<Channel> = Vec::new();
+    for entry in fields.chunks(4) {
+        let name = entry[0];
+        if name.len() > 16 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || result.iter().any(|ch| ch.name == name)
+        {
+            return Err(InputError::Name);
+        }
+        let writer = number(entry[1], 0, workers - 1, InputError::Endpoint)?;
+        let reader = number(entry[2], 0, workers - 1, InputError::Endpoint)?;
+        let capacity = number(entry[3], 1, 3, InputError::Capacity)?;
+        result.push(Channel { name: name.to_string(), writer, reader, capacity });
+    }
+    Ok(result)
+}
+
+fn byte(value: &str) -> Result<u8, InputError> {
+    Ok(number(value, 0, 255, InputError::Byte)? as u8)
+}
+
+fn program(section: &str, id: usize, channels: &[Channel])
+    -> Result<Vec<Request>, InputError>
+{
+    let mut words = section.split_whitespace();
+    let mut code = Vec::new();
+    let mut closed = [false; 4];
+    while let Some(verb) = words.next() {
+        if code.len() == 8 { return Err(InputError::Length); }
+        let name = words.next().ok_or(InputError::Instruction)?;
+        let channel = channels.iter().position(|ch| ch.name == name).ok_or(InputError::Name)?;
+        let ch = &channels[channel];
+        let action = match verb {
+            "send" | "close" => {
+                if ch.writer != id { return Err(InputError::Direction); }
+                if closed[channel] { return Err(InputError::Closed); }
+                if verb == "close" {
+                    closed[channel] = true;
+                    Action::Close
+                } else {
+                    let value = words.next().ok_or(InputError::Instruction)?;
+                    Action::Send(byte(value)?)
+                }
+            }
+            "recv" => {
+                if ch.reader != id { return Err(InputError::Direction); }
+                let value = words.next().ok_or(InputError::Instruction)?;
+                let expected = if value == "eof" { None } else { Some(byte(value)?) };
+                Action::Receive(expected)
+            }
+            _ => return Err(InputError::Instruction),
+        };
+        code.push(Request { channel, action });
+    }
+    for (index, ch) in channels.iter().enumerate() {
+        if ch.writer == id && !closed[index] { return Err(InputError::MissingClose); }
+    }
+    Ok(code)
+}
+
+pub fn parse(line: &str) -> Result<Pipeline, InputError> {
+    if line.len() > 2048 { return Err(InputError::Line); }
+    let sections: Vec<&str> = line.split('|').collect();
+    let workers = sections.len() - 1;
+    if workers < 2 || workers > 4 { return Err(InputError::Workers); }
+    let head: Vec<&str> = sections[0].split_whitespace().collect();
+    let mode = mode(&head, workers)?;
+    let channels = channels(&head[2..], workers)?;
+    let mut programs = Vec::new();
+    for id in 0..workers {
+        programs.push(program(sections[id + 1], id, &channels)?);
+    }
+    Ok(Pipeline { mode, channels, programs })
+}

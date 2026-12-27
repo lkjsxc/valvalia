@@ -1,0 +1,85 @@
+// Parse the template once. Byte runs are stored consecutively and boundaries
+// identify insertions of the entire match, including adjacent insertions.
+use crate::cursor::Cursor;
+use crate::diagnostics::{Fault, fault};
+use crate::lines::Line;
+use crate::matching::Span;
+use crate::slices;
+
+pub struct Filter {
+    apply: Box<dyn Fn(&[u8]) -> Vec<u8>>,
+}
+
+struct Template {
+    literals: Vec<u8>,
+    insertions: Vec<usize>,
+}
+
+impl Template {
+    fn render(&self, whole: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut start = 0;
+        for offset in &self.insertions {
+            bytes.extend_from_slice(&self.literals[start..*offset]);
+            bytes.extend_from_slice(whole);
+            start = *offset;
+        }
+        bytes.extend_from_slice(&self.literals[start..]);
+        bytes
+    }
+}
+
+fn parse(bytes: &[u8]) -> Result<Template, Fault> {
+    let mut source = slices::cursor(bytes);
+    let mut literals = Vec::new();
+    let mut insertions = Vec::new();
+    let mut at = 0;
+    while let Some(b) = source.next_byte()? {
+        if b == b'&' {
+            insertions.push(literals.len());
+        } else if b == b'\\' {
+            match source.next_byte()? {
+                Some(b'&') => literals.push(b'&'),
+                Some(b'\\') => literals.push(b'\\'),
+                _ => return Err(fault("template", at)),
+            }
+            at += 1;
+        } else {
+            literals.push(b);
+        }
+        at += 1;
+    }
+    Ok(Template { literals, insertions })
+}
+
+pub fn make(bytes: Vec<u8>, expand: bool) -> Result<Filter, Fault> {
+    let template = if expand {
+        parse(&bytes)?
+    } else {
+        Template { literals: bytes, insertions: Vec::new() }
+    };
+    Ok(Filter {
+        apply: Box::new(move |whole| template.render(whole)),
+    })
+}
+
+#[authority(stdout_write)]
+pub fn rewrite(filter: &Filter, line: &Line, spans: &[Span], out: &mut Stdout) {
+    let mut start = 0;
+    for span in spans {
+        if start != span.start {
+            out.write(&line.text[start..span.start]);
+        }
+        let result = (filter.apply)(span.bytes);
+        if !result.is_empty() {
+            out.write(&result);
+        }
+        start = span.start + span.bytes.len();
+    }
+    if start < line.text.len() {
+        out.write(&line.text[start..]);
+    }
+    if line.terminated {
+        out.write(b"\n");
+    }
+}

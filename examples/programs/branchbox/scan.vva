@@ -1,0 +1,61 @@
+use crate::blocks::Pool;
+use crate::snapshot::{Entry, Snapshot};
+
+pub struct DirectoryView<'a> {
+    pub files: &'a [Entry],
+}
+
+impl<'a> Snapshot for DirectoryView<'a> {
+    fn entries(&self) -> &[Entry] {
+        self.files
+    }
+}
+
+pub fn valid_name(raw: &[u8]) -> bool {
+    if raw.is_empty() || raw.len() > 48 || raw == b"." || raw == b".." {
+        return false;
+    }
+    for &b in raw {
+        if b == 0 || b == b'/' || b > 127 {
+            return false;
+        }
+    }
+    true
+}
+
+fn read_file(file: &mut ReadFile, limit: usize) -> Option<Vec<u8>> {
+    // A single pass on one regular descriptor, including the EOF probe.
+    let mut bytes = vec![0u8; limit + 1];
+    let mut used = 0usize;
+    while used <= limit {
+        let n = file.read(&mut bytes[used..]).ok()?;
+        if n == 0 {
+            bytes.truncate(used);
+            return Some(bytes);
+        }
+        used += n;
+    }
+    None
+}
+
+pub fn scan(root: &mut ReadDirectory, pool: &mut Pool) -> Option<Vec<Entry>> {
+    let names = root.list().ok()?;
+    if names.len() > 32 {
+        return None;
+    }
+
+    let mut files = Vec::new();
+    let mut remaining = 32768usize;
+    for raw in names {
+        if !valid_name(&raw) {
+            return None;
+        }
+        let name = String::from_utf8(raw).ok()?;
+        let mut file = root.open(&name).ok()?;
+        let bytes = read_file(&mut file, remaining.min(4096))?;
+        remaining -= bytes.len();
+        files.push(Entry { name, body: pool.store(&bytes) });
+    }
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    Some(files)
+}

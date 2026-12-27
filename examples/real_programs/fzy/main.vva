@@ -1,0 +1,66 @@
+// fzy's non-interactive filter, translated from fzy.c and options.c. See LICENSE.
+mod choices;
+mod scoring;
+
+const BATCH_SIZE: usize = 512;
+
+struct Options {
+    query: Vec<u8>,
+    delimiter: u8,
+    scores: bool,
+}
+
+fn parse(args: &[Vec<u8>]) -> Option<Options> {
+    let mut query = None;
+    let mut scores = false;
+    let mut delimiter = b'\n';
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = args[i].as_slice();
+        i += 1;
+        if arg == b"--show-scores" { scores = true; continue; }
+        if arg == b"--read-null" { delimiter = 0; continue; }
+        if arg.starts_with(b"--show-matches=") {
+            query = Some(arg[15..].to_vec());
+            continue;
+        }
+        if arg == b"--show-matches" {
+            query = Some(args.get(i)?.clone());
+            i += 1;
+            continue;
+        }
+        if arg.len() < 2 || arg[0] != b'-' { return None; }
+        for j in 1..arg.len() {
+            match arg[j] {
+                b's' => scores = true,
+                b'0' => delimiter = 0,
+                b'e' => {
+                    if j + 1 < arg.len() {
+                        query = Some(arg[j + 1..].to_vec());
+                    } else {
+                        query = Some(args.get(i)?.clone());
+                        i += 1;
+                    }
+                    break;
+                }
+                _ => return None,
+            }
+        }
+    }
+    Some(Options { query: query?, delimiter, scores })
+}
+
+pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout, mut status: ExitStatus, threads: Threads) {
+    let Some(options) = parse(&args.args()) else {
+        status.set_status(1);
+        return;
+    };
+    let bytes = input.read_to_end().unwrap();
+    let lines = choices::split(&bytes, options.delimiter);
+    let hits = choices::rank(&options.query, &lines, 0, BATCH_SIZE);
+    for hit in hits {
+        if options.scores { out.write(format!("{:.6}\t", hit.score).as_bytes()); }
+        out.write(hit.text);
+        out.write(b"\n");
+    }
+}

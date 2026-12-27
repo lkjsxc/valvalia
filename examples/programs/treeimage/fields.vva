@@ -1,0 +1,45 @@
+// Keep absolute byte positions even for fields nested in a root.
+pub struct Fault {
+    pub operation: String,
+    pub offset: usize,
+}
+
+pub struct Cursor<'a> {
+    pub bytes: &'a [u8],
+    pub at: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn take(&mut self, count: usize) -> Result<usize, Fault> {
+        let start = self.at;
+        if start > self.bytes.len() || count > self.bytes.len() - start {
+            return Err(Fault { operation: "short-field".to_string(), offset: start });
+        }
+        self.at += count;
+        Ok(start)
+    }
+
+    pub fn word(&mut self) -> Result<usize, Fault> {
+        let i = self.take(4)?;
+        let b = self.bytes;
+        Ok(u32::from_le_bytes([b[i], b[i+1], b[i+2], b[i+3]]) as usize)
+    }
+
+    pub fn vector(&mut self, count: usize) -> Result<Vec<u8>, Fault> {
+        let i = self.take(count)?;
+        Ok(self.bytes[i..i+count].to_vec())
+    }
+
+    pub fn text(&mut self) -> Result<String, Fault> {
+        let n = self.word()?;
+        if n > 63 {
+            return Err(Fault { operation: "name-size".to_string(), offset: self.at - 4 });
+        }
+        let start = self.at;
+        let bytes = self.vector(n)?;
+        match String::from_utf8(bytes) {
+            Ok(name) => Ok(name),
+            Err(_) => Err(Fault { operation: "utf8".to_string(), offset: start }),
+        }
+    }
+}

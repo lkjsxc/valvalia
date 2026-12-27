@@ -1,0 +1,200 @@
+// Offsets are absolute byte positions in one file. A missing chunk or pad
+// points to the first missing byte. Bad sizes point to the size field.
+use crate::samples::SampleSource;
+
+pub const MAX_BYTES: usize = 32768;
+const MAX_FRAMES: usize = 8000;
+
+pub struct Fault {
+    pub at: usize,
+    pub code: String,
+}
+
+pub fn fault(at: usize, code: &str) -> Fault {
+    Fault { at, code: String::from(code) }
+}
+
+fn word(bytes: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([bytes[at], bytes[at + 1]])
+}
+
+fn length(bytes: &[u8], at: usize) -> usize {
+    u32::from_le_bytes([
+        bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3],
+    ]) as usize
+}
+
+#[derive(Clone, Copy)]
+struct Span {
+    start: usize,
+    end: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Chunk {
+    header: usize,
+    body: Span,
+    next: usize,
+}
+
+struct Layout {
+    format: Chunk,
+    data: Chunk,
+}
+
+fn check_header(bytes: &[u8]) -> Result<(), Fault> {
+    if bytes.len() > MAX_BYTES {
+        return Err(fault(MAX_BYTES, "file_limit"));
+    }
+    if bytes.len() < 12 {
+        return Err(fault(bytes.len(), "header"));
+    }
+    if &bytes[..4] != b"RIFF" {
+        return Err(fault(0, "riff"));
+    }
+    if length(bytes, 4) != bytes.len() - 8 {
+        return Err(fault(4, "riff_size"));
+    }
+    if &bytes[8..12] != b"WAVE" {
+        return Err(fault(8, "wave"));
+    }
+    Ok(())
+}
+
+fn chunk(bytes: &[u8], at: usize) -> Result<Chunk, Fault> {
+    if bytes.len() - at < 8 {
+        return Err(fault(at, "chunk_header"));
+    }
+    let start = at + 8;
+    let size = length(bytes, at + 4);
+    if size > bytes.len() - start {
+        return Err(fault(at + 4, "chunk_size"));
+    }
+
+    // The RIFF length counts alignment bytes. The inner size excludes them.
+    let end = start + size;
+    let next = end + size % 2;
+    if next > bytes.len() {
+        return Err(fault(end, "pad"));
+    }
+    Ok(Chunk { header: at, body: Span { start, end }, next })
+}
+
+// Stop at the first bad boundary. In particular, bytes inside a malformed
+// chunk can never be reinterpreted as a fresh header.
+struct Chunks<'a> {
+    bytes: &'a [u8],
+    cursor: usize,
+}
+
+impl<'a> Iterator for Chunks<'a> {
+    type Item = Result<Chunk, Fault>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.cursor == self.bytes.len() {
+            return None;
+        }
+        match chunk(self.bytes, self.cursor) {
+            Ok(part) => {
+                self.cursor = part.next;
+                Some(Ok(part))
+            }
+            Err(error) => {
+                self.cursor = self.bytes.len();
+                Some(Err(error))
+            }
+        }
+    }
+}
+
+// Traverse the entire file even after finding both chunks. Otherwise a
+// trailing duplicate or a broken ancillary chunk could escape validation.
+fn layout(bytes: &[u8]) -> Result<Layout, Fault> {
+    check_header(bytes)?;
+    let mut format: Option<Chunk> = None;
+    let mut data: Option<Chunk> = None;
+    let chunks = Chunks { bytes, cursor: 12 };
+    for item in chunks {
+        let part = item?;
+        let at = part.header;
+        let id = &bytes[at..at + 4];
+        if id == b"fmt " {
+            if format.is_some() {
+                return Err(fault(at, "duplicate_fmt"));
+            }
+            format = Some(part);
+        } else if id == b"data" {
+            if data.is_some() {
+                return Err(fault(at, "duplicate_data"));
+            }
+            data = Some(part);
+        }
+    }
+    let Some(format) = format else {
+        return Err(fault(bytes.len(), "missing_fmt"));
+    };
+    let Some(data) = data else {
+        return Err(fault(bytes.len(), "missing_data"));
+    };
+    Ok(Layout { format, data })
+}
+
+fn check_format(bytes: &[u8], part: Chunk) -> Result<(), Fault> {
+    let at = part.body.start;
+    let size = part.body.end - at;
+    if size < 16 || size == 17 {
+        return Err(fault(part.header + 4, "fmt_size"));
+    }
+    if word(bytes, at) != 1 {
+        return Err(fault(at, "encoding"));
+    }
+    if word(bytes, at + 2) != 1 {
+        return Err(fault(at + 2, "channels"));
+    }
+    if length(bytes, at + 4) != 8000 {
+        return Err(fault(at + 4, "sample_rate"));
+    }
+    if length(bytes, at + 8) != 16000 {
+        return Err(fault(at + 8, "byte_rate"));
+    }
+    if word(bytes, at + 12) != 2 {
+        return Err(fault(at + 12, "block_align"));
+    }
+    if word(bytes, at + 14) != 16 {
+        return Err(fault(at + 14, "bits"));
+    }
+    if size > 16 && word(bytes, at + 16) as usize != size - 18 {
+        return Err(fault(at + 16, "extension_size"));
+    }
+    Ok(())
+}
+
+// The file case borrows just the data chunk of a validated recording.
+pub struct Pcm<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> SampleSource for Pcm<'a> {
+    fn frames(&self) -> usize {
+        self.bytes.len() / 2
+    }
+
+    fn sample(&self, frame: usize) -> i16 {
+        let at = frame * 2;
+        i16::from_le_bytes([self.bytes[at], self.bytes[at + 1]])
+    }
+}
+
+pub fn decode<'a>(bytes: &'a [u8]) -> Result<Pcm<'a>, Fault> {
+    let parts = layout(bytes)?;
+    check_format(bytes, parts.format)?;
+    let span = parts.data.body;
+    let size = span.end - span.start;
+    if size % 2 != 0 {
+        return Err(fault(parts.data.header + 4, "partial_frame"));
+    }
+    if size / 2 > MAX_FRAMES {
+        return Err(fault(parts.data.header + 4, "frame_limit"));
+    }
+    Ok(Pcm { bytes: &bytes[span.start..span.end] })
+}

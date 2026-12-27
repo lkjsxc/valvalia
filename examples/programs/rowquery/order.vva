@@ -1,0 +1,59 @@
+use crate::plan::SortKey;
+use crate::scan::Rows;
+use crate::value::{self, Cell};
+
+pub fn compare(a: &[&Cell], b: &[&Cell], keys: &[SortKey]) -> i32 {
+    for key in keys {
+        let n = value::compare(a[key.slot], b[key.slot]);
+        if n != 0 {
+            return if key.desc { -n } else { n };
+        }
+    }
+    0
+}
+
+pub fn sort(rows: &mut Rows, keys: &[SortKey]) {
+    if !keys.is_empty() {
+        rows.sort_by(|a, b| compare(a, b, keys).cmp(&0));
+    }
+}
+
+use crate::error::Error;
+use crate::plan::Plan;
+use crate::explain::Counts;
+
+use crate::group::{self, Group};
+use crate::plan::Reduction;
+
+pub trait Sorter {
+    fn reduce<'a>(&mut self, r: &Reduction, rows: &Rows<'a>, missing: &'a Cell, split: bool, counts: &mut Counts) -> Result<Vec<Group<'a>>, Error> {
+        group::summarize(r, rows, missing, split)
+    }
+
+    fn page(&mut self, rows: &Rows, plan: &Plan, counts: &mut Counts) -> Result<Vec<usize>, Error>;
+}
+
+pub struct Memory {}
+
+pub fn before(rows: &Rows, keys: &[SortKey], a: usize, b: usize) -> bool {
+    let cmp = compare(&rows[a], &rows[b], keys);
+    cmp < 0 || (cmp == 0 && a < b)
+}
+
+pub fn range(rows: &Rows, keys: &[SortKey], start: usize, end: usize) -> Vec<usize> {
+    let mut ids: Vec<usize> = (start..end).collect();
+    if !keys.is_empty() {
+        ids.sort_by(|a, b| {
+            let cmp = compare(&rows[*a], &rows[*b], keys);
+            if cmp == 0 { a.cmp(b) } else { cmp.cmp(&0) }
+        });
+    }
+    ids
+}
+
+impl Sorter for Memory {
+    fn page(&mut self, rows: &Rows, plan: &Plan, counts: &mut Counts) -> Result<Vec<usize>, Error> {
+        let ids = range(rows, &plan.keys, 0, rows.len());
+        Ok(ids.into_iter().skip(plan.offset).take(plan.limit).collect())
+    }
+}

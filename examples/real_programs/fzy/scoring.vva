@@ -1,0 +1,95 @@
+// Translated from fzy's match.c, bonus.h and config.def.h. See LICENSE.
+pub fn has_match(query: &[u8], text: &[u8]) -> bool {
+    // An uppercase query byte requires uppercase at this stage only.
+    let mut at = 0usize;
+    for &ch in query {
+        while at < text.len() && text[at] != ch && text[at] != ch.to_ascii_uppercase() {
+            at += 1;
+        }
+        if at == text.len() { return false; }
+        at += 1;
+    }
+    true
+}
+
+fn bonus(prev: u8, ch: u8) -> f64 {
+    if !ch.is_ascii_alphanumeric() { return 0.0; }
+    match prev {
+        b'/' => 0.9,
+        b'-' | b'_' | b' ' => 0.8,
+        b'.' => 0.6,
+        _ if prev.is_ascii_lowercase() && ch.is_ascii_uppercase() => 0.7,
+        _ => 0.0,
+    }
+}
+
+// D ends on a match, M may also end on a gap.
+#[derive(Clone, Copy)]
+struct Cell { d: f64, m: f64 }
+
+fn trace(rows: &[Cell], n: usize, m: usize, positions: &mut Vec<usize>) {
+    positions.resize(n, 0);
+    let mut required = false;
+    let mut i = n;
+    let mut j = m;
+    while i > 0 {
+        i -= 1;
+        while j > 0 {
+            j -= 1;
+            let at = i * m + j;
+            let cell = rows[at];
+            // As in match_positions, take the latest equally good path.
+            if cell.d != f64::NEG_INFINITY && (required || cell.d == cell.m) {
+                required = i > 0 && j > 0 && cell.m == rows[at - m - 1].d + 1.0;
+                positions[i] = j;
+                break;
+            }
+        }
+    }
+}
+
+// Call after has_match. The filter reuses one row. Only a caller asking
+// for positions needs the previous rows after scoring.
+pub fn score(query: &[u8], text: &[u8], positions: Option<&mut Vec<usize>>) -> f64 {
+    let n = query.len();
+    let m = text.len();
+    if n == 0 || m > 1024 || n > m { return f64::NEG_INFINITY; }
+    if n == m {
+        if let Some(out) = positions {
+            for i in 0..n { out.push(i); }
+        }
+        return f64::INFINITY;
+    }
+
+    let mut bonuses = Vec::with_capacity(m);
+    let mut prev = b'/';
+    for &ch in text {
+        bonuses.push(bonus(prev, ch));
+        prev = ch;
+    }
+    let stride = if positions.is_some() { m } else { 0 };
+    let empty = Cell { d: f64::NEG_INFINITY, m: f64::NEG_INFINITY };
+    let mut rows = vec![empty; (n - 1) * stride + m];
+    for i in 0..n {
+        let gap = if i + 1 == n { -0.005 } else { -0.01 };
+        let mut best = f64::NEG_INFINITY;
+        let mut diagonal = empty;
+        let ch = query[i].to_ascii_lowercase();
+        for j in 0..m {
+            let mut d = f64::NEG_INFINITY;
+            if ch == text[j].to_ascii_lowercase() {
+                if i == 0 {
+                    d = j as f64 * -0.005 + bonuses[j];
+                } else if j > 0 {
+                    d = (diagonal.m + bonuses[j]).max(diagonal.d + 1.0);
+                }
+            }
+            let at = i * stride + j;
+            if i > 0 { diagonal = rows[at - stride]; }
+            best = d.max(best + gap);
+            rows[at] = Cell { d, m: best };
+        }
+    }
+    if let Some(out) = positions { trace(&rows, n, m, out); }
+    rows[rows.len() - 1].m
+}

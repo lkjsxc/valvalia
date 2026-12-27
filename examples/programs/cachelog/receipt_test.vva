@@ -1,0 +1,6 @@
+mod packet;
+
+pub fn main(mut out: Stdout) {
+    if packet::encode(b"bad", b"").is_some() { panic!("empty reply"); }
+    out.write(&packet::encode(b"ok", b"8").unwrap());
+}

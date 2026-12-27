@@ -1,0 +1,66 @@
+// A receiver must already have the exact prefix, including fork actions,
+// request IDs and replies. Commit after checking the entire suffix.
+use crate::error::{Fault, at};
+use crate::revision::{self, History};
+use crate::{branches, bundle, graph, replay, wire};
+
+fn prefix(history: &History, actions: usize) -> Result<History, Fault> {
+    let mut base = revision::init(history.revisions[0].files.clone());
+    for i in 0..actions {
+        branches::advance(&mut base, &history.actions[i].request)?;
+    }
+    Ok(base)
+}
+
+fn identity(history: &History) -> [u8; 32] {
+    std::sha256::digest(&bundle::encode(history))
+}
+
+pub fn send(history: &History, actions: usize) -> Result<Vec<u8>, Fault> {
+    if actions > history.actions.len() { return Err(at("base", actions)); }
+    let base = prefix(history, actions)?;
+    let count = history.actions.len() - actions;
+    let mut out = format!("delta 1 {actions} {count}\n").into_bytes();
+    let initial = bundle::encode(&base);
+    let final_bytes = bundle::encode(history);
+    let (start, end) = par { digest(initial), digest(final_bytes) };
+    out.extend_from_slice(&start);
+    for i in actions..history.actions.len() {
+        out.extend_from_slice(&bundle::receipt(history, i));
+    }
+    out.extend_from_slice(&end);
+    Ok(out)
+}
+
+fn digest(bytes: Vec<u8>) -> [u8; 32] {
+    std::sha256::digest(&bytes)
+}
+
+pub fn receive(history: &mut History, data: &[u8]) -> Result<(), Fault> {
+    let mut pos = 0usize;
+    let head = wire::fields(data, &mut pos)?;
+    if head.len() != 4 || head[0] != "delta" || head[1] != "1" {
+        return Err(at("delta", 0));
+    }
+    let actions = wire::number(&head[2], 86, 0)?;
+    let count = wire::number(&head[3], 86 - actions, 0)?;
+    let expected = wire::take(data, &mut pos, 32)?;
+    if actions != history.actions.len() || expected != identity(history).as_slice() {
+        return Err(at("base", history.actions.len()));
+    }
+    for i in 0..count {
+        let request = replay::payload(data, &mut pos, "action")?;
+        branches::advance(history, request)?;
+        let reply = &history.actions[actions + i].reply;
+        if wire::take(data, &mut pos, reply.len())? != reply.as_slice() {
+            return Err(at("reply", i));
+        }
+    }
+    let end = wire::take(data, &mut pos, 32)?;
+    if pos != data.len() { return Err(at("tail", pos)); }
+    graph::check(history)?;
+    if end != identity(history).as_slice() {
+        return Err(at("target", count));
+    }
+    Ok(())
+}

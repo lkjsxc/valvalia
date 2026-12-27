@@ -1,0 +1,90 @@
+use crate::minute::{Fault, Minute};
+
+pub const MAX_STOPS: usize = 24;
+pub const MAX_TRIPS: usize = 24;
+pub const MAX_CALLS: usize = 12;
+
+pub struct Stop {
+    pub name: String,
+    pub transfer: Minute,
+}
+
+#[derive(Clone, Copy)]
+pub struct Call {
+    pub stop: usize,
+    pub arrival: Minute,
+    pub departure: Minute,
+}
+
+pub struct Trip {
+    pub name: String,
+    pub calls: Vec<Call>,
+}
+
+impl Trip {
+    pub fn append(&mut self, call: Call) -> Result<(), Fault> {
+        if self.calls.len() == MAX_CALLS {
+            return Err(Fault::Limit);
+        }
+        if call.arrival.read() > call.departure.read() {
+            return Err(Fault::Order);
+        }
+        if let Some(prev) = self.calls.last() {
+            if prev.departure.read() >= call.arrival.read() {
+                return Err(Fault::Order);
+            }
+        }
+        self.calls.push(call);
+        Ok(())
+    }
+}
+
+// The order of declarations fixes the IDs. Once queries begin no edits
+// can renumber a stop, a trip or a call.
+pub struct Table {
+    pub stops: Vec<Stop>,
+    pub trips: Vec<Trip>,
+}
+
+impl Table {
+    pub fn new() -> Self {
+        Self { stops: Vec::new(), trips: Vec::new() }
+    }
+
+    pub fn stop_id(&self, name: &str) -> Result<usize, Fault> {
+        self.stops.iter().position(|s| s.name.as_str() == name).ok_or(Fault::Name)
+    }
+
+    pub fn trip_id(&self, name: &str) -> Result<usize, Fault> {
+        self.trips.iter().position(|t| t.name.as_str() == name).ok_or(Fault::Name)
+    }
+
+    pub fn trip_name(&self, id: usize) -> &str {
+        self.trips[id].name.as_str()
+    }
+
+    pub fn add_stop(&mut self, name: &str, transfer: Minute) -> Result<(), Fault> {
+        if self.stops.len() == MAX_STOPS {
+            return Err(Fault::Limit);
+        }
+        if self.stop_id(name).is_ok() {
+            return Err(Fault::Name);
+        }
+        self.stops.push(Stop { name: String::from(name), transfer });
+        Ok(())
+    }
+
+    pub fn add_trip(&mut self, trip: Trip) -> Result<(), Fault> {
+        if self.trips.len() == MAX_TRIPS {
+            return Err(Fault::Limit);
+        }
+        if self.trip_id(trip.name.as_str()).is_ok() {
+            return Err(Fault::Name);
+        }
+        if trip.calls.is_empty() {
+            return Err(Fault::Syntax);
+        }
+        self.trips.push(trip);
+        Ok(())
+    }
+}

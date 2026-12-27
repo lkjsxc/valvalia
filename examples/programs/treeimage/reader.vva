@@ -1,0 +1,7 @@
+pub trait Reader<K> {
+    fn get_block(&self, key: K) -> &[u8];
+}
+
+pub fn read<R: Reader<usize>>(reader: &R, key: usize) -> &[u8] {
+    reader.get_block(key)
+}

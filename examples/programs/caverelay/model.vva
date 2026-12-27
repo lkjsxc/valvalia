@@ -1,0 +1,42 @@
+// Mission tiles never change. Each live state owns a parallel overlay.
+pub const WALL: u8 = 1;
+pub const EXIT: u8 = 2;
+pub const ORE: u8 = 1;
+
+#[derive(Clone, Copy)]
+pub struct Robot {
+    pub at: usize,
+    pub charge: usize,
+    pub loaded: bool,
+}
+
+#[derive(Clone)]
+pub struct State {
+    pub a: Robot,
+    pub b: Robot,
+    pub overlay: Vec<u8>,
+    pub delivered: usize,
+    pub tick: usize,
+    pub status: usize,
+}
+
+pub struct Mission {
+    pub width: usize,
+    pub limit: usize,
+    pub tiles: Vec<u8>,
+    pub cargo: usize,
+    pub initial: State,
+}
+
+#[derive(Clone, Copy)]
+pub struct Orders {
+    pub a: usize,
+    pub b: usize,
+}
+
+pub struct Turn {
+    pub next: State,
+    pub accepted: usize,
+    pub reason_a: usize,
+    pub reason_b: usize,
+}

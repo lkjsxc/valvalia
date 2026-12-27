@@ -1,0 +1,103 @@
+//! Private loopback service with a bounded number of open sockets.
+use crate::database::Database;
+use crate::peer::Peer;
+
+fn remove(peers: &mut Vec<Peer>, index: usize, ready: &mut Readiness) -> bool {
+    let mut peer = peers.swap_remove(index);
+    let _ = ready.unwatch_file(&mut peer.socket);
+    peer.stopping
+}
+
+fn advance(peer: &mut Peer, db: &mut Database, ready: &mut Readiness, now: usize) -> bool {
+    match peer.step(db, now) {
+        Ok(true) => {
+            let flags = peer.interest();
+            ready.watch_file(&mut peer.socket, peer.token, flags).is_ok()
+        }
+        Err(11i64) | Err(4i64) => true,
+        _ => false,
+    }
+}
+
+pub trait Background {
+    fn tick(&mut self, db: &mut Database, ready: &mut Readiness, now: usize, event: bool) -> usize;
+}
+
+struct Idle {}
+
+impl Background for Idle {
+    fn tick(&mut self, db: &mut Database, ready: &mut Readiness, now: usize, event: bool) -> usize {
+        usize::MAX
+    }
+}
+
+pub fn serve(listener: Listener, clock: Clock, ready: Readiness, out: Stdout, db: Database) {
+    run(listener, clock, ready, out, db, Idle {});
+}
+
+pub fn run<B: Background>(
+    mut listener: Listener, mut clock: Clock, mut ready: Readiness,
+    mut out: Stdout, mut db: Database, mut background: B,
+) {
+    listener.set_nonblocking(true).unwrap();
+    ready.watch_listener(&mut listener, 0).unwrap();
+    out.write(format!("{}\n", listener.port().unwrap()).as_bytes());
+    let mut peers: Vec<Peer> = Vec::new();
+    let mut next = 1usize;
+    let mut stopping = false;
+    loop {
+        let now = clock.nanoseconds().unwrap();
+        let mut until = background.tick(&mut db, &mut ready, now, false);
+        let mut i = peers.len();
+        while i > 0 {
+            i -= 1;
+            if !stopping && peers[i].deadline > now && peers[i].wake(&db, now) {
+                let token = peers[i].token;
+                if ready.watch_file(&mut peers[i].socket, token, 2u8).is_err() {
+                    remove(&mut peers, i, &mut ready);
+                    continue;
+                }
+            }
+            if peers[i].deadline <= now {
+                if remove(&mut peers, i, &mut ready) { return; }
+            } else {
+                until = until.min(peers[i].deadline);
+            }
+        }
+        let events = ready.wait(&mut clock, until).unwrap();
+        for (token, _flags) in events {
+            let time = clock.nanoseconds().unwrap();
+            if token == usize::MAX {
+                background.tick(&mut db, &mut ready, time, true);
+                continue;
+            }
+            if token == 0 {
+                if next == usize::MAX { return; }
+                let mut socket = match listener.accept_nodelay() {
+                    Ok(socket) => socket,
+                    Err(11i64) | Err(4i64) => continue,
+                    Err(_) => return,
+                };
+                if stopping || peers.len() == db.store.quota.peers { continue; }
+                if socket.set_nonblocking(true).is_err() { continue; }
+                if ready.watch_file(&mut socket, next, 1u8).is_err() { continue; }
+                peers.push(Peer::new(next, socket, time));
+                next = match next.checked_add(1) {
+                    Some(n) => n,
+                    None => return,
+                };
+                continue;
+            }
+            for j in 0..peers.len() {
+                if peers[j].token == token {
+                    let active = !stopping || peers[j].stopping;
+                    let keep = active && peers[j].deadline > time &&
+                        advance(&mut peers[j], &mut db, &mut ready, time);
+                    if peers[j].stopping { stopping = true; }
+                    if !keep && remove(&mut peers, j, &mut ready) { return; }
+                    break;
+                }
+            }
+        }
+    }
+}

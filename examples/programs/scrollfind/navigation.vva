@@ -1,0 +1,31 @@
+use super::search::Hit;
+
+pub struct Anchor {
+    pub frame: usize,
+    pub row: usize,
+    pub col: usize,
+}
+
+// Ordinals refer to the complete query result. Compare starts strictly so
+// invoking next on the previous answer advances even for overlapping hits.
+pub fn neighbors(hits: &[Hit], at: &Anchor) -> Option<(usize, usize)> {
+    let mut first = None;
+    let mut last = 0;
+    let mut next = None;
+    let mut previous = None;
+    for (i, hit) in hits.iter().enumerate() {
+        if hit.frame != at.frame { continue; }
+        if first.is_none() { first = Some(i); }
+        last = i;
+        let row = hit.start.row;
+        let col = hit.start.lo;
+        if row < at.row || (row == at.row && col < at.col) {
+            previous = Some(i);
+        }
+        if next.is_none() && (row > at.row || (row == at.row && col > at.col)) {
+            next = Some(i);
+        }
+    }
+    let begin = first?;
+    Some((next.unwrap_or(begin), previous.unwrap_or(last)))
+}

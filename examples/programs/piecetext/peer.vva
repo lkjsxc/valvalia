@@ -1,0 +1,151 @@
+// Span Grep counts LF records and raw global bytes. Editor positions
+// count lone CR too, so do not derive these line numbers from UTF-16.
+use crate::edits::Edit;
+use crate::errors::Fault;
+use crate::files;
+use crate::literal;
+use crate::positions;
+use crate::views;
+use crate::workspace::Document;
+
+struct Log {
+    bytes: Vec<u8>,
+    starts: Vec<usize>,
+    ends: Vec<usize>,
+}
+
+fn freeze(doc: &Document) -> Result<Log, Fault> {
+    let plan = vec![doc.history.text().spans(0, doc.size())];
+    let bytes = views::flatten(&views::select(&doc.store, &plan));
+    let mut starts = Vec::new();
+    let mut ends = Vec::new();
+    let mut start = 0;
+    for (i, b) in bytes.iter().enumerate() {
+        if *b > 127 { return Err(Fault { reason: "ascii", at: i }); }
+        if *b == 10 {
+            starts.push(start);
+            ends.push(i);
+            start = i + 1;
+        } else if i - start == 4096 {
+            return Err(Fault { reason: "line", at: i });
+        }
+    }
+    if start != bytes.len() {
+        starts.push(start);
+        ends.push(bytes.len());
+    }
+    Ok(Log { bytes, starts, ends })
+}
+
+pub fn request(doc: &Document, dest: &mut Directory, w: &[&str]) -> Result<String, Fault> {
+    let pattern = literal::decode(w, 3)?;
+    if pattern.is_empty() || pattern.len() > 256 { return Err(Fault { reason: "pattern", at: 3 }); }
+    for b in &pattern {
+        if *b < 32 || *b > 126 { return Err(Fault { reason: "pattern", at: 3 }); }
+    }
+    let log = freeze(doc)?;
+    let mut bytes = b"find\n".to_vec();
+    bytes.extend_from_slice(&pattern);
+    bytes.push(10);
+    bytes.extend_from_slice(&log.bytes);
+    files::publish(dest, w[4], &bytes)
+}
+
+fn malformed(row: usize) -> Fault { Fault { reason: "record", at: row } }
+
+fn decimal(bytes: &[u8], row: usize) -> Result<usize, Fault> {
+    if bytes.is_empty() || bytes.len() > 9 { return Err(malformed(row)); }
+    let mut number = 0;
+    for b in bytes {
+        if *b < 48 || *b > 57 { return Err(malformed(row)); }
+        number = number * 10 + (*b - 48) as usize;
+    }
+    Ok(number)
+}
+
+// Leave the match payload untouched. It may contain colons, NUL and CR.
+fn field(record: &[u8], cursor: &mut usize, row: usize) -> Result<usize, Fault> {
+    let start = *cursor;
+    while *cursor < record.len() && record[*cursor] != 58 { *cursor += 1; }
+    if *cursor == record.len() { return Err(malformed(row)); }
+    let value = decimal(&record[start..*cursor], row)?;
+    *cursor += 1;
+    Ok(value)
+}
+
+struct Matches {
+    selected: usize,
+    line: usize,
+    last: usize,
+    done: bool,
+    edits: Vec<Edit>,
+}
+
+impl Matches {
+    fn record(&mut self, doc: &Document, log: &Log, row: usize, raw: &[u8], replacement: &[u8]) -> Result<(), Fault> {
+        if self.done || raw.len() < 3 || raw[1] != 58 { return Err(malformed(row)); }
+        match raw[0] {
+            83 => {
+                let line = decimal(&raw[2..], row)?;
+                if line <= self.line || line > log.starts.len() { return Err(malformed(row)); }
+                self.line = line;
+                self.selected += 1;
+            }
+            67 => {
+                if decimal(&raw[2..], row)? != self.selected { return Err(malformed(row)); }
+                self.done = true;
+            }
+            77 => {
+                let mut i = 2;
+                let line = field(raw, &mut i, row)?;
+                let start = field(raw, &mut i, row)?;
+                let end = field(raw, &mut i, row)?;
+                if line == 0 || line != self.line || start < log.starts[line - 1]
+                    || end > log.ends[line - 1] || start >= end || start < self.last {
+                    return Err(malformed(row));
+                }
+                if &raw[i..] != &log.bytes[start..end] { return Err(malformed(row)); }
+                positions::boundary(doc.history.text(), &doc.store, start)?;
+                positions::boundary(doc.history.text(), &doc.store, end)?;
+                if replacement.len() * (self.edits.len() + 1) > crate::chunks::DOCUMENT {
+                    return Err(Fault { reason: "expansion", at: row });
+                }
+                self.edits.push(Edit { start, end, data: replacement.to_vec() });
+                self.last = end;
+            }
+            _ => return Err(malformed(row)),
+        }
+        Ok(())
+    }
+}
+
+pub fn replace(doc: &mut Document, source: &mut ReadDirectory, w: &[&str]) -> Result<String, Fault> {
+    let replacement = literal::decode(w, 3)?;
+    let log = freeze(doc)?;
+    let chunks = match files::load(source, w[4]) {
+        Ok(data) => data,
+        Err(reason) => return Err(Fault { reason, at: 4 }),
+    };
+    let mut matches = Matches { selected: 0, line: 0, last: 0, done: false, edits: Vec::new() };
+    let mut record = Vec::new();
+    let mut row = 1;
+    for chunk in &chunks {
+        for b in chunk {
+            if *b == 10 {
+                matches.record(doc, &log, row, &record, &replacement)?;
+                record.clear();
+                row += 1;
+            } else {
+                if record.len() >= 4160 { return Err(malformed(row)); }
+                record.push(*b);
+            }
+        }
+    }
+    if !matches.done || !record.is_empty() { return Err(malformed(row)); }
+    let count = matches.edits.len();
+    if count > 0 {
+        doc.history.transaction(&mut doc.store, matches.edits)?;
+        doc.version += 1;
+    }
+    Ok(count.to_string())
+}

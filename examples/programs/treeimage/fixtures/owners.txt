@@ -1,0 +1,4 @@
+edit
+link a b
+snapshot s
+unlink b

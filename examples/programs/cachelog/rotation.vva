@@ -1,0 +1,25 @@
+//! Runtime rollover policy is independent of the physical recovery limits.
+//! Shrinking a budget never makes an existing valid log unreadable.
+use crate::binary::word;
+use crate::failure::{Failure, invalid};
+use crate::files;
+use crate::journal::{MAX_LOG, RECORD_LIMIT};
+
+pub struct Budget {
+    pub frames: usize,
+    pub bytes: usize,
+}
+
+pub fn load(root: &mut Directory) -> Result<Budget, Failure> {
+    let bytes = match files::load(root, "rotation", 8)? {
+        Some(bytes) => bytes,
+        None => return Ok(Budget { frames: 240, bytes: 1_000_000 }),
+    };
+    let mut at = 0usize;
+    let frames = word(&bytes, &mut at)? as usize;
+    let limit = word(&bytes, &mut at)? as usize;
+    if frames == 0 || frames > RECORD_LIMIT || limit < 23 || limit > MAX_LOG {
+        return Err(invalid("rotation", 0));
+    }
+    Ok(Budget { frames, bytes: limit })
+}

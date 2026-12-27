@@ -1,0 +1,28 @@
+// ASCII tokens keep the wire format unambiguous on every byte boundary.
+pub fn component(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > 48 || bytes == b"." || bytes == b".." {
+        return false;
+    }
+    for &b in bytes {
+        if !b.is_ascii_alphanumeric() && b != b'.' && b != b'-' && b != b'_' {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn valid(path: &str) -> bool {
+    let mut depth = 0usize;
+    for part in path.split('/') {
+        if !component(part.as_bytes()) {
+            return false;
+        }
+        depth += 1;
+    }
+    depth <= 4 && depth != 0
+}
+
+pub fn ancestor(a: &str, b: &str) -> bool {
+    let n = a.len();
+    b.len() > n && b.as_bytes()[n] == b'/' && b.starts_with(a)
+}

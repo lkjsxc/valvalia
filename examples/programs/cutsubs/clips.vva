@@ -1,0 +1,132 @@
+use crate::source::{Cue, decode};
+use crate::time::{Span, advance, milliseconds};
+use crate::{Error, Reason};
+
+const MAX_CLIPS: usize = 32;
+
+struct Clip {
+    source: Span,
+    offset: usize,
+}
+
+fn edit_error(line: usize, reason: Reason) -> Error {
+    Error { edits: true, line, reason }
+}
+
+fn fields(row: &str) -> Option<(Span, usize)> {
+    if row.contains('\r') {
+        return None;
+    }
+    let mut words = row.split_ascii_whitespace();
+    let start = milliseconds(words.next()?)?;
+    let end = milliseconds(words.next()?)?;
+    let gap = milliseconds(words.next()?)?;
+    if words.next().is_some() || start >= end {
+        return None;
+    }
+    Some((Span { start, end }, gap))
+}
+
+fn timeline(bytes: &[u8]) -> Result<Vec<Clip>, Error> {
+    let text = decode(bytes, true)?;
+    let mut clips = Vec::new();
+    let mut cursor = 0usize;
+    for (i, row) in text.lines().enumerate() {
+        let line = i + 1;
+        if clips.len() == MAX_CLIPS {
+            return Err(edit_error(line, Reason::Count));
+        }
+        let Some((source, gap)) = fields(row) else {
+            return Err(edit_error(line, Reason::Clip));
+        };
+        let Some(offset) = advance(cursor, gap) else {
+            return Err(edit_error(line, Reason::Overflow));
+        };
+        let Some(next) = advance(offset, source.length()) else {
+            return Err(edit_error(line, Reason::Overflow));
+        };
+        clips.push(Clip { source, offset });
+        cursor = next;
+    }
+    Ok(clips)
+}
+
+struct Entry {
+    ordinal: usize,
+    interval: Span,
+    latest_end: usize,
+}
+
+// Both start and the prefix maximum of end are nondecreasing. A long
+// cue spanning several short ones keeps the whole prefix searchable
+// until that long cue ends. No cursor depends on the previous clip.
+struct IntervalIndex {
+    entries: Vec<Entry>,
+}
+
+impl IntervalIndex {
+    fn new(cues: &[Cue]) -> IntervalIndex {
+        let mut entries: Vec<Entry> = cues.iter().enumerate()
+            .map(|(ordinal, cue)| Entry {
+                ordinal,
+                interval: cue.interval,
+                latest_end: 0,
+            })
+            .collect();
+        entries.sort_by_key(|entry| entry.interval.start);
+        let mut latest = 0usize;
+        for entry in entries.iter_mut() {
+            latest = latest.max(entry.interval.end);
+            entry.latest_end = latest;
+        }
+        IntervalIndex { entries }
+    }
+
+    fn candidates(&self, source: Span) -> &[Entry] {
+        let high = self.entries.partition_point(|item| item.interval.start < source.end);
+        let low = self.entries[..high].partition_point(|item| item.latest_end <= source.start);
+        &self.entries[low..high]
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Fragment {
+    pub clip: usize,
+    pub cue: usize,
+    pub source: Span,
+    pub output: Span,
+}
+
+impl Clip {
+    fn cut(&self, index: usize, entry: &Entry) -> Option<Fragment> {
+        let source = self.source.intersect(entry.interval)?;
+        // Both relative endpoints lie in [0, length]. The timeline
+        // already checked offset + length, including gaps and empty cuts.
+        let start = self.offset + (source.start - self.source.start);
+        let end = self.offset + (source.end - self.source.start);
+        Some(Fragment {
+            clip: index,
+            cue: entry.ordinal,
+            source,
+            output: Span { start, end },
+        })
+    }
+}
+
+// Own only times and indices. The same cue can yield one fragment per clip.
+pub fn plan(cues: &[Cue], edits: &[u8]) -> Result<Vec<Fragment>, Error> {
+    let clips = timeline(edits)?;
+    let index = IntervalIndex::new(cues);
+    let mut fragments = Vec::new();
+    for (i, clip) in clips.iter().enumerate() {
+        for entry in index.candidates(clip.source) {
+            if let Some(part) = clip.cut(i, entry) {
+                fragments.push(part);
+            }
+        }
+    }
+    // Clipping can make *different* source starts equal. Resolve ties
+    // using file order, independently of the printed SRT number.
+    fragments.sort_by_key(|part| (part.output.start, part.clip, part.cue));
+    Ok(fragments)
+}

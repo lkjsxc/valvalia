@@ -1,0 +1,107 @@
+// Operations with many line and column pairs share one temporary map.
+// Only byte offsets and owned data cross a history boundary.
+use crate::anchors::{self, Selection};
+use crate::chunks::{Store, DOCUMENT};
+use crate::coordinates::{self, Map};
+use crate::edits::Edit;
+use crate::errors::{syntax, Fault};
+use crate::index::Index;
+use crate::literal;
+use crate::protocol::{hex, number};
+use crate::views;
+
+fn offset(map: &Map, words: &[&str], i: usize) -> Result<usize, Fault> {
+    let line = number(words, i)?;
+    let column = number(words, i + 1)?;
+    Ok(map.offset(line, column)?)
+}
+
+pub fn batch(index: &Index, store: &Store, words: &[&str]) -> Result<Vec<Edit>, Fault> {
+    if words.len() < 6 || words.len() % 5 != 1 { return Err(syntax(0)); }
+    let map = coordinates::build(index, store);
+    let mut changes = Vec::new();
+    let mut i = 1;
+    while i < words.len() {
+        let start = offset(&map, words, i)?;
+        let end = offset(&map, words, i + 2)?;
+        let data = literal::decode(words, i + 4)?;
+        changes.push(Edit { start, end, data });
+        i += 5;
+    }
+    changes.sort_by_key(|change| change.start);
+    Ok(changes)
+}
+
+pub fn mark(
+    current: &[Selection],
+    index: &Index,
+    store: &Store,
+    words: &[&str],
+) -> Result<Vec<Selection>, Fault> {
+    if words.len() != 8 { return Err(syntax(0)); }
+    let map = coordinates::build(index, store);
+    let base = anchors::endpoint(offset(&map, words, 2)?, words[4], 4)?;
+    let tip = anchors::endpoint(offset(&map, words, 5)?, words[7], 7)?;
+    anchors::set(current, words[1], base, tip)
+}
+
+// Type once at all named selections. Bounds are checked before duplicating
+// even a very large replacement. Duplicate carets obey the ordinary batch
+// overlap rule, so there is no ordering dependency on selection names.
+pub fn type_at(
+    current: &[Selection],
+    words: &[&str],
+) -> Result<Vec<Edit>, Fault> {
+    if words.len() != 2 { return Err(syntax(0)); }
+    if current.is_empty() { return Err(Fault { reason: "missing", at: 0 }); }
+    let data = literal::decode(words, 1)?;
+    let added = data.len() * current.len();
+    if added > DOCUMENT { return Err(Fault { reason: "expansion", at: added }); }
+    let mut changes = Vec::new();
+    for mark in current {
+        let a = mark.base.offset;
+        let b = mark.tip.offset;
+        changes.push(Edit {
+            start: a.min(b),
+            end: a.max(b),
+            data: data.clone(),
+        });
+    }
+    changes.sort_by_key(|change| change.start);
+    Ok(changes)
+}
+
+pub fn line(index: &Index, store: &Store, number: usize) -> Result<String, Fault> {
+    // The output groups borrow from the two kinds of backing chunk. The
+    // coordinate map and both selection descriptors die before encoding.
+    let (record, groups) = {
+        let map = coordinates::build(index, store);
+        let item = map.line(number)?;
+        let plan = vec![index.spans(item.start, item.end), index.spans(item.end, item.next)];
+        (item, views::select(store, &plan))
+    };
+    let mut out = format!("{} {} {} {}", record.start, record.end, record.next, record.units);
+    for row in &groups {
+        out.push_str(" x");
+        for piece in row { hex(&mut out, *piece); }
+    }
+    Ok(out)
+}
+
+pub fn hits(
+    index: &Index,
+    store: &Store,
+    starts: &[usize],
+    length: usize,
+) -> Result<String, Fault> {
+    if starts.is_empty() { return Ok(String::from("-")); }
+    let map = coordinates::build(index, store);
+    let mut out = String::new();
+    for start in starts {
+        let (a, b) = map.locate(*start)?;
+        let (c, d) = map.locate(*start + length)?;
+        if !out.is_empty() { out.push(','); }
+        out.push_str(&format!("{a}:{b}-{c}:{d}"));
+    }
+    Ok(out)
+}

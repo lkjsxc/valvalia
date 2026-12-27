@@ -1,0 +1,109 @@
+use crate::fields::{Problem, arity, bad, number};
+use crate::model::Mission;
+
+pub struct Level {
+    pub id: usize,
+    pub name: String,
+    pub needs: usize,
+    pub mission: Mission,
+}
+
+pub struct Pack {
+    pub levels: Vec<Level>,
+    pub source: String,
+}
+
+pub fn find(pack: &Pack, id: usize) -> Result<&Level, Problem> {
+    for level in &pack.levels {
+        if level.id == id {
+            return Ok(level);
+        }
+    }
+    Err(bad("pack", 1, "unknown"))
+}
+
+fn parse_level(row: &[&str]) -> Result<Level, Problem> {
+    arity(row, 15)?;
+    let id = number(row, 0, 9999)?;
+    let needs = number(row, 2, 9999)?;
+    let cargo = number(row, 3, 100)?;
+    if id == 0 || row[1].len() > 24 || !row[1].as_bytes().iter().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(bad("pack", 1, "identity"));
+    }
+    if row[5] != "M" {
+        return Err(bad("pack", 5, "mission"));
+    }
+    let mut mission = crate::scenario::parse(&row[5..])?;
+    if cargo != mission.cargo {
+        return Err(bad("pack", 3, "objective"));
+    }
+    if row[4] != "-" {
+        let cap = number(row, 4, mission.limit)?;
+        if cap == 0 {
+            return Err(bad("pack", 4, "budget"));
+        }
+        mission.limit = cap;
+    }
+    Ok(Level { id, name: String::from(row[1]), needs, mission })
+}
+
+fn parse(text: &str) -> Result<Pack, Problem> {
+    let mut pack = Pack { levels: Vec::new(), source: String::from(text) };
+    let mut lines = text.lines();
+    if lines.next() != Some("relay1") {
+        return Err(bad("pack", 0, "version"));
+    }
+    for line in lines {
+        let row: Vec<&str> = line.split_whitespace().collect();
+        if row.is_empty() || pack.levels.len() == 16 {
+            return Err(bad("pack", 0, "size"));
+        }
+        let level = parse_level(&row)?;
+        if find(&pack, level.id).is_ok() {
+            return Err(bad("pack", 0, "duplicate"));
+        }
+        pack.levels.push(level);
+    }
+    if pack.levels.is_empty() {
+        return Err(bad("pack", 0, "size"));
+    }
+    for level in &pack.levels {
+        let mut needs = level.needs;
+        for _ in 0..pack.levels.len() {
+            if needs == 0 {
+                break;
+            }
+            needs = find(&pack, needs)?.needs;
+        }
+        if needs != 0 {
+            return Err(bad("pack", 2, "cycle"));
+        }
+    }
+    Ok(pack)
+}
+
+pub fn load(root: &mut ReadDirectory) -> Result<Pack, Problem> {
+    let mut file = match root.open("pack") {
+        Ok(file) => file,
+        Err(_) => return Err(bad("pack", 0, "open")),
+    };
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        let n = match file.read(&mut buf) {
+            Ok(n) => n,
+            Err(_) => return Err(bad("pack", 0, "read")),
+        };
+        if n == 0 {
+            break;
+        }
+        if bytes.len() + n > 8192 {
+            return Err(bad("pack", 0, "length"));
+        }
+        bytes.extend_from_slice(&buf[..n]);
+    }
+    match std::str::from_utf8(&bytes) {
+        Ok(text) => parse(text),
+        Err(_) => Err(bad("pack", 0, "encoding")),
+    }
+}

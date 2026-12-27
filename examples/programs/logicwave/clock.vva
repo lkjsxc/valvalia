@@ -1,0 +1,94 @@
+use crate::graph::{Circuit, Wire};
+use crate::parse::Op;
+
+pub trait Observer {
+    // At time zero both slices refer to the initial settled state.
+    // Later they bracket a single clock edge with identical input bits.
+    fn observe(&mut self, c: &Circuit, tick: usize, before: &[u8], after: &[u8]);
+}
+
+pub struct Frame {
+    pub before: Vec<u8>,
+    pub after: Vec<u8>,
+}
+
+pub struct Recorder {
+    pub frames: Vec<Frame>,
+}
+
+impl Observer for Recorder {
+    fn observe(&mut self, _c: &Circuit, _tick: usize, before: &[u8], after: &[u8]) {
+        self.frames.push(Frame {
+            before: before.to_vec(),
+            after: after.to_vec(),
+        });
+    }
+}
+
+fn operand(c: &Circuit, bits: &[u8], slot: usize, port: usize) -> u8 {
+    let wire = c.sources[slot][port];
+    bits[c.node(wire).slot]
+}
+
+fn evaluate(c: &Circuit, bits: &[u8], slot: usize, op: Op) -> u8 {
+    match op {
+        Op::Input | Op::Const | Op::Reg => bits[slot],
+        Op::Not => 1 - operand(c, bits, slot, 0),
+        Op::And => operand(c, bits, slot, 0) & operand(c, bits, slot, 1),
+        Op::Or => operand(c, bits, slot, 0) | operand(c, bits, slot, 1),
+        Op::Xor => operand(c, bits, slot, 0) ^ operand(c, bits, slot, 1),
+        Op::Mux => {
+            let select = operand(c, bits, slot, 0);
+            operand(c, bits, slot, 1 + select as usize)
+        }
+    }
+}
+
+fn settle(c: &Circuit, order: &[Wire], bits: &mut [u8]) {
+    for &wire in order {
+        let node = c.node(wire);
+        let value = evaluate(c, bits, node.slot, node.op);
+        bits[node.slot] = value;
+    }
+}
+
+fn drive(c: &Circuit, vector: &str, bits: &mut [u8]) {
+    for (i, &input) in c.inputs.iter().enumerate() {
+        bits[c.node(input).slot] = vector.as_bytes()[i] - b'0';
+    }
+}
+
+fn commit(c: &Circuit, before: &[u8], bits: &mut [u8]) {
+    // All reads, even a direct register-to-register edge, use the same snapshot.
+    for &wire in &c.registers {
+        let slot = c.node(wire).slot;
+        bits[slot] = operand(c, before, slot, 0);
+    }
+}
+
+pub fn run<A: Observer, B: Observer>(
+    c: &Circuit,
+    order: &[Wire],
+    ticks: &[&str],
+    first: &mut A,
+    second: &mut B,
+) {
+    let mut bits = Vec::new();
+    for &wire in &c.wires {
+        bits.push(c.node(wire).initial);
+    }
+    settle(c, order, &mut bits);
+    first.observe(c, 0, &bits, &bits);
+    second.observe(c, 0, &bits, &bits);
+
+    for (index, vector) in ticks.iter().enumerate() {
+        drive(c, vector, &mut bits);
+        settle(c, order, &mut bits);
+        let before = bits.clone();
+        commit(c, &before, &mut bits);
+        settle(c, order, &mut bits);
+        let tick = index + 1;
+        first.observe(c, tick, &before, &bits);
+        second.observe(c, tick, &before, &bits);
+    }
+}

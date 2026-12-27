@@ -1,0 +1,6 @@
+not tail a
+reg saved 1 tail
+and a saved c
+not b a
+or c b saved
+tick -

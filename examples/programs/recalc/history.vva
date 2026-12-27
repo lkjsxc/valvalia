@@ -1,0 +1,119 @@
+//! History owns only field spellings. The old and new expressions can
+//! outlive neither an arena replacement nor a workbook load.
+use crate::book::Book;
+use crate::reader::fetch;
+use crate::transactions::{self, Edit};
+
+struct Change {
+    id: usize,
+    before: String,
+    after: String,
+}
+
+struct Revision {
+    images: Option<(String, String)>,
+    changes: Vec<Change>,
+}
+
+pub struct History {
+    past: Vec<Revision>,
+    future: Vec<Revision>,
+}
+
+pub fn empty() -> History {
+    History { past: Vec::new(), future: Vec::new() }
+}
+
+fn remember(book: &Book, edits: &[Edit]) -> Revision {
+    let mut changes: Vec<Change> = Vec::new();
+    for edit in edits {
+        let before: String = fetch(book, edit.id);
+        changes.push(Change {
+            id: edit.id,
+            before,
+            after: edit.raw.clone(),
+        });
+    }
+    Revision { changes, images: None }
+}
+
+pub fn commit(book: &mut Book, edits: Vec<Edit>) -> Result<(), String> {
+    let revision = remember(book, &edits);
+    transactions::install(book, edits)?;
+    book.history.future.clear();
+    book.history.past.push(revision);
+    Ok(())
+}
+
+fn replay(book: &Book, revision: &Revision, forward: bool) -> Result<Vec<Edit>, String> {
+    let mut edits: Vec<Edit> = Vec::new();
+    for change in &revision.changes {
+        let value = if forward { change.after.clone() } else { change.before.clone() };
+        edits.push(transactions::prepare(book, change.id, value)?);
+    }
+    Ok(edits)
+}
+
+/// Move the cursor only after successful validation and installation.
+pub fn undo(book: &mut Book, version: &str) -> Result<(), String> {
+    transactions::version(book, version)?;
+    let entry = book.history.past.last().ok_or(String::from("NO_UNDO"))?;
+    if let Some(images) = &entry.images {
+        let next = restore(&images.0)?;
+        publish(book, next);
+    } else {
+        let edits = replay(book, entry, false)?;
+        transactions::install(book, edits)?;
+    }
+    let revision = book.history.past.pop().unwrap();
+    book.history.future.push(revision);
+    Ok(())
+}
+
+pub fn redo(book: &mut Book, version: &str) -> Result<(), String> {
+    transactions::version(book, version)?;
+    let entry = book.history.future.last().ok_or(String::from("NO_REDO"))?;
+    if let Some(images) = &entry.images {
+        let next = restore(&images.1)?;
+        publish(book, next);
+    } else {
+        let edits = replay(book, entry, true)?;
+        transactions::install(book, edits)?;
+    }
+    let revision = book.history.future.pop().unwrap();
+    book.history.past.push(revision);
+    Ok(())
+}
+
+fn image(book: &Book) -> String {
+    let mut out = String::new();
+    crate::workbook::save(book, &mut out);
+    out
+}
+
+fn restore(text: &str) -> Result<Book, String> {
+    let mut lines = text.lines();
+    let header = lines.next().ok_or(String::from("HISTORY"))?;
+    let args = crate::csv::record(header).map_err(|_| String::from("HISTORY"))?;
+    let body: Vec<&str> = lines.collect();
+    crate::workbook::open(&args, &body)
+}
+
+fn publish(book: &mut Book, mut next: Book) {
+    next.changes = crate::difference::rebuild(book, &next);
+    next.version = book.version + 1;
+    std::mem::swap(&mut book.history, &mut next.history);
+    *book = next;
+}
+
+/// Changes to the namespace can alter every parse, including unresolved names.
+/// Keep the canonical state on both sides, separate from ordinary field deltas.
+pub fn replace(book: &mut Book, next: Book) {
+    let revision = Revision {
+        changes: Vec::new(),
+        images: Some((image(book), image(&next))),
+    };
+    publish(book, next);
+    book.history.future.clear();
+    book.history.past.push(revision);
+}

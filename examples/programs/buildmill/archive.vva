@@ -1,0 +1,38 @@
+mod retention;
+mod expansion;
+mod encoding;
+mod cache;
+mod record;
+mod explain;
+mod error;
+mod manifest;
+mod graph;
+mod source;
+mod recipe;
+mod local;
+mod publication;
+mod build;
+
+mod catalog;
+
+fn export(src: &mut ReadDirectory, work: &mut Directory, archive: &mut Directory,
+          input: &mut Stdin, out: &mut Stdout) -> Result<String, error::Fault> {
+    let mut engine = local::Direct;
+    let mut runs = catalog::start();
+    let mut index = 0usize;
+    for text in build::requests(input)? {
+        index += 1;
+        let result = build::execute(src, work, text.as_str(), &mut engine);
+        let success = result.is_ok() && text.split_ascii_whitespace().next() == Some("build");
+        build::report(out, result);
+        runs.add(archive, work, index, success)?;
+    }
+    runs.commit(archive)?;
+    Ok(format!("catalog {}\n", index))
+}
+
+pub fn main(mut src: ReadDirectory, mut work: Directory, mut archive: Directory,
+            mut input: Stdin, mut out: Stdout) {
+    let result = export(&mut src, &mut work, &mut archive, &mut input, &mut out);
+    build::report(&mut out, result);
+}

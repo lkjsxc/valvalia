@@ -1,0 +1,39 @@
+base 3
+left 4 base
+right 4 base
+link 2 left right
+pack 9 link
+docs 4
+--
+inspect
+start base 1
+exit base 1 0
+start left 1
+start right 1
+line left 1 lib.vva 8 2 E1234 mismatch here
+line left 1 lib.vva 8 3 E1234 mismatch here
+line left 1 lib.vva 8 2 E1234 mismatch here
+line right 1 lib.vva 8 2 E1234 mismatch here
+exit right 1 1
+exit left 1 2
+inspect
+next
+next
+next
+retry left 2
+exit left 1 0
+line left 1 lib.vva 8 2 E1234 mismatch here
+line left 2 new.vva 1 1 W2222 other
+exit left 2 1
+next
+retry left 3
+exit left 3 0
+retry right 2
+exit right 2 0
+inspect
+start link 1
+exit link 1 0
+start base 2
+exit base 2 9
+inspect
+next

@@ -1,0 +1,174 @@
+//! Retain one read buffer, the current chunk's CRC and the PNG ordering
+//! state. DEFLATE sees only the payloads of consecutive IDATs.
+use crate::checksum::Crc;
+use crate::error::{fail, Error};
+use crate::fields;
+use crate::inflate::Input;
+use crate::order::{Order, DATA, OTHER};
+use crate::raw::Layout;
+
+const LIMIT: usize = 270336;
+
+pub struct Cursor<'a> {
+    input: &'a mut Stdin,
+    buffer: Vec<u8>,
+    at: usize,
+    end: usize,
+    offset: usize,
+    crc: Crc,
+    state: u32,
+    order: Order,
+    group: usize,
+    left: usize,
+    chunk: usize,
+}
+
+impl<'a> Cursor<'a> {
+    pub fn new(input: &'a mut Stdin, size: usize) -> Cursor<'a> {
+        Cursor {
+            input, buffer: vec![0u8; size], at: 0, end: 0, offset: 0,
+            crc: Crc::new(), state: 0, order: Order::new(), group: OTHER,
+            left: 0, chunk: 0,
+        }
+    }
+
+    fn available(&mut self) -> Result<bool, Error> {
+        if self.at == self.end {
+            let want = self.buffer.len().min(LIMIT + 1 - self.offset);
+            let Ok(n) = self.input.read(&mut self.buffer[..want]) else {
+                return Err(fail("input.read", self.offset));
+            };
+            self.at = 0;
+            self.end = n;
+        }
+        if self.at == self.end {
+            return Ok(false);
+        }
+        if self.offset == LIMIT {
+            return Err(fail("input.limit", LIMIT));
+        }
+        Ok(true)
+    }
+
+    fn word(&mut self, operation: &str) -> Result<[u8; 4], Error> {
+        let mut word = [0u8; 4];
+        let start = self.offset;
+        for i in 0..4 {
+            if !self.available()? {
+                return Err(fail(operation, start));
+            }
+            word[i] = self.buffer[self.at];
+            self.at += 1;
+            self.offset += 1;
+        }
+        Ok(word)
+    }
+
+    fn open(&mut self) -> Result<(), Error> {
+        self.chunk = self.offset;
+        let length = u32::from_be_bytes(self.word("chunk.length")?) as usize;
+        if length > 0x7fffffff {
+            return Err(fail("chunk.length.range", self.chunk));
+        }
+        let name = self.word("chunk.type")?;
+        fields::check_name(&name, self.chunk + 4)?;
+        self.group = self.order.accept(&name, length, self.chunk)?;
+        if length + 4 > LIMIT - self.offset {
+            return Err(fail("input.limit", LIMIT));
+        }
+        self.state = self.crc.update(0xffffffffu32, &name);
+        self.left = length;
+        Ok(())
+    }
+
+    fn close(&mut self) -> Result<(), Error> {
+        let expected = u32::from_be_bytes(self.word("chunk.crc.short")?);
+        if !self.state != expected {
+            return Err(fail("chunk.crc", self.offset - 4));
+        }
+        Ok(())
+    }
+
+    fn consume(&mut self, n: usize) {
+        self.state = self.crc.update(self.state, &self.buffer[self.at..self.at + n]);
+        self.left -= n;
+        self.at += n;
+        self.offset += n;
+    }
+
+    fn payload(&mut self) -> Result<u8, Error> {
+        if !self.available()? {
+            return Err(fail("chunk.payload", self.chunk + 8));
+        }
+        let byte = self.buffer[self.at];
+        self.consume(1);
+        Ok(byte)
+    }
+
+    fn skip(&mut self) -> Result<(), Error> {
+        while self.left != 0 {
+            if !self.available()? {
+                return Err(fail("chunk.payload", self.chunk + 8));
+            }
+            self.consume(self.left.min(self.end - self.at));
+        }
+        self.close()
+    }
+
+    pub fn start(&mut self) -> Result<Layout, Error> {
+        let a = self.word("signature.short")?;
+        let b = self.word("signature.short")?;
+        if &a != b"\x89PNG" || &b != b"\r\n\x1a\n" {
+            return Err(fail("signature", 0));
+        }
+        self.open()?;
+        let mut header = [0u8; 13];
+        for i in 0..13 {
+            header[i] = self.payload()?;
+        }
+        self.close()?;
+        self.order.kind = header[9];
+        let layout = fields::live_header(&header)?;
+        loop {
+            self.open()?;
+            if self.group == DATA {
+                return Ok(layout);
+            }
+            if self.group == crate::order::ALPHA {
+                return Err(fail("stream.key", self.chunk));
+            }
+            self.skip()?;
+        }
+    }
+
+    pub fn finish(&mut self) -> Result<(), Error> {
+        while !self.order.ended {
+            self.skip()?;
+            if !self.available()? {
+                return Err(fail("iend.missing", self.offset));
+            }
+            self.open()?;
+        }
+        self.close()?;
+        if self.available()? {
+            return Err(fail("iend.trailing", self.offset));
+        }
+        Ok(())
+    }
+}
+
+impl<'a> Input for Cursor<'a> {
+    fn next_byte(&mut self) -> Result<Option<u8>, Error> {
+        while self.group == DATA && self.left == 0 {
+            self.close()?;
+            if !self.available()? {
+                return Err(fail("iend.missing", self.offset));
+            }
+            self.open()?;
+        }
+        if self.group != DATA {
+            return Ok(None);
+        }
+        Ok(Some(self.payload()?))
+    }
+}

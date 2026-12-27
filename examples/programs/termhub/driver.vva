@@ -1,0 +1,122 @@
+use super::{script, scheduler, wire, sinks};
+
+fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
+         clock: &mut Clock, out: &mut sinks::Records,
+         store: &mut Option<Directory>, delivery: &mut sinks::Delivery, service: &mut scheduler::Scheduler) {
+    let mut input = wire::input();
+    let mut block = [0u8; 4096];
+    let mut pos = 0usize;
+    let mut n = 0usize;
+    loop {
+        let now = clock.nanoseconds().unwrap();
+        let next = service.deadline(now, ready, out);
+        if let Some(ref mut dir) = *store {
+            if out.pending() {
+                if let Err(e) = super::journal::seal(dir, &mut service.hub) {
+                    let _ = out.take();
+                    out.write(format!("store write {}\n", e).as_bytes());
+                    return;
+                }
+            }
+        }
+        delivery.publish(out, ready);
+        let deadline = if pos < n || service.draining() { now }
+            else { next };
+        let batch = match ready.wait(clock, deadline) {
+            Ok(batch) => batch,
+            Err(e) => {
+                out.write(format!("control wait {}\n", e).as_bytes());
+                return;
+            }
+        };
+        delivery.service(&batch, ready);
+        let readable = service.events(&batch, ready, out);
+        if pos == n {
+            if !readable { continue; }
+            pos = 0;
+            n = match control.read(&mut block) {
+                Ok(0) => {
+                    if input.pending() > 0 {
+                        out.write(format!("control tail {}\n", input.pending()).as_bytes());
+                    }
+                    return;
+                }
+                Ok(n) => n,
+                Err(11) => continue,
+                Err(e) => {
+                    out.write(format!("control read {}\n", e).as_bytes());
+                    return;
+                }
+            };
+        }
+
+        // One command per turn, even if several arrived in one read.
+        match input.take(&block[..n], &mut pos) {
+            Ok(Some(record)) => {
+                match script::parse(&record) {
+                    Ok(c) => {
+                        if c.verb == "archive" || c.verb == "pull" || c.verb == "range" {
+                            if let Some(ref mut dir) = *store {
+                                if let Err(e) = super::journal::fetch(dir, &mut service.hub) {
+                                    let _ = out.take();
+                                    out.write(format!("store page {}\n", e).as_bytes());
+                                    return;
+                                }
+                            }
+                        }
+                        if c.verb == "open" || c.verb == "reconnect" {
+                            if let Some(ref mut dir) = *store {
+                                if let Some(i) = service.hub.book.slot(c.args[0]) {
+                                    let link = &mut service.hub.links[i];
+                                    let high = service.hub.recovery.high[i].max(link.generation);
+                                    if !link.active && high < (usize::MAX - 8) / 8 {
+                                        link.reserved = high + 1;
+                                        service.hub.recovery.high[i] = high + 1;
+                                        if let Err(e) = super::journal::seal(dir, &mut service.hub) {
+                                            out.write(format!("store reserve {}\n", e).as_bytes());
+                                            return;
+                                        }
+                                    } else if !link.active {
+                                        out.write(b"reject\ndone\n");
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                        if service.execute(root, ready, &c, out).is_none() {
+                            out.write(b"reject\n");
+                        }
+                    }
+                    Err(e) => out.write(format!("syntax {:?} {}\n", e.fault, e.at).as_bytes()),
+                }
+                out.write(b"done\n");
+            }
+            Ok(None) => {}
+            Err(len) => {
+                out.write(format!("control length {}\n", len).as_bytes());
+                return;
+            }
+        }
+    }
+}
+
+pub fn run(mut root: Directory, mut control: File, mut ready: Readiness,
+            mut clock: Clock, mut store: Option<Directory>, mut delivery: sinks::Delivery) {
+    let mut out = sinks::records();
+    let mut service = scheduler::scheduler();
+    if let Some(ref mut dir) = store {
+        if let Err(e) = super::journal::restore(dir, &mut service.hub) {
+            out.write(format!("store read {}\n", e).as_bytes());
+            delivery.publish(&mut out, &mut ready);
+            delivery.finish(&mut ready, &mut clock);
+            return;
+        }
+    }
+    control.set_nonblocking(true).unwrap();
+    ready.watch_file(&mut control, 0usize, 1u8).unwrap();
+    serve(&mut root, &mut control, &mut ready, &mut clock, &mut out, &mut store, &mut delivery, &mut service);
+    ready.unwatch_file(&mut control).unwrap();
+    service.shutdown(&mut ready, &mut out);
+    delivery.publish(&mut out, &mut ready);
+    delivery.finish(&mut ready, &mut clock);
+}

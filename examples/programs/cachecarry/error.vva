@@ -1,0 +1,48 @@
+//! Key indices refer to canonical manifest order after argument processing.
+#[derive(Clone, Copy, Debug)]
+pub enum Stage {
+    Args,
+    Input,
+    Manifest,
+    Connect,
+    Capture,
+    Compare,
+    Preflight,
+    Set,
+    Verify,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Issue {
+    Mode,
+    Count,
+    Duplicate(usize),
+    Name,
+    Version,
+    Order,
+    Tag,
+    Size,
+    Truncated,
+    Trailing,
+    Io(i64),
+    Protocol,
+    Occupied,
+    Mismatch,
+}
+
+#[derive(Clone, Copy)]
+pub struct Failure {
+    stage: Stage,
+    index: usize,
+    issue: Issue,
+}
+
+impl Failure {
+    pub fn new(stage: Stage, index: usize, issue: Issue) -> Failure {
+        Failure { stage, index, issue }
+    }
+
+    pub fn report(&self) -> String {
+        format!("error {:?} {} {:?}\n", self.stage, self.index, self.issue)
+    }
+}

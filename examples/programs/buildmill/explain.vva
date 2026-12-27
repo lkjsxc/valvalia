@@ -1,0 +1,53 @@
+pub struct Trace {
+    text: String,
+    pub changed: bool,
+    dry: bool,
+    pub why: bool,
+}
+
+pub fn start(dry: bool, why: bool) -> Trace {
+    Trace { text: String::new(), changed: false, dry, why }
+}
+
+impl Trace {
+    pub fn decision(&mut self, name: &str, reason: &str) {
+        let action = if reason == "exact" {
+            "hit"
+        } else {
+            self.changed = true;
+            if self.dry { "plan" } else { "run" }
+        };
+        self.text.push_str(format!("{} {} {}\n", action, name, reason).as_str());
+    }
+
+    pub fn complete(mut self, generation: u8) -> String {
+        self.text.push_str(format!("generation {}\n", generation).as_str());
+        self.text
+    }
+}
+
+impl Trace {
+    pub fn path(&mut self, text: &str) {
+        self.text.push_str(format!("path {}\n", text).as_str());
+    }
+}
+
+pub fn cause(node: &crate::graph::Node, staged: &[crate::publication::Artifact],
+             paths: &[String], index: usize, expanded: bool) -> String {
+    let name = node.spec.name.as_str();
+    if expanded && index < paths.len() {
+        return format!("{} -> {}", name, paths[index].as_str());
+    }
+    if index >= node.inputs.len() {
+        return format!("{} -> removed[{}]", name, index);
+    }
+    let edge = &node.inputs[index];
+    if let Some(id) = edge.dependency {
+        for item in staged {
+            if item.id == id && !item.cause.is_empty() {
+                return format!("{} -> {}", name, item.cause.as_str());
+            }
+        }
+    }
+    format!("{} -> {}", name, edge.identity)
+}

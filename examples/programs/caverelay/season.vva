@@ -1,0 +1,105 @@
+mod history;
+mod standings;
+mod editor;
+mod challenge;
+mod storage;
+mod checkpoint;
+mod planner;
+mod route;
+mod constraints;
+mod coordinates;
+mod fields;
+mod legal;
+mod model;
+mod moves;
+mod objectives;
+mod orders;
+mod path;
+mod playback;
+mod power;
+mod reason;
+mod records;
+mod rules;
+mod scenario;
+mod scoring;
+mod terrain;
+mod tracks;
+mod pack;
+
+use fields::{Problem, arity, bad, number};
+use model::{Mission, Orders};
+use pack::Pack;
+
+fn trace(m: &Mission, pairs: &[Orders]) -> Result<String, Problem> {
+    let mut log = playback::replay(m, &[], "play", 2)?;
+    let mut text = records::state(&log.state);
+    for pair in pairs {
+        if log.state.status != objectives::LIVE {
+            return Err(bad("play", 2, "past-end"));
+        }
+        let mask = playback::commit(m, &mut log, *pair);
+        text.push_str(&format!("\nT {} {} {} {}", pair.a, pair.b, mask, records::state(&log.state)));
+    }
+    text.push_str(&format!("\n{}", scoring::record(scoring::measure(&log.state))));
+    Ok(text)
+}
+
+fn command(pack: &Pack, store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
+    match row[0] {
+        "challenge" => challenge::generate(row),
+        "patch" | "splice" | "branch" | "compare" => editor::command(pack, store, row),
+        "export" => standings::export(pack, store, row),
+        "begin" | "record" | "show" | "audit" => history::command(pack, store, row),
+        "plan" | "pause" | "resume" => planner::command(pack, store, row),
+        "play" => {
+            arity(row, 4)?;
+            let level = pack::find(pack, number(row, 1, 9999)?)?;
+            let pairs = tracks::parse(row, 2)?;
+            trace(&level.mission, &pairs)
+        }
+        _ => Err(bad("season", 0, "command")),
+    }
+}
+
+fn execute(pack: &Pack, store: &mut Directory, input: &mut Stdin, out: &mut Stdout) -> Result<(), Problem> {
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        let n = match input.read(&mut buf) {
+            Ok(n) => n,
+            Err(_) => return Err(bad("season", 0, "read")),
+        };
+        if n == 0 {
+            break;
+        }
+        if bytes.len() + n > 32768 {
+            return Err(bad("season", 0, "size"));
+        }
+        bytes.extend_from_slice(&buf[..n]);
+    }
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(_) => return Err(bad("season", 0, "encoding")),
+    };
+    for line in text.lines() {
+        let row: Vec<&str> = line.split_whitespace().collect();
+        if !row.is_empty() {
+            match command(pack, store, &row) {
+                Ok(record) => out.write(record.as_bytes()),
+                Err(e) => out.write(format!("E {} {} {}", e.op, e.field, e.reason).as_bytes()),
+            };
+            out.write(b"\n");
+        }
+    }
+    Ok(())
+}
+
+pub fn main(mut store: Directory, mut levels: ReadDirectory, mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let result = match pack::load(&mut levels) {
+        Ok(pack) => execute(&pack, &mut store, &mut input, &mut out),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = result {
+        out.write(format!("E {} {} {}\n", e.op, e.field, e.reason).as_bytes());
+    }
+}

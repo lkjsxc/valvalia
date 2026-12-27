@@ -1,0 +1,16 @@
+write 0 255
+write 15 1
+save
+write 2 65
+write 3 66
+write 4 67
+write 15 1
+restore
+restore
+write 8 0
+write 9 200
+save
+write 9 0
+restore
+write 0 255
+restore

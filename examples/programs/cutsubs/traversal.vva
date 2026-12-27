@@ -1,0 +1,120 @@
+use std::cell::RefCell;
+use crate::clips::Fragment;
+use crate::source::Cue;
+use crate::writer::Output;
+
+trait Emit {
+    fn fragment(&mut self, number: usize, part: Fragment, cue: &Cue<'_>);
+}
+
+impl Emit for Output {
+    fn fragment(&mut self, number: usize, part: Fragment, cue: &Cue<'_>) {
+        self.append(number, part, cue);
+    }
+}
+
+// A paused traversal owns its progress. Publish how far it got on both
+// cancellation and normal return, so a drop that ran ahead is observable.
+struct Progress<'a> {
+    requested: usize,
+    stopped: &'a RefCell<Option<usize>>,
+}
+
+impl<'a> Drop for Progress<'a> {
+    fn drop(&mut self) {
+        *self.stopped.borrow_mut() = Some(self.requested);
+    }
+}
+
+fn walk<'a, E: Emit>(
+    ops: &mut E,
+    parts: &'a [Fragment],
+    cues: &'a [Cue<'a>],
+    stopped: &'a RefCell<Option<usize>>,
+) {
+    let mut progress = Progress { requested: 0, stopped };
+    for part in parts {
+        progress.requested += 1;
+        ops.fragment(progress.requested, *part, &cues[part.cue]);
+    }
+}
+
+// The consumer keeps one encoded fragment at a time. Match both byte
+// streams at their current positions, including every line terminator.
+struct Consumer<'a> {
+    expected: &'a Output,
+    text_at: usize,
+    map_at: usize,
+}
+
+impl<'a> Consumer<'a> {
+    fn accept(&mut self, number: usize, part: Fragment, cue: &Cue) {
+        let mut row = Output::new();
+        row.append(number, part, cue);
+        let text_end = self.text_at + row.subtitles.len();
+        let map_end = self.map_at + row.mapping.len();
+        let text = self.expected.subtitles.as_bytes();
+        let map = self.expected.mapping.as_bytes();
+        assert!(&text[self.text_at..text_end] == row.subtitles.as_bytes());
+        assert!(&map[self.map_at..map_end] == row.mapping.as_bytes());
+        self.text_at = text_end;
+        self.map_at = map_end;
+    }
+
+    fn finish(&self) {
+        assert_eq!(self.text_at, self.expected.subtitles.len());
+        assert_eq!(self.map_at, self.expected.mapping.len());
+    }
+}
+
+// Take ownership of the first turn. Leaving it paused here must release
+// the progress record without executing the rest of the loop.
+fn cancel_first(
+    turn: suspend walk<'_>,
+    expected: &Output,
+    stopped: &RefCell<Option<usize>>,
+) {
+    match turn {
+        Emit::fragment(number, part, cue, next) => {
+            let mut consumer = Consumer { expected, text_at: 0, map_at: 0 };
+            consumer.accept(number, part, cue);
+            assert!(stopped.borrow().is_none());
+            drop(next);
+            assert_eq!(*stopped.borrow(), Some(1));
+        }
+        Done(()) => assert!(false),
+    }
+}
+
+fn incremental(parts: &[Fragment], cues: &[Cue], expected: &Output) {
+    let stopped = RefCell::new(None);
+    let mut consumer = Consumer { expected, text_at: 0, map_at: 0 };
+    let mut turn = suspend walk(_, parts, cues, &stopped);
+    loop {
+        turn = match turn {
+            Emit::fragment(number, part, cue, next) => {
+                consumer.accept(number, part, cue);
+                next.resume(())
+            }
+            Done(()) => {
+                consumer.finish();
+                assert_eq!(*stopped.borrow(), Some(parts.len()));
+                return;
+            }
+        };
+    }
+}
+
+pub fn encode(parts: &[Fragment], cues: &[Cue]) -> Output {
+    let mut output = Output::new();
+    let stopped = RefCell::new(None);
+    walk(&mut output, parts, cues, &stopped);
+    assert_eq!(*stopped.borrow(), Some(parts.len()));
+    incremental(parts, cues, &output);
+    if !parts.is_empty() {
+        let cancelled = RefCell::new(None);
+        let first = suspend walk(_, parts, cues, &cancelled);
+        cancel_first(first, &output, &cancelled);
+    }
+    output
+}

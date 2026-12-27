@@ -1,0 +1,165 @@
+mod links;
+mod candidates;
+mod search;
+mod analysis;
+mod history;
+mod level;
+mod replay;
+mod travel;
+
+use analysis::Advice;
+use history::History;
+use links::Yard;
+use replay::name;
+
+fn command(yard: &Yard, history: &mut History, line: &str) -> Result<String, &'static str> {
+    let board = history.board(yard);
+    match line {
+        "undo" => history.undo()?,
+        "redo" => history.redo()?,
+        "count" => return Ok(format!("count {}", analysis::count(yard, &board))),
+        "hint" => {
+            return Ok(match analysis::advice(yard, &board) {
+                Advice::Dead => format!("dead {}", history.first_dead(yard)),
+                Advice::Full => String::from("full"),
+                Advice::Forced(p, c, s) => format!("forced {}{}{}", name(p), c + 1, s),
+                Advice::Choices(p, c, choices) => format!("choices {}{} {choices}", name(p), c + 1),
+            });
+        }
+        "replay" => return Ok(replay::save(history)),
+        _ => {
+            let mut words = line.split_whitespace();
+            if words.next() == Some("travel") {
+                let from = words.next().ok_or("route")?;
+                let route = words.next().ok_or("route")?;
+                if words.next().is_some() {
+                    return Err("route");
+                }
+                return travel::travel(yard, &board, from, route);
+            }
+            let (p, c, socket) = level::placement(yard, line).ok_or("command")?;
+            history.change(yard, p, c, socket)?;
+        }
+    }
+    Ok(replay::state(yard, &history.board(yard)))
+}
+
+struct Session {
+    lines: Vec<String>,
+    level: Option<Yard>,
+    history: History,
+    number: usize,
+    failed: bool,
+}
+
+impl Session {
+    fn new() -> Session {
+        Session {
+            lines: Vec::new(), level: None, history: History::new(),
+            number: 0, failed: false,
+        }
+    }
+
+    fn accept(&mut self, line: &str) -> Option<String> {
+        if self.failed {
+            return None;
+        }
+        self.number += 1;
+        if let Some(yard) = &self.level {
+            if self.number - self.lines.len() > 128 {
+                self.failed = true;
+                return Some(format!("error {} limit", self.number));
+            }
+            return Some(match command(yard, &mut self.history, line) {
+                Ok(answer) => answer,
+                Err(reason) => format!("error {} {}", self.number, reason),
+            });
+        }
+        // Header, six matrices, twelve fixed placements and play.
+        if self.lines.len() >= 20 {
+            self.failed = true;
+            return Some(format!("error {} level", self.number));
+        }
+        self.lines.push(String::from(line));
+        if line != "play" {
+            return None;
+        }
+        match level::read(&self.lines) {
+            Ok(yard) => {
+                let first = replay::state(&yard, &yard.fixed);
+                self.level = Some(yard);
+                Some(first)
+            }
+            Err(problem) => {
+                self.failed = true;
+                Some(format!("error {} {}", problem.line, problem.reason))
+            }
+        }
+    }
+
+    fn finish(&self) -> Option<String> {
+        if let Some(_) = &self.level {
+            return Some(replay::save(&self.history));
+        }
+        if self.number != 0 && !self.failed {
+            return Some(format!("error {} play", self.number + 1));
+        }
+        None
+    }
+}
+
+fn emit(out: &mut Stdout, record: Option<String>) {
+    if let Some(mut text) = record {
+        text.push('\n');
+        out.write(text.as_bytes());
+    }
+}
+
+fn process(session: &mut Session, bytes: &[u8], out: &mut Stdout) {
+    if bytes.len() > 128 {
+        if !session.failed {
+            emit(out, Some(format!("error {} length", session.number + 1)));
+            session.failed = true;
+        }
+        return;
+    }
+    let Ok(line) = std::str::from_utf8(bytes) else {
+        if !session.failed {
+            emit(out, Some(format!("error {} text", session.number + 1)));
+            session.failed = true;
+        }
+        return;
+    };
+    if line.trim() == "end" {
+        emit(out, session.finish());
+        *session = Session::new();
+    } else if !line.trim().is_empty() {
+        emit(out, session.accept(line.trim()));
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut session = Session::new();
+    let mut line = Vec::new();
+    let mut buffer = [0u8; 1024];
+    loop {
+        let Ok(n) = input.read(&mut buffer) else {
+            emit(&mut out, Some(String::from("error 0 input")));
+            return;
+        };
+        if n == 0 {
+            process(&mut session, &line, &mut out);
+            emit(&mut out, session.finish());
+            return;
+        }
+        for i in 0..n {
+            if buffer[i] == b'\n' {
+                process(&mut session, &line, &mut out);
+                line.clear();
+            } else if line.len() <= 128 {
+                // Retain one excess byte so a truncated line can never act as end.
+                line.push(buffer[i]);
+            }
+        }
+    }
+}

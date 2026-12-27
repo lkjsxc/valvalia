@@ -1,0 +1,266 @@
+# Row Query
+
+Run a read-only batch against stable, local exports. All SQL handling,
+CSV decoding, planning and execution are in valvalia. The checker uses
+Python's in-memory SQLite as a separate implementation.
+
+## Run
+
+From the repository root with a current valvalia compiler on PATH, run
+
+```sh
+export VALVALIA_COMPILER="$(command -v valvalia)"
+p=examples/programs/rowquery
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
+  --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 12
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 12
+```
+
+The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
+The first project has three runs, two successful, using 23 seconds in all.
+The left join emits five pairs for three projects. Two extra matches come
+from the first project. The last project's unmatched row makes `COUNT(*)`
+one, `COUNT(r.project)` zero and `SUM(r.seconds)` NULL. Two frames reuse a split hash plan with different labels and thresholds.
+An anti-join finds the project without a release.
+
+## Files and framing
+
+Grant a read-only directory as `tables`. Each dataset is a child directory
+with a UTF-8 file named `schema`. One line per table gives the table name
+and one or more whitespace-separated `name:i64` or `name:text` declarations.
+Use the declared case for the headerless `TableName.csv` filename.
+Names are ASCII identifiers of 1–64 bytes starting with a letter or
+underscore and continuing with letters, underscores or digits. Table names
+and column names within one table must be unique ignoring ASCII case.
+
+CSV records use LF or CRLF with optional final terminator. Double quotes
+enclose a whole field. Double a quote within quoted text. Quoted fields
+may contain commas and newlines. Only unquoted `\N` denotes NULL.
+Both an empty text field and `""` denote empty text. Numeric fields must
+parse as signed decimal i64. A zero-byte file has zero rows. Use stable
+exports for a batch. Each request opens the schema and files afresh and
+there is no cross-file snapshot during concurrent replacement.
+
+Grant stdin as `input`, stdout as `out` and `threads=1` or `threads=2`.
+Input is a UTF-8 batch terminated by EOF. Each line contains tab-separated
+fields in this order.
+
+1. Dataset name.
+2. `scan` for one table, `nested` or `hash` for a join. Prefix the mode with
+   `split-` to scan contiguous halves in parallel, merging in source order.
+3. A single SQL statement, or `=` for the last successfully prepared plan.
+4. Zero or more positional bindings, one field per `?` from left to right.
+
+Each new preparation replaces the unnamed plan after binding and
+type checks succeed. Reuse requires the same scan and join modes and exactly the same
+ordered table and column names and types. Row counts and contents can
+change. The input budget applies to each load independently. Each execution
+rebuilds scans, hash buckets and group state.
+
+A typed value is `n` for NULL, `i` followed by a signed decimal integer,
+or `t` followed by text. Text escapes are `\\`, `\t`, `\r` and `\n`.
+Comparison parameters take their type from the other operand. A projected
+parameter takes its type from its first non-NULL binding at prepare time.
+A known type accepts a NULL binding on reuse. No type can be inferred
+for `? IS NULL`, `? = ?`, `? = NULL` or a projected NULL at preparation.
+
+Output uses tab-separated records. A successful frame starts with `C`
+and the column names, followed by one `R` per row of typed values and
+an `E` record of key/value fields. The [explanation](explain.vva)
+reports scan strategy, join algorithm and kind, reduction, effective
+sort key count, reuse flag, left and right input counts, unmatched left
+rows and extra pairs beyond the first per matched left row. `joined` is
+the input to WHERE, `kept` its true rows, `groups` the pre-HAVING group
+count (zero without reduction), `visible` the pre-LIMIT count and `emitted`
+the result count. A split scan with fewer than two input rows uses a
+single range. A refusal replaces the whole frame with `!`, operation
+and zero-based position. Positions are byte offsets in SQL or CSV,
+schema line numbers, table or parameter ordinals, or counts at a limit.
+A batch read or decoding failure replaces the whole batch with one error.
+
+## SQL subset
+
+```text
+query     = SELECT [DISTINCT] item {, item} FROM table [join [join]] [WHERE expr]
+            [GROUP BY column [, column]] [HAVING test]
+            [ORDER BY key [ASC|DESC] {, key [ASC|DESC]}] [LIMIT uint [OFFSET uint]] [;]
+item      = (column | aggregate | ?) [AS name]
+table     = name [[AS] name]
+join      = [INNER|LEFT] JOIN table ON column = column
+column    = [name .] name
+aggregate = COUNT(*) | COUNT(DISTINCT column) | (COUNT|SUM|MIN|MAX) (column)
+expr      = term {OR term}
+term      = factor {AND factor}
+factor    = NOT factor | (expr) | operand (op operand | IS [NOT] NULL)
+operand   = column | literal | ?
+literal   = signed-decimal | single-quoted-text | NULL
+op        = = | <> | != | < | <= | > | >=
+key       = column | output-name
+test      = (key | aggregate) (op (literal | ?) | IS [NOT] NULL)
+```
+
+Keywords and identifiers ignore ASCII case. Use unquoted identifiers
+outside the reserved words in [tokens.vva](tokens.vva). Double single
+quotes inside strings. Use parameters for embedded line breaks and tabs.
+Table aliases hide original names. Column references must resolve uniquely.
+ON requires one column from each side with the same type. NULL never
+matches, including another NULL. Only true predicates survive WHERE and
+HAVING. Ordering is stable with binary UTF-8 text order and NULL first
+ascending. Output names take precedence in ORDER BY and HAVING, with
+the first output selected for duplicate names. Use distinct aliases to
+avoid conflicts with input names. HAVING requires grouping or a selected
+aggregate. Projected fields and sort keys in a reduction must be grouping
+columns, aggregates or constant bindings. HAVING excludes parameter aliases.
+
+NULLs form one grouping key. Aggregates except `COUNT(*)` skip NULL.
+An empty ungrouped aggregate has one row before HAVING, counts of zero
+and other values NULL. SUM requires i64 and checks each addition in
+input order. Other syntax such as arithmetic, subqueries, quoted names,
+comments, a third join and coercions is outside this subset.
+
+## Bounds and checks
+
+Up to four tables of eight columns and 128 rows each, 4,096 schema bytes,
+65,536 bytes per CSV and 65,536 bytes per input batch. Each SQL statement
+has at most 4,096 bytes, 256 tokens, 16 nested NOT/parenthesis levels,
+16 projected items and 16 bindings. LIMIT is 0–4,096. The intermediate
+row limit is 4,096 **before** filtering or LIMIT. Aggregate text storage
+and encoded row output each have a 1 MiB guard. The latter is checked
+after encoding each field, before appending the explanation. Host heap,
+stack and I/O limits still apply.
+
+[check.py](check.py) accepts cumulative stages 1–12. It generates CSV and
+SQLite tables separately from typed fixtures, checks typed sequences
+for total orders and multisets otherwise, and tests stable ties against
+original ordinals. It computes selected explanations with Python loops
+and checks a temporary hash-join mutation for the exact spurious NULL
+match. Each run uses a private directory under `target/` and freshly
+emitted IR. Each checker subprocess has a 900-second deadline.
+
+[authority.vva](authority.vva) and a temporary write-enabled twin check
+the generic authority ceiling. [views.vva](views.vva) uses the real
+projection and aggregation code with two and three table borrows and a shorter
+binding. After the plan and bindings drop, the test compares table views
+and owned sums from serial and split scans. Parallel arms run concrete
+scanners. Captured comparisons run after merging. The language checks
+cover authority and borrow origins. SQLite independently checks query
+semantics.
+
+## Larger exports
+
+Prefix a mode with `large-` (before `split-`) to allow 512 rows and
+131,072 bytes per CSV. Both budgets use the same [reader](csv.vva).
+Each 4,096-byte read feeds a pending record. A record can occupy the
+whole file allowance. Completed typed rows stay resident. File byte
+offsets include delimiters and quote escapes. The intermediate limit
+remains 4,096 per join. Stage 5 checks the small and large boundaries
+and [every split](splits.vva) of one UTF-8 example.
+
+## Two join steps
+
+Specify one algorithm per join, e.g. `large-split-nested+hash`. Each ON
+sees only the current prefix and its new relation. The plan extends the
+prefix in source order. Missing LEFT matches contribute one row of NULLs.
+The regular right, unmatched and extra counters describe the first step.
+For two joins, `first` counts its output, `third` the last input, and
+`unmatched2` and `extra2` the second step. The final count is `joined`.
+The generic projection takes three independent table origins. The view
+check holds them and an owned sum across plan, binding and sort buffer
+destruction, releases them and opens the dataset again.
+
+## Distinct values
+
+SELECT DISTINCT retains the first row for each tuple before sorting.
+NULLs compare equal for this operation. COUNT(DISTINCT column) skips NULL.
+For count-only reductions a split plan builds two partial group tables
+over contiguous filtered ranges. Merge combines value sets and adds
+ordinary counts. SUM and text extrema keep a single ordered fold for
+overflow and byte accounting. Both plans use the same split scan when
+requested. Only the scan arms use `par`. The Threads grant allows
+scheduling up to its width, without measuring overlap.
+
+## Anonymous runs
+
+For a bounded sort run use the [spill entry](spill.vva). Its one decimal
+argument is the run size (1–128 rows). OFFSET, like LIMIT, is 0–4,096.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/spill.vva" --engine native \
+  --grant tables="$p/fixtures" --grant input --grant out --grant threads=1 \
+  --grant scratch --grant options -- 2 < "$p/demo.tsv"
+```
+
+The input and projected views remain resident. For ordered relations
+larger than the run size the sorter writes stable source ordinals to one
+anonymous file (two bytes each), validates its length before returning
+any page and merges one head per run. OFFSET and LIMIT apply to this
+merged order. A page holds at most 4,096 indices. The file closes on
+return, including early termination and errors. The explanation includes
+`runs` and `bytes` when the sort writes a file. The regular entry has
+no temporary storage grant.
+
+## Generation selection and plan names
+
+Use `@catalog` as the dataset to read one identifier with optional final
+LF from `catalog/CURRENT` and open that immutable child directory.
+Publish completed children before atomically replacing CURRENT. Keep
+old generations intact during readers' lifetimes. The explanation gives
+`generation=catalog/id`. This protocol relies on the publisher preserving
+child contents. A bare dataset still reads a stable export.
+
+Use `:name SELECT ...` in the SQL field to install and execute a named
+plan, then `:name` to execute it with fresh bindings. Names are case
+sensitive identifiers. Three named slots are separate from the unnamed
+plan. Successful installation replaces the same name or evicts the oldest
+installation when full. Hits leave insertion order unchanged. Named frames
+include `statement=name`. Every use checks schema and mode, then parameter
+types. All table views, group states and indexes expire after one frame.
+
+## Workbook input
+
+Prefix a schema line with `@dump ` to read `TableName.dump` instead
+of CSV. Use exactly the 16 records returned by Recalc's `DUMP,A1:D4`
+for the inventory workbook. The [adapter](workbook.vva) requires the
+Item, Qty, Price, Cost headers and text, i64, i64, i64 declarations.
+Three data rows include Total. Blank B becomes NULL, T keeps literal
+empty text and backslashes, N parses i64 and E rejects the entire input.
+Coordinate and cell errors give zero-based record ordinals. See the
+[example schema](fixtures/book/schema) and [DUMP](fixtures/book/Stock.dump).
+
+Stage 10 needs Git object `387024f390a4d8db54e01feae050a144301a8780`
+locally and tar. The [peer check](peer.py) extracts that Recalc program
+with LICENSE and NOTICE under target, runs its demo on the selected
+engine with only input and out grants, and sends price, undo, empty text
+and error edits. The demo joins the initial dump to independent vendor
+and release exports. The bolt costs 14 with two distinct versions,
+then 22 after editing its price, then 14 after undo.
+
+## UNION ALL
+
+Two SELECT arms can share a mode and dataset with `UNION ALL` between
+them. The compound form excludes ORDER BY and LIMIT. Each position must
+match in declared type, including on empty tables. Names come from the
+first arm. Bindings run left to right across both arms. The result keeps
+duplicates in arm order and rejects a combined count above 256 before
+publication. The explanation describes the first arm's operators,
+`union_rows` gives the second arm's contribution, and `visible` and
+`emitted` count the compound result.
+
+## External grouping
+
+The spill entry also sorts the filtered ordinals by grouping keys
+when there are more rows than the run size and every measure is a count.
+Group keys compare in binary order, with NULLs equal. The merge keeps
+distinct sets for one group at a time, releases them at each boundary
+and orders completed groups by their first input ordinal before HAVING.
+`group_runs` and `group_bytes` account separately for that file.
+Output groups, the largest group's distinct keys, input rows and one
+cursor per run remain resident. A run size bounds the sort buffer only.
+SUM and extrema retain their ordered in-memory reductions.
+
+The cumulative check also reruns a named three-table reconciliation over
+two generations. Each has 160 facts in a file above 65,536 bytes. Each
+join result has 224 rows, grouped using seven runs of 32 ordinals (448
+bytes written). The number of distinct versions changes from five to six
+in all five teams. The counts of non-NULL matches stay the same.

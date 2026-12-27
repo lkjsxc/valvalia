@@ -1,0 +1,51 @@
+//! No table views in a prepared plan. All column references are ordinals.
+use crate::expr::Instruction;
+
+pub struct SortKey {
+    pub slot: usize,
+    pub desc: bool,
+}
+
+pub struct Join {
+    pub right: usize,
+    pub left_key: usize,
+    pub right_key: usize,
+    pub outer: bool,
+    pub hash: bool,
+}
+
+pub struct Measure {
+    pub function: u8,
+    pub column: usize,
+    pub kind: u8,
+    pub at: usize,
+}
+
+pub struct Reduction {
+    pub width: usize,
+    pub groups: Vec<usize>,
+    pub measures: Vec<Measure>,
+    pub having: Vec<Instruction>,
+}
+
+impl Reduction {
+    pub fn active(&self) -> bool {
+        !self.groups.is_empty() || !self.measures.is_empty()
+    }
+}
+
+pub struct Plan {
+    pub distinct: bool,
+    pub slots: Vec<usize>,
+    pub params: Vec<crate::parameter::Parameter>,
+    pub reduction: Reduction,
+    pub joins: Vec<Join>,
+    pub table: usize,
+    pub kinds: Vec<u8>,
+    pub names: Vec<String>,
+    pub layout: crate::project::Layout,
+    pub filter: Vec<Instruction>,
+    pub keys: Vec<SortKey>,
+    pub offset: usize,
+    pub limit: usize,
+}

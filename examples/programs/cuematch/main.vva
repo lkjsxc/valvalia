@@ -1,0 +1,73 @@
+//! Read a pair of mono WAV files through the granted directory.
+//! Binary output is committed only after both decodes and searches succeed.
+//! See README.md for the stdin and stderr records.
+
+mod align;
+mod command;
+mod input;
+mod report;
+mod riff;
+mod samples;
+mod search;
+mod stereo;
+mod trim;
+
+use crate::report::{located, missed, Report};
+use crate::riff::Pcm;
+
+struct Output {
+    wav: Vec<u8>,
+    report: Report,
+}
+
+fn synchronize(left: &Pcm, right: &Pcm, weights: &[i8]) -> Result<Output, String> {
+    // Both arms see only a validated data chunk and the shared template.
+    let (a, b) = par {
+        search::scan(left, weights),
+        search::scan(right, weights)
+    };
+    let a = a.map_err(|e| missed("left", e))?;
+    let b = b.map_err(|e| missed("right", e))?;
+
+    let pair = align::align(left, right, a, b);
+    let keep = trim::extent(&pair.left, &pair.right);
+    let wav = stereo::wav(&pair.left, &pair.right, &keep);
+    let report = Report {
+        left: a,
+        right: b,
+        plan: pair.plan,
+        keep,
+    };
+    Ok(Output { wav, report })
+}
+
+fn run(files: &mut ReadDirectory, input: &mut Stdin) -> Result<Output, String> {
+    let bytes = input::request(input)?;
+    let req = command::parse(&bytes)?;
+
+    let a = input::recording(files, req.left).map_err(|e| located("left", e))?;
+    let left = riff::decode(&a).map_err(|e| located("left", e))?;
+    let b = input::recording(files, req.right).map_err(|e| located("right", e))?;
+    let right = riff::decode(&b).map_err(|e| located("right", e))?;
+    synchronize(&left, &right, &req.weights)
+}
+
+pub fn main(
+    mut files: ReadDirectory,
+    mut input: Stdin,
+    mut out: Stdout,
+    mut err: Stderr,
+    mut status: ExitStatus,
+    threads: Threads,
+) {
+    match run(&mut files, &mut input) {
+        Ok(result) => {
+            err.write(result.report.encode().as_bytes());
+            out.write(&result.wav);
+        }
+        Err(code) => {
+            err.write(format!("{code}\n").as_bytes());
+            status.set_status(2);
+        }
+    }
+}

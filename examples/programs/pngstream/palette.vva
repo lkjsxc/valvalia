@@ -1,0 +1,58 @@
+//! PLTE stores straight RGB. Transparency changes alpha alone, even at zero.
+//! The decoder expands indexed samples only after reversing the filters at
+//! byte stride one. Suggested palettes on truecolor files have no samples.
+use crate::chunks::Index;
+use crate::error::{Error, fail};
+use crate::order::{PALETTE, ALPHA};
+use crate::raw::Layout;
+
+pub struct Palette {
+    entries: Vec<[u8; 4]>,
+}
+
+fn entries(rgb: &[u8], alpha: &[u8]) -> Palette {
+    let count = rgb.len() / 3;
+    let mut entries = Vec::with_capacity(count);
+    for i in 0..count {
+        let start = i * 3;
+        let opacity = if i < alpha.len() { alpha[i] } else { 255 };
+        entries.push([rgb[start], rgb[start + 1], rgb[start + 2], opacity]);
+    }
+    Palette { entries }
+}
+
+pub fn read(index: &Index, layout: Layout) -> Result<Option<Palette>, Error> {
+    // Order checks constrain PLTE to 1..256 triples and tRNS to at most
+    // their count. When absent, the corresponding fragment list is empty.
+    if layout.kind == 0 || layout.kind == 4 {
+        if let Some(at) = index.offset(b"PLTE") {
+            return Err(fail("plte.color", at));
+        }
+    }
+    if layout.kind != 3 {
+        return Ok(None);
+    }
+    let rgb = index.join(PALETTE);
+    if rgb.is_empty() {
+        return Err(fail("plte.missing", index.offset(b"IDAT").unwrap()));
+    }
+    if rgb.len() / 3 > 1usize << layout.depth {
+        return Err(fail("plte.depth", index.offset(b"PLTE").unwrap()));
+    }
+    let alpha = index.join(ALPHA);
+    Ok(Some(entries(&rgb, &alpha)))
+}
+
+impl Palette {
+    pub fn expand(&self, indices: &[u8], target: Layout) -> Result<Vec<u8>, Error> {
+        let mut pixels = Vec::with_capacity(target.samples);
+        for i in 0..indices.len() {
+            let entry = indices[i] as usize;
+            if entry >= self.entries.len() {
+                return Err(fail("palette.index", i));
+            }
+            pixels.extend_from_slice(&self.entries[entry]);
+        }
+        Ok(pixels)
+    }
+}

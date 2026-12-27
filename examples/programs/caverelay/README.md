@@ -1,0 +1,381 @@
+# Cave Relay
+
+Run a mission from the repository root with a built valvalia compiler.
+
+```sh
+export VALVALIA_COMPILER=target/valvalia
+game=examples/programs/caverelay
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/main.vva" --engine interpreter --grant input --grant out --grant threads=1 < "$game/fixtures/demo.txt"
+for engine in interpreter native; do
+  nice -n 19 ionice -c 3 python3 -B "$game/check.py" "$engine" --through 4
+done
+```
+
+The game reads whitespace-separated UTF-8 records, one per line. Empty lines
+are ignored. A line holds at most 1024 bytes before LF. Numbers use unsigned
+decimal notation. Invalid input emits `E verb field reason` with a zero-based
+field index counting the verb and leaves the session unchanged.
+
+* `M width height limit posA chargeA posB chargeB tiles ore` starts a mission.
+  Each side is 1–10, time 1–40, charge 0–12. Cells start at zero in row-major
+  order. Each of the last two fields contains one digit per cell. Tile 0 is
+  floor, 1 wall, 2 exit, 3 pad, 4 unstable, 5 and 7 plates, 6 and 8 their respective
+  gates. Ore is 1 for a single loose load, 0 for none.
+  Require two distinct walkable starts, an exit and some ore.
+* `S` repeats the state. The same record follows M. Its fields are
+  `S tick status delivered posA chargeA loadA posB chargeB loadB overlay energy`.
+  Each robot holds zero or one load. Overlay bit 0 marks loose ore. Energy
+  sums both charges. Status 0 continues, 1 wins, 2 runs out of time.
+* `L` lists individual orders in ascending order for A then B, separated
+  by `/`. An occupied target is possible if the other robot departs.
+* `T a b` commits both orders and returns `T a b accepted` followed by S and
+  its fields. Accepted bits 0 and 1 identify successful orders for A and B.
+  Order 0 waits, 1–4 step north, east, south or west, 5 takes and 6 drops.
+  Taking requires empty hands. Drop on an exit delivers, elsewhere the cell
+  must have room. Deliver everything by the last tick to win.
+
+A successful step spends one charge. Block swaps, shared targets and entry
+into a stationary robot. Following works. An impossible action fails for free
+and still uses the turn. Invalid order numbers reject the entire command.
+
+Each plate and its gate occur once each or both are absent. Occupancy
+at tick start opens a gate for entry. A robot may always leave a closed gate.
+Order 7 sends one charge if the robots start orthogonally adjacent and the
+recipient has capacity. Opposite transfers can cancel. Receipts follow action
+costs, then waiting on a pad adds up to two charge.
+
+Orders 8–11 prop one neighboring unstable tile in the same direction order
+as steps. A wins competing props. Each successful prop costs one charge
+and persists (overlay bit 1). After props, each vacated, unbraced unstable
+tile collapses to impassable rubble (overlay 4), destroying loose ore.
+Check burial of a follower (status 3), lost ore (4), win, then timeout.
+
+## Campaign and recordings
+
+`C 1`, `C 2` and `C 3` open the levels in [campaign.vva](campaign.vva).
+On the first strip A must retrieve the leftmost cargo and B must reach
+the rightmost exit. They cannot swap places, so drop and take on different
+turns at an intermediate cell. The second level needs both plate timings.
+On the third, recharge A and send power to B. Pipe
+[the campaign](fixtures/campaign.txt) using the demo command to play all three.
+
+* `P` exports a compact replay command `R trackA trackB`. R replaces play
+  from the start of this level. Each track has one character per tick,
+  0–9, a for 10 and b for 11. Use `-` twice for a fresh start. Both tracks
+  must be the same length. Reject orders after any terminal state.
+* `U n` discards the last n ticks, including failures, and returns S.
+  Rewind up to the whole history (40 ticks). The next T starts a branch.
+  `F tick` inspects the state at tick 0 through the current tick without
+  rewinding.
+* `Q` returns `Q deliveries turns remaining-energy`. More deliveries lead,
+  then fewer turns, then more energy. `J trackA trackB` compares another
+  recording on this level without committing it. The reply contains J, first
+  differing order tick, first differing state tick (0 for equality, a missing
+  suffix differs on its first tick), score leader (0 tie, 1 current, 2 other)
+  and the other Q record.
+* `V` emits a complete load command `D <nine M fields> trackA trackB <S record>`.
+  D validates the level, replays from tick zero and compares every S field
+  before resuming. The format checks internal consistency. Anyone can supply
+  another consistent mission and recording. No file grants are required.
+
+## Inspect and change a turn
+
+Use `A a b` for a preview, or `Y tick` for a recorded tick from 1 onward.
+Both reply with the following fields and the resulting S record, leaving
+the playhead in place.
+
+```text
+A a b reasonA reasonB openBefore openAfter padGainA padGainB collapses lostOre
+```
+
+Gate bits 0 and 1 correspond to plates 5 and 7. Gains exclude transfers.
+Reason 0 means success. The first applicable local failure wins before
+joint movement and prop conflicts are considered.
+
+| Code | Failure | Code | Failure |
+| --- | --- | --- | --- |
+| 1 | No charge | 10 | Partner out of reach |
+| 2 | Outside the board | 11 | Partner full |
+| 3 | Wall | 12 | Stable prop target |
+| 4 | Rubble | 13 | Already braced |
+| 5 | Closed gate | 14 | Same destination |
+| 6 | Hands full | 15 | Swap |
+| 7 | No ore | 16 | Occupant stayed |
+| 8 | Hands empty | 17 | Other prop won |
+| 9 | Cache occupied | | |
+
+* `X tick a b` replaces one recorded pair, keeping later orders. `W trackA
+  trackB` appends nonempty tracks. Both return S. If either edit would
+  continue past the end of play, the original recording stays intact.
+* `Z` rebuilds accounts from the recording. Its reply is `Z accountA /
+  accountB / collapses lostOre`. Each account gives waits, steps, props,
+  transfers sent, pad charge received, loads taken, loads cached, deliveries
+  and failed orders. The reconstruction checks energy and cargo after each
+  tick, including ore lost in a collapse.
+
+## Tactical search
+
+`H depth budget` explores one to three turns starting at the current state.
+The budget is 0–16384 simulated order pairs, excluding the initial board and
+subsequent verification replays. At each node try the product of the two L
+lists, including possible conflicts. Stop at the horizon or a terminal state.
+Wins outrank live states, then losses follow. Within a tier, apply Q and
+finally the lexicographically smallest sequence of numeric (A, B) pairs.
+
+Optionally add two tracks of exactly the requested depth, with `?` for
+uncommitted positions. Only matching legal intents are explored. Reaching
+a terminal state ends the track immediately. An unplayable prefix without
+a terminal result contributes no leaf.
+
+* `I nodes` means the budget ran out before every branch was resolved.
+* `N nodes` means a complete search found no compatible plan.
+* `H nodes leaves trackA trackB accepted cellA tileA cellB tileB` followed
+  by S gives the winning plan under that ranking. The mask and both targets
+  describe the last pair. Steps and props target a neighbor. Other orders
+  refer to the acting robot's own tile. Targets reflect intent even on a
+  collision. The engine replays the selected tracks before returning S.
+  Apply them with W to advance play.
+* `B` takes the same arguments. On completion with plans it returns
+  `B nodes leaves openings` followed by a slash-delimited group for each
+  first pair with at least one continuation, in numeric command order.
+  Each group starts with the decisive criterion against the overall winner
+  (0 winner, 1 tier, 2 deliveries, 3 turns, 4 energy, 5 command order),
+  the number of continuations tied for best score and tier in that group,
+  and five leaf counts in status order 0–4. Then come its own best witness
+  fields from trackA through the S record.
+
+For example, load the third mission, look for a way to support B's first
+three orders, play it, then finish the remaining moves.
+
+```text
+C 3
+H 3 100 ?77 5?2
+W 077 502
+H 2 100 00 26
+W 00 26
+P
+V
+```
+
+## Implementation and checks
+
+The game needs stdin, stdout and a thread budget. No storage access is
+used. [Rules](rules.vva) generate live intents for both robots using the
+[implementations](legal.vva). [Search](search.vva) splits the first pairs
+in half, gives each arm its own score slice and returns nested ordered maps
+whose candidates still borrow mission tiles. An unused quota can finish
+the other stack after the join. Each simulated edge is counted once.
+[Ranking](ranking.vva) filters and copies tied candidates, then calls the
+mission's [captured comparator](scoring.vva) outside parallel code.
+[Advice](advice.vva) replays the chosen plans after dropping the search tree.
+[Field errors](fields.vva) convert through From and `?` in the scenario,
+orders, campaign, history and advice parsers.
+
+The cumulative checks accept `--through 1` (rescue), 2 (terrain), 3
+(campaign) or 4 (advice and turn explanations). They hash the compiler and
+source files to reuse locally emitted valvalia IR under `target/caverelay`.
+Use a trusted local target directory. Set `VALVALIA_CAVERELAY_TIMEOUT`
+to change the 60-second deadline for each compiler process.
+
+The [model](oracle.py) copies the board and enumerates mutually feasible
+destinations. A scratch mutation forbids following and must fail for the
+exact positions and charge. The [advice oracle](advice_check.py) explores
+in reverse command order at each depth and compares witnesses, alternatives,
+counts and cutoffs at thread widths 1 and 2. A [passing control](fixtures/score.vva)
+writes disjoint slices. Adding an indirect stdout write to its authority-free
+verifier must fail with E_AUTHORITY. Ordinary Rust or C type checking imposes
+no such host ceiling. The ceiling alone cannot establish the game rules.
+
+## Season packs
+
+Run the seven [practice tracks](fixtures/season.txt) with the [pack](fixtures/pack).
+
+```sh
+game=examples/programs/caverelay
+mkdir -p target
+store=$(mktemp -d target/season.XXXXXXXX)
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/season.vva" --engine interpreter --grant store="$store" --grant levels="$game/fixtures" --grant threads=1 --grant input --grant out < "$game/fixtures/season.txt"
+```
+
+The season reads one UTF-8 batch through EOF (32768 bytes maximum).
+`play ID trackA trackB` practices any level independently of progress.
+It returns the initial state, each T record and Q. The ReadDirectory
+grant supplies one UTF-8 file named `pack` (8192 bytes maximum).
+The first line is `relay1`. Follow with 1–16 lines of
+`ID name prerequisite objective budget M ...`. IDs are unique integers
+1–9999, names are 1–24 ASCII letters or digits. Zero means no prerequisite.
+Forward references work. Missing parents and cycles reject the whole pack.
+Objective is the number of loads to deliver and must match all starting ore.
+Budget is `-` or a positive replacement for the M limit up to that limit.
+Run the cumulative check above with `--through 5` to include pack replay.
+
+### Shortest wins
+
+`plan ID prefixA prefixB depth frontier visited patternA patternB` asks
+for a winning continuation of a live recording. For example,
+`plan 66 - - 6 128 512 ?????? 000000` keeps B still. Patterns are exactly
+1–40 orders long matching depth with `?` wildcards. As in H, use only
+individually legal intents. Breadth-first expansion in numeric pair order
+keeps the first path to each S record within this request. Return
+`win suffixA suffixB S ...` at the first victory or `none count` after
+all compatible paths end or reach depth. Only expanded or queued live
+positions count. A pending queue limit (0–1024) or visited limit (0–4096)
+that prevents insertion gives `cut count` without an answer.
+The stage 6 check also substitutes a foreign arena at the generic
+[reconstruction call](route.vva) and expects E_BRAND.
+
+### Planning checkpoints
+
+Use a private, single-writer Directory as `store` separate from the pack.
+Replace `plan` by `pause` and append an expansion count (0–4096).
+If a live frontier remains there, `paused expanded visited` confirms
+atomic publication of `frontier`. Otherwise return the search result,
+leaving the file untouched. Repeat the original plan fields with
+`resume` to continue in a new process.
+
+```text
+pause 11 5 0 3 64 100 ?26 ?00 1
+resume 11 5 0 3 64 100 ?26 ?00
+```
+
+The file (at most 1 MiB) holds the queue head, frontier1 rule version,
+byte-counted pack, request fields, starting S, then parent indices,
+orders and S for every discovered node and the end count. Resume
+regenerates the consumed prefix in a fresh arena and compares every byte
+before using the rebuilt queue. This costs another prefix search and
+does not authenticate the writer. Each expansion uses two host-free
+`par` arms over borrowed intent rows and concatenates their results in
+order. The stage 7 check crosses thread widths 1 and 2 at three cuts.
+Width permits scheduling and says nothing about actual overlap.
+
+## Partner sessions
+
+[duo.vva](duo.vva) takes two Unix-connected Files, a private reconnect
+Directory, the pack, a monotonic clock, readiness and stdout for fatal
+errors. The two peers listen at absolute paths `$links/a` and `$links/b`
+before launch and keep listening for replacement connections. The stage 8
+[peer driver](duo_check.py) runs both sides and an attempt-blind mutation.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/duo.vva" --engine interpreter --grant levels="$game/fixtures" --grant links="$links" --grant a="unix:$links/a" --grant b="unix:$links/b" --grant clock --grant ready --grant out
+```
+
+Use one UTF-8 line per message, at most 96 bytes before LF. Wait for
+the sender's reply before sending again. A sends `join ID` first.
+`order attempt robot tick action` uses robot 0 for A or 1 for B, attempt
+and tick starting at 1. The first order gets `await robot`, the second
+gets T. Pending duplicates get `duplicate`, conflicts and stale orders
+get E. `sync` and join return attempt, pending mask, tracks, S and next
+tick. A can send `rewind attempt tick` to keep that prefix, clear both
+slots and increment the attempt. Reply is `rewound` followed by sync data.
+Either sends `quit` for `closed`. EOF drops any incomplete frame and
+reconnects the same seat with `connected`. Use sync to recover accepted
+orders. Four reconnects and 256 messages total. A 30-second monotonic
+deadline from start or last tick change cancels the session, as do transport
+errors including blocked writes. Silence never supplies a wait.
+
+## Persistent season
+
+Use the season grants above. Run [the season demo](fixtures/history.txt)
+with a fresh store. A new process with the same pack and store can
+repeat `audit` to see the unlocked levels followed by all replay traces.
+
+* `begin` creates a campaign if none exists. The open list follows pack
+  order. A win opens direct successors, a live or lost attempt never does.
+* `record attempt ID trackA trackB` appends a replay of an unlocked
+  mission. Attempt numbers run from 1 to 32 in order. Past entries
+  remain available, including live prefixes. Recover an interrupted play
+  by taking the tracks from the attempt record or reusing them as planner
+  prefixes. Save a continuation under the next number.
+* `show attempt` returns the attempt number and mission ID, then initial
+  state, every tick with its acceptance mask, and final Q. `audit`
+  replays all attempts. Each read validates the entire file first.
+
+The canonical UTF-8 `campaign` file (at most 32768 bytes) begins with
+`season1 packBytes`, LF, exact pack bytes and LF. Each record command
+is followed on the same line by S and Q. The last line lists open IDs.
+Every command, state, score and unlock is regenerated before acceptance.
+The file detects inconsistent edits but carries no proof of authorship.
+The single writer stages a private file named `pending`, syncs, renames
+and syncs the directory. An abandoned pending file is ignored and
+replaced on the next write. A final sync failure means the new name may
+already be visible. Stage 9 checks restoration, staging failures, alternate
+runs, terminal priority, score and pack substitution and the history limit.
+
+### Standings
+
+`export data1` rechecks the campaign and creates a new directory
+`data1` under the store. Choose an unused ASCII alphanumeric name starting
+with `data`, up to 24 bytes. Read only completed exports. On failure
+discard the incomplete dataset. The headerless `missions.csv` contains
+ID, name, prerequisite, objective and budget. `attempts.csv` contains
+attempt ID, mission, status, deliveries, ticks and energy. Only name is
+text. The last published file is Row Query's typed `schema`.
+
+The stage 10 [integration check](audit_check.py) needs local Git object
+`f0d4145a9baacc1a90f8d456ef95d53c929040bb` and tar. It extracts Row
+Query and its notices under target, runs that revision on the selected
+engine with `--grant tables="$store" --grant input --grant out --grant
+threads=2` and compares ordered results with in-memory SQLite. To
+inspect the count of attempts including unplayed missions, send this
+tab-separated line to Row Query after export.
+
+```text
+data1	split-hash	SELECT m.id AS mid, COUNT(a.id) AS plays FROM missions m LEFT JOIN attempts a ON m.id=a.mission GROUP BY m.id ORDER BY mid
+```
+
+### Branch editing
+
+The season editor appends to the same 32-entry history. Originals survive.
+A successful edit returns the new attempt trace. Invalid edits or orders
+past a terminal result leave the file alone.
+
+* `patch next base seat tick symbols` overwrites one robot's track from
+  a one-based tick. Choose seat 0 or 1 and stay within the original length.
+* `branch next base n suffixA suffixB` keeps the first n pairs and replaces
+  both tails. Two dashes trim a recording.
+* `splice next left right` uses A from left and B from right. Require
+  equal lengths and a common mission.
+* `compare left right` requires a common mission. It gives leader
+  (0 tied, 1 left, 2 right), common prefix length, state at the split
+  and both traces. Rank by win, live, loss, then Q. The stage 11 check
+  compares all four operations with independent replays.
+
+### Seeded challenges
+
+`challenge seed visited` selects one of 36 corridor candidates (0–35)
+varying length, direction, charge and unstable ground. A wall keeps B
+apart. The planner searches both tracks freely using frontier 1024
+and visited 0–4096. A cutoff proves nothing. `rejected seed` means no
+win at the proposed depth. Acceptance requires a winning replay at the
+limit and another exhaustive search finding none one turn earlier.
+The reply gives the seed and shorter search result, then M, R and a
+full trace. Feed M and R to the original game to repeat the win.
+
+```sh
+for engine in interpreter native; do
+  VALVALIA_CAVERELAY_TIMEOUT=600 nice -n 19 ionice -c 3 python3 -B "$game/check.py" "$engine" --through 12
+done
+```
+
+The cumulative suite includes all earlier controls. Stage 12 samples
+four seeds including both endpoints, checks a cutoff and rejects 36.
+
+### Complete season demo
+
+After both orders resolve, either peer may send `submit next` (1–32).
+With no outstanding order the reply is a complete record command.
+Use the same pack for play and recording. The receiving season verifies
+the slot and prerequisites and replays the tracks on its own level.
+A submission transfers orders only. It cannot certify their origin.
+
+Run [the complete season](fixtures/full.txt) in a fresh private directory.
+The stage 12 driver gets its first record from two actual Unix peers,
+then checks all seven victories and the full stored history.
+
+```sh
+mkdir -p target
+game=examples/programs/caverelay
+store=$(mktemp -d target/season.XXXXXXXX)
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/season.vva" --engine native --grant levels="$game/fixtures" --grant store="$store" --grant threads=2 --grant input --grant out < "$game/fixtures/full.txt"
+```

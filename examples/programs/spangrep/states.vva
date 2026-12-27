@@ -1,0 +1,80 @@
+use crate::graph::Machine;
+use crate::linker::Action;
+
+// A frontier holds only consuming instructions and a possible accept.
+// Scratch marks include epsilon instructions, so even (a?)* terminates.
+pub struct Frontier {
+    pub active: Vec<usize>,
+    pub accepting: bool,
+}
+
+pub fn empty() -> Frontier {
+    Frontier { active: Vec::new(), accepting: false }
+}
+
+pub struct Closure {
+    seen: Vec<bool>,
+    touched: Vec<usize>,
+    stack: Vec<usize>,
+}
+
+pub fn scratch(count: usize) -> Closure {
+    Closure { seen: vec![false; count], touched: Vec::new(), stack: Vec::new() }
+}
+
+impl Closure {
+    fn enqueue(&mut self, id: usize) {
+        if !self.seen[id] {
+            self.seen[id] = true;
+            self.touched.push(id);
+            self.stack.push(id);
+        }
+    }
+
+    fn close(&mut self, m: &Machine, begin: bool, end: bool, out: &mut Frontier) {
+        out.active.clear();
+        out.accepting = false;
+        while let Some(id) = self.stack.pop() {
+            let next = m.first[id] as usize;
+            match m.actions[id] {
+                Action::Accept => out.accepting = true,
+                Action::Consume(_) => out.active.push(id),
+                Action::Begin => {
+                    if begin {
+                        self.enqueue(next);
+                    }
+                }
+                Action::End => {
+                    if end {
+                        self.enqueue(next);
+                    }
+                }
+                Action::Jump | Action::Open(_) | Action::Close(_) => self.enqueue(next),
+                Action::Fork => {
+                    self.enqueue(next);
+                    self.enqueue(m.second[id] as usize);
+                }
+            }
+        }
+        for id in &self.touched {
+            self.seen[*id] = false;
+        }
+        self.touched.clear();
+    }
+
+    pub fn start(&mut self, m: &Machine, begin: bool, end: bool, out: &mut Frontier) {
+        self.enqueue(m.start);
+        self.close(m, begin, end, out);
+    }
+
+    pub fn step(&mut self, m: &Machine, from: &Frontier, b: u8, end: bool, out: &mut Frontier) {
+        for id in &from.active {
+            if let Action::Consume(class) = m.actions[*id] {
+                if m.classes[class].accepts(b) {
+                    self.enqueue(m.first[*id] as usize);
+                }
+            }
+        }
+        self.close(m, false, end, out);
+    }
+}

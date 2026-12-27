@@ -1,0 +1,372 @@
+// Translated from asciinema avt src/{lib,engine,charset,tabs}.rs (Apache-2.0, see LICENSE).
+use super::ansi::{Parser, Consumer, Op, Mode, Display, Line, Tab, Clear, Charset};
+use super::buffer::{Buffer, Cell, Pos, Pen, home, plain};
+use super::width::double;
+use Op::*;
+
+pub struct Terminal {
+    parser: Parser,
+    pub screen: Screen,
+}
+
+impl Terminal {
+    pub fn new(cols: usize, rows: usize, history: usize) -> Self {
+        Self { parser: Parser::new(), screen: Screen::new(cols, rows, history) }
+    }
+
+    pub fn feed(&mut self, text: &str) {
+        self.parser.feed(text, &mut self.screen);
+        self.screen.evict();
+    }
+
+    pub fn resize(&mut self, cols: usize, rows: usize) {
+        self.screen.resize(cols.max(1), rows.max(1));
+        self.screen.evict();
+    }
+
+    pub fn restore_parser(&mut self) {
+        let saved = self.parser.dump();
+        self.parser = Parser::new();
+        let mut replay = String::new();
+        self.parser.feed(&saved, &mut replay);
+        assert!(replay.is_empty());
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Cursor {
+    pub pos: Pos,
+    pub pen: Pen,
+    pub origin: bool,
+    pub wrap: bool,
+}
+
+fn initial() -> Cursor { Cursor { pos: home(), pen: plain(), origin: false, wrap: true } }
+
+pub struct Screen {
+    pub cols: usize,
+    pub rows: usize,
+    pub buffers: [Buffer; 2],
+    pub active: usize,
+    history: usize,
+    pub primary_pos: Pos,
+    pub cursor: Cursor,
+    pub saved: [Option<Cursor>; 2],
+    pub visible: bool,
+    pub keys: bool,
+    pub paste: bool,
+    pub insert: bool,
+    pub newline: bool,
+    pub drawing: [bool; 2],
+    pub charset: usize,
+    pub top: usize,
+    pub bottom: usize,
+    pub tabs: Vec<bool>,
+}
+
+fn tabs(cols: usize) -> Vec<bool> {
+    let mut stops = Vec::new();
+    for x in 0..cols { stops.push(x > 0 && x % 8 == 0); }
+    stops
+}
+
+impl Screen {
+    fn new(cols: usize, rows: usize, history: usize) -> Self {
+        assert!(cols > 0 && rows > 0);
+        Self {
+            cols, rows, history,
+            buffers: [Buffer::new(cols, rows, plain()), Buffer::new(cols, rows, plain())],
+            active: 0, primary_pos: home(), cursor: initial(), saved: [None; 2],
+            visible: true, keys: false, paste: false, insert: false, newline: false,
+            drawing: [false; 2], charset: 0, top: 0, bottom: rows - 1, tabs: tabs(cols),
+        }
+    }
+
+    fn evict(&mut self) {
+        self.buffers[0].evict(self.history);
+        self.buffers[1].evict(0);
+    }
+
+    fn resize(&mut self, cols: usize, rows: usize) {
+        if cols == self.cols && rows == self.rows { return; }
+        self.tabs.truncate(cols);
+        for x in self.cols..cols { self.tabs.push(x > self.cols && x % 8 == 0); }
+        self.top = 0;
+        self.bottom = rows - 1;
+
+        let live = if self.active == 0 { self.cursor.pos } else { self.primary_pos };
+        let saved = self.saved[0].unwrap_or(initial()).pos;
+        let (pos, moved) = self.buffers[0].resize(cols, rows, true, live, saved);
+        if self.active == 0 {
+            self.cursor.pos = pos;
+        } else {
+            self.primary_pos = pos;
+            let (alt, _) = self.buffers[1].resize(cols, rows, false, self.cursor.pos, home());
+            self.cursor.pos = alt;
+        }
+        if let Some(mut s) = self.saved[0] {
+            s.pos = moved;
+            self.saved[0] = Some(s);
+        }
+        if let Some(mut s) = self.saved[1] {
+            if cols != self.cols || s.pos.y >= rows { s.pos.x = s.pos.x.min(cols - 1); }
+            s.pos.y = s.pos.y.min(rows - 1);
+            self.saved[1] = Some(s);
+        }
+        self.cols = cols;
+        self.rows = rows;
+    }
+
+    fn to_row(&mut self, y: usize) {
+        self.cursor.pos.x = self.cursor.pos.x.min(self.cols - 1);
+        self.cursor.pos.y = y;
+    }
+
+    fn absolute(&mut self, y: usize) {
+        if self.cursor.origin { self.to_row((y + self.top).min(self.bottom)); }
+        else { self.to_row(y.min(self.rows - 1)); }
+    }
+
+    fn move_home(&mut self) {
+        self.cursor.pos.x = 0;
+        self.absolute(0);
+    }
+
+    fn tab(&mut self, forward: bool, count: usize) {
+        let mut n = count.max(1);
+        let mut x = self.cursor.pos.x;
+        while n > 0 {
+            if forward {
+                if x >= self.cols - 1 { x = self.cols - 1; break; }
+                x += 1;
+            } else {
+                if x == 0 { break; }
+                x -= 1;
+            }
+            if self.tabs[x] { n -= 1; }
+        }
+        self.cursor.pos.x = x;
+    }
+
+    fn scroll(&mut self, down: bool, n: usize, wrap: bool) {
+        self.buffers[self.active].scroll(self.top, self.bottom + 1, n, down, wrap, self.cursor.pen);
+    }
+
+    fn put(&mut self, mut ch: char) {
+        if self.drawing[self.charset] && ch >= '\x60' && ch <= '~' {
+            ch = "♦▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£⋅".chars().nth(ch as usize - 96).unwrap();
+        }
+        // avt assigns one cell even to combining scalars. A wide glyph takes two.
+        let width = if !ch.is_ascii() && double(ch) { 2 } else { 1 };
+        let mut x = self.cursor.pos.x;
+        let y = self.cursor.pos.y;
+        if x + width > self.cols {
+            if self.cursor.wrap {
+                if y == self.bottom {
+                    self.buffers[self.active].row(y).wraps = true;
+                    self.scroll(false, 1, true);
+                } else if y + 1 < self.rows {
+                    self.buffers[self.active].row(y).wraps = true;
+                    self.cursor.pos.y += 1;
+                }
+                x = 0;
+                self.cursor.pos.x = 0;
+            } else {
+                x = self.cols.saturating_sub(width);
+                self.cursor.pos.x = self.cols - 1;
+            }
+            if width > self.cols { return; }
+        }
+        let cell = Cell { ch, width, pen: self.cursor.pen };
+        self.buffers[self.active].row(self.cursor.pos.y).put(x, cell, self.insert);
+        // x == cols denotes a pending wrap, distinct from the final column.
+        self.cursor.pos.x = if self.cursor.wrap { x + width } else { (x + width).min(self.cols - 1) };
+    }
+
+    fn mode(&mut self, mode: Mode, set: bool) {
+        match mode {
+            Mode::Insert => self.insert = set,
+            Mode::NewLine => self.newline = set,
+            Mode::CursorKeys => self.keys = set,
+            Mode::BracketedPaste => self.paste = set,
+            Mode::Origin => { self.cursor.origin = set; self.move_home(); }
+            Mode::AutoWrap => self.cursor.wrap = set,
+            Mode::TextCursorEnable => self.visible = set,
+            Mode::SaveCursor => {
+                if set { self.saved[self.active] = Some(self.cursor); }
+                else { self.cursor = self.saved[self.active].unwrap_or(initial()); }
+            }
+            Mode::AltScreenBuffer => {
+                if set && self.active == 0 {
+                    self.primary_pos = self.cursor.pos;
+                    self.buffers[1] = Buffer::new(self.cols, self.rows, self.cursor.pen);
+                    self.active = 1;
+                } else if !set { self.active = 0; }
+            }
+            Mode::SaveCursorAltScreenBuffer => {
+                if set { self.mode(Mode::SaveCursor, true); }
+                self.mode(Mode::AltScreenBuffer, set);
+                if !set { self.mode(Mode::SaveCursor, false); }
+            }
+        }
+    }
+
+    fn erase_line(&mut self, scope: Line) {
+        let p = self.cursor.pos;
+        let pen = self.cursor.pen;
+        let row = self.buffers[self.active].row(p.y);
+        match scope {
+            Line::ToRight => { row.clear(p.x, self.cols, pen); row.wraps = false; }
+            Line::ToLeft => row.clear(0, (p.x + 1).min(self.cols), pen),
+            Line::All => { row.clear(0, self.cols, pen); row.wraps = false; }
+        }
+    }
+
+    fn erase_display(&mut self, scope: Display) {
+        let y = self.cursor.pos.y;
+        let pen = self.cursor.pen;
+        match scope {
+            Display::Below => {
+                self.erase_line(Line::ToRight);
+                self.buffers[self.active].clear(y + 1, self.rows, pen);
+            }
+            Display::Above => {
+                self.erase_line(Line::ToLeft);
+                self.buffers[self.active].clear(0, y, pen);
+            }
+            Display::All | Display::ScrollAll => {
+                if self.active == 0 { self.buffers[0].scroll_out(pen); }
+                self.buffers[self.active].clear(0, self.rows, pen);
+            }
+            Display::SavedLines => {}
+        }
+    }
+}
+
+impl Consumer for Screen {
+    fn print(&mut self, run: &str) {
+        for ch in run.chars() { self.put(ch); }
+    }
+
+    fn execute(&mut self, op: Op) {
+        let x = self.cursor.pos.x;
+        let y = self.cursor.pos.y;
+        let last = self.cols - 1;
+        let pen = self.cursor.pen;
+        match op {
+            Bs => self.cursor.pos.x = x.min(last).saturating_sub(1),
+            Cr => self.cursor.pos.x = 0,
+            Lf | Nel => {
+                let newline = self.newline || matches!(op, Nel);
+                if y == self.bottom { self.scroll(false, 1, false); }
+                else if y + 1 < self.rows { self.to_row(y + 1); }
+                if newline { self.cursor.pos.x = 0; }
+            }
+            Ri => {
+                if y == self.top { self.scroll(true, 1, false); }
+                else if y > 0 { self.absolute(y - 1); }
+            }
+            So => self.charset = 1,
+            Si => self.charset = 0,
+            Gzd4(c) => self.drawing[0] = matches!(c, Charset::Drawing),
+            G1d4(c) => self.drawing[1] = matches!(c, Charset::Drawing),
+            Ht => self.tab(true, 1),
+            Cht(n) => self.tab(true, n),
+            Cbt(n) => self.tab(false, n),
+            Hts | Ctc(Tab::Set) => { if x > 0 && x < self.cols { self.tabs[x] = true; } }
+            Ctc(Tab::ClearCurrentColumn) | Tbc(Clear::CurrentColumn) => {
+                if x < self.cols { self.tabs[x] = false; }
+            }
+            Ctc(Tab::ClearAll) | Tbc(Clear::All) => self.tabs = vec![false; self.cols],
+            Decst8c => self.tabs = tabs(self.cols),
+            Cha(n) => self.cursor.pos.x = n.saturating_sub(1).min(last),
+            Cuf(n) => self.cursor.pos.x = (x + n.max(1)).min(last),
+            Cub(n) => self.cursor.pos.x = x.min(last).saturating_sub(n.max(1)),
+            Cup(row, col) => {
+                self.cursor.pos.x = col.saturating_sub(1).min(last);
+                self.absolute(row.saturating_sub(1));
+            }
+            Vpa(n) => self.absolute(n.saturating_sub(1)),
+            Cud(n) | Vpr(n) | Cnl(n) => {
+                let bottom = if y > self.bottom { self.rows - 1 } else { self.bottom };
+                self.to_row((y + n.max(1)).min(bottom));
+                if matches!(op, Cnl(_)) { self.cursor.pos.x = 0; }
+            }
+            Cuu(n) | Cpl(n) => {
+                let top = if y < self.top { 0 } else { self.top };
+                self.to_row(y.saturating_sub(n.max(1)).max(top));
+                if matches!(op, Cpl(_)) { self.cursor.pos.x = 0; }
+            }
+            Decstbm(a, b) => {
+                let top = a.saturating_sub(1);
+                let end = if b == 0 { self.rows } else { b };
+                if top + 1 < end && end <= self.rows { self.top = top; self.bottom = end - 1; }
+                self.move_home();
+            }
+            Su(n) => self.scroll(false, n.max(1), false),
+            Sd(n) => self.scroll(true, n.max(1), false),
+            Il(n) | Dl(n) => {
+                let end = if y <= self.bottom { self.bottom + 1 } else { self.rows };
+                self.buffers[self.active].scroll(y, end, n.max(1), matches!(op, Il(_)), false, pen);
+            }
+            Ich(n) | Dch(n) => {
+                self.cursor.pos.x = x.min(last);
+                let row = self.buffers[self.active].row(y);
+                if matches!(op, Ich(_)) { row.insert(x.min(last), n.max(1), pen); }
+                else { row.delete(x.min(last), n.max(1), pen); }
+            }
+            Ed(scope) => self.erase_display(scope),
+            El(scope) => self.erase_line(scope),
+            Ech(n) => {
+                let end = (x + n.max(1)).min(self.cols);
+                let row = self.buffers[self.active].row(y);
+                row.clear(x, end, pen);
+                if end > x && end == self.cols { row.wraps = false; }
+            }
+            Rep(n) => {
+                if x > 0 {
+                    let row = self.buffers[self.active].row(y);
+                    let mut i = x - 1;
+                    if i > 0 && row.cells[i].width == 0 { i -= 1; }
+                    let ch = row.cells[i].ch;
+                    for _ in 0..n.max(1) { self.put(ch); }
+                }
+            }
+            Decaln => {
+                let cell = Cell { ch: 'E', width: 1, pen: plain() };
+                for i in 0..self.rows {
+                    let row = self.buffers[self.active].row(i);
+                    for j in 0..self.cols { row.cells[j] = cell; }
+                }
+            }
+            Scosc | Decsc => self.mode(Mode::SaveCursor, true),
+            Scorc | Decrc => self.mode(Mode::SaveCursor, false),
+            Decrsps(row, col, origin, wrap) => {
+                if row == 0 || col == 0 || row > self.rows || col > self.cols { return; }
+                self.cursor.pos.y = row - 1;
+                self.cursor.pos.x = if wrap && col == self.cols { col } else { col - 1 };
+                self.cursor.origin = origin;
+                self.cursor.pen.intensity = 0;
+                self.cursor.pen.attrs &= 5;
+                self.drawing = [false; 2];
+                self.charset = 0;
+            }
+            Modes(_, set, modes) => { for m in modes { self.mode(m, set); } }
+            Sgr(styles) => { for s in styles { self.cursor.pen.apply(s); } }
+            Decstr => {
+                self.visible = true;
+                self.top = 0;
+                self.bottom = self.rows - 1;
+                self.insert = false;
+                self.keys = false;
+                self.cursor = initial();
+                self.cursor.pos = Pos { x, y };
+                self.drawing = [false; 2];
+                self.charset = 0;
+                self.saved[self.active] = None;
+            }
+            Ris => *self = Self::new(self.cols, self.rows, self.history),
+            Osc(_) | Xtwinops(_) => {}
+        }
+    }
+}

@@ -1,0 +1,87 @@
+//! Compare two schedules for the same dependency graph, with unlimited workers.
+use std::turn::interfere;
+
+const LIMIT: usize = 12;
+
+struct Task {
+    old: usize,
+    new: usize,
+    needs: Vec<usize>,
+}
+
+fn parse(text: &str) -> Option<Vec<Task>> {
+    let mut tasks = Vec::new();
+    for line in text.lines() {
+        if tasks.len() == LIMIT { return None; }
+        let mut fields = line.split_ascii_whitespace();
+        let old = fields.next()?.parse::<usize>().ok()?;
+        let new = fields.next()?.parse::<usize>().ok()?;
+        if old == 0 || old > 99 || new == 0 || new > 99 { return None; }
+        let mut needs = Vec::new();
+        for field in fields {
+            let id = field.parse::<usize>().ok()?;
+            if id >= tasks.len() || needs.contains(&id) { return None; }
+            needs.push(id);
+        }
+        tasks.push(Task { old, new, needs });
+    }
+    Some(tasks)
+}
+
+struct Schedule {
+    span: usize,
+    finish: [usize; LIMIT],
+    after: [usize; LIMIT],
+}
+
+fn schedule(tasks: &[Task], revised: bool) -> Schedule {
+    let mut span = 0;
+    let mut finish = [0usize; LIMIT];
+    let mut after = [0usize; LIMIT];
+    for (id, task) in tasks.iter().enumerate() {
+        let mut start = 0usize;
+        for &dep in &task.needs { start = start.max(finish[dep]); }
+        finish[id] = start + if revised { task.new } else { task.old };
+        span = span.max(finish[id]);
+    }
+    // finish includes the task itself. Pass its entire suffix to each predecessor.
+    for id in (0..tasks.len()).rev() {
+        let task = &tasks[id];
+        let suffix = after[id] + if revised { task.new } else { task.old };
+        for &dep in &task.needs { after[dep] = after[dep].max(suffix); }
+    }
+    Schedule { span, finish, after }
+}
+
+trait Critical { fn task(&mut self, id: usize); }
+
+fn report<C: Critical>(out: &mut C, plan: &Schedule, count: usize) {
+    for id in 0..count {
+        if plan.finish[id] + plan.after[id] == plan.span { out.task(id); }
+    }
+}
+
+fn compare(tasks: &[Task]) -> String {
+    let old = schedule(tasks, false);
+    let new = schedule(tasks, true);
+    let count = tasks.len();
+    let changes = interfere(suspend report(_, &new, count), suspend report(_, &old, count));
+    let mut entered = Vec::new();
+    let mut left = Vec::new();
+    for (asked, sign) in changes {
+        if let Critical::task(id, _) = asked {
+            if sign > 0 { entered.push(id); } else { left.push(id); }
+        }
+    }
+    entered.sort();
+    left.sort();
+    format!("old {} new {}\nentered {:?}\nleft {:?}\n", old.span, new.span, entered, left)
+}
+
+fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    match std::str::from_utf8(&bytes).ok().and_then(parse) {
+        Some(tasks) => out.write(compare(&tasks).as_bytes()),
+        None => out.write(b"invalid graph\n"),
+    }
+}

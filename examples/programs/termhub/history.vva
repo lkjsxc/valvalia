@@ -1,0 +1,186 @@
+use super::sinks::Records;
+use super::progress;
+use super::{index, decode};
+use super::frame::Snapshot;
+use super::wire;
+
+pub struct Entry {
+    pub seq: usize,
+    pub generation: usize,
+    pub frame: Snapshot,
+    pub cells: Result<index::Index, decode::Error>,
+}
+
+pub struct Cold {
+    pub generation: usize,
+    pub frame: Snapshot,
+}
+
+pub struct History {
+    pub archive: bool,
+    pub cold: Vec<Cold>,
+    disk_start: usize,
+    disk_count: usize,
+    pub exits: progress::Exits,
+    pub entries: Vec<Entry>,
+    pub count: usize,
+    pub total: u64,
+}
+
+pub fn empty() -> History {
+    History { archive: false, cold: Vec::new(), disk_start: 0, disk_count: 0, exits: progress::exits(), entries: Vec::new(), count: 0, total: 0 }
+}
+
+pub fn emit(name: &str, generation: usize, seq: usize, frame: &Snapshot, out: &mut Records) {
+    let label = format!("frame {} {} {} {}", name, generation, seq, frame.consumed);
+    wire::blob(out, &label, frame.text.as_bytes());
+}
+
+impl Entry {
+    pub fn emit(&self, name: &str, out: &mut Records) {
+        emit(name, self.generation, self.seq, &self.frame, out);
+    }
+}
+
+impl History {
+    pub fn publish(&mut self, generation: usize, frame: Snapshot) {
+        if self.entries.len() == 4 {
+            let old = self.entries.remove(0);
+            if self.archive {
+                if self.cold.len() == 4 { self.cold.remove(0); }
+                self.cold.push(Cold { generation: old.generation, frame: old.frame });
+            }
+        }
+        self.count += 1;
+        self.total += frame.consumed as u64;
+        let cells = decode::index(&frame.text);
+        self.entries.push(Entry { seq: self.count, generation, frame, cells });
+    }
+
+    pub fn show(&self, name: &str, seq: usize, out: &mut Records) {
+        for entry in &self.entries {
+            if entry.seq == seq {
+                entry.emit(name, out);
+                return;
+            }
+        }
+        out.write(format!("missing {} {}\n", name, seq).as_bytes());
+    }
+}
+
+impl History {
+    // Borrow raw bytes without decoding cells for a filtered pull.
+    pub fn retained(&self, seq: usize) -> Option<(usize, &Snapshot)> {
+        let before = self.count - self.entries.len();
+        if seq > before {
+            let entry = self.find(seq)?;
+            return Some((entry.generation, &entry.frame));
+        }
+        if before - seq >= self.cold.len() { return None; }
+        let c = &self.cold[self.cold.len() - 1 - (before - seq)];
+        Some((c.generation, &c.frame))
+    }
+
+    pub fn find(&self, seq: usize) -> Option<&Entry> {
+        for e in &self.entries {
+            if e.seq == seq { return Some(e); }
+        }
+        None
+    }
+
+    pub fn inventory(&self, name: &str, out: &mut Records) {
+        for e in &self.entries {
+            out.write(format!("retained {} {} {} {} {} ", name,
+                e.generation, e.seq, e.frame.consumed, e.frame.text.len()).as_bytes());
+            match &e.cells {
+                Ok(index) => out.write(format!("index {} {} {}\n",
+                    index.cols, index.history, index.runs.len()).as_bytes()),
+                Err(error) => out.write(format!("invalid {:?} {} {}\n",
+                    error.kind, error.row, error.byte).as_bytes()),
+            }
+        }
+    }
+}
+
+impl History {
+    // The sealed file supplies the older half of the window between
+    // turns. Frames evicted from the index this turn are already in cold.
+    pub fn missing(&self) -> usize {
+        (self.count - self.entries.len()).min(4) - self.cold.len()
+    }
+
+    pub fn fetch(&mut self, r: &mut super::segment::Reader, high: usize) -> Option<()> {
+        let missing = self.missing();
+        if missing > self.disk_count { return None; }
+        r.seek_payload(self.disk_start)?;
+        let mut merged = Vec::new();
+        for i in 0..self.disk_count {
+            let generation = r.limited(high)?;
+            let consumed = r.limited(u32::MAX as usize)? as u32;
+            let text = r.string(131072)?;
+            if generation == 0 || !text.as_bytes().ends_with(b"\n.\n") { return None; }
+            if i >= self.disk_count - missing {
+                merged.push(Cold { generation, frame: Snapshot { consumed, text } });
+            }
+        }
+        while !self.cold.is_empty() { merged.push(self.cold.remove(0)); }
+        self.cold = merged;
+        Some(())
+    }
+
+    pub fn release(&mut self) { self.cold = Vec::new(); }
+
+    pub fn save(&mut self, w: &mut super::segment::Writer) {
+        w.number(self.count);
+        w.number(self.total as usize);
+        w.number(self.cold.len() + self.entries.len());
+        self.disk_start = w.position();
+        self.disk_count = self.cold.len();
+        for c in &self.cold {
+            w.number(c.generation);
+            w.number(c.frame.consumed as usize);
+            w.string(&c.frame.text);
+        }
+        for e in &self.entries {
+            w.number(e.generation);
+            w.number(e.frame.consumed as usize);
+            w.string(&e.frame.text);
+        }
+        self.exits.save(w);
+    }
+
+    pub fn load(&mut self, r: &mut super::segment::Reader, high: usize) -> Option<()> {
+        let count = r.number()?;
+        let total = r.number()? as u64;
+        let n = r.limited(8)?;
+        if n != count.min(8) { return None; }
+        self.count = count - n;
+        for _ in 0..n {
+            let generation = r.limited(high)?;
+            let consumed = r.limited(u32::MAX as usize)? as u32;
+            let text = r.string(131072)?;
+            if !text.as_bytes().ends_with(b"\n.\n") || generation == 0 { return None; }
+            self.publish(generation, Snapshot { consumed, text });
+        }
+        if total < self.total { return None; }
+        self.total = total;
+        self.exits.load(r)
+    }
+
+    // Decode cold records only while searching. The resulting page
+    // borrows no storage once the command returns.
+    pub fn window(&self) -> History {
+        let mut result = empty();
+        result.count = self.count - self.cold.len() - self.entries.len();
+        for c in &self.cold { result.copy_frame(c.generation, &c.frame); }
+        for e in &self.entries { result.copy_frame(e.generation, &e.frame); }
+        result
+    }
+
+    fn copy_frame(&mut self, generation: usize, source: &Snapshot) {
+        let cells = decode::index(&source.text);
+        let frame = Snapshot { consumed: source.consumed, text: source.text.clone() };
+        self.count += 1;
+        self.entries.push(Entry { seq: self.count, generation, frame, cells });
+    }
+}

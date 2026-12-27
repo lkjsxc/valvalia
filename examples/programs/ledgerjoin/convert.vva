@@ -1,0 +1,62 @@
+use std::borrow::Cow;
+use crate::csv::{Problem, Site, Span, record, start};
+use crate::schema::{Columns, Record};
+
+pub struct Row<'a> {
+    pub site: Site,
+    pub value: Record<Cow<'a, str>, i64>,
+}
+
+// |amount| <= 10^15 cents. Even subtracting opposite extremes over
+// 128 rows per file needs at most 256 * 10^15, well within signed i64.
+fn cents(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    if bytes.len() < 4 { return None; }
+    let negative = bytes[0] == b'-';
+    let sign = if negative || bytes[0] == b'+' { 1usize } else { 0usize };
+    let point = bytes.len() - 3;
+    if point <= sign || bytes[point] != b'.' { return None; }
+    let mut value = 0i64;
+    for i in sign..bytes.len() {
+        if i != point {
+            let b = bytes[i];
+            if b < b'0' || b > b'9' { return None; }
+            value = value.checked_mul(10)?.checked_add((b - b'0') as i64)?;
+            if value > 1_000_000_000_000_000 { return None; }
+        }
+    }
+    if negative { Some(-value) } else { Some(value) }
+}
+
+fn convert<'a>(bytes: &'a [u8], fields: &[Span], cols: &Columns) -> Result<Row<'a>, Problem> {
+    let site = fields[0].site;
+    if fields.len() != 4 { return Err(site.error("short")); }
+    let reference = fields[cols.reference].text(bytes)?;
+    if reference.trim().is_empty() { return Err(fields[cols.reference].site.error("reference")); }
+    let currency = fields[cols.currency].text(bytes)?;
+    if currency.trim().is_empty() { return Err(fields[cols.currency].site.error("currency")); }
+    let money = fields[cols.amount].text(bytes)?;
+    let Some(amount) = cents(&money) else { return Err(fields[cols.amount].site.error("amount")); };
+    let note = fields[cols.note].text(bytes)?;
+    Ok(Row { site, value: Record { reference, currency, amount, note } })
+}
+
+pub fn parse<'a>(bytes: &'a [u8], file: usize) -> Result<Vec<Row<'a>>, Problem> {
+    let mut pos = start(file);
+    if bytes.len() > 32768 { return Err(pos.error("size")); }
+    if bytes.is_empty() { return Err(pos.error("missing")); }
+    let header = record(bytes, &mut pos)?;
+    let cols = crate::header::columns(bytes, &header)?;
+    let mut rows = Vec::new();
+    while pos.byte < bytes.len() {
+        if pos.row > 128 { return Err(pos.error("rows")); }
+        let fields = record(bytes, &mut pos)?;
+        rows.push(convert(bytes, &fields, &cols)?);
+    }
+    Ok(rows)
+}
+
+impl<'a> crate::groups::Key for Row<'a> {
+    fn reference(&self) -> &str { &self.value.reference }
+    fn currency(&self) -> &str { &self.value.currency }
+}

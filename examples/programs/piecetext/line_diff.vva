@@ -1,0 +1,121 @@
+// Compute one replacement hunk against a persisted root. Pieces and
+// chunk numbers may have changed on either side since the checkpoint.
+// Only byte equality can authorize skipping an interval.
+use crate::errors::Fault;
+use crate::protocol::hex;
+use crate::views::{self, Reader};
+use crate::workspace::Document;
+use crate::index::Index;
+use crate::chunks::Store;
+
+struct Side<'a> {
+    root: &'a Index,
+    store: &'a Store,
+}
+
+impl<'a> Side<'a> {
+    fn size(&self) -> usize { self.root.total.bytes }
+}
+
+struct Part<'a> {
+    source: usize,
+    start: usize,
+    bytes: &'a [u8],
+}
+
+fn parts<'a>(doc: &'a Side) -> Vec<Part<'a>> {
+    let mut spans = Vec::new();
+    for block in &doc.root.blocks {
+        for piece in &block.body.items {
+            spans.push(Part {
+                source: piece.span.source,
+                start: piece.span.start,
+                bytes: doc.store.lend(piece.span),
+            });
+        }
+    }
+    spans
+}
+
+// Walk the two sets of fragments from the same edge. Compare complete
+// aligned runs before looking for a mismatch inside one pair of runs.
+fn common(a: &[Part], b: &[Part], limit: usize, backwards: bool, same_store: bool) -> usize {
+    let mut ai = 0;
+    let mut bi = 0;
+    let mut x = 0;
+    let mut y = 0;
+    let mut equal = 0;
+    while equal < limit {
+        let p = &a[if backwards { a.len() - 1 - ai } else { ai }];
+        let q = &b[if backwards { b.len() - 1 - bi } else { bi }];
+        let left = p.bytes;
+        let right = q.bytes;
+        let n = (left.len() - x).min(right.len() - y).min(limit - equal);
+        let i = if backwards { left.len() - x - n } else { x };
+        let j = if backwards { right.len() - y - n } else { y };
+        let identical = same_store && p.source == q.source && p.start + i == q.start + j;
+        if !identical && &left[i..i + n] != &right[j..j + n] {
+            for k in 0..n {
+                let t = if backwards { n - 1 - k } else { k };
+                if left[i + t] != right[j + t] { return equal + k; }
+            }
+        }
+        x += n;
+        y += n;
+        if x == left.len() { x = 0; ai += 1; }
+        if y == right.len() { y = 0; bi += 1; }
+        equal += n;
+    }
+    equal
+}
+
+fn line_start(doc: &Side, at: usize) -> bool {
+    if at == 0 { return true; }
+    let text = doc.root;
+    let prev = text.byte(doc.store, at - 1);
+    prev == 10 || (prev == 13 && (at == doc.size() || text.byte(doc.store, at) != 10))
+}
+
+// Count physical lines, including a final unterminated record. A file
+// ending in a break has no additional empty record in this patch format.
+fn ordinal(doc: &Side, at: usize) -> usize {
+    let prefix = doc.root.prefix(doc.store, at);
+    prefix.lines + if at == doc.size() && !line_start(doc, at) { 1 } else { 0 }
+}
+
+pub fn compare(old: &Document, new: &Document) -> Result<String, Fault> {
+    if old.name != new.name { return Err(Fault { reason: "identity", at: old.id }); }
+    let saved = Side { root: old.history.text(), store: &old.store };
+    diff(&saved, new, false)
+}
+
+pub fn delta(new: &Document, revision: usize) -> Result<String, Fault> {
+    let h = &new.history;
+    if !h.live(revision) { return Err(Fault { reason: "revision", at: revision }); }
+    let saved = Side { root: &h.roots[h.at(revision).root], store: &new.store };
+    diff(&saved, new, true)
+}
+
+fn diff(old: &Side, doc: &Document, same_store: bool) -> Result<String, Fault> {
+    let live = Side { root: doc.history.text(), store: &doc.store };
+    let new = &live;
+    let a = parts(old);
+    let b = parts(new);
+    let n = old.size().min(new.size());
+    let mut start = common(&a, &b, n, false, same_store);
+    if start == old.size() && start == new.size() { return Ok(String::from("-")); }
+    while !line_start(old, start) || !line_start(new, start) { start -= 1; }
+    let mut suffix = common(&a, &b, n - start, true, same_store);
+    while suffix > 0 && (!line_start(old, old.size() - suffix) || !line_start(new, new.size() - suffix)) {
+        suffix -= 1;
+    }
+    let line = ordinal(old, start);
+    let removed = ordinal(old, old.size() - suffix) - line;
+    let end = new.size() - suffix;
+    let inserted = ordinal(new, end) - line;
+    let mut result = format!("{line} {removed} {inserted} x");
+    let plan = vec![new.root.spans(start, end)];
+    let groups = views::select(new.store, &plan);
+    for part in &groups[0] { hex(&mut result, *part); }
+    Ok(result)
+}

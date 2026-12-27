@@ -1,0 +1,61 @@
+// Translated from fzy's choices.c. See LICENSE.
+use crate::scoring::{has_match, score};
+use std::cmp::Ordering;
+
+pub fn split(input: &[u8], delimiter: u8) -> Vec<&[u8]> {
+    let mut lines = Vec::new();
+    let mut start = 0usize;
+    for i in 0..input.len() {
+        if input[i] == delimiter || input[i] == 0 {
+            if start < i { lines.push(&input[start..i]); }
+            // In line mode strchr stops at the first embedded NUL.
+            if input[i] != delimiter { return lines; }
+            start = i + 1;
+        }
+    }
+    if start < input.len() { lines.push(&input[start..]); }
+    lines
+}
+
+#[derive(Clone, Copy)]
+pub struct Hit<'a> {
+    pub score: f64,
+    pub ordinal: usize,
+    pub text: &'a [u8],
+}
+
+fn compare(a: &Hit, b: &Hit) -> Ordering {
+    if a.score == b.score { a.ordinal.cmp(&b.ordinal) }
+    else { b.score.total_cmp(&a.score) }
+}
+
+pub fn rank<'a>(query: &[u8], lines: &[&'a [u8]], base: usize, chunk: usize) -> Vec<Hit<'a>> {
+    let mut hits = Vec::new();
+    if lines.len() <= chunk {
+        for i in 0..lines.len() {
+            let text = lines[i];
+            if has_match(query, text) {
+                hits.push(Hit { score: score(query, text, None), ordinal: base + i, text });
+            }
+        }
+        hits.sort_by(|a, b| compare(a, b));
+        return hits;
+    }
+    let mid = lines.len() / 2;
+    let (left, right) = par {
+        rank(query, &lines[..mid], base, chunk),
+        rank(query, &lines[mid..], base + mid, chunk)
+    };
+    let mut i = 0usize;
+    let mut j = 0usize;
+    while i < left.len() || j < right.len() {
+        if j == right.len() || (i < left.len() && compare(&left[i], &right[j]) == Ordering::Less) {
+            hits.push(left[i]);
+            i += 1;
+        } else {
+            hits.push(right[j]);
+            j += 1;
+        }
+    }
+    hits
+}

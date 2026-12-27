@@ -1,0 +1,30 @@
+//! One tab-separated request per line on stdin.
+mod error;
+mod value;
+mod source;
+mod table;
+mod csv;
+mod load;
+mod workbook;
+mod tokens;
+mod parse;
+mod expr;
+mod plan;
+mod bind;
+mod scan;
+mod join;
+mod order;
+mod group;
+mod output;
+mod project;
+mod execute;
+mod parameter;
+mod prepare;
+mod explain;
+
+mod session;
+mod cache;
+
+pub fn main(tables: ReadDirectory, input: Stdin, out: Stdout, threads: Threads) {
+    session::run(&mut order::Memory {}, tables, input, out);
+}

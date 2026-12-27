@@ -1,0 +1,83 @@
+use crate::fields::Cursor;
+use crate::error::{Error, error};
+use crate::inodes::{Catalog, Entry, Inode, Root, LIMIT, POOL, FILES, ENTRIES, blocks};
+use crate::layout::{HEADER, MAX_METADATA, VERSION, checksum};
+
+pub struct Image {
+    pub catalog: Catalog,
+    pub data: usize,
+    pub intact: bool,
+}
+
+fn root(c: &mut Cursor) -> Result<Root, Error> {
+    let label = c.text()?;
+    let generation = c.word()?;
+    let names = c.word()?;
+    let count = c.word()?;
+    if names > ENTRIES || count > FILES {
+        return Err(error("table", c.at - 8));
+    }
+    let mut entries = Vec::new();
+    for _ in 0..names {
+        let offset = c.at;
+        let parent = c.word()?;
+        let inode = c.word()?;
+        let name = c.text()?;
+        entries.push(Entry { parent, inode, name, offset });
+    }
+    let mut files = Vec::new();
+    for _ in 0..count {
+        let offset = c.at;
+        let id = c.word()?;
+        let length = c.word()?;
+        let links = c.word()?;
+        let size = c.word()?;
+        if length > LIMIT || size > POOL || size != blocks(length) {
+            return Err(error("length", offset + 4));
+        }
+        let map = c.vector(size)?;
+        files.push(Inode { id, length, links, map, offset });
+    }
+    Ok(Root { label, generation, files, entries })
+}
+
+#[authority()]
+pub fn parse(bytes: &[u8]) -> Result<Image, Error> {
+    if bytes.len() < HEADER || &bytes[..4] != b"TREE" {
+        return Err(error("magic", 0));
+    }
+    let mut head = Cursor { bytes, at: 4 };
+    if head.word()? != VERSION {
+        return Err(error("version", 4));
+    }
+    let generation = head.word()?;
+    let length = head.word()?;
+    if length > MAX_METADATA || bytes.len() != HEADER + length + LIMIT {
+        return Err(error("size", 12));
+    }
+    let data = HEADER + length;
+    let count = head.word()?;
+    let next_id = head.word()?;
+    if count == 0 || count > 4 {
+        return Err(error("roots", 16));
+    }
+    let digest = head.word()?;
+    let payload = head.word()?;
+    if checksum(&bytes[data..]) as usize != payload {
+        return Err(error("payload", 28));
+    }
+    let mut copy = bytes[..data].to_vec();
+    copy[24..28].fill(0);
+    let intact = checksum(&copy) as usize == digest;
+    let mut c = Cursor { bytes: &bytes[..data], at: HEADER };
+    let bits = c.vector(16)?;
+    let mut roots = Vec::new();
+    for _ in 0..count {
+        roots.push(root(&mut c)?);
+    }
+    if c.at != data {
+        return Err(error("trailing", c.at));
+    }
+    let catalog = Catalog { generation, next_id, roots, bits };
+    Ok(Image { catalog, data, intact })
+}

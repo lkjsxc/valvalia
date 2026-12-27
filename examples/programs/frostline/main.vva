@@ -1,0 +1,57 @@
+use std::slice::par_chunks_mut_with;
+
+const OPEN: i32 = -1;
+const WALL: i32 = -2;
+
+fn advance(start: usize, row: &mut [i32], prev: &[i32], tick: &i32) {
+    let width = row.len();
+    for col in 0usize..width {
+        let i = start + col;
+        row[col] = if prev[i] == OPEN && (
+            (col > 0 && prev[i - 1] >= 0) ||
+            (col + 1 < width && prev[i + 1] >= 0) ||
+            (i >= width && prev[i - width] >= 0) ||
+            (i + width < prev.len() && prev[i + width] >= 0)
+        ) { *tick } else { prev[i] };
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let bytes = input.read_to_end().unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    let mut words = text.split_whitespace();
+    let height = words.next().unwrap().parse::<usize>().unwrap();
+    let width = words.next().unwrap().parse::<usize>().unwrap();
+    let ticks = words.next().unwrap().parse::<i32>().unwrap();
+    assert!(height >= 1 && height <= 16 && width >= 1 && width <= 16);
+    assert!(ticks >= 0 && ticks <= 20);
+
+    let mut grid = Vec::with_capacity(height * width);
+    for _ in 0usize..height {
+        let row = words.next().unwrap().as_bytes();
+        assert_eq!(row.len(), width);
+        for col in 0usize..width {
+            grid.push(match row[col] {
+                b'.' => OPEN,
+                b'#' => WALL,
+                b'F' => 0,
+                _ => panic!("invalid cell"),
+            });
+        }
+    }
+    assert!(words.next().is_none());
+
+    let mut next = vec![OPEN; grid.len()];
+    for tick in 1i32..=ticks {
+        par_chunks_mut_with(&mut next[..], width, &grid[..], &tick, advance);
+        std::mem::swap(&mut grid, &mut next);
+    }
+
+    for row in grid.chunks(width) {
+        for col in 0usize..width {
+            if col > 0 { out.write(b" "); }
+            out.write(row[col].to_string().as_bytes());
+        }
+        out.write(b"\n");
+    }
+}

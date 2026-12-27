@@ -1,0 +1,18 @@
+//! Bridge the server's File body constructor to an owned byte snapshot.
+//! No path names or directory grants enter this conversion.
+use std::buffer::ReadBuffer;
+use std::http_server::{Reply, Body};
+
+fn buffer(scratch: &mut TemporaryFiles, bytes: &[u8]) -> Result<ReadBuffer, i64> {
+    let mut file = scratch.temporary_file()?;
+    file.write_all(bytes)?;
+    file.rewind()?;
+    ReadBuffer::read(&mut file)
+}
+
+pub fn reply(scratch: &mut TemporaryFiles, bytes: &[u8]) -> Reply {
+    match buffer(scratch, bytes) {
+        Ok(body) => Reply::new(200u16, "application/octet-stream", Body::File(body)),
+        Err(_) => Reply::error(500u16),
+    }
+}

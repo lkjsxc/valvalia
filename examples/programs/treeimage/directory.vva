@@ -1,0 +1,129 @@
+use crate::error::{Error, error};
+use crate::inodes::{Catalog, Entry, Inode, Root, valid, DEPTH, ENTRIES, FILES};
+use crate::validation;
+
+pub struct Destination {
+    pub parent: usize,
+    pub name: String,
+}
+
+fn destination(root: &Root, path: &str) -> Result<Destination, Error> {
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts.is_empty() || parts.len() > DEPTH {
+        return Err(error("path", parts.len()));
+    }
+    let mut parent = 0usize;
+    for i in 0..parts.len() {
+        let name = parts[i];
+        if !valid(name) {
+            return Err(error("path", i + 1));
+        }
+        let child = root.child(parent, name);
+        if i + 1 == parts.len() {
+            if child.is_some() {
+                return Err(error("exists", i + 1));
+            }
+            return Ok(Destination { parent, name: name.to_string() });
+        }
+        match child {
+            Some(number) => {
+                if root.entries[number - 1].inode != 0 {
+                    return Err(error("not-directory", number));
+                }
+                parent = number;
+            }
+            None => return Err(error("missing", i + 1)),
+        }
+    }
+    Err(error("path", 0))
+}
+
+fn insert(root: &mut Root, path: &str, inode: usize) -> Result<(), Error> {
+    if root.entries.len() == ENTRIES {
+        return Err(error("entries", ENTRIES));
+    }
+    let dest = destination(root, path)?;
+    let e = Entry {
+        parent: dest.parent,
+        name: dest.name,
+        inode,
+        offset: 0,
+    };
+    root.entries.push(e);
+    Ok(())
+}
+
+pub fn mkdir(root: &mut Root, path: &str) -> Result<(), Error> {
+    insert(root, path, 0)
+}
+
+pub fn create(catalog: &mut Catalog, path: &str) -> Result<(), Error> {
+    let id = catalog.next_id;
+    if id >= 4294967295usize {
+        return Err(error("id-limit", id));
+    }
+    let root = &mut catalog.roots[0];
+    if root.files.len() == FILES {
+        return Err(error("files", FILES));
+    }
+    insert(root, path, id)?;
+    root.files.push(Inode {
+        id,
+        length: 0,
+        links: 1,
+        map: Vec::new(),
+        offset: 0,
+    });
+    catalog.next_id += 1;
+    Ok(())
+}
+
+pub fn link(root: &mut Root, from: &str, to: &str) -> Result<(), Error> {
+    let index = root.file_index(from)?;
+    let id = root.files[index].id;
+    insert(root, to, id)?;
+    root.files[index].links += 1;
+    Ok(())
+}
+
+pub fn unlink(root: &mut Root, path: &str) -> Result<(), Error> {
+    let number = root.lookup(path)?;
+    let id = root.entries[number - 1].inode;
+    if id == 0 {
+        for e in &root.entries {
+            if e.parent == number {
+                return Err(error("nonempty", number));
+            }
+        }
+    } else {
+        let i = root.find(id)?;
+        root.files[i].links -= 1;
+        if root.files[i].links == 0 {
+            root.files.remove(i);
+        }
+    }
+    root.entries.remove(number - 1);
+    // Parent numbers index the packed entry table, independently of inodes.
+    for entry in &mut root.entries {
+        if entry.parent > number {
+            entry.parent -= 1;
+        }
+    }
+    Ok(())
+}
+
+pub fn rename(root: &mut Root, from: &str, to: &str) -> Result<(), Error> {
+    let number = root.lookup(from)?;
+    let dest = destination(root, to)?;
+    let mut n = dest.parent;
+    while n != 0 {
+        if n == number {
+            return Err(error("cycle", number));
+        }
+        n = root.entries[n - 1].parent;
+    }
+    root.entries[number - 1].name = dest.name;
+    root.entries[number - 1].parent = dest.parent;
+    // A directory move may also put a descendant beyond the depth limit.
+    validation::directory(root)
+}

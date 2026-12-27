@@ -1,0 +1,170 @@
+// A separate wire reader for recovery. Share only primitive fields, sizes,
+// component syntax and checksum with the normal loader.
+use crate::error::{Error, error};
+use crate::fields::Cursor;
+use crate::inodes::{FILES, POOL, BLOCK, LIMIT, valid};
+use crate::layout::{HEADER, VERSION, MAX_METADATA, checksum};
+use crate::claims::{Claims, Mapping, empty};
+use crate::survey::{self, Directory};
+use crate::repair::Plan;
+use std::fmt::Write;
+
+struct Header {
+    generation: usize,
+    next_id: usize,
+    roots: usize,
+    base: usize,
+    metadata: usize,
+    intact: bool,
+}
+
+pub struct Survey {
+    pub plan: Plan,
+    pub summary: String,
+    pub detail: String,
+}
+
+fn header(bytes: &[u8]) -> Result<Header, Error> {
+    let mut c = Cursor { bytes, at: 0 };
+    if c.word()? != u32::from_le_bytes(*b"TREE") as usize {
+        return Err(error("magic", 0));
+    }
+    if c.word()? != VERSION {
+        return Err(error("version", 4));
+    }
+    let generation = c.word()?;
+    if generation == 0 {
+        return Err(error("generation", 8));
+    }
+    let length = c.word()?;
+    if length < 16 || length > MAX_METADATA || bytes.len() != HEADER + length + LIMIT {
+        return Err(error("size", 12));
+    }
+    let base = HEADER + length;
+    let roots = c.word()?;
+    if roots < 1 || roots > 4 {
+        return Err(error("roots", 16));
+    }
+    let next_id = c.word()?;
+    if next_id == 0 {
+        return Err(error("next-id", 20));
+    }
+    let metadata = c.word()?;
+    let data = c.word()?;
+    if checksum(&bytes[base..]) as usize != data {
+        return Err(error("payload", 28));
+    }
+    let mut prefix = bytes[..base].to_vec();
+    prefix[24..28].fill(0);
+    let intact = checksum(&prefix) as usize == metadata;
+    Ok(Header { generation, next_id, roots, base, metadata, intact })
+}
+
+struct Walk<'a> {
+    bytes: &'a [u8],
+    head: Header,
+    claims: Claims,
+    plan: Plan,
+    labels: Vec<String>,
+    log: String,
+    files: usize,
+    edges: usize,
+}
+
+impl<'a> Walk<'a> {
+    fn file(&mut self, c: &mut Cursor, names: &mut Directory,
+            root: usize) -> Result<(), Error> {
+        let at = c.at;
+        let id = c.word()?;
+        if id == 0 || id >= self.head.next_id {
+            return Err(error("identity", at));
+        }
+        let length = c.word()?;
+        let links = c.word()?;
+        let pages = c.word()?;
+        if length > LIMIT || pages > POOL ||
+            (pages == 0 && length != 0) ||
+            (pages > 0 && (length <= (pages - 1) * BLOCK || length > pages * BLOCK)) {
+            return Err(error("length", at + 4));
+        }
+        let binding = names.bind(id, at)?;
+        if links != binding.total {
+            self.plan.links(at + 8, links, binding.total);
+        }
+        writeln!(self.log, "inode {at} {id} {length} {links} {} {}",
+                 binding.total, binding.first).unwrap();
+        let position = c.at;
+        let slots = c.vector(pages)?;
+        let map = Mapping { at: position, id, root, length, slots };
+        self.claims.add_file(&map, self.bytes, self.head.base, &mut self.log)?;
+        self.files += 1;
+        Ok(())
+    }
+
+    fn root(&mut self, c: &mut Cursor, index: usize) -> Result<(), Error> {
+        let start = c.at;
+        let name = c.text()?;
+        if !valid(&name) || (index == 0 && name != "live") {
+            return Err(error("root", start));
+        }
+        for previous in &self.labels {
+            if *previous == name {
+                return Err(error("root-name", start));
+            }
+        }
+        let generation = c.word()?;
+        if generation == 0 || generation > self.head.generation ||
+            (index == 0 && generation != self.head.generation) {
+            return Err(error("root-generation", c.at - 4));
+        }
+        let size = c.word()?;
+        let count = c.word()?;
+        if count > FILES {
+            return Err(error("files", c.at - 4));
+        }
+        writeln!(self.log, "root {start} {name} {generation} {size} {count}").unwrap();
+        self.labels.push(name);
+        let mut names = survey::read(c, size)?;
+        names.walk()?;
+        names.describe(&mut self.log);
+        self.edges += size;
+        for _ in 0..count {
+            self.file(c, &mut names, index)?;
+        }
+        names.finish()
+    }
+}
+
+#[authority()]
+pub fn inspect(bytes: &[u8]) -> Result<Survey, Error> {
+    let head = header(bytes)?;
+    let mut c = Cursor { bytes: &bytes[..head.base], at: 48 };
+    let plan = Plan {
+        corrections: Vec::new(),
+        base: head.base,
+        stored_sum: head.metadata,
+        intact: head.intact,
+    };
+    let mut walk = Walk {
+        bytes,
+        head,
+        claims: empty(),
+        plan,
+        labels: Vec::new(),
+        log: String::new(),
+        files: 0,
+        edges: 0,
+    };
+    for index in 0..walk.head.roots {
+        walk.root(&mut c, index)?;
+    }
+    if c.at != walk.head.base {
+        return Err(error("trailing", c.at));
+    }
+    walk.claims.reconcile(bytes, c.at, &mut walk.plan, &mut walk.log)?;
+    let summary = format!("scan {} {} {} {} {} {}\n",
+                          walk.head.generation, walk.head.roots, walk.edges, walk.files,
+                          walk.claims.references, walk.claims.allocated);
+    walk.plan.describe(&mut walk.log);
+    Ok(Survey { plan: walk.plan, summary, detail: walk.log })
+}

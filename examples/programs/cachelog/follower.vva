@@ -1,0 +1,39 @@
+//! Finite initial pull or recurring replication with concurrent reads.
+mod watch;
+mod failure;
+mod sequence;
+mod binary;
+mod journal;
+mod storage;
+mod checkpoint;
+mod manifest;
+mod files;
+mod inspect;
+mod identity;
+mod replication;
+mod source;
+mod resp;
+mod command;
+mod receipt;
+mod packet;
+mod keyspace;
+mod database;
+mod peer;
+mod subscription;
+mod quota;
+mod rotation;
+mod service;
+mod replica;
+mod transfer;
+mod catchup;
+
+pub fn main(
+    listener: Listener, mut clock: Clock, mut ready: Readiness, mut out: Stdout,
+    store: Directory, peer: Connector,
+) {
+    match watch::open(store, peer, &mut clock, &mut ready) {
+        Ok((db, None)) => service::serve(listener, clock, ready, out, db),
+        Ok((db, Some(watch))) => service::run(listener, clock, ready, out, db, watch),
+        Err(error) => failure::report(&mut out, error),
+    }
+}

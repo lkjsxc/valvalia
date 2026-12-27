@@ -1,0 +1,6 @@
+//! Each nonempty suffix starts at the requested position and extends
+//! as far as the current fragment permits. The storage belongs to the caller.
+pub trait Source<'a, T> {
+    fn len(&self) -> usize;
+    fn suffix(&self, at: usize) -> &'a [T];
+}

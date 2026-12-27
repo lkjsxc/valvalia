@@ -1,0 +1,3 @@
+a.vva:5:1: E0042 stop
+a.vva:5:2: E0042 stop
+a.vva:5:1: E0042 stop

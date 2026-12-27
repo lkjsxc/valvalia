@@ -1,0 +1,52 @@
+mod retention;
+mod expansion;
+mod encoding;
+mod cache;
+mod record;
+mod explain;
+mod error;
+mod manifest;
+mod graph;
+mod source;
+mod recipe;
+mod local;
+mod publication;
+mod build;
+
+// A scheduler sends one newline after replacing any files. Each tick reads
+// a fresh manifest and source snapshot. Never trust timestamps as identity.
+fn load(src: &mut ReadDirectory) -> Result<String, error::Fault> {
+    let mut file = src.open("build.mill").map_err(|_| error::fault("watch-open", 0))?;
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let n = file.read(&mut block).map_err(|_| error::fault("watch-read", 0))?;
+        if n == 0 { break; }
+        if bytes.len() + n > 65536 { return Err(error::fault("manifest-size", 0)); }
+        bytes.extend_from_slice(&block[..n]);
+    }
+    String::from_utf8(bytes).map_err(|_| error::fault("utf8", 0))
+}
+
+fn tick(src: &mut ReadDirectory, work: &mut Directory) -> Result<String, error::Fault> {
+    let text = load(src)?;
+    let mut engine = local::Direct;
+    build::execute(src, work, text.as_str(), &mut engine)
+}
+
+pub fn main(mut src: ReadDirectory, mut work: Directory, mut input: Stdin, mut out: Stdout) {
+    let mut trigger = [0u8; 1];
+    for i in 1..=8 {
+        match input.read(&mut trigger) {
+            Ok(0) => return,
+            Ok(_) if trigger[0] == b'\n' => {
+                let result = tick(&mut src, &mut work);
+                build::report(&mut out, result);
+            }
+            _ => {
+                build::report(&mut out, Err(error::fault("watch-tick", i)));
+                return;
+            }
+        }
+    }
+}

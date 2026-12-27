@@ -1,0 +1,220 @@
+// A bounded schema parser. Object fields follow the wire order in README.
+// No value tree, duplicate keys or arbitrary recursion.
+use crate::errors::Fault;
+
+pub struct Position {
+    pub line: usize,
+    pub column: usize,
+}
+
+pub struct Change {
+    pub range: Option<(Position, Position)>,
+    pub data: Vec<u8>,
+}
+
+pub struct Notification {
+    pub uri: String,
+    pub version: usize,
+    pub changes: Vec<Change>,
+}
+
+pub struct Malformed {
+    at: usize,
+}
+
+impl From<Malformed> for Fault {
+    fn from(error: Malformed) -> Fault { Fault { reason: "json", at: error.at } }
+}
+
+struct Cursor<'a> {
+    data: &'a [u8],
+    i: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn bad(&self) -> Malformed { Malformed { at: self.i } }
+
+    fn byte(&mut self) -> Result<u8, Malformed> {
+        if self.i >= self.data.len() { return Err(self.bad()); }
+        let b = self.data[self.i];
+        self.i += 1;
+        Ok(b)
+    }
+
+    fn spaces(&mut self) {
+        while self.i < self.data.len() {
+            match self.data[self.i] {
+                9 | 10 | 13 | 32 => self.i += 1,
+                _ => break,
+            }
+        }
+    }
+
+    fn eat(&mut self, b: u8) -> bool {
+        self.spaces();
+        if self.i == self.data.len() || self.data[self.i] != b { return false; }
+        self.i += 1;
+        true
+    }
+
+    fn need(&mut self, b: u8) -> Result<(), Malformed> {
+        if !self.eat(b) { return Err(self.bad()); }
+        Ok(())
+    }
+
+    fn unit(&mut self) -> Result<u32, Malformed> {
+        let mut unit = 0u32;
+        for i in 0..4 {
+            let b = self.byte()?;
+            let n = match b {
+                48..=57 => b - 48,
+                65..=70 => b - 55,
+                97..=102 => b - 87,
+                _ => return Err(self.bad()),
+            };
+            unit = unit * 16 + n as u32;
+        }
+        Ok(unit)
+    }
+
+    fn scalar(&mut self) -> Result<char, Malformed> {
+        let mut code = self.unit()?;
+        if code >= 0xd800 && code <= 0xdbff {
+            if self.byte()? != 92 || self.byte()? != 117 { return Err(self.bad()); }
+            let low = self.unit()?;
+            if low < 0xdc00 || low > 0xdfff { return Err(self.bad()); }
+            code = 65536 + (code - 0xd800) * 1024 + (low - 0xdc00);
+        }
+        match char::from_u32(code) {
+            Some(ch) => Ok(ch),
+            None => Err(self.bad()),
+        }
+    }
+
+    fn string(&mut self) -> Result<String, Malformed> {
+        self.need(34)?;
+        let mut out = String::new();
+        let mut start = self.i;
+        loop {
+            let b = self.byte()?;
+            if b < 32 { return Err(self.bad()); }
+            if b == 34 || b == 92 {
+                match std::str::from_utf8(&self.data[start..self.i - 1]) {
+                    Ok(s) => out.push_str(s),
+                    Err(_) => return Err(self.bad()),
+                }
+                if b == 34 { return Ok(out); }
+                let ch = match self.byte()? {
+                    34 => '"',
+                    92 => '\\',
+                    47 => '/',
+                    98 => '\u{8}',
+                    102 => '\u{c}',
+                    110 => '\n',
+                    114 => '\r',
+                    116 => '\t',
+                    117 => self.scalar()?,
+                    _ => return Err(self.bad()),
+                };
+                out.push(ch);
+                start = self.i;
+            }
+        }
+    }
+
+    fn number(&mut self) -> Result<usize, Malformed> {
+        self.spaces();
+        let start = self.i;
+        let mut value = 0usize;
+        while self.i < self.data.len() {
+            let b = self.data[self.i];
+            if b < 48 || b > 57 { break; }
+            if self.i > start && value == 0 { return Err(self.bad()); }
+            value = value * 10 + (b - 48) as usize;
+            if value > 2147483647 { return Err(self.bad()); }
+            self.i += 1;
+        }
+        if self.i == start { return Err(self.bad()); }
+        Ok(value)
+    }
+
+    fn field(&mut self, key: &str) -> Result<(), Malformed> {
+        if self.string()?.as_str() != key { return Err(self.bad()); }
+        self.need(58)
+    }
+
+    fn position(&mut self) -> Result<Position, Malformed> {
+        self.need(123)?;
+        self.field("line")?;
+        let line = self.number()?;
+        self.need(44)?;
+        self.field("character")?;
+        let column = self.number()?;
+        self.need(125)?;
+        Ok(Position { line, column })
+    }
+
+    fn change(&mut self) -> Result<Change, Malformed> {
+        self.need(123)?;
+        let first = self.string()?;
+        self.need(58)?;
+        let range = if first.as_str() == "range" {
+            self.need(123)?;
+            self.field("start")?;
+            let start = self.position()?;
+            self.need(44)?;
+            self.field("end")?;
+            let end = self.position()?;
+            self.need(125)?;
+            self.need(44)?;
+            self.field("text")?;
+            Some((start, end))
+        } else {
+            if first.as_str() != "text" { return Err(self.bad()); }
+            None
+        };
+        let data = self.string()?.into_bytes();
+        self.need(125)?;
+        Ok(Change { range, data })
+    }
+
+    fn parse(&mut self) -> Result<Notification, Malformed> {
+        self.need(123)?;
+        self.field("jsonrpc")?;
+        if self.string()?.as_str() != "2.0" { return Err(self.bad()); }
+        self.need(44)?;
+        self.field("method")?;
+        if self.string()?.as_str() != "textDocument/didChange" { return Err(self.bad()); }
+        self.need(44)?;
+        self.field("params")?;
+        self.need(123)?;
+        self.field("textDocument")?;
+        self.need(123)?;
+        self.field("uri")?;
+        let uri = self.string()?;
+        self.need(44)?;
+        self.field("version")?;
+        let version = self.number()?;
+        self.need(125)?;
+        self.need(44)?;
+        self.field("contentChanges")?;
+        self.need(91)?;
+        let mut changes = Vec::new();
+        loop {
+            if changes.len() == 64 { return Err(self.bad()); }
+            changes.push(self.change()?);
+            if !self.eat(44) { break; }
+        }
+        self.need(93)?;
+        self.need(125)?;
+        self.need(125)?;
+        self.spaces();
+        if self.i != self.data.len() { return Err(self.bad()); }
+        Ok(Notification { uri, version, changes })
+    }
+}
+
+pub fn decode(data: &[u8]) -> Result<Notification, Malformed> {
+    let mut cursor = Cursor { data, i: 0 };
+    cursor.parse()
+}

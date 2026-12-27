@@ -1,0 +1,76 @@
+use std::fmt::Write;
+use crate::error::{Error, error};
+use crate::inodes::{Catalog, POOL, HOLE};
+use crate::export::number;
+
+struct Filter {
+    accept: Box<dyn Fn(usize) -> bool>,
+}
+
+fn window(start: usize, end: usize) -> Filter {
+    Filter { accept: Box::new(move |slot| slot >= start && slot < end) }
+}
+
+pub struct Row {
+    pub count: usize,
+    pub owners: String,
+}
+
+fn rows(catalog: &Catalog, filter: &Filter) -> Vec<Row> {
+    let mut result = Vec::new();
+    for _ in 0..POOL {
+        result.push(Row { count: 0, owners: String::new() });
+    }
+    for root in &catalog.roots {
+        for file in &root.files {
+            for page in 0..file.map.len() {
+                let key = file.map[page];
+                if key == HOLE || !(filter.accept)(key as usize) {
+                    continue;
+                }
+                let row = &mut result[key as usize];
+                row.count += 1;
+                write!(row.owners, " {}:{}:{}", root.label, file.id, page).unwrap();
+            }
+        }
+    }
+    result
+}
+
+fn bounds(slot: usize, count: usize) -> Result<Filter, Error> {
+    if slot >= POOL || count == 0 || count > POOL - slot {
+        return Err(error("slot", slot));
+    }
+    Ok(window(slot, slot + count))
+}
+
+pub fn verify(catalog: &Catalog, slot: usize, expected: usize) -> Result<(), Error> {
+    let filter = bounds(slot, 1)?;
+    let report = rows(catalog, &filter);
+    if report[slot].count != expected {
+        return Err(error("refs", slot));
+    }
+    Ok(())
+}
+
+pub fn owners(catalog: &Catalog, words: &[&str]) -> Result<Vec<u8>, Error> {
+    let mut start = 0usize;
+    let mut count = POOL;
+    if words.len() == 2 || words.len() == 3 {
+        start = number(words[1])?;
+        count = 1;
+        if words.len() == 3 {
+            count = number(words[2])?;
+        }
+    } else if words.len() != 1 {
+        return Err(error("syntax", 0));
+    }
+    let filter = bounds(start, count)?;
+    let report = rows(catalog, &filter);
+    let mut text = String::new();
+    for i in start..start + count {
+        let row = &report[i];
+        writeln!(text, "{i} {}{}", row.count, row.owners).unwrap();
+    }
+    Ok(text.into_bytes())
+}

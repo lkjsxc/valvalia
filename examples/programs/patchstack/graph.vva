@@ -1,0 +1,86 @@
+// Follow only parent edges. A copied change can refer to another branch's
+// revision without bringing that revision into this branch's ancestry.
+use crate::error::{Fault, at};
+use crate::revision::History;
+use crate::{branches, log};
+
+pub fn lineage(history: &History, tip: usize) -> Result<Vec<usize>, Fault> {
+    let mut chain = Vec::new();
+    let mut id = tip;
+    loop {
+        if id >= history.revisions.len() {
+            return Err(at("unknown", id));
+        }
+        chain.push(id);
+        if id == 0 {
+            return Ok(chain);
+        }
+        let parent = history.revisions[id].parent;
+        if parent >= id {
+            return Err(at("parent", id));
+        }
+        id = parent;
+    }
+}
+
+pub fn heads(history: &History) -> Vec<u8> {
+    let mut rows = format!("heads {}\n", history.branches.len()).into_bytes();
+    for branch in &history.branches {
+        rows.extend_from_slice(format!("{} {}\n", branch.name, branch.tip).as_bytes());
+    }
+    rows
+}
+
+pub fn manifest(history: &History) -> Vec<u8> {
+    let mut rows = heads(history);
+    let revisions = history.revisions.len();
+    let actions = history.actions.len();
+    rows.extend_from_slice(format!("end {revisions} {actions}\n").as_bytes());
+    rows
+}
+
+pub fn check(history: &History) -> Result<(), Fault> {
+    let count = history.revisions.len();
+    let mut reachable = vec![false; count];
+    for branch in &history.branches {
+        let chain = lineage(history, branch.tip)?;
+        for id in chain {
+            if reachable[id] {
+                break;
+            }
+            reachable[id] = true;
+        }
+    }
+    for id in 0..count {
+        if !reachable[id] {
+            return Err(at("orphan", id));
+        }
+        let revision = &history.revisions[id];
+        if revision.source != 0 && revision.source >= id {
+            return Err(at("source", id));
+        }
+    }
+    if history.actions.len() + 2 != count + history.branches.len() {
+        return Err(at("receipts", history.actions.len()));
+    }
+    Ok(())
+}
+
+// A review can ask exactly which revisions lie on one branch since
+// divergence. The returned order is oldest first, suitable for picking.
+pub fn since(history: &History, source: &str, destination: &str) -> Result<Vec<u8>, Fault> {
+    let left = lineage(history, branches::tip(history, source)?)?;
+    let right = lineage(history, branches::tip(history, destination)?)?;
+    let mut i = left.len();
+    let mut j = right.len();
+    while i > 0 && j > 0 && left[i - 1] == right[j - 1] {
+        i -= 1;
+        j -= 1;
+    }
+    let mut result = format!("base {}\n", left[i]).into_bytes();
+    while i > 0 {
+        i -= 1;
+        result.extend_from_slice(log::describe(history, left[i]).as_bytes());
+    }
+    Ok(result)
+}

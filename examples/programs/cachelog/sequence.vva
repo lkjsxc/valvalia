@@ -1,0 +1,11 @@
+//! Zero denotes the state before the first commit. Never wrap the cursor.
+use crate::failure::{Failure, invalid};
+
+pub fn next(last: u64, at: usize) -> Result<u64, Failure> {
+    last.checked_add(1).ok_or(invalid("exhausted", at))
+}
+
+pub fn consecutive(last: u64, id: u64, at: usize) -> Result<(), Failure> {
+    if next(last, at)? != id { return Err(invalid("gap", at)); }
+    Ok(())
+}

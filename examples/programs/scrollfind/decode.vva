@@ -1,0 +1,173 @@
+// A snapshot is self-contained. Positions in diagnostics are relative to its
+// first byte and the start of the current buffer (including retained history).
+use super::cells;
+use super::index::{Frame, Index, Payload};
+
+#[derive(Debug)]
+pub enum Fault {
+    Syntax,
+    Number,
+    Bounds,
+    Pen,
+    Marker,
+    Continuation,
+    Scalar,
+    Trailing,
+}
+
+#[derive(Debug)]
+pub struct Error {
+    pub byte: usize,
+    pub row: usize,
+    pub kind: Fault,
+}
+
+pub struct Reader<'a> {
+    pub bytes: &'a [u8],
+    pub at: usize,
+    pub row: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub fn error(&self, kind: Fault) -> Error {
+        Error { byte: self.at, row: self.row, kind }
+    }
+
+    pub fn take(&mut self, token: &[u8]) -> bool {
+        if self.bytes[self.at..].starts_with(token) {
+            self.at += token.len();
+            return true;
+        }
+        false
+    }
+
+    pub fn expect(&mut self, token: &[u8]) -> Result<(), Error> {
+        if self.take(token) { Ok(()) } else { Err(self.error(Fault::Syntax)) }
+    }
+
+    // Cap before doing more arithmetic, even on an arbitrarily long field.
+    fn number(&mut self, bound: usize) -> Result<usize, Error> {
+        let start = self.at;
+        let mut n = 0;
+        while self.at < self.bytes.len() {
+            let b = self.bytes[self.at];
+            if b < b'0' || b > b'9' { break; }
+            n = 10 * n + (b - b'0') as usize;
+            if n > bound { return Err(self.error(Fault::Bounds)); }
+            self.at += 1;
+        }
+        if self.at == start { return Err(self.error(Fault::Number)); }
+        Ok(n)
+    }
+
+    fn flag(&mut self) -> Result<(), Error> {
+        self.expect(b" ")?;
+        if self.take(b"true") { return Ok(()); }
+        self.expect(b"false")
+    }
+
+    fn color(&mut self) -> Result<(), Error> {
+        if self.take(b"None") { return Ok(()); }
+        if self.take(b"Some(Indexed(") {
+            self.number(255)?;
+            return self.expect(b"))");
+        }
+        if !self.take(b"Some(RGB(Rgb { r: ") { return Err(self.error(Fault::Pen)); }
+        self.number(255)?;
+        self.expect(b", g: ")?;
+        self.number(255)?;
+        self.expect(b", b: ")?;
+        self.number(255)?;
+        self.expect(b" }))")
+    }
+
+    pub fn pen(&mut self) -> Result<(), Error> {
+        self.color()?;
+        self.expect(b" ")?;
+        self.color()?;
+        self.expect(b" ")?;
+        self.number(2)?;
+        self.expect(b" ")?;
+        self.number(31)?;
+        self.expect(b"]")
+    }
+
+    fn position(&mut self, cols: usize, rows: usize) -> Result<(), Error> {
+        // One past the last column is the pending wrap position.
+        self.number(cols)?;
+        self.expect(b" ")?;
+        self.number(rows - 1)?;
+        Ok(())
+    }
+
+    fn cursor(&mut self, cols: usize, rows: usize, saved: bool) -> Result<(), Error> {
+        if saved && self.take(b"-\n") { return Ok(()); }
+        self.position(cols, rows)?;
+        self.flag()?;
+        self.flag()?;
+        self.expect(b" [")?;
+        self.pen()?;
+        self.expect(b"\n")
+    }
+
+    fn modes(&mut self, cols: usize, rows: usize) -> Result<(), Error> {
+        let top = self.number(rows - 1)?;
+        self.expect(b" ")?;
+        let bottom = self.number(rows - 1)?;
+        if top > bottom { return Err(self.error(Fault::Bounds)); }
+        self.expect(b" ")?;
+        self.number(1)?;
+        self.flag()?;
+        self.flag()?;
+        let mut next = 0;
+        while self.take(b" ") {
+            let tab = self.number(cols - 1)?;
+            if tab < next { return Err(self.error(Fault::Bounds)); }
+            next = tab + 1;
+        }
+        self.expect(b"\n")
+    }
+
+    fn decode(&mut self) -> Result<Index, Error> {
+        let cols = self.number(65535)?;
+        self.expect(b" ")?;
+        let rows = self.number(65535)?;
+        if cols == 0 || rows == 0 { return Err(self.error(Fault::Bounds)); }
+        self.expect(b" ")?;
+        let active = self.number(1)?;
+        for _ in 0..5 { self.flag()?; }
+        self.expect(b"\n")?;
+        self.cursor(cols, rows, false)?;
+        self.cursor(cols, rows, true)?;
+        self.cursor(cols, rows, true)?;
+        self.modes(cols, rows)?;
+        if active == 1 {
+            self.position(cols, rows)?;
+            self.expect(b"\n")?;
+        }
+
+        let mut index = Index::new(cols);
+        for buffer in 0..active + 1 {
+            self.row = 0;
+            self.expect(b"history ")?;
+            let history = self.number(self.bytes.len())?;
+            self.expect(b"\n")?;
+            if buffer == active { index.history = history; }
+            for row in 0..history + rows {
+                self.row = row;
+                cells::read_row(self, &mut index, buffer == active)?;
+            }
+        }
+        self.expect(b".\n")?;
+        if self.at != self.bytes.len() { return Err(self.error(Fault::Trailing)); }
+        Ok(index)
+    }
+}
+
+pub fn frame<'a>(bytes: &'a [u8]) -> Result<Frame<Payload<'a>>, Error> {
+    let mut reader = Reader { bytes, at: 0, row: 0 };
+    let index = reader.decode()?;
+    // All non-cell fields consumed ASCII. Each cell was validated in place.
+    let text = std::str::from_utf8(bytes).unwrap();
+    Ok(Frame { source: Payload { text }, index })
+}

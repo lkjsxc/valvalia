@@ -1,0 +1,30 @@
+//! The HTTP parser has already decoded the path. A decoded slash must
+//! correspond to a real boundary in raw_path (which includes the initial /).
+pub fn valid(raw: &str, path: &str) -> bool {
+    let mut separators = 0usize;
+    for byte in raw.bytes() {
+        if byte == b'/' {
+            separators += 1usize;
+        }
+    }
+    let mut decoded = 1usize;
+    for byte in path.bytes() {
+        if byte == b'/' {
+            decoded += 1usize;
+        }
+    }
+    separators == decoded
+}
+
+pub const MAX_DEPTH: usize = 8usize;
+
+pub fn split(path: &str) -> Option<Vec<&str>> {
+    let mut parts = Vec::<&str>::new();
+    for part in path.split('/') {
+        if part.is_empty() || parts.len() == MAX_DEPTH {
+            return None;
+        }
+        parts.push(part);
+    }
+    Some(parts)
+}

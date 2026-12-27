@@ -1,0 +1,97 @@
+use crate::blocks::Store;
+use crate::error::{Error, error, io};
+use crate::inodes::{BLOCK, LIMIT, DEPTH, ENTRIES, FILES, Catalog, Entry, Inode, valid};
+use crate::ownership::Owners;
+
+pub fn read_file(file: &mut ReadFile, limit: usize) -> Result<Vec<u8>, Error> {
+    let mut result = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let n = io(file.read(&mut buffer), "read")?;
+        if n == 0 {
+            return Ok(result);
+        }
+        if result.len() + n > limit {
+            return Err(error("too-large", limit));
+        }
+        result.extend_from_slice(&buffer[..n]);
+    }
+}
+
+fn append(bytes: &[u8], catalog: &mut Catalog, store: &mut Store,
+          owners: &mut Owners) -> Result<usize, Error> {
+    if catalog.roots[0].files.len() == FILES {
+        return Err(error("files", FILES));
+    }
+    let id = catalog.next_id;
+    catalog.next_id += 1;
+    let mut map = Vec::new();
+    let mut start = 0usize;
+    while start < bytes.len() {
+        let slot = owners.free()?;
+        owners.counts[slot] = 1;
+        let end = (start + BLOCK).min(bytes.len());
+        let mut padded = vec![0u8; BLOCK];
+        padded[..end-start].copy_from_slice(&bytes[start..end]);
+        store.stage.replacements[slot] = padded;
+        map.push(slot as u8);
+        start = end;
+    }
+    let file = Inode { id, length: bytes.len(), links: 1, map, offset: 0 };
+    catalog.roots[0].files.push(file);
+    Ok(id)
+}
+
+// Keep a directory capability for each level. Probe a directory before
+// opening a file, so no special file is ever opened as a byte stream.
+fn walk(source: &mut ReadDirectory, parent: usize, depth: usize,
+        catalog: &mut Catalog, store: &mut Store, owners: &mut Owners) -> Result<(), Error> {
+    let raw = io(source.list(), "list")?;
+    if raw.len() + catalog.roots[0].entries.len() > ENTRIES {
+        return Err(error("entries", ENTRIES));
+    }
+    let mut names = Vec::new();
+    for bytes in raw {
+        let name = match String::from_utf8(bytes) {
+            Ok(s) => s,
+            Err(_) => return Err(error("name", parent)),
+        };
+        if !valid(&name) {
+            return Err(error("name", parent));
+        }
+        names.push(name);
+    }
+    names.sort();
+    for name in names {
+        if depth > DEPTH {
+            return Err(error("depth", depth));
+        }
+        let number = catalog.roots[0].entries.len() + 1;
+        if number > ENTRIES {
+            return Err(error("entries", number));
+        }
+        match source.open_directory(&name) {
+            Ok(mut dir) => {
+                let e = Entry { parent, name, inode: 0, offset: 0 };
+                catalog.roots[0].entries.push(e);
+                walk(&mut dir, number, depth + 1, catalog, store, owners)?;
+            }
+            Err(_) => {
+                let mut file = io(source.open(&name), "open")?;
+                let bytes = read_file(&mut file, LIMIT)?;
+                let inode = append(&bytes, catalog, store, owners)?;
+                let e = Entry { parent, name, inode, offset: 0 };
+                catalog.roots[0].entries.push(e);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn pack(source: &mut ReadDirectory, catalog: &mut Catalog,
+            store: &mut Store) -> Result<(), Error> {
+    let mut owners = crate::ownership::empty();
+    walk(source, 0, 1, catalog, store, &mut owners)?;
+    catalog.bits = owners.bitmap();
+    Ok(())
+}

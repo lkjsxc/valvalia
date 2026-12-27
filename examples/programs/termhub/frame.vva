@@ -1,0 +1,71 @@
+// Adapted from Session Switch (34c278cbd). Keep the frame prefix across
+// packet boundaries, and transfer a snapshot only on full validation.
+use super::wire::word;
+const PREFIX: usize = 12;
+const LIMIT: u64 = 131072;
+
+pub struct Snapshot {
+    pub consumed: u32,
+    pub text: String,
+}
+
+#[derive(Debug)]
+pub enum Fault {
+    Size,
+    Tail,
+    Utf8,
+    Dot,
+    Interrupted,
+}
+
+pub struct Error {
+    pub fault: Fault,
+    pub at: usize,
+}
+
+pub struct Decoder {
+    pending: Vec<u8>,
+}
+
+pub fn decoder() -> Decoder {
+    Decoder { pending: Vec::new() }
+}
+
+impl Decoder {
+    pub fn buffered(&self) -> usize { self.pending.len() }
+
+    #[authority()]
+    pub fn accept(&mut self, body: &[u8]) -> Result<Option<Snapshot>, Error> {
+        let mut pos = 0usize;
+        while self.pending.len() < PREFIX && pos < body.len() {
+            self.pending.push(body[pos]);
+            pos += 1;
+        }
+        if self.pending.len() < PREFIX { return Ok(None); }
+        let size = length(&self.pending);
+        if size > LIMIT {
+            return Err(Error { fault: Fault::Size, at: 4 });
+        }
+        let end = PREFIX + size as usize;
+        if body.len() - pos > end - self.pending.len() {
+            return Err(Error { fault: Fault::Tail, at: end });
+        }
+        self.pending.extend_from_slice(&body[pos..]);
+        if self.pending.len() != end { return Ok(None); }
+
+        let text = match std::str::from_utf8(&self.pending[PREFIX..]) {
+            Ok(s) => s.to_string(),
+            Err(e) => return Err(Error { fault: Fault::Utf8, at: PREFIX + e.valid_up_to() }),
+        };
+        if !text.as_bytes().ends_with(b"\n.\n") {
+            return Err(Error { fault: Fault::Dot, at: end });
+        }
+        let consumed = word(&self.pending);
+        self.pending = Vec::new();
+        Ok(Some(Snapshot { consumed, text }))
+    }
+}
+
+fn length(p: &[u8]) -> u64 {
+    u64::from_le_bytes([p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11]])
+}

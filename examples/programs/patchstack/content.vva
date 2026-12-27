@@ -1,0 +1,232 @@
+// The ordinal is stable because history only grows. A checksum is a filter,
+// never a substitute for comparing an existing object with the proposed bytes.
+use std::rc::Rc;
+use crate::objects::{Entry, Reader};
+use crate::revision::{History, Table};
+use crate::error::{Fault, at};
+use crate::{bundle, graph, wire, branches, revision, objects, publication};
+
+pub struct Body {
+    pub name: String,
+    data: Rc<Vec<u8>>,
+}
+
+pub struct Plan {
+    pub pool: Vec<Body>,
+    pub refs: Vec<u8>,
+}
+
+fn checksum(data: &[u8]) -> usize {
+    let mut value = 0usize;
+    for &byte in data {
+        value = (value * 251 + byte as usize) % 10000019;
+    }
+    value
+}
+
+fn filename(i: usize, n: usize, sum: usize) -> String {
+    format!("blob-{i}-{n}-{sum}")
+}
+
+fn intern(pool: &mut Vec<Body>, row: &Entry) -> usize {
+    for i in 0..pool.len() {
+        if Rc::ptr_eq(&pool[i].data, &row.data)
+            || pool[i].data.as_slice() == row.data.as_slice() {
+            return i;
+        }
+    }
+    let i = pool.len();
+    let name = filename(i, row.data.len(), checksum(row.data.as_slice()));
+    pool.push(Body { name, data: row.data.clone() });
+    i
+}
+
+fn tree<R: Reader<Entry>>(view: &R, pool: &mut Vec<Body>, out: &mut Vec<u8>) {
+    out.extend_from_slice(format!("tree {}\n", view.rows().len()).as_bytes());
+    for row in view.rows() {
+        let id = intern(pool, row);
+        out.extend_from_slice(format!("{} {id}\n", row.name).as_bytes());
+    }
+}
+
+pub fn plan(history: &History) -> Plan {
+    let mut pool = Vec::new();
+    let mut rows = Vec::new();
+    tree(&Table { files: &history.revisions[0].files }, &mut pool, &mut rows);
+    for i in 0..history.actions.len() {
+        let action = &history.actions[i];
+        rows.extend_from_slice(&bundle::receipt(history, i));
+        if action.created {
+            let view = Table { files: &history.revisions[action.result].files };
+            tree(&view, &mut pool, &mut rows);
+        }
+    }
+    let mut refs = format!("refs 1 {} {}\n", history.actions.len(), pool.len()).into_bytes();
+    for body in &pool {
+        refs.extend_from_slice(body.name.as_bytes());
+        refs.push(b'\n');
+    }
+    refs.extend_from_slice(&rows);
+    refs.extend_from_slice(&graph::manifest(history));
+    Plan { pool, refs }
+}
+
+fn read(root: &mut Directory, name: &str) -> Result<Vec<u8>, Fault> {
+    let mut file = root.open_regular(name)?;
+    let mut data = Vec::new();
+    let mut block = [0u8; 256];
+    loop {
+        let used = file.read(&mut block)?;
+        if used == 0 { return Ok(data); }
+        if data.len() + used > objects::BYTES {
+            return Err(at("body-size", data.len()));
+        }
+        data.extend_from_slice(&block[..used]);
+    }
+}
+
+fn bodies(root: &mut Directory, bytes: &[u8], pos: &mut usize, count: usize)
+    -> Result<Vec<Body>, Fault> {
+    let mut result: Vec<Body> = Vec::new();
+    let mut total = 0usize;
+    for i in 0..count {
+        let row = wire::fields(bytes, pos)?;
+        if row.len() != 1 || !crate::path::component(row[0].as_bytes())
+            || !row[0].starts_with("blob-") {
+            return Err(at("identity", i));
+        }
+        let data = read(root, &row[0])?;
+        total += data.len();
+        if total > publication::LIMIT || filename(i, data.len(), checksum(&data)) != row[0] {
+            return Err(at("identity", i));
+        }
+        for earlier in &result {
+            if earlier.data.as_slice() == data.as_slice() { return Err(at("duplicate-body", i)); }
+        }
+        result.push(Body { name: row[0].clone(), data: Rc::new(data) });
+    }
+    Ok(result)
+}
+
+fn resolve(seen: &mut usize, bytes: &[u8], pos: &mut usize, pool: &[Body]) -> Result<Vec<Entry>, Fault> {
+    let header = wire::fields(bytes, pos)?;
+    if header.len() != 2 || header[0] != "tree" { return Err(at("tree", *pos)); }
+    let count = wire::number(&header[1], 32, *pos)?;
+    let mut files = Vec::new();
+    for _ in 0..count {
+        let row = wire::fields(bytes, pos)?;
+        if row.len() != 2 { return Err(at("reference", *pos)); }
+        let id = wire::number(&row[1], pool.len(), *pos)?;
+        if id >= pool.len() || id > *seen { return Err(at("reference", id)); }
+        if id == *seen { *seen += 1; }
+        files.push(Entry { name: row[0].clone(), data: pool[id].data.clone() });
+    }
+    objects::check(&files)?;
+    Ok(files)
+}
+
+// Read the immutable objects once. Recompute each action and compare its
+// entire result before sharing those object handles with subsequent edits.
+pub fn reopen(root: &mut Directory, bytes: &[u8]) -> Result<(History, Vec<Body>), Fault> {
+    if bytes.starts_with(b"stack 1 ") { return Ok((crate::replay::decode(bytes)?, Vec::new())); }
+    let mut pos = 0usize;
+    let header = wire::fields(bytes, &mut pos)?;
+    if header.len() != 4 || header[0] != "refs" || header[1] != "1" {
+        return Err(at("version", 0));
+    }
+    let actions = wire::number(&header[2], 86, 0)?;
+    let count = wire::number(&header[3], 2560, 0)?;
+    let pool = bodies(root, bytes, &mut pos, count)?;
+    let mut seen = 0usize;
+    let mut history = revision::init(resolve(&mut seen, bytes, &mut pos, &pool)?);
+    for i in 0..actions {
+        let request = crate::replay::payload(bytes, &mut pos, "action")?;
+        branches::advance(&mut history, request)?;
+        let action = &history.actions[i];
+        if wire::take(bytes, &mut pos, action.reply.len())? != action.reply.as_slice() {
+            return Err(at("reply", i));
+        }
+        if action.created {
+            let files = resolve(&mut seen, bytes, &mut pos, &pool)?;
+            let id = action.result;
+            if !objects::same(&history.revisions[id].files, &files) {
+                return Err(at("result", id));
+            }
+            history.revisions[id].files = files;
+        }
+    }
+    graph::check(&history)?;
+    // Canonical numeric fields and first-use ordinals were checked during
+    // decoding. The manifest must account for the entire remaining file.
+    if seen != count || graph::manifest(&history).as_slice() != &bytes[pos..] {
+        return Err(at("references", pos));
+    }
+    Ok((history, pool))
+}
+
+fn install(root: &mut Directory, pool: &[Body]) -> Result<(), Fault> {
+    for i in 0..pool.len() {
+        let body = &pool[i];
+        match root.open_regular(&body.name) {
+            Ok(_) => {
+                if read(root, &body.name)?.as_slice() != body.data.as_slice() {
+                    return Err(at("collision", i));
+                }
+            }
+            Err(2) => {
+                match root.remove("object-next") {
+                    Ok(()) => {}
+                    Err(2) => {}
+                    Err(e) => return Err(at("object-cleanup", e as usize)),
+                }
+                let mut file = root.create_private("object-next")?;
+                file.write_all(body.data.as_slice())?;
+                file.sync()?;
+                drop(file);
+                root.rename_new("object-next", &body.name)?;
+            }
+            Err(e) => return Err(at("open-object", e as usize)),
+        }
+    }
+    root.sync()?;
+    Ok(())
+}
+
+pub fn write<T: ?Drop>(root: &mut Directory, pool: &[Body], tx: T)
+    -> (T, Result<(), Fault>) {
+    (tx, install(root, pool))
+}
+
+// Collect only after a successful locked reopen. Every historical tree,
+// including abandoned-looking fork points, contributes to the live set.
+pub fn collect(root: &mut Directory, history: &History) -> Result<Vec<u8>, Fault> {
+    let live = plan(history);
+    let mut removed = 0usize;
+    for name in root.list()? {
+        if !name.starts_with(b"blob-") && name.as_slice() != b"object-next" { continue; }
+        let mut held = false;
+        for row in &live.pool {
+            if row.name.as_bytes() == name.as_slice() { held = true; break; }
+        }
+        if !held {
+            if let Ok(path) = String::from_utf8(name) {
+                if crate::path::component(path.as_bytes()) {
+                    root.remove(&path)?;
+                    removed += 1;
+                }
+            }
+        }
+    }
+    root.sync()?;
+    Ok(format!("objects {} removed {removed}\n", live.pool.len()).into_bytes())
+}
+
+pub fn confirm(root: &mut Directory, pool: &[Body]) -> Result<(), Fault> {
+    for i in 0..pool.len() {
+        let data = read(root, &pool[i].name)?;
+        if data.as_slice() != pool[i].data.as_slice() {
+            return Err(at("identity", i));
+        }
+    }
+    Ok(())
+}

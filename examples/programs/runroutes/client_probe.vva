@@ -1,0 +1,36 @@
+mod resp;
+use resp::Reply;
+
+fn exchange(peer: &mut Connector, clock: &mut Clock, ready: &mut Readiness, key: &str,
+    value: Option<&[u8]>) -> Result<Reply, i64> {
+    let deadline = clock.nanoseconds()?.saturating_add(1_000_000_000usize);
+    let mut job = resp::start(key, value, deadline)?;
+    loop {
+        if let Some(reply) = job.step(peer, clock)? {
+            return Ok(reply);
+        }
+        job.wait(ready, clock)?;
+    }
+}
+
+pub fn main(mut peer: Connector, mut clock: Clock, mut ready: Readiness, mut output: Stdout) {
+    let data = [0u8, 13u8, 10u8, 255u8];
+    assert!(resp::start("", None, 0usize).is_err());
+    assert!(resp::start("key", Some(&[0u8; 4097]), 0usize).is_err());
+    for i in 0usize..13usize {
+        let key = format!("sample{i}");
+        let mut value: Option<&[u8]> = None;
+        if i == 0usize || i == 1usize {
+            value = Some(&data);
+        }
+        match exchange(&mut peer, &mut clock, &mut ready, &key, value) {
+            Err(errno) => output.write(format!("error {errno}\n").as_bytes()),
+            Ok(Reply::Stored) => output.write(b"stored\n"),
+            Ok(Reply::Null) => output.write(b"null\n"),
+            Ok(Reply::Bulk(bytes)) => {
+                output.write(format!("bulk {}\n", bytes.len()).as_bytes());
+                output.write(&bytes);
+            }
+        }
+    }
+}

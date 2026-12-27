@@ -1,0 +1,106 @@
+trait Moves {
+    fn play(&mut self, tick: usize) -> u8;
+    fn show(&mut self, ghost: u8, player: u8);
+}
+
+fn step(pos: u8, key: u8) -> u8 {
+    match key {
+        b'L' if pos > 0 => pos - 1,
+        b'R' if pos < 5 => pos + 1,
+        _ => pos,
+    }
+}
+
+fn cross(pos: u8, key: u8, ghost: u8) -> u8 {
+    let dest = step(pos, key);
+    match (pos, dest) {
+        (2, 3) | (3, 2) if ghost != 1 => pos,
+        (4, 5) | (5, 4) if ghost != 3 => pos,
+        _ => dest,
+    }
+}
+
+fn round<M: Moves>(moves: &mut M, recording: &[u8]) -> bool {
+    let mut ghost = 0u8;
+    let mut player = 0u8;
+    for tick in 0..recording.len() {
+        ghost = step(ghost, recording[tick]);
+        player = cross(player, moves.play(tick), ghost);
+        moves.show(ghost, player);
+    }
+    player == 5
+}
+
+fn show(out: &mut Stdout, ghost: u8, player: u8) {
+    out.write(&[b'0' + ghost, b' ', b'0' + player, b'\n']);
+}
+
+struct Tape<'a> { keys: &'a [u8], out: &'a mut Stdout }
+
+impl<'a> Moves for Tape<'a> {
+    fn play(&mut self, tick: usize) -> u8 { self.keys[tick] }
+    fn show(&mut self, ghost: u8, player: u8) { show(self.out, ghost, player); }
+}
+
+fn suspended(recording: &[u8], keys: &[u8], out: &mut Stdout) -> bool {
+    let mut turn = suspend round(_, recording);
+    loop {
+        turn = match turn {
+            Moves::play(tick, k) => k.resume(keys[tick]),
+            Moves::show(ghost, player, k) => k.resume(show(out, ghost, player)),
+            Done(won) => return won,
+        };
+    }
+}
+
+// Drain long lines so the next pair still starts on a line boundary.
+fn line(input: &mut Stdin) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 1];
+    loop {
+        if input.read(&mut buf).unwrap() == 0 {
+            if bytes.is_empty() { return None; }
+            break;
+        }
+        if buf[0] == b'\n' {
+            if bytes.last() == Some(&b'\r') { bytes.pop(); }
+            break;
+        }
+        // Keep room for a possible CR and one byte proving overflow.
+        if bytes.len() < 14 { bytes.push(buf[0]); }
+    }
+    Some(bytes)
+}
+
+fn valid(keys: &[u8]) -> bool {
+    for &key in keys {
+        if key != b'L' && key != b'R' && key != b'.' { return false; }
+    }
+    true
+}
+
+fn run(input: &mut Stdin, out: &mut Stdout, pause: bool) {
+    while let Some(recording) = line(input) {
+        let Some(keys) = line(input) else { out.write(b"invalid\n"); return; };
+        if recording.len() < 5 || recording.len() > 12 || keys.len() != recording.len()
+            || !valid(&recording) || !valid(&keys) {
+            out.write(b"invalid\n");
+            continue;
+        }
+        let won = if pause {
+            suspended(&recording, &keys, out)
+        } else {
+            let mut tape = Tape { keys: &keys, out };
+            round(&mut tape, &recording)
+        };
+        if won { out.write(b"win\n"); } else { out.write(b"loss\n"); }
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    run(&mut input, &mut out, true);
+}
+
+pub fn direct(mut input: Stdin, mut out: Stdout) {
+    run(&mut input, &mut out, false);
+}

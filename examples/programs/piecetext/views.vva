@@ -1,0 +1,39 @@
+// Keys are absolute ranges in one immutable chunk. The selector only
+// borrows the position map while turning those keys into views.
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub source: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+pub trait Reader<K> {
+    fn lend(&self, key: K) -> &[u8];
+}
+
+pub fn select<'a, T: Reader<Span>>(
+    reader: &'a T,
+    plan: &[Vec<Span>],
+) -> Vec<Vec<&'a [u8]>> {
+    let mut result: Vec<Vec<&'a [u8]>> = Vec::new();
+    for row in plan {
+        let views: Vec<&'a [u8]> = row.iter().map(|key| reader.lend(*key)).collect();
+        result.push(views);
+    }
+    result
+}
+
+// Independent input regions survive forwarding and the temporary plans.
+pub fn pair<'a, 'b, T: Reader<Span>>(
+    a: &'a T, left: &[Vec<Span>], b: &'b T, right: &[Vec<Span>],
+) -> (Vec<Vec<&'a [u8]>>, Vec<Vec<&'b [u8]>>) {
+    (select(a, left), select(b, right))
+}
+
+pub fn flatten(rows: &[Vec<&[u8]>]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for row in rows {
+        for part in row { bytes.extend_from_slice(*part); }
+    }
+    bytes
+}

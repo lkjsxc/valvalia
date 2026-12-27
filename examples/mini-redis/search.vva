@@ -1,0 +1,101 @@
+//! Enumerate clients by length, then in alphabet order. No clock or socket grants.
+mod db;
+mod resp;
+use db::{Db, Policy};
+use resp::{Command, Error, Atom};
+
+const ALPHABET: &[u8] = b"AbBag.";
+
+fn checked(frame: &[u8]) -> Command {
+    for end in 0usize..frame.len() {
+        assert!(matches!(resp::parse(&frame[..end]), Err(Error::Incomplete)));
+    }
+    let (cmd, used) = resp::parse(frame).unwrap();
+    assert_eq!(used, frame.len());
+    cmd
+}
+
+fn run(word: &[u8], commands: &[Command], policy: Policy) -> Vec<u8> {
+    let mut db = Db::new(policy);
+    let mut now = 0usize;
+    let mut replies = Vec::new();
+    for &event in word {
+        let ms = match event { b'.' => 1000usize, b'-' => 999, b'+' => 1, _ => 0 };
+        if ms > 0 {
+            now += ms * 1_000_000;
+            db.purge(now);
+        } else {
+            let i = ALPHABET.iter().position(|c| *c == event).unwrap();
+            resp::apply(&mut db, commands[i].clone(), now, &mut replies).unwrap();
+        }
+    }
+    replies
+}
+
+struct Differences { count: usize, first: String }
+
+impl Differences {
+    fn record(&mut self, word: &[u8], correct: &[u8], other: &[u8]) {
+        if correct == other { return; }
+        if self.count == 0 { self.first = std::str::from_utf8(word).unwrap().to_string(); }
+        self.count += 1;
+    }
+}
+
+fn observe(out: &mut Stdout, word: &[u8], commands: &[Command]) -> Vec<u8> {
+    let replies = run(word, commands, Policy::Eager);
+    assert_eq!(replies, run(word, commands, Policy::Lazy));
+    out.write(word);
+    out.write(b"|");
+    out.write(&replies);
+    out.write(b"\n");
+    replies
+}
+
+pub fn main(mut out: Stdout, mut report: Stderr) {
+    // mini-redis tests/frame_validation.rs
+    let mut at = 0usize;
+    assert!(matches!(resp::atom(b"$-1\r\n", &mut at), Ok(Atom::Null)));
+    assert_eq!(at, 5);
+    at = 0;
+    assert!(matches!(resp::atom(b"$-2\r\n", &mut at), Err(Error::Invalid)));
+
+    let commands = [
+        checked(b"*5\r\n$3\r\nSET\r\n$1\r\nk\r\n$1\r\nA\r\n+EX\r\n:1\r\n"),
+        checked(b"*3\r\n+SET\r\n+k\r\n+B\r\n"),
+        checked(b"*5\r\n+set\r\n+k\r\n+B\r\n$2\r\npx\r\n$4\r\n1000\r\n"),
+        checked(b"*3\r\n+SET\r\n+k\r\n+A\r\n"),
+        checked(b"*2\r\n$3\r\nGET\r\n$1\r\nk\r\n"),
+    ];
+    let persistent = observe(&mut out, b"Ab.g", &commands);
+    assert_eq!(persistent.as_slice(), b"+OK\r\n+OK\r\n$1\r\nB\r\n");
+    assert_eq!(run(b"Ab.g", &commands, Policy::Stale).as_slice(), b"+OK\r\n+OK\r\n$-1\r\n");
+    let tied = observe(&mut out, b"AB-g+g", &commands);
+    assert_eq!(tied.as_slice(), b"+OK\r\n+OK\r\n$1\r\nB\r\n$-1\r\n");
+    assert_eq!(run(b"AB-g+g", &commands, Policy::InsertFirst).as_slice(),
+               b"+OK\r\n+OK\r\n$1\r\nB\r\n$1\r\nB\r\n");
+
+    let mut stale = Differences { count: 0, first: String::new() };
+    let mut reversed = Differences { count: 0, first: String::new() };
+    let mut total = 0usize;
+    let mut width = 1usize;
+    let mut buffer = [0u8; 4];
+    for len in 0usize..=4 {
+        for index in 0usize..width {
+            let mut n = index;
+            for i in (0usize..len).rev() {
+                buffer[i] = ALPHABET[n % ALPHABET.len()];
+                n /= ALPHABET.len();
+            }
+            let word = &buffer[..len];
+            let correct = observe(&mut out, word, &commands);
+            stale.record(word, &correct, &run(word, &commands, Policy::Stale));
+            reversed.record(word, &correct, &run(word, &commands, Policy::InsertFirst));
+            total += 1;
+        }
+        width *= ALPHABET.len();
+    }
+    report.write(format!("{} traces, eager and lazy agree\n", total).as_bytes());
+    report.write(format!("stale timer differs on {}, shortest {}\n", stale.count, stale.first).as_bytes());
+    report.write(format!("insert first differs on {}, shortest {}\n", reversed.count, reversed.first).as_bytes());
+}

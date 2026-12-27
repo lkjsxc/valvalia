@@ -1,0 +1,178 @@
+// Cave Relay command stream. Each nonempty line is one transaction.
+mod advice;
+mod alternatives;
+mod campaign;
+mod compare;
+mod constraints;
+mod coordinates;
+mod editing;
+mod explain;
+mod fields;
+mod ledger;
+mod legal;
+mod model;
+mod moves;
+mod objectives;
+mod orders;
+mod path;
+mod playback;
+mod power;
+mod ranking;
+mod reason;
+mod records;
+mod rules;
+mod saves;
+mod scenario;
+mod scoring;
+mod search;
+mod terrain;
+mod tracks;
+
+use fields::{Problem, arity, bad, number};
+use playback::Session;
+use objectives::LIVE;
+
+fn start(words: &[&str]) -> Result<Session, Problem> {
+    let session = match words[0] {
+        "M" => playback::fresh(scenario::parse(words)?),
+        "C" => playback::fresh(campaign::open(words)?),
+        _ => saves::load(words)?,
+    };
+    Ok(session)
+}
+
+fn history(current: &mut Session, words: &[&str]) -> Result<String, Problem> {
+    let op = words[0];
+    match op {
+        "S" => {
+            arity(words, 1)?;
+            Ok(records::state(&current.log.state))
+        }
+        "J" => compare::compare(current, words),
+        "Y" => explain::past(current, words),
+        "Z" => explain::totals(current, words),
+        "X" => editing::replace(current, words),
+        "Q" => {
+            arity(words, 1)?;
+            Ok(scoring::record(scoring::measure(&current.log.state)))
+        }
+        "P" => {
+            arity(words, 1)?;
+            Ok(format!("R {}", tracks::encode(&current.log.pairs)))
+        }
+        "V" => {
+            arity(words, 1)?;
+            Ok(saves::save(current))
+        }
+        "R" => {
+            arity(words, 3)?;
+            let pairs = tracks::parse(words, 1)?;
+            let log = playback::replay(&current.mission, &pairs, "R", 1)?;
+            current.log = log;
+            Ok(records::state(&current.log.state))
+        }
+        "U" => {
+            arity(words, 2)?;
+            playback::undo(current, number(words, 1, 40)?)?;
+            Ok(records::state(&current.log.state))
+        }
+        "F" => {
+            arity(words, 2)?;
+            let state = playback::inspect(current, number(words, 1, 40)?)?;
+            Ok(records::state(&state))
+        }
+        _ => Err(bad(op, 0, "command")),
+    }
+}
+
+fn command(game: &mut Option<Session>, words: &[&str]) -> Result<String, Problem> {
+    let op = words[0];
+    if op == "M" || op == "C" || op == "D" {
+        let session = start(words)?;
+        let record = records::state(&session.log.state);
+        *game = Some(session);
+        return Ok(record);
+    }
+    let current = match game.as_mut() {
+        Some(active) => active,
+        None => return Err(bad(op, 0, "mission")),
+    };
+    if !matches!(op, "L" | "T" | "H" | "B" | "A" | "W") {
+        return history(current, words);
+    }
+    if current.log.state.status != LIVE {
+        return Err(bad(op, 0, "terminal"));
+    }
+    if op == "A" {
+        return explain::preview(current, words);
+    }
+    if op == "W" {
+        return editing::append(current, words);
+    }
+    if op == "H" || op == "B" {
+        return advice::hint(&current.mission, &current.log.state, &current.judge, words);
+    }
+    if op == "L" {
+        arity(words, 1)?;
+        return Ok(records::legal(&current.mission, &current.log.state));
+    }
+    let pair = orders::parse(words)?;
+    let mask = playback::commit(&current.mission, &mut current.log, pair);
+    Ok(format!("T {} {} {} {}", pair.a, pair.b, mask,
+        records::state(&current.log.state)))
+}
+
+fn dispatch(game: &mut Option<Session>, bytes: &[u8], out: &mut Stdout) {
+    let text = match std::str::from_utf8(bytes) {
+        Ok(line) => line,
+        Err(_) => {
+            out.write(b"E - 0 encoding\n");
+            return;
+        }
+    };
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() {
+        return;
+    }
+    let reply = match command(game, &words) {
+        Ok(record) => record,
+        Err(error) => format!("E {} {} {}", error.op, error.field, error.reason),
+    };
+    out.write(reply.as_bytes());
+    out.write(b"\n");
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut game: Option<Session> = None;
+    let mut buf = [0u8; 1024];
+    let mut line = Vec::new();
+    loop {
+        let n = match input.read(&mut buf) {
+            Ok(count) => count,
+            Err(_) => {
+                out.write(b"E - 0 input\n");
+                return;
+            }
+        };
+        for i in 0..n {
+            if buf[i] == b'\n' {
+                if line.len() > 1024 {
+                    out.write(b"E - 0 length\n");
+                } else {
+                    dispatch(&mut game, &line, &mut out);
+                }
+                line.clear();
+            } else if line.len() <= 1024 {
+                line.push(buf[i]);
+            }
+        }
+        if n == 0 {
+            if line.len() > 1024 {
+                out.write(b"E - 0 length\n");
+            } else {
+                dispatch(&mut game, &line, &mut out);
+            }
+            return;
+        }
+    }
+}

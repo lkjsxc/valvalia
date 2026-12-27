@@ -1,0 +1,48 @@
+// Test entry assembled next to the production modules by check.py.
+// Socket writes do not prescribe read boundaries. Force each boundary here.
+struct Fragment {
+    bytes: Vec<u8>,
+    at: usize,
+    split: usize,
+    accepted: Vec<u8>,
+}
+
+impl transport::Peer for Fragment {
+    fn send(&mut self, bytes: &[u8]) -> Result<usize, Issue> {
+        if self.accepted.len() == 21 { return Err(Issue::Io(5)); }
+        let n = bytes.len().min(3);
+        self.accepted.extend_from_slice(&bytes[..n]);
+        Ok(n)
+    }
+
+    fn receive(&mut self, dst: &mut [u8]) -> Result<usize, Issue> {
+        let end = if self.at < self.split { self.split } else { self.bytes.len() };
+        let n = (end - self.at).min(dst.len());
+        dst[..n].copy_from_slice(&self.bytes[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+pub fn main(mut out: Stdout) {
+    let wire = b"$-1\r\n$0\r\n\r\n$10\r\n123\0\r\n\xff789\r\n+OK\r\n";
+    for split in 1..wire.len() {
+        let mut peer = Fragment { bytes: wire.to_vec(), at: 0, split, accepted: Vec::new() };
+        let mut decoder = decode::Decoder::new();
+        assert!(decoder.get(&mut peer).unwrap().is_none());
+        assert!(decoder.get(&mut peer).unwrap().unwrap().is_empty());
+        let body = decoder.get(&mut peer).unwrap().unwrap();
+        assert!(body.as_slice() == b"123\0\r\n\xff789");
+        decoder.ok(&mut peer).unwrap();
+        decoder.finish().unwrap();
+    }
+    let mut peer = Fragment { bytes: Vec::new(), at: 0, split: 0, accepted: Vec::new() };
+    let keys = vec![
+        manifest::Entry { key: "a", value: None },
+        manifest::Entry { key: "b", value: None },
+    ];
+    let error = transport::fetch(&mut peer, &keys, Stage::Capture).unwrap_err();
+    assert!(error.report() == "error Capture 1 Io(5)\n");
+    assert!(peer.accepted.as_slice() == b"*2\r\n$3\r\nGET\r\n$1\r\na\r\n*");
+    out.write(format!("{} splits and one short write\n", wire.len() - 1).as_bytes());
+}

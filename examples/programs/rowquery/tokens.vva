@@ -1,0 +1,128 @@
+//! Owned lexemes. A quoted 'from' must never dispatch as a keyword.
+use crate::error::{Error, fail, Syntax};
+
+pub const WORD: u8 = 1;
+pub const NUMBER: u8 = 2;
+pub const STRING: u8 = 3;
+pub const MARK: u8 = 4;
+pub const END: u8 = 5;
+
+#[derive(Clone)]
+pub struct Token {
+    pub kind: u8,
+    pub text: String,
+    pub at: usize,
+}
+
+pub struct Tokens {
+    pub items: Vec<Token>,
+    pub i: usize,
+}
+
+impl Tokens {
+    pub fn peek(&self) -> &Token {
+        &self.items[self.i]
+    }
+
+    pub fn at(&self) -> usize {
+        self.peek().at
+    }
+
+    pub fn take(&mut self) -> Token {
+        let token = self.peek().clone();
+        if token.kind != END { self.i += 1; }
+        token
+    }
+
+    pub fn eat(&mut self, word: &str) -> bool {
+        if self.peek().kind == STRING || !self.peek().text.eq_ignore_ascii_case(word) {
+            return false;
+        }
+        self.i += 1;
+        true
+    }
+
+    pub fn expect(&mut self, word: &str) -> Result<(), Syntax> {
+        if self.eat(word) { return Ok(()); }
+        Err(Syntax { at: self.at() })
+    }
+
+    pub fn name(&mut self) -> Result<Token, Syntax> {
+        if self.peek().kind != WORD || self.peek().text.len() > 64 {
+            return Err(Syntax { at: self.at() });
+        }
+        let token = self.take();
+        match token.text.to_ascii_lowercase().as_str() {
+            "select" | "from" | "as" | "where" | "is" | "not"
+            | "null" | "and" | "or" | "order" | "by" | "asc"
+            | "desc" | "limit" | "offset" | "join" | "inner" | "left"
+            | "on" | "having" | "group" | "distinct" | "union" | "cross"
+            | "right" | "full" | "outer" | "natural" => {
+                return Err(Syntax { at: token.at });
+            }
+            _ => {}
+        }
+        Ok(token)
+    }
+}
+
+fn literal(sql: &str, start: usize, cursor: &mut usize) -> Result<String, Error> {
+    let b = sql.as_bytes();
+    let mut i = start + 1;
+    let mut part = i;
+    let mut result = String::new();
+    while i < b.len() {
+        if b[i] != b'\'' {
+            i += 1;
+            continue;
+        }
+        result.push_str(&sql[part..i]);
+        i += 1;
+        if i == b.len() || b[i] != b'\'' {
+            *cursor = i;
+            return Ok(result);
+        }
+        result.push('\'');
+        i += 1;
+        part = i;
+    }
+    Err(fail("literal", start))
+}
+
+pub fn lex(sql: &str) -> Result<Tokens, Error> {
+    if sql.len() > 4096 { return Err(fail("sql", 4096)); }
+    let b = sql.as_bytes();
+    let mut items: Vec<Token> = Vec::new();
+    let mut i = 0usize;
+    while i < b.len() {
+        let at = i;
+        let ch = b[i];
+        i += 1;
+        if ch.is_ascii_whitespace() { continue; }
+        if items.len() == 256 { return Err(fail("tokens", at)); }
+        let mut kind = MARK;
+        if ch.is_ascii_alphabetic() || ch == b'_' {
+            kind = WORD;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                i += 1;
+            }
+        } else if ch.is_ascii_digit() || (ch == b'-' && i < b.len() && b[i].is_ascii_digit()) {
+            kind = NUMBER;
+            while i < b.len() && b[i].is_ascii_digit() { i += 1; }
+            if i < b.len() && (b[i].is_ascii_alphabetic() || b[i] == b'_') {
+                return Err(fail("token", i));
+            }
+        } else if ch == b'\'' {
+            let text = literal(sql, at, &mut i)?;
+            items.push(Token { kind: STRING, text, at });
+            continue;
+        } else if ch == b'<' || ch == b'>' || ch == b'!' {
+            if i < b.len() && (b[i] == b'=' || (ch == b'<' && b[i] == b'>')) { i += 1; }
+        } else if !b".,*()=?;".contains(&ch) {
+            return Err(fail("token", at));
+        }
+        items.push(Token { kind, text: String::from(&sql[at..i]), at });
+    }
+    items.push(Token { kind: END, text: String::new(), at: sql.len() });
+    Ok(Tokens { items, i: 0 })
+}

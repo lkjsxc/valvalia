@@ -1,0 +1,63 @@
+mod parse;
+mod graph;
+mod schedule;
+mod clock;
+mod trace;
+mod vcd;
+
+use parse::{Error, error};
+
+struct Report {
+    wave: String,
+    failure: Option<String>,
+}
+
+fn simulate(text: &str) -> Result<Report, Error> {
+    let net = parse::parse(text)?;
+    let circuit = graph::bind(&net)?;
+    let order = schedule::order(&circuit)?;
+    let mut history = clock::Recorder { frames: Vec::new() };
+    let mut wave = vcd::Vcd::new();
+    clock::run(&circuit, &order, &net.ticks, &mut history, &mut wave);
+    let failure = trace::failure(&circuit, &history);
+    Ok(Report { wave: wave.text, failure })
+}
+
+fn batch(input: &mut Stdin) -> Result<Report, Error> {
+    let mut data: Vec<u8> = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let size = match input.read(&mut block) {
+            Ok(n) => n,
+            Err(_) => return Err(error(0, "read failed")),
+        };
+        if size == 0 { break; }
+        if data.len() + size > 65536 { return Err(error(0, "byte limit 65536")); }
+        data.extend_from_slice(&block[..size]);
+    }
+    match std::str::from_utf8(&data) {
+        Ok(text) => simulate(text),
+        Err(_) => Err(error(0, "invalid UTF-8")),
+    }
+}
+
+pub fn main(
+    mut input: Stdin,
+    mut out: Stdout,
+    mut err: Stderr,
+    mut status: ExitStatus,
+) {
+    match batch(&mut input) {
+        Err(issue) => {
+            err.write(format!("line {} {}\n", issue.line, issue.reason).as_bytes());
+            status.set_status(2);
+        }
+        Ok(report) => {
+            out.write(report.wave.as_bytes());
+            if let Some(failure) = report.failure {
+                err.write(failure.as_bytes());
+                status.set_status(1);
+            }
+        }
+    }
+}

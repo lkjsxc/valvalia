@@ -1,0 +1,4 @@
+build help
+help help.pack archive - @page @greeting
+page page.txt expand - page
+greeting greeting.txt copy - greeting

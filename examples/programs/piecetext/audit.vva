@@ -1,0 +1,140 @@
+// A consistency walk reads the raw fragments again. It does not use
+// Summary::join, cached offsets or the editor's positioning algorithm.
+use crate::breaks::{self, Summary};
+use crate::chunks::{Store, DOCUMENT, POOL};
+use crate::errors::Fault;
+use crate::history::History;
+use crate::index::{Index, WIDTH};
+use crate::positions;
+use crate::utf8;
+use crate::views::Span;
+
+fn fault(reason: &'static str, at: usize) -> Fault {
+    Fault { reason, at }
+}
+
+fn equal(a: Summary, b: Summary) -> bool {
+    a.bytes == b.bytes && a.scalars == b.scalars &&
+    a.lines == b.lines && a.column == b.column &&
+    a.starts_lf == b.starts_lf && a.ends_cr == b.ends_cr
+}
+
+// Count each break at its first byte. A trailing CR remains pending
+// between fragments. Decode UTF-8 by scalar instead of inspecting lead
+// bytes as the incremental index does.
+fn feed(total: &mut Summary, fragment: &str) {
+    if total.bytes == 0 { total.starts_lf = fragment.starts_with('\n'); }
+    total.bytes += fragment.len();
+    for ch in fragment.chars() {
+        total.scalars += 1;
+        if ch == '\r' || ch == '\n' {
+            if !(ch == '\n' && total.ends_cr) {
+                total.lines += 1;
+            }
+            total.column = 0;
+        } else {
+            total.column += if ch as u32 > 65535 { 2 } else { 1 };
+        }
+        total.ends_cr = ch == '\r';
+    }
+}
+
+pub fn index(index: &Index, store: &Store) -> Result<(), Fault> {
+    let mut actual = breaks::empty();
+    let mut count = 0;
+    let mut last = Span { source: 0, start: 0, end: 0 };
+    for block in &index.blocks {
+        if !equal(actual, block.before) {
+            return Err(fault("prefix", count));
+        }
+        let width = block.body.items.len();
+        if width == 0 || width > WIDTH || (index.blocks.len() > 1 && width < WIDTH / 2) {
+            return Err(fault("width", count));
+        }
+        let mut body = breaks::empty();
+        for piece in &block.body.items {
+            let span = piece.span;
+            if span.source >= store.data.len() || span.start >= span.end {
+                return Err(fault("span", count));
+            }
+            let chunk = &store.data[span.source];
+            if span.end > chunk.len() {
+                return Err(fault("extent", count));
+            }
+            if count > 0 && span.source == last.source && span.start == last.end {
+                return Err(fault("adjacent", count));
+            }
+            let raw = &chunk[span.start..span.end];
+            let text = match std::str::from_utf8(raw) {
+                Ok(text) => text,
+                Err(_) => return Err(fault("fragment", count)),
+            };
+            let mut local = breaks::empty();
+            feed(&mut local, text);
+            if !equal(local, piece.metrics) {
+                return Err(fault("piece", count));
+            }
+            feed(&mut actual, text);
+            feed(&mut body, text);
+            count += 1;
+            last = span;
+        }
+        if !equal(body, block.body.metrics) {
+            return Err(fault("block", count));
+        }
+    }
+    if actual.bytes > DOCUMENT || !equal(actual, index.total) {
+        return Err(fault("total", count));
+    }
+    if count != index.count { return Err(fault("pieces", count)); }
+    Ok(())
+}
+
+fn storage(store: &Store) -> Result<(), Fault> {
+    if store.data.is_empty() || store.kinds.len() != store.data.len() {
+        return Err(fault("store", 0));
+    }
+    let mut pool = 0;
+    let mut packed = 0;
+    for (i, bytes) in store.data.iter().enumerate() {
+        if bytes.len() > DOCUMENT || !utf8::valid(bytes) {
+            return Err(fault("chunk", i));
+        }
+        if i >= store.originals {
+            if store.kinds[i] {
+                packed += bytes.len();
+            } else {
+                pool += bytes.len();
+            }
+        }
+    }
+    if pool != store.retained || pool > POOL { return Err(fault("retained", pool)); }
+    if packed != store.packed { return Err(fault("packed", packed)); }
+    Ok(())
+}
+
+pub fn all(history: &History, store: &Store) -> Result<(), Fault> {
+    storage(store)?;
+    if history.current >= history.nodes.len() {
+        return Err(fault("current", history.current));
+    }
+    for root in &history.roots {
+        index(root, store)?;
+    }
+    for id in 0..history.nodes.len() {
+        if !history.live(id) { continue; }
+        let node = history.at(id);
+        if node.root >= history.roots.len() {
+            return Err(fault("root", id));
+        }
+        if (id == 0 && node.parent != 0) || (id > 0 && node.parent >= id || !history.live(node.parent)) {
+            return Err(fault("parent", id));
+        }
+        let root = &history.roots[node.root];
+        for mark in &node.marks {
+            positions::boundary(root, store, mark.base.offset)?;
+            positions::boundary(root, store, mark.tip.offset)?;
+        }
+    }
+    Ok(())
+}

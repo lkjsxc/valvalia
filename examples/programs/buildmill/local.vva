@@ -1,0 +1,32 @@
+use crate::manifest::Target;
+use crate::recipe::{Inputs, evaluate};
+use crate::error::Fault;
+
+pub struct Local<'a> {
+    pub spec: &'a Target,
+    pub parts: &'a [Vec<u8>],
+}
+
+impl<'a> Inputs<'a> for Local<'a> {
+    fn kind(&self) -> u8 { self.spec.kind }
+    fn separator(&self) -> &'a [u8] { self.spec.separator.as_slice() }
+    fn count(&self) -> usize { self.parts.len() }
+    fn part(&self, i: usize) -> &'a [u8] { self.parts[i].as_slice() }
+}
+
+pub trait Executor {
+    fn run(&mut self, job: &Local) -> Result<Vec<u8>, Fault>;
+    fn pair(&mut self, first: &Local, second: &Local) -> Result<(Vec<u8>, Vec<u8>), Fault> {
+        Ok((self.run(first)?, self.run(second)?))
+    }
+    fn finish(&mut self) -> Result<(), Fault>;
+}
+
+pub struct Direct;
+
+impl Executor for Direct {
+    fn run(&mut self, job: &Local) -> Result<Vec<u8>, Fault> {
+        evaluate(job, job.spec.line)
+    }
+    fn finish(&mut self) -> Result<(), Fault> { Ok(()) }
+}

@@ -1,0 +1,20 @@
+mod model;
+mod route;
+use model::Orders;
+use route::{Key, Kind, Link, reconstruct};
+use std::arena::Arena;
+
+struct Node { via: Option<(Key, Orders)> }
+impl Link for Node {
+    fn predecessor(&self) -> Option<(Key, Orders)> { self.via }
+}
+pub fn main(mut out: Stdout) {
+    let mut left: Arena<Node, Kind> = Arena::new();
+    let mut right: Arena<Node, Kind> = Arena::new();
+    let root = left.insert(Node { via: None });
+    let other = right.insert(Node { via: None });
+    let child = left.insert(Node { via: Some((root, Orders { a: 2, b: 0 })) });
+    let path = reconstruct(&left, child);
+    assert!(path.len() == 1 && path[0].a == 2);
+    out.write(b"east\n");
+}

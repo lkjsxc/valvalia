@@ -1,0 +1,36 @@
+//! Enumerate in (extra slots, resulting capacity vector) order.
+use crate::search::{explore, Exhausted, Verdict};
+use crate::worker::Request;
+
+fn candidates(base: &[usize], prefix: &mut Vec<usize>, extra: usize,
+              out: &mut Vec<Vec<usize>>) {
+    if prefix.len() == base.len() {
+        if extra == 0 { out.push(prefix.clone()); }
+        return;
+    }
+    let original = base[prefix.len()];
+    for delta in 0..=extra {
+        if original + delta > 3 { break; }
+        prefix.push(original + delta);
+        candidates(base, prefix, extra - delta, out);
+        prefix.pop();
+    }
+}
+
+// Called only after a failure at the original capacities. Propagating the
+// first unknown prevents a more expensive solution from appearing minimal.
+pub fn minimum(programs: &[Vec<Request>], base: &[usize], limit: usize)
+    -> Result<Option<Vec<usize>>, Exhausted>
+{
+    let mut choices = Vec::new();
+    let mut prefix = Vec::new();
+    for extra in 1..=2 {
+        candidates(base, &mut prefix, extra, &mut choices);
+    }
+    for caps in choices {
+        if let Verdict::Complete = explore(programs, &caps, limit)? {
+            return Ok(Some(caps));
+        }
+    }
+    Ok(None)
+}

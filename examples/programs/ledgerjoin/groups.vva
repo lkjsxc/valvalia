@@ -1,0 +1,32 @@
+use std::collections::BTreeMap;
+
+// Group without copying keys. Store positions, so matching never moves rows
+// or depends on the representation of their text.
+pub trait Key {
+    fn reference(&self) -> &str;
+    fn currency(&self) -> &str;
+}
+
+pub struct Sides {
+    pub left: Vec<usize>,
+    pub right: Vec<usize>,
+}
+
+pub type Groups<'a> = BTreeMap<&'a str, BTreeMap<&'a str, Sides>>;
+
+pub fn join<'a, T: Key>(left: &'a [T], right: &'a [T]) -> Groups<'a> {
+    let mut groups: Groups = BTreeMap::new();
+    for side in 0..2 {
+        let rows = if side == 0 { left } else { right };
+        for i in 0..rows.len() {
+            let row = &rows[i];
+            let currencies = groups.entry(row.reference()).or_insert(BTreeMap::new());
+            let sides = currencies.entry(row.currency()).or_insert(Sides {
+                left: Vec::new(),
+                right: Vec::new(),
+            });
+            if side == 0 { sides.left.push(i); } else { sides.right.push(i); }
+        }
+    }
+    groups
+}

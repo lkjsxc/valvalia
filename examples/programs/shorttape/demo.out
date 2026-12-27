@@ -1,0 +1,6 @@
+[a,bc,a,ab] 11
+[ab] 10
+[a,bc] 0
+error
+[] 0
+error

@@ -1,0 +1,9 @@
+mod qr;
+pub fn main() -> usize {
+    let mut data = [0u8; 57];
+    let mut grid = [0u8; 57];
+    let options = qr::Options { min: 1, level: 0, mask: 3, boost: false };
+    let symbol = qr::encode_binary::<1>(&mut data, 17, &mut grid, options).unwrap();
+    data[0] = 0;
+    symbol.size()
+}

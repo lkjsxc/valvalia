@@ -1,0 +1,30 @@
+use crate::model::{Mission, State};
+use crate::legal::{First, Second};
+use crate::rules::generate;
+
+pub fn overlay(s: &State) -> String {
+    let mut layer = String::new();
+    for bits in &s.overlay {
+        layer.push((b'0' + *bits) as char);
+    }
+    layer
+}
+
+pub fn state(s: &State) -> String {
+    let layer = overlay(s);
+    format!("S {} {} {} {} {} {} {} {} {} {} {}",
+        s.tick, s.status, s.delivered, s.a.at, s.a.charge, s.a.loaded as usize,
+        s.b.at, s.b.charge, s.b.loaded as usize, layer, s.a.charge + s.b.charge)
+}
+
+pub fn legal(m: &Mission, s: &State) -> String {
+    let mut record = String::from("L");
+    for intent in generate::<First>(m, s) {
+        record.push_str(&format!(" {}", intent.order));
+    }
+    record.push_str(" /");
+    for intent in generate::<Second>(m, s) {
+        record.push_str(&format!(" {}", intent.order));
+    }
+    record
+}

@@ -1,0 +1,112 @@
+use crate::blocks::Store;
+use crate::inodes::{Catalog, Root, BLOCK, LIMIT, HOLE, FILES, ENTRIES, valid, blocks};
+use crate::error::{Error, error};
+use crate::ownership;
+
+pub fn directory(root: &Root) -> Result<(), Error> {
+    if root.entries.len() > ENTRIES || root.files.len() > FILES {
+        return Err(error("table", root.entries.len()));
+    }
+    for i in 0..root.entries.len() {
+        let e = &root.entries[i];
+        if !valid(&e.name) {
+            return Err(error("name", e.offset));
+        }
+        if e.parent > root.entries.len() ||
+            (e.parent != 0 && root.entries[e.parent - 1].inode != 0) {
+            return Err(error("parent", e.offset));
+        }
+        if root.child(e.parent, &e.name) != Some(i + 1) {
+            return Err(error("duplicate", e.offset));
+        }
+        if e.inode != 0 {
+            root.find(e.inode)?;
+        }
+        root.path(i + 1)?;
+    }
+    Ok(())
+}
+
+fn tables(root: &Root, next_id: usize) -> Result<(), Error> {
+    directory(root)?;
+    for i in 0..root.files.len() {
+        let file = &root.files[i];
+        if file.id == 0 || file.id >= next_id || root.find(file.id)? != i {
+            return Err(error("identity", file.offset));
+        }
+        let mut names = 0usize;
+        for e in &root.entries {
+            if e.inode == file.id {
+                names += 1;
+            }
+        }
+        if names == 0 || file.links != names {
+            return Err(error("links", file.offset + 8));
+        }
+        if file.length > LIMIT || file.map.len() != blocks(file.length) {
+            return Err(error("length", file.offset + 4));
+        }
+    }
+    Ok(())
+}
+
+pub fn all_zero(bytes: &[u8]) -> bool {
+    for &byte in bytes {
+        if byte != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+#[authority()]
+pub fn check(catalog: &Catalog, store: &Store) -> Result<(), Error> {
+    if catalog.roots.is_empty() || catalog.roots.len() > 4 ||
+        catalog.generation == 0 || catalog.next_id == 0 {
+        return Err(error("header", 8));
+    }
+    for i in 0..catalog.roots.len() {
+        let root = &catalog.roots[i];
+        if !valid(&root.label) || (i == 0 && (root.label != "live" ||
+            root.generation != catalog.generation)) ||
+            root.generation == 0 || root.generation > catalog.generation {
+            return Err(error("root", i));
+        }
+        for j in 0..i {
+            if root.label == catalog.roots[j].label {
+                return Err(error("root-name", i));
+            }
+        }
+        tables(root, catalog.next_id)?;
+    }
+    let owners = ownership::collect(catalog)?;
+    if owners.bitmap() != catalog.bits {
+        return Err(error("bitmap", 32));
+    }
+    for root in &catalog.roots {
+        for file in &root.files {
+            if file.length % BLOCK != 0 {
+                let key = file.map[file.map.len() - 1];
+                if key != HOLE && !all_zero(&store.block(key)[file.length % BLOCK..]) {
+                    return Err(error("tail", file.offset));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// Only for decoded images. An edit in progress may retain unreachable
+// buffers until serialization replaces them with the shared zero page.
+pub fn free_slots(catalog: &Catalog, store: &Store) -> Result<(), Error> {
+    for group in 0..catalog.bits.len() {
+        for bit in 0..8usize {
+            let index = group * 8 + bit;
+            if catalog.bits[group] & (1u8 << bit) == 0 &&
+                !all_zero(store.block(index as u8)) {
+                return Err(error("orphan-data", index));
+            }
+        }
+    }
+    Ok(())
+}

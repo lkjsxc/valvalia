@@ -1,0 +1,21 @@
+input enable
+reg lo 0 next_lo
+reg hi 0 next_hi
+xor next_hi hi carry
+and carry lo enable
+xor next_lo lo enable
+tick 1
+assert lo 1
+assert hi 0
+tick 1
+assert lo 0
+assert hi 1
+tick 0
+tick 0
+assert hi 1
+tick 1
+assert lo 1
+assert hi 1
+tick 1
+assert lo 0
+assert hi 0

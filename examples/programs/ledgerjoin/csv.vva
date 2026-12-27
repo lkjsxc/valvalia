@@ -1,0 +1,123 @@
+// File numbers are 1 (left), 2 (right), 0 (request).
+#[derive(Clone, Copy)]
+pub struct Site {
+    pub file: usize,
+    pub row: usize,
+    pub line: usize,
+    pub byte: usize,
+}
+
+pub struct Problem {
+    pub site: Site,
+    pub code: String,
+}
+
+pub fn start(file: usize) -> Site {
+    Site { file, row: 0, line: 1, byte: 0 }
+}
+
+impl Site {
+    pub fn error(self, code: &str) -> Problem {
+        Problem { site: self, code: String::from(code) }
+    }
+
+    fn advance(&mut self, b: u8) {
+        self.byte += 1;
+        if b == b'\n' { self.line += 1; }
+    }
+}
+
+// Keep both the opening position (for diagnostics) and the content bounds.
+// Decoding is delayed until binding, so an unescaped field needs no copy.
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub site: Site,
+    first: usize,
+    end: usize,
+    escaped: bool,
+}
+
+use std::borrow::Cow;
+
+impl Span {
+    pub fn text<'a>(self, bytes: &'a [u8]) -> Result<Cow<'a, str>, Problem> {
+        let raw = &bytes[self.first..self.end];
+        let value = match std::str::from_utf8(raw) {
+            Ok(s) => s,
+            Err(e) => {
+                let mut pos = self.site;
+                pos.byte = self.first;
+                for b in &raw[..e.valid_up_to()] { pos.advance(*b); }
+                return Err(pos.error("utf8"));
+            }
+        };
+        if self.escaped {
+            Ok(Cow::Owned(value.replace("\"\"", "\"")))
+        } else {
+            Ok(Cow::Borrowed(value))
+        }
+    }
+}
+
+fn quoted(bytes: &[u8], pos: &mut Site) -> Result<Span, Problem> {
+    let site = *pos;
+    pos.byte += 1;
+    let first = pos.byte;
+    let mut escaped = false;
+    while pos.byte < bytes.len() {
+        let b = bytes[pos.byte];
+        pos.advance(b);
+        if b == b'"' {
+            if pos.byte < bytes.len() && bytes[pos.byte] == b'"' {
+                escaped = true;
+                pos.byte += 1;
+            } else {
+                return Ok(Span { site, first, end: pos.byte - 1, escaped });
+            }
+        }
+    }
+    Err(pos.error("unclosed"))
+}
+
+fn field(bytes: &[u8], pos: &mut Site) -> Result<Span, Problem> {
+    let site = *pos;
+    if pos.byte < bytes.len() && bytes[pos.byte] == b'"' {
+        return quoted(bytes, pos);
+    }
+    while pos.byte < bytes.len() {
+        let b = bytes[pos.byte];
+        if b == b',' || b == b'\r' || b == b'\n' { break; }
+        if b == b'"' { return Err(pos.error("quote")); }
+        pos.byte += 1;
+    }
+    Ok(Span { site, first: site.byte, end: pos.byte, escaped: false })
+}
+
+// Consume one logical record, including any terminator. A comma always
+// starts another field, even at EOF. Reject a fifth field before scanning it.
+pub fn record(bytes: &[u8], pos: &mut Site) -> Result<Vec<Span>, Problem> {
+    let mut fields = Vec::new();
+    loop {
+        if fields.len() == 4 { return Err(pos.error("extra")); }
+        fields.push(field(bytes, pos)?);
+        if pos.byte == bytes.len() { break; }
+        match bytes[pos.byte] {
+            b',' => pos.byte += 1,
+            b'\n' => {
+                pos.advance(b'\n');
+                break;
+            }
+            b'\r' => {
+                if pos.byte + 1 >= bytes.len() || bytes[pos.byte + 1] != b'\n' {
+                    return Err(pos.error("cr"));
+                }
+                pos.byte += 1;
+                pos.advance(b'\n');
+                break;
+            }
+            _ => return Err(pos.error("after_quote")),
+        }
+    }
+    pos.row += 1;
+    Ok(fields)
+}

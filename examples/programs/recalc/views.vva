@@ -1,0 +1,53 @@
+//! Borrow raw fields for inspection before a sheet is reshaped.
+use crate::book::{Book, Cell};
+use crate::ranges::Rect;
+use crate::reader::Fields;
+
+pub struct Row<'a> {
+    pub label: &'a str,
+    pub fields: Vec<&'a str>,
+}
+
+impl Fields for Vec<Cell> {
+    fn field(&self, id: usize) -> &str {
+        for cell in self {
+            if cell.id == id { return cell.raw.as_str(); }
+        }
+        ""
+    }
+}
+
+pub fn rows<'a, R: Fields>(page: &'a R, label: &'a str, rect: Rect) -> Vec<Row<'a>> {
+    let mut result = Vec::new();
+    for y in 0..rect.height {
+        let mut fields = Vec::new();
+        for x in 0..rect.width {
+            fields.push(page.field(rect.member(y * rect.width + x)));
+        }
+        result.push(Row { label, fields });
+    }
+    result
+}
+
+fn owned(value: &str) -> String { value.to_string() }
+
+pub fn inspect(book: &Book, scope: &str, word: &str, out: &mut String) {
+    let Some(owner) = book.labels.iter().position(|s| s.as_str() == scope) else {
+        out.push_str("ERR,SHEET\n");
+        return;
+    };
+    let Ok(Some(rect)) = book.names.resolve(&book.labels, owner, word) else {
+        out.push_str("ERR,NAME\n");
+        return;
+    };
+    let page = crate::address::sheet(rect.first);
+    let borrowed = rows(&book.pages[page], &book.labels[page], rect);
+    for row in &borrowed {
+        out.push_str(row.label);
+        for text in row.fields.iter().map(|part: &&str| owned(*part)) {
+            out.push(',');
+            crate::csv::write(out, &text);
+        }
+        out.push('\n');
+    }
+}

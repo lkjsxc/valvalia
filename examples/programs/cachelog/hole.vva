@@ -1,0 +1,13 @@
+use std::antivalue::{Be, Draft, Hole};
+fn finish(packet: &mut Draft, hole: Hole<Be<u32>>, n: u32) {
+    if n == 0 { hole.give_up(packet); return; }
+    hole.fill(packet, Be(n));
+}
+pub fn main(mut out: Stdout) {
+    let mut packet = Draft::new();
+    let (len, hole) = packet.later::<Be<u32>>();
+    packet.place(len);
+    packet.write(b"INCR");
+    finish(&mut packet, hole, 4);
+    out.write(&packet.finish().unwrap());
+}

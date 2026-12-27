@@ -1,0 +1,48 @@
+use super::terminal::{Cursor, Terminal};
+use super::buffer::{Pen, plain};
+
+fn style(s: &mut String, p: Pen) {
+    s.push_str(&format!("[{:?} {:?} {} {}]", p.fg, p.bg, p.intensity, p.attrs));
+}
+
+fn cursor(s: &mut String, c: Cursor) {
+    s.push_str(&format!("{} {} {} {} ", c.pos.x, c.pos.y, c.origin, c.wrap));
+    style(s, c.pen);
+    s.push('\n');
+}
+
+pub fn snapshot(term: &Terminal) -> String {
+    let t = &term.screen;
+    let mut s = format!("{} {} {} {} {} {} {} {}\n", t.cols, t.rows, t.active,
+        t.visible, t.keys, t.paste, t.insert, t.newline);
+    cursor(&mut s, t.cursor);
+    for i in 0..2 {
+        if let Some(c) = t.saved[i] { cursor(&mut s, c); }
+        else { s.push_str("-\n"); }
+    }
+    s.push_str(&format!("{} {} {} {} {}", t.top, t.bottom, t.charset, t.drawing[0], t.drawing[1]));
+    for x in 0..t.cols {
+        if t.tabs[x] { s.push_str(&format!(" {}", x)); }
+    }
+    s.push('\n');
+    if t.active == 1 { s.push_str(&format!("{} {}\n", t.primary_pos.x, t.primary_pos.y)); }
+    for i in 0..t.active + 1 {
+        let b = &t.buffers[i];
+        s.push_str(&format!("history {}\n", b.offset()));
+        for row in &b.lines {
+            s.push(if row.wraps { '+' } else { '|' });
+            let mut pen = plain();
+            for cell in &row.cells {
+                if cell.pen != pen {
+                    pen = cell.pen;
+                    style(&mut s, pen);
+                }
+                s.push(match cell.width { 2 => '>', 0 => '<', _ => '.' });
+                s.push(cell.ch);
+            }
+            s.push('\n');
+        }
+    }
+    s.push_str(".\n");
+    s
+}

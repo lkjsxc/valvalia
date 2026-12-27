@@ -1,0 +1,91 @@
+mod analysis;
+mod batch;
+mod cache;
+mod classes;
+mod named;
+mod cursor;
+mod diagnostics;
+mod future;
+mod grammar;
+mod graph;
+mod lines;
+mod linker;
+mod matching;
+mod output;
+mod replacement;
+mod request;
+mod slices;
+mod states;
+mod stream;
+mod syntax;
+
+use cursor::{Cursor, decimal, field};
+use diagnostics::{Fault, fault};
+use request::Request;
+use stream::{Stream, Window};
+
+fn scan<C: Cursor<u8>>(src: &mut C, out: &mut Stdout, request: Request) -> Result<(), Fault> {
+    match request.compile()? {
+        request::Plan::One(plan) => batch::single(src, out, &plan),
+        request::Plan::Two(plan) => batch::paired(src, out, &plan),
+    }
+}
+
+fn frame(src: &mut Stream, out: &mut Stdout, size: usize) -> Result<(), Fault> {
+    if size > 32768 {
+        return Err(fault("frame", 32768));
+    }
+    let cut = decimal(&field(src, 10)?)?;
+    if cut > size {
+        return Err(fault("cut", cut));
+    }
+    let mode = field(src, 16)?;
+    let request = request::read(src, mode)?;
+    let mut bytes = Vec::new();
+    for i in 0..size {
+        match src.next_byte()? {
+            Some(b) => bytes.push(b),
+            None => return Err(fault("short", i)),
+        }
+    }
+    let mut parts = slices::split(&bytes, cut);
+    if let Err(err) = scan(&mut parts, out, request) {
+        diagnostics::write(out, err);
+    }
+    Ok(())
+}
+
+fn run(src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
+    let mode = field(src, 16)?;
+    if &mode[..] != b"cases" && &mode[..] != b"frames" {
+        let request = request::read(src, mode)?;
+        return scan(src, out, request);
+    }
+    loop {
+        let header = field(src, 10)?;
+        if header.is_empty() {
+            return Ok(());
+        }
+        let size = decimal(&header)?;
+        if &mode[..] == b"frames" {
+            frame(src, out, size)?;
+        } else {
+            let request = request::read(src, b"find".to_vec())?;
+            let mut log = Window { src, left: size, taken: 0 };
+            if let Err(err) = scan(&mut log, out, request) {
+                if err.operation == "short" || err.operation == "read" {
+                    return Err(err);
+                }
+                diagnostics::write(out, err);
+                log.drain()?;
+            }
+        }
+    }
+}
+
+pub fn main(input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut src = stream::open(input);
+    if let Err(err) = run(&mut src, &mut out) {
+        diagnostics::write(&mut out, err);
+    }
+}

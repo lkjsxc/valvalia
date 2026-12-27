@@ -1,0 +1,55 @@
+use crate::address::name;
+use crate::book::Book;
+use crate::csv;
+use crate::expression::Value;
+use crate::ranges::Rect;
+
+pub fn displayed(book: &Book, id: usize, value: Value) -> String {
+    match value {
+        Value::Number(n) => n.to_string(),
+        Value::Empty => String::new(),
+        Value::Text => {
+            let raw = book.cell(id).unwrap().raw.as_str();
+            raw.strip_prefix('\'').unwrap_or(raw).to_string()
+        }
+        Value::Type => String::from("#TYPE"),
+        Value::Division => String::from("#DIV0"),
+        Value::Overflow => String::from("#OVERFLOW"),
+        Value::Cycle => String::from("#CYCLE"),
+        Value::Dependency => String::from("#DEP"),
+        Value::Missing => String::from("#MISSING"),
+        Value::Duplicate => String::from("#DUP"),
+        Value::Reference => String::from("#REF"),
+    }
+}
+
+pub fn rectangle(book: &Book, rect: Rect, typed: bool, out: &mut String) {
+    for i in 0..rect.len() {
+        let id = rect.member(i);
+        let value: Value = crate::reader::fetch(book, id);
+        if typed {
+            out.push_str(&name(&book.labels, id));
+            out.push(',');
+            out.push_str(tag(value));
+            out.push(',');
+        } else if i % rect.width != 0 {
+            out.push(',');
+        }
+        let text = displayed(book, id, value);
+        if !typed && rect.width == 1 && text.is_empty() {
+            out.push_str("\"\"");
+        } else {
+            csv::write(out, &text);
+        }
+        if typed || (i + 1) % rect.width == 0 { out.push('\n'); }
+    }
+}
+
+pub fn tag(value: Value) -> &'static str {
+    match value {
+        Value::Number(_) => "N",
+        Value::Text => "T",
+        Value::Empty => "B",
+        _ => "E",
+    }
+}

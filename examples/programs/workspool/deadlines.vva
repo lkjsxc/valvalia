@@ -1,0 +1,56 @@
+use crate::wire::{put_name, put_number};
+
+pub struct Job {
+    pub name: Vec<u8>,
+    pub body: Vec<u8>,
+}
+
+pub struct Lease {
+    pub job: Job,
+    pub owner: usize,
+    pub number: u32,
+    pub due: u32,
+}
+
+impl Lease {
+    pub fn describe(&self, dst: &mut Vec<u8>) {
+        put_name(dst, &self.job.name);
+        put_number(dst, self.number);
+        put_number(dst, self.due);
+    }
+}
+
+// The clock never goes backwards and each lease lasts exactly three
+// ticks. Append in issuance order and preserve that order on removal.
+// Thus (due, number) is already sorted, even after a multi-tick jump.
+pub struct Deadlines {
+    pub active: Vec<Lease>,
+}
+
+impl Deadlines {
+    pub fn worker(&self, owner: usize) -> Option<usize> {
+        for index in 0..self.active.len() {
+            if self.active[index].owner == owner {
+                return Some(index);
+            }
+        }
+        None
+    }
+
+    pub fn expire(&mut self, tick: u32, waiting: &mut Vec<Job>) {
+        while !self.active.is_empty() {
+            if self.active[0].due > tick {
+                break;
+            }
+            let expired = self.active.remove(0);
+            waiting.push(expired.job);
+        }
+    }
+
+    pub fn disconnect(&mut self, owner: usize, waiting: &mut Vec<Job>) {
+        if let Some(index) = self.worker(owner) {
+            let lost = self.active.remove(index);
+            waiting.push(lost.job);
+        }
+    }
+}

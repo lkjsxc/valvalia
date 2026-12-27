@@ -1,0 +1,13 @@
+use std::antivalue::{Draft, Hole, Le};
+fn finish(out: &mut Draft, length: Hole<Le<u32>>) {
+    length.fill(out, Le(3u32));
+}
+fn main() {
+    let mut packet = Draft::new();
+    let mut other = Draft::new();
+    let (field, length) = packet.later::<Le<u32>>();
+    packet.place(field);
+    packet.write(b"abc");
+    finish(&mut packet, length);
+    assert_eq!(packet.finish().unwrap()[0], 3u8);
+}

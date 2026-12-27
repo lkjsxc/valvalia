@@ -1,0 +1,102 @@
+//! A live prefix has not yet accepted. Prefixes reaching the same state
+//! have the same continuation, so we store just their multiplicity.
+
+use crate::dispatch::{Outcome, Table};
+use crate::parse::Error;
+use crate::policy::Policy;
+
+pub struct Counts {
+    pub denominator: u64,
+    pub failures: u64,
+    pub attempts: Vec<Vec<u64>>,
+    pub totals: Vec<u64>,
+}
+
+impl Counts {
+    pub fn unequal(&self) -> bool {
+        self.totals.iter().any(|n| *n != self.totals[0])
+    }
+}
+
+fn sum(values: &[u64]) -> Result<u64, Error> {
+    values.iter().try_fold(0u64, |n: u64, x: &u64| n.checked_add(*x))
+        .ok_or(Error::Overflow)
+}
+
+fn add(values: &mut [u64], index: usize, n: u64) -> Result<(), Error> {
+    let old = values[index];
+    values[index] = old.checked_add(n).ok_or(Error::Overflow)?;
+    Ok(())
+}
+
+// powers[k] counts all ways to fill k independent positions.
+fn powers(rows: usize, attempts: usize) -> Result<Vec<u64>, Error> {
+    let mut ways = 1u64;
+    let mut values = vec![ways];
+    for _ in 0..attempts {
+        ways = ways.checked_mul(rows as u64).ok_or(Error::Overflow)?;
+        values.push(ways);
+    }
+    Ok(values)
+}
+
+struct Step {
+    live: Vec<u64>,
+    success: Vec<u64>,
+}
+
+fn advance<P: Policy>(
+    table: &Table,
+    rule: &P,
+    live: &[u64],
+    workers: usize,
+    suffix: u64,
+) -> Result<Step, Error> {
+    let mut next = vec![0u64; rule.states()];
+    let mut success = vec![0u64; workers];
+    for state in 0..live.len() {
+        let prefixes = live[state];
+        if prefixes == 0 {
+            continue;
+        }
+        for row in 0..table.len() {
+            match table.draw(row, state, rule) {
+                Outcome::Accepted(worker) => {
+                    // Each first acceptance represents every unused suffix.
+                    let weight = prefixes.checked_mul(suffix).ok_or(Error::Overflow)?;
+                    add(&mut success, worker, weight)?;
+                }
+                Outcome::Retry(dest) => {
+                    add(&mut next, dest, prefixes)?;
+                }
+            }
+        }
+    }
+    Ok(Step { live: next, success })
+}
+
+pub fn run<P: Policy>(
+    table: &Table,
+    rule: &P,
+    workers: usize,
+    budget: usize,
+) -> Result<Counts, Error> {
+    let ways = powers(table.len(), budget)?;
+    let denominator = ways[budget];
+    let mut live = vec![0u64; rule.states()];
+    live[rule.start()] = 1;
+
+    let mut attempts = Vec::new();
+    let mut totals = vec![0u64; workers];
+    for turn in 0..budget {
+        let suffix = ways[budget - turn - 1];
+        let step = advance(table, rule, &live, workers, suffix)?;
+        for worker in 0..workers {
+            add(&mut totals, worker, step.success[worker])?;
+        }
+        attempts.push(step.success);
+        live = step.live;
+    }
+    let failures = sum(&live)?;
+    Ok(Counts { denominator, failures, attempts, totals })
+}

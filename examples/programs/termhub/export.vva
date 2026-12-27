@@ -1,0 +1,46 @@
+// Encode a bounded, inclusive range in sequence order. Zero in the
+// continuation field denotes the end. No query state outlives a command.
+use super::{frame::Snapshot, history::History, sinks::Records, wire};
+
+const MAX: usize = 147456;
+
+struct Page {
+    bytes: Vec<u8>,
+    after: usize,
+    frames: usize,
+}
+
+impl Page {
+    fn append(&mut self, seq: usize, generation: usize, frame: &Snapshot) {
+        if self.bytes.len() + 25 + frame.text.len() > MAX { return; }
+        self.bytes.push(1);
+        self.bytes.extend_from_slice(&(seq as u64).to_le_bytes());
+        self.bytes.extend_from_slice(&(generation as u64).to_le_bytes());
+        self.bytes.extend_from_slice(&frame.consumed.to_le_bytes());
+        self.bytes.extend_from_slice(&(frame.text.len() as u32).to_le_bytes());
+        self.bytes.extend_from_slice(frame.text.as_bytes());
+        self.after = seq;
+        self.frames += 1;
+    }
+}
+
+pub fn range(name: &str, log: &History, first: usize, end: usize, out: &mut Records) -> Option<()> {
+    if first == 0 || first > end || end > log.count { return None; }
+    let mut p = Page { bytes: b"THR1".to_vec(), after: first - 1, frames: 0 };
+    let omitted = log.count - log.cold.len() - log.entries.len();
+    if first <= omitted {
+        p.after = end.min(omitted);
+        p.bytes.push(0);
+        p.bytes.extend_from_slice(&(first as u64).to_le_bytes());
+        p.bytes.extend_from_slice(&(p.after as u64).to_le_bytes());
+    }
+    while p.after < end && p.frames < 4 {
+        let seq = p.after + 1;
+        let (generation, frame) = log.retained(seq)?;
+        p.append(seq, generation, frame);
+        if p.after < seq { break; }
+    }
+    let next = if p.after == end { 0 } else { p.after + 1 };
+    wire::blob(out, &format!("range {} {} {}", name, first, next), &p.bytes);
+    Some(())
+}

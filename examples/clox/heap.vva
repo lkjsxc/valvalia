@@ -1,0 +1,213 @@
+//! Runtime objects form a graph. Only generational handles cross guest allocations.
+use std::arena::{Arena, Handle};
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Guest;
+pub type Key = Handle<Guest>;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Value { Nil, Bool(bool), Number(f64), Native, Object(Key) }
+
+impl Value {
+    pub fn falsey(self) -> bool { self == Value::Nil || self == Value::Bool(false) }
+    pub fn key(self) -> Key {
+        match self { Value::Object(k) => k, _ => unreachable!() }
+    }
+    fn mark(self, work: &mut Vec<Key>) {
+        if let Value::Object(key) = self { work.push(key); }
+    }
+}
+
+pub type Table = HashMap<usize, Value>;
+
+pub enum Object {
+    Text(String),
+    Closure(usize, Vec<Key>),
+    Class(usize, Table),
+    Instance(Key, Table),
+    Bound(Key, Key),
+    Upvalue(Cell),
+}
+
+// Only Cell can change an open slot to a closed value. The slot index counts
+// from the bottom of the value stack, so a Vec relocation needs no repair.
+pub sealed enum Cell { Open(usize, usize), Closed(Value) }
+
+impl Cell {
+    fn new(frame: usize, slot: usize) -> Cell { Cell::Open(frame, slot) }
+    fn matches(&self, frame: usize, slot: usize) -> bool {
+        match self {
+            Cell::Open(id, i) => *id == frame && *i == slot,
+            Cell::Closed(_) => false,
+        }
+    }
+    fn close(&mut self, frame: usize, first: usize, stack: &[Value]) -> bool {
+        let slot = match self {
+            Cell::Open(id, i) => {
+                if *id != frame || *i < first { return false; }
+                *i
+            }
+            Cell::Closed(_) => unreachable!(),
+        };
+        *self = Cell::Closed(stack[slot]);
+        true
+    }
+    fn read(&self, stack: &[Value]) -> Value {
+        match self { Cell::Open(_, i) => stack[*i], Cell::Closed(value) => *value }
+    }
+    fn write(&mut self, stack: &mut [Value], value: Value) {
+        match self { Cell::Open(_, i) => stack[*i] = value, Cell::Closed(v) => *v = value }
+    }
+    fn mark(&self, work: &mut Vec<Key>) {
+        if let Cell::Closed(value) = self { value.mark(work); }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Frame {
+    pub id: usize,
+    pub closure: Key,
+    pub function: usize,
+    pub ip: usize,
+    pub base: usize,
+}
+
+pub struct Heap {
+    objects: Arena<Object, Guest>,
+    live: Vec<Key>,
+    open: Vec<Key>,
+    threshold: usize,
+    stress: bool,
+    pub stack: Vec<Value>,
+    pub frames: Vec<Frame>,
+    pub globals: Table,
+}
+
+fn mark_table(table: &Table, work: &mut Vec<Key>) {
+    for (_, value) in table { value.mark(work); }
+}
+
+impl Heap {
+    pub fn new(stress: bool) -> Heap {
+        Heap {
+            objects: Arena::new(), live: Vec::new(), open: Vec::new(), threshold: 64, stress,
+            stack: Vec::new(), frames: Vec::new(), globals: Table::new(),
+        }
+    }
+    pub fn get(&self, key: Key) -> &Object { self.objects.get(&key).unwrap() }
+    pub fn edit(&mut self, key: Key) -> &mut Object { self.objects.get_mut(&key).unwrap() }
+    pub fn allocate(&mut self, object: Object) -> Key {
+        // Publish the new object as a temporary root before the next guest step.
+        let key = self.objects.insert(object);
+        self.live.push(key);
+        if self.stress || self.live.len() >= self.threshold {
+            self.collect(key);
+        }
+        key
+    }
+    fn collect(&mut self, newborn: Key) {
+        let mut work = vec![newborn];
+        for value in &self.stack { value.mark(&mut work); }
+        for frame in &self.frames { work.push(frame.closure); }
+        for cell in &self.open { work.push(*cell); }
+        mark_table(&self.globals, &mut work);
+        let mut marked = vec![false; self.objects.slot_count()];
+        while let Some(k) = work.pop() {
+            let object = self.get(k);
+            if marked[k.index()] { continue; }
+            marked[k.index()] = true;
+            match object {
+                Object::Text(_) => {}
+                Object::Closure(_, cells) => {
+                    for cell in cells { work.push(*cell); }
+                }
+                Object::Class(_, methods) => mark_table(methods, &mut work),
+                Object::Instance(class, fields) => {
+                    work.push(*class);
+                    mark_table(fields, &mut work);
+                }
+                Object::Bound(receiver, method) => {
+                    work.push(*receiver);
+                    work.push(*method);
+                }
+                Object::Upvalue(cell) => cell.mark(&mut work),
+            }
+        }
+        let mut i = 0usize;
+        while i < self.live.len() {
+            let k = self.live[i];
+            if marked[k.index()] { i += 1; }
+            else {
+                self.objects.remove(&k).unwrap();
+                self.live.swap_remove(i);
+            }
+        }
+        self.threshold = (self.live.len() * 2).max(64);
+    }
+    pub fn capture(&mut self, frame: usize, slot: usize) -> Key {
+        for key in &self.open {
+            if let Object::Upvalue(cell) = self.get(*key) {
+                if cell.matches(frame, slot) { return *key; }
+            }
+        }
+        let key = self.allocate(Object::Upvalue(Cell::new(frame, slot)));
+        self.open.push(key);
+        key
+    }
+    pub fn close(&mut self, frame: usize, first: usize) {
+        let mut i = 0usize;
+        while i < self.open.len() {
+            let key = self.open[i];
+            let closed = match self.objects.get_mut(&key).unwrap() {
+                Object::Upvalue(cell) => cell.close(frame, first, &self.stack),
+                _ => unreachable!(),
+            };
+            if closed { self.open.swap_remove(i); } else { i += 1; }
+        }
+    }
+    pub fn read(&self, key: Key) -> Value {
+        match self.get(key) {
+            Object::Upvalue(cell) => cell.read(&self.stack),
+            _ => unreachable!(),
+        }
+    }
+    pub fn write(&mut self, key: Key, value: Value) {
+        match self.objects.get_mut(&key).unwrap() {
+            Object::Upvalue(cell) => cell.write(&mut self.stack, value),
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn siblings_survive_slot_reuse() {
+    let mut h = Heap::new(true);
+    h.stack.push(Value::Number(1.0));
+    let first = h.capture(1, 0);
+    let second = h.capture(1, 0);
+    assert!(first == second);
+    h.write(first, Value::Number(2.0));
+    assert!(h.stack[0] == Value::Number(2.0));
+    let f = h.allocate(Object::Closure(0, vec![first]));
+    h.globals.insert(0, Value::Object(f));
+    h.close(1, 0);
+    h.stack[0] = Value::Nil;
+    let next = h.capture(2, 0);
+    assert!(next != first && h.read(next) == Value::Nil);
+    assert!(h.read(second) == Value::Number(2.0));
+    h.write(second, Value::Number(3.0));
+    assert!(h.read(first) == Value::Number(3.0));
+}
+
+#[test]
+fn sweep_unreachable_cycle() {
+    let mut h = Heap::new(true);
+    let k = h.allocate(Object::Class(0, Table::new()));
+    if let Object::Class(_, methods) = h.edit(k) { methods.insert(0, Value::Object(k)); }
+    h.allocate(Object::Text(String::new()));
+    assert!(!h.objects.contains(&k));
+    let reused = h.allocate(Object::Text(String::new()));
+    assert!(k.index() == reused.index() && k.generation() < reused.generation());
+    assert!(!h.objects.contains(&k));
+}

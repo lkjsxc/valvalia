@@ -1,0 +1,177 @@
+//! Decode one complete pair. All names point into the same input line.
+//! Resolve references once, before either counter starts.
+
+use crate::dispatch::Table;
+use crate::policy::{Decision, Machine, State};
+
+const MAX_STATES: usize = 8;
+const MAX_ROWS: usize = 16;
+const MAX_NAME: usize = 24;
+
+#[derive(Debug)]
+pub enum Error {
+    Header,
+    Attempts,
+    Side,
+    States,
+    Start,
+    Workers,
+    Labels,
+    Name,
+    Duplicate,
+    Rows,
+    Dimensions,
+    Offer,
+    Worker,
+    Label,
+    Transitions,
+    Action,
+    Target,
+    Overflow,
+}
+
+pub struct Pair<'a> {
+    pub attempts: usize,
+    pub search_right: bool,
+    pub workers: Vec<&'a str>,
+    pub labels: Vec<&'a str>,
+    pub left: Table,
+    pub right: Table,
+    pub policy: Machine,
+}
+
+fn number(s: &str) -> Option<usize> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse::<usize>().ok()
+}
+
+fn names(line: &str, excess: Error) -> Result<Vec<&str>, Error> {
+    let mut list: Vec<&str> = Vec::new();
+    for name in line.split_ascii_whitespace() {
+        if list.len() == 4 {
+            return Err(excess);
+        }
+        if name.len() > MAX_NAME {
+            return Err(Error::Name);
+        }
+        for b in name.bytes() {
+            if !b.is_ascii_alphanumeric() && b != b'_' {
+                return Err(Error::Name);
+            }
+        }
+        if list.contains(&name) {
+            return Err(Error::Duplicate);
+        }
+        list.push(name);
+    }
+    Ok(list)
+}
+
+fn lookup(list: &[&str], name: &str) -> Option<usize> {
+    list.iter().position(|item| *item == name)
+}
+
+fn table(line: &str, workers: &[&str], labels: &[&str]) -> Result<Table, Error> {
+    let mut rows = Table::new();
+    for token in line.split_ascii_whitespace() {
+        if rows.len() == MAX_ROWS {
+            return Err(Error::Rows);
+        }
+        if token == "-" {
+            rows.add_miss();
+        } else {
+            let (label, worker) = token.split_once(':').ok_or(Error::Offer)?;
+            let l = lookup(labels, label).ok_or(Error::Label)?;
+            let w = lookup(workers, worker).ok_or(Error::Worker)?;
+            rows.add_offer(l, w);
+        }
+    }
+    if rows.len() < 2 {
+        return Err(Error::Rows);
+    }
+    Ok(rows)
+}
+
+fn target(word: &str, states: usize) -> Result<usize, Error> {
+    let n = number(word).ok_or(Error::Target)?;
+    if n >= states {
+        return Err(Error::Target);
+    }
+    Ok(n)
+}
+
+fn transition(line: &str, labels: usize, states: usize) -> Result<State, Error> {
+    let mut fields = line.split_ascii_whitespace();
+    let first = fields.next().ok_or(Error::Transitions)?;
+    let miss = target(first, states)?;
+    let mut offers = Vec::new();
+    for _ in 0..labels {
+        let token = fields.next().ok_or(Error::Transitions)?;
+        let accept = match token.as_bytes()[0] {
+            b'A' => true,
+            b'D' => false,
+            _ => return Err(Error::Action),
+        };
+        // The tag was a single ASCII byte, so this cut is a UTF-8 boundary.
+        let next = target(&token[1..], states)?;
+        offers.push(Decision { accept, next });
+    }
+    if fields.next().is_some() {
+        return Err(Error::Transitions);
+    }
+    Ok(State { miss, offers })
+}
+
+pub fn pair(line: &str) -> Result<Pair, Error> {
+    let mut sections = line.split('|');
+    let header = sections.next().ok_or(Error::Header)?;
+    let mut fields = header.split_ascii_whitespace();
+    let attempts = number(fields.next().ok_or(Error::Header)?).ok_or(Error::Attempts)?;
+    if attempts == 0 || attempts > 6 {
+        return Err(Error::Attempts);
+    }
+    let search_right = match fields.next().ok_or(Error::Header)? {
+        "L" => false,
+        "R" => true,
+        _ => return Err(Error::Side),
+    };
+    let states = number(fields.next().ok_or(Error::Header)?).ok_or(Error::States)?;
+    if states == 0 || states > MAX_STATES {
+        return Err(Error::States);
+    }
+    let initial = number(fields.next().ok_or(Error::Header)?).ok_or(Error::Start)?;
+    if initial >= states {
+        return Err(Error::Start);
+    }
+    if fields.next().is_some() {
+        return Err(Error::Header);
+    }
+
+    let workers = names(sections.next().ok_or(Error::Workers)?, Error::Workers)?;
+    if workers.len() < 2 {
+        return Err(Error::Workers);
+    }
+    let labels = names(sections.next().ok_or(Error::Labels)?, Error::Labels)?;
+    if labels.is_empty() {
+        return Err(Error::Labels);
+    }
+    let left = table(sections.next().ok_or(Error::Rows)?, &workers, &labels)?;
+    let right = table(sections.next().ok_or(Error::Rows)?, &workers, &labels)?;
+    if left.len() != right.len() {
+        return Err(Error::Dimensions);
+    }
+
+    // Check even states that this pair of tables cannot reach.
+    let mut transitions = Vec::new();
+    for _ in 0..states {
+        let section = sections.next().ok_or(Error::Transitions)?;
+        transitions.push(transition(section, labels.len(), states)?);
+    }
+    if sections.next().is_some() {
+        return Err(Error::Transitions);
+    }
+    let policy = Machine { initial, transitions };
+    Ok(Pair { attempts, search_right, workers, labels, left, right, policy })
+}

@@ -1,0 +1,94 @@
+//! Partition changes relative to a common base. Missing and empty are
+//! distinct values. Comparing the two descendants resolves equal edits.
+use crate::answer::Answer;
+use crate::catalog::{self, Run};
+use crate::comparison::{self, Change, Comparison};
+use crate::fields::{self, Fields, Invalid, invalid};
+use crate::names;
+
+pub const LIMIT: usize = 114usize;
+
+struct Selection {
+    base: String,
+    left: String,
+    right: String,
+}
+
+fn id(fields: &mut Fields, key: &str) -> Result<String, Invalid> {
+    let field = fields.take(key).ok_or(invalid("missing", 0usize))?;
+    if !names::id(&field.text) { return Err(invalid("id", field.offset)); }
+    Ok(field.text)
+}
+
+fn parse(body: &[u8]) -> Result<Selection, Invalid> {
+    let text = match std::str::from_utf8(body) {
+        Ok(text) => text,
+        Err(_) => return Err(invalid("utf8", 0usize)),
+    };
+    let mut fields = fields::parse(text)?;
+    let base = id(&mut fields, "base")?;
+    let left = id(&mut fields, "left")?;
+    let right = id(&mut fields, "right")?;
+    fields.finish()?;
+    Ok(Selection { base, left, right })
+}
+
+fn changed(side: &Comparison, name: &str) -> bool {
+    for diff in &side.differences {
+        if diff.name == name {
+            return !matches!(diff.change, Change::Unchanged);
+        }
+    }
+    false
+}
+
+fn agree(left: &Run, right: &Run, name: &str) -> bool {
+    match (left.file(name), right.file(name)) {
+        (Some(a), Some(b)) => a.bytes == b.bytes,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn size(run: &Run, name: &str) -> String {
+    match run.file(name) {
+        Some(file) => file.bytes.len().to_string(),
+        None => "null".to_string(),
+    }
+}
+
+#[authority()]
+fn compare(base: &Run, left: &Run, right: &Run) -> String {
+    let (a, b) = par { comparison::compare(base, left), comparison::compare(base, right) };
+    let mut names = Vec::<String>::new();
+    for entry in &a.differences { names.push(entry.name.to_string()); }
+    for entry in &b.differences { names.push(entry.name.to_string()); }
+    names.sort();
+    let mut text = format!("{{\"base\":\"{}\",\"left\":\"{}\",\"right\":\"{}\",\"artifacts\":[",
+        base.id, left.id, right.id);
+    let mut comma = "";
+    let mut last = String::new();
+    for name in names {
+        if name == last { continue; }
+        let kind = match (changed(&a, &name), changed(&b, &name)) {
+            (false, false) => "unchanged",
+            (false, true) => "right",
+            (true, false) => "left",
+            (true, true) => if agree(left, right, &name) { "both" } else { "conflict" },
+        };
+        text.push_str(&format!("{comma}{{\"name\":\"{name}\",\"change\":\"{kind}\",\"base\":{},\"left\":{},\"right\":{}}}",
+            size(base, &name), size(left, &name), size(right, &name)));
+        comma = ",";
+        last = name;
+    }
+    text.push_str("]}");
+    text
+}
+
+pub fn respond(runs: &[Run], body: &[u8]) -> Answer {
+    let Ok(ids) = parse(body) else { return Answer::Error(400u16); };
+    let Some(base) = catalog::find(runs, &ids.base) else { return Answer::Error(404u16); };
+    let Some(left) = catalog::find(runs, &ids.left) else { return Answer::Error(404u16); };
+    let Some(right) = catalog::find(runs, &ids.right) else { return Answer::Error(404u16); };
+    Answer::Json(compare(base, left, right))
+}

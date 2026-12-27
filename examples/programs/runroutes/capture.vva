@@ -1,0 +1,13 @@
+//! Typed path parameters keep their source segments borrowed.
+pub trait Parameter<'a>: Sized {
+    #[authority()]
+    fn parse(segment: &'a str) -> Option<Self>;
+}
+
+#[authority()]
+pub fn read<'a, P: Parameter<'a>>(parts: &[&'a str], index: usize) -> Option<P> {
+    if index >= parts.len() {
+        return None;
+    }
+    P::parse(parts[index])
+}

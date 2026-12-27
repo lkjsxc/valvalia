@@ -1,0 +1,95 @@
+//! Can the replies from two separately deployed endpoints look like one switch?
+trait Requests {
+    fn quote(&mut self) -> u8;
+    fn buy(&mut self) -> u8;
+}
+
+fn session<R: Requests>(ops: &mut R, word: String) -> Vec<u8> {
+    let mut replies = vec![];
+    for i in 0..word.len() {
+        let price = if word.as_bytes()[i] == b'Q' { ops.quote() } else { ops.buy() };
+        replies.push(price);
+    }
+    replies
+}
+
+#[derive(Clone, Copy)]
+enum Order { Open, Quoted(u8), Sold }
+
+// A gap counts requests completed before that endpoint changes.
+fn replay(mut turn: suspend session, quote_gap: usize, buy_gap: usize) -> Vec<u8> {
+    let mut order = Order::Open;
+    let mut i = 0usize;
+    loop {
+        turn = match turn {
+            Requests::quote(k) => {
+                let price = match order {
+                    Order::Open => if i < quote_gap { 7 } else { 9 },
+                    Order::Quoted(p) => p,
+                    Order::Sold => 0,
+                };
+                if price != 0 { order = Order::Quoted(price); }
+                k.resume(price)
+            }
+            Requests::buy(k) => {
+                let price = match order {
+                    Order::Sold => 0,
+                    _ if i < buy_gap => 7,
+                    Order::Quoted(p) => p,
+                    Order::Open => 9,
+                };
+                order = Order::Sold;
+                k.resume(price)
+            }
+            Done(replies) => return replies,
+        };
+        i += 1;
+    }
+}
+
+fn check(out: &mut Stdout, name: &str, quote_first: bool) {
+    let mut cases = 0usize;
+    let mut failures = 0usize;
+    let mut shortest = "none".to_string();
+    // Grow the words a level at a time so the first failure has minimum length.
+    let mut words = vec![String::new()];
+    for length in 0..=4usize {
+        let mut next = vec![];
+        for word in words {
+            let start = suspend session(_, word.clone());
+            let mut together = vec![];
+            for gap in 0..=length {
+                together.push(replay(start.clone(), gap, gap));
+            }
+            for first in 0..=length {
+                for second in first..=length {
+                    let (quote_gap, buy_gap) = if quote_first { (first, second) } else { (second, first) };
+                    let live = replay(start.clone(), quote_gap, buy_gap);
+                    let mut matches = false;
+                    for gap in first..=second {
+                        if live == together[gap] { matches = true; }
+                    }
+                    let record = format!("\"{word}\" {first} {second} {live:?}");
+                    let verdict = if matches { "ok" } else { "fail" };
+                    out.write(format!("case {name} {record} {verdict}\n").as_bytes());
+                    cases += 1;
+                    if !matches {
+                        if failures == 0 { shortest = record; }
+                        failures += 1;
+                    }
+                }
+            }
+            if length < 4 {
+                next.push(format!("{word}Q"));
+                next.push(format!("{word}B"));
+            }
+        }
+        words = next;
+    }
+    out.write(format!("summary {name} {cases} {failures}\nshortest {name} {shortest}\n").as_bytes());
+}
+
+pub fn main(mut out: Stdout) {
+    check(&mut out, "buy-first", false);
+    check(&mut out, "quote-first", true);
+}

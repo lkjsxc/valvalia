@@ -1,0 +1,15 @@
+// Appended to the scratch crate only. The helper is deliberately
+// unbounded so the derived effect must pass through the call.
+struct Writer {
+    out: Stdout,
+}
+
+fn host_write(out: &mut Stdout, payload: &[u8]) {
+    out.write(payload);
+}
+
+impl events::Sink for Writer {
+    fn emit(&mut self, payload: Vec<u8>) {
+        host_write(&mut self.out, &payload);
+    }
+}

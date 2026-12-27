@@ -1,0 +1,30 @@
+use crate::names;
+use crate::fields::Invalid;
+use crate::fields;
+
+pub const MAX_BYTES: usize = 76usize;
+
+pub struct Pair {
+    pub left: String,
+    pub right: String,
+}
+
+fn read(fields: &mut fields::Fields, key: &str) -> Result<String, Invalid> {
+    let field = fields.take(key).ok_or(fields::invalid("missing-id", 0usize))?;
+    if !names::id(&field.text) {
+        return Err(fields::invalid("id", field.offset));
+    }
+    Ok(field.text)
+}
+
+pub fn parse(body: &[u8]) -> Result<Pair, Invalid> {
+    let text = match std::str::from_utf8(body) {
+        Ok(text) => text,
+        Err(_) => return Err(fields::invalid("body-utf8", 0usize)),
+    };
+    let mut values = fields::parse(text)?;
+    let left = read(&mut values, "left")?;
+    let right = read(&mut values, "right")?;
+    values.finish()?;
+    Ok(Pair { left, right })
+}

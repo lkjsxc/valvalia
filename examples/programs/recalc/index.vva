@@ -1,0 +1,69 @@
+//! Rebuild a bounded numeric index for one LOOKUP. Store source addresses
+//! so duplicate policy never depends on hash iteration order.
+use std::collections::HashMap;
+use crate::{address, csv, export, ranges};
+use crate::book::Book;
+use crate::expression::Value;
+use crate::ranges::Rect;
+use crate::reader::{Reader, fetch};
+
+#[derive(Clone, Copy)]
+pub enum Policy { First, Last, Unique }
+
+fn candidates<R: Reader<Value>>(source: &R, key: i64, rect: Rect) -> Result<Vec<usize>, Value> {
+    let mut index: HashMap<i64, Vec<usize>> = HashMap::new();
+    for row in 0..rect.height {
+        let id = rect.member(row * 2);
+        let value: Value = fetch(source, id);
+        let n = match value {
+            Value::Number(n) => n,
+            Value::Empty => continue,
+            Value::Text => return Err(Value::Type),
+            _ => return Err(Value::Dependency),
+        };
+        if let Some(rows) = index.get_mut(&n) {
+            rows.push(id);
+        } else {
+            index.insert(n, vec![id]);
+        }
+    }
+    Ok(index.remove(&key).unwrap_or(Vec::new()))
+}
+
+pub fn lookup<R: Reader<Value>>(source: &R, needle: Value, rect: Rect, policy: Policy) -> Value {
+    let Value::Number(key) = needle else { return needle };
+    let rows = match candidates(source, key, rect) {
+        Ok(rows) => rows,
+        Err(error) => return error,
+    };
+    if rows.is_empty() { return Value::Missing; }
+    let matched = match policy {
+        Policy::Unique if rows.len() != 1 => return Value::Duplicate,
+        Policy::Last => rows[rows.len() - 1],
+        _ => rows[0],
+    };
+    crate::evaluate::operand(source, matched + 1)
+}
+
+/// A trace shows candidate fields before numeric reference coercion.
+/// Validate every key before emitting any matches, as LOOKUP does.
+pub fn explain(book: &Book, needle: &str, table: &str, out: &mut String) -> Result<(), String> {
+    let n = needle.parse::<i64>().map_err(|_| String::from("KEY"))?;
+    let rect = ranges::parse(&book.labels, table).ok_or(String::from("RECT"))?;
+    if rect.width != 2 || rect.height > 128 { return Err(String::from("SHAPE")); }
+    let rows = candidates(book, n, rect).map_err(|error| export::displayed(book, rect.first, error))?;
+    for id in &rows {
+        let value: Value = fetch(book, *id + 1);
+        out.push_str("MATCH,");
+        out.push_str(&address::name(&book.labels, *id));
+        out.push(',');
+        out.push_str(&address::name(&book.labels, *id + 1));
+        out.push(',');
+        out.push_str(export::tag(value));
+        out.push(',');
+        csv::write(out, &export::displayed(book, *id + 1, value));
+        out.push('\n');
+    }
+    out.push_str(&format!("MATCHES,{}\n", rows.len()));
+    Ok(())
+}

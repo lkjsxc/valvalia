@@ -1,0 +1,6 @@
+case quote-first "QB" 0 2 [9, 7] fail
+case quote-first "QB" 0 1 [9, 9] ok
+case quote-first "QQBB" 1 1 [7, 7, 7, 0] ok
+case buy-first "QB" 0 2 [7, 7] ok
+case buy-first "BQQB" 0 1 [9, 0, 0, 0] ok
+case buy-first "" 0 0 [] ok

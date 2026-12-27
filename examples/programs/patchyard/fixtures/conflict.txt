@@ -1,0 +1,7 @@
+yard 3 2
+AB 11 11
+AC 11 11
+BC 01 10
+fix B11
+fix C11
+play

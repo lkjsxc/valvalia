@@ -1,0 +1,137 @@
+use std::arena::{Arena, Handle};
+use std::collections::VecDeque;
+use crate::graph::{Graph, bit};
+use crate::log::{Diagnostic, Log};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct AttemptKind;
+pub type Ticket = Handle<AttemptKind>;
+
+pub struct Attempt {
+    pub id: usize,
+    pub log: Log,
+    pub exit: Option<u8>,
+    pub failed_at: usize,
+    pub seen: bool,
+}
+
+impl Attempt {
+    fn new(id: usize) -> Attempt {
+        Attempt { id, log: Log::new(), exit: None, failed_at: 0, seen: false }
+    }
+}
+
+pub struct Registry {
+    attempts: Arena<Attempt, AttemptKind>,
+    current: Vec<Option<Ticket>>,
+    issued: Vec<Vec<usize>>,
+    pending: Vec<VecDeque<Ticket>>,
+    pub waiting: u32,
+    pub succeeded: u32,
+    pub late_lines: usize,
+    pub late_exits: usize,
+}
+
+impl Registry {
+    pub fn new(count: usize) -> Registry {
+        let mut issued = Vec::new();
+        let mut current = Vec::new();
+        let mut pending = Vec::new();
+        let mut waiting = 0u32;
+        for task in 0..count {
+            issued.push(Vec::new());
+            current.push(None);
+            pending.push(VecDeque::new());
+            waiting |= bit(task);
+        }
+        Registry {
+            attempts: Arena::new(),
+            current,
+            issued,
+            pending,
+            waiting,
+            succeeded: 0,
+            late_lines: 0,
+            late_exits: 0,
+        }
+    }
+
+    pub fn resolve(&self, ticket: Ticket) -> Option<&Attempt> {
+        self.attempts.get(&ticket)
+    }
+
+    pub fn active(&self, task: usize) -> Option<&Attempt> {
+        let ticket = self.current[task]?;
+        self.resolve(ticket)
+    }
+
+    pub fn start(&mut self, graph: &Graph, task: usize, id: usize, retry: bool)
+        -> Result<(), &'static str> {
+        if retry && !self.active(task).is_some_and(|a| a.failed_at != 0) {
+            return Err("retry_state");
+        }
+        if graph.tasks[task].needs & !self.succeeded != 0 {
+            return Err("prerequisites");
+        }
+        if self.issued[task].contains(&id) { return Err("reused_id"); }
+        // Only retire after all preconditions hold. A queued ticket can
+        // survive removal, but its generation cannot match a replacement.
+        if let Some(old) = self.current[task] {
+            self.attempts.remove(&old).unwrap();
+        }
+        let ticket = self.attempts.insert(Attempt::new(id));
+        self.issued[task].push(id);
+        self.current[task] = Some(ticket);
+        self.waiting &= !bit(task);
+        self.succeeded &= !bit(task);
+        Ok(())
+    }
+
+    fn running(&self, task: usize, id: usize) -> Option<Ticket> {
+        let ticket = self.current[task]?;
+        let attempt = self.resolve(ticket)?;
+        if attempt.id == id && attempt.exit.is_none() { Some(ticket) } else { None }
+    }
+
+    pub fn line(&mut self, task: usize, id: usize, records: &[Diagnostic], index: usize) {
+        if let Some(ticket) = self.running(task, id) {
+            let attempt = self.attempts.get_mut(&ticket).unwrap();
+            attempt.log.add(records, index);
+        } else {
+            self.late_lines += 1;
+        }
+    }
+
+    pub fn exit(&mut self, task: usize, id: usize, code: u8, event: usize) {
+        if let Some(ticket) = self.running(task, id) {
+            let attempt = self.attempts.get_mut(&ticket).unwrap();
+            attempt.exit = Some(code);
+            if code == 0 {
+                self.succeeded |= bit(task);
+            } else {
+                attempt.failed_at = event;
+                self.pending[task].push_back(ticket);
+            }
+        } else {
+            self.late_exits += 1;
+        }
+    }
+
+    // Each task can have at most one live failure. Discard stale and
+    // acknowledged queue heads lazily, never by comparing external IDs.
+    pub fn candidate(&mut self, task: usize) -> Option<Ticket> {
+        while let Some(&ticket) = self.pending[task].front() {
+            if let Some(attempt) = self.attempts.get(&ticket) {
+                if !attempt.seen { return Some(ticket); }
+            }
+            self.pending[task].pop_front();
+        }
+        None
+    }
+
+    pub fn acknowledge(&mut self, ticket: Ticket) -> usize {
+        let attempt = self.attempts.get_mut(&ticket).unwrap();
+        attempt.seen = true;
+        attempt.id
+    }
+}

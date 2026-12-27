@@ -1,0 +1,33 @@
+use crate::chunks::{Store, DOCUMENT};
+use crate::edits::Edit;
+use crate::errors::{Fault, syntax};
+use crate::index::Index;
+use crate::literal;
+use crate::search;
+
+// Freeze all matches before copying any replacement. Use the leftmost
+// non-overlapping subset. Size the expansion before allocating its edits.
+pub fn plan(index: &Index, store: &Store, words: &[&str]) -> Result<Vec<Edit>, Fault> {
+    if words.len() != 3 { return Err(syntax(0)); }
+    let pattern = literal::decode(words, 1)?;
+    let replacement = literal::decode(words, 2)?;
+    let filter = search::window(0, index.total.bytes);
+    let hits = search::find(index, store, &pattern, &filter)?;
+    let mut starts = Vec::new();
+    let mut from = 0;
+    for at in hits {
+        if at >= from {
+            starts.push(at);
+            from = at + pattern.len();
+        }
+    }
+    let kept = index.total.bytes - starts.len() * pattern.len();
+    let size = kept + starts.len() * replacement.len();
+    if size > DOCUMENT { return Err(Fault { reason: "size", at: size }); }
+    let mut changes = Vec::with_capacity(starts.len());
+    for start in starts {
+        let end = start + pattern.len();
+        changes.push(Edit { start, end, data: replacement.clone() });
+    }
+    Ok(changes)
+}

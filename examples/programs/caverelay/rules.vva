@@ -1,0 +1,56 @@
+// The tile is an immutable witness of what the order targets. A rejected
+// move can end somewhere else. The mutable overlay lives in the state.
+use crate::model::{Mission, Orders, State};
+use crate::orders::LAST;
+use crate::constraints::{allows, Plan};
+
+#[derive(Clone, Copy)]
+pub struct Intent<'a> {
+    pub order: usize,
+    pub cell: usize,
+    pub tile: &'a u8,
+}
+
+#[derive(Clone, Copy)]
+pub struct Pair<'a> {
+    pub a: Intent<'a>,
+    pub b: Intent<'a>,
+}
+
+pub trait Rule<'a> {
+    fn propose(m: &'a Mission, s: &State, order: usize) -> Option<Intent<'a>>;
+}
+
+pub fn generate<'a, R: Rule<'a>>(m: &'a Mission, s: &State) -> Vec<Intent<'a>> {
+    let mut list = Vec::new();
+    for order in 0..LAST + 1 {
+        if let Some(intent) = R::propose(m, s, order) {
+            list.push(intent);
+        }
+    }
+    list
+}
+
+pub fn pairs<'a, A: Rule<'a>, B: Rule<'a>>(
+    m: &'a Mission,
+    s: &State,
+    plan: &Plan,
+    depth: usize,
+) -> Vec<Pair<'a>> {
+    let left = generate::<A>(m, s);
+    let right = generate::<B>(m, s);
+    let mut list = Vec::new();
+    for a in &left {
+        for b in &right {
+            let pair = Pair { a: *a, b: *b };
+            if allows(plan, depth, orders(pair)) {
+                list.push(pair);
+            }
+        }
+    }
+    list
+}
+
+pub fn orders(pair: Pair<'_>) -> Orders {
+    Orders { a: pair.a.order, b: pair.b.order }
+}

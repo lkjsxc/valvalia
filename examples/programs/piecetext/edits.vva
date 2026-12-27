@@ -1,0 +1,75 @@
+use crate::chunks::{Store, DOCUMENT, POOL};
+use crate::errors::{Fault, syntax};
+use crate::index::{Index, Builder};
+use crate::literal;
+use crate::positions;
+use crate::protocol::number;
+
+pub struct Edit {
+    pub start: usize,
+    pub end: usize,
+    pub data: Vec<u8>,
+}
+
+pub fn parse(words: &[&str]) -> Result<Vec<Edit>, Fault> {
+    if words.len() < 4 || words.len() % 3 != 1 {
+        return Err(syntax(0));
+    }
+    if words[0] == "edit" && words.len() != 4 { return Err(syntax(0)); }
+    let mut items = Vec::new();
+    let mut i = 1;
+    while i < words.len() {
+        let start = number(words, i)?;
+        let end = number(words, i + 1)?;
+        let data = literal::decode(words, i + 2)?;
+        items.push(Edit { start, end, data });
+        i += 3;
+    }
+    items.sort_by_key(|item| item.start);
+    Ok(items)
+}
+
+// Check all pre-edit positions before touching any backing store. The final
+// size governs a simultaneous edit, even if an earlier insertion is large.
+pub fn validate(old: &Index, store: &Store, edits: &[Edit]) -> Result<(), Fault> {
+    let mut kept = old.total.bytes;
+    let mut added = 0;
+    let mut previous = 0;
+    let mut last_start = DOCUMENT + 1;
+    for edit in edits {
+        positions::boundary(old, store, edit.start)?;
+        positions::boundary(old, store, edit.end)?;
+        if edit.end < edit.start {
+            return Err(Fault { reason: "order", at: edit.end });
+        }
+        if edit.start < previous || edit.start == last_start {
+            return Err(Fault { reason: "overlap", at: edit.start });
+        }
+        previous = edit.end;
+        last_start = edit.start;
+        kept -= edit.end - edit.start;
+        added += edit.data.len();
+    }
+    if kept + added > DOCUMENT {
+        return Err(Fault { reason: "size", at: kept + added });
+    }
+    if store.retained + added > POOL {
+        return Err(Fault { reason: "pool", at: store.retained + added });
+    }
+    Ok(())
+}
+
+pub fn apply(old: &Index, store: &mut Store, edits: Vec<Edit>) -> Index {
+    let mut build = Builder::new();
+    let mut from = 0;
+    for edit in edits {
+        build.retain(store, old, from, edit.start);
+        from = edit.end;
+        if !edit.data.is_empty() {
+            let span = store.append(edit.data);
+            build.append(store, span);
+        }
+    }
+    build.retain(store, old, from, old.total.bytes);
+    build.finish()
+}

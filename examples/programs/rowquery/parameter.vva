@@ -1,0 +1,61 @@
+//! Positional input fields are separate from SQL tokens and from table cells.
+//! Parameter kinds are a prepare-time contract. NULL may replace a known kind.
+use crate::value::{self, Cell, NULL, INT, TEXT};
+use crate::error::{Error, fail};
+
+pub const FIRST: usize = 65;
+pub const MAX: usize = 16;
+
+pub struct Parameter {
+    pub kind: u8,
+    pub at: usize,
+}
+
+fn decode_text(s: &str, index: usize) -> Result<String, Error> {
+    let mut result = String::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            result.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('r') => result.push('\r'),
+            Some('n') => result.push('\n'),
+            Some('t') => result.push('\t'),
+            Some('\\') => result.push('\\'),
+            _ => return Err(fail("escape", index)),
+        }
+    }
+    Ok(result)
+}
+
+pub fn decode(field: &str, index: usize) -> Result<Cell, Error> {
+    if index == MAX { return Err(fail("parameters", index)); }
+    if field == "n" { return Ok(value::null()); }
+    if let Some(s) = field.strip_prefix('i') {
+        return value::parse_number(s, index);
+    }
+    if let Some(s) = field.strip_prefix('t') {
+        return Ok(value::text(decode_text(s, index)?));
+    }
+    Err(fail("parameter", index))
+}
+
+pub fn declare(params: &mut Vec<Parameter>, kind: u8, at: usize) -> Result<usize, Error> {
+    if params.len() == MAX { return Err(fail("parameters", at)); }
+    if kind != INT && kind != TEXT { return Err(fail("infer", at)); }
+    let slot = FIRST + params.len();
+    params.push(Parameter { kind, at });
+    Ok(slot)
+}
+
+pub fn check(params: &[Parameter], actual: &[Cell]) -> Result<(), Error> {
+    if actual.len() != params.len() { return Err(fail("arity", actual.len())); }
+    for i in 0..actual.len() {
+        if actual[i].kind != NULL && actual[i].kind != params[i].kind {
+            return Err(fail("parameter_type", params[i].at));
+        }
+    }
+    Ok(())
+}

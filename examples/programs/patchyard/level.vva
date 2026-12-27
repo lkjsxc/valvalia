@@ -1,0 +1,129 @@
+use crate::links::Yard;
+
+// Coordinates in the protocol are one letter and one or two decimal digits.
+pub fn panel(b: u8, panels: usize) -> Option<usize> {
+    if b < b'A' || (b - b'A') as usize >= panels {
+        return None;
+    }
+    Some((b - b'A') as usize)
+}
+
+pub fn digit(b: u8, width: usize) -> Option<usize> {
+    if b < b'1' || (b - b'0') as usize > width {
+        return None;
+    }
+    Some((b - b'0') as usize)
+}
+
+pub fn coordinate(yard: &Yard, text: &str) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 2 {
+        return None;
+    }
+    Some((panel(bytes[0], yard.panels)?, digit(bytes[1], yard.width)?))
+}
+
+pub fn placement(yard: &Yard, text: &str) -> Option<(usize, usize, usize)> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 3 {
+        return None;
+    }
+    let p = panel(bytes[0], yard.panels)?;
+    let c = digit(bytes[1], yard.width)? - 1;
+    let socket = if bytes[2] == b'0' { 0 } else { digit(bytes[2], yard.width)? };
+    Some((p, c, socket))
+}
+
+fn header(text: &str) -> Option<Yard> {
+    let mut parts = text.split_whitespace();
+    if parts.next()? != "yard" {
+        return None;
+    }
+    let panels = match parts.next()? {
+        "3" => 3usize,
+        "4" => 4usize,
+        _ => return None,
+    };
+    let width = match parts.next()? {
+        "2" => 2usize,
+        "3" => 3usize,
+        "4" => 4usize,
+        _ => return None,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(Yard::new(panels, width))
+}
+
+fn matrix(yard: &mut Yard, a: usize, b: usize, line: &str) -> bool {
+    let mut parts = line.split_whitespace();
+    let Some(label) = parts.next() else { return false };
+    let bytes = label.as_bytes();
+    if bytes.len() != 2 || panel(bytes[0], yard.panels) != Some(a)
+        || panel(bytes[1], yard.panels) != Some(b) {
+        return false;
+    }
+    for x in 1..=yard.width {
+        let Some(row) = parts.next() else { return false };
+        if row.len() != yard.width {
+            return false;
+        }
+        for y in 1..=yard.width {
+            match row.as_bytes()[y - 1] {
+                b'1' => yard.connect(a, x, b, y),
+                b'0' => {}
+                _ => return false,
+            }
+        }
+    }
+    parts.next().is_none()
+}
+
+pub struct Problem {
+    pub line: usize,
+    pub reason: &'static str,
+}
+
+fn fixed(yard: &mut Yard, line: &str) -> Result<(), &'static str> {
+    let mut parts = line.split_whitespace();
+    if parts.next() != Some("fix") {
+        return Err("fix");
+    }
+    let text = parts.next().ok_or("fix")?;
+    let (p, c, s) = placement(yard, text).ok_or("fix")?;
+    if s == 0 || parts.next().is_some() {
+        return Err("fix");
+    }
+    if yard.fixed[p][c] != 0 {
+        return Err("locked");
+    }
+    if !yard.legal(&yard.fixed, p, c, s) {
+        return Err("conflict");
+    }
+    yard.fixed[p][c] = s;
+    Ok(())
+}
+
+// The last line must be play. An inconsistent graph can still be a level.
+pub fn read(lines: &[String]) -> Result<Yard, Problem> {
+    let Some(mut yard) = header(&lines[0]) else {
+        return Err(Problem { line: 1, reason: "yard" });
+    };
+    let mut i = 1usize;
+    for a in 0..yard.panels {
+        for b in a + 1..yard.panels {
+            if i >= lines.len() || !matrix(&mut yard, a, b, &lines[i]) {
+                return Err(Problem { line: i + 1, reason: "matrix" });
+            }
+            i += 1;
+        }
+    }
+    while i + 1 < lines.len() {
+        if let Err(reason) = fixed(&mut yard, &lines[i]) {
+            return Err(Problem { line: i + 1, reason });
+        }
+        i += 1;
+    }
+    Ok(yard)
+}

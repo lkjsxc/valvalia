@@ -1,0 +1,169 @@
+use crate::error::{at, Fault};
+use crate::objects::{self, Entry};
+use crate::revision::History;
+use crate::{branches, diff, edit, lines, validate, wire};
+
+pub struct Conflict {
+    pub name: String,
+    pub left: Option<Entry>,
+    pub right: Option<Entry>,
+}
+
+pub struct Plan {
+    pub base: usize,
+    pub source: usize,
+    pub files: Vec<Entry>,
+    pub conflicts: Vec<Conflict>,
+}
+
+// IDs increase along both parent edges. Visit in reverse order and
+// use the newest shared ancestor to break criss-cross ties.
+fn ancestors(history: &History, tip: usize) -> Vec<bool> {
+    let mut seen = vec![false; history.revisions.len()];
+    seen[tip] = true;
+    let mut i = tip;
+    while i > 0 {
+        if seen[i] {
+            let row = &history.revisions[i];
+            seen[row.parent] = true;
+            if row.operation == "merge" || row.operation == "resolve" {
+                seen[row.source] = true;
+            }
+        }
+        i -= 1;
+    }
+    seen
+}
+
+fn common(history: &History, a: usize, b: usize) -> usize {
+    let left = ancestors(history, a);
+    let right = ancestors(history, b);
+    let mut i = a.min(b);
+    while i > 0 && !(left[i] && right[i]) { i -= 1; }
+    i
+}
+
+fn locate(files: &[Entry], name: &str) -> Option<Entry> {
+    for row in files {
+        if row.name.as_str() == name { return Some(row.clone()); }
+    }
+    None
+}
+
+fn same(a: &Option<Entry>, b: &Option<Entry>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => x.data.as_slice() == y.data.as_slice(),
+        (None, None) => true,
+        (Some(one), None) | (None, Some(one)) => false,
+    }
+}
+
+// Combine whole-line changes in base coordinates. Treat a common edit
+// once, and refuse any other overlapping ranges or coincident insertions.
+fn combine(base: &Entry, a: &Entry, b: &Entry) -> Result<Option<Entry>, Fault> {
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    let mut budget = lines::budget();
+    diff::change(base, a, &mut left, 64, &mut budget);
+    diff::change(base, b, &mut right, 64, &mut budget);
+    for change in right {
+        let mut duplicate = false;
+        for other in &left {
+            let x = change.offset;
+            let y = other.offset;
+            if x == y && change.before == other.before && change.after == other.after {
+                duplicate = true;
+            } else if x == y || (x < y + other.before.len() && y < x + change.before.len()) {
+                return Ok(None);
+            }
+        }
+        if !duplicate { left.push(change); }
+    }
+    let parent = vec![base.clone()];
+    let mut result = validate::apply(&parent, &left)?;
+    Ok(result.files.pop())
+}
+
+fn select(base: &Option<Entry>, a: &Option<Entry>, b: &Option<Entry>)
+    -> Result<(bool, Option<Entry>), Fault> {
+    if same(a, b) || same(base, b) { return Ok((true, a.clone())); }
+    if same(base, a) { return Ok((true, b.clone())); }
+    if let (Some(old), Some(x), Some(y)) = (base, a, b) {
+        if let Some(row) = combine(old, x, y)? {
+            return Ok((true, Some(row)));
+        }
+    }
+    Ok((false, None))
+}
+
+fn names(files: &[Entry], result: &mut Vec<String>) {
+    for row in files {
+        if !result.contains(&row.name) { result.push(row.name.clone()); }
+    }
+}
+
+pub fn plan(history: &History, head: &[String], dest: usize) -> Result<Plan, Fault> {
+    if head.len() != 6 || head[1] == head[4] { return Err(at("merge", 0)); }
+    let source = branches::tip(history, &head[4])?;
+    if wire::number(&head[5], 79, 0)? != source { return Err(at("stale-source", source)); }
+    let base = common(history, dest, source);
+    let old = &history.revisions[base].files;
+    let a = &history.revisions[dest].files;
+    let b = &history.revisions[source].files;
+    let mut paths = Vec::new();
+    names(old, &mut paths);
+    names(a, &mut paths);
+    names(b, &mut paths);
+    paths.sort();
+    let mut files = Vec::new();
+    let mut conflicts = Vec::new();
+    for name in paths {
+        let left = locate(a, &name);
+        let right = locate(b, &name);
+        let (ok, chosen) = select(&locate(old, &name), &left, &right)?;
+        if !ok {
+            conflicts.push(Conflict { name, left, right });
+        } else if let Some(row) = chosen {
+            files.push(row);
+        }
+    }
+    Ok(Plan { base, source, files, conflicts })
+}
+
+fn candidate(out: &mut Vec<u8>, row: &Option<Entry>) {
+    match row {
+        None => out.extend_from_slice(b"absent\n"),
+        Some(file) => {
+            out.extend_from_slice(format!("file {}\n", file.data.len()).as_bytes());
+            out.extend_from_slice(file.data.as_slice());
+        }
+    }
+}
+
+pub fn report(plan: &Plan) -> Vec<u8> {
+    let mut out = format!("conflicts {} {}\n", plan.base, plan.conflicts.len()).into_bytes();
+    for conflict in &plan.conflicts {
+        out.extend_from_slice(format!("{}\n", conflict.name).as_bytes());
+        candidate(&mut out, &conflict.left);
+        candidate(&mut out, &conflict.right);
+    }
+    out
+}
+
+pub fn resolve(mut plan: Plan, old: &[Entry], data: &[u8]) -> Result<Vec<edit::Edit>, Fault> {
+    let mut pos = 0usize;
+    for conflict in plan.conflicts {
+        let row = wire::fields(data, &mut pos)?;
+        if row.len() != 2 || row[0] != conflict.name { return Err(at("decision", pos)); }
+        let picked = if row[1] == "ours" { conflict.left }
+            else if row[1] == "theirs" { conflict.right }
+            else { return Err(at("choice", pos)); };
+        if let Some(file) = picked { plan.files.push(file); }
+    }
+    if pos != data.len() { return Err(at("tail", pos)); }
+    plan.files.sort_by(|x, y| x.name.cmp(&y.name));
+    objects::check(&plan.files)?;
+    let patch = diff::between(old, &plan.files)?;
+    if patch.is_empty() { return Ok(Vec::new()); }
+    edit::parse(&patch, 0)
+}

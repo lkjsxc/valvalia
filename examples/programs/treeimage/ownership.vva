@@ -1,0 +1,71 @@
+use crate::inodes::{Catalog, POOL, HOLE};
+use crate::error::{Error, error};
+
+// Physical sharing is legal only between versions of the same inode page.
+pub struct Owners {
+    pub counts: Vec<usize>,
+    pub identities: Vec<usize>,
+    pub pages: Vec<usize>,
+    pub last_root: Vec<usize>,
+}
+
+pub fn empty() -> Owners {
+    Owners {
+        counts: vec![0usize; POOL],
+        identities: vec![0usize; POOL],
+        pages: vec![0usize; POOL],
+        last_root: vec![0usize; POOL],
+    }
+}
+
+impl Owners {
+    pub fn bitmap(&self) -> Vec<u8> {
+        let mut bits = vec![0u8; 16];
+        for i in 0..POOL {
+            if self.counts[i] > 0 {
+                bits[i / 8] |= 1u8 << (i % 8);
+            }
+        }
+        bits
+    }
+
+    pub fn free(&self) -> Result<usize, Error> {
+        for i in 0..POOL {
+            if self.counts[i] == 0 {
+                return Ok(i);
+            }
+        }
+        Err(error("space", POOL))
+    }
+}
+
+#[authority()]
+pub fn collect(catalog: &Catalog) -> Result<Owners, Error> {
+    let mut owners = empty();
+    for r in 0..catalog.roots.len() {
+        let root = &catalog.roots[r];
+        for file in &root.files {
+            for page in 0..file.map.len() {
+                let slot = file.map[page];
+                if slot == HOLE {
+                    continue;
+                }
+                let p = slot as usize;
+                let at = file.offset + 16 + page;
+                if p >= POOL {
+                    return Err(error("pointer", at));
+                }
+                if owners.last_root[p] == r + 1 ||
+                    (owners.counts[p] > 0 &&
+                    (owners.identities[p] != file.id || owners.pages[p] != page)) {
+                    return Err(error("alias", at));
+                }
+                owners.counts[p] += 1;
+                owners.identities[p] = file.id;
+                owners.pages[p] = page;
+                owners.last_root[p] = r + 1;
+            }
+        }
+    }
+    Ok(owners)
+}

@@ -1,0 +1,67 @@
+//! Run the application matcher with a different descriptor payload.
+mod routes;
+mod segments;
+mod names;
+use routes::{Table, resolve, add};
+
+fn register(table: &mut Table<usize>, index: usize) {
+    let shape = match index {
+        0 => "/runs/{key}",
+        1 => "/runs/latest",
+        2 => "/runs/{key}/artifacts/{file}",
+        _ => "/runs/latest/report/{item}",
+    };
+    add(table, "GET", shape, index).unwrap();
+}
+
+fn probe(table: &Table<usize>, path: &str, output: &mut Stdout) {
+    let Some(hit) = resolve(table, "GET", path) else {
+        output.write(b"-\n");
+        return;
+    };
+    output.write(format!("{}", hit.route.id).as_bytes());
+    for i in 0usize..hit.captures.len() {
+        output.write(format!(" {}={}", hit.route.parameters[i], hit.captures[i]).as_bytes());
+    }
+    output.write(b"\n");
+}
+
+fn check(table: &mut Table<usize>, output: &mut Stdout) {
+    let saved = {
+        let request = String::from("runs/r7/artifacts/log");
+        let hit = resolve(table, "GET", &request).unwrap();
+        assert!(hit.captures[0] == "r7" && hit.captures[1] == "log");
+        hit.route
+    };
+    assert!(saved.id == 2usize);
+    assert!(add(table, "GET", "/runs/{other}", 5usize).is_err());
+    assert!(add(table, "GET", "/runs/latest", 6usize).is_err());
+    assert!(add(table, "GET", "/runs/{a}/{a}", 7usize).is_err());
+    assert!(add(table, "GET", "/runs/{a", 7usize).is_err());
+    assert!(add(table, "GET", "/runs//a", 7usize).is_err());
+    add(table, "POST", "/runs/{other}", 8usize).unwrap();
+    assert!(resolve(table, "POST", "runs/latest").unwrap().route.id == 8usize);
+    for path in ["runs/r7", "runs/latest", "runs/latest/artifacts/log",
+        "runs/latest/report/log", "runs/r7/report/log", "runs/r8/artifacts/café",
+        "runs", "other/r7", "runs/r8/", "runs//artifacts/name"] {
+        probe(table, path, output);
+    }
+}
+
+pub fn main(mut output: Stdout) {
+    for a in 0usize..4usize {
+        for b in 0usize..4usize {
+            for c in 0usize..4usize {
+                for d in 0usize..4usize {
+                    if a != b && a != c && a != d && b != c && b != d && c != d {
+                        let mut table = routes::empty::<usize>();
+                        for index in [a, b, c, d] {
+                            register(&mut table, index);
+                        }
+                        check(&mut table, &mut output);
+                    }
+                }
+            }
+        }
+    }
+}

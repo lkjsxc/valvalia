@@ -1,0 +1,50 @@
+use crate::pair::Pair;
+use crate::convert::Row;
+
+#[derive(Default)]
+pub struct Totals {
+    pub exact: usize,
+    pub changed: usize,
+    pub left_only: usize,
+    pub right_only: usize,
+    pub left_cents: i64,
+    pub right_cents: i64,
+}
+
+impl Totals {
+    pub fn include(&mut self, pair: &Pair, left: &[Row], right: &[Row]) {
+        match pair {
+            Pair::Exact(i, j) => {
+                self.exact += 1;
+                self.left_cents += left[*i].value.amount;
+                self.right_cents += right[*j].value.amount;
+            }
+            Pair::Changed(i, j) => {
+                self.changed += 1;
+                self.left_cents += left[*i].value.amount;
+                self.right_cents += right[*j].value.amount;
+            }
+            Pair::Left(i) => {
+                self.left_only += 1;
+                self.left_cents += left[*i].value.amount;
+            }
+            Pair::Right(j) => {
+                self.right_only += 1;
+                self.right_cents += right[*j].value.amount;
+            }
+        }
+    }
+
+    pub fn add(&mut self, other: &Totals) {
+        self.exact += other.exact;
+        self.changed += other.changed;
+        self.left_only += other.left_only;
+        self.right_only += other.right_only;
+        self.left_cents += other.left_cents;
+        self.right_cents += other.right_cents;
+    }
+
+    pub fn difference(&self) -> i64 {
+        self.right_cents - self.left_cents
+    }
+}

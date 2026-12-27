@@ -1,0 +1,102 @@
+//! Build the wire plan before inflation. Each pass is itself a packed
+//! image with independent padding and its own first-row predictor state.
+use crate::error::Error;
+use crate::raw::Layout;
+
+#[derive(Clone, Copy)]
+pub struct Pass {
+    pub number: usize,
+    pub x: usize,
+    pub y: usize,
+    pub dx: usize,
+    pub dy: usize,
+    pub layout: Layout,
+    pub start: usize,
+}
+
+pub struct Plan {
+    pub image: Layout,
+    pub passes: Vec<Pass>,
+    pub length: usize,
+}
+
+fn extent(n: usize, first: usize, step: usize) -> usize {
+    if n <= first { 0 } else { 1 + (n - 1 - first) / step }
+}
+
+impl Plan {
+    fn add(&mut self, number: usize, x: usize, y: usize, dx: usize, dy: usize)
+        -> Result<(), Error>
+    {
+        let image = self.image;
+        let w = extent(image.width, x, dx);
+        let h = extent(image.height, y, dy);
+        if w == 0 || h == 0 {
+            return Ok(());
+        }
+        let layout = Layout::source(w, h, image.kind, image.depth)?;
+        let start = self.length;
+        self.passes.push(Pass { number, x, y, dx, dy, layout, start });
+        self.length += layout.filtered;
+        Ok(())
+    }
+}
+
+pub fn plan(image: Layout, interlaced: bool) -> Result<Plan, Error> {
+    let mut plan = Plan { image, passes: Vec::new(), length: 0 };
+    if interlaced {
+        plan.add(1, 0, 0, 8, 8)?;
+        plan.add(2, 4, 0, 8, 8)?;
+        plan.add(3, 0, 4, 4, 8)?;
+        plan.add(4, 2, 0, 4, 4)?;
+        plan.add(5, 0, 2, 2, 4)?;
+        plan.add(6, 1, 0, 2, 2)?;
+        plan.add(7, 0, 1, 1, 2)?;
+    } else {
+        plan.add(0, 0, 0, 1, 1)?;
+    }
+    Ok(plan)
+}
+
+/// The consumer borrows the producer's two finished regions. Neither
+/// region needs to keep the row predictor or the compressed input alive.
+pub struct Bands<'a> {
+    pub top: &'a [u8],
+    pub bottom: &'a [u8],
+}
+
+pub trait Sink {
+    fn scatter(&mut self, pass: Pass, bands: Bands);
+}
+
+pub struct Canvas {
+    pub width: usize,
+    pub bytes: Vec<u8>,
+}
+
+impl Canvas {
+    fn copy(&mut self, pass: Pass, first: usize, band: &[u8]) {
+        let size = pass.layout.stride;
+        let pitch = pass.layout.width * size;
+        for y in 0..band.len() / pitch {
+            let row = pass.y + (first + y) * pass.dy;
+            let start = row * self.width * size;
+            if pass.dx == 1 {
+                self.bytes[start..start + pitch].copy_from_slice(&band[y*pitch..(y+1)*pitch]);
+            } else {
+                for x in 0..pass.layout.width {
+                    let at = start + (pass.x + x * pass.dx) * size;
+                    let src = y * pitch + x * size;
+                    self.bytes[at..at + size].copy_from_slice(&band[src..src + size]);
+                }
+            }
+        }
+    }
+}
+
+impl Sink for Canvas {
+    fn scatter(&mut self, pass: Pass, bands: Bands) {
+        self.copy(pass, 0, bands.top);
+        self.copy(pass, pass.layout.height / 2, bands.bottom);
+    }
+}

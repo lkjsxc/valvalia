@@ -1,0 +1,81 @@
+//! Snapshot all source text before translating even the first destination.
+use crate::address::{col, row, reference, sheet, shifted, HEIGHT, WIDTH};
+use crate::book::Book;
+use crate::ranges::{self, Rect};
+use crate::reader::{Reader, fetch};
+use crate::tokens;
+use crate::transactions::{self, Edit};
+
+struct Frozen {
+    area: Rect,
+    fields: Vec<String>,
+}
+
+impl Reader<String> for Frozen {
+    fn read(&self, id: usize) -> String {
+        let y = row(id) - row(self.area.first);
+        let x = col(id) - col(self.area.first);
+        self.fields[y * self.area.width + x].clone()
+    }
+}
+
+fn freeze<R: Reader<String>>(source: &R, area: Rect) -> Frozen {
+    let mut fields: Vec<String> = Vec::new();
+    for index in 0..area.len() {
+        fields.push(fetch(source, area.member(index)));
+    }
+    Frozen { area, fields }
+}
+
+/// Rewrite address tokens only. Whitespace, operators and literal spellings
+/// survive. A copied broken endpoint stays broken in subsequent copies.
+fn translate(book: &Book, text: String, from: usize, to: usize) -> Result<String, String> {
+    if !text.starts_with('=') { return Ok(text); }
+    let dx = col(to) as i64 - col(from) as i64;
+    let dy = row(to) as i64 - row(from) as i64;
+    let mut result = String::new();
+    let mut start = 0usize;
+    let tokens = match tokens::scan(&text) {
+        Ok(tokens) => tokens,
+        Err(error) => return Err(format!("TOKEN,{}", error.at)),
+    };
+    for token in &tokens {
+        if let Some(addr) = reference(&book.labels, token.text, sheet(from)) {
+            result.push_str(&text[start..token.at]);
+            result.push_str(&shifted(&book.labels, addr, dx, dy));
+            start = token.at + token.text.len();
+        }
+    }
+    result.push_str(&text[start..]);
+    Ok(result)
+}
+
+fn translate_area<R: Reader<String>>(
+    book: &Book,
+    source: &R,
+    area: Rect,
+    destination: Rect,
+) -> Result<Vec<Edit>, String> {
+    let mut edits: Vec<Edit> = Vec::new();
+    for index in 0..area.len() {
+        let from = area.member(index);
+        let to = destination.member(index);
+        let raw = translate(book, fetch(source, from), from, to)?;
+        edits.push(transactions::prepare(book, to, raw)?);
+    }
+    Ok(edits)
+}
+
+pub fn copy(book: &mut Book, args: &[String]) -> Result<(), String> {
+    transactions::version(book, &args[1])?;
+    let area = ranges::parse(&book.labels, &args[2]).ok_or(String::from("RECT"))?;
+    if area.len() > 128 { return Err(String::from("BATCH_SIZE")); }
+    let first = reference(&book.labels, &args[3], 0).ok_or(String::from("ADDRESS"))?.id;
+    if col(first) + area.width > WIDTH || row(first) + area.height > HEIGHT {
+        return Err(String::from("BOUNDS"));
+    }
+    let destination = Rect { first, width: area.width, height: area.height };
+    let frozen = freeze(book, area);
+    let edits = translate_area(book, &frozen, area, destination)?;
+    crate::history::commit(book, edits)
+}

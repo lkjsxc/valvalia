@@ -1,0 +1,216 @@
+//! Pratt parser. Emit postfix as soon as each operand pair is complete.
+use crate::tokens::{scan, LexError, Token};
+use crate::address::reference;
+use crate::expression::{Aggregate, Expression, Op, Value, literal};
+use crate::ranges::between;
+
+#[derive(Clone, Copy)]
+pub struct ParseError {
+    pub at: usize,
+    pub phase: &'static str,
+}
+
+impl From<LexError> for ParseError {
+    fn from(error: LexError) -> ParseError {
+        ParseError { at: error.at, phase: "TOKEN" }
+    }
+}
+
+fn invalid(at: usize) -> ParseError {
+    ParseError { at, phase: "PARSE" }
+}
+
+fn number(text: &str) -> Value {
+    match text.parse::<i64>() {
+        Ok(value) => Value::Number(value),
+        Err(_) => Value::Overflow,
+    }
+}
+
+fn power(text: &str) -> usize {
+    match text {
+        "<" | ">" | "=" => 1,
+        "+" | "-" => 2,
+        "*" | "/" => 3,
+        _ => 0,
+    }
+}
+
+struct Parser<'t, 'a> {
+    names: &'t crate::names::Names,
+    labels: &'t [String],
+    input: &'t [Token<'a>],
+    pos: usize,
+    page: usize,
+    code: Vec<Op>,
+}
+
+impl<'t, 'a> Parser<'t, 'a> {
+    fn take(&mut self) -> Result<Token<'a>, ParseError> {
+        let token = self.input[self.pos];
+        if token.text.is_empty() { return Err(invalid(token.at)); }
+        self.pos += 1;
+        Ok(token)
+    }
+
+    fn expect(&mut self, text: &str) -> Result<(), ParseError> {
+        let token = self.take()?;
+        if token.text != text { return Err(invalid(token.at)); }
+        Ok(())
+    }
+
+    fn fold(&mut self, kind: Aggregate) -> Result<(), ParseError> {
+        self.expect("(")?;
+        let a = self.take()?;
+        if let Some(word) = a.text.strip_prefix('@') {
+            self.expect(")")?;
+            if !crate::names::valid(word) { return Err(invalid(a.at)); }
+            match self.names.resolve(self.labels, self.page, word).map_err(|_| invalid(a.at))? {
+                Some(rect) => self.code.push(Op::Fold(kind, rect)),
+                None => self.code.push(Op::Literal(Value::Reference)),
+            }
+            return Ok(());
+        }
+        self.expect(":")?;
+        let b = self.take()?;
+        self.expect(")")?;
+        if let Some(rect) = self.rectangle(a, b)? {
+            self.code.push(Op::Fold(kind, rect));
+        } else {
+            self.code.push(Op::Literal(Value::Reference));
+        }
+        Ok(())
+    }
+
+    fn rectangle(&self, a: Token<'a>, b: Token<'a>) -> Result<Option<crate::ranges::Rect>, ParseError> {
+        let first = reference(self.labels, a.text, self.page);
+        let page = match first {
+            Some(addr) => crate::address::sheet(addr.id),
+            None if a.text == "#REF!" => self.page,
+            None => return Err(invalid(a.at)),
+        };
+        let last = reference(self.labels, b.text, page);
+        if last.is_none() && b.text != "#REF!" { return Err(invalid(b.at)); }
+        if first.is_none() || last.is_none() {
+            return Ok(None);
+        }
+        let rect = between(first.unwrap().id, last.unwrap().id).ok_or(invalid(b.at))?;
+        Ok(Some(rect))
+    }
+
+    fn lookup(&mut self, depth: usize) -> Result<(), ParseError> {
+        self.expect("(")?;
+        self.expr(1, depth + 1)?;
+        self.expect(",")?;
+        let a = self.take()?;
+        self.expect(":")?;
+        let b = self.take()?;
+        self.expect(",")?;
+        let policy = self.take()?;
+        let mode = match policy.text {
+            "FIRST" => crate::index::Policy::First,
+            "LAST" => crate::index::Policy::Last,
+            "UNIQUE" => crate::index::Policy::Unique,
+            _ => return Err(invalid(policy.at)),
+        };
+        self.expect(")")?;
+        let Some(rect) = self.rectangle(a, b)? else {
+            self.code.push(Op::BrokenLookup);
+            return Ok(());
+        };
+        if rect.width != 2 || rect.height > 128 { return Err(invalid(b.at)); }
+        self.code.push(Op::Lookup(rect, mode));
+        Ok(())
+    }
+
+    fn conditional(&mut self, fallback: bool, depth: usize) -> Result<(), ParseError> {
+        self.expect("(")?;
+        self.expr(1, depth + 1)?;
+        self.expect(",")?;
+        let branch = self.code.len();
+        self.code.push(Op::Skip(0));
+        self.expr(1, depth + 1)?;
+        if fallback {
+            let end = self.code.len();
+            self.code[branch] = Op::Recover(end);
+        } else {
+            self.expect(",")?;
+            let skip = self.code.len();
+            self.code.push(Op::Skip(0));
+            self.expr(1, depth + 1)?;
+            let end = self.code.len();
+            self.code[branch] = Op::Choose(skip + 1, end);
+            self.code[skip] = Op::Skip(end);
+        }
+        self.expect(")")
+    }
+
+    fn expr(&mut self, floor: usize, depth: usize) -> Result<(), ParseError> {
+        let head = self.take()?;
+        if depth > 24 { return Err(invalid(head.at)); }
+        match head.text {
+            "(" => {
+                self.expr(1, depth + 1)?;
+                self.expect(")")?;
+            }
+            "-" => {
+                let next = self.input[self.pos];
+                if next.text.as_bytes().first().is_some_and(|b| b.is_ascii_digit()) {
+                    self.pos += 1;
+                    let signed = format!("-{}", next.text);
+                    self.code.push(Op::Literal(number(&signed)));
+                } else {
+                    self.expr(5, depth + 1)?;
+                    self.code.push(Op::Negate);
+                }
+            }
+            "#REF!" => self.code.push(Op::Literal(Value::Reference)),
+            "SUM" => self.fold(Aggregate::Sum)?,
+            "MIN" => self.fold(Aggregate::Min)?,
+            "MAX" => self.fold(Aggregate::Max)?,
+            "LOOKUP" => self.lookup(depth)?,
+            "IF" => self.conditional(false, depth)?,
+            "IFERROR" => self.conditional(true, depth)?,
+            "CLAMP" => {
+                self.expect("(")?;
+                self.expr(1, depth + 1)?;
+                self.expect(")")?;
+                self.code.push(Op::Clamp);
+            }
+            word => {
+                if word.as_bytes()[0].is_ascii_digit() {
+                    self.code.push(Op::Literal(number(word)));
+                } else {
+                    let addr = reference(self.labels, word, self.page).ok_or(invalid(head.at))?;
+                    self.code.push(Op::Read(addr.id));
+                }
+            }
+        }
+        loop {
+            let op = self.input[self.pos];
+            let priority = power(op.text);
+            if priority < floor { break; }
+            self.pos += 1;
+            self.expr(priority + 1, depth + 1)?;
+            self.code.push(Op::Binary(op.text.as_bytes()[0]));
+        }
+        Ok(())
+    }
+}
+
+pub fn compile(names: &crate::names::Names, labels: &[String], text: &str, page: usize) -> Result<Expression, ParseError> {
+    if text.is_empty() { return Ok(literal(Value::Empty)); }
+    if !text.starts_with('=') {
+        let digits = text.strip_prefix('-').unwrap_or(text);
+        if !digits.is_empty() && digits.as_bytes().iter().all(|b| b.is_ascii_digit()) {
+            return Ok(literal(number(text)));
+        }
+        return Ok(literal(Value::Text));
+    }
+    let input = scan(text)?;
+    let mut parser = Parser { names, labels, input: &input, pos: 0, page, code: Vec::new() };
+    parser.expr(1, 0)?;
+    let end = input[parser.pos];
+    if !end.text.is_empty() { return Err(invalid(end.at)); }
+    Ok(Expression { code: parser.code })
+}

@@ -1,0 +1,61 @@
+use crate::graph::{Circuit, Wire};
+use crate::parse::{Error, Op};
+
+// Every unscheduled node has an unscheduled operand. Follow one such
+// operand until a repetition, then omit the stem and reverse the loop
+// to show edges in signal-flow order.
+fn cycle(c: &Circuit, pending: &[usize], start: Wire) -> Error {
+    let mut path: Vec<Wire> = Vec::new();
+    let mut at = start;
+    loop {
+        let node = c.node(at);
+        for (i, &seen) in path.iter().enumerate() {
+            if seen == at {
+                let mut reason = format!("cycle {}", node.name);
+                for j in (i..path.len()).rev() {
+                    reason.push_str(&format!(" -> {}", c.node(path[j]).name));
+                }
+                return Error { line: node.line, reason };
+            }
+        }
+        path.push(at);
+        for &source in &c.sources[node.slot] {
+            if pending[c.node(source).slot] > 0 {
+                at = source;
+                break;
+            }
+        }
+    }
+}
+
+pub fn order(c: &Circuit) -> Result<Vec<Wire>, Error> {
+    let mut pending = Vec::new();
+    let mut ready = Vec::new();
+    for &wire in &c.wires {
+        let node = c.node(wire);
+        let degree = if node.op == Op::Reg { 0 } else { c.sources[node.slot].len() };
+        pending.push(degree);
+        if degree == 0 { ready.push(wire); }
+    }
+
+    // Use the result prefix as a queue. A repeated operand contributes
+    // two edges to both the degree and the fan-out traversal.
+    let mut head = 0usize;
+    while head < ready.len() {
+        let from = c.node(ready[head]).slot;
+        head += 1;
+        for &wire in &c.users[from] {
+            let node = c.node(wire);
+            if node.op != Op::Reg {
+                pending[node.slot] -= 1;
+                if pending[node.slot] == 0 { ready.push(wire); }
+            }
+        }
+    }
+    for &wire in &c.wires {
+        if pending[c.node(wire).slot] > 0 {
+            return Err(cycle(c, &pending, wire));
+        }
+    }
+    Ok(ready)
+}

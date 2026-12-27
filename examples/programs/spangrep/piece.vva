@@ -1,0 +1,114 @@
+// Piece Text accepts basenames and a single snapshot batch. Build the
+// command privately: no filename or prefix on any input failure.
+use crate::cursor::{self, Cursor};
+use crate::diagnostics::{Fault, fault};
+use crate::many;
+use crate::rules;
+use crate::snapshot::{self, Source};
+use crate::winners::Range;
+
+const DOCUMENT: usize = 65536;
+const INSERTED: usize = 131072;
+const SCRIPT: usize = 1048576;
+const HEX: &[u8] = b"0123456789abcdef";
+
+pub struct Batch {
+    command: Vec<u8>,
+    inserted: usize,
+    removed: usize,
+}
+
+fn inside_break(data: &[u8], at: usize) -> bool {
+    at > 0 && at < data.len() && data[at - 1] == 13 && data[at] == 10
+}
+
+impl Batch {
+    pub fn add(&mut self, data: &[u8], hit: Range, replacement: &[u8]) -> Result<(), Fault> {
+        if inside_break(data, hit.start) {
+            return Err(fault("crlf", hit.start));
+        }
+        if inside_break(data, hit.end) {
+            return Err(fault("crlf", hit.end));
+        }
+        if replacement.len() > INSERTED - self.inserted {
+            return Err(fault("inserted", INSERTED));
+        }
+        self.inserted += replacement.len();
+        self.removed += hit.end - hit.start;
+        if self.command.is_empty() {
+            self.command.extend_from_slice(b"batch");
+        }
+        let prefix = format!(" {} {} x", hit.start, hit.end);
+        if self.command.len() + prefix.len() + 2 * replacement.len() > SCRIPT {
+            return Err(fault("script", SCRIPT));
+        }
+        self.command.extend_from_slice(prefix.as_bytes());
+        for byte in replacement {
+            if *byte > 127 {
+                return Err(fault("replacement-ascii", hit.start));
+            }
+            self.command.push(HEX[(*byte / 16) as usize]);
+            self.command.push(HEX[(*byte % 16) as usize]);
+        }
+        Ok(())
+    }
+
+    fn finish(self, file: &Source, name: &[u8]) -> Result<Vec<u8>, Fault> {
+        if file.bytes.len() - self.removed + self.inserted > DOCUMENT {
+            return Err(fault("result", DOCUMENT));
+        }
+        if name.len() + 2 + self.command.len() > SCRIPT {
+            return Err(fault("script", SCRIPT));
+        }
+        let mut script = name.to_vec();
+        script.push(10);
+        if !self.command.is_empty() {
+            script.extend_from_slice(&self.command);
+            script.push(10);
+        }
+        Ok(script)
+    }
+}
+
+fn load(dir: &mut ReadDirectory, name: Vec<u8>) -> Result<Source, Fault> {
+    if name.is_empty() || &name[..] == b"." || &name[..] == b".." {
+        return Err(fault("basename", 0));
+    }
+    for i in 0..name.len() {
+        if name[i] == 0 || name[i] == 13 || name[i] == b'/' {
+            return Err(fault("basename", i));
+        }
+    }
+    let path = match std::str::from_utf8(&name) {
+        Ok(path) => path,
+        Err(_) => return Err(fault("basename", 0)),
+    };
+    let mut file = match dir.open(path) {
+        Ok(file) => file,
+        Err(_) => return Err(fault("open", 0)),
+    };
+    let bytes = snapshot::read(&mut file, DOCUMENT)?;
+    Ok(Source { name, bytes })
+}
+
+pub fn send<C: Cursor<u8>>(root: &mut ReadDirectory, src: &mut C, out: &mut Stdout) -> Result<(), Fault> {
+    let name = cursor::field(src, snapshot::PATH)?;
+    let plan = rules::read(src, true)?;
+    let file = load(root, name)?;
+    let script = prepare(&plan, &file, &file.name)?;
+    out.write(&script);
+    Ok(())
+}
+
+pub fn prepare(
+    plan: &rules::Plan,
+    file: &Source,
+    name: &[u8],
+) -> Result<Vec<u8>, Fault> {
+    if file.bytes.len() > DOCUMENT {
+        return Err(fault("bytes", DOCUMENT));
+    }
+    let mut pending = Batch { command: Vec::new(), inserted: 0, removed: 0 };
+    many::search(many::Delivery::Edit(&mut pending), plan, file)?;
+    pending.finish(file, name)
+}

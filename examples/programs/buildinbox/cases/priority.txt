@@ -1,0 +1,31 @@
+A 1
+B 20
+R 2
+one 1 A R
+two 1 A R
+three 1 B
+--
+start B 1
+start A 1
+start R 1
+exit B 1 2
+exit A 1 2
+inspect
+exit R 1 0
+next
+next
+start A 2
+exit A 2 1
+retry A 3
+next
+line A 3 main 1 1 X a  b
+line A 3 main 1 1 X a b
+line A 3 main 1 1 Y a b
+line A 3 main 1 2 X a b
+line A 3 main 2 1 X a b
+line A 3 header 1 1 X a b
+exit A 3 8
+exit A 3 0
+line A 3 main 1 1 X a b
+next
+inspect

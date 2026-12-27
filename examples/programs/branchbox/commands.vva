@@ -1,0 +1,179 @@
+//! Bounded LF records. Each command runs as soon as its line arrives.
+use crate::archive::export;
+use crate::blocks::Value;
+use crate::compare::hex;
+use crate::merge::History;
+use crate::scan::valid_name;
+use crate::snapshot::{Snapshot, lookup};
+
+const MAX_LINE: usize = 106;
+const MAX_COMMANDS: usize = 64;
+
+enum Side {
+    Base,
+    Left,
+    Right,
+    Merged,
+}
+
+enum Command {
+    List,
+    Preview(Side, String),
+    Choose(Side, String),
+    Undo,
+    Export,
+}
+
+fn digit(b: u8) -> Option<u8> {
+    if b >= b'0' && b <= b'9' {
+        return Some(b - b'0');
+    }
+    if b >= b'a' && b <= b'f' {
+        return Some(b - b'a' + 10);
+    }
+    None
+}
+
+fn decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let mut raw = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let high = digit(bytes[i])?;
+        let low = digit(bytes[i + 1])?;
+        raw.push(high * 16 + low);
+        i += 2;
+    }
+    if !valid_name(&raw) {
+        return None;
+    }
+    String::from_utf8(raw).ok()
+}
+
+fn parse(line: &[u8]) -> Option<Command> {
+    let text = std::str::from_utf8(line).ok()?;
+    match text {
+        "list" => Some(Command::List),
+        "undo" => Some(Command::Undo),
+        "export" => Some(Command::Export),
+        _ => {
+            let (verb, args) = text.split_once(' ')?;
+            let (source, path) = args.split_once(' ')?;
+            let side = match source {
+                "B" => Side::Base,
+                "L" => Side::Left,
+                "R" => Side::Right,
+                "M" if verb == "preview" => Side::Merged,
+                _ => return None,
+            };
+            let name = decode(path)?;
+            match verb {
+                "preview" => Some(Command::Preview(side, name)),
+                "choose" => Some(Command::Choose(side, name)),
+                _ => None,
+            }
+        }
+    }
+}
+
+fn read_side<S: Snapshot>(side: Side, name: &str, base: &S, left: &S, right: &S,
+                          history: &History) -> Value {
+    match side {
+        Side::Base => lookup(base, name),
+        Side::Left => lookup(left, name),
+        Side::Right => lookup(right, name),
+        Side::Merged => lookup(history.current(), name),
+    }
+}
+
+fn frame(out: &mut Stdout, tag: &str, bytes: &[u8]) {
+    out.write(format!("{tag} {}\n", bytes.len()).as_bytes());
+    out.write(bytes);
+}
+
+fn acknowledge(out: &mut Stdout, changed: bool) {
+    if changed {
+        out.write(b"ok\n");
+    } else {
+        out.write(b"unchanged\n");
+    }
+}
+
+fn execute<S: Snapshot>(cmd: Command, base: &S, left: &S, right: &S,
+                        history: &mut History, out: &mut Stdout) {
+    match cmd {
+        Command::List => {
+            let paths = &history.current().pending;
+            out.write(format!("pending {}\n", paths.len()).as_bytes());
+            for path in paths {
+                out.write(format!("{}\n", hex(path)).as_bytes());
+            }
+        }
+        Command::Preview(side, name) => {
+            if matches!(side, Side::Merged) && history.current().unresolved(&name) {
+                out.write(b"conflict\n");
+                return;
+            }
+            if let Some(file) = read_side(side, &name, base, left, right, history) {
+                let mut bytes = Vec::new();
+                file.append(&mut bytes);
+                frame(out, "bytes", &bytes);
+            } else {
+                out.write(b"missing\n");
+            }
+        }
+        Command::Choose(side, name) => {
+            let choice = read_side(side, &name, base, left, right, history);
+            acknowledge(out, history.choose(&name, choice));
+        }
+        Command::Undo => acknowledge(out, history.undo()),
+        Command::Export => {
+            match export(history.current()) {
+                Ok(bytes) => frame(out, "archive", &bytes),
+                Err(error) => out.write(format!("unresolved {}\n", error.count).as_bytes()),
+            }
+        }
+    }
+}
+
+pub fn run<S: Snapshot>(base: &S, left: &S, right: &S, history: &mut History,
+                       input: &mut Stdin, out: &mut Stdout) {
+    let mut buffer = [0u8; 256];
+    let mut line = Vec::new();
+    let mut count = 0usize;
+    loop {
+        let Ok(used) = input.read(&mut buffer) else {
+            out.write(b"reject input\n");
+            return;
+        };
+        if used == 0 {
+            if !line.is_empty() {
+                out.write(b"reject command\n");
+            }
+            return;
+        }
+        for &byte in &buffer[..used] {
+            if count == MAX_COMMANDS {
+                out.write(b"reject limit\n");
+                return;
+            }
+            if byte == b'\n' {
+                let Some(cmd) = parse(&line) else {
+                    out.write(b"reject command\n");
+                    return;
+                };
+                execute(cmd, base, left, right, history, out);
+                count += 1;
+                line.clear();
+            } else if line.len() == MAX_LINE {
+                out.write(b"reject command\n");
+                return;
+            } else {
+                line.push(byte);
+            }
+        }
+    }
+}

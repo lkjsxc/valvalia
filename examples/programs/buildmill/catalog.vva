@@ -1,0 +1,61 @@
+// Write the Run Routes snapshot in a new private root. Publish catalog.tsv
+// only after every declared artifact has been copied and synced.
+use crate::error::{Fault, fault};
+
+const LIMIT: usize = 262144;
+
+pub struct Catalog {
+    text: String,
+    total: usize,
+}
+
+pub fn start() -> Catalog {
+    Catalog { text: String::new(), total: 0 }
+}
+
+fn write(dir: &mut Directory, name: &str, bytes: &[u8]) -> Result<(), Fault> {
+    let mut file = dir.create_new(name).map_err(|_| fault("catalog-create", 0))?;
+    file.write_all(bytes).map_err(|_| fault("catalog-write", 0))?;
+    file.sync().map_err(|_| fault("catalog-sync", 0))
+}
+
+impl Catalog {
+    pub fn add(&mut self, root: &mut Directory, work: &mut Directory,
+               index: usize, success: bool) -> Result<(), Fault> {
+        let name = format!("r{}", index);
+        root.create_directory(name.as_str()).map_err(|_| fault("run-create", index))?;
+        let mut run = root.open_directory(name.as_str()).map_err(|_| fault("run-open", index))?;
+        let status = if success { "success" } else { "failure" };
+        self.text.push_str(format!("{}\tmill\t{}\t{}", name, index, status).as_str());
+        if success {
+            let (id, lease) = crate::retention::pin(work)?;
+            let path = format!("files{}", id);
+            let mut dir = work.open_directory(path.as_str()).map_err(|_| fault("files", index))?;
+            let mut names = dir.list().map_err(|_| fault("list", index))?;
+            if names.len() > 16 { return Err(fault("catalog-count", index)); }
+            names.sort();
+            for raw in names {
+                let leaf = String::from_utf8(raw).map_err(|_| fault("leaf", index))?;
+                if !crate::manifest::component(leaf.as_str()) { return Err(fault("leaf", index)); }
+                let bytes = crate::cache::read(&mut dir, leaf.as_str(), crate::recipe::LIMIT)
+                    .ok_or(fault("artifact", index))?;
+                self.total += bytes.len();
+                self.text.push_str(format!("\t{}:{}", leaf, bytes.len()).as_str());
+                if self.total + self.text.len() >= LIMIT { return Err(fault("catalog-size", index)); }
+                write(&mut run, leaf.as_str(), &bytes)?;
+            }
+            drop(lease);
+        }
+        run.sync().map_err(|_| fault("run-sync", index))?;
+        self.text.push_str("\n");
+        Ok(())
+    }
+
+    pub fn commit(self, root: &mut Directory) -> Result<(), Fault> {
+        if self.total + self.text.len() > LIMIT { return Err(fault("catalog-size", 0)); }
+        root.sync().map_err(|_| fault("catalog-sync", 0))?;
+        write(root, "staging", self.text.as_bytes())?;
+        root.rename_new("staging", "catalog.tsv").map_err(|_| fault("catalog-rename", 0))?;
+        root.sync().map_err(|_| fault("catalog-sync", 0))
+    }
+}

@@ -1,0 +1,78 @@
+use crate::analysis::possible;
+use crate::links::{Board, Yard};
+
+pub struct Edit {
+    pub panel: usize,
+    pub channel: usize,
+    pub socket: usize,
+    pub after: Board,
+}
+
+pub struct History {
+    pub edits: Vec<Edit>,
+    pub active: usize,
+}
+
+impl History {
+    pub fn new() -> History {
+        History { edits: Vec::new(), active: 0 }
+    }
+
+    pub fn board(&self, yard: &Yard) -> Board {
+        if self.active == 0 {
+            yard.fixed
+        } else {
+            self.edits[self.active - 1].after
+        }
+    }
+
+    pub fn change(&mut self, yard: &Yard, p: usize, c: usize, s: usize) -> Result<(), &'static str> {
+        let mut after = self.board(yard);
+        if yard.fixed[p][c] != 0 {
+            return Err("locked");
+        }
+        if after[p][c] == s {
+            return Err("unchanged");
+        }
+        if s != 0 && !yard.legal(&after, p, c, s) {
+            return Err("conflict");
+        }
+        after[p][c] = s;
+        self.edits.truncate(self.active);
+        self.edits.push(Edit { panel: p, channel: c, socket: s, after });
+        self.active += 1;
+        Ok(())
+    }
+
+    pub fn undo(&mut self) -> Result<(), &'static str> {
+        if self.active == 0 {
+            return Err("undo");
+        }
+        self.active -= 1;
+        Ok(())
+    }
+
+    pub fn redo(&mut self) -> Result<(), &'static str> {
+        if self.active == self.edits.len() {
+            return Err("redo");
+        }
+        self.active += 1;
+        Ok(())
+    }
+
+    // Replacements and clears can restore feasibility. Binary search would
+    // miss an earlier failure. Index zero denotes a dead level at load time.
+    pub fn first_dead(&self, yard: &Yard) -> usize {
+        if self.active == 0 || !possible(yard, &yard.fixed) {
+            return 0;
+        }
+        // The caller has already exhausted the current board.
+        for i in 0..self.active - 1 {
+            let edit = &self.edits[i];
+            if edit.socket != 0 && !possible(yard, &edit.after) {
+                return i + 1;
+            }
+        }
+        self.active
+    }
+}

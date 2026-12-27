@@ -1,0 +1,52 @@
+use crate::address::{name, reference};
+use crate::book::Book;
+
+pub fn list(book: &Book, out: &mut String, label: &str, ids: &[usize]) {
+    out.push_str(label);
+    for id in ids {
+        out.push(',');
+        out.push_str(&name(&book.labels, *id));
+    }
+    out.push('\n');
+}
+
+pub fn cycles(book: &Book, out: &mut String) {
+    out.push_str(&format!("CYCLES,{}\n", book.cycles.len()));
+    for members in &book.cycles { list(book, out, "GROUP", members); }
+}
+
+pub fn dependencies(book: &Book, text: &str, out: &mut String) {
+    let Some(addr) = reference(&book.labels, text, 0) else {
+        out.push_str("ERR,ADDRESS\n");
+        return;
+    };
+    match book.cell(addr.id) {
+        Some(cell) => list(book, out, "DEPS", &cell.deps),
+        None => out.push_str("DEPS\n"),
+    }
+}
+
+pub fn users(book: &Book, text: &str, out: &mut String) {
+    let Some(addr) = reference(&book.labels, text, 0) else {
+        out.push_str("ERR,ADDRESS\n");
+        return;
+    };
+    let roots = [addr.id];
+    let mut set = crate::dirty::affected(&book.reverse, &roots);
+    set.queue.retain(|id| *id != addr.id);
+    set.queue.sort();
+    list(book, out, "USERS", &set.queue);
+}
+
+pub fn path(book: &Book, from: &str, to: &str, out: &mut String) {
+    let Some(first) = reference(&book.labels, from, 0) else {
+        out.push_str("ERR,ADDRESS\n");
+        return;
+    };
+    let Some(last) = reference(&book.labels, to, 0) else {
+        out.push_str("ERR,ADDRESS\n");
+        return;
+    };
+    let ids = crate::trace::path(book, first.id, last.id);
+    list(book, out, "PATH", &ids);
+}

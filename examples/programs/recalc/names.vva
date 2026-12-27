@@ -1,0 +1,163 @@
+//! A definition belongs to the workbook or to a stable sheet number.
+//! Resolve aliases in the caller's scope. Only concrete rectangles reach the evaluator.
+use std::arena::{Arena, Handle};
+
+use crate::book::{self, Book};
+use crate::ranges::{self, Rect};
+use crate::transactions;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct Kind;
+
+pub struct Definition {
+    pub scope: usize,
+    pub word: String,
+    pub target: String,
+}
+
+pub struct Names {
+    pub store: Arena<Definition, Kind>,
+    pub keys: Vec<Handle<Kind>>,
+}
+
+pub fn empty() -> Names {
+    Names { store: Arena::new(), keys: Vec::new() }
+}
+
+pub fn lookup<T>(store: &Arena<T, Kind>, key: Handle<Kind>) -> &T {
+    store.get(&key).unwrap()
+}
+
+pub fn valid(word: &str) -> bool {
+    !word.is_empty() && word.len() <= 16 && word.as_bytes().iter().all(|c| c.is_ascii_uppercase())
+}
+
+const GLOBAL: usize = 8;
+pub const LIMIT: usize = 32;
+
+fn scope(labels: &[String], text: &str) -> Result<usize, String> {
+    if text == "*" { return Ok(GLOBAL); }
+    labels.iter().position(|s| s.as_str() == text).ok_or(String::from("SHEET"))
+}
+
+impl Names {
+    pub fn find(&self, page: usize, word: &str) -> Option<usize> {
+        for (i, key) in self.keys.iter().enumerate() {
+            let item = lookup(&self.store, *key);
+            if item.scope == page && item.word == word { return Some(i); }
+        }
+        None
+    }
+
+    pub fn resolve(&self, labels: &[String], page: usize, word: &str) -> Result<Option<Rect>, String> {
+        let mut seen: Vec<usize> = Vec::new();
+        let mut current = word.to_string();
+        loop {
+            let local = self.find(page, &current);
+            let Some(i) = local.or_else(|| self.find(GLOBAL, &current)) else { return Ok(None) };
+            if seen.contains(&i) { return Err(String::from("NAME_CYCLE")); }
+            seen.push(i);
+            let item = lookup(&self.store, self.keys[i]);
+            if let Some(alias) = item.target.strip_prefix('@') {
+                current = alias.to_string();
+            } else {
+                return Ok(ranges::parse(labels, &item.target));
+            }
+        }
+    }
+
+    pub fn check(&self, labels: &[String]) -> Result<(), String> {
+        for key in &self.keys {
+            let item = lookup(&self.store, *key);
+            for page in 0..labels.len() {
+                self.resolve(labels, page, &item.word)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn add(&mut self, labels: &[String], owner: &str, word: &str, target: &str) -> Result<(), String> {
+        let page = scope(labels, owner)?;
+        if self.keys.len() >= LIMIT { return Err(String::from("NAME_LIMIT")); }
+        if !valid(word) || self.find(page, word).is_some() { return Err(String::from("NAME")); }
+        if let Some(alias) = target.strip_prefix('@') {
+            if !valid(alias) { return Err(String::from("NAME")); }
+        } else if target != "#REF!" && ranges::parse(labels, target).is_none() {
+            return Err(String::from("RECT"));
+        }
+        let key = self.store.insert(Definition { scope: page, word: word.to_string(), target: target.to_string() });
+        self.keys.push(key);
+        Ok(())
+    }
+
+    pub fn write(&self, labels: &[String], out: &mut String) {
+        for key in &self.keys {
+            let item = lookup(&self.store, *key);
+            let owner = if item.scope == GLOBAL { "*" } else { labels[item.scope].as_str() };
+            out.push_str(&format!("BIND,{},{},{}\n", owner, item.word, item.target));
+        }
+    }
+}
+
+fn rename(text: &str, old: &str, new: &str) -> String {
+    let mut result = String::new();
+    let mut start = 0usize;
+    let bytes = text.as_bytes();
+    for i in 0..bytes.len() {
+        if bytes[i] == b'!' && i >= old.len() {
+            let at = i - old.len();
+            if (at == 0 || (!bytes[at-1].is_ascii_uppercase() && bytes[at-1] != b'#')) && &text[at..i] == old {
+                result.push_str(&text[start..at]);
+                result.push_str(new);
+                start = i;
+            }
+        }
+    }
+    result.push_str(&text[start..]);
+    result
+}
+
+pub fn edit(book: &mut Book, args: &[String]) -> Result<(), String> {
+    transactions::version(book, &args[1])?;
+    let mut next = book::new();
+    next.labels = book.labels.clone();
+    next.pages.clear();
+    for _ in &next.labels { next.pages.push(Vec::new()); }
+    let renaming = args[0] == "RENAME";
+    let page = scope(&book.labels, &args[2])?;
+    if renaming {
+        if page == GLOBAL || !valid(&args[3]) || book.labels.contains(&args[3]) {
+            return Err(String::from("SHEET"));
+        }
+        next.labels[page] = args[3].clone();
+    }
+    let mut replaced = false;
+    for key in &book.names.keys {
+        let item = lookup(&book.names.store, *key);
+        if !renaming && item.scope == page && item.word == args[3] {
+            replaced = true;
+            continue;
+        }
+        let owner = if item.scope == GLOBAL { "*" } else { next.labels[item.scope].as_str() };
+        let target = if renaming { rename(&item.target, &args[2], &args[3]) } else { item.target.clone() };
+        next.names.add(&next.labels, owner, &item.word, &target)?;
+    }
+    if args[0] == "NAME" {
+        next.names.add(&next.labels, &args[2], &args[3], &args[4])?;
+    } else if !renaming && !replaced {
+        return Err(String::from("NAME"));
+    }
+    next.names.check(&next.labels)?;
+    for cells in &book.pages {
+        for cell in cells {
+            let raw = if renaming && cell.raw.starts_with('=') {
+                rename(&cell.raw, &args[2], &args[3])
+            } else { cell.raw.clone() };
+            let edit = transactions::prepare(&next, cell.id, raw)?;
+            next.insert(edit.id, edit.raw, edit.expr);
+        }
+    }
+    next.calculate();
+    crate::history::replace(book, next);
+    Ok(())
+}

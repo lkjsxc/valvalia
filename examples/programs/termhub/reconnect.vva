@@ -1,0 +1,38 @@
+use super::sinks::Records;
+use super::session::{self, Link};
+use super::queue::Output;
+
+pub fn size(row: &str, col: &str) -> Option<Vec<u8>> {
+    let rows = row.parse::<u16>().ok()?;
+    let cols = col.parse::<u16>().ok()?;
+    if rows == 0 || cols == 0 { return None; }
+    let mut bytes = rows.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&cols.to_le_bytes());
+    Some(bytes)
+}
+
+// Token zero is reserved for the control socket. Each of the eight slots
+// has a disjoint residue, and no incarnation reuses a token.
+pub fn next(link: &Link) -> Option<usize> {
+    if link.active || link.generation >= (usize::MAX - 8) / 8 { return None; }
+    Some((link.generation + 1).max(link.reserved))
+}
+
+pub fn token(slot: usize, generation: usize) -> usize {
+    generation * 8 + slot + 1
+}
+
+pub fn resolve(links: &[Link], value: usize) -> Option<usize> {
+    if value == 0 { return None; }
+    let slot = (value - 1) % 8;
+    let link = &links[slot];
+    if !link.active || value != token(slot, link.generation) { return None; }
+    Some(slot)
+}
+
+pub fn start(name: &str, link: &mut Link, output: &mut Output, generation: usize,
+             size: &[u8], out: &mut Records) {
+    *link = session::link(generation);
+    out.write(format!("open {} {}\n", name, generation).as_bytes());
+    if !size.is_empty() { output.setup(size); }
+}

@@ -1,0 +1,161 @@
+//! The latest request and reply for each client are also its high-water
+//! mark. Never evict the client identity and silently restart its sequence.
+use crate::binary::word;
+use crate::command::{self, Change, Kind};
+use crate::failure::{Failure, invalid};
+use crate::journal::Slice;
+use crate::packet;
+use crate::resp;
+use crate::source::span;
+
+pub const CLIENTS: usize = 16;
+pub const MAX_BYTES: usize = 8 + packet::REQUEST + packet::REPLY;
+
+pub struct Mutation {
+    pub key: Vec<u8>,
+    pub value: Vec<u8>,
+    pub kind: Kind,
+}
+
+impl Mutation {
+    pub fn borrow(&self) -> Change<'_> {
+        Change { kind: self.kind, key: &self.key, value: &self.value }
+    }
+}
+
+#[derive(Clone)]
+pub struct Receipt {
+    pub client: Vec<u8>,
+    pub number: u64,
+    pub raw: Vec<u8>,
+    pub reply: Vec<u8>,
+}
+
+pub struct Request {
+    pub ticket: Receipt,
+    pub batch: bool,
+    pub changes: Vec<Mutation>,
+}
+
+// The inner grammar has no retry or nesting. Capture just the owned fields
+// before the borrowed inner RESP array goes away.
+fn mutation(parts: &[&[u8]]) -> Option<Mutation> {
+    if parts.len() < 2 || !command::valid_key(parts[1]) { return None; }
+    let mut value = Vec::new();
+    let kind = if parts[0] == b"INCR" && parts.len() == 2 {
+        Kind::Increment
+    } else if parts[0] == b"DEL" && parts.len() == 2 {
+        Kind::Delete
+    } else if parts[0] == b"SET" && parts.len() == 3 {
+        value = parts[2].to_vec();
+        Kind::Set
+    } else {
+        return None;
+    };
+    Some(Mutation { key: parts[1].to_vec(), value, kind })
+}
+
+pub fn parse(parts: &[&[u8]], raw: &[u8]) -> Option<Request> {
+    if raw.len() > packet::REQUEST || parts.len() < 5 || parts[0] != b"ONCE" {
+        return None;
+    }
+    if parts[1].is_empty() || parts[1].len() > 32 { return None; }
+    let number = std::str::from_utf8(parts[2]).ok()?.parse::<u64>().ok()?;
+    if number == 0 { return None; }
+    let batch = parts[3] == b"BATCH";
+    let mut changes = Vec::new();
+    if batch {
+        if parts.len() > 8 { return None; }
+        for i in 4..parts.len() {
+            let input = Slice { data: parts[i] };
+            let inner = resp::decode(&input);
+            if inner.used != parts[i].len() || inner.requests.len() != 1 { return None; }
+            changes.push(mutation(&inner.requests[0])?);
+        }
+    } else {
+        changes.push(mutation(&parts[3..])?);
+    }
+    let ticket = Receipt {
+        client: parts[1].to_vec(), number, raw: raw.to_vec(), reply: Vec::new(),
+    };
+    Some(Request { ticket, changes, batch })
+}
+
+pub fn decode(bytes: &[u8], at: &mut usize) -> Result<Request, Failure> {
+    let n = word(bytes, at)? as usize;
+    if n > packet::REQUEST { return Err(invalid("request-size", *at)); }
+    let raw = span(bytes, at, n)?;
+    let size = word(bytes, at)? as usize;
+    if size == 0 || size > packet::REPLY { return Err(invalid("reply-size", *at)); }
+    let reply = span(bytes, at, size)?;
+    let source = Slice { data: raw };
+    let batch = resp::decode(&source);
+    if batch.requests.len() != 1 || batch.used != raw.len() {
+        return Err(invalid("request-frame", *at));
+    }
+    let mut request = parse(&batch.requests[0], raw).ok_or(invalid("request", *at))?;
+    request.ticket.reply = reply.to_vec();
+    Ok(request)
+}
+
+impl Receipt {
+    pub fn encode(&self) -> Vec<u8> {
+        packet::encode(&self.raw, &self.reply).unwrap()
+    }
+}
+
+#[derive(Clone)]
+pub struct Book {
+    pub entries: Vec<Receipt>,
+}
+
+impl Book {
+    pub fn new() -> Book { Book { entries: Vec::new() } }
+
+    pub fn lookup(&self, next: &Receipt) -> Result<Option<Vec<u8>>, &'static [u8]> {
+        for old in &self.entries {
+            if old.client != next.client { continue; }
+            if next.number < old.number { return Err(b"-ERR forgotten\r\n"); }
+            if next.number == old.number {
+                if old.raw != next.raw { return Err(b"-ERR conflict\r\n"); }
+                return Ok(Some(old.reply.clone()));
+            }
+            if old.number.checked_add(1) != Some(next.number) {
+                return Err(b"-ERR sequence\r\n");
+            }
+            return Ok(None);
+        }
+        if next.number != 1 { return Err(b"-ERR fresh\r\n"); }
+        if self.entries.len() == CLIENTS { return Err(b"-ERR clients\r\n"); }
+        Ok(None)
+    }
+
+    pub fn remember(&mut self, ticket: Receipt) {
+        for i in 0..self.entries.len() {
+            if self.entries[i].client == ticket.client {
+                self.entries[i] = ticket;
+                return;
+            }
+        }
+        self.entries.push(ticket);
+    }
+
+    pub fn write(&self, bytes: &mut Vec<u8>) {
+        bytes.push(self.entries.len() as u8);
+        for ticket in &self.entries { bytes.extend_from_slice(&ticket.encode()); }
+    }
+
+    pub fn read(bytes: &[u8], at: &mut usize) -> Result<Book, Failure> {
+        let mut book = Book::new();
+        let count = span(bytes, at, 1)?[0] as usize;
+        if count > CLIENTS { return Err(invalid("clients", *at)); }
+        for _ in 0..count {
+            let request = decode(bytes, at)?;
+            for old in &book.entries {
+                if old.client == request.ticket.client { return Err(invalid("client", *at)); }
+            }
+            book.entries.push(request.ticket);
+        }
+        Ok(book)
+    }
+}
