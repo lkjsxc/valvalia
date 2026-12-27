@@ -457,10 +457,10 @@ CONTROLS = {
     7: "wrong-counts", 8: "spills", 9: "switch", 10: "workbook",
     12: "external reconcile", 13: "continuation", 14: "aggregate", 15: "borrowed",
     17: "pairwise", 18: "partitioned", 19: "windows", 20: "race", 21: "recovery",
-    22: "audit", 23: "ranked", 24: "retired examples", 25: "inventory",
+    22: "audit", 23: "ranked", 24: "retired examples", 25: "inventory", 26: "ack",
 }
 SAMPLE = {"1.1", "1.17", "1.22"}
-LAST = 25
+LAST = 26
 
 
 def inventory(stages):
@@ -626,6 +626,10 @@ def exercise(s, engine, stages, progress):
         check("examples", advanced.examples, HERE, root, engine, command)
     if 25 in stages:
         check("inventory", selection_test)
+    if 26 in stages:
+        if 21 not in stages:
+            emit(HERE / "material.vva", root / "material.vvair")
+        check("ack", recovery.ack, HERE, root, engine, command)
 
 
 def main():

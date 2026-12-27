@@ -446,3 +446,13 @@ LIMIT 0 and an unknown column. Checkpoint 25 verifies the case inventory
 and proves dropping 1.17 fails accounting. An ID counts one checked
 frame, a width-two repeat or one named control batch. The cumulative
 check through 24 includes 362 frame IDs and 23 control batches.
+
+For explicit delivery, use `build fetch-0 fetch-0 ack-0 fetch-2 ack-2`
+in the material example. Fetch commits a pending marker with the same
+starting offset. Retry with the same start for byte-identical delivery.
+After consuming the page, acknowledge its start. The reply gives the new
+offset. Check status after a lost acknowledgement. A stale offset,
+unissued acknowledgement or ordinary next while pending fails. Empty
+fetches need no acknowledgement. One cooperating consumer owns a store
+until replacement. A build discards pending delivery. Checkpoint 26 kills
+the acknowledging process before rename and after directory sync.

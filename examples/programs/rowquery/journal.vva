@@ -41,6 +41,7 @@ fn checksum(bytes: &[u8]) -> u64 {
 }
 
 struct Index {
+    pending: bool,
     slot: usize,
     offset: usize,
     len: usize,
@@ -60,7 +61,11 @@ fn load(dir: &mut Directory) -> Result<Option<Index>, Error> {
     let Some((check, text)) = data.split_once('\n') else { return Err(fail("index", 0)); };
     if check.parse::<u64>().ok() != Some(checksum(text.as_bytes())) { return Err(fail("index", 0)); }
     let mut lines = text.lines();
-    if lines.next() != Some("rq1") { return Err(fail("index", 0)); }
+    let pending = match lines.next() {
+        Some("rq1") => false,
+        Some("offered") => true,
+        _ => return Err(fail("index", 0)),
+    };
     let Ok(slot) = lines.next().unwrap_or("").parse::<usize>() else { return Err(fail("index", 0)); };
     let Ok(offset) = lines.next().unwrap_or("").parse::<usize>() else { return Err(fail("index", 0)); };
     let Ok(len) = lines.next().unwrap_or("").parse::<usize>() else { return Err(fail("index", 0)); };
@@ -69,7 +74,7 @@ fn load(dir: &mut Directory) -> Result<Option<Index>, Error> {
     if slot > 1 || offset > 4096 || len > 1052672 || lines.next().is_some() || binding.is_empty() {
         return Err(fail("index", 0));
     }
-    Ok(Some(Index { slot, offset, len, sum, binding }))
+    Ok(Some(Index { pending, slot, offset, len, sum, binding }))
 }
 
 fn remove(dir: &mut Directory, name: &str) -> Result<(), Error> {
@@ -81,7 +86,8 @@ fn remove(dir: &mut Directory, name: &str) -> Result<(), Error> {
 }
 
 fn commit(dir: &mut Directory, index: &Index, host: &mut Host) -> Result<(), Error> {
-    let text = format!("rq1\n{}\n{}\n{}\n{}\n{}\n", index.slot, index.offset, index.len, index.sum, index.binding);
+    let tag = if index.pending { "offered" } else { "rq1" };
+    let text = format!("{}\n{}\n{}\n{}\n{}\n{}\n", tag, index.slot, index.offset, index.len, index.sum, index.binding);
     let data = format!("{}\n{}", checksum(text.as_bytes()), text);
     remove(dir, "pending")?;
     let Ok(mut file) = dir.create_new("pending") else { return Err(fail("create", 1)); };
@@ -108,16 +114,21 @@ pub fn install(dir: &mut Directory, binding: &str, result: &str, host: &mut Host
     host.point("run-written")?;
     if file.sync().is_err() || dir.sync().is_err() { return Err(fail("sync", 0)); }
     host.point("run-synced")?;
-    let index = Index { slot, offset: 0, len: result.len(), sum: checksum(result.as_bytes()), binding: String::from(binding) };
+    let index = Index { pending: false, slot, offset: 0, len: result.len(), sum: checksum(result.as_bytes()), binding: String::from(binding) };
     commit(dir, &index, host)
 }
 
-pub fn next(dir: &mut Directory, binding: &str, size: usize, host: &mut Host, expected: Option<usize>, inspect: bool) -> Result<String, Error> {
+pub enum Action { Advance, Status, Fetch, Ack }
+
+pub fn next(dir: &mut Directory, binding: &str, size: usize, host: &mut Host, expected: Option<usize>, action: Action) -> Result<String, Error> {
     let Some(mut index) = load(dir)? else { return Err(fail("empty", 0)); };
     if index.binding.as_str() != binding { return Err(fail("stale", 0)); }
     if let Some(position) = expected {
         if index.offset != position { return Err(fail("offset", index.offset)); }
     }
+    let inspect = matches!(action, Action::Status);
+    if index.pending && matches!(action, Action::Advance) { return Err(fail("pending", index.offset)); }
+    if !index.pending && matches!(action, Action::Ack) { return Err(fail("unissued", index.offset)); }
     let Ok(mut file) = dir.open_regular(&run(index.slot)) else { return Err(fail("missing", 0)); };
     let result = read(&mut file, index.len)?;
     if result.len() != index.len || checksum(result.as_bytes()) != index.sum { return Err(fail("corrupt", 0)); }
@@ -143,8 +154,17 @@ pub fn next(dir: &mut Directory, binding: &str, size: usize, host: &mut Host, ex
         }
     }
     if !end || count < index.offset { return Err(fail("corrupt", count)); }
-    index.offset += n;
+    if matches!(action, Action::Fetch) {
+        if n > 0 && !index.pending {
+            index.pending = true;
+            commit(dir, &index, host)?;
+        }
+    } else if !inspect {
+        index.pending = false;
+        index.offset += n;
+        commit(dir, &index, host)?;
+        if matches!(action, Action::Ack) { return Ok(format!("ack\t{}\n", index.offset)); }
+    }
     page.push_str(&format!("E\temitted={}\toffset={}\ttotal={}\n", n, index.offset, count));
-    if !inspect { commit(dir, &index, host)?; }
     Ok(page)
 }
