@@ -1,0 +1,14 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// Nobody calls `idle`. Its closure is still checked as in a function that runs.
+pub fn idle<T: Copy>(value: T, other: T) -> T {
+    let all = vec![value];
+    let kept: &T;
+    {
+        let near = other;
+        let pick = |x| { let mut r = &near; r = x; r };
+        kept = pick(&all[0]);
+    }
+    *kept
+}
+pub fn probe() -> usize { 4 }

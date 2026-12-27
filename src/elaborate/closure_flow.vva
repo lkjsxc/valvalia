@@ -14,6 +14,20 @@ fn join(path: &[ir::Projection], rest: &[ir::Projection]) -> Vec<ir::Projection>
     joined
 }
 
+/// Where an operation that puts a value into a container, or takes it out, has the
+/// value: in this local, and in the argument that gives it.
+fn moved_place(name: ir::IntrinsicOp, args: &[usize], local: usize) -> Option<(Vec<ir::Projection>, Vec<ir::Projection>)> {
+    let elements = vec![ir::Projection::Deref, ir::Projection::Each];
+    let into = args.contains(&local);
+    match name {
+        ir::IntrinsicOp::VecPop if !into => Some((vec![ir::Projection::VariantField(1, 0)], elements)),
+        ir::IntrinsicOp::VecPush | ir::IntrinsicOp::VecFill if into => Some((elements, Vec::new())),
+        ir::IntrinsicOp::BoxNew | ir::IntrinsicOp::RcNew if !into => Some((vec![ir::Projection::Deref], Vec::new())),
+        ir::IntrinsicOp::ArrayRepeat if !into => Some((vec![ir::Projection::Each], Vec::new())),
+        _ => None,
+    }
+}
+
 impl Compiler<'_> {
     /// Keep what a local of a closure ever held tied to the closure's result, as
     /// in `|x| { let mut r = &w; r = x; r }`. A body with a step that is not read
@@ -154,7 +168,11 @@ impl Compiler<'_> {
                     && (args[0usize] == local || *name == ir::IntrinsicOp::Swap);
                 if *dst != local && !behind { return Some(()); }
                 for argument in args {
-                    if *argument != local { self.moved_views(function, *argument, local, path, next)?; }
+                    if *argument == local { continue; }
+                    if let Some((to, from)) = moved_place(*name, args, local) {
+                        if path.starts_with(&to) { next.push((*argument, join(&from, &path[to.len()..]))); continue; }
+                    }
+                    self.moved_views(function, *argument, local, path, next)?;
                 }
             }
             _ => {}
@@ -280,8 +298,7 @@ impl Compiler<'_> {
 
     /// The views of an argument that an intrinsic can move to this place. It moves
     /// a value whole, so a view keeps its place in the largest value of one type
-    /// around it: `pop` on a vector of pairs gives the first part of a pair from
-    /// first parts only.
+    /// around it: `replace` on a pair gives its first part from first parts only.
     fn moved_views(&self, function: &ir::Function, argument: usize, local: usize, path: &[ir::Projection], next: &mut Vec<View>)
         -> Option<()> {
         let to = function.locals[local].ty;
