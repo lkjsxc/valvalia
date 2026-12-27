@@ -170,6 +170,7 @@ impl Observation {
         scope: &Scope, unnamed: &BTreeSet<InputLeaf>, types: &[Type], function: &Function,
     ) -> Self {
         let mut result = Self::signature(scope, types, function);
+        result.views.keep_storage();
         for leaf in unnamed {
             result.views.open(Place { local: leaf.index, projections: leaf.projections.clone() });
         }
@@ -207,8 +208,7 @@ impl Observation {
         for group in nodes {
             let mut places = Vec::new();
             for node in &group { if let Some(place) = self.canonical_place(node) { places.push(place); } }
-            let certain = self.views.alike(&places);
-            for place in &places { self.views.alias(from, place, exact, certain); }
+            self.views.alias(from, to, exact, places);
         }
     }
     /// Add the routes that only the regions of a result need. False when this
@@ -225,7 +225,7 @@ impl Observation {
                 let Some(ty) = place_type(types, function, place) else { return Ok(false); };
                 if ty == inner { return Ok(true); }
                 if element(types, ty).is_none() || element(types, ty) != element(types, inner) { return Ok(false); }
-                self.views.transfer(place, &Place { local: *dst, projections: vec![Projection::Deref] }, true, false);
+                self.views.borrow(place, *dst);
                 Ok(true)
             }
             Op::Array { dst, elements } => {
@@ -412,15 +412,7 @@ impl Observation {
     ) -> Result<(), Diagnostic> {
         if matches!(types[function.locals[dst].ty].kind, TypeKind::Ref { inner, .. } if Some(inner) == place_type(types, function, place))
         {
-            self.views.transfer(
-                place,
-                &Place {
-                    local: dst,
-                    projections: vec![Projection::Deref],
-                },
-                true,
-                false,
-            );
+            self.views.borrow(place, dst);
         }
         let mut prefix = Place::local(place.local);
         let mut descriptors: Vec<(Place, bool)> = Vec::new();

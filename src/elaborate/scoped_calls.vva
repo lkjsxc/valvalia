@@ -598,9 +598,10 @@ impl Compiler<'_> {
         })
     }
 
-    /// Whether the body can mix two declared regions in the storage of one.
+    /// Whether the body can mix two declared regions in the storage of one. A
+    /// class that holds several regions of an exchanged type has no name here.
     fn mixes_regions(&self, index: usize, scope: &Scope) -> bool {
-        if scope.exchanged || !self.stores_views(index) { return false; }
+        if !self.stores_views(index) { return false; }
         let mut regions: BTreeSet<Region> = BTreeSet::new();
         for (leaf, region) in &scope.parameters { if !scope.unnamed.contains(leaf) { regions.insert(region.clone()); } }
         for annotation in &scope.annotations.bindings { regions.insert(annotation.region.clone()); }

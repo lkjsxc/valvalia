@@ -13,6 +13,16 @@ struct Route {
 /// A call of this body, and one of the views in the callee's contract.
 type CallLeaf = (usize, usize);
 type Behind = BTreeMap<Vec<Projection>, Option<Vec<(Place, bool)>>>;
+/// A store of `from` into `to`, behind an exclusive reference that stands for
+/// one of several places with different regions.
+#[derive(Clone)]
+struct Choice {
+    from: Place,
+    to: Place,
+    exact: bool,
+    certain: bool,
+    places: Vec<Place>,
+}
 #[derive(Default)]
 pub(super) struct Views {
     declarations: BTreeMap<Place, BTreeMap<Region, (usize, usize)>>,
@@ -23,6 +33,11 @@ pub(super) struct Views {
     routes: BTreeMap<usize, BTreeMap<Vec<Projection>, BTreeMap<Route, usize>>>,
     records: Vec<(Place, Place)>,
     contracts: BTreeMap<CallLeaf, Behind>,
+    // The storage that each borrow gives a new name.
+    borrowed: BTreeMap<usize, BTreeSet<Place>>,
+    choices: Vec<Choice>,
+    // Whether the declared regions of storage are asked, not only a result's.
+    storage: bool,
     // The routes recorded now pass every requirement on. A call may declare
     // longer regions for its result than an input that its contract lists has.
     certain: bool,
@@ -44,6 +59,30 @@ fn descendant(types: &[Type], from: usize, to: usize) -> Option<Vec<Projection>>
     };
     let mut found = classes::occurrences(types, *root, *wanted, false)?;
     if found.len() == 1usize { found.pop() } else { None }
+}
+/// The view at `place` and every view behind it. None if they do not end.
+fn views_at(types: &[Type], function: &Function, place: &Place) -> Option<Vec<Place>> {
+    let root = function.locals[place.local].ty;
+    let first = projected_type(types, root, &place.projections)?;
+    let mut found = Vec::new();
+    let mut pending: Vec<(Vec<Projection>, usize, Vec<usize>)> = vec![(place.projections.clone(), first, Vec::new())];
+    while let Some((path, ty, chain)) = pending.pop() {
+        for (relative, _) in reference_paths(types, ty) {
+            let mut next = path.clone();
+            next.extend_from_slice(&relative);
+            let next = class_path(types, root, &next)?;
+            let view = projected_type(types, root, &next)?;
+            if chain.contains(&view) { return None; }
+            let TypeKind::Ref { inner, .. } = types[view].kind else { return None; };
+            found.push(Place { local: place.local, projections: next.clone() });
+            let mut deeper = chain.clone();
+            deeper.push(view);
+            let mut behind = next;
+            behind.push(Projection::Deref);
+            pending.push((behind, inner, deeper));
+        }
+    }
+    Some(found)
 }
 /// The name of a region in a diagnostic. An omitted one has none.
 fn title(region: &Region) -> &str {
@@ -87,6 +126,8 @@ impl Views {
         get_or_default(&mut self.declarations, place.clone()).insert(region.clone(), created);
         self.demand(place, region, created);
     }
+    /// Ask every store for the declared regions of its storage.
+    pub(super) fn keep_storage(&mut self) { self.storage = true; }
     pub(super) fn open(&mut self, place: Place) {
         let region = Region { scope: 0usize, name: "'static".to_string() };
         get_or_default(&mut self.declarations, place).insert(region, (1usize, 1usize));
@@ -106,16 +147,27 @@ impl Views {
             self.records.push((to.clone(), from.clone()));
         }
     }
+    /// The local `dst` is a reference to `place`.
+    pub(super) fn borrow(&mut self, place: &Place, dst: usize) {
+        self.transfer(place, &Place { local: dst, projections: vec![Projection::Deref] }, true, false);
+        get_or_default(&mut self.borrowed, dst).insert(place.clone());
+    }
     /// A store into storage that a returned exclusive reference stands for.
     /// It is certain if every place that the reference can show has the same regions.
-    pub(super) fn alias(&mut self, from: &Place, to: &Place, exact: bool, certain: bool) {
+    /// Otherwise the type of the reference tells which regions the storage has.
+    pub(super) fn alias(&mut self, from: &Place, to: &Place, exact: bool, places: Vec<Place>) {
         let known = self.certain;
-        self.certain = known && certain;
-        self.transfer(from, to, exact, !exact);
+        let alike = self.alike(&places);
+        if !alike && self.storage {
+            self.choices.push(Choice { from: from.clone(), to: to.clone(), exact, certain: known, places });
+            return;
+        }
+        self.certain = known && alike;
+        for place in &places { self.transfer(from, place, exact, !exact); }
         self.certain = known;
     }
     /// Whether these places declare the same regions, view by view.
-    pub(super) fn alike(&self, places: &[Place]) -> bool {
+    fn alike(&self, places: &[Place]) -> bool {
         let mut known: Vec<Vec<(Vec<Projection>, Vec<Region>)>> = Vec::new();
         for place in places {
             let mut declared = Vec::new();
@@ -261,7 +313,106 @@ impl Views {
                 }
             }
         }
+        for (local, places) in self.borrowed {
+            for place in places { get_or_default(&mut result.borrowed, local).insert(class(types, function, place)); }
+        }
+        result.direct();
+        for choice in self.choices { result.choose(types, function, choice); }
         result
+    }
+    /// Hold a store to the regions that the type of its reference names. Without
+    /// them the reference can stand for each of the places.
+    fn choose(&mut self, types: &[Type], function: &Function, choice: Choice) {
+        let to = class(types, function, choice.to.clone());
+        let mut asked: Vec<(Place, Region, (usize, usize))> = Vec::new();
+        let mut known = true;
+        match views_at(types, function, &to) {
+            Some(views) => for view in views {
+                match self.held(types, function, &view) {
+                    Some(regions) => for (region, created) in regions { asked.push((view.clone(), region, created)); },
+                    None => known = false,
+                }
+            },
+            None => known = false,
+        }
+        if known {
+            for (view, region, created) in asked { self.demand(view, region, created); }
+            return;
+        }
+        let from = class(types, function, choice.from.clone());
+        self.certain = choice.certain;
+        for place in &choice.places {
+            self.transfer(&from, &class(types, function, place.clone()), choice.exact, !choice.exact);
+        }
+        self.direct();
+    }
+    /// The declared regions of the view at `place`. An exclusive reference keeps
+    /// the regions of its storage under every name, and a call says which inputs
+    /// have the regions of its result. None if a name leads to no declaration.
+    fn held(&self, types: &[Type], function: &Function, place: &Place) -> Option<BTreeMap<Region, (usize, usize)>> {
+        let mut found: BTreeMap<Region, (usize, usize)> = BTreeMap::new();
+        let mut seen: BTreeSet<Place> = BTreeSet::new();
+        let mut pending = vec![place.clone()];
+        while let Some(place) = pending.pop() {
+            if !seen.insert(place.clone()) { continue; }
+            if self.declarations.contains_key(&place) {
+                // A view without a name is declared and asks nothing.
+                if let Some(regions) = self.demands.get(&place) {
+                    for (region, created) in regions { get_or_insert(&mut found, region.clone(), *created); }
+                }
+                continue;
+            }
+            if place.local < function.params { return None; }
+            let mut ways = 0usize;
+            if !place.projections.is_empty() && place.projections[0usize] == Projection::Deref {
+                if let Some(places) = self.borrowed.get(&place.local) {
+                    for storage in places {
+                        let mut source = storage.clone();
+                        source.projections.extend_from_slice(&place.projections[1usize..]);
+                        pending.push(class(types, function, source));
+                        ways += 1usize;
+                    }
+                }
+            }
+            let root = function.locals[place.local].ty;
+            for cut in 0usize..place.projections.len() {
+                let prefix = place.projections[..cut].to_vec();
+                let suffix = place.projections[cut..].to_vec();
+                // Only what lies behind an exclusive reference keeps its regions
+                // when the reference moves. A store at this place can lengthen them.
+                let Some(ty) = projected_type(types, root, &prefix) else { return None; };
+                if !invariant_path(types, ty, &suffix) { continue; }
+                let Some(paths) = self.routes.get(&place.local) else { continue; };
+                let Some(routes) = paths.get(&prefix) else { continue; };
+                for (route, _) in routes {
+                    let mut behind: Option<&Behind> = None;
+                    if let Some(call) = &route.call { behind = self.contracts.get(call); }
+                    if let Some(behind) = behind {
+                        let Some(Some(inputs)) = behind.get(&suffix) else { return None; };
+                        let mut same = 0usize;
+                        for (input, equal) in inputs {
+                            if !*equal || !invariant_path(types, function.locals[input.local].ty, &input.projections) { continue; }
+                            pending.push(class(types, function, input.clone()));
+                            same += 1usize;
+                        }
+                        if same == 0usize { return None; }
+                        ways += 1usize;
+                        continue;
+                    }
+                    if !route.certain { return None; }
+                    if !route.descendants {
+                        if route.bounded { return None; }
+                        continue;
+                    }
+                    let mut source = route.from.clone();
+                    source.projections.extend_from_slice(&suffix);
+                    pending.push(class(types, function, source));
+                    ways += 1usize;
+                }
+            }
+            if ways == 0usize { return None; }
+        }
+        Some(found)
     }
     /// Every requirement holds along every recorded route. With `signature` the
     /// declarations cover every parameter and only a certain contradiction is
