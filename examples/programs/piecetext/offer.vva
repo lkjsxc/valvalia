@@ -102,3 +102,25 @@ pub fn write(space: &Space, dest: &mut Directory, w: &[&str]) -> Result<String, 
     files::publish(dest, w[1], &out)?;
     Ok(seen.len().to_string())
 }
+
+// A saved offer is evidence of the exact operation being accepted. Rebuild
+// it from current versions before staging edits. After publication the
+// original key is stale, including across a generation reopen.
+pub fn accept(space: &mut Space, dest: &mut Directory, w: &[&str]) -> Result<String, Fault> {
+    let (expected, slots) = prepare(space, w)?;
+    if files::read_saved(dest, w[1])? != expected {
+        return Err(Fault { reason: "offer", at: 1 });
+    }
+    let mut plans = Vec::new();
+    for (i, slot) in slots.iter().enumerate() {
+        let doc = &space.docs[*slot];
+        let review = stage::between(doc, doc.history.current, number(w, 5 + i * 3)?)?;
+        let marks: Vec<usize> = (0..review.changes.len()).collect();
+        let edits = stage::plan(&review, &marks)?;
+        plans.push(crate::multi::validated(space, *slot, edits)?);
+    }
+    let target = w[2].to_string();
+    let total = crate::multi::publish(space, plans)?;
+    space.docs[slots[0]].name = target;
+    Ok(total)
+}

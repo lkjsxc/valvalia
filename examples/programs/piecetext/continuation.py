@@ -360,3 +360,110 @@ def rename(suite, tree):
         src.mkdir()
         dest.mkdir()
         prepare_move(suite, tree, src, dest)
+
+
+def barriers(root):
+    import shutil
+    scratch = root / "barriers"
+    scratch.mkdir()
+    for path in HERE.glob("*.vva"):
+        shutil.copy(path, scratch)
+    path = scratch / "generation.vva"
+    code = path.read_text()
+    for name, line in [("before", "    if let Err(e) = dest.rename("),
+                       ("after", "    if dest.sync().is_err()")]:
+        assert code.count(line) == 1
+        stop = f'''    if dest.open_regular("{name}").is_ok() {{
+        let marker = dest.create_private("ready").unwrap();
+        drop(marker);
+        while dest.open_regular("{name}").is_ok() {{}}
+    }}
+'''
+        code = code.replace(line, stop + line)
+    path.write_text(code)
+    return emit(scratch)
+
+
+def interrupt(suite, ir, src, dest, cut):
+    import os
+    import signal
+    import subprocess
+    import time
+    from check import COMPILER
+    (dest / cut).touch()
+    args = [COMPILER, "run", ir, "--engine", suite.engine, "--grant", f"source={src}",
+            "--grant", f"dest={dest}", "--grant", "threads=1", "--grant", "input", "--grant", "out"]
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          start_new_session=True) as proc:
+        try:
+            proc.stdin.write(script(["workspace/1", "recover", "accept " + REVIEW, "checkpoint"]))
+            proc.stdin.close()
+            deadline = time.monotonic() + 60
+            while not (dest / "ready").exists():
+                assert proc.poll() is None, (cut, proc.returncode, proc.stdout.read())
+                if time.monotonic() > deadline:
+                    raise TimeoutError(cut)
+                time.sleep(.01)
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=10)
+        assert proc.returncode == -signal.SIGKILL
+
+
+def check_image(raw, serial):
+    from review import decode_generation
+    expected = {}
+    for i, ((old, base), (name, changed)) in enumerate(zip(OLD.items(), NEW.items()), 1):
+        nodes = [(0, base.encode(), []), (0, changed.encode(), [])]
+        if serial == 2:
+            nodes.append((0, changed.encode(), []))
+        key = (old if serial == 1 else name).encode()
+        expected[key] = (i, serial+1, 0 if serial == 1 else 2, nodes, [])
+    assert decode_generation(raw) == (serial, expected)
+
+
+def recover_move(suite, tree):
+    import shutil
+    from review import loss_states
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        root = Path(folder)
+        src, dest = root / "source", root / "base"
+        src.mkdir()
+        dest.mkdir()
+        f = prepare_move(suite, tree, src, dest)
+        first = (dest / ".pt-odd").read_bytes()
+        check_image(first, 1)
+        old_state = f.expected[-1]
+        for i, doc in f.docs.items():
+            doc.batch([(0, len(doc.text.encode()), list(NEW.values())[i-1])])
+            f.version[i] += 1
+        total = sum(len(s.encode()) for s in NEW.values())
+        f.check("accept " + REVIEW, total)
+        new_state = f.expected[-1]
+        ir = barriers(root)
+        for cut in ("before", "after"):
+            out = root / ("cut-" + cut)
+            shutil.copytree(dest, out)
+            interrupt(suite, ir, src, out, cut)
+            after = cut == "after"
+            assert (out / ".pt-odd").read_bytes() == first
+            assert (out / ".pt-even").exists() == after
+            image = (out / (".pt-even" if after else ".pt-staging")).read_bytes()
+            check_image(image, 2)
+            assert loss_states("rename" if after else "file", first, image) == ({1, 2} if after else {1})
+            cmd = ["workspace/1", "recover", "family"]
+            reply = ["ok 2", new_state] if after else ["ok 1", old_state]
+            if not after:
+                cmd += ["accept " + REVIEW, "family", "checkpoint"]
+                reply += [f"ok {total}", new_state, "ok 2"]
+            cmd += ["accept " + REVIEW, "family"]
+            reply += ["err accept version 2", new_state]
+            suite.run(src, out, script(cmd), reply, retired=(".pt-staging",))
+            assert not (out / ".pt-staging").exists()
+            check_image((out / ".pt-even").read_bytes(), 2)
+            suite.run(src, out, script(["workspace/1", "recover", "family", "accept " + REVIEW,
+                      "do 1 3 undo", "do 2 3 undo", "do 1 4 export", "do 2 4 export"]),
+                      ["ok 2", new_state, "err accept version 2", "ok 0", "ok 0",
+                       *["ok " + encoded(text.encode()) for text in OLD.values()]])
+        print("two SIGKILL cuts, modeled loss before and after rename, single replay and undo")

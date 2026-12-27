@@ -255,9 +255,9 @@ class Suite:
         self.runs = 0
         self.rows = 0
 
-    def run(self, source, dest, script, expected, ir=None, width=1):
+    def run(self, source, dest, script, expected, ir=None, width=1, retired=()):
         before = {p.name: p.read_bytes() for p in source.iterdir() if p.is_file()}
-        existing = {p.name: p.read_bytes() for p in dest.iterdir()}
+        existing = {p.name: p.read_bytes() for p in dest.iterdir() if p.name not in retired}
         reply = invoke("run", ir or self.ir, "--engine", self.engine,
                        "--grant", f"source={source}", "--grant", f"dest={dest}",
                        "--grant", "input", "--grant", "out", "--grant", f"threads={width}", data=script)
@@ -693,6 +693,7 @@ CASES = [
     "continuation.sealed",
     "continuation.contracts",
     "continuation.rename",
+    "continuation.recover_move",
 ]
 SAMPLE = ("read.mixed", "read.empty", "read.bad")
 

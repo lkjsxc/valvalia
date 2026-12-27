@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 38
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 38
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 39
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 39
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -575,3 +575,15 @@ use its new URI. Other edits use their current URIs. Names in this subset
 are 1–255 ASCII letters, digits, dots, underscores or hyphens, excluding
 `.` and `..`. The target must be free in the open workspace. The JSON
 is capped at 131072 bytes. No source file is renamed by the exporter.
+
+`accept FILE NEW ID VERSION HEAD ...` regenerates the exact proposal and
+compares the saved bytes under the destination grant. Any changed proposal,
+stale version or invalid plan leaves every open head unchanged. Acceptance
+updates the workspace name and advances each edited version once. Undo
+restores text and keeps the new name. Use `checkpoint` for persistence.
+
+Checkpoint 39 kills a private child before and after the synced generation
+is renamed. On reopen, retry acceptance only on the old generation. A
+second acceptance on the new generation fails its version check. The
+separate loss model allows either generation after rename until directory
+sync. The publication assumptions under Checked generations apply here.
