@@ -47,9 +47,7 @@ fn apply_batch(state: &mut Replica, update: &Update, stream: u64) -> Result<(), 
 }
 
 fn apply_change(state: &mut Replica, frame: &journal::Frame, at: usize) -> Result<(), Failure> {
-    let plan = state.table.prepare(&frame.change).map_err(|_| invalid("apply", at))?;
-    state.table.apply(&frame.change, plan, &mut Vec::new());
-    Ok(())
+    state.table.replay(&frame.action).map_err(|_| invalid("apply", at))
 }
 
 pub fn once(

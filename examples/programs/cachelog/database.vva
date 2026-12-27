@@ -44,6 +44,7 @@ impl<'a> Visitor<'a> for Database {
             Command::Checkpoint => reply(checkpoint::save(&mut self.store, &self.table), out),
             Command::Import => reply(checkpoint::bootstrap(&mut self.store, &mut self.table), out),
             Command::Changes(n) => inspect::changes(&self.store, n, out),
+            Command::Once(request) => self.once(request, out),
             Command::Write(change) => match self.table.prepare(&change) {
                 Ok(plan) => {
                     let id = sequence::next(self.store.last, self.store.end);
@@ -58,5 +59,29 @@ impl<'a> Visitor<'a> for Database {
             },
         }
         false
+    }
+}
+
+impl Database {
+    fn once(&mut self, request: crate::receipt::Request, out: &mut Vec<u8>) {
+        match self.table.book.lookup(&request.ticket) {
+            Err(reason) => { out.extend_from_slice(reason); return; }
+            Ok(Some(saved)) => { out.extend_from_slice(&saved); return; }
+            Ok(None) => {}
+        }
+        let candidate = match self.table.stage(&request) {
+            Ok(table) => table,
+            Err(reason) => { out.extend_from_slice(reason); return; }
+        };
+        for ticket in &candidate.book.entries {
+            if ticket.client == request.ticket.client {
+                let result = sequence::next(self.store.last, self.store.end)
+                    .and_then(|id| self.store.append(journal::once(id, ticket)));
+                if result.is_err() { reply(result, out); return; }
+                out.extend_from_slice(&ticket.reply);
+                break;
+            }
+        }
+        self.table = candidate;
     }
 }

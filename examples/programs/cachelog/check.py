@@ -15,7 +15,7 @@ import time
 HERE = Path(__file__).parent
 PIN = "ef4307932d5a22375814a7a417f6896d7e43825e"
 CARRY = "examples/programs/cachecarry"
-TIMEOUT = 20
+TIMEOUT = int(os.environ.get("VALVALIA_CACHELOG_SECONDS", "45"))
 OK = b"+OK\r\n"
 
 
@@ -143,6 +143,14 @@ class Suite:
             "--grant", "listener=127.0.0.1:0", "--grant", "clock", "--grant", "ready",
             "--grant", "out", "--grant", f"store={root}"]
 
+        # Native restart fixtures use the same checked image with a different
+        # private Directory at each launch. Connector grants stay literal.
+        if self.engine == "native" and peer is None:
+            image = (ir or self.writer).with_suffix(".elf")
+            if not image.exists():
+                run(self.compiler, "build", ir or self.writer, "-o", image,
+                    "--no-store", *cmd[5:-1], "store=env:VALVALIA_CACHELOG_ROOT")
+            return ["env", f"VALVALIA_CACHELOG_ROOT={root.resolve()}", image]
         if peer is not None:
             cmd.extend(["--grant", f"peer=127.0.0.1:{peer}"])
         return cmd
@@ -301,8 +309,11 @@ def controls(suite):
     suite.passed("settled length and 3:17 E_OBLIGATION")
     root = suite.fresh()
     seen = run(*suite.command(HERE / "refill.vva"), "--grant", f"store={root}", "--grant", "out")
-    same(seen, b"ax\0yb!cnew")
-    same((root / "tail").read_bytes(), frame(1, 1, b"a", b"x\0y"))
+    same(seen, b"ax\0yb!cnew+OK\r\n:8\r\n$1\r\n8\r\n")
+    from receipts import once_frame
+    same((root / "tail").read_bytes(), frame(1, 1, b"a", b"x\0y")
+         + once_frame(2, request(b"ONCE", b"A", b"1", b"SET", b"n", b"7"), OK)
+         + once_frame(3, request(b"ONCE", b"A", b"2", b"INCR", b"n"), b":8\r\n"))
     suite.passed("borrowed pipeline, compact, refill, commit original")
 
 
@@ -730,7 +741,11 @@ def traffic(suite):
     suite.passed("8/9 peers, 64/65 keys, 16/17 MGET, snapshot reopen and quota limits")
 
 
-STAGES = [local, durable, checkpoints, catchup, traffic]
+def retries(suite):
+    from receipts import retries as exercise
+    exercise(suite)
+
+STAGES = [local, durable, checkpoints, catchup, traffic, retries]
 
 
 def main():

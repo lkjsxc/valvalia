@@ -57,7 +57,7 @@ impl Storage {
 
     pub fn append(&mut self, record: Record) -> Result<(), Failure> {
         if self.uncertain { return Err(invalid("uncertain", self.end)); }
-        if self.records.len() == RECORD_LIMIT { return Err(invalid("full", self.end)); }
+        if self.records.len() == RECORD_LIMIT || self.end + record.bytes.len() > crate::journal::MAX_LOG { return Err(invalid("full", self.end)); }
         sequence::consecutive(self.last, record.id, self.end)?;
         // A failed write or sync can leave a complete frame on disk.
         // Never guess whether that ID can be reused in this process.

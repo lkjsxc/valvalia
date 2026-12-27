@@ -13,6 +13,7 @@ pub struct Change<'a> {
 pub enum Command<'a> {
     Get(&'a [u8]),
     Many(Vec<&'a [u8]>),
+    Once(crate::receipt::Request),
     Write(Change<'a>),
     Stop,
     Checkpoint,
@@ -28,7 +29,7 @@ pub fn valid_key(key: &[u8]) -> bool {
 }
 
 #[authority()]
-fn validate<'a>(parts: &[&'a [u8]]) -> Command<'a> {
+fn validate<'a>(parts: &[&'a [u8]], wire: &[u8]) -> Command<'a> {
     let name = match std::str::from_utf8(parts[0]) {
         Ok(text) => text.to_ascii_uppercase(),
         Err(_) => return Command::Invalid,
@@ -40,6 +41,12 @@ fn validate<'a>(parts: &[&'a [u8]]) -> Command<'a> {
             "IMPORT" => Command::Import,
             "STATUS" => Command::Status,
             _ => Command::Invalid,
+        };
+    }
+    if name == "ONCE" {
+        return match crate::receipt::parse(parts, wire) {
+            Some(request) => Command::Once(request),
+            None => Command::Invalid,
         };
     }
     if name == "MGET" {
@@ -89,7 +96,7 @@ pub trait Visitor<'a> {
 }
 
 pub fn dispatch<'a, V: Visitor<'a>>(batch: &Batch<'a>, visitor: &mut V, out: &mut Vec<u8>) -> bool {
-    for command in batch.requests.iter().map(|parts| validate(parts)) {
+    for command in batch.requests.iter().enumerate().map(|(i, parts)| validate(parts, batch.wires[i])) {
         if visitor.visit(command, out) { return true; }
     }
     false

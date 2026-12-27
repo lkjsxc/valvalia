@@ -27,8 +27,7 @@ pub fn reopen(root: Directory) -> Result<Database, Failure> {
         physical = frame.id;
         if frame.id > store.base {
             sequence::consecutive(store.last, frame.id, at)?;
-            let plan = table.prepare(&frame.change).map_err(|_| invalid("replay", at))?;
-            table.apply(&frame.change, plan, &mut Vec::new());
+            table.replay(&frame.action).map_err(|_| invalid("replay", at))?;
         }
         store.remember(Record { id: frame.id, bytes: bytes[at..frame.end].to_vec() });
     }

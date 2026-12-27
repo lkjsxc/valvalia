@@ -6,8 +6,8 @@ The [checks](check.py) need Python 3, Git, tar, and Cache Carry at
 client and its license under a temporary directory in target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 5
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 5
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 6
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 6
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -39,12 +39,12 @@ semantic checks the [writer](storage.vva) appends the complete frame to
 `tail` and syncs it before applying the plan and queueing a reply. Write or
 sync errors freeze further writes. Reads then show the previously acknowledged
 state in memory. A client that missed a reply must check after restart.
-Blindly resending an INCR can increment twice.
+Blindly resending an ordinary INCR can increment twice. Use ONCE for retryable mutations.
 
 Each [frame](journal.vva) has big-endian u32 body length and bitwise inverse,
 body, then big-endian FNV-1a-32 over header and body. Body fields in order are
 u64 ID, u8 opcode (1 SET, 2 DEL, 3 INCR), u8 key length, key and remaining
-value bytes (SET only). Body size is 11..4170. The tail holds at most 256
+value bytes (SET only). Plain body size is 11..4170. Opcode 4 is described below. The tail holds at most 256
 records and 1,070,592 bytes. Checksums detect accidental changes with
 possible collisions. Assume trusted private files, a single writer, and
 storage that honors sync. There is no authentication or power-loss proof.
@@ -69,7 +69,7 @@ after the original key and value slices have been released and overwritten.
   directory, then truncates and syncs `tail`. The snapshot starts with
   `43 4c 53 01`, big-endian u64 stream and last ID, then the Cache Carry
   count and records without CCM magic. Count can be zero. All values must
-  be present. FNV-1a-32 covers all preceding bytes. Limit 266,521 bytes.
+  be present. FNV-1a-32 covers all preceding bytes. Limit 338,330 bytes.
   [Recovery](recovery.vva) checks the physical sequence even under overlap,
   skips through the snapshot ID and finishes a pending rotation when the
   old log ends there. A mixed old prefix and newer suffix consume physical
@@ -142,7 +142,7 @@ replication compatibility.
 [Protocol](replication.vva) integers are big-endian. PULL1 is a RESP array
 of three bulk strings containing the command, u64 stream and u64 last ID.
 A cursor above the writer's last ID or the wrong stream returns an error.
-Success is one bulk string, at most 1,337,145 bytes, with these fields.
+Success is one bulk string, at most 1,408,954 bytes, with these fields.
 
 | Bytes | Field |
 | --- | --- |
@@ -161,7 +161,7 @@ ID refuse the batch. [Follower storage](replica.vva) retains up to the last
 byte comparison. The `replica` file stores `43 4c 46 01`, u32 snapshot size,
 u8 history count, the current snapshot including cursor, recent frames and
 a final FNV-1a-32. It uses the same sync and rename protocol as a checkpoint.
-The file is bounded by 400,358 bytes.
+The file is bounded by 482,631 bytes.
 
 The checks use independent RESP and journal parsers and compare exact snapshot,
 batch and replica bytes. They split replies, drop transfers and reject a bad
@@ -182,3 +182,34 @@ and big-endian u32 receive bytes per peer (32..8192). Defaults are the
 upper bounds. A complete request at the window limit succeeds. An incomplete
 one filling that window gets a framing error and disconnects. Responses are
 bounded by one batch, with no further reads until drained.
+
+## Retry receipts
+
+Send `ONCE client sequence INCR key`, `ONCE client sequence DEL key` or
+`ONCE client sequence SET key value` as one RESP array with the uppercase
+names shown. Use a unique private 1..32 byte client name. Start at decimal
+u64 sequence 1 and advance by one only after learning the result. A semantic
+failure consumes no sequence. The complete array must fit 4352 bytes.
+[Receipt lookup](receipt.vva) happens before testing the current counter or
+table capacity. Retry exactly the original bytes after a lost reply. A match
+returns the saved RESP result without logging a new mutation. Changed bytes
+at the latest number get `conflict`, an older number gets `forgotten`, and
+a skipped number gets `sequence` (`fresh` for an unknown client). Each of
+16 clients retains one receipt and its sequence indefinitely until replaced
+by that client's next receipt. A seventeenth client gets `clients`.
+The caller must serialize each identity. After a storage error reopen first.
+
+Opcode 4 stores the ID, opcode and one [packet](packet.vva). The packet
+contains a big-endian u32 length and original request followed by another
+u32 length and exact RESP reply (1..128 bytes). Recovery recomputes that
+reply and checks sequence continuity. A checkpoint with receipts uses CLS
+version 2, adding a u8 client count and these packets in registration order
+after the last ID, before the rows. A checkpoint without receipts uses v1.
+The [refill test](refill.vva) overwrites a pipeline before committing its
+two owned mutations. The [length twin](receipt_test.vva) abandons the hole
+on failure. The harness removes that settlement in a scratch copy.
+
+Tests allow 45 seconds per operation (override with `VALVALIA_CACHELOG_SECONDS`).
+For repeated native writer restarts the harness builds with
+`--grant store=env:VALVALIA_CACHELOG_ROOT` and supplies the private path
+at launch. Peer addresses remain exact numeric grants.

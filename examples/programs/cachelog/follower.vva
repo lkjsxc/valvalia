@@ -13,6 +13,8 @@ mod replication;
 mod source;
 mod resp;
 mod command;
+mod receipt;
+mod packet;
 mod keyspace;
 mod database;
 mod peer;
