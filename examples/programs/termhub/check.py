@@ -678,7 +678,7 @@ def borrowed(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 8))
+    parser.add_argument('--through', required=True, type=int, choices=range(1, 9))
     args = parser.parse_args()
     completed = 0
     try:
@@ -720,6 +720,10 @@ def main():
         if args.through >= 7:
             from fair_check import fair
             fair(args.engine, ir)
+            completed += 1
+        if args.through >= 8:
+            from journal_check import journal
+            journal(args.engine)
             completed += 1
     except Exception as exc:
         print(args.engine, 'expected', args.through, 'completed', completed,

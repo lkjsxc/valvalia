@@ -107,7 +107,7 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         }
         return Ok(());
     }
-    if v == "find" || v == "latest" || v == "forward" {
+    if v == "archive" || v == "find" || v == "latest" || v == "forward" {
         let max = if v == "forward" { 1 } else { 2 };
         arity(c, 1, max)?;
         group(c)?;

@@ -17,11 +17,11 @@ two recorded streams. It prints JSON lines with binary fields in hex.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 7
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 7
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 8
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 8
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 7.
+[The check](check.py) accepts a cumulative stage from 1 to 8.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -56,6 +56,9 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 7
 7. Check all 256 masks at eight starts against a rotating model. The
    [paired sweep](fixtures/masks.vva) runs with explicit Threads widths
    1 and 2. Check three busy peers, one stalled header and exact receipts.
+
+8. Reopen a journal, search wrapped lines across the hot boundary, compare
+   all retained records and reject interior corruption.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -212,3 +215,30 @@ A write turn advances by at most 4096 bytes. Overflow or write failure closes
 that reader. Treat EOF as a disconnect, discard a partial final turn and
 assume unobserved dispositions are unknown. After control EOF the hub spends
 at most two seconds draining queued replies.
+
+## Opt-in journal
+
+Use [stored.vva](stored.vva) with the independent reader grants plus
+`--grant "store=$store"`, a private directory with one writer. [The
+checkpoint](journal.vva) holds names, group membership, marks, per-slot
+connection serials, frame and PTY totals, the last eight complete frames
+and the exit ring. No command payloads or deferred packets are saved.
+Shell output itself can contain sensitive text. Give the journal the same
+protection as the terminal. Unregistered viewers and retired targets are
+excluded when restoring marks. Focus, watches and subscriptions are local
+to one process.
+
+A [segment](segment.vva) starts with HUB1 and two u32 words for payload
+length and its bitwise complement. A final u32 Adler-32 covers the payload.
+All payload counts and integers use u64, strings use byte count and UTF-8.
+All fields are little endian. One sealed and one pending segment of at most
+9 MiB each fit the eight slots. A checked checkpoint is synced before
+rename replaces the old one. A torn pending file is disposable. A short
+trailing record after a sealed checksum is ignored. Invalid complete records
+stop startup with `store read 22`. No authentication, power-loss or concurrent
+writer claim. The synchronous checkpoint can delay the event loop.
+
+`archive GROUP [SKIP]` takes the same literal as find. Four indexed frames
+stay hot, four older raw frames are indexed on demand. Gaps precede the
+match count. The returned spans cover all eight. Later hit navigation
+resolves only hot frames.

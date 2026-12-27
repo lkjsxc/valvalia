@@ -2,7 +2,7 @@ use super::{script, scheduler, wire, sinks};
 
 fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
          clock: &mut Clock, out: &mut sinks::Records,
-         delivery: &mut sinks::Delivery, service: &mut scheduler::Scheduler) {
+         store: &mut Option<Directory>, delivery: &mut sinks::Delivery, service: &mut scheduler::Scheduler) {
     let mut input = wire::input();
     let mut block = [0u8; 4096];
     let mut pos = 0usize;
@@ -10,6 +10,15 @@ fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
     loop {
         let now = clock.nanoseconds().unwrap();
         let next = service.deadline(now, ready, out);
+        if let Some(ref mut dir) = *store {
+            if out.pending() {
+                if let Err(e) = super::journal::seal(dir, &service.hub) {
+                    let _ = out.take();
+                    out.write(format!("store write {}\n", e).as_bytes());
+                    return;
+                }
+            }
+        }
         delivery.publish(out, ready);
         let deadline = if pos < n || service.draining() { now }
             else { next };
@@ -64,12 +73,20 @@ fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
 }
 
 pub fn run(mut root: Directory, mut control: File, mut ready: Readiness,
-            mut clock: Clock, mut delivery: sinks::Delivery) {
+            mut clock: Clock, mut store: Option<Directory>, mut delivery: sinks::Delivery) {
     let mut out = sinks::records();
     let mut service = scheduler::scheduler();
+    if let Some(ref mut dir) = store {
+        if let Err(e) = super::journal::restore(dir, &mut service.hub) {
+            out.write(format!("store read {}\n", e).as_bytes());
+            delivery.publish(&mut out, &mut ready);
+            delivery.finish(&mut ready, &mut clock);
+            return;
+        }
+    }
     control.set_nonblocking(true).unwrap();
     ready.watch_file(&mut control, 0usize, 1u8).unwrap();
-    serve(&mut root, &mut control, &mut ready, &mut clock, &mut out, &mut delivery, &mut service);
+    serve(&mut root, &mut control, &mut ready, &mut clock, &mut out, &mut store, &mut delivery, &mut service);
     ready.unwatch_file(&mut control).unwrap();
     service.shutdown(&mut ready, &mut out);
     delivery.publish(&mut out, &mut ready);

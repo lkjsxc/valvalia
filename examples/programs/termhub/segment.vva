@@ -1,0 +1,104 @@
+// One checkpoint segment and one staging segment. The rename publishes
+// the sealed prefix and reclaims the previous segment in the same step.
+const MAX: usize = 9 * 1024 * 1024;
+const TAG: u32 = 0x31425548;
+
+fn sum(bytes: &[u8]) -> u32 {
+    let mut a = 1u32;
+    let mut b = 0u32;
+    for &byte in bytes {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    a + (b << 16)
+}
+
+pub struct Writer {
+    bytes: Vec<u8>,
+}
+
+pub fn writer() -> Writer { Writer { bytes: Vec::new() } }
+
+impl Writer {
+    pub fn number(&mut self, n: usize) {
+        self.bytes.extend_from_slice(&(n as u64).to_le_bytes());
+    }
+
+    pub fn string(&mut self, s: &str) {
+        self.number(s.len());
+        self.bytes.extend_from_slice(s.as_bytes());
+    }
+
+    pub fn commit(&self, root: &mut Directory) -> Result<(), i64> {
+        if self.bytes.len() + 16 > MAX { return Err(27); }
+        let mut f = root.create("pending")?;
+        f.write_all(&TAG.to_le_bytes())?;
+        let n = self.bytes.len() as u32;
+        f.write_all(&n.to_le_bytes())?;
+        f.write_all(&(!n).to_le_bytes())?;
+        f.write_all(&self.bytes)?;
+        f.write_all(&sum(&self.bytes).to_le_bytes())?;
+        f.sync()?;
+        root.rename("pending", "sealed")?;
+        root.sync()
+    }
+}
+
+pub struct Reader {
+    bytes: Vec<u8>,
+    at: usize,
+    end: usize,
+}
+
+impl Reader {
+    pub fn finished(&self) -> bool { self.at == self.end }
+
+    pub fn number(&mut self) -> Option<usize> {
+        if self.end - self.at < 8 { return None; }
+        let mut n = 0usize;
+        for i in 0..8 {
+            n |= (self.bytes[self.at+i] as usize) << (i * 8);
+        }
+        self.at += 8;
+        Some(n)
+    }
+
+    pub fn limited(&mut self, limit: usize) -> Option<usize> {
+        let n = self.number()?;
+        if n > limit { return None; }
+        Some(n)
+    }
+
+    pub fn string(&mut self, limit: usize) -> Option<String> {
+        let n = self.limited(limit)?;
+        if n > self.end - self.at { return None; }
+        let start = self.at;
+        self.at += n;
+        Some(std::str::from_utf8(&self.bytes[start..self.at]).ok()?.to_string())
+    }
+}
+
+pub fn open(root: &mut Directory) -> Result<Option<Reader>, i64> {
+    let mut f = match root.open_regular("sealed") {
+        Ok(f) => f,
+        Err(2) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if f.seek(0, 2)? > MAX { return Err(27); }
+    f.rewind()?;
+    let bytes = f.read_to_end()?;
+    if bytes.len() < 16 || super::wire::word(&bytes) != TAG { return Err(22); }
+    let size = super::wire::word(&bytes[4..]);
+    let end = 12 + size as usize;
+    if super::wire::word(&bytes[8..]) != !size || end + 4 > bytes.len() { return Err(22); }
+    if super::wire::word(&bytes[end..]) != sum(&bytes[12..end]) { return Err(22); }
+    // A complete checkpoint must stand alone. A short next header may
+    // follow the last committed checksum after an interrupted copy.
+    let tail = &bytes[end+4..];
+    if tail.len() >= 12 {
+        let length = super::wire::word(&tail[4..]);
+        if super::wire::word(tail) != TAG || super::wire::word(&tail[8..]) != !length
+            || length as usize > MAX || tail.len() >= 16 + length as usize { return Err(22); }
+    }
+    Ok(Some(Reader { bytes, at: 12, end }))
+}

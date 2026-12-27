@@ -27,9 +27,11 @@ mod rotation;
 mod scheduler;
 
 mod sinks;
+mod segment;
+mod journal;
 mod driver;
 
 pub fn main(root: Directory, control: File, ready: Readiness,
             clock: Clock, reply: File, observer: File) {
-    driver::run(root, control, ready, clock, sinks::pair(reply, observer));
+    driver::run(root, control, ready, clock, None, sinks::pair(reply, observer));
 }

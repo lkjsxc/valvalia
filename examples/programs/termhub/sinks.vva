@@ -11,6 +11,8 @@ impl Records {
         self.bytes.extend_from_slice(data);
     }
 
+    pub fn pending(&self) -> bool { !self.bytes.is_empty() }
+
     pub fn take(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.bytes)
     }

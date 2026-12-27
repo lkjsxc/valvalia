@@ -169,3 +169,44 @@ impl Book {
         Some(())
     }
 }
+
+impl Book {
+    pub fn at(&self, slot: usize) -> Option<Key> { self.keys[slot] }
+
+    pub fn save(&self, w: &mut super::segment::Writer) {
+        for i in 0..8 {
+            if self.keys[i].is_some() { w.string(self.name(i)); }
+            else { w.string(""); }
+        }
+        w.number(self.groups.len());
+        for g in &self.groups {
+            w.string(&g.label);
+            w.number(g.members.len());
+            for &key in &g.members { w.number(self.session(key).slot); }
+        }
+    }
+
+    pub fn load(&mut self, r: &mut super::segment::Reader) -> Option<()> {
+        self.keys.clear();
+        self.sessions = Arena::new();
+        for _ in 0..8 { self.keys.push(None); }
+        for i in 0..8 {
+            let name = r.string(24)?;
+            if !name.is_empty() { self.register(&name, script::socket(i))?; }
+        }
+        let n = r.limited(16)?;
+        for _ in 0..n {
+            let label = r.string(24)?;
+            if !valid(&label) || self.group(&label).is_some() { return None; }
+            let mut members = Vec::new();
+            let count = r.limited(8)?;
+            for _ in 0..count {
+                let key = self.at(r.limited(7)?)?;
+                if members.contains(&key) { return None; }
+                members.push(key);
+            }
+            self.groups.push(Group { label, members });
+        }
+        Some(())
+    }
+}

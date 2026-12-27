@@ -180,3 +180,75 @@ impl Checkpoints {
         None
     }
 }
+
+impl Exits {
+    pub fn save(&self, w: &mut super::segment::Writer) {
+        w.number(self.count);
+        w.number(self.records.len());
+        for e in &self.records {
+            w.number(e.generation);
+            w.number(e.code as usize);
+            w.number(e.seq);
+            w.number(e.total as usize);
+        }
+    }
+
+    pub fn load(&mut self, r: &mut super::segment::Reader) -> Option<()> {
+        let count = r.number()?;
+        let n = r.limited(MAX_EXITS)?;
+        if count.min(MAX_EXITS) != n { return None; }
+        self.count = count - n;
+        for _ in 0..n {
+            let generation = r.number()?;
+            let code = r.limited(u32::MAX as usize)? as u32;
+            let seq = r.number()?;
+            let total = r.number()? as u64;
+            self.record(generation, code, seq, total);
+        }
+        Some(())
+    }
+}
+
+impl Checkpoints {
+    pub fn save(&self, book: &Book, w: &mut super::segment::Writer) {
+        w.number(self.saved.len());
+        for point in &self.saved {
+            w.string(&point.label);
+            w.number(point.cursors.len());
+            for cursor in &point.cursors {
+                if !book.present(cursor.key) {
+                    w.number(8);
+                    continue;
+                }
+                w.number(book.session(cursor.key).slot);
+                w.number(cursor.generation);
+                w.number(cursor.frame);
+                w.number(cursor.total as usize);
+                w.number(cursor.exits);
+            }
+        }
+    }
+
+    pub fn load(&mut self, book: &Book, links: &[Link], logs: &[History],
+                r: &mut super::segment::Reader) -> Option<()> {
+        let n = r.limited(16)?;
+        for _ in 0..n {
+            let label = r.string(24)?;
+            book.group(&label)?;
+            let mut cursors = Vec::new();
+            let size = r.limited(8)?;
+            for _ in 0..size {
+                let slot = r.limited(8)?;
+                if slot == 8 { continue; }
+                let key = book.at(slot)?;
+                let generation = r.limited(links[slot].generation)?;
+                let frame = r.limited(logs[slot].count)?;
+                let total = r.limited(logs[slot].total as usize)? as u64;
+                let exits = r.limited(logs[slot].exits.count)?;
+                cursors.push(Cursor { key, generation, frame, total, exits });
+            }
+            self.replace(Checkpoint { label, cursors });
+        }
+        Some(())
+    }
+}
