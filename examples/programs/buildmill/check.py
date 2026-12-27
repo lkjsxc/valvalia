@@ -121,7 +121,7 @@ class Suite:
     def run(self, manifest, *, error=None, reasons=None, publish=True):
         files = snapshot(self.src)
         before = snapshot(self.work)
-        current = before.get("current", b"\0")[0]
+        current = int.from_bytes(before.get("current", b""), "little")
         actual = command("run", self.program, "--engine", self.engine,
                          "--grant", f"src={self.src}", "--grant", f"work={self.work}",
                          "--grant", "input", "--grant", "out", *self.extra, data=manifest.encode()).decode()
@@ -146,7 +146,7 @@ class Suite:
                 while any(f"{prefix}{generation}" in before for prefix in ("files", "cache", "sealed")):
                     generation += 1
             if not dry:
-                selected = after["current"][0]
+                selected = int.from_bytes(after["current"], "little")
                 observed = snapshot(self.work / f"files{selected}")
             else:
                 observed = expected
@@ -159,7 +159,7 @@ class Suite:
             assert (actual.splitlines(), observed) == (log, expected), (
                 actual.splitlines(), observed, log, expected)
             if not dry:
-                assert after["current"] == bytes([generation])
+                assert after["current"] == generation.to_bytes(1 if generation < 256 else 2, "little")
         self.count += 1
         return actual
 
@@ -190,7 +190,8 @@ class Suite:
         return dict(title="exact", topic="exact", welcome="exact", bundle="exact", extra="absent")
 
     def active(self, prefix):
-        return self.work / f"{prefix}{(self.work / 'current').read_bytes()[0]}"
+        id = int.from_bytes((self.work / "current").read_bytes(), "little")
+        return self.work / f"{prefix}{id}"
 
     def history(self):
         self.reset()
@@ -573,7 +574,43 @@ class Suite:
         (self.work / "sealed254").write_bytes(bytes([254]))
         self.run(text, reasons={"a": "absent"})
         self.put("data", b"E")
+        self.run(text, reasons=changed)
+        assert (self.work / "current").read_bytes() == b"\x00\x01"
+
+    def recovery(self):
+        self.reset()
+        text = "build *\na result copy - data\n"
+        self.put("data", b"old")
+        (self.work / "current").write_bytes(b"\xfe\xff")
+        (self.work / "sealed65534").write_bytes(b"\xfe\xff")
+        self.run(text, reasons={"a": "absent"})
+        self.put("data", b"new")
         self.run(text, error="generation-limit 0")
+        self.reset()
+        self.run(text)
+        before = snapshot(self.work)
+        for i in (1, 2, 3):
+            (self.work / f"claim{i}").write_bytes(bytes([i]))
+        (self.work / "files2").mkdir()
+        (self.work / "files2/partial").write_bytes(b"incomplete")
+        (self.work / "cache3").mkdir()
+        (self.work / "files3").mkdir()
+        (self.work / "sealed3").write_bytes(b"\x03")
+        program = emit(HERE / "recover.vva", self.root)
+        def recover(want):
+            result = command("run", program, "--engine", self.engine,
+                             "--grant", f"work={self.work}", "--grant", "out")
+            assert result == want, result
+            self.count += 1
+        recover(b"recovered 2\n")
+        assert snapshot(self.work) == before
+        recover(b"recovered 0\n")
+        (self.work / "claim4").write_bytes(b"\x04\x00")
+        (self.work / "files4").mkdir()
+        before = snapshot(self.work)
+        recover(b"error claim 4\n")
+        assert snapshot(self.work) == before
+        self.reset()
 
     def sequences(self):
         self.reset()
@@ -831,9 +868,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 13))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 14))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -841,6 +878,8 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 13:
+                suite.recovery()
             if args.through >= 12:
                 suite.explanations()
             if args.through >= 11:

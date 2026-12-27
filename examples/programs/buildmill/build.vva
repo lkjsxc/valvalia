@@ -65,7 +65,7 @@ struct Ready {
 }
 
 fn prepare(id: usize, node: &Node, src: &mut ReadDirectory, sources: &mut Snapshot,
-           work: &mut Directory, current: u8, staged: &[Artifact],
+           work: &mut Directory, current: usize, staged: &[Artifact],
            trace: &mut explain::Trace) -> Result<Ready, Fault> {
     let (parts, dependencies, paths) = if node.spec.kind == 4 {
         let expanded = crate::expansion::expand(src, sources, node.inputs[0].identity, node.spec.line, trace.why)?;

@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 12
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 13
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 13
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -36,12 +36,14 @@ or `error OP POSITION` with one-based declaration number or zero for global erro
 
 Use a separate empty private work root. A permanent file named `writer`
 serializes publishers with a nonblocking exclusive lock. Its creation can
-be the first filesystem effect even on a dry run. The one-byte binary
-`current` selects `filesN` and `cacheN` for decimal generation N (1–255).
-A matching one-byte `sealedN` marker is required. Zero in the log means
+be the first filesystem effect even on a dry run. The binary
+`current` selects `filesN` and `cacheN` for decimal generation N (1–65535).
+Use the shortest unsigned little-endian encoding, one byte through 255 and
+two thereafter. A matching `sealedN` marker is required. Zero in the log means
 nothing published. Numbers never wrap. Start a fresh root upon exhaustion.
 
-Each publication creates fresh directories. It syncs the files and both
+Each publication first syncs a matching claimN file and the work directory,
+then creates fresh directories. It syncs the files and both
 directories, seals the generation, syncs the work directory, then writes
 and syncs `pending`, renames it to `current` and syncs the directory again.
 Interrupted staging can leave unreachable directories and pending data.
@@ -204,9 +206,21 @@ At most eight generation numbers can occupy the root at once. When a build
 needs space it collects the oldest unlocked sealed generation older than
 the selector. Unsealed reservations consume quota. A pin, uncertain owner,
 interrupted reservation or unknown name cannot authorize deletion.
-Collection unlinks the seal first, so interruption during cleanup can
-strand space. Manual recovery requires stopping all clients and identifying
-the owner of each incomplete directory. The selector always remains protected.
+After the commit sync the publisher removes its claim and syncs again.
+An error releasing the claim can therefore follow a successful commit.
+Run [recover.vva](recover.vva) under the same private-root assumptions.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/recover.vva" --engine interpreter \
+  --grant work="$work" --grant out
+```
+
+Recovery holds the writer lock. It checks each claim against its number,
+drops just the claim on the selected generation, skips busy seals and
+removes other claimed directories before releasing their claims. Repeating
+recovery after interruption is safe. A malformed claim stops recovery.
+Unclaimed incomplete directories still require manual inspection with all
+clients stopped. Collection unlinks the seal first and can strand space.
 
 ## Run Routes archive
 
