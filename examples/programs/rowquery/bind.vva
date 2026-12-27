@@ -141,7 +141,8 @@ fn measure(scope: &Scope, item: &Item, r: &mut Reduction) -> Result<usize, Error
     let at = item.column.at;
     let mut slot = 0usize;
     let mut kind = value::INT;
-    if function != parse::COUNT_ALL && function != parse::NUMBER {
+    if function != parse::COUNT_ALL && function != parse::WINDOW_ALL
+        && function != parse::NUMBER && function != parse::RANK {
         slot = column(scope, &item.column)?;
         let input = scope.columns[slot].kind;
         if (function == parse::SUM || function == parse::RUNNING) && input != value::INT {
@@ -278,5 +279,6 @@ pub fn bind(query: &Query, tables: &[Table], mode: &str, values: &[Cell]) -> Res
     for sort in &query.window {
         window.push(SortKey { slot: column(table, &sort.key)?, desc: sort.desc });
     }
-    Ok(Plan { top: query.top, window, distinct: query.distinct, slots, table: index, params, reduction, joins, names, kinds, layout, filter, keys, limit: query.limit, offset: query.offset })
+    let same = crate::plan::partition(if window.is_empty() { 0 } else { window[0].slot });
+    Ok(Plan { same, preceding: query.preceding, top: query.top, window, distinct: query.distinct, slots, table: index, params, reduction, joins, names, kinds, layout, filter, keys, limit: query.limit, offset: query.offset })
 }

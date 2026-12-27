@@ -41,18 +41,18 @@ fn request<S: order::Sorter>(sorter: &mut S, root: &mut ReadDirectory, line: &st
     if !reused { cache.install(name, sql, mode, &tables, &params)?; }
     let query = cache.get(name)?;
     query.rebind(&params);
-    let mut binding = String::new();
+    let mut cursor = None;
     let mut resume = None;
     if paging {
-        let page = crate::cursor::open(query, &generation, physical, name, &params, token)?;
-        binding = page.binding;
-        resume = page.after;
+        let page = crate::cursor::Page::open(query, &generation, physical, name, &params, token)?;
+        resume = page.position();
+        cursor = Some(page);
     }
     let (mut result, last) = execute::execute(sorter, query, &tables, &params, reused, resume)?;
     if !generation.is_empty() || !name.is_empty() {
         result.pop();
-        if paging {
-            if let Some(id) = last { result.push_str(&format!("\tnext=+{}:{}", id, binding)); }
+        if let Some(page) = cursor {
+            if let Some(id) = last { result.push_str(&page.continuation(id)); }
         }
         if !generation.is_empty() { result.push_str(&format!("\tgeneration={}", generation)); }
         if !name.is_empty() { result.push_str(&format!("\tstatement={}", name)); }
@@ -92,7 +92,15 @@ pub fn run<S: order::Sorter>(sorter: &mut S, mut tables: ReadDirectory, mut inpu
     for line in commands.lines() {
         match request(sorter, &mut tables, line, &mut cache) {
             Ok(s) => { out.write(s.as_bytes()); }
-            Err(err) => report(&mut out, err),
+            Err(err) => {
+                if line.split('\t').nth(1).unwrap_or("").starts_with("page-") {
+                    if let Some((run, ordinal)) = err.location {
+                        out.write(format!("!\t{}\t{}\trun={}\tordinal={}\n", err.op, err.at, run, ordinal).as_bytes());
+                        continue;
+                    }
+                }
+                report(&mut out, err);
+            }
         }
     }
 }

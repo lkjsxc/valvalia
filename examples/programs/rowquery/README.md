@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 24
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 24
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 38
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 38
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -133,7 +133,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–24. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–38. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -336,9 +336,9 @@ pairs remain in memory. Sort budgets are independent of the join file.
 ## Running totals
 
 Use one named [window](window.vva) after WHERE and before the outer
-ORDER BY. Select ROW_NUMBER() OVER w or SUM(integer_column) OVER w,
-or both. Specify one partition column, at least one sort column and
-the exact ROWS frame shown here.
+ORDER BY. Apply OVER w to ROW_NUMBER(), RANK(), COUNT(*), COUNT(column)
+or SUM(integer_column). Specify one partition column, at least one sort
+column and a ROWS frame with an unbounded or numeric preceding bound.
 
 ```sql
 select project,seconds,row_number() over w as rn,sum(seconds) over w as elapsed
@@ -349,8 +349,9 @@ rows between unbounded preceding and current row) order by project,rn
 Ties use input ordinal. SUM is NULL until a non-NULL value appears.
 Overflow rejects the whole result before LIMIT. GROUP BY, HAVING and
 ordinary aggregates cannot share this SELECT. The spill entry reports
-`window_runs` and `window_bytes` for initial writes. The sequence of
-ordinals and one result cell per row per distinct measure stay resident.
+`window_runs` and `window_bytes` for initial writes. The memory entry
+sorts ordinals in memory. Spill streams the final window merge. Both keep
+one result cell per row per distinct measure.
 
 ## Cooperating publishers
 
@@ -437,3 +438,116 @@ They require the tables grant but do not reopen the export. A completed
 run therefore remains readable after retiring the immutable input.
 Stage 24 replaces CURRENT and removes the original child after the first
 20 rows, then resumes through row 161 and checks exhaustion.
+
+## Focused checks
+
+Replace `--through N` with `--stage N` for one checkpoint and three
+fixed single-table cases. IDs 1.1, 1.17 and 1.22 check ordered data,
+LIMIT 0 and an unknown column. Checkpoint 25 verifies the case inventory
+and proves dropping 1.17 fails accounting. An ID counts one checked
+frame, a width-two repeat or one named control batch. The cumulative
+check through 24 includes 362 frame IDs and 23 control batches. Through
+38 adds 14 control batches for a total of 399 IDs.
+
+For explicit delivery, use `build fetch-0 fetch-0 ack-0 fetch-2 ack-2`
+in the material example. Fetch commits a pending marker with the same
+starting offset. Retry with the same start for byte-identical delivery.
+After consuming the page, acknowledge its start. The reply gives the new
+offset. Check status after a lost acknowledgement. A stale offset,
+unissued acknowledgement or ordinary next while pending fails. Empty
+fetches need no acknowledgement. One cooperating consumer owns a store
+until replacement. A build discards pending delivery. Checkpoint 26 kills
+the acknowledging process before rename and after directory sync.
+
+## Bounded windows
+
+Replace `unbounded` by 0–4096 in the running totals query. The spill
+entry feeds final merge ordinals directly to the window. It reports
+`frame_peak` for the active frame including the current row. Input rows,
+output cells for arbitrary outer ordering and sort buffers remain resident.
+Bounded SUM replays at most width + 1 values in stable order with checked
+i64 arithmetic. A larger width returns `preceding`. Checkpoint 27 compares
+a page cut with a partition change on singleton runs.
+
+DISTINCT stores borrowed keys in a local set and moves winning rows
+directly into a stable prefix. The loop avoids capturing a mutable set
+of borrowed fields in a retain closure. Checkpoint 28 compares equal
+text from distinct CSV rows and reversed projection order.
+
+Checkpoint 29 exports Recalc at
+`15a15e41f2829a5024db428431e69d962dea0696` with LICENSE and NOTICE via
+git archive. The [adapter](contributions.vva) runs only there. It reads
+the generated numeric DUMP fixture through Recalc CSV and address code.
+SQL positions and workbook contributions both use [Frame](frame.vva)
+with an associated partition key. Run `--stage 29` with that commit
+locally available to reproduce both consumers and the byte comparison.
+
+Each prepared window stores a returned partition predicate capturing
+the bound column slot. NULL keys share a partition. Checkpoint 30
+alternates two named plans with distinct slots over the same rows.
+
+The external page reader stores a lazy merge iterator owning the final
+file and cursors. Within an invocation it suspends after skipping the
+prefix and resumes before collecting the page. Separate requests
+recreate the runs. Checkpoint 31 cuts between equal keys in two runs.
+
+Checkpoint 32 checks late CSV and spill errors after LIMIT 1. Page
+mode adds zero-based run and ordinal fields for record failures and
+invalid spill ordinals. CSV run means table index, spill run means
+the first source ordinal covered by that run. The ordinal is relative
+to the run. The external reader drains the remaining heads before it
+publishes a page. Failure produces only the error record.
+
+## Frozen range evaluation
+
+[The range entry](ranges.vva) takes `--grant tables=PATH --grant out
+--grant threads=2`. Grant a single-table dataset with three i64 columns
+in ascending partition then score order, NULL first. The third column
+contributes to a 63-preceding sum. At most 512 rows are admitted. Each
+line gives rank and sum in input order. Bad input, table count or order
+and the first overflow fail before any output rows. Checkpoint 33 checks
+both widths against SQLite and observes the native child via Linux procfs.
+
+[Page](cursor.vva) seals the position with its generation and query
+binding. Checkpoint 34 tries to overwrite and construct it from the
+session exporter. Replacing CURRENT makes even a well-formed old token
+stale. Sealing protects checked callers. Wire tokens remain unauthenticated.
+
+The [frame width](span.vva) operation requires ordered endpoints and
+ensures the length excludes the end. Checkpoint 35 exercises an empty
+span, reversed endpoints and an inclusive-end implementation. Unsorted
+input returns an ordinary order error before the parallel call.
+
+Checkpoint 36 projects `rank() over w`. Ties compare only the window
+keys. Stable input position orders peers for ROWS and output. The
+fixture cuts three times inside one rank across three external runs,
+including NULL contributions and the final short page.
+
+## A reader across replacement
+
+Use the material entry's `hold` action with the original size, generation
+and query. It captures the descriptor and index under the store lock,
+releases the lock and writes `held` followed by LF. Send one `+` byte
+on stdin to read that page without advancing the store. The returned
+offset is the captured starting position. Checkpoint 37 builds a new
+export in another process and unlinks the old run before allowing the
+read. New opens at the same offset require the new binding. This assumes
+Unix open-file lifetime and a cooperative private store with immutable
+runs, distinct generation names and local locking.
+
+## Count a moving frame
+
+[The bounded example](bounded.tsv) counts rows and sums seconds over
+the current row and one predecessor. Project 1 yields counts 1, 2, 2
+and totals 5, 11, 18. Project 2 starts with count 1 and total 8.
+COUNT(column) skips NULL, including after eviction. COUNT(*) counts
+every row. Checkpoint 38 compares both with SQLite, including zero
+preceding, empty text and a partition with a NULL key.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/spill.vva" --engine native \
+  --grant tables="$p/fixtures" --grant input --grant out --grant threads=1 \
+  --grant scratch --grant options -- 2 < "$p/bounded.tsv"
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --stage 38
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --stage 38
+```

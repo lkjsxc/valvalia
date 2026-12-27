@@ -23,9 +23,11 @@ mod parameter;
 mod prepare;
 mod explain;
 
+mod frame;
 mod window;
 mod journal;
 use error::{Error, fail};
+use journal::Action;
 
 // Bind the exact request bytes to the expected generation. Keeping one
 // explicit generation here lets an export outlive its source directory.
@@ -58,14 +60,23 @@ fn request(root: &mut ReadDirectory, store: &mut Directory, host: &mut journal::
         return Err(fail("arguments", 0));
     }
     let binding = format!("{}\t{}\t{}", size, generation, line);
+    if action == "hold" { return journal::hold(store, &binding, size, host); }
     let Ok(mut lock) = store.open_append("lock") else { return Err(fail("lock", 0)); };
     if lock.lock_wait().is_err() { return Err(fail("lock", 0)); }
     if action == "next" || action == "status" {
-        return journal::next(store, &binding, size, host, None, action == "status");
+        let mode = if action == "status" { Action::Status } else { Action::Advance };
+        return journal::next(store, &binding, size, host, None, mode);
     }
-    if let Some(text) = action.strip_prefix("next-") {
+    if let Some((verb, text)) = action.split_once('-') {
         let Ok(expected) = text.parse::<usize>() else { return Err(fail("offset", 0)); };
-        return journal::next(store, &binding, size, host, Some(expected), false);
+        host.gated = verb == "gateack";
+        let mode = match verb {
+            "fetch" => Action::Fetch,
+            "ack" | "gateack" => Action::Ack,
+            "next" => Action::Advance,
+            _ => return Err(fail("action", 0)),
+        };
+        return journal::next(store, &binding, size, host, Some(expected), mode);
     }
     if action != "build" && action != "gated" { return Err(fail("action", 0)); }
     host.gated = action == "gated";

@@ -21,11 +21,11 @@ def call(command, program, engine, root, store, action, size, generation, frame)
                    *grants(root, store), action, str(size), generation, frame)
 
 
-def interrupt(program, engine, root, store, point, frame):
+def interrupt(program, engine, root, store, point, frame, action="gated", generation="editions/new"):
     processes = []
-    p = launch(processes, program, engine, *grants(root, store), "gated", "1", "editions/new", frame)
+    p = launch(processes, program, engine, *grants(root, store), action, "1", generation, frame)
     try:
-        for step in POINTS:
+        for step in (POINTS if action == "gated" else POINTS[2:]):
             ready(p, (step + "\n").encode())
             if step == point:
                 os.killpg(p.pid, signal.SIGKILL)
@@ -131,3 +131,29 @@ def retired(s, engine, command, wire):
     [(names, empty, meta)] = frames(request("next-161"))
     assert empty == [] and actual == expected and meta["offset"] == "161"
     print("complete 161/161 retired rows across 9 pages, stale retry refused, exhaustion verified")
+
+
+def ack(here, root, engine, command):
+    program = root / "material.vvair"
+    tables = here / "fixtures"
+    generation = "ranks/tie"
+    line = "@ranks\tscan\tselect team,v from T order by v"
+    store = root / "pending-page"
+    store.mkdir()
+
+    def request(action):
+        return call(command, program, engine, tables, store, action, 1, generation, line)
+
+    assert request("build") == "stored\n"
+    assert request("ack-0") == "!\tunissued\t0\n"
+    first = request("fetch-0")
+    assert frames(first) == [(["team", "v"], [("tA", "i0")], dict(emitted="1", offset="0", total="5"))]
+    assert request("next") == "!\tpending\t0\n"
+    interrupt(program, engine, tables, store, "index-written", line, "gateack-0", generation)
+    assert request("fetch-0") == first
+    interrupt(program, engine, tables, store, "committed", line, "gateack-0", generation)
+    assert request("ack-0") == "!\toffset\t1\n"
+    assert frames(request("fetch-1"))[0][1] == [("tB", "i1")]
+    assert request("ack-1") == "ack\t2\n"
+    assert frames(request("status"))[0][2]["offset"] == "2"
+    print("complete 2/2 ack interruptions, replay, stale and unissued controls")

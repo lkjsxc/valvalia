@@ -15,6 +15,7 @@ mod scan;
 mod join;
 mod order;
 mod group;
+mod frame;
 mod window;
 mod aggregate;
 mod output;
@@ -27,6 +28,7 @@ mod explain;
 mod session;
 mod cursor;
 mod cache;
+mod ordinal;
 mod runs;
 mod partition;
 

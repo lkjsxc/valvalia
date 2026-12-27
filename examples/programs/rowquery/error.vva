@@ -1,11 +1,12 @@
 //! All offsets are zero-based and refer to the operation that failed.
 pub struct Error {
+    pub location: Option<(usize, usize)>,
     pub op: String,
     pub at: usize,
 }
 
 pub fn fail(op: &str, at: usize) -> Error {
-    Error { op: String::from(op), at }
+    Error { location: None, op: String::from(op), at }
 }
 
 pub struct Syntax {

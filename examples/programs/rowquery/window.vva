@@ -1,58 +1,115 @@
 //! One named ROWS frame. Compute ordered states before LIMIT, then
 //! address the results by original ordinal for the outer ORDER BY.
-use crate::aggregate::{apply, Sum};
+use crate::aggregate::{apply, Count, Sum};
 use crate::value::{self, Cell};
 use crate::scan::Rows;
 use crate::plan::Plan;
 use crate::error::Error;
-use crate::parse::NUMBER;
+use crate::parse::{NUMBER, RANK, WINDOW_ALL, WINDOW_COUNT};
 
 pub struct Values {
     cells: Vec<Vec<Cell>>,
     selected: Vec<bool>,
 }
 
-pub fn calculate(plan: &Plan, rows: &Rows, ids: &[usize]) -> Result<Values, Error> {
-    let partition = plan.window[0].slot;
-    let measures = &plan.reduction.measures;
-    let mut output: Vec<Vec<Cell>> = Vec::with_capacity(rows.len());
-    for i in 0..rows.len() { output.push(Vec::new()); }
-    let mut state: Vec<Option<i64>> = vec![None; measures.len()];
-    let mut selected = vec![true; rows.len()];
-    let mut rank = 0usize;
-    let mut number = 0i64;
-    let mut prev = 0usize;
-    for id in ids {
-        let row = &rows[*id];
-        if number == 0 || value::compare(row[partition], rows[prev][partition]) != 0 {
-            number = 0;
-            for slot in &mut state { *slot = None; }
+use crate::explain::Counts;
+
+use crate::frame::{Frame, Ordered};
+
+struct Position { partition: usize, id: usize }
+
+impl Ordered for Position {
+    type Key = usize;
+    fn key(&self) -> usize { self.partition }
+    fn belongs(&self, key: usize) -> bool { self.partition == key }
+}
+
+pub struct Stream {
+    first: usize,
+    pub values: Values,
+    totals: Vec<Option<i64>>,
+    frame: Frame<Position>,
+    number: usize,
+    rank: usize,
+    prev: usize,
+}
+
+pub fn start(plan: &Plan, rows: &Rows) -> Stream {
+    let mut cells: Vec<Vec<Cell>> = Vec::with_capacity(rows.len());
+    for i in 0..rows.len() { cells.push(Vec::new()); }
+    Stream {
+        values: Values { cells, selected: vec![true; rows.len()] },
+        totals: vec![None; plan.reduction.measures.len()],
+        first: 0, frame: Frame { items: Vec::new() }, number: 0, rank: 0, prev: 0,
+    }
+}
+
+impl Stream {
+    pub fn step(&mut self, plan: &Plan, rows: &Rows, id: usize, counts: &mut Counts) -> Result<(), Error> {
+        let row = &rows[id];
+        if self.number == 0 || !(plan.same)(row, &rows[self.prev]) {
+            self.number = 0;
+            self.first = id;
+            for slot in &mut self.totals { *slot = None; }
         }
-        number += 1;
-        // Stability breaks sorting ties but must never split a rank.
-        if plan.top != 0 {
-            if number == 1 || crate::order::compare(row, &rows[prev], &plan.window) != 0 {
-                rank = number as usize;
-            }
-            selected[*id] = rank <= plan.top;
+        if let Some(width) = plan.preceding {
+            // Never reset this tail at a run or page cut.
+            self.frame.push(Position { partition: self.first, id }, width);
+            counts.frame_peak = counts.frame_peak.max(self.frame.items.len());
         }
-        for i in 0..measures.len() {
-            let m = &measures[i];
-            if m.function == NUMBER {
-                output[*id].push(value::integer(number));
+        self.number += 1;
+        if self.number == 1 || crate::order::compare(row, &rows[self.prev], &plan.window) != 0 {
+            self.rank = self.number;
+        }
+        self.values.selected[id] = plan.top == 0 || self.rank <= plan.top;
+        for i in 0..plan.reduction.measures.len() {
+            let m = &plan.reduction.measures[i];
+            if m.function == RANK {
+                self.values.cells[id].push(value::integer(self.rank as i64));
+            } else if m.function == NUMBER {
+                self.values.cells[id].push(value::integer(self.number as i64));
+            } else if m.function == WINDOW_COUNT || m.function == WINDOW_ALL {
+                let mut count = Count { all: m.function == WINDOW_ALL };
+                let mut n = 0i64;
+                if plan.preceding.is_some() {
+                    for pos in &self.frame.items {
+                        n = apply(&mut count, n, rows[pos.id][m.column])?;
+                    }
+                } else {
+                    n = apply(&mut count, self.totals[i].unwrap_or(0), row[m.column])?;
+                }
+                self.totals[i] = Some(n);
+                self.values.cells[id].push(value::integer(n));
             } else {
                 let mut sum = Sum { at: m.at };
-                state[i] = apply(&mut sum, state[i], row[m.column])?;
-                let total = match state[i] {
+                if plan.preceding.is_some() {
+                    // Replay in SQL order so intermediate overflow is checked.
+                    let mut total = None;
+                    for pos in &self.frame.items {
+                        total = apply(&mut sum, total, rows[pos.id][m.column])?;
+                    }
+                    self.totals[i] = total;
+                } else {
+                    self.totals[i] = apply(&mut sum, self.totals[i], row[m.column])?;
+                }
+                let cell = match self.totals[i] {
                     Some(n) => value::integer(n),
                     None => value::null(),
                 };
-                output[*id].push(total);
+                self.values.cells[id].push(cell);
             }
         }
-        prev = *id;
+        self.prev = id;
+        Ok(())
     }
-    Ok(Values { cells: output, selected })
+}
+
+pub fn calculate(plan: &Plan, rows: &Rows, counts: &mut Counts) -> Result<Values, Error> {
+    let mut state = start(plan, rows);
+    for id in crate::order::range(rows, &plan.window, 0, rows.len()) {
+        state.step(plan, rows, id, counts)?;
+    }
+    Ok(state.values)
 }
 
 pub fn attach<'a>(rows: &Rows<'a>, totals: &'a Values) -> Rows<'a> {

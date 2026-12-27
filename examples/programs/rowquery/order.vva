@@ -26,8 +26,8 @@ use crate::group::{self, Group};
 use crate::plan::Reduction;
 
 pub trait Sorter {
-    fn sequence(&mut self, rows: &Rows, keys: &[SortKey], counts: &mut Counts) -> Result<Vec<usize>, Error> {
-        Ok(range(rows, keys, 0, rows.len()))
+    fn window(&mut self, rows: &Rows, plan: &Plan, counts: &mut Counts) -> Result<crate::window::Values, Error> {
+        crate::window::calculate(plan, rows, counts)
     }
 
     fn input<'a>(&mut self, plan: &Plan, tables: &'a [crate::table::Table], split: bool, counts: &mut Counts) -> Result<Rows<'a>, Error> {
