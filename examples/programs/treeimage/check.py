@@ -1249,10 +1249,46 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 16
 
 
+    def stage17(self):
+        import fcntl
+        import time
+        begin, model = self.pack({"a": b"A", "b": b"A"})
+        src, model = self.edit(begin, model, "snapshot pin", "write a 0 42")
+        src, model = self.edit(src, model, "snapshot discard", "write a 0 43")
+        src, model = self.edit(src, model, "snapshot recent", "write a 0 44")
+        self.invoke(src, "relocate 0 pin", b"0 0 1\n1 1 3\n3 2 1\n4 3 1\n")
+        self.invoke(src, "relocate 0 pin pin", b"error pin 1 0\n")
+        self.invoke(src, "relocate 0 unknown", b"error unknown-root 0 0\n")
+        reference, selected = self.compact(src, model, 8, ["pin", "recent"])
+        # Hold a real product reader after opening the old inode and
+        # before reading any bytes. Its saved root will be dropped.
+        original = self.ir
+        self.ir = self.pause_ir("main", ['if words[0] == "batch" {'])
+        gate = self.folder()
+        with (gate / "gate0").open("wb") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            with self.writer(src, gate) as reader:
+                self.ir = original
+                reader.stdin.write(b"at discard get a\n")
+                reader.stdin.close()
+                deadline = time.monotonic() + 120
+                while not (gate / "reached").exists():
+                    assert time.monotonic() < deadline and reader.poll() is None
+                    time.sleep(.02)
+                self.request(begin, src, "update 4 retain 8 0 pin", b"ok 5\n")
+                fcntl.flock(handle, fcntl.LOCK_UN)
+                assert reader.wait(timeout=120) == 0 and reader.stdout.read() == b"B"
+                self.results += 1
+        assert (src / IMAGE).read_bytes() == (reference / IMAGE).read_bytes()
+        self.verify_roots(src, selected)
+        self.invoke(src, "at discard get a", b"error unknown-root 0 0\n")
+        self.completed = 17
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 17), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 18), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

@@ -416,6 +416,16 @@ Transfers are buffered up to twice the image cap plus 16 and eight bytes
 per pool slot. Truncation, overlaps, adjacent or unchanged runs and extra
 bytes fail before publication.
 
+## Retention
+
+`relocate AGE [PIN ...]` prints old slot, new slot and reference count
+for each retained page. `update EXPECTED retain SLOTS AGE [PIN ...]` uses
+the same selection under the private writer lock. It keeps live and any
+snapshot up to AGE generations behind the current image or named by a pin.
+Saved roots stay in disk order. Duplicate pins, live and unknown labels
+fail. A reader already holding the old image descriptor can still read a
+discarded root after publication. New opens see the selected roots.
+
 ## Check
 
 Use Python with tarfile extraction filters, Git with the pinned peer object
@@ -423,10 +433,10 @@ and a host with flock. The [driver](check.py) compares decoded records and the e
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 16.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 17.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 16
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 17
 done
 ```

@@ -73,6 +73,15 @@ fn prepare(dest: &mut Directory, pending: &Pending, edits: &str) -> Result<Vec<u
         return Err(error("stale", image.catalog.generation));
     }
     let mut store = blocks::open(&bytes[image.data..]);
+    if edits.starts_with("retain ") {
+        let args: Vec<&str> = edits.split_whitespace().collect();
+        let labels = crate::retain::select(&image.catalog, args[2], &args[3..])?;
+        let mut names = vec![args[1]];
+        for label in &labels {
+            names.push(label.as_str());
+        }
+        return crate::compact::encode(&image.catalog, &store, &names);
+    }
     if edits.starts_with("compact ") {
         let args: Vec<&str> = edits.split_whitespace().collect();
         return crate::compact::encode(&image.catalog, &store, &args[1..]);
@@ -126,7 +135,8 @@ pub fn run(dest: &mut Directory, text: &str) -> Result<Vec<u8>, Error> {
     let mut lines = text.lines();
     let header: Vec<&str> = lines.next().unwrap().split_whitespace().collect();
     if header.len() < 2 || header[0] != "update" ||
-        (header.len() > 2 && (header.len() < 4 || header[2] != "compact")) {
+        (header.len() > 2 && !((header[2] == "compact" && header.len() >= 4) ||
+                               (header[2] == "retain" && header.len() >= 5))) {
         return Err(error("syntax", 1));
     }
     let expected = crate::export::number(header[1])?;
@@ -142,7 +152,7 @@ pub fn run(dest: &mut Directory, text: &str) -> Result<Vec<u8>, Error> {
         if edits != "edit\n" {
             return Err(error("syntax", 2));
         }
-        edits = "compact".to_string();
+        edits = header[2].to_string();
         for i in 3..header.len() {
             edits.push(' ');
             edits.push_str(header[i]);

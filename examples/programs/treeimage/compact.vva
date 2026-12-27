@@ -5,7 +5,7 @@ use crate::error::{error, Error};
 use crate::inodes::{Catalog, HOLE, POOL};
 use crate::{layout, ownership, snapshots, validation};
 
-fn retained(catalog: &Catalog, labels: &[&str]) -> Result<Catalog, Error> {
+pub fn retained(catalog: &Catalog, labels: &[&str]) -> Result<Catalog, Error> {
     if catalog.generation == 4294967295usize {
         return Err(error("generation", 8));
     }

@@ -1,3 +1,4 @@
+mod retain;
 mod delta;
 mod compare;
 mod mend;
@@ -141,6 +142,11 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
         let result = delta::apply(&bytes, &image, &stream)?;
         publish::write(dest, &result)?;
         return Ok(format!("ok {}\n", image.catalog.generation + 1).into_bytes());
+    }
+    if words[0] == "relocate" && words.len() >= 2 {
+        let labels = retain::select(&image.catalog, words[1], &words[2..])?;
+        let names: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
+        return retain::relocation(&image.catalog, &names);
     }
     if words[0] == "changes" && words.len() == 3 {
         return change::send(&image.catalog, &store, words[1], words[2]);
