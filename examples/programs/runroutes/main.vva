@@ -2,6 +2,7 @@
 mod generations;
 mod feed;
 mod replay;
+mod history;
 mod changes;
 mod triple;
 mod cache;

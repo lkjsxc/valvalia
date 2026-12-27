@@ -22,14 +22,14 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 14 for snapshots, routing, comparison, publication,
+stage number from 1 to 15 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
 are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 14
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 14
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 15
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 15
 ```
 
 ## Snapshot
@@ -316,3 +316,13 @@ The [same cursor check](replay.vva) validates continuity on load and
 classifies live requests. A gap, invalid file or disagreement with the
 active number or count discards the history. Startup still serves the
 current build. No previous object view is restored.
+
+## Event pages
+
+GET or HEAD `/history?after=3&budget=1024` returns an array named
+`events` and a numeric `cursor`. Each event carries the same generation
+and run count as the stream, plus ordered `records` or null after view
+eviction. Supply the returned cursor to continue. A current cursor
+returns an empty array. A position requiring reset returns 404.
+The 1–262144 byte budget includes all UTF-8 JSON bytes. Malformed
+queries and budgets too small for any complete answer return 400.

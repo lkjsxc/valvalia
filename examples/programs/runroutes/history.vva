@@ -1,0 +1,83 @@
+//! JSON event pages use the SSE cursor rule. Losing an object view
+//! changes its records to null, without erasing a replayable summary.
+use crate::answer::Answer;
+use crate::catalog::Run;
+use crate::feed::Build;
+use crate::fields::{self, Invalid, invalid};
+use crate::generations::Store;
+use crate::replay::{self, Source, Position};
+use crate::{names, serialize};
+
+struct Query {
+    after: usize,
+    budget: usize,
+}
+
+fn parse(text: &str) -> Result<Query, Invalid> {
+    let mut fields = fields::parse(text)?;
+    let cursor = fields.take("after").ok_or(invalid("cursor", 0usize))?;
+    let after = names::number(&cursor.text).ok_or(invalid("cursor", cursor.offset))?;
+    let bound = fields.take("budget").ok_or(invalid("budget", 0usize))?;
+    let budget = names::number(&bound.text).ok_or(invalid("budget", bound.offset))?;
+    if budget == 0usize || budget > 262144usize {
+        return Err(invalid("budget", bound.offset));
+    }
+    fields.finish()?;
+    Ok(Query { after, budget })
+}
+
+pub struct Event<'a> {
+    pub summary: &'a Build,
+    pub records: Option<&'a [Run]>,
+}
+
+fn borrow<'a>(store: &'a Store, after: usize) -> Vec<Event<'a>> {
+    let mut events = Vec::<Event>::new();
+    for summary in store.feed.events().iter().filter(|row| row.id > after) {
+        let records = match store.get(summary.id) {
+            Some(view) => Some(view.runs.as_slice()),
+            None => None,
+        };
+        events.push(Event { summary, records });
+    }
+    events
+}
+
+fn page(events: &[Event], cursor: usize, budget: usize) -> Option<String> {
+    // Compute lengths without retaining the serialized payload. The same
+    // borrowed rows are live through the second call for selected events.
+    let mut used = "{\"events\":[".len();
+    let mut end = 0usize;
+    let mut next = cursor;
+    for event in events {
+        used += serialize::event(event).len();
+        if end != 0usize { used += 1usize; }
+        let id = event.summary.id;
+        if used + format!("],\"cursor\":{id}}}").len() > budget { break; }
+        end += 1usize;
+        next = id;
+    }
+    if end == 0usize && !events.is_empty() { return None; }
+    let mut out = String::from("{\"events\":[");
+    let mut comma = "";
+    for event in &events[..end] {
+        out.push_str(comma);
+        out.push_str(&serialize::event(event));
+        comma = ",";
+    }
+    out.push_str(&format!("],\"cursor\":{next}}}"));
+    if out.len() > budget { None } else { Some(out) }
+}
+
+#[authority()]
+pub fn respond(store: &Store, text: &str) -> Answer {
+    let Ok(query) = parse(text) else { return Answer::Error(400u16); };
+    if matches!(replay::classify(&store.feed, query.after), Position::Reset) {
+        return Answer::Error(404u16);
+    }
+    let events = borrow(store, query.after);
+    match page(&events, query.after, query.budget) {
+        Some(body) => Answer::Json(body),
+        None => Answer::Error(400u16),
+    }
+}

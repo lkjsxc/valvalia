@@ -193,3 +193,45 @@ def classify(c, engine, ir):
             path.write_text(damaged)
             with c.server(ir, engine, root) as port:
                 c.verify(replay(c, port, 9, 10), [frame(10, model.builds, "reset")])
+
+
+def event_page(c, model, after, end):
+    events = []
+    for i in model.ids:
+        if after < i <= end:
+            rows = model.builds[i]
+            order = sorted(rows, key=lambda key: (rows[key][1], key))
+            records = [c.record(k, rows) for k in order] if i in model.ids[-2:] else None
+            events.append(dict(generation=i, runs=len(rows), records=records))
+    return dict(events=events, cursor=end)
+
+
+def size(obj):
+    return len(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+def pages(c, engine, ir):
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp)
+        model = History()
+        for i in range(1, 5):
+            runs = sample(i)
+            runs["r7"][3]["café"] = b""
+            c.generation(root, i, runs)
+            model.publish(i, runs)
+        c.publish(root, 1)
+        with c.server(ir, engine, root, publishing=True) as port:
+            for i in range(2, 5):
+                c.publish(root, i)
+                c.fetch(port, "/refresh", dict(generation=i), "POST")
+            for start in (1, 2, 3, 4):
+                choices = [event_page(c, model, start, end) for end in range(min(start+1, 4), 5)]
+                for page in choices:
+                    for budget in range(size(page)-3, size(page)+4):
+                        fit = [obj for obj in choices if size(obj) <= budget]
+                        want = fit[-1] if fit else 400
+                        c.fetch(port, f"/history?after={start}&budget={budget}", want)
+            for text in ("", "after=2", "after=2&budget=0", "after=1&budget=262145", "after=1&budget=2&x=3"):
+                c.fetch(port, "/history?"+text, 400)
+            c.fetch(port, "/history?after=0&budget=262144", 404)
+            c.fetch(port, "/history?after=1&budget=262144", event_page(c, model, 1, 4))

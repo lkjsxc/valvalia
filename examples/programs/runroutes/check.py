@@ -1030,12 +1030,14 @@ def run(engine, stage):
         check_feed.rollover(c, engine, ir, archive, peer)
     if stage >= 14:
         check_feed.classify(c, engine, ir)
+    if stage >= 15:
+        check_feed.pages(c, engine, ir)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 15))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 16))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

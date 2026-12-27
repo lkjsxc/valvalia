@@ -51,6 +51,9 @@ fn artifact(runs: &[Run], parts: &[&str]) -> Answer {
 
 #[authority()]
 pub fn respond(hit: &Hit<Action>, store: &Store, request: &Request, body: &[u8]) -> Answer {
+    if matches!(hit.route.id, Action::History) {
+        return crate::history::respond(store, &request.query);
+    }
     if matches!(hit.route.id, Action::Changes) {
         return crate::changes::export(store, &request.query);
     }
@@ -63,7 +66,7 @@ pub fn respond(hit: &Hit<Action>, store: &Store, request: &Request, body: &[u8])
     match hit.route.id {
         Action::Cache | Action::Events | Action::Prepare | Action::Commit | Action::Refresh | Action::Generation => Answer::Error(400u16),
         Action::Batch => lookup(runs, body),
-        Action::Changes | Action::List => Answer::Error(400u16),
+        Action::History | Action::Changes | Action::List => Answer::Error(400u16),
         Action::Triple => crate::triple::respond(runs, body),
         Action::Compare => compare(runs, body),
         Action::Latest => latest(runs),
