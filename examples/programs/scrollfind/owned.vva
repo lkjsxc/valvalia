@@ -1,0 +1,19 @@
+// Small independent caller of the same generic search, with owned text.
+mod index;
+mod cells;
+mod decode;
+mod search;
+
+fn main() {
+    let source = String::from("3 2 0 true false false false false\n0 0 false true [None None 0 0]\n-\n-\n0 1 0 false false\nhistory 0\n+.a.b.c\n|.d.e.f\n.\n");
+    let index = decode::frame(source.as_bytes()).unwrap().index;
+    let frames = [index::Frame { source, index }];
+    let pattern = search::Pattern::new("cde");
+    let hits = search::search(&frames, 0, &pattern);
+    assert!(hits.len() == 1);
+    assert!(hits[0].raw == "c\n|.d.e");
+    let spans = hits[0].spans();
+    assert!(spans.len() == 2);
+    assert!(spans[0].row == 0 && spans[0].lo == 2 && spans[0].hi == 3);
+    assert!(spans[1].row == 1 && spans[1].lo == 0 && spans[1].hi == 2);
+}

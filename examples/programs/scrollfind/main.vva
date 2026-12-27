@@ -1,0 +1,36 @@
+mod index;
+mod cells;
+mod decode;
+mod search;
+mod navigation;
+mod batch;
+mod output;
+
+use batch::Problem;
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut buf = [0u8; 4096];
+    let mut bytes = Vec::new();
+    loop {
+        let n = input.read(&mut buf).unwrap();
+        if n == 0 { break; }
+        if bytes.len() + n > batch::LIMIT {
+            out.write(format!("B {}\n", batch::LIMIT).as_bytes());
+            return;
+        }
+        bytes.extend_from_slice(&buf[..n]);
+    }
+    match batch::read(&bytes) {
+        Err(Problem::Batch(at)) => out.write(format!("B {}\n", at).as_bytes()),
+        Err(Problem::Frame(i, e)) => {
+            out.write(format!("E {} {} {} {:?}\n", i, e.row, e.byte, e.kind).as_bytes());
+        }
+        Ok(data) => {
+            for (q, text) in data.queries.iter().enumerate() {
+                let pattern = search::Pattern::new(text);
+                let hits = threads.run(|| search::both(&data.frames, &pattern));
+                output::report(&mut out, q, &hits, &data.anchor);
+            }
+        }
+    }
+}
