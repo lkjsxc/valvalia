@@ -1,0 +1,136 @@
+use crate::candidates::propagate;
+use crate::links::{Board, Row, Yard};
+use crate::search::{visit, Observer};
+
+struct Counter {
+    total: usize,
+    record: bool,
+    order: Vec<Board>,
+}
+
+impl Observer for Counter {
+    fn solution(&mut self, board: Board) -> bool {
+        self.total += 1;
+        if self.record {
+            self.order.push(board);
+        }
+        true
+    }
+}
+
+pub fn count(yard: &Yard, board: &Board) -> usize {
+    let rows = propagate(yard, board);
+    let mut counter = Counter { total: 0, record: yard.width <= 3, order: Vec::new() };
+    visit(&mut counter, yard, &rows);
+    // At most 6^3 boards. Check order and multiplicity, even on empty searches.
+    if counter.record {
+        let mut turn = suspend visit(_, yard, &rows);
+        let mut i = 0usize;
+        loop {
+            turn = match turn {
+                Observer::solution(found, k) => {
+                    assert!(found == counter.order[i]);
+                    i += 1;
+                    k.resume(true)
+                }
+                Done(()) => {
+                    assert!(i == counter.total);
+                    break;
+                }
+            };
+        }
+    }
+    counter.total
+}
+
+pub fn possible(yard: &Yard, board: &Board) -> bool {
+    let rows = propagate(yard, board);
+    let turn = suspend visit(_, yard, &rows);
+    match turn {
+        Observer::solution(_, _) => true,
+        Done(()) => false,
+    }
+}
+
+pub enum Advice {
+    Dead,
+    Full,
+    Forced(usize, usize, usize),
+    Choices(usize, usize, String),
+}
+
+struct Probe {
+    panel: usize,
+    channel: usize,
+    first: usize,
+    varied: bool,
+}
+
+fn probes(yard: &Yard, board: &Board) -> Vec<Probe> {
+    let mut cells = Vec::new();
+    for p in 1..yard.panels {
+        for c in 0..yard.width {
+            if board[p][c] == 0 {
+                cells.push(Probe { panel: p, channel: c, first: 0, varied: false });
+            }
+        }
+    }
+    cells
+}
+
+// Only the first open cell will ever need a complete list of alternatives.
+// A surviving row bounds its possible values, even if that row is unreachable.
+fn covered(cell: &Probe, rows: &[Vec<Row>], seen: &[bool; 5]) -> bool {
+    rows[cell.panel].iter().all(|row| seen[row[cell.channel]])
+}
+
+pub fn advice(yard: &Yard, board: &Board) -> Advice {
+    let mut cells = probes(yard, board);
+    if cells.is_empty() {
+        return Advice::Full;
+    }
+    let rows = propagate(yard, board);
+    let mut turn = suspend visit(_, yard, &rows);
+    let mut seen = [false; 5];
+    let mut pending = cells.len();
+    loop {
+        turn = match turn {
+            Observer::solution(found, k) => {
+                seen[found[cells[0].panel][cells[0].channel]] = true;
+                for cell in &mut cells {
+                    if !cell.varied {
+                        let socket = found[cell.panel][cell.channel];
+                        if cell.first == 0 {
+                            cell.first = socket;
+                        } else if cell.first != socket {
+                            cell.varied = true;
+                            pending -= 1;
+                        }
+                    }
+                }
+                // Cancel the continuation once all forcedness tests have
+                // two witnesses and no more choices can be discovered.
+                if pending == 0 && covered(&cells[0], &rows, &seen) {
+                    break;
+                }
+                k.resume(true)
+            }
+            Done(()) => break,
+        };
+    }
+    if cells[0].first == 0 {
+        return Advice::Dead;
+    }
+    for cell in &cells {
+        if !cell.varied {
+            return Advice::Forced(cell.panel, cell.channel, cell.first);
+        }
+    }
+    let mut choices = String::new();
+    for socket in 1..=yard.width {
+        if seen[socket] {
+            choices.push_str(&socket.to_string());
+        }
+    }
+    Advice::Choices(cells[0].panel, cells[0].channel, choices)
+}
