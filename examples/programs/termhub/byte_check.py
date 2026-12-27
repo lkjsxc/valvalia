@@ -206,3 +206,40 @@ def sealed(engine):
         assert failure.returncode and expected.encode() in failure.stderr, failure.stderr
     assert lifecycle(engine, compile_ir(HERE/'stored.vva', 'stored')) == ['expired docs 4']
     print('foreign range construction refused at retirement, stale lookup refused, fresh control passed')
+
+
+def obligations(engine):
+    import subprocess as sp
+    from check import COMPILER
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        root = Path(d)
+        module = root/'extent.vva'
+        entry = root/'contract.vva'
+        body = (HERE/'extent.vva').read_text()
+        client = (HERE/'fixtures/contract.vva').read_text()
+        module.write_text(body)
+        entry.write_text(client)
+
+        def run():
+            return sp.run([COMPILER, 'run', entry, '--engine', engine, '--grant', 'out'],
+                          capture_output=True, timeout=60)
+
+        good = run()
+        assert good.returncode == 0 and good.stdout == b'0 7\n', good.stderr
+        assert client.count('remaining(8, 8)') == 1
+        entry.write_text(client.replace('remaining(8, 8)', 'remaining(8, 9)'))
+        bad = run()
+        assert bad.returncode and b'contract.vva:4:34: E_CONTRACT cannot prove precondition of ' in bad.stderr and b'extent::remaining`: arg1 <= arg0' in bad.stderr, bad.stderr
+        entry.write_text(client)
+        assert body.count('    total - offset') == 1
+        module.write_text(body.replace('    total - offset', '    total'))
+        bad = run()
+        assert bad.returncode and b'extent.vva:2: R0010 postcondition failed' in bad.stderr, bad.stderr
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        with channels(engine, ir, ['--grant', f'store={d}']) as (c, _, _):
+            c.expect('replay docs', ['open docs 1'])
+            feed(c, 'docs', 1, [b'hello\n.\n'])
+            c.expect('bytes docs 4 8 1', [('bytes docs 4 8', b'')])
+            c.expect('bytes docs 4 9 1', ['reject'])
+    print('8/8 and 1/8 passed, precondition 9/8 and wrong return 8 at 1/8 refused')

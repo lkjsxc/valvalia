@@ -1,0 +1,5 @@
+mod extent;
+
+pub fn main(mut out: Stdout) {
+    out.write(format!("{} {}\n", extent::remaining(8, 8), extent::remaining(8, 1)).as_bytes());
+}

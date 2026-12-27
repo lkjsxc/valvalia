@@ -43,6 +43,7 @@ impl<'a> MemberRange<'a> {
         if log.bytes == usize::MAX || offset > log.bytes || limit == 0 || limit > 131072 {
             return Err(Invalid::Bounds);
         }
+        let limit = limit.min(super::extent::remaining(log.bytes, offset));
         Ok(Self { log, identity, offset, limit })
     }
 
