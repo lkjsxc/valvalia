@@ -379,3 +379,12 @@ game=examples/programs/caverelay
 store=$(mktemp -d target/season.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/season.vva" --engine native --grant levels="$game/fixtures" --grant store="$store" --grant threads=2 --grant input --grant out < "$game/fixtures/full.txt"
 ```
+
+### Deadline order
+
+A complete frame takes effect at the monotonic sample on its LF.
+A sample at or beyond the deadline cancels before parsing, even if the
+socket was ready earlier. Partial data, reconnect and a same-tick rewind
+do not extend the deadline. A tick change starts 30 seconds from that
+sample. Stage 13 substitutes only the completion clock in a scratch copy
+and drives both private sockets across the boundary by one nanosecond.

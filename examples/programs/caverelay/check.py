@@ -43,6 +43,18 @@ def emit(root, entry='main.vva'):
         pending.extend(root / (line[4:-1] + ".vva") for line in source.read_text().splitlines()
                        if line.startswith("mod ") and line.endswith(";"))
         digest.update(source.name.encode() + b'\0' + source.read_bytes() + b'\0')
+    # Give identical scratch graphs a stable compiler entry path across runs.
+    # Only flat .vva siblings are used by these specimens and the pinned peer.
+    if root != HERE:
+        stable = TARGET / "sources" / digest.hexdigest()
+        stable.mkdir(exist_ok=True, parents=True)
+        for source in seen:
+            copy = stable / source.name
+            if not copy.exists():
+                shutil.copyfile(source, copy)
+            assert copy.read_bytes() == source.read_bytes()
+        root = stable
+    digest.update(str((root / entry).resolve()).encode())
     path = TARGET / (digest.hexdigest() + ".vvair")
     if not path.exists():
         with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
@@ -225,10 +237,13 @@ def brand(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 13))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 14))
     args = parser.parse_args()
     print(args.engine, "expected cumulative stages 1 through", args.through, flush=True)
     TARGET.mkdir(parents=True, exist_ok=True)
+    if args.through >= 13:
+        from duo_check import races
+        races(HERE, TARGET, COMPILER, emit, args.engine, TIMEOUT)
     ir = emit(HERE)
     batch = Batch()
     rescue(batch)
