@@ -24,7 +24,8 @@ impl Infer<'_, '_, '_> {
             Shape::Constant(value) => Head::Constant(value),
             Shape::ConstantRigid(name) => Head::ConstantRigid(name),
             Shape::Projection(declaration, member, _, _) => Head::Projection(declaration, member),
-            Shape::ConstantProduct(_) | Shape::ConstantCall(_, _, _) | Shape::Projected(_, _) => return Term::Open,
+            Shape::ConstantProduct(_) | Shape::ConstantCall(_, _, _) => return Term::Computed,
+            Shape::Projected(_, _) => return Term::Open,
             Shape::Source(ty) => Head::Source(ty),
             Shape::Dyn(owner) => Head::Dyn(owner),
             Shape::Function(_, _, form) => Head::Function(form),
@@ -69,7 +70,7 @@ impl Infer<'_, '_, '_> {
                 for argument in arguments { parts.push(self.declared_term(*argument)); }
                 let name = Term::Of(Head::Projection(*declaration, member.clone()), parts);
                 let value = self.declared_term(*value);
-                if value != name && value != Term::Open { header.equalities.push((name, value)); }
+                if value != name && value != Term::Open && value != Term::Computed { header.equalities.push((name, value)); }
             }
         }
         header

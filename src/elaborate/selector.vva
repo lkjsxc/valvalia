@@ -21,6 +21,9 @@ pub(super) enum Term {
     Hole(Literal, usize),
     /// A part of a declaration that only inference can work out.
     Open,
+    /// A type or length that a constant function or a product gives. It is settled, so
+    /// no annotation is missing, but only the lowering can evaluate it.
+    Computed,
     /// A parameter of the implementation being compared.
     Parameter(String),
     Of(Head, Vec<Term>),
@@ -210,6 +213,16 @@ fn literals_apart(left: &Term, right: &Term) -> bool {
     for index in 0..before.len() { if !literals_apart(&before[index], &after[index]) { return false; } }
     true
 }
+/// Whether the lowering has to evaluate a part. If several declarations fit such a
+/// type, the choice waits for the lowering, which compares the types it computed.
+fn computed(term: &Term) -> bool {
+    match term { Term::Of(_, parts) => parts.iter().any(computed), Term::Computed => true, _ => false }
+}
+/// What the text of a length or of a constant argument means if it is no literal.
+fn evaluated(text: &str) -> Term {
+    let product = match crate::dimension_syntax::factors(text) { Some(factors) => factors.len() > 1usize, None => false };
+    if product || crate::dimension_syntax::call(text).is_some() { Term::Computed } else { Term::Open }
+}
 /// Whether no part of a type is open.
 fn known(term: &Term) -> bool {
     match term { Term::Of(_, parts) => parts.iter().all(known), _ => false }
@@ -255,28 +268,37 @@ impl<'d> Declared<'d> {
             if !(only && bound.weight != Weight::Global) && !arguments_fit(operation, site.operand(), &bound.arguments) { continue; }
             if bound.weight == Weight::Own { own.push(bound); } else { other.push(bound); }
         }
-        if own.len() > 1usize || !own.is_empty() && !other.is_empty() { return Choice::Ambiguous; }
+        let settled = computed(site.operand()) || own.iter().any(|bound| bound.arguments.iter().any(computed))
+            || other.iter().any(|bound| bound.arguments.iter().any(computed));
+        let several = if settled { Choice::Wait } else { Choice::Ambiguous };
+        if own.len() > 1usize || !own.is_empty() && !other.is_empty() { return several; }
         if let Some(bound) = own.pop() { return self.taken(&bound, site.receiver()); }
         // What the declaration of an associated type or an opaque result promises
         // comes after the bounds of the item.
         let promised = self.promised(site.receiver(), declaration);
-        let only = promised.len() == 1usize;
+        let sole = promised.len() == 1usize;
         let mut fitting: Vec<Vec<Term>> = Vec::new();
-        for arguments in promised { if only || arguments_fit(operation, site.operand(), &arguments) { fitting.push(arguments); } }
-        if fitting.len() > 1usize { return Choice::Ambiguous; }
+        for arguments in promised { if sole || arguments_fit(operation, site.operand(), &arguments) { fitting.push(arguments); } }
+        if fitting.len() > 1usize {
+            return if settled || fitting.iter().any(|arguments| arguments.iter().any(computed)) { Choice::Wait } else { Choice::Ambiguous };
+        }
         if let Some(arguments) = fitting.pop() { return Choice::Stated(None, arguments); }
         let choice = if let Term::Hole(kind, _) = site.receiver() { self.scalar(site, owner, *kind) } else { self.implemented(site, owner) };
         if other.is_empty() { return choice; }
         let unclear = other.iter().any(|bound| bound.weight == Weight::Unclear);
         if choice.nothing() {
-            return if other.len() > 1usize { Choice::Ambiguous } else { self.taken(&other[0usize], site.receiver()) };
+            return if other.len() > 1usize { several } else { self.taken(&other[0usize], site.receiver()) };
         }
         if !unclear { return choice; }
         // Types carry no lifetimes here, so whether such a bound wins is not
         // known. That does not matter if the implementations give the same. If
         // they give another one the operator is refused.
-        if other.len() == 1usize && self.agrees(&choice, &other[0usize], site) || matches!(choice, Choice::Wait) { choice }
-            else { Choice::Ambiguous }
+        if other.len() == 1usize && self.agrees(&choice, &other[0usize], site) { return choice; }
+        if !computed(site.operand()) { return if matches!(choice, Choice::Wait) { choice } else { Choice::Ambiguous }; }
+        // The lowering would take the implementation for the type that it computes. So
+        // does Rust beside several bounds, but it holds any operand to the only one.
+        if !known(site.receiver()) { return Choice::Ambiguous; }
+        if only { self.taken(&other[0usize], site.receiver()) } else { Choice::Wait }
     }
 
     /// Whether a bound with this target is one for the receiver.
@@ -331,6 +353,8 @@ impl<'d> Declared<'d> {
         let mut pending: Vec<Term> = arguments.to_vec();
         pending.push(receiver.clone());
         while let Some(term) = pending.pop() {
+            // A computed part names no lifetime.
+            if term == Term::Computed { continue; }
             let Term::Of(head, parts) = term else { unclear = true; continue; };
             match head {
                 Head::Rigid(_) | Head::ConstantRigid(_) | Head::Projection(_, _) => return Weight::Own,
@@ -390,7 +414,7 @@ impl<'d> Declared<'d> {
             // If none is left, all of them stay: the proof then names the bound.
             if !rest.is_empty() { candidates = rest; }
         }
-        if candidates.len() > 1usize { return Choice::Ambiguous; }
+        if candidates.len() > 1usize { return if computed(site.operand()) { Choice::Wait } else { Choice::Ambiguous }; }
         match candidates.pop() { Some(index) => Choice::Implementation(index), None => Choice::Nothing }
     }
 
@@ -419,12 +443,12 @@ impl<'d> Declared<'d> {
                     failures += 1usize;
                     continue;
                 }
-                if selected.is_some() { return Choice::Ambiguous; }
+                if selected.is_some() { return if computed(site.operand()) { Choice::Wait } else { Choice::Ambiguous }; }
                 selected = Some(name.to_string());
             }
         }
         // As above: without any other, the ones that fail a bound stay.
-        if selected.is_none() && failures > 1usize { return Choice::Ambiguous; }
+        if selected.is_none() && failures > 1usize { return if computed(site.operand()) { Choice::Wait } else { Choice::Ambiguous }; }
         if selected.is_none() { selected = failing; }
         match selected { Some(name) => Choice::Scalar(name), None => Choice::Nothing }
     }
@@ -683,7 +707,7 @@ impl<'d> Declared<'d> {
             a::Type::Array { inner, len } => {
                 let length = match crate::generics::const_arguments::literal(len) {
                     Some(value) => Term::Of(Head::Constant(value), Vec::new()),
-                    None => environment.get(len).cloned().unwrap_or(Term::Open),
+                    None => environment.get(len).cloned().unwrap_or(evaluated(len)),
                 };
                 Term::Of(Head::Array, vec![self.written(*inner, environment), length])
             }
@@ -708,7 +732,7 @@ impl<'d> Declared<'d> {
         if let Some(text) = self.source.constant_arguments.get(&id) {
             return match crate::generics::const_arguments::literal(text) {
                 Some(value) => Term::Of(Head::Constant(value), Vec::new()),
-                None => Term::Open,
+                None => evaluated(text),
             };
         }
         if let Some(qualification) = &path.qualification {
@@ -728,7 +752,7 @@ impl<'d> Declared<'d> {
             }
             if arguments.len() == 1usize && path.name == "Vec" { return Term::Of(Head::Vec, arguments); }
             if arguments.len() == 1usize && path.name == "Box" { return Term::Of(Head::Box, arguments); }
-            return Term::Open;
+            return evaluated(&path.name);
         };
         if path.name != self.source.declarations[declaration].name { return Term::Of(Head::Source(id), Vec::new()); }
         let mut meaning = BTreeMap::new();

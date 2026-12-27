@@ -1,0 +1,10 @@
+// expect: reject E_TYPE
+// witness: {}
+// Rust holds the operand to the only bound, although an implementation takes three().
+use std::ops::Add;
+const fn three() -> usize { 3 }
+struct View<'a>(&'a usize);
+impl<'a> Add<[u8; 3]> for View<'a> { type Output = usize; fn add(self, r: [u8; 3]) -> usize { *self.0 + r.len() } }
+impl<'a> Add<[u8; 4]> for View<'a> { type Output = u8; fn add(self, _r: [u8; 4]) -> u8 { 4u8 } }
+fn sum<'a>(view: View<'a>, x: [u8; three()]) -> usize where View<'a>: Add<[u8; 4], Output = u8> { view + x }
+pub fn probe() -> usize { let base = 1usize; sum(View(&base), [1u8; 3]) }

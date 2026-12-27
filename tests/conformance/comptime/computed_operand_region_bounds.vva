@@ -1,0 +1,26 @@
+// expect: value 338
+// Bounds with a lifetime beside a computed length. One bound takes the operand. Of
+// several, the operand picks one, or an implementation that no bound states.
+use std::ops::Add;
+const fn three() -> usize { 3 }
+const fn five() -> usize { 5 }
+struct View<'a>(&'a usize);
+impl<'a> Add<[u8; 3]> for View<'a> { type Output = usize; fn add(self, r: [u8; 3]) -> usize { *self.0 + r.len() } }
+impl<'a> Add<[u8; 4]> for View<'a> { type Output = usize; fn add(self, r: [u8; 4]) -> usize { *self.0 + 10 * r.len() } }
+impl<'a> Add<[u8; 5]> for View<'a> { type Output = usize; fn add(self, r: [u8; 5]) -> usize { *self.0 + 5 * r.len() } }
+fn one<'a>(view: View<'a>, x: [u8; three()]) -> usize where View<'a>: Add<[u8; 3], Output = usize> { view + x }
+fn several<'a>(view: View<'a>, x: [u8; three()]) -> usize
+    where View<'a>: Add<[u8; 3], Output = usize> + Add<[u8; 4], Output = usize> { view + x }
+fn unstated<'a>(view: View<'a>, x: [u8; five()]) -> usize
+    where View<'a>: Add<[u8; 3], Output = usize> + Add<[u8; 4], Output = usize> { view + x }
+fn associated<T: Has>(owner: T, x: [u8; three()]) -> usize { owner.part() + x }
+trait Has { type Part: Add<[u8; 3], Output = usize> + Add<[u8; 4], Output = usize>; fn part(&self) -> Self::Part; }
+struct Owner;
+struct Part;
+impl Add<[u8; 3]> for Part { type Output = usize; fn add(self, r: [u8; 3]) -> usize { r.len() } }
+impl Add<[u8; 4]> for Part { type Output = usize; fn add(self, r: [u8; 4]) -> usize { 10 * r.len() } }
+impl Has for Owner { type Part = Part; fn part(&self) -> Part { Part } }
+pub fn probe() -> usize {
+    let base = 100usize;
+    one(View(&base), [1u8; 3]) + several(View(&base), [1u8; 3]) + unstated(View(&base), [1u8; 5]) + associated(Owner, [1u8; 3]) + 4
+}

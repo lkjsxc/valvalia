@@ -1,0 +1,30 @@
+// expect: value 1338
+// The type of each right operand is settled, but only a constant function's result names it.
+use std::ops::{Add, AddAssign, Mul};
+const fn index(n: usize) -> type { if n <= 255 { u8 } else { usize } }
+const fn three() -> usize { 3 }
+struct Links<const N: usize> { next: [index(N); N] }
+struct Buffer { data: [u8; three()] }
+struct Width<const N: usize>;
+#[derive(Clone, Copy)]
+struct V(usize);
+impl Add<[u8; 3]> for V { type Output = usize; fn add(self, r: [u8; 3]) -> usize { self.0 + r.len() } }
+impl Add<[u8; 4]> for V { type Output = usize; fn add(self, r: [u8; 4]) -> usize { self.0 + 10 * r.len() } }
+impl AddAssign<[u8; 3]> for V { fn add_assign(&mut self, r: [u8; 3]) { self.0 += r.len(); } }
+impl AddAssign<[u8; 4]> for V { fn add_assign(&mut self, r: [u8; 4]) { self.0 += 10 * r.len(); } }
+impl Mul<Width<3>> for V { type Output = usize; fn mul(self, _r: Width<3>) -> usize { self.0 * 3 } }
+impl Mul<Width<4>> for V { type Output = usize; fn mul(self, _r: Width<4>) -> usize { self.0 * 4 } }
+fn parameter(x: [u8; three()]) -> usize { V(1) + x }
+fn argument(x: Width<{ three() }>) -> usize { V(2) * x }
+fn bounds<T: Add<[u8; 3], Output = usize> + Add<[u8; 4], Output = usize>>(t: T, x: [u8; three()]) -> usize { t + x }
+fn computed_bound<T: Add<[u8; three()], Output = usize> + Add<[u8; 4], Output = usize>>(t: T, x: [u8; 4]) -> usize { t + x }
+pub fn probe() -> usize {
+    let long = Links::<256> { next: [256usize; 256] };
+    let mut sum = 1usize + long.next[255];
+    sum += long.next[0];
+    sum += 3usize * long.next[1];
+    let buffer = Buffer { data: [1u8; 3] };
+    let mut v = V(1);
+    v += buffer.data;
+    sum + v.0 + parameter(buffer.data) + argument(Width::<3>) + bounds(V(0), buffer.data) + computed_bound(V(0), [1u8; 4])
+}

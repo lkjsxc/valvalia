@@ -1,0 +1,9 @@
+// expect: reject E_TYPE
+// A computed length beside a part that nothing determines: that part still needs a type.
+use std::ops::Add;
+const fn three() -> usize { 3 }
+struct V;
+impl Add<(String, [u8; 3])> for V { type Output = usize; fn add(self, _r: (String, [u8; 3])) -> usize { 1 } }
+impl Add<(u8, [u8; 3])> for V { type Output = usize; fn add(self, _r: (u8, [u8; 3])) -> usize { 2 } }
+fn sum(x: [u8; three()]) -> usize { V + (Default::default(), x) }
+pub fn probe() -> usize { sum([1u8; 3]) }
