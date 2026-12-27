@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+// The array holds copies of the views in the slice, so they must outlive it.
+pub fn probe() -> usize {
+    let kept: [&str; 1];
+    {
+        let text = String::from("abc");
+        let views = [text.as_str()];
+        let slice: &[&str] = &views;
+        kept = slice.try_into().unwrap();
+    }
+    kept[0].len()
+}

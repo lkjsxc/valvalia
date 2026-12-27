@@ -310,8 +310,16 @@ integer implementations here, so a type with only `From` has no `try_into`. Only
 [a type into itself](../tests/conformance/method_forms/reflexive_try_from.vva) is
 general, and a program [cannot write it again](../tests/conformance/method_forms/reject_reflexive_try_from.vva).
 As in Rust, a program cannot write `TryFrom` beside [a `From`](../tests/conformance/library_slice5/reject_try_from_beside_from.vva)
-or [an `Into`](../tests/conformance/library_slice5/reject_try_from_beside_into.vva) between the same types.
+or [an `Into`](../tests/conformance/library_slice5/reject_try_from_beside_into.vva) between the same types, nor for
+[`&T` of any T](../tests/conformance/library_slice5/reject_try_from_any_reference.vva).
 `char` converts from `u32` and `u8` with `try_from`.
+
+For `T: Copy`, [converting a shared slice](../tests/conformance/library_slice5/slice_try_into.vva)
+to an owned `[T; N]` copies its elements in order if its length equals `N`,
+including zero. A different length returns `std::array::TryFromSliceError`.
+An [indexed slice](../tests/conformance/library_slice5/indexed_slice_try_into.vva)
+can be borrowed implicitly for `try_into()`. The copy uses `std::array::from_fn`
+and its temporary vector. Conversion to a borrowed `&[T; N]` is unavailable.
 
 The source operator family in `std::ops` provides these contracts:
 

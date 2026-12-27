@@ -492,7 +492,7 @@ impl<'d> Declared<'d> {
         let library = super::library_file(self.source, definition.span.file);
         let Term::Of(head, _) = value else { return false; };
         // The library declares less than Rust does: that it has no `Debug` for a
-        // range, or no `TryFrom<T>` for every T, says nothing about the program.
+        // `RangeInclusive` says nothing about the program.
         // The compiler itself gives some of its traits to references and tuples.
         let known = match head {
             Head::Nominal(ty) => {

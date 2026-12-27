@@ -30,6 +30,22 @@ impl<T, U: TryFrom<T>> TryInto<U> for T {
     type Error = U::Error;
     fn try_into(self) -> crate::Result<U, U::Error> { U::try_from(self) }
 }
+/// The source slice did not have the array's exact length.
+#[derive(Clone, Copy, Debug)]
+pub struct TryFromSliceError(());
+impl crate::fmt::Display for TryFromSliceError {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result {
+        formatter.pad("could not convert slice to array")
+    }
+}
+impl<T: Copy, const N: usize> TryFrom<&[T]> for [T; N] {
+    type Error = TryFromSliceError;
+    fn try_from(value: &[T]) -> Result<[T; N], TryFromSliceError> {
+        if value.len() != N { return Err(TryFromSliceError(())); }
+        Ok(crate::array::from_fn(|index: usize| value[index]))
+    }
+}
+
 /// The error of a conversion that cannot fail. It has no values, so the bodies
 /// below never run; an empty match is not supported yet.
 #[derive(Clone, Copy, PartialEq, Eq)]
