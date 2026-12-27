@@ -26,6 +26,7 @@ impl Failure {
 
 pub struct Link {
     pub generation: usize,
+    pub started: bool,
     pub active: bool,
     pub live: bool,
     pub closing: bool,
@@ -37,7 +38,7 @@ pub struct Link {
 
 pub fn link(generation: usize) -> Link {
     Link {
-        generation, active: generation != 0, status: None,
+        generation, started: generation != 0, active: generation != 0, status: None,
         live: false, closing: false, detaching: false,
         packets: packet::reader(), frames: frame::decoder(),
     }

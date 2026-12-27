@@ -136,6 +136,10 @@ impl Checkpoints {
         for point in &mut self.saved {
             if point.label.as_str() != label { continue; }
             for cursor in &mut point.cursors {
+                if !book.present(cursor.key) {
+                    out.write(format!("retired {}\n", label).as_bytes());
+                    continue;
+                }
                 let session = book.session(cursor.key);
                 let link = &links[session.slot];
                 let log = &logs[session.slot];

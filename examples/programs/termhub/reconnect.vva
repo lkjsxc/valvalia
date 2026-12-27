@@ -10,20 +10,20 @@ pub fn size(row: &str, col: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-// Token zero is reserved for the control socket. Each of the four slots
+// Token zero is reserved for the control socket. Each of the eight slots
 // has a disjoint residue, and no incarnation reuses a token.
 pub fn next(link: &Link) -> Option<usize> {
-    if link.active || link.generation >= (usize::MAX - 4) / 4 { return None; }
+    if link.active || link.generation >= (usize::MAX - 8) / 8 { return None; }
     Some(link.generation + 1)
 }
 
 pub fn token(slot: usize, generation: usize) -> usize {
-    generation * 4 + slot + 1
+    generation * 8 + slot + 1
 }
 
 pub fn resolve(links: &[Link], value: usize) -> Option<usize> {
     if value == 0 { return None; }
-    let slot = (value - 1) % 4;
+    let slot = (value - 1) % 8;
     let link = &links[slot];
     if !link.active || value != token(slot, link.generation) { return None; }
     Some(slot)

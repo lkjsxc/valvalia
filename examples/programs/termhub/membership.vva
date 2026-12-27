@@ -28,7 +28,7 @@ impl Select<Key> for Group {
 
 pub struct Book {
     sessions: Arena<Session, SessionKind>,
-    keys: Vec<Key>,
+    keys: Vec<Option<Key>>,
     groups: Vec<Group>,
     pub current: Option<Key>,
     previous: Option<Key>,
@@ -38,8 +38,10 @@ pub fn book() -> Book {
     let mut sessions: Arena<Session, SessionKind> = Arena::new();
     let mut keys = Vec::new();
     for slot in 0..4 {
-        let name = script::name(slot).to_string();
-        keys.push(sessions.insert(Session { name, slot }));
+        let name = script::socket(slot).to_string();
+        keys.push(Some(sessions.insert(Session { name, slot })));
+    }
+    for _ in 4..8 { keys.push(None);
     }
     Book { sessions, keys, groups: Vec::new(), current: None, previous: None }
 }
@@ -53,7 +55,57 @@ pub fn valid(label: &str) -> bool {
 }
 
 impl Book {
-    pub fn key(&self, i: usize) -> Key { self.keys[i] }
+    pub fn key(&self, i: usize) -> Key { self.keys[i].unwrap() }
+
+    pub fn name(&self, i: usize) -> &str {
+        self.session(self.key(i)).name.as_str()
+    }
+
+    pub fn slot(&self, name: &str) -> Option<usize> {
+        for i in 0..self.keys.len() {
+            if self.keys[i].is_some() && self.name(i) == name { return Some(i); }
+        }
+        None
+    }
+
+    pub fn lookup(&self, key: Key) -> Option<&Session> {
+        super::readers::lookup(&self.sessions, key)
+    }
+
+    pub fn present(&self, key: Key) -> bool { self.sessions.contains(&key) }
+
+    pub fn register(&mut self, name: &str, socket: &str) -> Option<usize> {
+        if !valid(name) || self.slot(name).is_some() { return None; }
+        for slot in 0..self.keys.len() {
+            if self.keys[slot].is_none() && script::socket(slot) == socket {
+                let key = self.sessions.insert(Session { name: name.to_string(), slot });
+                self.keys[slot] = Some(key);
+                return Some(slot);
+            }
+        }
+        None
+    }
+
+    pub fn retire(&mut self, slot: usize, out: &mut Stdout) {
+        let key = self.key(slot);
+        for group in &mut self.groups {
+            for j in 0..group.members.len() {
+                if group.members[j] == key {
+                    group.members.remove(j);
+                    break;
+                }
+            }
+        }
+        if self.previous == Some(key) { self.previous = None; }
+        if self.current == Some(key) {
+            self.current = self.previous.take();
+            if let Some(next) = self.current {
+                out.write(format!("focus {}\n", self.session(next).name).as_bytes());
+            }
+        }
+        self.keys[slot] = None;
+        self.sessions.remove(&key).unwrap();
+    }
 
     pub fn session(&self, key: Key) -> &Session {
         self.sessions.get(&key).unwrap()

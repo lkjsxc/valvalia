@@ -10,7 +10,7 @@ pub struct Scheduler {
 
 pub fn scheduler() -> Scheduler {
     let mut sockets = Vec::new();
-    for _ in 0..4 { sockets.push(transport::vacant()); }
+    for _ in 0..8 { sockets.push(transport::vacant()); }
     Scheduler { hub: dispatch::hub(), sockets, cursor: 0 }
 }
 
@@ -22,14 +22,14 @@ impl Scheduler {
     fn connect(&mut self, root: &mut Directory, ready: &mut Readiness,
                c: &Command, out: &mut Stdout) -> Option<()> {
         if c.args.len() != 3 || !c.data.is_empty() { return None; }
-        let i = script::slot(c.args[0])?;
-        let name = script::name(i);
+        let i = self.hub.book.slot(c.args[0])?;
+        let name = self.hub.book.name(i);
         let link = &mut self.hub.links[i];
         let generation = reconnect::next(link)?;
-        if (c.verb == "open") != (generation == 1) { return None; }
+        if (c.verb == "open") != (!link.started) { return None; }
         let size = reconnect::size(c.args[1], c.args[2])?;
         // No caller-supplied path reaches this authority.
-        let file = match root.unix_connect(name) {
+        let file = match root.unix_connect(script::socket(i)) {
             Ok(file) => file,
             Err(e) => {
                 fault(name, "connect", 0, e, out);
@@ -46,7 +46,7 @@ impl Scheduler {
     }
 
     fn stop(&mut self, i: usize, ready: &mut Readiness, out: &mut Stdout) {
-        let name = script::name(i);
+        let name = self.hub.book.name(i);
         let link = &mut self.hub.links[i];
         if let Err(e) = self.sockets[i].release(ready) {
             fault(name, "unwatch", 0, e, out);
@@ -65,7 +65,7 @@ impl Scheduler {
             return;
         }
         if let Err(e) = self.sockets[i].update(ready, link.status.is_none(), writing) {
-            fault(script::name(i), "watch", 0, e, out);
+            fault(self.hub.book.name(i), "watch", 0, e, out);
             self.stop(i, ready, out);
         }
     }
@@ -74,7 +74,8 @@ impl Scheduler {
     // on a hangup, leaving the watch in place after a full read turn.
     fn turn(&mut self, i: usize, ready: &mut Readiness, out: &mut Stdout) {
         if !self.hub.links[i].live { return; }
-        let name = script::name(i);
+        let label = self.hub.book.name(i).to_string();
+        let name = label.as_str();
         let mut drained = false;
         if self.hub.links[i].status.is_none() {
             let mut block = [0u8; 4096];
@@ -114,7 +115,7 @@ impl Scheduler {
     pub fn events(&mut self, batch: &[(usize, u8)], ready: &mut Readiness,
                   out: &mut Stdout) -> bool {
         let mut control = false;
-        let mut due = [false; 4];
+        let mut due = [false; 8];
         for &(token, _) in batch {
             if token == 0 {
                 control = true;
@@ -124,11 +125,11 @@ impl Scheduler {
                 out.write(format!("stale {}\n", token).as_bytes());
             }
         }
-        for delta in 0..4 {
-            let i = (self.cursor + delta) % 4;
+        for delta in 0..8 {
+            let i = (self.cursor + delta) % 8;
             if due[i] || self.hub.links[i].closing { self.turn(i, ready, out); }
         }
-        self.cursor = (self.cursor + 1) % 4;
+        self.cursor = (self.cursor + 1) % 8;
         control
     }
 
@@ -145,18 +146,18 @@ impl Scheduler {
             return self.connect(root, ready, c, out);
         }
         if c.verb == "poll" && c.args.is_empty() && c.data.is_empty() {
-            for i in 0..4 { self.turn(i, ready, out); }
+            for i in 0..8 { self.turn(i, ready, out); }
             out.write(b"poll\n");
             return Some(());
         }
         self.hub.command(c, out)?;
-        for i in 0..4 { self.refresh(i, ready, out); }
+        for i in 0..8 { self.refresh(i, ready, out); }
         Some(())
     }
 
     pub fn shutdown(&mut self, ready: &mut Readiness, out: &mut Stdout) {
         self.hub.deferred.shutdown(&self.hub.book, &mut self.hub.outputs, out);
-        for i in 0..4 {
+        for i in 0..8 {
             if self.hub.links[i].live { self.stop(i, ready, out); }
         }
     }

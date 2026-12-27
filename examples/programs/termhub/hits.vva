@@ -1,6 +1,7 @@
 use super::cells::Cell;
 use super::history::{Entry, History};
-use super::{script, wire};
+use super::wire;
+use super::membership::Book;
 
 pub const PAGE: usize = 128;
 
@@ -37,9 +38,9 @@ impl Position {
 }
 
 impl<'a> Hit<'a> {
-    pub fn emit(&self, id: usize, out: &mut Stdout) {
+    pub fn emit(&self, book: &Book, id: usize, out: &mut Stdout) {
         let p = self.position;
-        let name = script::name(p.slot);
+        let name = book.name(p.slot);
         let count = p.end.row - p.start.row + 1;
         let mut line = format!("hit {} {} {} {} {} {}", id, name, p.seq, p.line, self.raw.len(), count);
         for row in p.start.row..p.end.row + 1 {
@@ -67,28 +68,28 @@ impl Page {
         self.positions.clear();
     }
 
-    pub fn show(&self, logs: &[History], out: &mut Stdout) {
+    pub fn show(&self, book: &Book, logs: &[History], out: &mut Stdout) {
         for (id, p) in self.positions.iter().enumerate() {
             if let Some(hit) = p.resolve(logs) {
-                hit.emit(id, out);
+                hit.emit(book, id, out);
             } else {
-                out.write(format!("expired {} {} {}\n", id, script::name(p.slot), p.seq).as_bytes());
+                out.write(format!("expired {} {} {}\n", id, book.name(p.slot), p.seq).as_bytes());
             }
         }
     }
 
-    pub fn excerpt(&self, logs: &[History], id: usize, out: &mut Stdout) -> Option<()> {
+    pub fn excerpt(&self, book: &Book, logs: &[History], id: usize, out: &mut Stdout) -> Option<()> {
         let pos = self.positions.get(id)?;
         if let Some(hit) = pos.resolve(logs) {
-            wire::blob(out, &format!("excerpt {} {} {}", id, script::name(pos.slot), pos.seq),
+            wire::blob(out, &format!("excerpt {} {} {}", id, book.name(pos.slot), pos.seq),
                        hit.raw.as_bytes());
         } else {
-            out.write(format!("expired {} {} {}\n", id, script::name(pos.slot), pos.seq).as_bytes());
+            out.write(format!("expired {} {} {}\n", id, book.name(pos.slot), pos.seq).as_bytes());
         }
         Some(())
     }
 
-    pub fn move_by(&mut self, logs: &[History], forward: bool, out: &mut Stdout) {
+    pub fn move_by(&mut self, book: &Book, logs: &[History], forward: bool, out: &mut Stdout) {
         let n = self.positions.len();
         let mut cursor = self.current;
         for _ in 0..n {
@@ -99,7 +100,7 @@ impl Page {
             cursor = Some(id);
             if let Some(hit) = self.positions[id].resolve(logs) {
                 self.current = cursor;
-                hit.emit(id, out);
+                hit.emit(book, id, out);
                 return;
             }
         }

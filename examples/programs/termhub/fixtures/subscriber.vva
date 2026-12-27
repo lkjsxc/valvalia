@@ -1,0 +1,24 @@
+mod readers;
+use std::arena::Arena;
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Kind;
+
+pub fn main(mut out: Stdout) {
+    let mut a: Arena<usize, Kind> = Arena::new();
+    let mut b: Arena<usize, Kind> = Arena::new();
+    let key = a.insert(42usize);
+    let mut log = vec!["ready".to_string()];
+    let mut queue = vec![7usize];
+    let list = {
+        let prefix = "read".to_string();
+        let hit = log[0].as_str();
+        assert!(hit.starts_with(&prefix));
+        readers::List { items: vec![readers::Subscriber { key, hit }] }
+    };
+    let n = queue.remove(0);
+    let item = &list.items[0];
+    let session = readers::lookup(&a, item.key).unwrap();
+    out.write(format!("{} {} {}\n", *session, item.hit, n).as_bytes());
+    drop(list);
+    log.remove(0);
+}

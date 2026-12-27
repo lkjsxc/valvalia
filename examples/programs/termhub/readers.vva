@@ -1,0 +1,14 @@
+use std::arena::{Arena, Handle};
+
+pub struct Subscriber<K, T> {
+    pub key: Handle<K>,
+    pub hit: T,
+}
+
+pub struct List<K, T> {
+    pub items: Vec<Subscriber<K, T>>,
+}
+
+pub fn lookup<K, T>(arena: &Arena<T, K>, key: Handle<K>) -> Option<&T> {
+    arena.get(&key)
+}

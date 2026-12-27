@@ -80,6 +80,18 @@ impl Deferred {
         None
     }
 
+    pub fn retire(&mut self, book: &Book, slot: usize, output: &mut Output, out: &mut Stdout) {
+        let mut i = 0;
+        while i < self.pending.len() {
+            if self.pending.items[i].key == book.key(slot) {
+                let event = self.pending.items.remove(i);
+                output.cancel(book.name(slot), event, Outcome::Stale, out);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
     pub fn shutdown(&mut self, book: &Book, outputs: &mut [Output], out: &mut Stdout) {
         while let Some(event) = self.pending.pop() {
             let s = book.session(event.key);

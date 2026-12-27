@@ -19,7 +19,7 @@ pub fn hub() -> Hub {
     let mut links = Vec::new();
     let mut logs = Vec::new();
     let mut outputs = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..8 {
         links.push(session::link(0));
         logs.push(history::empty());
         outputs.push(queue::output());
@@ -33,7 +33,7 @@ pub fn hub() -> Hub {
 
 impl Hub {
     pub fn receive(&mut self, i: usize, data: &[u8], out: &mut Stdout) {
-        let name = script::name(i);
+        let name = self.book.name(i);
         let link = &mut self.links[i];
         let key = self.book.key(i);
         let log = &mut self.logs[i];
@@ -72,7 +72,7 @@ impl Hub {
             out.write(format!("subscribe {} {}\n", label, minimum).as_bytes());
             return Some(());
         }
-        let key = self.book.key(script::slot(c.args[1])?);
+        let key = self.book.key(self.book.slot(c.args[1])?);
         if c.verb == "join" {
             self.book.join(label, key)?;
         } else if c.verb == "leave" {
@@ -85,7 +85,7 @@ impl Hub {
     }
 
     fn named(&mut self, c: &Command, i: usize, out: &mut Stdout) -> Option<()> {
-        let name = script::name(i);
+        let name = self.book.name(i);
         let link = &mut self.links[i];
         let output = &mut self.outputs[i];
         let log = &self.logs[i];
@@ -130,6 +130,25 @@ impl Hub {
 
     pub fn command(&mut self, c: &Command, out: &mut Stdout) -> Option<()> {
         let n = c.args.len();
+        if c.verb == "register" {
+            let i = self.book.register(c.args[0], c.args[1])?;
+            out.write(format!("registered {} {}\n", c.args[0], i).as_bytes());
+            return Some(());
+        }
+        if c.verb == "retire" {
+            let i = self.book.slot(c.args[0])?;
+            if self.links[i].active || self.links[i].live { return None; }
+            self.deferred.retire(&self.book, i, &mut self.outputs[i], out);
+            self.book.retire(i, out);
+            self.page.clear();
+            self.logs[i] = history::empty();
+            self.outputs[i] = queue::output();
+            let serial = self.links[i].generation;
+            self.links[i] = session::link(0);
+            self.links[i].generation = serial;
+            out.write(format!("retired {} {}\n", c.args[0], i).as_bytes());
+            return Some(());
+        }
         if c.verb == "watch" || c.verb == "unwatch" || c.verb == "pending" {
             return self.watches.command(c, &self.book, out);
         }
@@ -148,26 +167,26 @@ impl Hub {
         }
         if c.data.is_empty() {
             if c.verb == "history" && n == 1 {
-                let i = script::slot(c.args[0])?;
-                self.logs[i].inventory(script::name(i), out);
+                let i = self.book.slot(c.args[0])?;
+                self.logs[i].inventory(self.book.name(i), out);
                 return Some(());
             }
             if c.verb == "show" && n == 2 {
-                let i = script::slot(c.args[0])?;
+                let i = self.book.slot(c.args[0])?;
                 let seq = c.args[1].parse::<usize>().ok()?;
-                self.logs[i].show(script::name(i), seq, out);
+                self.logs[i].show(self.book.name(i), seq, out);
                 return Some(());
             }
             if c.verb == "hits" && n == 0 {
-                self.page.show(&self.logs, out);
+                self.page.show(&self.book, &self.logs, out);
                 return Some(());
             }
             if c.verb == "excerpt" && n == 1 {
                 let id = c.args[0].parse::<usize>().ok()?;
-                return self.page.excerpt(&self.logs, id, out);
+                return self.page.excerpt(&self.book, &self.logs, id, out);
             }
             if (c.verb == "next" || c.verb == "prev") && n == 0 {
-                self.page.move_by(&self.logs, c.verb == "next", out);
+                self.page.move_by(&self.book, &self.logs, c.verb == "next", out);
                 return Some(());
             }
         }
@@ -175,7 +194,7 @@ impl Hub {
             return self.deferred.accept(&self.book, &self.links, packet::CONTENT, c.data, out);
         }
         if c.verb == "feed" && n == 1 {
-            let i = script::slot(c.args[0])?;
+            let i = self.book.slot(c.args[0])?;
             if self.links[i].live || !self.links[i].active { return None; }
             self.receive(i, c.data, out);
             return Some(());
@@ -186,9 +205,9 @@ impl Hub {
             return self.deferred.cancel(id, &self.book, &mut self.outputs, out);
         }
         if c.verb == "writes" && n == 1 {
-            let i = script::slot(c.args[0])?;
+            let i = self.book.slot(c.args[0])?;
             self.deferred.inspect(&self.book, self.book.key(i), out);
-            self.outputs[i].inspect(script::name(i), self.links[i].generation, out);
+            self.outputs[i].inspect(self.book.name(i), self.links[i].generation, out);
             return Some(());
         }
         if c.verb == "resize" && n == 2 {
@@ -198,9 +217,9 @@ impl Hub {
         if c.verb == "back" && n == 0 { return self.book.back(out); }
         if c.verb == "flush" && n == 0 {
             self.deferred.flush(&self.book, &self.links, &mut self.outputs, out);
-            for i in 0..4 {
-                if self.links[i].live { continue; }
-                self.outputs[i].simulate(script::name(i), self.links[i].generation, out);
+            for i in 0..8 {
+                if self.links[i].live || self.outputs[i].writes.len() == 0 { continue; }
+                self.outputs[i].simulate(self.book.name(i), self.links[i].generation, out);
             }
             return Some(());
         }
@@ -208,7 +227,7 @@ impl Hub {
         if c.verb == "token" && n == 1 {
             let value = c.args[0].parse::<usize>().ok()?;
             if let Some(i) = reconnect::resolve(&self.links, value) {
-                out.write(format!("token {} {}\n", value, script::name(i)).as_bytes());
+                out.write(format!("token {} {}\n", value, self.book.name(i)).as_bytes());
             } else {
                 out.write(format!("stale {}\n", value).as_bytes());
             }
@@ -218,7 +237,7 @@ impl Hub {
             || c.verb == "subscribe" || c.verb == "unsubscribe" {
             return self.groups(c, out);
         }
-        let i = script::slot(c.args[0])?;
+        let i = self.book.slot(c.args[0])?;
         self.named(c, i, out)
     }
 }

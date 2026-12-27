@@ -1,6 +1,6 @@
 # Session Hub
 
-[The hub](main.vva) runs a control script against up to four single-client
+[The hub](main.vva) runs a control script against up to eight single-client
 session viewers. A script can follow a build and a test on separate PTYs,
 switch focus, detach and resume, search retained snapshots and collect exit
 codes. The viewer owns the child and terminal state. The hub owns logical
@@ -17,11 +17,11 @@ two recorded streams. It prints JSON lines with binary fields in hex.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 4
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 4
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 5
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 5
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 4.
+[The check](check.py) accepts a cumulative stage from 1 to 5.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -46,6 +46,10 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 4
    The viewer enforces its own 30-second deadline. The check emits IR
    before starting the pair and reuses it by compiler and source digest.
 
+5. Register eight scripted peers. Retire alpha, reassign its socket to beta
+   and reject a slot-only watch mutation. The borrowed [subscriber](fixtures/subscriber.vva)
+   uses the product [lookup](readers.vva) in both arena twins.
+
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
 socket paths must fit in 107 bytes. With `root` and `control` set to absolute
@@ -59,7 +63,7 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/termhub/main.v
 
 The File grant connects once to the controller. Directory access is used
 only to connect to the fixed basenames `build`, `test`, `lint` and `docs`
-(slots 0 through 3). The script cannot supply a path. Provide a trusted
+(slots 0 through 3), and `peer4` through `peer7` (slots 4 through 7). The script cannot supply a path. Provide a trusted
 peer and drain stdout continuously. Standard output is synchronous and
 a blocked consumer stalls the hub. There is no authentication or durable
 storage. Reconnect refers to a viewer during this hub process's lifetime.
@@ -84,6 +88,7 @@ hyphens. Up to 16 groups persist for the lifetime of the hub.
 
 | Header | Effect |
 | --- | --- |
+| `register NAME BASENAME`, `retire NAME` | Assign a unique group-style name to a vacant socket or release a closed session. The first four sockets start registered by basename. Retirement cancels deferred sends, clears the page and session history and restores previous focus if available. |
 | `open NAME ROWS COLS`, `reconnect NAME ROWS COLS` | Start the first or next live incarnation. Wait for `closed` before reconnecting. Dimensions are 1..65535. |
 | `replay NAME`, `simulate NAME ROWS COLS` | Start a scripted incarnation. Simulate also emits the setup packets. |
 | `feed NAME` | Supply a raw fragment to a scripted stream. |
@@ -92,10 +97,10 @@ hyphens. Up to 16 groups persist for the lifetime of the hub.
 | `send`, `resize ROWS COLS` | Queue 1..4088 raw input bytes or a size for the current focus. |
 | `cancel ID`, `flush`, `writes NAME` | Withdraw a deferred command, dispatch all pending commands, or inspect outstanding writes and the last 64 dispositions. |
 | `detach NAME`, `close NAME` | Queue detach behind dispatched writes and wait for peer EOF, or drain currently readable input and abandon pending writes. |
-| `poll`, `token N` | Give live sockets a nonblocking turn or check a readiness token. Token zero belongs to control. Viewer tokens are 4 times generation plus slot plus one. |
+| `poll`, `token N` | Give live sockets a nonblocking turn or check a readiness token. Token zero belongs to control. Viewer tokens are 8 times generation plus slot plus one. |
 | `inspect NAME`, `history NAME`, `last NAME`, `show NAME SEQ` | Get counters, list retained frames and index status, or read a snapshot. |
 | `subscribe GROUP MIN`, `unsubscribe GROUP` | Set or clear a recurring PTY byte threshold over current membership. |
-| `watch GROUP any\|all frame\|text\|exit`, `pending`, `unwatch GROUP` | Arm a one-shot condition on future events, list missing members or disarm. Text takes a literal payload. Membership is fixed at arm time across reconnects. |
+| `watch GROUP any\|all frame\|text\|exit`, `pending`, `unwatch GROUP` | Arm a one-shot condition on future events, list missing members or disarm. Text takes a literal payload. Membership is fixed at arm time across reconnects. Pending reports retired targets. A matching event from the replacement reports retirement and ends an impossible watch. |
 | `mark GROUP`, `changes GROUP`, `advance GROUP` | Capture membership and counters, read deltas, or read and advance the checkpoint. Gaps identify evictions. |
 | `collect GROUP` | List up to 16 retained exits per current member and total versus retained counts. |
 | `find GROUP [SKIP]`, `latest GROUP [SKIP]` | Search all retained frames or only each member's newest frame. Payload is literal UTF-8 of 1..256 bytes. |
