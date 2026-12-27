@@ -3,6 +3,7 @@ use crate::raw::Layout;
 use crate::{encode, scanlines};
 
 pub enum Command {
+    Read(usize, bool),
     Encode(Layout),
 }
 
@@ -17,6 +18,19 @@ fn number(bytes: &[u8], index: usize) -> Result<usize, Error> {
 }
 
 pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
+    if args.len() == 1 || args.len() == 2 {
+        let listing = args[0].as_slice() == b"inspect";
+        if listing || args[0].as_slice() == b"decode" {
+            let mut width = 0;
+            if args.len() == 2 {
+                width = number(&args[1], 1)?;
+                if width == 0 || width > crate::raw::MAX_INPUT {
+                    return Err(fail("argument.fragment", 1));
+                }
+            }
+            return Ok(Command::Read(width, listing));
+        }
+    }
     if args.len() == 4 && args[0].as_slice() == b"encode" {
         let stride = if args[1].as_slice() == b"rgb" {
             3
@@ -35,6 +49,7 @@ pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
 #[authority()]
 pub fn execute(task: Command, bytes: &[u8]) -> Result<Vec<u8>, Error> {
     match task {
+        Command::Read(width, listing) => crate::decode::read(bytes, width, listing),
         Command::Encode(layout) => {
             layout.validate(bytes)?;
             let rows = scanlines::plain(layout, bytes);

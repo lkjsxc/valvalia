@@ -7,3 +7,9 @@ pub struct Error {
 pub fn fail(operation: &str, position: usize) -> Error {
     Error { operation: operation.to_string(), position }
 }
+
+impl From<crate::fields::Short> for Error {
+    fn from(short: crate::fields::Short) -> Error {
+        Error { operation: short.operation, position: short.position }
+    }
+}

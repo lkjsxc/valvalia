@@ -1,0 +1,84 @@
+use crate::checksum::Crc;
+use crate::error::{Error, fail};
+use crate::fields;
+use crate::order::{Order, GROUPS, OTHER};
+use crate::source::Source;
+
+pub struct Span {
+    pub offset: usize,
+    pub name: [u8; 4],
+    pub len: usize,
+}
+
+pub struct Index<'a> {
+    pub spans: Vec<Span>,
+    // Payload fragments in file order for each retained type. Empty chunks
+    // still have a span, but contribute no bytes to the logical stream.
+    parts: Vec<Vec<&'a [u8]>>,
+}
+
+impl<'a> Index<'a> {
+    pub fn join(&self, group: usize) -> Vec<u8> {
+        let size: usize = self.parts[group].iter().map(|p| p.len()).sum();
+        let mut joined = Vec::with_capacity(size);
+        for part in &self.parts[group] {
+            joined.extend_from_slice(*part);
+        }
+        joined
+    }
+}
+
+fn payload<'a, S: Source<'a, u8>>(source: &S, span: &Span, crc: &Crc,
+                                  group: usize, index: &mut Index<'a>) -> Result<(), Error> {
+    let mut at = span.offset + 8;
+    fields::require(source.len(), at, span.len, "chunk.payload")?;
+    let end = at + span.len;
+    let mut state = crc.update(0xffffffffu32, &span.name);
+    while at < end {
+        let available = source.suffix(at);
+        let n = available.len().min(end - at);
+        let piece = &available[..n];
+        state = crc.update(state, piece);
+        if group != OTHER {
+            index.parts[group].push(piece);
+        }
+        at += n;
+    }
+    let expected = fields::four(source, end, "chunk.crc.short")?;
+    if !state != u32::from_be_bytes(expected) {
+        return Err(fail("chunk.crc", end));
+    }
+    Ok(())
+}
+
+pub fn read<'a, S: Source<'a, u8>>(source: &S) -> Result<Index<'a>, Error> {
+    fields::signature(source)?;
+    let crc = Crc::new();
+    let mut order = Order::new();
+    let mut index = Index { spans: Vec::new(), parts: Vec::new() };
+    for _ in 0..GROUPS {
+        index.parts.push(Vec::new());
+    }
+    let mut at = 8;
+    while at < source.len() {
+        if order.ended {
+            return Err(fail("iend.trailing", at));
+        }
+        let word = fields::four(source, at, "chunk.length")?;
+        let len = u32::from_be_bytes(word) as usize;
+        if len > 0x7fffffff {
+            return Err(fail("chunk.length.range", at));
+        }
+        let name = fields::four(source, at + 4, "chunk.type")?;
+        fields::check_name(&name, at + 4)?;
+        let group = order.accept(&name, len, at)?;
+        let span = Span { offset: at, name, len };
+        payload(source, &span, &crc, group, &mut index)?;
+        index.spans.push(span);
+        at += 12 + len;
+    }
+    if !order.ended {
+        return Err(fail("iend.missing", at));
+    }
+    Ok(index)
+}

@@ -1,0 +1,32 @@
+//! Prediction uses reconstructed neighbours. Only the final byte addition
+//! or subtraction wraps. Averages and Paeth distances use wider operands.
+pub fn average(left: u8, up: u8) -> u8 {
+    ((left as u16 + up as u16) / 2) as u8
+}
+
+pub fn paeth(left: u8, up: u8, corner: u8) -> u8 {
+    let a = left as i32;
+    let b = up as i32;
+    let c = corner as i32;
+    let p = a + b - c;
+    let da = (p - a).abs();
+    let db = (p - b).abs();
+    let dc = (p - c).abs();
+    if da <= db && da <= dc {
+        left
+    } else if db <= dc {
+        up
+    } else {
+        corner
+    }
+}
+
+pub fn predict(filter: u8, left: u8, up: u8, corner: u8) -> u8 {
+    match filter {
+        0 => 0,
+        1 => left,
+        2 => up,
+        3 => average(left, up),
+        _ => paeth(left, up, corner),
+    }
+}

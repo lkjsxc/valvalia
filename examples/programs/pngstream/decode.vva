@@ -1,0 +1,25 @@
+use crate::{buffers, chunks, fields, inspect, order, scanlines, zlib};
+use crate::error::Error;
+use crate::source::Source;
+
+fn unpack<'a, S: Source<'a, u8>>(source: &S, listing: bool) -> Result<Vec<u8>, Error> {
+    let index = chunks::read(source)?;
+    let layout = fields::header(&index.join(order::HEADER))?;
+    let stream = index.join(order::DATA);
+    let filtered = zlib::expand(&stream, layout.filtered)?;
+    let rows = scanlines::restore(layout, &filtered)?;
+    if listing {
+        return Ok(inspect::report(&index, layout, stream.len(), &rows));
+    }
+    Ok(rows.samples)
+}
+
+pub fn read(bytes: &[u8], width: usize, listing: bool) -> Result<Vec<u8>, Error> {
+    if width == 0 {
+        let whole = buffers::Whole { bytes };
+        unpack(&whole, listing)
+    } else {
+        let fragments = buffers::split(bytes, width);
+        unpack(&fragments, listing)
+    }
+}

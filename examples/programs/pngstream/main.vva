@@ -1,4 +1,13 @@
 //! PNG Stream. The entry alone owns the process streams.
+mod predictors;
+mod inspect;
+mod decode;
+mod source;
+mod buffers;
+mod fields;
+mod order;
+mod chunks;
+mod puff;
 mod checksum;
 mod command;
 mod encode;
