@@ -485,6 +485,8 @@ fi
 pair="$source_directory/paired"
 mkdir "$pair"
 cp tests/conformance/ir/dead_bad_operand.vvair "$pair/invalid.vvair"
+# Each variant must witness the trap on both engines before releasing its selection.
+cp tests/conformance/trap/integer_shift_width.vva "$pair/shift.vva"
 cat > "$pair/value.vva" <<'SOURCE'
 // expect: value 42
 mod answer;
@@ -506,17 +508,18 @@ for option in --stats --no-opt; do
     grep -Fq 'E_USAGE --also-default' "$test_directory/pair-usage.log" || fail 'missing pairing usage error'
 done
 paired cold
-grep -Fq '3 cases, 12 route checks, 0 pending' "$test_directory/pair-cold.out" || fail 'missing paired observations'
-(( $(field "$test_directory/pair-cold.log" test_shared_front) == 2 &&
-   $(field "$test_directory/pair-cold.log" test_rerun) == 6 &&
-   $(field "$test_directory/pair-cold.log" check_attempts) == 4 + $(field "$test_directory/pair-cold.log" inline_attempts) &&
+grep -Fq '4 cases, 16 route checks, 0 pending' "$test_directory/pair-cold.out" || fail 'missing paired observations'
+(( $(field "$test_directory/pair-cold.log" test_shared_front) == 3 &&
+   $(field "$test_directory/pair-cold.log" test_rerun) == 8 &&
+   $(field "$test_directory/pair-cold.log" check_attempts) == 6 + $(field "$test_directory/pair-cold.log" inline_attempts) &&
+   $(field "$test_directory/pair-cold.log" residual_matched-instruction) == 4 &&
    $(field "$test_directory/pair-cold.log" inline_accepted) > 0 )) || fail 'paired cold checks'
 paired warm
-(( $(field "$test_directory/pair-warm.log" test_reused) == 6 )) || fail 'paired warm outcomes'
+(( $(field "$test_directory/pair-warm.log" test_reused) == 8 )) || fail 'paired warm outcomes'
 sed -i 's/42/43/' "$pair/answer.vva"
 if paired changed; then fail 'changed paired module replayed a stale result'; fi
 (( $(field "$test_directory/pair-changed.log" test_rerun) == 2 &&
-   $(field "$test_directory/pair-changed.log" test_reused) == 4 &&
+   $(field "$test_directory/pair-changed.log" test_reused) == 6 &&
    $(field "$test_directory/pair-changed.log" test_shared_front) == 1 )) || fail 'paired module invalidation'
 for engine in native interpreter; do
     [[ $(grep -Fc "value.vva $engine: expected value 42, got 43" "$test_directory/pair-changed.log") == 2 ]] ||

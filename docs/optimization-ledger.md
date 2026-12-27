@@ -1170,3 +1170,33 @@ for compiler in "$before" "$after"; do
     done
 done
 ```
+
+## Moving the original IR between test policies (2026-12-28)
+
+After the first policy records both outcomes and witnesses any traps,
+[the batch worker](../src/check/driver.vva) consumes its selection. Only
+the original raw program passes to the next policy. A second miss still
+checks that program and independently selects native code.
+
+On Linux x86-64, compare stored-seed builds at inline limit 64 from
+`39e5bb714` and this change. Run both engines on one reserved CPU, alternate
+order after warmup and omit `--also-default` for the control.
+
+```sh
+"$compiler" test tests/conformance/mutable_iteration --also-default \
+    --inline-limit 64 --jobs 1 --stats --no-store
+```
+
+A private observer counted requested allocator payload bytes in the same
+worker batch for three pairs. The 17 transfers went from 11,484 allocations
+(3,060,928 bytes) to zero. Median worker requests fell from 29,105,928,740
+to 29,102,867,812 bytes (0.0105%). Each range spanned 64 bytes. The unpaired
+control stayed at 22,555,303,488 bytes. All 112 route observations matched,
+with 69 check attempts, 18 shared inputs and four trap witnesses on each
+build. The [store fixture](../tools/store-test.sh) also checks the witnesses,
+warm hits and a dependency edit.
+
+Keep for the allocation reduction. Six uninstrumented pairs showed no
+clear peak RSS or CPU gain. Median worker peaks were 274.15 and 274.18 MB.
+Paired user time changed by a median +4.6% (−6.6% to +15.8%), compared
+with +6.2% (−4.2% to +27.5%) on the unpaired control.

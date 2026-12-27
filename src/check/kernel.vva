@@ -69,6 +69,9 @@ impl Selection {
     }
     #[authority()]
     pub fn original(&self) -> &Checked { &self.original }
+    /// A second policy must admit the raw program again, without keys or proofs.
+    #[authority()]
+    pub(super) fn into_original_program(self) -> Program { self.original.checked.program }
     #[authority()]
     pub fn native(&self) -> &Checked {
         match &self.optimized { Some(checked) => checked, None => &self.original }
