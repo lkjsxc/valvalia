@@ -2777,7 +2777,10 @@ impl Builder<'_, '_> {
                 };
                 if !matches!(self.compiler.types[receiver].kind,
                     ir::TypeKind::Ref { .. } | ir::TypeKind::Box { .. } | ir::TypeKind::Rc { .. } | ir::TypeKind::Guard { .. }) {
-                    return self.called_place(place, node.span);
+                    // A written place turns the call into one of deref_mut.
+                    let place = self.called_place(place, node.span)?;
+                    if mutable { self.promote_range_place(&place, node.span)?; }
+                    return Ok(place);
                 }
                 place.projections.push(ir::Projection::Deref);
                 Ok(place)

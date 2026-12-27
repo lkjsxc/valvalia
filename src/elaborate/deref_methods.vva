@@ -2,7 +2,7 @@
 //! itself is looked up on its `Deref::Target`, and so on along the chain, as in
 //! Rust. The nearest type that has the method wins. An array ends in its slice.
 //! Each such step is an ordinary call of `deref`. It becomes `deref_mut` when
-//! the selected method then borrows the target exclusively.
+//! the target is written or the selected method borrows it exclusively.
 use super::{Builder, Result, a, box_methods, err, ir, methods};
 use super::generic_check::BuiltinMethod;
 use super::reference_methods::{Supplied, supplied, view_rank};
@@ -52,7 +52,7 @@ impl super::Compiler<'_> {
         let Some(owner) = owner else { return Err(err(span, "E_TYPE", "source DerefMut declaration is unavailable")); };
         if !self.satisfies_identity(receiver, &crate::generics::TraitIdentity::Declared(owner)) {
             return Err(err(span, "E_TRAIT", &format!(
-                "{} is dereferenced to call a method that changes its target, but it does not implement std::ops::DerefMut",
+                "{} is dereferenced to change its target, but it does not implement std::ops::DerefMut",
                 self.display_type(receiver))));
         }
         let source = self.names.library_function("ops", "__valvalia_deref_mut", span)?;

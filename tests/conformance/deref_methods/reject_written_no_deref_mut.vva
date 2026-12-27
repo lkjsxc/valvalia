@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false,"rustCode":"E0594"}
+use std::ops::Deref;
+struct Held(usize);
+impl Deref for Held { type Target = usize; fn deref(&self) -> &usize { &self.0 } }
+pub fn probe() -> usize { let mut held = Held(1); *held = 2; held.0 }
