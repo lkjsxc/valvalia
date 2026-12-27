@@ -18,6 +18,7 @@ mod keyspace;
 mod database;
 mod journal;
 mod peer;
+mod subscription;
 mod quota;
 mod rotation;
 

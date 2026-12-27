@@ -1,14 +1,15 @@
 # Cache Log
 
 Run from the repository root with `VALVALIA_COMPILER` set to a built valvalia.
-The [checks](check.py) need Python 3, Git, tar, Build Mill at
+The [checks](check.py) need Python 3, Git, tar and two commits in local history.
+They export Build Mill at
 `760d8633fa37e709013dcda71631b80b958cdd6f` and Cache Carry at
-`ef4307932d5a22375814a7a417f6896d7e43825e` in local history. They export both
-peers and their licenses under a temporary directory in target.
+`ef4307932d5a22375814a7a417f6896d7e43825e`,
+including both licenses, into a temporary directory under target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 11
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 11
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 12
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 12
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -17,8 +18,9 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.
 
 The writer prints its loopback port. Use disposable private roots and trusted
 local clients only. No authentication. The RESP subset takes arrays of one to
-17 bulk strings. Command names are ASCII case insensitive unless specified. GET, DEL and INCR take
-one UTF-8 key of 1..64 bytes. SET adds a raw 0..4096 byte value. INCR parses
+17 bulk strings. Command names are ASCII case insensitive unless specified.
+GET, DEL and INCR take one UTF-8 key of 1..64 bytes. SET adds a raw
+0..4096 byte value. INCR parses
 signed i64 decimal, starting missing counters at zero. DEL returns 0 or 1.
 STOP is a test hook that sends OK and exits, closing all peers.
 
@@ -39,7 +41,7 @@ DEL (including absent) or INCR gets the next u64 ID, starting at one. After
 semantic checks the [writer](storage.vva) appends the complete frame to
 `tail` and syncs it before applying the plan and queueing a reply. Write or
 sync errors freeze further writes. Reads then show the previously acknowledged
-state in memory. A client that missed a reply must check after restart.
+state in memory. After an uncertain write or sync error, restart before resolving the mutation.
 Blindly resending an ordinary INCR can increment twice. Use ONCE for retryable mutations.
 
 Each [frame](journal.vva) has big-endian u32 body length and bitwise inverse,
@@ -118,8 +120,8 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.
 
 In another shell at the repository root, set `pair` to the printed directory
 and `PORT` to the announced writer port. Start the [follower](follower.vva).
-Give the follower an exact Connector grant. In finite mode relaunch after STOP to pull again, setting
-PORT to the current leader port if the leader restarted.
+Give the follower an exact Connector grant. In finite mode relaunch after
+STOP to pull again, setting PORT to the current leader port if it restarted.
 
 ```sh
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/follower.vva \
@@ -135,7 +137,7 @@ publication as a checkpoint. A failed pull refuses startup. A retry starts
 from the last published file. A directory sync error after rename can leave
 the new file visible. The role and stream are fixed by `identity` at first
 open. The operator must keep one writer per unique stream and keep the
-files together. No election, automatic failover, expiry, pub/sub or Redis
+files together. No election, automatic failover, expiry or Redis
 replication compatibility.
 
 ### Wire and follower file
@@ -315,3 +317,19 @@ discards the candidate and leaves the sequence available. Success produces
 one RESP array of replies, one receipt and one cursor advance. The
 [checks](atomic.py) include an error after a staged deletion, a changed
 retry, checkpoint recovery and follower publication.
+
+## Finite subscriptions
+
+On a dedicated writer connection send `SUBSCRIBE cursor count` as an
+uppercase RESP array with a decimal cursor and a count of 1..16. Use a
+fresh connection, with no other requests. After +OK, read one bulk string
+per journal frame strictly after the cursor, then EOF. The [feed](subscription.vva)
+waits for new commits as necessary. It queues only one frame and never
+pins the log. If compaction overtakes the cursor, the next reply is
+`-ERR gap BASE` followed by EOF. Fetch a snapshot via PULL1 with the
+provisioned stream and old cursor, then resume from its through ID.
+Local-only roots lack PULL1 and need a separate resync after a gap.
+A future cursor or invalid count is refused. On any early EOF, including
+the 30-second idle deadline, reconnect using the last complete ID.
+[Tests](subscriptions.py) compare the full journal bytes across live
+writes, retries, automatic compaction and resumption.

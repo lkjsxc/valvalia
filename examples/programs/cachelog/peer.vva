@@ -19,6 +19,7 @@ pub struct Peer {
     pub token: usize,
     pub socket: File,
     pub deadline: usize,
+    feed: Option<crate::subscription::Feed>,
     queue: Queue,
     reply: Vec<u8>,
     sent: usize,
@@ -30,18 +31,44 @@ impl Peer {
     pub fn new(token: usize, socket: File, now: usize) -> Peer {
         Peer {
             token, socket, deadline: now.saturating_add(PHASE_NS),
-            queue: Queue { data: Vec::new() },
+            feed: None, queue: Queue { data: Vec::new() },
             reply: Vec::new(), sent: 0, closing: false, stopping: false,
         }
     }
 
     pub fn interest(&self) -> u8 {
-        if self.reply.is_empty() { 1 } else { 2 }
+        if !self.reply.is_empty() { 2 } else if self.feed.is_some() { 0 } else { 1 }
+    }
+
+    pub fn wake(&mut self, db: &Database, now: usize) -> bool {
+        if !self.reply.is_empty() { return false; }
+        if let Some(feed) = self.feed.as_mut() {
+            self.closing = feed.offer(&db.store, &mut self.reply);
+            if !self.reply.is_empty() {
+                self.deadline = now.saturating_add(PHASE_NS);
+                return true;
+            }
+        }
+        false
     }
 
     fn process(&mut self, db: &mut Database, now: usize) {
         let used = {
             let batch = resp::limited(&self.queue, db.store.quota.batch);
+            if !batch.requests.is_empty() && batch.requests[0][0] == b"SUBSCRIBE" {
+                if db.store.replica {
+                    self.reply.extend_from_slice(b"-ERR readonly\r\n");
+                    self.closing = true;
+                } else if let Some(feed) = crate::subscription::parse(&batch.requests[0], &db.store) {
+                    self.feed = Some(feed);
+                    self.reply.extend_from_slice(b"+OK\r\n");
+                } else {
+                    self.reply.extend_from_slice(b"-ERR subscription\r\n");
+                    self.closing = true;
+                }
+                self.deadline = now.saturating_add(PHASE_NS);
+                return;
+            }
             self.stopping = command::dispatch(&batch, db, &mut self.reply);
             if (batch.bad || (batch.used == 0 && self.queue.data.len() == db.store.quota.window)) && !self.stopping {
                 self.reply.extend_from_slice(b"-ERR frame\r\n");
@@ -57,6 +84,7 @@ impl Peer {
 
     pub fn step(&mut self, db: &mut Database, now: usize) -> Result<bool, i64> {
         if self.reply.is_empty() {
+            if self.feed.is_some() { return Ok(false); }
             let mut buf = [0u8; 4096];
             let space = (db.store.quota.window - self.queue.data.len()).min(buf.len());
             let n = self.socket.read(&mut buf[..space])?;
@@ -72,7 +100,7 @@ impl Peer {
             self.sent = 0;
             self.deadline = now.saturating_add(PHASE_NS);
         }
-        self.process(db, now);
+        if self.feed.is_none() { self.process(db, now); }
         Ok(true)
     }
 }

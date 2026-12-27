@@ -750,13 +750,16 @@ def retries(suite):
     from receipts import retries as exercise
     exercise(suite)
 
+
 def rotations(suite):
     from rotate import rotations as exercise
     exercise(suite)
 
+
 def continuous(suite):
     from continuous import continuous as exercise
     exercise(suite)
+
 
 def cuts(suite):
     from cuts import cuts as exercise
@@ -773,7 +776,15 @@ def atomic(suite):
     exercise(suite)
 
 
-STAGES = [local, durable, checkpoints, catchup, traffic, retries, rotations, continuous, cuts, mill, atomic]
+def subscriptions(suite):
+    from subscriptions import subscriptions as exercise
+    exercise(suite)
+
+
+STAGES = [
+    local, durable, checkpoints, catchup, traffic, retries, rotations,
+    continuous, cuts, mill, atomic, subscriptions,
+]
 
 
 def main():

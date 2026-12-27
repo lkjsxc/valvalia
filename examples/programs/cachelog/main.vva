@@ -19,6 +19,7 @@ mod packet;
 mod keyspace;
 mod database;
 mod peer;
+mod subscription;
 mod quota;
 mod rotation;
 mod service;
