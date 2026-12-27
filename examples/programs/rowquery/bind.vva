@@ -57,14 +57,12 @@ fn column(table: &Scope, key: &Token) -> Result<usize, Error> {
     }
 }
 
-fn join(query: &Query, tables: &[Table], scope: &mut Scope, mode: &str) -> Result<Option<Join>, Error> {
-    let Some(spec) = &query.join else {
-        if mode != "scan" { return Err(fail("mode", 0)); }
-        return Ok(None);
-    };
+fn join(spec: &parse::Join, tables: &[Table], scope: &mut Scope, mode: &str) -> Result<Join, Error> {
     if mode != "hash" && mode != "nested" { return Err(fail("mode", 0)); }
-    if spec.right.alias.eq_ignore_ascii_case(&query.from.alias) {
-        return Err(fail("alias", spec.right.table.at));
+    for field in &scope.columns {
+        if field.qualifier.eq_ignore_ascii_case(&spec.right.alias) {
+            return Err(fail("alias", spec.right.table.at));
+        }
     }
     let right = find(tables, &spec.right.table)?;
     let boundary = scope.columns.len();
@@ -77,13 +75,13 @@ fn join(query: &Query, tables: &[Table], scope: &mut Scope, mode: &str) -> Resul
     if scope.columns[a].kind != scope.columns[b].kind {
         return Err(fail("type", spec.b.at));
     }
-    Ok(Some(Join {
+    Ok(Join {
         right,
         left_key: a.min(b),
         right_key: a.max(b) - boundary,
         outer: spec.outer,
         hash: mode == "hash",
-    }))
+    })
 }
 
 fn constant(literal: Cell) -> Operand {
@@ -198,7 +196,19 @@ pub fn bind(query: &Query, tables: &[Table], mode: &str, values: &[Cell]) -> Res
     let index = find(tables, &query.from.table)?;
     let mut scope = Scope { columns: Vec::new() };
     append(&mut scope, &tables[index], &query.from.alias);
-    let join = join(query, tables, &mut scope, mode)?;
+    let mut joins: Vec<Join> = Vec::new();
+    let mut third = scope.columns.len();
+    if query.joins.is_empty() {
+        if mode != "scan" { return Err(fail("mode", 0)); }
+    } else {
+        let mut methods = mode.split('+');
+        for spec in &query.joins {
+            let Some(method) = methods.next() else { return Err(fail("mode", 0)); };
+            joins.push(join(spec, tables, &mut scope, method)?);
+            if joins.len() == 1 { third = scope.columns.len(); }
+        }
+        if methods.next().is_some() { return Err(fail("mode", 0)); }
+    }
     let table = &scope;
     let mut reduction = Reduction {
         width: scope.columns.len(),
@@ -251,6 +261,17 @@ pub fn bind(query: &Query, tables: &[Table], mode: &str, values: &[Cell]) -> Res
         // A projected parameter is constant for the entire execution.
         if slot < parameter::FIRST { keys.push(SortKey { slot, desc: sort.desc }); }
     }
-    let layout = crate::project::layout(&slots, tables[index].columns.len(), reduction.width);
-    Ok(Plan { table: index, params, reduction, join, names, layout, filter, keys, limit: query.limit })
+    let mut kinds: Vec<u8> = Vec::new();
+    for slot in &slots {
+        let kind = if *slot >= parameter::FIRST {
+            params[*slot - parameter::FIRST].kind
+        } else if *slot >= reduction.width {
+            reduction.measures[*slot - reduction.width].kind
+        } else {
+            table.columns[*slot].kind
+        };
+        kinds.push(kind);
+    }
+    let layout = crate::project::layout(&slots, tables[index].columns.len(), third, reduction.width);
+    Ok(Plan { distinct: query.distinct, slots, table: index, params, reduction, joins, names, kinds, layout, filter, keys, limit: query.limit, offset: query.offset })
 }

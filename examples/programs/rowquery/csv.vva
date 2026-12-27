@@ -37,36 +37,81 @@ fn field(input: &str, cursor: &mut usize, kind: u8) -> Result<Cell, Error> {
         decoded.push_str(&input[start..i]);
     }
     *cursor = i;
-    if !quoted && decoded == "\\N" { return Ok(value::null()); }
+    if kind != value::RAW && !quoted && decoded == "\\N" { return Ok(value::null()); }
     if kind == value::INT {
         return value::parse_number(&decoded, start);
     }
     Ok(value::text(decoded))
 }
 
-pub fn rows(input: &str, columns: &[Column]) -> Result<Vec<Vec<Cell>>, Error> {
+fn decode(input: &str, columns: &[Column]) -> Result<Vec<Cell>, Error> {
     let bytes = input.as_bytes();
-    let mut result: Vec<Vec<Cell>> = Vec::new();
+    let mut row: Vec<Cell> = Vec::new();
     let mut at = 0usize;
-    while at < bytes.len() {
-        if result.len() == 128 { return Err(fail("rows", at)); }
-        let mut row: Vec<Cell> = Vec::new();
-        loop {
-            if row.len() == columns.len() { return Err(fail("width", at)); }
-            let cell = field(input, &mut at, columns[row.len()].kind)?;
-            row.push(cell);
-            if at == bytes.len() { break; }
-            let delim = bytes[at];
+    loop {
+        if row.len() == columns.len() { return Err(fail("width", at)); }
+        let cell = field(input, &mut at, columns[row.len()].kind)?;
+        row.push(cell);
+        if at == bytes.len() { break; }
+        let delim = bytes[at];
+        at += 1;
+        if delim == b'\n' { break; }
+        if delim == b'\r' && at < bytes.len() && bytes[at] == b'\n' {
             at += 1;
-            if delim == b'\n' { break; }
-            if delim == b'\r' && at < bytes.len() && bytes[at] == b'\n' {
-                at += 1;
-                break;
-            }
-            if delim != b',' { return Err(fail("delimiter", at - 1)); }
+            break;
         }
-        if row.len() != columns.len() { return Err(fail("width", at)); }
-        result.push(row);
+        if delim != b',' { return Err(fail("delimiter", at - 1)); }
     }
-    Ok(result)
+    if row.len() != columns.len() { return Err(fail("width", at)); }
+    Ok(row)
+}
+
+// Framing needs only quote parity. Doubled quotes toggle twice. Keep raw
+// bytes until the record closes, so a split inside UTF-8 needs no repair.
+pub struct Reader {
+    start: usize,
+    pending: Vec<u8>,
+    quoted: bool,
+    limit: usize,
+    rows: Vec<Vec<Cell>>,
+}
+
+pub fn reader(limit: usize) -> Reader {
+    Reader { start: 0, pending: Vec::new(), quoted: false, limit, rows: Vec::new() }
+}
+
+impl Reader {
+    fn record(&mut self, columns: &[Column]) -> Result<(), Error> {
+        if self.rows.len() == self.limit { return Err(fail("rows", self.start)); }
+        let input = match std::str::from_utf8(&self.pending) {
+            Ok(s) => s,
+            Err(e) => return Err(fail("utf8", self.start + e.valid_up_to())),
+        };
+        match decode(input, columns) {
+            Ok(row) => self.rows.push(row),
+            Err(mut e) => { e.at += self.start; return Err(e); }
+        }
+        self.start += self.pending.len();
+        self.pending.clear();
+        Ok(())
+    }
+
+    pub fn feed(&mut self, bytes: &[u8], columns: &[Column]) -> Result<(), Error> {
+        let mut begin = 0usize;
+        for i in 0..bytes.len() {
+            if bytes[i] == b'"' { self.quoted = !self.quoted; }
+            if !self.quoted && bytes[i] == b'\n' {
+                self.pending.extend_from_slice(&bytes[begin..i + 1]);
+                self.record(columns)?;
+                begin = i + 1;
+            }
+        }
+        self.pending.extend_from_slice(&bytes[begin..]);
+        Ok(())
+    }
+
+    pub fn finish(mut self, columns: &[Column]) -> Result<Vec<Vec<Cell>>, Error> {
+        if !self.pending.is_empty() { self.record(columns)?; }
+        Ok(self.rows)
+    }
 }

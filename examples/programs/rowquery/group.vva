@@ -1,30 +1,33 @@
 //! Groups retain views of the first input row and own accumulator cells.
 //! The index maps a pair of borrowed keys to the first-seen group ordinal.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use crate::scan::Rows;
 use crate::error::{Error, fail};
 use crate::value::{self, Cell, NULL};
-use crate::parse::{COUNT_ALL, COUNT, SUM, MIN, MAX};
+use crate::parse::{UNIQUE, COUNT_ALL, COUNT, SUM, MIN, MAX};
 use crate::plan::{Measure, Reduction};
 use crate::expr;
 
 pub struct Group<'a> {
     sample: Vec<&'a Cell>,
     totals: Vec<Cell>,
+    pub sets: Vec<HashSet<Key<'a>>>,
 }
 
-fn start<'a>(r: &Reduction, row: &[&'a Cell]) -> Group<'a> {
+pub fn start<'a>(r: &Reduction, row: &[&'a Cell]) -> Group<'a> {
     let mut sample: Vec<&Cell> = Vec::new();
     for field in row { sample.push(*field); }
     let mut totals: Vec<Cell> = Vec::new();
+    let mut sets: Vec<HashSet<Key>> = Vec::new();
     for m in &r.measures {
-        if m.function == COUNT || m.function == COUNT_ALL {
+        sets.push(HashSet::new());
+        if m.function == UNIQUE || m.function == COUNT || m.function == COUNT_ALL {
             totals.push(value::integer(0));
         } else {
             totals.push(value::null());
         }
     }
-    Group { sample, totals }
+    Group { sample, totals, sets }
 }
 
 fn step(m: &Measure, total: &mut Cell, input: &Cell, bytes: &mut usize) -> Result<(), Error> {
@@ -59,12 +62,34 @@ fn key<'a>(cell: &'a Cell) -> Key<'a> {
     (cell.kind, cell.number, cell.text.as_str())
 }
 
-pub fn summarize<'a>(r: &Reduction, input: &Rows<'a>, missing: &'a Cell) -> Result<Vec<Group<'a>>, Error> {
+type Pair<'a> = (Key<'a>, Key<'a>);
+
+fn pair<'a>(keys: &[usize], row: &[&'a Cell], missing: &'a Cell) -> Pair<'a> {
+    let a = if keys.is_empty() { missing } else { row[keys[0]] };
+    let b = if keys.len() < 2 { missing } else { row[keys[1]] };
+    (key(a), key(b))
+}
+
+pub fn accumulate<'a>(measures: &[Measure], group: &mut Group<'a>, row: &[&'a Cell], bytes: &mut usize) -> Result<(), Error> {
+    for i in 0..measures.len() {
+        let m = &measures[i];
+        let input = row[m.column];
+        if m.function == UNIQUE {
+            if input.kind != NULL && group.sets[i].insert(key(input)) {
+                group.totals[i].number += 1;
+            }
+        } else {
+            step(m, &mut group.totals[i], input, bytes)?;
+        }
+    }
+    Ok(())
+}
+
+fn partial<'a>(r: &Reduction, input: &[Vec<&'a Cell>], missing: &'a Cell) -> Result<Vec<Group<'a>>, Error> {
     let mut result: Vec<Group> = Vec::new();
-    let mut index: HashMap<(Key, Key), usize> = HashMap::new();
+    let mut index: HashMap<Pair, usize> = HashMap::new();
     let mut bytes = 0usize;
     if r.groups.is_empty() {
-        // Even no matching rows yield one ungrouped aggregate.
         let mut empty: Vec<&Cell> = Vec::new();
         for i in 0..r.width { empty.push(missing); }
         result.push(start(r, &empty));
@@ -72,23 +97,70 @@ pub fn summarize<'a>(r: &Reduction, input: &Rows<'a>, missing: &'a Cell) -> Resu
     for row in input {
         let mut id = 0usize;
         if !r.groups.is_empty() {
-            let a = key(row[r.groups[0]]);
-            let b = if r.groups.len() == 2 { key(row[r.groups[1]]) } else { key(missing) };
-            let pair = (a, b);
-            if let Some(found) = index.get(&pair) {
+            let k = pair(&r.groups, row, missing);
+            if let Some(found) = index.get(&k) {
                 id = *found;
             } else {
                 id = result.len();
-                index.insert(pair, id);
+                index.insert(k, id);
                 result.push(start(r, row));
             }
         }
-        for i in 0..r.measures.len() {
-            let m = &r.measures[i];
-            step(m, &mut result[id].totals[i], row[m.column], &mut bytes)?;
-        }
+        accumulate(&r.measures, &mut result[id], row, &mut bytes)?;
     }
     Ok(result)
+}
+
+fn combine<'a>(measures: &[Measure], a: &mut Group<'a>, b: &Group<'a>) {
+    for i in 0..measures.len() {
+        if measures[i].function == UNIQUE {
+            for value in &b.sets[i] { a.sets[i].insert(*value); }
+            a.totals[i].number = a.sets[i].len() as i64;
+        } else {
+            a.totals[i].number += b.totals[i].number;
+        }
+    }
+}
+
+// Keep checked SUM and text budgets in source order. Scan arms have
+// already joined here. Reduction contains an erased HAVING predicate.
+pub fn summarize<'a>(r: &Reduction, input: &Rows<'a>, missing: &'a Cell, split: bool) -> Result<Vec<Group<'a>>, Error> {
+    let mut cut = input.len();
+    if split && input.len() >= 2 { cut /= 2; }
+    for m in &r.measures {
+        if m.function == SUM || m.function == MIN || m.function == MAX { cut = input.len(); }
+    }
+    let mut left = partial(r, &input[..cut], missing)?;
+    if cut == input.len() { return Ok(left); }
+    let right = partial(r, &input[cut..], missing)?;
+    let mut index: HashMap<Pair, usize> = HashMap::new();
+    for i in 0..left.len() {
+        index.insert(pair(&r.groups, &left[i].sample, missing), i);
+    }
+    for group in right {
+        let k = pair(&r.groups, &group.sample, missing);
+        if let Some(i) = index.get(&k) {
+            combine(&r.measures, &mut left[*i], &group);
+        } else {
+            left.push(group);
+        }
+    }
+    Ok(left)
+}
+
+// Bindings are constant over all rows. Omit them from the comparison.
+pub fn unique(rows: &mut Rows, slots: &[usize]) {
+    let mut seen: HashSet<Vec<Key>> = HashSet::new();
+    let mut flags: Vec<bool> = Vec::new();
+    for row in &*rows {
+        let mut fields: Vec<Key> = Vec::new();
+        for slot in slots {
+            if *slot < crate::parameter::FIRST { fields.push(key(row[*slot])); }
+        }
+        flags.push(seen.insert(fields));
+    }
+    let mut keep = flags.into_iter();
+    rows.retain(|_| keep.next().unwrap());
 }
 
 pub fn visible<'a>(r: &Reduction, groups: &'a [Group<'a>], params: &[Cell]) -> Rows<'a> {

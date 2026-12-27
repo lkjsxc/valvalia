@@ -1,0 +1,16 @@
+A1,T,Item
+B1,T,Qty
+C1,T,Price
+D1,T,Cost
+A2,T,"bolt, galvanized"
+B2,N,2
+C2,N,7
+D2,N,14
+A3,T,"nut ""M6"""
+B3,N,3
+C3,N,4
+D3,N,12
+A4,T,Total
+B4,B,
+C4,B,
+D4,N,26

@@ -6,6 +6,7 @@ mod source;
 mod table;
 mod csv;
 mod load;
+mod workbook;
 mod tokens;
 mod parse;
 mod expr;
@@ -38,7 +39,7 @@ fn retain<'a, 'b>(
     totals: &[&Cell],
     params: &[Cell],
 ) -> Retained<'a, 'b> {
-    let row = project::project(layout, a, b, totals, params);
+    let row = project::project(&crate::source::Columns {}, layout, a, b, &b[..0], totals, params);
     assert!(row.params[0].text == "bound");
     Retained {
         project: row.left[0],
@@ -54,7 +55,7 @@ fn sample<'a>(tables: &'a [Table], mode: &str) -> Vec<Retained<'a, 'a>> {
     let mut counts = explain::Counts::default();
     let rows = execute::filtered(&prepared, tables, &params, &mut counts).ok().unwrap();
     let r = &prepared.plan.reduction;
-    let groups = group::summarize(r, &rows, &tables[0].missing).ok().unwrap();
+    let groups = group::summarize(r, &rows, &tables[0].missing, prepared.split).ok().unwrap();
     let reduced = group::visible(r, &groups, &params);
     let layout = &prepared.plan.layout;
     let mut result: Vec<Retained> = Vec::new();
@@ -74,15 +75,53 @@ fn sample<'a>(tables: &'a [Table], mode: &str) -> Vec<Retained<'a, 'a>> {
     result
 }
 
+struct Shipment<'a, 'b, 'c> {
+    name: &'a Cell,
+    status: &'b Cell,
+    release: &'c Cell,
+    seconds: Cell,
+}
+
+fn shipment<'a, 'b, 'c>(tables: &[Table], projects: &'a Table, runs: &'b Table, releases: &'c Table) -> Shipment<'a, 'b, 'c> {
+    let sql = "select p.name,r.status,v.version,? as tag from projects p join runs r on r.project=p.id join releases v on v.project=r.project order by r.seconds desc,v.version";
+    let params = vec![value::text(String::from("short"))];
+    let plan = prepare::prepare(sql, "split-hash+nested", tables, &params).ok().unwrap();
+    let mut counts = explain::Counts::default();
+    let mut sorted = execute::filtered(&plan, tables, &params, &mut counts).ok().unwrap();
+    order::sort(&mut sorted, &plan.plan.keys);
+    let a = scan::scan(projects, true);
+    let b = scan::scan(runs, true);
+    let c = scan::scan(releases, true);
+    // Extend the sorted shipment with the same project's grouped seconds.
+    // One generic projection now sees all five sources together.
+    let totals = sample(tables, "split-hash");
+    let mut slots = plan.plan.slots.clone();
+    let base = &plan.plan.layout;
+    slots.push(base.width);
+    let layout = project::layout(&slots, base.boundary, base.third, base.width);
+    let row = project::project(&crate::source::Columns {}, &layout, &a[0][..], &b[0][..], &c[0][..], &[&totals[0].sum], &params);
+    assert!(totals[0].project.text == row.left[0].text && totals[0].status.text == row.right[0].text);
+    assert!(row.params[0].text == "short");
+    assert!(row.left[0].text == sorted[0][1].text && row.right[0].text == sorted[0][3].text);
+    assert!(row.last[0].text == sorted[0][6].text);
+    Shipment { name: row.left[0], status: row.right[0], release: row.last[0], seconds: (*row.totals[0]).clone() }
+}
+
 pub fn main(mut tables: ReadDirectory, mut out: Stdout, threads: Threads) {
-    let data = load::dataset(&mut tables, "demo").ok().unwrap();
-    let serial = sample(&data, "hash");
-    let split = sample(&data, "split-hash");
-    for i in 0..serial.len() {
-        let a = &serial[i];
-        let b = &split[i];
-        assert!(a.project.text == b.project.text && a.status.text == b.status.text);
-        assert!(a.sum.number == b.sum.number);
-        out.write(format!("{} {} {}\n", b.project.text, b.status.text, b.sum.number).as_bytes());
+    {
+        let data = load::dataset(&mut tables, "demo", false).ok().unwrap();
+        let serial = sample(&data, "hash");
+        let split = sample(&data, "split-hash");
+        for i in 0..serial.len() {
+            let a = &serial[i];
+            let b = &split[i];
+            assert!(a.project.text == b.project.text && a.status.text == b.status.text);
+            assert!(a.sum.number == b.sum.number);
+            out.write(format!("{} {} {}\n", b.project.text, b.status.text, b.sum.number).as_bytes());
+        }
+        let retained = shipment(&data, &data[0], &data[1], &data[2]);
+        out.write(format!("{} {} {} {}\n", retained.name.text, retained.status.text, retained.release.text, retained.seconds.number).as_bytes());
     }
+    let fresh = load::dataset(&mut tables, "demo", false).ok().unwrap();
+    assert!(fresh.len() == 3);
 }

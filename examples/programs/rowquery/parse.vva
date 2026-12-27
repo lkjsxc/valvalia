@@ -3,6 +3,7 @@
 use crate::tokens::{self, Token, Tokens};
 use crate::error::{Error, fail};
 
+pub const UNIQUE: u8 = 7;
 pub const PARAM: u8 = 6;
 pub const FIELD: u8 = 0;
 pub const COUNT_ALL: u8 = 1;
@@ -55,13 +56,15 @@ pub struct Having {
 }
 
 pub struct Query {
+    pub distinct: bool,
     pub groups: Vec<Token>,
     pub having: Option<Having>,
     pub items: Vec<Item>,
     pub from: Relation,
-    pub join: Option<Join>,
+    pub joins: Vec<Join>,
     pub tests: Vec<Predicate>,
     pub sorts: Vec<Sort>,
+    pub offset: usize,
     pub limit: usize,
 }
 
@@ -82,7 +85,7 @@ fn relation(t: &mut Tokens) -> Result<Relation, Error> {
     } else if t.peek().kind == tokens::WORD {
         let next = t.peek().text.to_ascii_lowercase();
         match next.as_str() {
-            "where" | "order" | "group" | "limit" | "join" | "inner" | "left" | "on" | "having" => {}
+            "where" | "order" | "group" | "limit" | "join" | "inner" | "left" | "on" | "having" | "union" => {}
             _ => { alias = t.name()?.text; }
         }
     }
@@ -125,6 +128,7 @@ fn expression(t: &mut Tokens, sql: &str) -> Result<Item, Error> {
         "max" => MAX,
         _ => return Err(fail("function", name.at)),
     };
+    if function == COUNT && t.eat("distinct") { function = UNIQUE; }
     let arg = if function == COUNT && t.eat("*") {
         function = COUNT_ALL;
         name.clone()
@@ -232,29 +236,37 @@ fn ordering(t: &mut Tokens) -> Result<Vec<Sort>, Error> {
     Ok(keys)
 }
 
-pub fn parse(sql: &str) -> Result<Query, Error> {
-    let mut t = tokens::lex(sql)?;
+fn arm(t: &mut Tokens, sql: &str, compound: bool) -> Result<Query, Error> {
     t.expect("select")?;
-    let items = selection(&mut t, sql)?;
+    let distinct = t.eat("distinct");
+    let items = selection(t, sql)?;
     t.expect("from")?;
-    let from = relation(&mut t)?;
-    let join = join(&mut t)?;
+    let from = relation(t)?;
+    let mut joins: Vec<Join> = Vec::new();
+    while let Some(spec) = join(t)? {
+        if joins.len() == 2 { return Err(fail("syntax", spec.right.table.at)); }
+        joins.push(spec);
+    }
     let mut tests: Vec<Predicate> = Vec::new();
-    if t.eat("where") { disjunction(&mut t, &mut tests, 0)?; }
+    if t.eat("where") { disjunction(t, &mut tests, 0)?; }
     let mut groups: Vec<Token> = Vec::new();
     if t.eat("group") {
         t.expect("by")?;
-        groups.push(column(&mut t)?);
-        if t.eat(",") { groups.push(column(&mut t)?); }
+        groups.push(column(t)?);
+        if t.eat(",") { groups.push(column(t)?); }
     }
     let mut having = None;
     if t.eat("having") {
-        let item = expression(&mut t, sql)?;
-        let test = comparison(&mut t, item.column.clone())?;
+        let item = expression(t, sql)?;
+        let test = comparison(t, item.column.clone())?;
         having = Some(Having { item, test });
     }
-    let sorts = ordering(&mut t)?;
+    if compound && (t.peek().text.eq_ignore_ascii_case("order") || t.peek().text.eq_ignore_ascii_case("limit")) {
+        return Err(fail("compound_order", t.at()));
+    }
+    let sorts = ordering(t)?;
     let mut limit = 4096usize;
+    let mut offset = 0usize;
     if t.eat("limit") {
         let n = t.take();
         if n.kind != tokens::NUMBER { return Err(fail("limit", n.at)); }
@@ -262,8 +274,33 @@ pub fn parse(sql: &str) -> Result<Query, Error> {
             Ok(count) if count <= 4096 => count,
             _ => return Err(fail("limit", n.at)),
         };
+        if t.eat("offset") {
+            let n = t.take();
+            if n.kind != tokens::NUMBER { return Err(fail("offset", n.at)); }
+            offset = match n.text.parse::<usize>() {
+                Ok(count) if count <= 4096 => count,
+                _ => return Err(fail("offset", n.at)),
+            };
+        }
+    }
+    Ok(Query { distinct, items, from, joins, tests, groups, having, sorts, limit, offset })
+}
+
+pub fn parse(sql: &str) -> Result<(Query, Option<Query>), Error> {
+    let mut t = tokens::lex(sql)?;
+    let mut compound = false;
+    for token in &t.items {
+        if token.kind == tokens::WORD && token.text.eq_ignore_ascii_case("union") {
+            compound = true;
+        }
+    }
+    let first = arm(&mut t, sql, compound)?;
+    let mut second = None;
+    if t.eat("union") {
+        t.expect("all")?;
+        second = Some(arm(&mut t, sql, true)?);
     }
     t.eat(";");
     if t.peek().kind != tokens::END { return Err(fail("syntax", t.at())); }
-    Ok(Query { items, from, join, tests, groups, having, sorts, limit })
+    Ok((first, second))
 }

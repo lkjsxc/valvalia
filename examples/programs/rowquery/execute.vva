@@ -1,41 +1,63 @@
 use crate::value::Cell;
 use crate::table::Table;
 use crate::prepare::Prepared;
+use crate::plan::Plan;
 use crate::scan::Rows;
 use crate::explain::Counts;
-use crate::error::Error;
+use crate::error::{Error, fail};
 use crate::{group, order, join, output, expr, explain};
 
-// Only table views escape. A borrowed parameter can participate in a
-// comparison without limiting the lifetime of the resulting collection.
-pub fn filtered<'a>(query: &Prepared, tables: &'a [Table], params: &[Cell], counts: &mut Counts) -> Result<Rows<'a>, Error> {
-    let source = join::execute(&query.plan, tables, query.split, counts)?;
+const UNION_LIMIT: usize = 256;
+
+fn scan<'a>(plan: &Plan, split: bool, tables: &'a [Table], params: &[Cell], counts: &mut Counts) -> Result<Rows<'a>, Error> {
+    let source = join::execute(plan, tables, split, counts)?;
     counts.joined = source.len();
     let rows: Rows = source.into_iter()
-        .filter(|row| expr::keep(&query.plan.filter, row, params))
+        .filter(|row| expr::keep(&plan.filter, row, params))
         .collect();
     counts.kept = rows.len();
     Ok(rows)
 }
 
-fn finish(query: &Prepared, params: &[Cell], rows: &mut Rows, counts: &mut Counts, reused: bool) -> Result<String, Error> {
-    counts.visible = rows.len();
-    order::sort(rows, &query.plan.keys);
-    let mut body = output::render(&query.plan, rows, params)?;
-    body.push_str(&explain::footer(query, counts, reused));
-    Ok(body)
+pub fn filtered<'a>(query: &Prepared, tables: &'a [Table], params: &[Cell], counts: &mut Counts) -> Result<Rows<'a>, Error> {
+    scan(&query.plan, query.split, tables, params, counts)
 }
 
-pub fn execute(query: &Prepared, tables: &[Table], params: &[Cell], reused: bool) -> Result<String, Error> {
-    let mut counts = Counts::default();
-    let mut rows = filtered(query, tables, params, &mut counts)?;
-    let r = &query.plan.reduction;
+fn finish<S: order::Sorter>(sorter: &mut S, plan: &Plan, params: &[Cell], rows: &mut Rows, counts: &mut Counts, body: &mut String, remaining: usize) -> Result<(), Error> {
+    if plan.distinct { group::unique(rows, &plan.slots); }
+    counts.visible = rows.len();
+    if rows.len() > remaining { return Err(fail("union_rows", UNION_LIMIT)); }
+    let indices = sorter.page(rows, plan, counts)?;
+    output::append(body, plan, rows, &indices, params)
+}
+
+fn arm<S: order::Sorter>(sorter: &mut S, plan: &Plan, split: bool, tables: &[Table], params: &[Cell], counts: &mut Counts, body: &mut String, remaining: usize) -> Result<(), Error> {
+    let mut rows = scan(plan, split, tables, params, counts)?;
+    let r = &plan.reduction;
     if r.active() {
-        let missing = &tables[query.plan.table].missing;
-        let groups = group::summarize(r, &rows, missing)?;
+        let missing = &tables[plan.table].missing;
+        let groups = sorter.reduce(r, &rows, missing, split, counts)?;
         counts.groups = groups.len();
         let mut reduced = group::visible(r, &groups, params);
-        return finish(query, params, &mut reduced, &mut counts, reused);
+        return finish(sorter, plan, params, &mut reduced, counts, body, remaining);
     }
-    finish(query, params, &mut rows, &mut counts, reused)
+    finish(sorter, plan, params, &mut rows, counts, body, remaining)
+}
+
+pub fn execute<S: order::Sorter>(sorter: &mut S, query: &Prepared, tables: &[Table], params: &[Cell], reused: bool) -> Result<String, Error> {
+    let mut counts = Counts::default();
+    let mut result = String::new();
+    let cut = query.plan.params.len();
+    let budget = if query.union.is_some() { UNION_LIMIT } else { 4096 };
+    arm(sorter, &query.plan, query.split, tables, &params[..cut], &mut counts, &mut result, budget)?;
+    if let Some(other) = &query.union {
+        let mut second = Counts::default();
+        arm(sorter, other, query.split, tables, &params[cut..], &mut second, &mut result, budget - counts.visible)?;
+        counts.group_runs += second.group_runs;
+        counts.group_bytes += second.group_bytes;
+        counts.union_rows = second.visible;
+        counts.visible += second.visible;
+    }
+    result.push_str(&explain::footer(query, &counts, reused));
+    Ok(result)
 }

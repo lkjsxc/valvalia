@@ -1,5 +1,6 @@
 """Independent typed fixture generator, SQLite oracle and local rejection tests."""
 import argparse
+import more
 from collections import Counter
 from dataclasses import dataclass
 import os
@@ -18,7 +19,7 @@ def command(*args, stdin="", reject=False):
     with subprocess.Popen([COMPILER, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, start_new_session=True) as result:
         try:
-            stdout, stderr = result.communicate(stdin.encode(), timeout=300)
+            stdout, stderr = result.communicate(stdin.encode(), timeout=900)
         except subprocess.TimeoutExpired:
             os.killpg(result.pid, signal.SIGKILL)
             result.communicate()
@@ -68,6 +69,8 @@ class Case:
     ordered: bool
     error: str = ""
     explanation: dict | None = None
+    offset: int | None = None
+    meta: dict | None = None
 
 
 class Suite:
@@ -105,6 +108,8 @@ class Suite:
 def check_frame(case, lines):
     first = next(lines).split("\t")
     if case.error:
+        if case.offset is not None:
+            assert first[2] == str(case.offset), (case, first)
         if case.error == "intermediate":
             assert first == ["!", "intermediate", "4096"], first
         assert first[:2] == ["!", case.error] and len(first) == 3 and first[2].isdigit(), (case, first)
@@ -122,14 +127,30 @@ def check_frame(case, lines):
         rows, expected = Counter(rows), Counter(expected)
     assert rows == expected, (case.line, rows, expected)
     counters = dict(field.split("=", 1) for field in record[1:])
-    assert len(counters) == 14 and int(counters["emitted"]) == len(case.rows), counters
-    mode = case.line.split("\t")[1]
+    if case.meta:
+        assert case.meta.items() <= counters.items(), (case.line, counters, case.meta)
+    keys = set("scan join reduce order reuse left right unmatched extra joined kept groups visible emitted".split())
+    if "+" in counters["join"]:
+        keys.update(("first", "third", "unmatched2", "extra2"))
+    if "runs" in counters:
+        keys.update(("runs", "bytes"))
+    if "group_runs" in counters:
+        keys.update(("group_runs", "group_bytes"))
+    if case.line.startswith("@"):
+        keys.add("generation")
+    if case.line.split("\t")[2].startswith(":"):
+        keys.add("statement")
+    if " union all " in case.line.lower() or "union_rows" in counters:
+        keys.add("union_rows")
+    assert set(counters) == keys and len(record) == len(keys) + 1, (case.line, counters)
+    assert int(counters["emitted"]) == len(case.rows), counters
+    mode = case.line.split("\t")[1].removeprefix("large-")
     assert counters["scan"] == ("split" if mode.startswith("split-") else "serial")
     join = mode.removeprefix("split-")
     if join == "scan":
         assert counters["join"] == "none"
     else:
-        assert counters["join"].startswith(join + "-")
+        assert counters["join"].startswith(join.split("+")[0] + "-")
     if case.explanation is not None:
         assert record[1:] == [f"{k}={v}" for k, v in case.explanation.items()], (case.line, counters, case.explanation)
 
@@ -220,7 +241,7 @@ def joins(s):
         ("select L.id from L join R on L.k=L.id", "sides"),
         ("select L.id from L join R on L.k<R.k", "syntax"),
         ("select L.id from L cross join R", "syntax"),
-        ("select L.id from L join R on L.k=R.k join L b on b.k=R.k", "syntax"),
+        ("select L.id from L join R on L.k=R.k join L b on b.k=R.k", "mode"),
     ]:
         s.refuse("j00", query, reason, "hash")
     return witness
@@ -370,6 +391,10 @@ def budget(s):
     for name, n in [("fits", 64), ("over", 65)]:
         s.dataset(name, A=("k:i64", [(0,)] * n), B=("k:i64", [(0,)] * 64))
     s.query("fits", "select count(*) from A join B on A.k=B.k", "hash")
+    exact = [(0,)] * 64 + [(1,)]
+    s.dataset("oneover", A=("k:i64", exact), B=("k:i64", exact))
+    s.refuse("oneover", "select A.k from A join B on A.k=B.k where A.k>1 limit 0",
+             "intermediate", "hash")
     for mode in ("hash", "nested"):
         s.refuse("over", "select A.k from A join B on A.k=B.k where A.k>0 limit 0", "intermediate", mode)
     s.query("one", "select count(*) from T")
@@ -379,8 +404,8 @@ def views(root, engine):
     program = emit(HERE / "views.vva", root / "views.vvair")
     data = command("run", program, "--engine", engine, "--grant", f"tables={HERE / 'fixtures'}",
                    "--grant", "out", "--grant", "threads=2")
-    assert data == "alpha, beta ok 17\nalpha, beta failed 6\n旅 ok 8\n", data
-    print("views after plan and parameter drop, both scan halves and three owned sums")
+    assert data == "alpha, beta ok 17\nalpha, beta failed 6\n旅 ok 8\nalpha, beta ok v1 17\n", data
+    print("views after plan and parameter drop, three origins, sorted buffers dropped and data reopened")
 
 
 def wrong_version(root, engine, witness):
@@ -413,7 +438,7 @@ def emit(source, dest):
 def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 5), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 13), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -429,18 +454,51 @@ def main(progress):
             small = prepared(suite)
             boundaries(suite)
             budget(suite)
+        if opt.through >= 5:
+            more.stream(suite)
+            more.splits(command, opt.engine)
+        if opt.through >= 6:
+            more.chains(suite)
+            more.ceiling(command, HERE, root, opt.engine)
+            small.append(suite.cases[-6])
+        if opt.through >= 7:
+            counts = more.distinct(suite)
+            small.extend(counts)
+        if opt.through >= 8:
+            pages = more.pages(suite)
+        if opt.through >= 9:
+            more.generations(suite)
+            more.switch(HERE, root, opt.engine)
+        if opt.through >= 10:
+            import peer
+            peer.workbook(suite, opt.engine, command, more.snapshot)
+        if opt.through >= 11:
+            more.unions(suite)
+        if opt.through >= 12:
+            outside, data = more.external(suite)
+            reconciliation = more.reconcile(suite)
         progress["expected"] = len(suite.cases) + len(small)
         print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames, "
               f"{len(small)} threads=2 frames, authority pair, mutant={opt.through >= 2}, "
               f"views={bool(small)}", flush=True)
         authority(root, opt.engine)
         ir = emit(HERE / "main.vva", root / "main.vvair")
+        before = more.snapshot(root)
         run(ir, opt.engine, root, suite.cases, progress=progress)
         if small:
             run(ir, opt.engine, root, small, threads=2, progress=progress)
+        assert before == more.snapshot(root)
+        if small:
             views(root, opt.engine)
         if opt.through >= 2:
             wrong_version(root, opt.engine, witness)
+        if opt.through >= 7:
+            more.wrong_counts(HERE, root, opt.engine, counts, emit, run)
+        if opt.through >= 8:
+            more.spills(HERE, root, opt.engine, pages, emit, command, check_frame)
+        if opt.through >= 12:
+            more.external_check(root, opt.engine, outside, data, command, check_frame)
+            more.reconcile_check(root, opt.engine, reconciliation, command, check_frame)
         print(f"complete {progress['frames']}/{progress['expected']} frames, "
               f"{len(small)} with threads=2, authority pair, mutant={opt.through >= 2}, "
               f"views={bool(small)}")

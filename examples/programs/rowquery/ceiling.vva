@@ -1,0 +1,34 @@
+//! The checker replaces only the body of accept with a transitive write.
+trait JoinKey {
+    #[authority()]
+    fn accept(&self, out: &mut Stdout, left: i64, right: i64) -> bool;
+}
+
+struct Equal {}
+
+fn trace(out: &mut Stdout, left: i64, right: i64) -> bool {
+    out.write(b"pair\n");
+    left == right
+}
+
+impl JoinKey for Equal {
+    fn accept(&self, out: &mut Stdout, left: i64, right: i64) -> bool {
+        left == right // replace with trace
+    }
+}
+
+#[authority()]
+fn pairs<K: JoinKey>(key: &K, out: &mut Stdout) -> usize {
+    let mut matches = 0usize;
+    for l in [1i64, 2] {
+        for r in [1i64, 1, 3] {
+            if key.accept(out, l, r) { matches += 1; }
+        }
+    }
+    matches
+}
+
+pub fn main(mut out: Stdout) {
+    let n = pairs(&Equal {}, &mut out);
+    out.write(format!("{}\n", n).as_bytes());
+}

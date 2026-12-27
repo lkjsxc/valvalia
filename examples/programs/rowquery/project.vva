@@ -2,9 +2,11 @@
 //! execution-local aggregates and parameters. Layout contains no views.
 use crate::value::Cell;
 use crate::parameter::FIRST;
+use crate::source::Fields;
 
 const LEFT: u8 = 0;
 const RIGHT: u8 = 1;
+const THIRD: u8 = 4;
 const TOTAL: u8 = 2;
 const PARAM: u8 = 3;
 
@@ -15,9 +17,11 @@ pub struct Position {
 
 pub struct Layout {
     pub boundary: usize,
+    pub third: usize,
     pub width: usize,
     left: Vec<usize>,
     right: Vec<usize>,
+    last: Vec<usize>,
     totals: Vec<usize>,
     params: Vec<usize>,
     sequence: Vec<Position>,
@@ -29,11 +33,12 @@ fn add(slots: &mut Vec<usize>, slot: usize, source: u8) -> Position {
     Position { source, index }
 }
 
-pub fn layout(slots: &[usize], boundary: usize, width: usize) -> Layout {
+pub fn layout(slots: &[usize], boundary: usize, third: usize, width: usize) -> Layout {
     let mut result = Layout {
-        boundary, width,
+        boundary, third, width,
         left: Vec::new(),
         right: Vec::new(),
+        last: Vec::new(),
         totals: Vec::new(),
         params: Vec::new(),
         sequence: Vec::new(),
@@ -43,6 +48,8 @@ pub fn layout(slots: &[usize], boundary: usize, width: usize) -> Layout {
             add(&mut result.params, *slot - FIRST, PARAM)
         } else if *slot >= width {
             add(&mut result.totals, *slot - width, TOTAL)
+        } else if *slot >= third {
+            add(&mut result.last, *slot - third, THIRD)
         } else if *slot >= boundary {
             add(&mut result.right, *slot - boundary, RIGHT)
         } else {
@@ -53,46 +60,51 @@ pub fn layout(slots: &[usize], boundary: usize, width: usize) -> Layout {
     result
 }
 
-pub struct Projection<'a, 'b, 'p> {
+pub struct Projection<'a, 'b, 'c, 'p> {
     pub left: Vec<&'a Cell>,
     pub right: Vec<&'b Cell>,
+    pub last: Vec<&'c Cell>,
     pub totals: Vec<&'p Cell>,
     pub params: Vec<&'p Cell>,
 }
 
 #[authority()]
-fn select<'a>(source: &[&'a Cell], slots: &[usize]) -> Vec<&'a Cell> {
+fn select<'a, S: Fields>(fields: &S, source: &[&'a Cell], slots: &[usize]) -> Vec<&'a Cell> {
     let mut result: Vec<&Cell> = Vec::with_capacity(slots.len());
     for slot in slots {
-        result.push(source[*slot]);
+        result.push(fields.at(source, *slot));
     }
     result
 }
 
 #[authority()]
-pub fn project<'a, 'b, 'p>(
+pub fn project<'a, 'b, 'c, 'p, S: Fields>(
+    fields: &S,
     layout: &Layout,
     left: &[&'a Cell],
     right: &[&'b Cell],
+    last: &[&'c Cell],
     totals: &[&'p Cell],
     params: &'p [Cell],
-) -> Projection<'a, 'b, 'p> {
+) -> Projection<'a, 'b, 'c, 'p> {
     let mut bindings: Vec<&Cell> = Vec::with_capacity(layout.params.len());
     for slot in &layout.params {
         bindings.push(&params[*slot]);
     }
     Projection {
-        left: select(left, &layout.left),
-        right: select(right, &layout.right),
-        totals: select(totals, &layout.totals),
+        left: select(fields, left, &layout.left),
+        right: select(fields, right, &layout.right),
+        last: select(fields, last, &layout.last),
+        totals: select(fields, totals, &layout.totals),
         params: bindings,
     }
 }
 
-pub fn ordered<'a>(layout: &Layout, row: &Projection<'a, 'a, 'a>, ordinal: usize) -> &'a Cell {
+pub fn ordered<'a>(layout: &Layout, row: &Projection<'a, 'a, 'a, 'a>, ordinal: usize) -> &'a Cell {
     let pos = &layout.sequence[ordinal];
     if pos.source == LEFT { return row.left[pos.index]; }
     if pos.source == RIGHT { return row.right[pos.index]; }
+    if pos.source == THIRD { return row.last[pos.index]; }
     if pos.source == TOTAL { return row.totals[pos.index]; }
     row.params[pos.index]
 }
