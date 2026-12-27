@@ -946,6 +946,7 @@ pub struct RChunks<'a, T> {
 }
 impl<'a, T> crate::iter::Iterator for RChunks<'a, T> {
     type Item = &'a [T];
+    fn __valvalia_indexed() -> bool { true }
     fn next(&mut self) -> Option<&'a [T]> {
         let items = self.items;
         let len = items.len();
@@ -1068,6 +1069,7 @@ impl<'a, T> RChunksExact<'a, T> {
 }
 impl<'a, T> crate::iter::Iterator for RChunksExact<'a, T> {
     type Item = &'a [T];
+    fn __valvalia_indexed() -> bool { true }
     fn next(&mut self) -> Option<&'a [T]> { self.groups.next_back() }
     fn size_hint(&self) -> (usize, Option<usize>) { self.groups.size_hint() }
 }
@@ -1101,6 +1103,7 @@ impl<'a, T> GroupStep for ChunksMut<'a, T> {
 }
 impl<'a, T> crate::iter::Iterator for ChunksMut<'a, T> {
     type Item = &'a mut [T];
+    fn __valvalia_indexed() -> bool { true }
     fn next(&mut self) -> Option<&'a mut [T]> {
         let rest = self.rest.take()?;
         if rest.is_empty() { return Option::None; }
@@ -1685,6 +1688,7 @@ pub struct Chunks<'a, T> {
 }
 impl<'a, T> crate::iter::Iterator for Chunks<'a, T> {
     type Item = &'a [T];
+    fn __valvalia_indexed() -> bool { true }
     fn next(&mut self) -> Option<&'a [T]> {
         let items = self.items;
         let start = self.start;
@@ -1725,6 +1729,7 @@ impl<'a, T> ChunksExact<'a, T> {
 }
 impl<'a, T> crate::iter::Iterator for ChunksExact<'a, T> {
     type Item = &'a [T];
+    fn __valvalia_indexed() -> bool { true }
     fn next(&mut self) -> Option<&'a [T]> {
         let items = self.items;
         let start = self.start;
@@ -1753,6 +1758,7 @@ pub struct Windows<'a, T> {
 }
 impl<'a, T> crate::iter::Iterator for Windows<'a, T> {
     type Item = &'a [T];
+    fn __valvalia_indexed() -> bool { true }
     fn next(&mut self) -> Option<&'a [T]> {
         let items = self.items;
         let start = self.start;

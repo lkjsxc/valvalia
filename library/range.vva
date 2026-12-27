@@ -107,6 +107,8 @@ pub fn range_full() -> RangeFull { RangeFull }
 // endpoint has a concrete integer type. Ordinary selection still proves this
 // private prerequisite; callers cannot provide a new stepping implementation.
 trait IntegerRangeStep: Copy + PartialOrd {
+    // Indexed ranges fit their full distance in usize.
+    fn __range_indexed() -> bool { true }
     fn __range_advance(self) -> Self;
     fn __range_retreat(self) -> Self;
     // The distance to a later end, or None when usize cannot hold it.
@@ -138,6 +140,7 @@ impl IntegerRangeStep for u64 {
 }
 
 impl IntegerRangeStep for u128 {
+    fn __range_indexed() -> bool { false }
     fn __range_advance(self) -> u128 { self + 1u128 }
     fn __range_retreat(self) -> u128 { self - 1u128 }
     fn __range_distance(self, end: u128) -> Option<usize> { let distance = end - self; if distance > usize::MAX as u128 { Option::None } else { Option::Some(distance as usize) } }
@@ -174,6 +177,7 @@ impl IntegerRangeStep for i64 {
 }
 
 impl IntegerRangeStep for i128 {
+    fn __range_indexed() -> bool { false }
     fn __range_advance(self) -> i128 { self + 1i128 }
     fn __range_retreat(self) -> i128 { self - 1i128 }
     fn __range_distance(self, end: i128) -> Option<usize> { let distance = (end as u128).wrapping_sub(self as u128); if distance > usize::MAX as u128 { Option::None } else { Option::Some(distance as usize) } }
@@ -188,6 +192,7 @@ impl IntegerRangeStep for isize {
 impl<T: IntegerRangeStep> crate::iter::FusedIterator for Range<T> {}
 impl<T: IntegerRangeStep> Iterator for Range<T> {
     type Item = T;
+    fn __valvalia_indexed() -> bool { T::__range_indexed() }
     fn next(&mut self) -> Option<T> {
         if self.start >= self.end { return Option::None; }
         let value = self.start;

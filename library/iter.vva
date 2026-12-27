@@ -8,6 +8,9 @@ pub trait Iterator {
     fn next(&mut self) -> Option<Self::Item>;
     /// Bounds on the number of remaining items. None is no known upper bound.
     fn size_hint(&self) -> (usize, Option<usize>) { (0, None) }
+    // Rust zips two indexed sources over the common prefix. An exact
+    // size hint alone does not opt in: even an empty iterator can run code.
+    fn __valvalia_indexed() -> bool { false }
     /// Drops the next `count` items, or all when fewer remain, and returns how
     /// many there were. An iterator that knows its position overrides it; the
     /// visible effects are those of calling `next` that often.
@@ -94,6 +97,7 @@ pub fn shared<'a, T>(items: &'a [T]) -> Iter<'a, T> {
 
 impl<'a, T> Iterator for Iter<'a, T> {
     type Item = &'a T;
+    fn __valvalia_indexed() -> bool { true }
     fn next(&mut self) -> Option<&'a T> {
         if self.index == self.end {
             return None;
@@ -280,6 +284,7 @@ pub fn enumerate<I: Iterator>(iterator: I) -> Enumerate<I> {
 }
 impl<I: Iterator> Iterator for Enumerate<I> {
     type Item = (usize, I::Item);
+    fn __valvalia_indexed() -> bool { I::__valvalia_indexed() }
     fn next(&mut self) -> Option<Self::Item> {
         match self.iterator.next() {
             Some(value) => {
@@ -354,6 +359,7 @@ impl<I: Iterator> Skip<I> {
 }
 impl<I: Iterator> Iterator for Skip<I> {
     type Item = I::Item;
+    fn __valvalia_indexed() -> bool { I::__valvalia_indexed() }
     fn next(&mut self) -> Option<Self::Item> {
         if self.remaining > 0 && !self.__valvalia_start() { return None; }
         self.iterator.next()
@@ -383,8 +389,10 @@ pub fn zip<I: IntoIterator, J: IntoIterator>(left: I, right: J) -> Zip<I::IntoIt
 }
 impl<I: Iterator, J: Iterator> Iterator for Zip<I, J> {
     type Item = (I::Item, J::Item);
+    fn __valvalia_indexed() -> bool { I::__valvalia_indexed() && J::__valvalia_indexed() }
     // Each end returns on its own, so that both sides may give exclusive items.
     fn next(&mut self) -> Option<Self::Item> {
+        if Self::__valvalia_indexed() && self.size_hint().0 == 0 { return None; }
         let left = self.left.next()?;
         let right = self.right.next()?;
         Some((left, right))
@@ -777,6 +785,7 @@ pub fn map<I: Iterator, B, F: FnMut(I::Item) -> B>(iterator: I, function: F) -> 
 }
 impl<I: Iterator, B, F: FnMut(I::Item) -> B> Iterator for Map<I, F> {
     type Item = B;
+    fn __valvalia_indexed() -> bool { I::__valvalia_indexed() }
     fn next(&mut self) -> Option<B> {
         match self.iterator.next() {
             Some(value) => Some((self.function)(value)),
@@ -1143,6 +1152,7 @@ pub struct Fuse<I> {
 }
 impl<I: Iterator> Iterator for Fuse<I> {
     type Item = I::Item;
+    fn __valvalia_indexed() -> bool { I::__valvalia_indexed() }
     fn next(&mut self) -> Option<I::Item> {
         if let Some(iterator) = &mut self.iterator {
             if let Some(value) = iterator.next() { return Some(value); }
@@ -1503,6 +1513,7 @@ impl<'a, T, E> IntoIterator for &'a mut Result<T, E> {
 pub struct Copied<I> { iterator: I }
 impl<'a, T: Copy, I: Iterator<Item = &'a T>> Iterator for Copied<I> {
     type Item = T;
+    fn __valvalia_indexed() -> bool { I::__valvalia_indexed() }
     fn next(&mut self) -> Option<T> {
         match self.iterator.next() { Some(value) => Some(*value), None => None }
     }
@@ -1518,6 +1529,7 @@ impl<'a, T: Copy, I: Iterator<Item = &'a T>> Iterator for Copied<I> {
 pub struct Cloned<I> { iterator: I }
 impl<'a, T: Clone, I: Iterator<Item = &'a T>> Iterator for Cloned<I> {
     type Item = T;
+    fn __valvalia_indexed() -> bool { I::__valvalia_indexed() }
     fn next(&mut self) -> Option<T> {
         match self.iterator.next() { Some(value) => Some(value.clone()), None => None }
     }
@@ -1720,6 +1732,7 @@ impl<I: ExactSizeIterator> ExactSizeIterator for Skip<I> {
 // The longer side first gives up its unpaired tail.
 impl<I: Iterator + DoubleEndedIterator + ExactSizeIterator, J: Iterator + DoubleEndedIterator + ExactSizeIterator> DoubleEndedIterator for Zip<I, J> {
     fn next_back(&mut self) -> Option<(I::Item, J::Item)> {
+        if Self::__valvalia_indexed() && self.size_hint().0 == 0 { return None; }
         while self.left.len() > self.right.len() { self.left.next_back(); }
         while self.right.len() > self.left.len() { self.right.next_back(); }
         match (self.left.next_back(), self.right.next_back()) {

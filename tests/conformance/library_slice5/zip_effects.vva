@@ -1,0 +1,27 @@
+// expect: value 0
+// witness: {}
+pub fn probe() -> i32 {
+    let mut seen = 0usize;
+    let left = (1usize..5).map(|x| { seen = seen * 10 + x; x });
+    let mut pairs = left.zip(8usize..10);
+    if pairs.nth(0) != Some((1, 8)) || pairs.next() != Some((2, 9)) { return 1; }
+    if pairs.next() != None || pairs.next_back() != None || seen != 12 { return 2; }
+
+    let mut calls = 0usize;
+    let mut empty = (1usize..5).map(|x| { calls += 1; x }).zip(0usize..0);
+    if empty.next_back() != None || empty.count() != 0 || calls != 0 { return 3; }
+
+    // A nonempty pair still aligns both ends before yielding the last pair.
+    let mut log = 0usize;
+    let mut back = (1usize..5).map(|x| { log = log * 10 + x; x }).zip(8usize..10);
+    if back.next_back() != Some((2, 9)) || log != 432 { return 4; }
+
+    // Exact sizes alone cannot skip the left poll on ordinary iterators.
+    let mut polled = 0usize;
+    let mut ordinary = [1usize, 2].into_iter().map(|x| { polled += x; x }).zip(0usize..0);
+    if ordinary.next() != None || polled != 1 { return 5; }
+    let mut inspected = 0usize;
+    let mut it = (1usize..4).inspect(|x| { inspected += *x; }).zip(0usize..0);
+    if it.next() != None || inspected != 1 { return 6; }
+    0
+}
