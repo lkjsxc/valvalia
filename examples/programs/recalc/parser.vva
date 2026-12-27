@@ -29,7 +29,8 @@ fn number(text: &str) -> Value {
 
 fn power(text: &str) -> usize {
     match text {
-        "+" | "-" => 1,
+        "<" | ">" | "=" => 1,
+        "+" | "-" => 2,
         "*" | "/" => 3,
         _ => 0,
     }
@@ -82,6 +83,28 @@ impl<'t, 'a> Parser<'t, 'a> {
         Ok(())
     }
 
+    fn conditional(&mut self, fallback: bool, depth: usize) -> Result<(), ParseError> {
+        self.expect("(")?;
+        self.expr(1, depth + 1)?;
+        self.expect(",")?;
+        let branch = self.code.len();
+        self.code.push(Op::Skip(0));
+        self.expr(1, depth + 1)?;
+        if fallback {
+            let end = self.code.len();
+            self.code[branch] = Op::Recover(end);
+        } else {
+            self.expect(",")?;
+            let skip = self.code.len();
+            self.code.push(Op::Skip(0));
+            self.expr(1, depth + 1)?;
+            let end = self.code.len();
+            self.code[branch] = Op::Choose(skip + 1, end);
+            self.code[skip] = Op::Skip(end);
+        }
+        self.expect(")")
+    }
+
     fn expr(&mut self, floor: usize, depth: usize) -> Result<(), ParseError> {
         let head = self.take()?;
         if depth > 24 { return Err(invalid(head.at)); }
@@ -105,6 +128,8 @@ impl<'t, 'a> Parser<'t, 'a> {
             "SUM" => self.fold(Aggregate::Sum)?,
             "MIN" => self.fold(Aggregate::Min)?,
             "MAX" => self.fold(Aggregate::Max)?,
+            "IF" => self.conditional(false, depth)?,
+            "IFERROR" => self.conditional(true, depth)?,
             "CLAMP" => {
                 self.expect("(")?;
                 self.expr(1, depth + 1)?;

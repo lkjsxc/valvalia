@@ -75,7 +75,43 @@ impl Book {
         self.recalculate(&dirty);
     }
 
+    pub fn selected(&self, cell: &Cell) -> Vec<usize> {
+        let expr = lookup(&self.store, cell.root);
+        if !expr.code.iter().any(|op| matches!(op, crate::expression::Op::Choose(_, _) | crate::expression::Op::Recover(_))) {
+            return precedents(expr);
+        }
+        let mut code = Vec::new();
+        evaluate::run(self, expr, &self.functions, &mut code);
+        precedents(&Expression { code })
+    }
+
     pub fn recalculate(&mut self, dirty: &Dirty) {
+        // Re-evaluate branch selection after prerequisite values settle,
+        // including predicates in components which can now break a cycle.
+        loop {
+            self.schedule(dirty);
+            let mut changed = false;
+            for key in &dirty.queue {
+                let id = *key;
+                let Some(cell) = self.cell(id) else { continue };
+                let expr = lookup(&self.store, cell.root);
+                if !expr.code.iter().any(|op| matches!(op, crate::expression::Op::Choose(_, _) | crate::expression::Op::Recover(_))) {
+                    continue;
+                }
+                let next = self.selected(cell);
+                if next == cell.deps { continue; }
+                let index = *self.slots.get(&id).unwrap();
+                let current = &mut self.pages[sheet(id)][index];
+                dependencies::disconnect(&mut self.reverse, id, &current.deps);
+                dependencies::connect(&mut self.reverse, id, &next);
+                current.deps = next;
+                changed = true;
+            }
+            if !changed { break; }
+        }
+    }
+
+    fn schedule(&mut self, dirty: &Dirty) {
         self.visits.clear();
         self.cycles.retain(|group| !dirty.marked.contains(group[0]));
         let groups = schedule::plan(self, dirty);
@@ -91,7 +127,7 @@ impl Book {
                 } else {
                     let root = self.pages[page][i].root;
                     let expr = lookup(&self.store, root);
-                    evaluate::run(self, expr, &self.functions)
+                    evaluate::run(self, expr, &self.functions, &mut Vec::new())
                 };
                 self.pages[page][i].value = result;
             }

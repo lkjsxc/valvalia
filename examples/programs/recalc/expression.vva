@@ -25,6 +25,9 @@ pub enum Op {
     Negate,
     Binary(u8),
     Clamp,
+    Choose(usize, usize),
+    Skip(usize),
+    Recover(usize),
 }
 
 pub struct Expression {

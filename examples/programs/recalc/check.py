@@ -660,10 +660,57 @@ def sixth():
 
 
 
+def seventh():
+    # Branch choices are made independently from the literal inputs before
+    # computing reachability. Equal switches must still replace both edges.
+    data = ('IMPORT,1\n1,5,5,"=IF(A1>0,B1,C1)","=IF(A1=0,1/0,D1)",'
+            '"=IFERROR(E1,C1)","=IF(A1<0,G1,F1)"\n')
+    expected = "OK,0\n"
+    inputs = {"A1": 1, "B1": 5, "C1": 5}
+    previous = {}
+    for i, change in enumerate([None, ("A1", 0), ("B1", 11), ("C1", 8),
+                                ("A1", -1), ("A1", 1), ("B1", -5)]):
+        if change:
+            key, value = change
+            inputs[key] = value
+            data += line("SET", i-1, key, value)
+            expected += line("OK", i)
+        positive = inputs["A1"] > 0
+        zero = inputs["A1"] == 0
+        # Hold the test edges even when a selected result is a literal error.
+        book = dict(inputs)
+        def tested(arg):
+            return ("+", ("*", ref("A1"), 0), arg)
+        book["D1"] = tested(ref("B1" if positive else "C1"))
+        book["E1"] = tested(("/", 1, 0) if zero else ref("D1"))
+        book["G1"] = tested(ref("G1" if inputs["A1"] < 0 else "F1"))
+        graph, values = fresh(book)
+        graph["F1"] = {"E1", "C1"} if zero else {"E1"}
+        values["F1"] = values["C1" if zero else "E1"]
+        if inputs["A1"] >= 0:
+            values["G1"] = values["F1"]
+        roots = reach(reverse_edges(previous), [key]) if change else set(graph)
+        previous = graph
+        data += "VISITS\nCYCLES\nDUMP,A1:G1\nVERIFY\n"
+        expected += line("VISITS", *sorted(roots, key=pos))
+        expected += "CYCLES,1\nGROUP,G1\n" if inputs["A1"] < 0 else "CYCLES,0\n"
+        keys = members("A1", "G1")
+        expected += "".join(line(k, *values[k]) for k in keys) + line("OK", i)
+        for k in keys:
+            data += line("DEPS", k) + line("USERS", k)
+            expected += line("DEPS", *sorted(graph[k], key=pos))
+            expected += line("USERS", *sorted(reach(reverse_edges(graph), [k]) - {k}, key=pos))
+    yield data, expected
+    yield ('IMPORT,1\n0,"=IF(A1,1/0,IF(1,3,1/0))","=IFERROR(3,C1)",'
+           '"=IF(1/0,B1,C1)","=IFERROR(9223372036854775807+1,9)"\n'
+           'CSV,A1:E1\nDEPS,C1\nDEPS,D1\nCYCLES\n',
+           "OK,0\n0,3,3,#DIV0,9\nDEPS\nDEPS\nCYCLES,0\n")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 8), required=True)
     args = cli.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE, "recalc")
@@ -690,6 +737,10 @@ def main():
     if args.through >= 6:
         movement(ir, args.engine)
         for case in sixth():
+            count += compare(ir, args.engine, [case])
+            cases.append(case)
+    if args.through >= 7:
+        for case in seventh():
             count += compare(ir, args.engine, [case])
             cases.append(case)
     brand(args.engine)

@@ -24,6 +24,9 @@ fn binary(op: u8, left: Value, right: Value) -> Value {
         b'+' => checked(a.checked_add(b)),
         b'-' => checked(a.checked_sub(b)),
         b'*' => checked(a.checked_mul(b)),
+        b'<' => Value::Number((a < b) as i64),
+        b'>' => Value::Number((a > b) as i64),
+        b'=' => Value::Number((a == b) as i64),
         _ if b == 0 => Value::Division,
         _ => checked(a.checked_div(b)),
     }
@@ -58,10 +61,35 @@ fn fold<R: Reader<Value>>(source: &R, kind: Aggregate, rect: Rect) -> Value {
 }
 
 #[authority()]
-pub fn run<R: Reader<Value>>(source: &R, expr: &Expression, functions: &Functions) -> Value {
+pub fn run<R: Reader<Value>>(source: &R, expr: &Expression, functions: &Functions, active: &mut Vec<Op>) -> Value {
     let mut stack: Vec<Value> = Vec::new();
-    for op in &expr.code {
-        let result = match *op {
+    let mut cursor = 0usize;
+    while cursor < expr.code.len() {
+        let op = expr.code[cursor];
+        cursor += 1;
+        match op {
+            Op::Skip(end) => { cursor = end; continue; }
+            Op::Choose(no, end) => {
+                match stack.pop().unwrap() {
+                    Value::Number(0) => cursor = no,
+                    Value::Number(_) => {}
+                    error => { stack.push(error); cursor = end; }
+                }
+                continue;
+            }
+            Op::Recover(end) => {
+                if matches!(stack.last(), Some(Value::Number(_))) {
+                    cursor = end;
+                } else {
+                    stack.pop();
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if matches!(op, Op::Read(_) | Op::Fold(_, _)) { active.push(op); }
+        let result = match op {
+            Op::Choose(_, _) | Op::Skip(_) | Op::Recover(_) => unreachable!(),
             Op::Literal(value) => value,
             Op::Read(id) => operand(source, id),
             Op::Fold(kind, rect) => fold(source, kind, rect),

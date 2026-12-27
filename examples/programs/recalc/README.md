@@ -15,8 +15,8 @@ The program uses only `input` (Stdin) and `out` (Stdout).
 p=examples/programs/recalc
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 6
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 6
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 7
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 7
 ```
 
 ## Records and cells
@@ -163,3 +163,14 @@ pushed outside the grid becomes permanent `#REF!`. An occupied cell pushed
 out refuses the transaction. VISITS starts from changed raw fields including
 vacated positions. Undo and redo restore all spellings in one revision.
 [Absolute row control](fixtures/absolute.txt) leaves the total at 7.
+
+## Conditional calculation
+
+Comparisons `=`, `<` and `>` bind below arithmetic and return 0 or 1.
+`IF(test,yes,no)` evaluates one arm, choosing yes for nonzero numbers.
+A failed test returns its error without selecting an arm.
+`IFERROR(expr,fallback)` evaluates the fallback only on an error.
+Quote CSV fields containing commas. Test inputs and only selected branch
+inputs contribute edges. The scheduler repeats over the dirty region when
+selection changes, including in cyclic groups. An active cycle still
+takes precedence over its members' local arithmetic and fallback.

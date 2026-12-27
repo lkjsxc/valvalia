@@ -2,15 +2,14 @@
 //! values alone cannot expose an obsolete edge between equal-valued cells.
 use crate::address::{name, sheet, AREA};
 use crate::book::{Book, Cell};
-use crate::dependencies::precedents;
 use crate::expression::Value;
 use crate::marks;
 
 fn forward(book: &Book, cell: &Cell) -> Result<(), String> {
-    let Some(node) = book.store.get(&cell.root) else {
+    let Some(_node) = book.store.get(&cell.root) else {
         return Err(format!("STALE,{}", name(&book.labels, cell.id)));
     };
-    let expected = precedents(node);
+    let expected = book.selected(cell);
     if expected != cell.deps {
         return Err(format!("INPUTS,{}", name(&book.labels, cell.id)));
     }
