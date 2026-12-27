@@ -55,6 +55,25 @@ fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
             Ok(Some(record)) => {
                 match script::parse(&record) {
                     Ok(c) => {
+                        if c.verb == "open" || c.verb == "reconnect" {
+                            if let Some(ref mut dir) = *store {
+                                if let Some(i) = service.hub.book.slot(c.args[0]) {
+                                    let link = &mut service.hub.links[i];
+                                    let high = service.hub.recovery.high[i].max(link.generation);
+                                    if !link.active && high < (usize::MAX - 8) / 8 {
+                                        link.reserved = high + 1;
+                                        service.hub.recovery.high[i] = high + 1;
+                                        if let Err(e) = super::journal::seal(dir, &service.hub) {
+                                            out.write(format!("store reserve {}\n", e).as_bytes());
+                                            return;
+                                        }
+                                    } else if !link.active {
+                                        out.write(b"reject\ndone\n");
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
                         if service.execute(root, ready, &c, out).is_none() {
                             out.write(b"reject\n");
                         }

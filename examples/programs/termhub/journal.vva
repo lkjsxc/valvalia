@@ -5,10 +5,13 @@ pub fn restore(dir: &mut Directory, hub: &mut Hub) -> Result<(), i64> {
     if let Some(mut r) = segment::open(dir)? {
         if load(&mut r, hub).is_none() { return Err(22); }
     }
-    Ok(())
+    hub.recovery.epoch = hub.recovery.epoch.checked_add(1).ok_or(75i64)?;
+    seal(dir, hub)
 }
 
 fn load(r: &mut segment::Reader, hub: &mut Hub) -> Option<()> {
+    hub.recovery.load(r)?;
+    hub.deferred.serial = hub.recovery.prior;
     hub.book.load(r)?;
     for i in 0..8 {
         let serial = r.limited((usize::MAX - 8) / 8)?;
@@ -23,6 +26,7 @@ fn load(r: &mut segment::Reader, hub: &mut Hub) -> Option<()> {
 
 pub fn seal(dir: &mut Directory, hub: &Hub) -> Result<(), i64> {
     let mut w = segment::writer();
+    hub.recovery.save(&hub.deferred, &hub.outputs, &mut w);
     hub.book.save(&mut w);
     for i in 0..8 {
         w.number(hub.links[i].generation);

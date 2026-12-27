@@ -19,7 +19,7 @@ class Framed(Client):
 
 
 @contextmanager
-def channels(engine, ir, extra=()):
+def channels(engine, ir, extra=(), crash=False):
     with ExitStack() as stack:
         root = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=TARGET)))
         cmd = [COMPILER, 'run', ir, '--engine', engine, '--grant', f'root={root}',
@@ -36,6 +36,12 @@ def channels(engine, ir, extra=()):
                 s.settimeout(TIMEOUT)
             c = Framed(control, reply)
             yield c, observer, root
+            if crash:
+                assert p.poll() is None
+                p.kill()
+                p.wait(TIMEOUT)
+                assert p.returncode == -9
+                return
             control.shutdown(socket.SHUT_WR)
             p.wait(TIMEOUT)
             assert p.returncode == 0 and not c.buf and not drain(reply)

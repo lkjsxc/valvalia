@@ -1,7 +1,7 @@
 // One checkpoint segment and one staging segment. The rename publishes
 // the sealed prefix and reclaims the previous segment in the same step.
 const MAX: usize = 9 * 1024 * 1024;
-const TAG: u32 = 0x31425548;
+const TAG: u32 = 0x32425548;
 
 fn sum(bytes: &[u8]) -> u32 {
     let mut a = 1u32;

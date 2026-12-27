@@ -15,7 +15,7 @@ pub fn size(row: &str, col: &str) -> Option<Vec<u8>> {
 // has a disjoint residue, and no incarnation reuses a token.
 pub fn next(link: &Link) -> Option<usize> {
     if link.active || link.generation >= (usize::MAX - 8) / 8 { return None; }
-    Some(link.generation + 1)
+    Some((link.generation + 1).max(link.reserved))
 }
 
 pub fn token(slot: usize, generation: usize) -> usize {

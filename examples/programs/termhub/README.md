@@ -17,11 +17,11 @@ two recorded streams. It prints JSON lines with binary fields in hex.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 8
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 8
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 9
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 9
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 8.
+[The check](check.py) accepts a cumulative stage from 1 to 9.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -59,6 +59,10 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 8
 
 8. Reopen a journal, search wrapped lines across the hot boundary, compare
    all retained records and reject interior corruption.
+
+9. Kill a detached hub with pending input and start its replacement.
+   Check fresh tokens, recovered history, explicit receipt states and a
+   post-restart marker from the same child PID before one reap.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -228,7 +232,7 @@ protection as the terminal. Unregistered viewers and retired targets are
 excluded when restoring marks. Focus, watches and subscriptions are local
 to one process.
 
-A [segment](segment.vva) starts with HUB1 and two u32 words for payload
+A [segment](segment.vva) starts with HUB2 and two u32 words for payload
 length and its bitwise complement. A final u32 Adler-32 covers the payload.
 All payload counts and integers use u64, strings use byte count and UTF-8.
 All fields are little endian. One sealed and one pending segment of at most
@@ -242,3 +246,13 @@ writer claim. The synchronous checkpoint can delay the event loop.
 stay hot, four older raw frames are indexed on demand. Gaps precede the
 match count. The returned spans cover all eight. Later hit navigation
 resolves only hot frames.
+
+The stored entry seals a new process epoch before reading commands and
+reserves live connection serials before Unix connect. Unused reservations
+can leave gaps. Transport tokens never transfer between logical sessions.
+`epoch` reports process epoch and highest previous command ID. Use `ack ID`
+after receiving a final disposition. After replacement `prior ID` reports
+acknowledged, lost (no positive acknowledgement), abandoned (queued or
+in flight) or expired beyond 64 serials. None of those imply child
+execution. Reconnect explicitly and check the child marker. Acknowledged
+and unacknowledged input are equally ineligible for replay.

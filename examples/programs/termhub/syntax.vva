@@ -151,14 +151,14 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         arity(c, 2, 2)?;
         name(c, 0)?;
         number(c, 1, usize::MAX)?;
-    } else if v == "budget" || v == "token" || v == "cancel" || v == "excerpt" {
+    } else if v == "ack" || v == "prior" || v == "budget" || v == "token" || v == "cancel" || v == "excerpt" {
         arity(c, 1, 1)?;
         number(c, 0, usize::MAX)?;
     } else if v == "service" || v == "retire" || v == "replay" || v == "focus" || v == "inspect" || v == "writes"
         || v == "history" || v == "last" || v == "close" || v == "detach" {
         arity(c, 1, 1)?;
         name(c, 0)?;
-    } else if v == "poll" || v == "back" || v == "flush" || v == "hits"
+    } else if v == "epoch" || v == "poll" || v == "back" || v == "flush" || v == "hits"
         || v == "next" || v == "prev" || v == "pending" {
         arity(c, 0, 0)?;
     } else {

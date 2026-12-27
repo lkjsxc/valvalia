@@ -41,7 +41,7 @@ pub struct Event {
 
 pub struct Deferred {
     pending: Queue<Event>,
-    serial: usize,
+    pub serial: usize,
 }
 
 pub fn deferred() -> Deferred {
@@ -49,6 +49,13 @@ pub fn deferred() -> Deferred {
 }
 
 impl Deferred {
+    pub fn waiting(&self, id: usize) -> bool {
+        for event in &self.pending.items {
+            if event.id == id { return true; }
+        }
+        false
+    }
+
     pub fn accept(&mut self, book: &Book, links: &[Link], kind: u32, data: &[u8],
                   out: &mut Records) -> Option<()> {
         let key = book.current?;
@@ -141,6 +148,15 @@ pub struct Output {
 pub fn output() -> Output { Output { writes: empty(), ledger: receipts::ledger() } }
 
 impl Output {
+    pub fn waiting(&self, id: usize) -> bool {
+        for packet in &self.writes.items {
+            if packet.id == id { return true; }
+        }
+        false
+    }
+
+    pub fn completed(&self, id: usize) -> bool { self.ledger.completed(id) }
+
     pub fn full(&self) -> bool { self.writes.len() >= CAPACITY }
 
     pub fn push(&mut self, id: usize, bytes: Vec<u8>) {

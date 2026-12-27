@@ -28,6 +28,7 @@ mod scheduler;
 
 mod sinks;
 mod segment;
+mod recovery;
 mod journal;
 mod driver;
 

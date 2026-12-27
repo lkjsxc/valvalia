@@ -59,6 +59,13 @@ pub fn ledger() -> Ledger {
 }
 
 impl Ledger {
+    pub fn completed(&self, id: usize) -> bool {
+        for r in &self.recent {
+            if r.id == id { return true; }
+        }
+        false
+    }
+
     pub fn record(&mut self, name: &str, receipt: Receipt, out: &mut Records) {
         // Internal setup, detach and acknowledgement packets have no user
         // id. Report their loss, but exclude them from command accounting.
