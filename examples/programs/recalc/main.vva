@@ -1,5 +1,6 @@
 //! One input stream holds a sequence of framed requests.
 mod address;
+mod reconcile;
 mod difference;
 mod report;
 mod index;
@@ -111,6 +112,16 @@ fn query(book: &Book, args: &[String], out: &mut String) {
             }
         }
         "CHANGES" if args.len() == 2 => difference::report(book, &args[1], out),
+        "SUBTOTAL" if args.len() == 2 => {
+            if let Err(reason) = reconcile::totals(book, &args[1], out) {
+                out.push_str(&format!("ERR,{}\n", reason));
+            }
+        }
+        "RECONCILE" if args.len() == 3 => {
+            if let Err(reason) = reconcile::check(book, &args[1], &args[2], out) {
+                out.push_str(&format!("ERR,{}\n", reason));
+            }
+        }
         "SAVE" if args.len() == 1 => workbook::save(book, out),
         "USERS" if args.len() == 2 => explain::users(book, &args[1], out),
         "PATH" if args.len() == 3 => explain::path(book, &args[1], &args[2], out),

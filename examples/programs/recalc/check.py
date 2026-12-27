@@ -662,8 +662,6 @@ def sixth():
            "OK,0\nOK,1\nOK,2\nOK,3\nERR,BOUNDS\nVISITS,A1,B1\n7,7\nDEPS,A1\nOK,4\n9,9\n")
 
 
-
-
 def seventh():
     # Branch choices are made independently from the literal inputs before
     # computing reachability. Equal switches must still replace both edges.
@@ -853,7 +851,8 @@ def peer_export(ir, engine):
                 db.executemany("INSERT INTO Inventory VALUES (?,?,?)", rows)
                 groups = db.execute(sql).fetchall()
             db.close()
-            totals.append("".join(line(row[1]) for row in groups))
+            totals.append("".join(line(row[1]) for row in groups) +
+                          "".join(line("SUBTOTAL", k, s, n, n, m) for k, s, n, m in groups))
             expected.extend(["R", "t"+k, f"i{s}", f"i{n}", f"i{m}"] for k, s, n, m in groups)
             requests += f"{dataset}\tsplit-scan\t{sql}\n"
             schema = (root / dataset / "schema").read_bytes()
@@ -971,72 +970,147 @@ def thirteenth():
            "OK,3\nCHANGE,B1,N,2,N,3,0,0,1\nCHANGES,3,1,1\n")
 
 
+def fourteenth():
+    import sqlite3
+    rows = [("bolt", 3, ""), ("bolt", 0, None), ("bolt", -2, "return"),
+            ("nut", 1, r"\N"), ("nut", None, ""), ("pack,12", None, '"'),
+            ("001", 7, "box"), ("", None, None), ("", 0, "")]
+    random.Random(SEED).shuffle(rows)
+    db = sqlite3.connect(":memory:")
+    try:
+        db.execute("CREATE TABLE stock(sku TEXT, qty INTEGER, note TEXT)")
+        db.executemany("INSERT INTO stock VALUES (?,?,?)", rows)
+        groups = db.execute(
+            "SELECT sku, SUM(qty), COUNT(*), COUNT(qty), COUNT(note) "
+            "FROM stock GROUP BY sku ORDER BY sku").fetchall()
+    finally:
+        db.close()
+    data = line("IMPORT", len(rows))
+    for key, qty, note in rows:
+        data += line("'" + key, qty, None if note is None else "'" + note)
+    source = f"A1:C{len(rows)}"
+    data += line("SUBTOTAL", source)
+    expected = line("OK", 0) + "".join(line("SUBTOTAL", *g) for g in groups)
+    data += line("BATCH", 0, 2*len(groups))
+    for i, (key, total, *_) in enumerate(reversed(groups), 1):
+        data += line(f"PLAN!A{i}", "'" + key) + line(f"PLAN!B{i}", total)
+    query = line("RECONCILE", source, f"PLAN!A1:B{len(groups)}")
+    data += query + "BATCH,1,2\nPLAN!A1,zzz\nPLAN!B3,5\n" + query
+    expected += ("OK,1\nRECONCILE,5,0\nOK,2\nMISMATCH,bolt,1,5\n"
+                 'MISSING,"pack,12",,\nEXTRA,zzz,,\nRECONCILE,3,3\n')
+    data += "SET,2,PLAN!A1,nut\n" + query + "UNDO,3\nUNDO,4\n" + query
+    expected += "OK,3\nERR,DUP,PLAN!A2\nOK,4\nOK,5\nRECONCILE,5,0\n"
+    yield data, expected
+    yield (f"IMPORT,3\nnut,1,\nbolt,{MAX},\nbolt,1,\nSUBTOTAL,A1:C3\n"
+           "SET,0,B3,=1/0\nSUBTOTAL,A1:C3\nSET,1,B3,bad\nSUBTOTAL,A1:C3\n"
+           "SET,2,B3,0\nSET,3,C3,7\nSUBTOTAL,A1:C3\nSUBTOTAL,A1:B3\nVERIFY\n",
+           "OK,0\nERR,OVERFLOW,B3\nOK,1\nERR,CELL,B3\nOK,2\nERR,CELL,B3\n"
+           "OK,3\nOK,4\nERR,CELL,C3\nERR,SHAPE\nOK,4\n")
+    yield ("IMPORT,128\n" + "bolt,1\n"*128 +
+           "SUBTOTAL,A1:C128\nSUBTOTAL,A1:C129\nRECONCILE,A1:C128,D1:E129\n",
+           "OK,0\nSUBTOTAL,bolt,128,128,128,0\nERR,SHAPE\nERR,SHAPE\n")
+    yield named_delivery()
+
+
+def named_delivery():
+    # Stable identities for the four endpoints and the new delivery. Reconstruct
+    # sparse addresses, both edge directions and portable bytes from scratch.
+    stock = {"p": ("bolt", 2), "q": ("bolt", 3), "r": ("nut", 4), "s": ("nut", 1),
+             "d": ("bolt", 7)}
+    summary = {"PLAN!A1": "bolt", "PLAN!B1": "=SUM(@BOLTS)",
+               "PLAN!A2": "nut", "PLAN!B2": "=SUM(@NUTS)"}
+    frames = [
+        ("", "pqrs", 0, None),
+        ("INSERT,0,ROW,AA66\n", "p_qrs", 1, None),
+        ("BATCH,1,2\nAA66,bolt\nAB66,7\n", "pdqrs", 2, ["AA66", "AB66", "PLAN!B1"]),
+        ("BATCH,2,2\nAB66,3\nSTOCK!AB66,4\n", "pdqrs", 2, ["AA66", "AB66", "PLAN!B1"]),
+        ("DELETE,2,ROW,A66\n", "pqrs", 3, None),
+        ("UNDO,3\n", "pdqrs", 4, None),
+        ("REDO,4\n", "pqrs", 5, None),
+    ]
+    data = expected = ""
+    for command, order, version, visits in frames:
+        fields = {}
+        for y, item in enumerate(order, 65):
+            if item in stock:
+                fields[f"AA{y}"], fields[f"AB{y}"] = stock[item]
+        fields.update(summary)
+        names = ""
+        graph = {}
+        totals = []
+        for i, (sku, left, right) in enumerate([("BOLTS", "p", "q"), ("NUTS", "r", "s")], 1):
+            keys = [f"AB{65+j}" for j in range(order.index(left), order.index(right)+1)]
+            names += line("BIND", "*", sku, f"{keys[0]}:{keys[-1]}")
+            graph[f"PLAN!B{i}"] = keys
+            total = 0
+            for k in keys:
+                total += fields.get(k, 0)
+                assert MIN <= total <= MAX
+            totals.append(line(f"PLAN!B{i}", "N", total))
+        body = "SHEETS,STOCK,PLAN,DEPOT\n" + names + "".join(line(*pair) for pair in fields.items())
+        size = len(fields) + 3
+        data += command or line("SPARSE", size) + body
+        expected += "ERR,BATCH,2,DUP,AB66\n" if command.startswith("BATCH,2") else line("OK", version)
+        data += "NAMES\nDUMP,PLAN!B1:B2\nVISITS\nSAVE\nVERIFY\n"
+        expected += names + "".join(totals) + line("VISITS", *(visits or fields))
+        expected += line("WORKBOOK", 3, size, zlib.adler32(body.encode())) + body + line("OK", version)
+        for cell, keys in graph.items():
+            data += line("DEPS", cell)
+            expected += line("DEPS", *keys)
+            for key in keys:
+                data += line("USERS", key)
+                expected += line("USERS", cell)
+        data += line("RECONCILE", f"AA65:AC{64+len(order)}", "PLAN!A1:B2")
+        expected += "ERR,CELL,AA66\n" if "_" in order else "RECONCILE,2,0\n"
+    return data, expected
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 14), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 15), required=True)
     args = cli.parse_args()
-    TARGET.mkdir(exist_ok=True, parents=True)
-    ir = emit(HERE, "recalc")
-    cases = list(first())
-    if args.through >= 2:
-        cases.extend(second())
-        mutation(ir, args.engine)
-    if args.through >= 3:
-        cases.extend(third())
-    count = sum(compare(ir, args.engine, cases[start:start+5])
-                for start in range(0, len(cases), 5))
-    if args.through >= 4:
-        extra = list(fourth())
-        count += compare(ir, args.engine, extra)
-        boundary = list(limits())
-        for case in boundary:
-            count += compare(ir, args.engine, [case])
-        count += history_runs(ir, args.engine)
-        cases.extend(extra + boundary)
-    if args.through >= 5:
-        for case in fifth():
-            count += compare(ir, args.engine, [case])
-            cases.append(case)
-    if args.through >= 6:
-        movement(ir, args.engine)
-        for case in sixth():
-            count += compare(ir, args.engine, [case])
-            cases.append(case)
-    if args.through >= 7:
-        for case in seventh():
-            count += compare(ir, args.engine, [case])
-            cases.append(case)
-    if args.through >= 8:
-        named_brand(args.engine)
-        for case in eighth():
-            count += compare(ir, args.engine, [case])
-            cases.append(case)
-    if args.through >= 9:
-        recovery(ir, args.engine)
-        for case in ninth():
-            count += compare(ir, args.engine, [case])
-            cases.append(case)
-    if args.through >= 10:
-        peer_export(ir, args.engine)
-        for case in tenth():
-            count += compare(ir, args.engine, [case])
-            cases.append(case)
-    if args.through >= 11:
-        for case in eleventh():
-            count += compare(ir, args.engine, [case])
-            cases.append(case)
-    if args.through >= 12:
-        paired_width(ir, args.engine)
-        for case in twelfth():
-            count += compare(ir, args.engine, [case])
-            cases.append(case)
-    if args.through >= 13:
-        for case in thirteenth():
-            count += compare(ir, args.engine, [case])
-            cases.append(case)
-    brand(args.engine)
-    print(f"PASS {args.engine} through {args.through}, {len(cases)} cases, {count} records, brand pair, complete")
+    if not __debug__:
+        cli.error("the checker requires Python assertions")
+    cases = []
+    count = 0
+    completed = 0
+    scope = f"{args.engine} through {args.through}"
+    try:
+        initial = [first, second, third]
+        for generate in initial[:args.through]:
+            cases.extend(generate())
+        batches = [cases[i:i+5] for i in range(0, len(cases), 5)]
+        if args.through >= 4:
+            extra = list(fourth())
+            cases.extend(extra)
+            batches.append(extra)
+        generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
+                      twelfth, thirteenth, fourteenth]
+        for generate in generators[:max(0, args.through - 3)]:
+            for case in generate():
+                cases.append(case)
+                batches.append([case])
+        TARGET.mkdir(exist_ok=True, parents=True)
+        ir = emit(HERE, "recalc")
+        for batch in batches:
+            count += compare(ir, args.engine, batch)
+            completed += len(batch)
+        if args.through >= 4:
+            count += history_runs(ir, args.engine)
+        if args.through >= 8:
+            named_brand(args.engine)
+        for stage, control in [(2, mutation), (6, movement), (9, recovery),
+                               (10, peer_export), (12, paired_width)]:
+            if args.through >= stage:
+                control(ir, args.engine)
+        brand(args.engine)
+        assert completed == len(cases) and count > 0
+    except Exception as exc:
+        print(f"FAILED {scope}, {completed}/{len(cases)} cases, {count} records, "
+              f"{type(exc).__name__} {str(exc)[:300]!r}", flush=True)
+        raise
+    print(f"PASS {scope}, {completed}/{len(cases)} cases, {count} records, all controls, complete")
 
 
 if __name__ == "__main__":

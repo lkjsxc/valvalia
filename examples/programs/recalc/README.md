@@ -9,7 +9,7 @@ the new total across sheets, undoes and redoes the change and saves the result.
 
 From the repository root, set `VALVALIA_COMPILER` to a built valvalia
 executable. A compiler with the embedded library is sufficient.
-The program uses `input` (Stdin), `out` (Stdout) a private `root` (Directory) and `threads` (Threads).
+The program uses `input` (Stdin), `out` (Stdout), a private `root` (Directory) and `threads` (Threads).
 
 ```sh
 p=examples/programs/recalc
@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 13
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 13
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 14
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 14
 ```
 
 ## Records and cells
@@ -131,8 +131,8 @@ explicit range checks, expression trees, reachability and a fresh graph
 after each generated edit. Seed 422030 fixes the trees and 24 random edits.
 The cumulative stages cover calculation, incremental updates, copying and
 tracing, persistence and revisions, sparse imports, structural edits,
-conditional edges, named ranges, session replay, SQL export, lookup and
-paired reports. Seven states are saved and reopened
+conditional edges, named ranges, session replay, SQL export, lookup,
+paired reports, change tracking and reconciliation. Seven states are saved and reopened
 twice in fresh processes. Scratch sources and compiler-and-source keyed
 valvalia IR go under `target/recalc`. Run checks sequentially.
 
@@ -282,3 +282,29 @@ record reports revision, difference count and value-change count. An
 equal-valued rebind can change only dependencies. Unchanged recalculations
 remain visible in VISITS. A refusal preserves the report. A fresh import
 or portable load has no differences. Session replay restores them.
+
+## Checking declared totals
+
+Use `SUBTOTAL,A1:C5` to group inventory rows by exact text SKU,
+including empty text. Follow the key with an integer or blank quantity
+and a text or blank note. The [grouping pass](reconcile.vva) adds
+quantities in row order with checked i64 arithmetic. Each SUBTOTAL record
+gives key, sum, row count, quantity count and note count in ascending key
+order. A group with only blank quantities has a blank sum. An empty note
+counts as text.
+
+`RECONCILE,A1:C5,PLAN!D1:E2` compares the same groups with a table
+of text keys and declared integer or blank sums. Both rectangles allow
+up to 128 rows. MISMATCH, MISSING and EXTRA records give the key, actual
+sum and declared sum. RECONCILE gives counts of matching and differing
+keys. A blank declaration differs from a missing row. Invalid types,
+duplicate declarations and overflow refuse the whole query.
+
+After the delivery demo, run the following against the same directory.
+The declaration of five bolts is stale. Six revisions are restored,
+then the new declaration becomes revision seven in memory.
+
+```sh
+printf 'RESUME,6\nBATCH,6,4\nPLAN!D1,bolt\nPLAN!E1,5\nPLAN!D2,nut\nPLAN!E2,5\nRECONCILE,A1:C5,PLAN!D1:E2\n' |
+  "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=1
+```
