@@ -20,7 +20,7 @@ pub struct Decoded {
     pub counts: [usize; 5],
 }
 
-fn restore_row(filter: u8, stride: usize, residuals: &[u8], previous: &[u8],
+pub fn restore_row(filter: u8, stride: usize, residuals: &[u8], previous: &[u8],
                row: &mut [u8]) {
     if filter == 0 {
         row.copy_from_slice(residuals);

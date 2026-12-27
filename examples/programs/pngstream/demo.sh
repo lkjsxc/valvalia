@@ -22,3 +22,7 @@ cmp "$work/from-raw.png" "$work/from-index.png"
 pngstream inspect < "$work/from-index.png"
 pngstream decode 3 < "$work/from-index.png" > "$work/recovered.rgba"
 cmp "$work/recovered.rgba" "$p/fixtures/samples.rgba"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stream.vva" --engine native \
+    --grant args --grant input --grant out --grant errors --grant status \
+    -- 1 < "$work/from-index.png" > "$work/live.rgba"
+cmp "$work/live.rgba" "$p/fixtures/samples.rgba"

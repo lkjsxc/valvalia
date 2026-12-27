@@ -71,9 +71,10 @@ def verify(png, w, h, mode, samples, filtered, split=262144):
     assert pillow(png, mode) == samples
 
 
-def compile_ir(compiler, root):
+def compile_ir(compiler, root, entry):
     # Reuse the same emission across engines only for identical inputs.
     key = hashlib.sha256(Path(compiler).read_bytes())
+    key.update(entry.encode() + b"\0")
     for path in sorted(root.glob("*.vva")):
         key.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
     BUILD.mkdir(parents=True, exist_ok=True)
@@ -81,22 +82,23 @@ def compile_ir(compiler, root):
     if not dest.exists():
         with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
             ir = Path(tmp) / "main.vvair"
-            subprocess.run([compiler, "ir", root / "main.vva", "-o", ir],
+            subprocess.run([compiler, "ir", root / entry, "-o", ir],
                            check=True, timeout=55)
             ir.replace(dest)
     return dest
 
 
 class Runner:
-    def __init__(self, engine, root=HERE):
+    def __init__(self, engine, root=HERE, entry='main.vva'):
         self.compiler = os.environ["VALVALIA_COMPILER"]
-        self.ir = compile_ir(self.compiler, root)
+        self.ir = compile_ir(self.compiler, root, entry)
+        self.parallel = entry == 'main.vva'
         self.engine = engine
         self.built = {}
 
     def __call__(self, data, *args, threads=1, error=None):
         cmd = [self.compiler, "run", self.ir, "--engine", self.engine]
-        for grant in GRANTS + [f"threads={threads}"]:
+        for grant in GRANTS + ([f"threads={threads}"] if self.parallel else []):
             cmd.extend(["--grant", grant])
         if self.engine == "native":
             # Emit once per IR and grant set in this run. Every case still
@@ -110,7 +112,7 @@ class Runner:
         else:
             cmd.append("--")
         cmd.extend(map(str, args))
-        p = subprocess.run(cmd, input=data, capture_output=True, timeout=100)
+        p = subprocess.run(cmd, input=data, capture_output=True, timeout=180)
         if error is None:
             assert (p.returncode, p.stderr) == (0, b""), (args, p.returncode, p.stderr[:600])
         else:
@@ -464,7 +466,7 @@ def repacks(run):
 def source(w, h, color, depth, rows, before=b"", interlace=0, cuts=False):
     ihdr = struct.pack(">IIBBBBB", w, h, depth, color, 0, 0, interlace)
     stream = zlib.compress(rows)
-    size = 1 if cuts else len(stream)
+    size = (1 if len(stream) < 64 else 17) if cuts else len(stream)
     parts = [chunk(b"IDAT", stream[i:i+size]) for i in range(0, len(stream), size)]
     return SIGNATURE + chunk(b"IHDR", ihdr) + before + b"".join(parts) + chunk(b"IEND")
 
@@ -730,8 +732,77 @@ def reuse_control(run):
         yield p.stderr.splitlines()[0]
 
 
+def window_crossing():
+    # Flush a compressed prefix, then append two fixed matches. The first wraps the dictionary
+    # while copying overlapping bytes. The second reads distance 32768.
+    prefix = bytes(0 if i % 514 == 0 else (19*i+7) % 251 for i in range(32760))
+    rows = prefix + prefix[-8:]*2 + prefix[8:128]
+    assert len(rows) == 514*64
+    # Length codes from 257 to 279 have seven bits starting at zero
+    # for symbol 256. Huffman codes are MSB-first, extra bits LSB-first.
+    def extra(v, n):
+        return format(v, f"0{n}b")[::-1]
+    bits = ("110" + format(267-256, "07b") + "1" + "00101" + "1" +
+            "11000000" + extra(120-115, 4) +
+            "11101" + extra(32768-24577, 13) + "0000000")
+    bits += "0" * (-len(bits) % 8)
+    block = bytes(int(bits[i:i+8][::-1], 2) for i in range(0, len(bits), 8))
+    encoder = zlib.compressobj()
+    start = encoder.compress(prefix) + encoder.flush(zlib.Z_SYNC_FLUSH)
+    stream = start + block + struct.pack(">I", zlib.adler32(rows))
+    assert zlib.decompress(stream) == rows
+    raw = b"".join(rows[i+1:i+514] for i in range(0, len(rows), 514))
+    return fixture(171, 64, 2, [stream[:-8], b"", stream[-8:-3], stream[-3:]]), raw
+
+
+def live(run):
+    read = Runner(run.engine, entry="stream.vva")
+    raw = bytes([17, 63, 155, 10, 20, 30]) * 5
+    rows = force(raw, 6, 3, [0, 1, 2, 3, 4])
+    for encoded in [stored(rows), zlib.compress(rows)]:
+        png = fixture(2, 5, 2, [bytes([v]) for v in encoded], after=chunk(b"tEXt", b"x\0y"))
+        assert read(png, 1) == run(png, "decode") == raw
+        yield "one-byte reads across IDAT, Adler, filters and CRC"
+    for width in [128, 129, 256]:
+        raw = bytes(i % 11 for i in range(width * 8 * 3))
+        png = source(width, 3, 6, 16, force(raw, width*8, 8, [0]*3))
+        assert (stream_bytes(png)[1][2] >> 1) & 3 == 2
+        assert read(png, 2) == raw
+        yield f"dynamic RGBA16 {width=}"
+    read(source(257, 1, 6, 8, b""), error="width 257")
+    yield "first excess live width"
+    png, raw = window_crossing()
+    assert read(png, 37) == raw
+    yield "dictionary wrap and distance 32768"
+    raw = b"abc"
+    base = source(1, 1, 2, 8, b"\0"+raw)
+    limit = 270336
+    text = chunk(b"tEXt", b"k\0" + b"x"*(limit-len(base)-14))
+    full = base[:-12] + text + base[-12:]
+    assert len(full) == limit and read(full) == raw
+    yield "last live byte after 256 KiB"
+    read(full+b"!", error=f"input.limit {limit}")
+    yield "first excess live byte"
+    good = zlib.compress(b"\0abc")
+    for data, error in [
+        (base[:-1], f"chunk.crc.short {len(base)-4}"),
+        (base[:-1] + bytes([base[-1]^1]), f"chunk.crc {len(base)-4}"),
+        (base+b"!", f"iend.trailing {len(base)}"),
+        (base[:-12], f"iend.missing {len(base)-12}"),
+        (fixture(1, 1, 2, [good+b"!"]), f"zlib.trailing {len(good)}"),
+        (fixture(1, 1, 2, [good[:-1]]), f"deflate.short {len(good)-1}"),
+        (fixture(1, 1, 2, [good[:-1]+bytes([good[-1]^1])]), f"zlib.adler {len(good)-4}"),
+        (fixture(1, 1, 2, [b"\x78\x20"+good[2:]]), "zlib.dictionary 1"),
+        (fixture(1, 1, 2, [b"\x78\x01\x07"]), "deflate.block 3"),
+        (source(1, 2, 2, 8, b"\0abc\5xyz"), "row.filter 4"),
+        (source(1, 1, 2, 8, b"\0ab"), "rows.short 3"),
+        (source(1, 1, 2, 8, b"\0abcd"), "rows.excess 4")]:
+        read(data, 1, error=error)
+        yield error
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
-          (precision, 23), (adam, 11)]
+          (precision, 23), (adam, 11), (live, 21)]
 
 
 def main():

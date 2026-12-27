@@ -75,6 +75,28 @@ pngstream decode 1 < "$p/fixtures/indices.png" > target/indices.rgba
 cmp target/indices.rgba "$p/fixtures/samples.rgba"
 ```
 
+## Live input
+
+[stream.vva](stream.vva) decodes straight RGB and RGBA, depths 8 and 16,
+noninterlaced, without tRNS. The only optional argument is the maximum
+stdin read size (1..4096, default 4096). Input may span 270,336 bytes,
+width 1..256, height 1..128. There is no thread grant on this entry.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stream.vva" --engine native \
+    --grant args --grant input --grant out --grant errors --grant status \
+    -- 1 < target/pair.png > target/live.rgb
+cmp target/pair.rgb target/live.rgb
+```
+
+A [cursor](wire.vva) checks CRCs across reads, joining consecutive IDAT
+payloads on demand. The [inflater](inflate.vva) decodes stored, fixed
+and dynamic blocks into a 32 KiB ring. The [row writer](window.vva)
+uses at most 2,049 bytes for the current filtered row and 262,144 private
+pixel bytes including the previous restored row. It publishes after
+Adler, chunk order, IEND CRC and EOF all pass. Errors reached earlier in
+the live stream may precede a later chunk error.
+
 ## Sample precision
 
 Raw output uses one byte per channel at depths through 8. Depth 16 uses
@@ -129,12 +151,12 @@ From the root, set `VALVALIA_COMPILER` as above. The harness needs Python
 the grants above, repeating small repacks with `threads=2`.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 7 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 7 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 8 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 8 --controls
 ```
 
 `--through` selects encoding (1), reading (2), palettes and failures (3)
-deterministic repacking (4), packed rows (5), sample precision (6) or Adam7 (7), cumulatively.
+deterministic repacking (4), packed rows (5), sample precision (6), Adam7 (7) or live input (8), cumulatively.
 The native harness builds once per source and thread width in each run.
 `--controls` checks that reversing depth-2 samples reverses 0x1b levels
 while 0x55 is unchanged. Filling another draft must produce `E_BRAND`,
