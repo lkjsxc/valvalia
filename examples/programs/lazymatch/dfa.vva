@@ -12,6 +12,8 @@ struct State {
 }
 
 pub struct Cache {
+    limit: usize,
+    pub flushes: usize,
     alphabet: Alphabet,
     states: Vec<State>,
     starts: Vec<usize>,
@@ -42,8 +44,10 @@ fn closure(p: &Program, mut stack: Vec<usize>, first: bool, last: bool) -> Vec<u
 }
 
 impl Cache {
-    pub fn new(p: &Program) -> Cache {
+    pub fn new(p: &Program, limit: usize) -> Cache {
         Cache {
+            limit: limit.max(1),
+            flushes: 0,
             alphabet: partition(p),
             states: Vec::new(),
             starts: vec![0; 4],
@@ -54,6 +58,11 @@ impl Cache {
         pcs.sort_unstable();
         for (i, state) in self.states.iter().enumerate() {
             if state.pcs == pcs { return i; }
+        }
+        if self.states.len() == self.limit {
+            self.states.clear();
+            self.starts.fill(0);
+            self.flushes += 1;
         }
         let id = self.states.len();
         let mut live = false;
@@ -94,8 +103,13 @@ impl Cache {
             }
         }
         let pcs = closure(p, seeds, false, last);
+        // Keep the destination set by value across a possible full flush.
+        // The old source index can be reused immediately after eviction.
+        let before = self.flushes;
         let next = self.intern(p, pcs);
-        self.states[id].edges[column] = next + 1;
+        if before == self.flushes {
+            self.states[id].edges[column] = next + 1;
+        }
         next
     }
 

@@ -13,9 +13,13 @@ fn execute(mode: &[u8], pattern: &[u8], text: &[u8]) -> String {
         Err(e) => return format!("error {} {}", e.at, e.reason),
     };
     let program = nfa::compile(tree);
-    if mode == b"dfa" || mode == b"dfa-long" {
-        let mut cache = dfa::Cache::new(&program);
+    if mode == b"dfa" || mode == b"dfa-long" || mode == b"flush" {
+        let mut cache = dfa::Cache::new(&program, 8);
         let answer = cache.search(&program, text, 0, mode == b"dfa-long");
+        if mode == b"flush" {
+            let repeated = cache.search(&program, text, 0, true);
+            return format!("{} {}", cache.flushes > 0, answer.is_some() && repeated.is_some());
+        }
         if mode == b"dfa" { return format!("{}", answer.is_some()); }
         return match answer {
             Some((a, b)) => format!("{}-{}", a, b),

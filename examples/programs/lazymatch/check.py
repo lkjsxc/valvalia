@@ -86,6 +86,13 @@ def cases(stage):
             yield ["long", p, t], span(longest(p, t))
 
 
+    if stage >= 6:
+        for p, t in [("a{20}z", "a" * 20 + "z"), ("(a|b)*ab{10}", "abab" + "b"*13)]:
+            yield ["flush", p, t], "true " + str(bool(re.search(p, t))).lower()
+            for mode in ("dfa-long", "long"):
+                yield [mode, p, t], span(longest(p, t))
+
+
 def run(engine, stage):
     rows = list(cases(stage))
     cmd = [os.environ["VALVALIA_COMPILER"], "run", str(HERE / "main.vva"),

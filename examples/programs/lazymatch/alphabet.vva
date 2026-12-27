@@ -1,31 +1,50 @@
-//! Two bytes share a column exactly when all consuming instructions agree.
-use crate::nfa::{Op, Program};
+//! Cut the byte line at every predicate boundary. Alternating between
+//! adjacent columns cannot change any predicate inside a single column.
+use crate::syntax::{Node, lower};
+use crate::nfa::Program;
 
 pub struct Alphabet {
     pub columns: Vec<usize>,
     pub width: usize,
 }
 
-pub fn partition(p: &Program) -> Alphabet {
-    let mut columns = vec![0; 256];
-    let mut width = 1;
-    // Each predicate bisects some of the existing blocks. Use the old
-    // column and truth value as the address of a compact new column.
-    for op in &p.ops {
-        if let Op::Byte(node, _) = *op {
-            let mut ids = vec![0; width * 2];
-            let mut count = 0;
-            for i in 0..256 {
-                let mut key = columns[i] * 2;
-                if p.accepts(node, i as u8) { key += 1; }
-                if ids[key] == 0 {
-                    count += 1;
-                    ids[key] = count;
-                }
-                columns[i] = ids[key] - 1;
+fn mark(cuts: &mut [bool], lo: u8, hi: u8, fold: bool) {
+    cuts[lo as usize] = true;
+    cuts[hi as usize + 1] = true;
+    if fold {
+        // Fold only the ASCII letters. Ranges can straddle punctuation.
+        for b in b'A'..=b'Z' {
+            let c = lower(b);
+            if (lo <= b && b <= hi) || (lo <= c && c <= hi) {
+                cuts[b as usize] = true;
+                cuts[b as usize + 1] = true;
+                cuts[c as usize] = true;
+                cuts[c as usize + 1] = true;
             }
-            width = count;
         }
+    }
+}
+
+pub fn partition(p: &Program) -> Alphabet {
+    let mut cuts = vec![false; 257];
+    cuts[0] = true;
+    for &node in &p.tree.nodes {
+        match node {
+            Node::Literal(b) => mark(&mut cuts, b, b, p.tree.fold),
+            Node::Any => mark(&mut cuts, 10, 10, false),
+            Node::Class(i) => {
+                for &(lo, hi) in &p.tree.sets[i].ranges {
+                    mark(&mut cuts, lo, hi, p.tree.fold);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut columns = Vec::with_capacity(256);
+    let mut width = 0;
+    for i in 0..256 {
+        if cuts[i] { width += 1; }
+        columns.push(width - 1);
     }
     Alphabet { columns, width }
 }
