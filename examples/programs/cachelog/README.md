@@ -8,8 +8,8 @@ They export Build Mill at
 including both licenses, into a temporary directory under target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 12
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 13
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 13
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -333,3 +333,24 @@ A future cursor or invalid count is refused. On any early EOF, including
 the 30-second idle deadline, reconnect using the last complete ID.
 [Tests](subscriptions.py) compare the full journal bytes across live
 writes, retries, automatic compaction and resumption.
+
+## Restore a build
+
+After CHECKPOINT, pass a complete snapshot on stdin to [restore](restore.vva).
+Use the expected decimal stream ID (0 for a local writer) and build name.
+
+```sh
+dest=$(mktemp -d target/restore.XXXXXXXX)
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/restore.vva \
+  --engine native --grant args --grant input --grant "root=$dest" --grant out --grant status \
+  -- 0 build1 < "$root/snapshot"
+```
+
+The [reader](bundle.vva) verifies sorted CLM names, sizes and checksums in
+one snapshot before staging any files. It restores only listed outputs.
+Use an exclusive private destination. The lock protects a disposable
+`.partial` directory there. Retry clears up to 16 leftover files after
+an interruption. A no-replace rename publishes the synced directory as
+`ready`. Success writes the CLM bytes. A refusal exits 1. If the final
+directory sync fails, inspect ready before retrying. Listing assumes a
+small trusted directory. [Checks](restore.py) interrupt after the first file.

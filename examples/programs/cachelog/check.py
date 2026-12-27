@@ -781,9 +781,15 @@ def subscriptions(suite):
     exercise(suite)
 
 
+def restore(suite):
+    from restore import restore as exercise
+    exercise(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
+    restore,
 ]
 
 

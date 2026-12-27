@@ -1,0 +1,78 @@
+//! Offline, one-shot export from a checked snapshot to a private directory.
+mod artifact;
+mod bundle;
+mod binary;
+mod checkpoint;
+mod command;
+mod failure;
+mod files;
+mod identity;
+mod journal;
+mod keyspace;
+mod manifest;
+mod packet;
+mod quota;
+mod receipt;
+mod resp;
+mod rotation;
+mod sequence;
+mod source;
+mod storage;
+
+use failure::{Failure, invalid, io};
+
+fn staging(root: &mut Directory) -> Result<Directory, Failure> {
+    match root.create_directory(".partial") {
+        Ok(()) | Err(17i64) => {}
+        Err(errno) => return Err(Failure { op: "mkdir", at: 0, errno }),
+    }
+    let mut dir = io(root.open_directory(".partial"), "partial", 0)?;
+    let names = io(dir.list(), "list", 0)?;
+    if names.len() > 16 { return Err(invalid("partial-count", names.len())); }
+    for name in names {
+        if !artifact::basename(&name, 48) { return Err(invalid("partial-name", 0)); }
+        io(dir.remove(std::str::from_utf8(&name).unwrap()), "cleanup", 0)?;
+    }
+    Ok(dir)
+}
+
+fn restore(
+    args: &[Vec<u8>], input: &mut Stdin, root: &mut Directory,
+) -> Result<Vec<u8>, Failure> {
+    if args.len() != 2 { return Err(invalid("args", 0)); }
+    let stream = std::str::from_utf8(&args[0]).ok().and_then(|s| s.parse::<u64>().ok())
+        .ok_or(invalid("stream", 0))?;
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = io(input.read(&mut chunk), "read", bytes.len())?;
+        if n == 0 { break; }
+        if bytes.len() + n > checkpoint::MAX_SNAPSHOT { return Err(invalid("size", bytes.len())); }
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    let image = checkpoint::decode(&bytes, stream)?;
+    let generation = bundle::resolve(&image.table, &args[1])?;
+    let mut lock = io(root.open_append("lock"), "lock-open", 0)?;
+    io(lock.lock_exclusive(), "lock", 0)?;
+    let mut dir = staging(root)?;
+    for file in &generation.outputs {
+        let name = std::str::from_utf8(&file.name).unwrap();
+        let mut dst = io(dir.create_private(name), "create", 0)?;
+        io(dst.write_all(&file.bytes), "write", 0)?;
+        io(dst.sync(), "file-sync", 0)?;
+    }
+    io(dir.sync(), "directory-sync", 0)?;
+    io(root.rename_new(".partial", "ready"), "publish", 0)?;
+    io(root.sync(), "publish-sync", 0)?;
+    Ok(artifact::manifest(&generation))
+}
+
+pub fn main(mut args: Arguments, mut input: Stdin, mut root: Directory, mut out: Stdout, mut status: ExitStatus) {
+    match restore(&args.args(), &mut input, &mut root) {
+        Ok(index) => out.write(&index),
+        Err(error) => {
+            failure::report(&mut out, error);
+            status.set_status(1);
+        }
+    }
+}
