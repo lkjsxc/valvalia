@@ -1,0 +1,9 @@
+mod schema;
+mod header;
+mod csv;
+pub fn main() -> usize {
+    let bytes = b"currency,amount,reference,note";
+    let mut pos = csv::start(1);
+    let Ok(fields) = csv::record(bytes, &mut pos) else { return 0; };
+    if header::columns(bytes, &fields).is_ok() { 1 } else { 0 }
+}
