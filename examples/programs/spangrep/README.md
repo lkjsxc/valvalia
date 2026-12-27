@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 49
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 50
 done
 ```
 
@@ -189,6 +189,7 @@ Stage 27 checks exact case IDs and rejects a missing boundary case.
 | 47 | Order replacements and insertions with Piece Text Located keys |
 | 48 | Keep a lazy cursor across joined batches and convert a late error |
 | 49 | Share automata across record partitions and merge absolute hits |
+| 50 | Measure exact union answers at four and forty records |
 
 Changing the accepting update to return immediately in a scratch copy
 must produce spans [0,1) and [1,2) for `a|aa` on `aa` LF. The unchanged
@@ -810,3 +811,19 @@ exports the peer program, LICENSE and NOTICE into private scratch, verifies
 the staged files byte for byte and calls ordered.vva from controls/order.vva
 with stdout only. Pattern priority decides the winner before editing.
 Equal insertions keep their submission order at a shared seam.
+
+Check 48 keeps a lazy Located iterator across requests. It rejects a bad
+associated key, converts a late range error and checks exhaustion.
+Check 49 stages controls/records.vva in place of the search entry's main
+function. It runs the ordinary scanner with a shared rule table and two
+disjoint output slices. The fixture takes only complete ASCII lines,
+at most 65536 input bytes and one million transitions per half. The
+native task observation requires Linux procfs. Use the driver to supply
+input, out and threads grants at widths 1 and 2.
+
+Check 50 uses the same entry at width 1 with seed 422030, four records
+and ten copies of that block. Sample zero warms each size. Three more
+samples compare all absolute matches with the independent byte model.
+Each line of sample output ends with wall seconds and peak KiB from
+wait4. Interpreter execution includes IR loading and checking. Native
+building is separate from running the resulting executable.

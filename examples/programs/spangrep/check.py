@@ -2177,6 +2177,77 @@ def threaded_records(_, engine):
                 assert peak >= 2
 
 
+SCALE_RULES = [(b"partial", b"(a+)b", rb"<\1>"), (b"tie", b"a+(b)", rb"[\1]"),
+               (b"short", b"a", b"s"), (b"zero", b"$", b"!")]
+
+
+def workload(factor, alternate=False):
+    import random
+    rng = random.Random(422030)
+    block = []
+    for _ in range(4):
+        run = b"a"*rng.randrange(10, 15)
+        block.append((b"xabx"+run+b"b") if alternate else (run+b"xaaab"))
+    return block*factor
+
+
+def measured(args, data):
+    import signal
+
+    def expired(*_):
+        raise TimeoutError(args)
+
+    with tempfile.TemporaryFile(dir=BUILD) as src, tempfile.TemporaryFile(dir=BUILD) as sink:
+        src.write(data)
+        src.seek(0)
+        old = signal.signal(signal.SIGALRM, expired)
+        start = time.perf_counter()
+        try:
+            with subprocess.Popen(args, stdin=src, stdout=sink) as child:
+                signal.alarm(300)
+                try:
+                    _, status, usage = os.wait4(child.pid, 0)
+                    child.returncode = os.waitstatus_to_exitcode(status)
+                finally:
+                    signal.alarm(0)
+                    if child.returncode is None:
+                        child.kill()
+                        child.wait()
+                elapsed = time.perf_counter()-start
+                assert child.returncode == 0, child.returncode
+        finally:
+            signal.signal(signal.SIGALRM, old)
+        sink.seek(0)
+        return sink.read(), elapsed, usage.ru_maxrss
+
+
+def timed_entry(root, name, entry, engine, grants):
+    start = time.perf_counter()
+    ir = emit(root, name, entry)
+    print("IR lookup or emit", ir, time.perf_counter()-start, flush=True)
+    options = [x for grant in grants for x in ("--grant", grant)]
+    if engine == "interpreter":
+        return [COMPILER, "run", ir, "--engine", engine, *options]
+    binary = BUILD/(name+"-elf")
+    _, seconds, rss = measured([COMPILER, "build", ir, "-o", binary, *options], b"")
+    print("build", name, seconds, rss, flush=True)
+    return [binary]
+
+
+def scale_records(_, engine):
+    root = work_root("records", "records.vva")
+    cmd = timed_entry(root, "records", "records.vva", engine, ["input", "out", "threads=1"])
+    for factor in (1, 10):
+        lines = workload(factor)
+        data, want = record_work(SCALE_RULES, lines, len(lines)//2)
+        print("scale", engine, factor, len(lines), sum(len(x)+1 for x in lines), len(data),
+              want.count(b"\n"), "answer", repr(want), flush=True)
+        for repeat in range(4):
+            got, seconds, rss = measured(cmd, data)
+            compare(("record scale", factor, repeat), got, want)
+            print("sample", engine, factor, repeat, seconds, rss, flush=True)
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -2255,8 +2326,9 @@ EXTRA = {
     47: peer_order,
     48: lazy_order,
     49: threaded_records,
+    50: scale_records,
 }
-STANDALONE = {49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 
