@@ -289,23 +289,40 @@ def threads(c, engine):
         c.publish(root, 5)
         for width in (1, 2):
             peak = 1
-            for right, span in [("bytes=3000-", (3000, len(data))), ("bytes=-0", None)]:
+            overlap = ("bytes=3000-", (3000, len(data)))
+            cases = [overlap, ("bytes=-0", None)]
+            # A complete plan can fit in one scheduling slice. If necessary,
+            # observe up to six more of the same full overlapping plans.
+            for i in range(8):
+                if i >= len(cases) and (engine != "native" or peak >= width):
+                    break
+                right, span = cases[i] if i < len(cases) else overlap
+                def compare(got, expected):
+                    if i < len(cases):
+                        c.verify(got, expected)
+                    else:
+                        assert got == expected, (got, expected)
+
                 args = [c.COMPILER, "run", ir, "--entry", "plan", "--engine", engine,
                         "--grant", "output", "--grant", "args", "--grant", f"root={root}",
                         "--grant", f"threads={width}", "--", "r7", "log", "bytes=1-99999", right]
                 with subprocess.Popen(args, stdout=subprocess.PIPE, start_new_session=True) as proc:
                     try:
                         assert select.select([proc.stdout], [], [], c.TIMEOUT)[0]
-                        c.verify(os.read(proc.stdout.fileno(), 9), b"planning\n")
+                        compare(os.read(proc.stdout.fileno(), 9), b"planning\n")
                         if engine == "native":
+                            # Both plans write more than a pipe buffer. Until we
+                            # drain it the CLI and its runtime child stay alive.
+                            tasks = f"/proc/{proc.pid}/task"
+                            children = Path(f"{tasks}/{proc.pid}/children").read_text().split()
+                            paths = [f"/proc/{pid}/task" for pid in children] + [tasks]
                             until = time.monotonic()+2
                             while time.monotonic() < until and not select.select([proc.stdout], [], [], 0)[0]:
-                                tasks = Path(f"/proc/{proc.pid}/task")
-                                children = (tasks/str(proc.pid)/"children").read_text().split()
-                                for pid in [proc.pid, *children]:
-                                    peak = max(peak, len(list(Path(f"/proc/{pid}/task").glob("[0-9]*"))))
+                                for path in paths:
+                                    peak = max(peak, len(os.listdir(path)))
+                            print(f"width={width} plan={i+1} peak_so_far={peak}", flush=True)
                         result = proc.communicate(timeout=c.TIMEOUT)[0]
-                        c.verify(proc.returncode, 0)
+                        compare(proc.returncode, 0)
                         want = reply((1, 100000))+reply(span)
                         assert result == want, (result[:150], len(result), len(want))
                     finally:
@@ -322,7 +339,9 @@ def threads(c, engine):
                              timeout=120, capture_output=True)
         text = bad.stderr.decode()
         print(text[:500], flush=True)
-        assert bad.returncode and "planner.vva:" in text and "E_BORROW" in text, text
+        reason = "left.* conflicts with exclusive borrow held by $ (created at 32:37)"
+        assert bad.returncode and text.splitlines()[0] == f"{copy}/planner.vva:32:70: E_BORROW {reason}", text
+        assert all("E_BLOCKED" in line for line in text.splitlines()[1:])
         c.mark("overlap")
 
 

@@ -545,8 +545,9 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --entry plan --eng
 The output is a planning marker and two HTTP frames in argument order.
 Both arms read one view and write separate slots. The Linux check samples
 the native child's tasks under /proc and requires a second task during at
-least one width-two plan. Scheduling fallback or missing the sample fails
-that check. The interpreter supplies serial reference semantics.
+least one width-two plan. If both original plans finish between samples,
+the checker runs up to six more overlapping plans and compares every
+complete answer. No second task observed across that bound fails the check. The interpreter supplies serial reference semantics.
 
 Checkpoint 35 seals the [selected generation and strong tag](selected.vva).
 The constructor accepts retained generations only. The response helper
