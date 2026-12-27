@@ -71,7 +71,7 @@ class Client:
         e = self.buf.index(10)
         line = self.buf[:e].decode()
         del self.buf[:e+1]
-        if line.startswith(('tx ', 'frame ')):
+        if line.startswith(('tx ', 'frame ', 'excerpt ')):
             head, size = line.rsplit(' ', 1)
             n = int(size)
             while len(self.buf) < n:
@@ -170,6 +170,12 @@ def replay(c):
         for part in (sample[:split], sample[split:]):
             c.expect('feed build', m.feed('build', part), part)
         c.expect('close build', [f'closed build {split+1}'])
+    unicode_frame = snapshot(3, '界🙂\n.\n'.encode(), 7)
+    for split in range(len(unicode_frame)+1):
+        c.expect('replay build', [m.start('build')])
+        for part in (unicode_frame[:split], unicode_frame[split:]):
+            c.expect('feed build', m.feed('build', part), part)
+        c.expect('close build', [f'closed build {m.gens["build"]}'])
     for name in ('test', 'docs', 'lint'):
         c.expect('replay '+name, [m.start(name)])
     multi = snapshot(19, ('界🙂'*700+'\n.\n').encode(), 1001)
@@ -191,8 +197,8 @@ def replay(c):
     c.expect('feed test', [*m.feed('test', sample*2), 'exit test 2 37',
                            ('tx test 2', ack), 'closed test 2'], sample*2+ack)
     c.expect('inspect test', ['state test 2 false 3 33 0 0 Some(37)'])
-    c.expect('replay fifth', ['reject'])
-    print(f'replay {len(sample)+1} splits, Unicode, truncation, limits and exit', flush=True)
+    c.expect('replay fifth', ['syntax Session 7'])
+    print(f'replay {len(sample)+1} short + {len(unicode_frame)+1} multi-packet Unicode splits, truncation, limits and exit', flush=True)
 
 
 def brand(engine):
@@ -241,8 +247,8 @@ def workspace(c):
         ('tx build 1', packet(0, b'C')), 'committed build 1 4 9',
         ('tx test 1', resize(7, 12)), 'committed test 1 2 12',
         ('tx test 1', packet(0, b'B\n')), 'committed test 1 3 10'])
-    c.expect('send', ['reject'], bytes(4089))
-    c.expect('resize 0 12', ['reject'])
+    c.expect('send', ['syntax Payload 4093'], bytes(4089))
+    c.expect('resize 0 12', ['syntax Dimension 7'])
     c.expect('token 5', ['token 5 build'])
     c.expect('send', ['queued build 1 5 0 1'], b'X')
     c.expect('detach build', [('tx build 1', packet(2)), 'closed build 1'])
@@ -309,7 +315,7 @@ def events(c, *expected):
 
 
 def live(c, root):
-    c.expect('open ../test 3 8', ['reject'])
+    c.expect('open ../test 3 8', ['syntax Session 5'])
     c.expect('open docs 3 8', ['io docs connect 0 2'])
     with listener(root, 'build') as a, listener(root, 'test') as b:
         with attach(c, a, 'build') as slow, attach(c, b, 'test') as peer:
@@ -402,10 +408,187 @@ def mutation(engine, ir):
         raise AssertionError('foreign send accepted')
 
 
+def fixtures():
+    data = (HERE/'fixtures/viewer.snap').read_bytes()
+    assert hashlib.sha256(data).hexdigest() == '4ac7bf206010da746be9622a0e79e17241e055d3a047abbee1e0d687aab9ee70'
+    pieces = data.split(b'\n.\n')
+    assert len(pieces) == 7 and not pieces[-1]
+    return [p + b'\n.\n' for p in pieces[:-1]]
+
+
+def history(c):
+    frames = fixtures()
+    m = Model()
+
+    def feed(name, i):
+        wire = snapshot(i+1, frames[i], 97)
+        c.expect('feed '+name, m.feed(name, wire), wire)
+
+    for name in ('build', 'test', 'lint'):
+        c.expect('replay '+name, [m.start(name)])
+    for name in ('build', 'test'):
+        c.expect('join ci '+name, ['join ci '+name])
+    c.expect('focus lint', ['focus lint'])
+    feed('build', 0)
+    feed('build', 1)
+    feed('test', 2)
+    needle = '界X'.encode()
+    # Independently labelled physical spans and wire slice lengths.
+    wrap = 'hit 0 build 2 0 9 2 0 6 8 1 0 1'
+    wide = 'hit 1 test 1 0 7 1 1 0 3'
+    c.expect('find ci', ['matches ci 2 0 2 0', wrap, wide], needle)
+    c.expect('excerpt 0', [('excerpt 0 build 2', '界< \n|.X'.encode())])
+    c.expect('next', [wrap])
+    c.expect('prev', [wide])
+    c.expect('forward ci', ['waiting ci'], b'ALT')
+    c.expect('forward ci', ['queued lint 1 1 0 4', 'forward ci 2 9 1 7'], needle)
+    c.expect('flush', [('tx lint 1', packet(0, needle)), 'committed lint 1 1 12'])
+    c.expect('detach build', [('tx build 1', packet(2)), 'closed build 1'])
+    c.expect('replay build', [m.start('build')])
+    c.expect('hits', [wrap, wide])
+    feed('build', 3)
+    c.expect('latest ci', ['matches ci 1 0 1 0', 'hit 0 build 3 0 5 1 0 0 3'], b'ALT')
+    c.expect('find ci', ['matches ci 2 0 2 0', wrap, wide], needle)
+    for i in (4, 5, 0):
+        feed('build', i)
+    c.expect('hits', ['expired 0 build 2', wide])
+    c.expect('next', [wide])
+    c.expect('excerpt 0', ['expired 0 build 2'])
+    c.expect('show build 2', ['missing build 2'])
+    for frame in m.history['build']:
+        c.expect('show build '+frame[0].split()[3], [frame])
+    c.expect('find ci', ['matches ci 2 0 2 0', 'hit 0 build 4 0 7 1 1 0 3', wide], needle)
+    c.expect('find ci 1', ['matches ci 2 1 1 0', 'hit 0 test 1 0 7 1 1 0 3'], needle)
+    c.expect('find ci', ['matches ci 2 0 2 0', 'hit 0 build 5 0 3 1 0 0 2',
+                         'hit 1 build 5 0 3 1 0 1 3'], b'11')
+    c.expect('find ci', ['matches ci 0 0 0 0'], b'1   2')
+    c.expect('find ci', ['syntax Literal 264'], b'a'*257)
+    c.expect('find ci', ['syntax Utf8 8'], b'\xff')
+    print('search 6 pinned snapshots, paired loans, wraps, alternate, overlap and eviction', flush=True)
+
+
+def monitoring(c):
+    m = Model()
+    for name in ('build', 'test'):
+        c.expect(f'join ci {name}', [f'join ci {name}'])
+        c.expect(f'replay {name}', [m.start(name)])
+    c.expect('mark ci', ['mark ci 2'])
+    c.expect('watch ci all text', ['armed ci 2'], '界X'.encode())
+    c.expect('watch ci all text', ['syntax Literal 18'], b'')
+    c.expect('leave ci test', ['leave ci test'])
+    frames = fixtures()
+    for name, i, extras in [
+        ('build', 0, []),
+        ('build', 1, ['observed ci build 1 2 1']),
+        ('build', 1, []),
+        ('test', 3, []),
+        ('test', 2, ['observed ci test 1 2 0', 'satisfied ci']),
+    ]:
+        data = snapshot(3, frames[i])
+        c.expect('feed '+name, m.feed(name, data) + extras, data)
+    c.expect('pending', [])
+    c.expect('join ci test', ['join ci test'])
+    c.expect('watch ci all exit', ['armed ci 2'])
+    c.expect('close test', ['closed test 1'])
+    c.expect('replay test', [m.start('test')])
+    for name, gen, status, count, remaining in [('test', 2, 7, 2, 1), ('build', 1, 0, 3, 0)]:
+        ack = exit_packet(status)
+        c.expect('feed '+name, [f'exit {name} {gen} {status}',
+            f'observed ci {name} {gen} {count} {remaining}',
+            *([] if remaining else ['satisfied ci']),
+            (f'tx {name} {gen}', ack), f'closed {name} {gen}'], ack)
+        if remaining:
+            c.expect('pending', ['waiting ci build'])
+    results = ['result build 1 1 0 3 9', 'result test 1 2 7 2 6']
+    c.expect('collect ci', [*results, 'collected ci 2 2'])
+    delta = ['delta build 0 3 9 1 false',
+             f'available build 1 1 3 {len(frames[0])}',
+             f'available build 1 2 3 {len(frames[1])}',
+             f'available build 1 3 3 {len(frames[1])}', results[0],
+             'delta test 1 2 6 1 false',
+             f'available test 1 1 3 {len(frames[3])}',
+             f'available test 1 2 3 {len(frames[2])}', results[1]]
+    c.expect('changes ci', delta)
+    c.expect('advance ci', delta)
+    c.expect('changes ci', ['delta build 0 0 0 0 false', 'delta test 0 0 0 0 false'])
+    c.expect('replay test', [m.start('test')])
+    c.expect('watch ci any frame', ['armed ci 2'])
+    data = snapshot(1, frames[5])*5
+    items = m.feed('test', data)
+    c.expect('feed test', items[:1] + ['observed ci test 3 3 1', 'satisfied ci'] + items[1:], data)
+    c.expect('changes ci', ['delta build 0 0 0 0 false', 'delta test 1 5 5 0 true',
+                            'gap test frame 3 3',
+                            *[f'available test 3 {i} 1 {len(frames[5])}' for i in range(4, 8)]])
+    c.expect('watch ci any text', ['armed ci 2'], b'zzz')
+    c.expect('unwatch ci', ['disarmed ci'])
+    c.expect('focus test', ['focus test'])
+    c.expect('send', ['queued test 3 1 0 1'], b'X')
+    c.expect('writes test', ['deferred test 3 1 9', 'ledger test 0 0 0 0'])
+    c.expect('cancel 1', ['cancel test 3 1 withdrawn'])
+    c.expect('cancel 1', ['reject'])
+    c.expect('writes test', ['ledger test 0 1 0 1', 'receipt test 3 1 withdrawn 0 9'])
+    print('watches, checkpoints, exit collection, gap and withdrawal', flush=True)
+
+
+def interrupted_write(c, root):
+    with listener(root, 'build') as sock, attach(c, sock, 'build') as peer:
+        c.expect('focus build', ['focus build'])
+        payload = b'a'*4088
+        c.expect('send', ['queued build 1 1 0 4088'], payload)
+        c.expect('send', ['queued build 1 2 0 1'], b'b')
+        # One control batch. The next turn permits at most 1024 bytes before
+        # close. Compare the actual prefix against both reported offsets.
+        c.channel.sendall(record('flush') + record('close build'))
+        events(c, 'done', 'done')
+        data = drain(peer)
+        n = len(data)
+        assert 0 < n <= 1024 and data == packet(0, payload)[:n], n
+        events(c, f'dropped build 1 1 {n} 4096', 'dropped build 1 2 0 9', 'closed build 1')
+        c.expect('writes build', ['ledger build 0 0 2 2', f'receipt build 1 1 dropped {n} 4096',
+                                  'receipt build 1 2 dropped 0 9'])
+        print('dropped 2 pending writes, peer prefix', n, flush=True)
+
+
+def boundaries(c):
+    for command, fault in [
+        ('', 'Verb 0'), ('back ', 'Separator 5'), ('focus', 'Arguments 5'),
+        ('show test +1', 'Number 10'), ('resize 1 65536', 'Number 13'),
+        ('token 18446744073709551616', 'Number 25'), ('join / docs', 'Group 5'),
+        ('poll x', 'Arguments 5'), ('x'*129, 'Header 128'),
+    ]:
+        c.expect(command, ['syntax '+fault])
+    c.expect('poll', ['syntax Payload 5'], b'a')
+    c.expect('replay docs', ['open docs 1'])
+    full = b'm'*131069+b'\n.\n'
+    wire = snapshot(0xffffffff, full)
+    model = Model()
+    model.start('docs')
+    for i in range(0, len(wire), 16000):
+        part = wire[i:i+16000]
+        c.expect('feed docs', model.feed('docs', part), part)
+    c.expect('last docs', [model.history['docs'][-1]])
+    c.expect('inspect docs', ['state docs 1 true 1 4294967295 0 0 None'])
+    c.expect('close docs', ['closed docs 1'])
+    cases = [
+        (packet(0, struct.pack('<IQ', 0, 1)+b'xx'), 'frame Tail 13', 0, 12),
+        (snapshot(2, b'a\xff\n.\n'), 'frame Utf8 13', 0, 17),
+        (snapshot(2, b'x'), 'frame Dot 13', 0, 13),
+        (packet(0, b'a')+exit_packet(23), 'frame Interrupted 1', 0, 1),
+        (packet(4, b'a'), 'packet ExitLength 4', 8, 0),
+        (packet(0, b'abc')+packet(1), 'packet Kind 11', 8, 3),
+    ]
+    for gen, (data, fault, p, f) in enumerate(cases, 2):
+        c.expect('replay docs', [f'open docs {gen}'])
+        c.expect('feed docs', ['fault docs '+fault, f'truncated docs {p} {f}',
+                               f'closed docs {gen}'], data)
+    c.expect('last docs', [model.history['docs'][-1]])
+    print('boundary 128 KiB accepted, prior frame survives 6 faults, located syntax', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 4))
+    parser.add_argument('--through', required=True, type=int, choices=range(1, 5))
     args = parser.parse_args()
     completed = 0
     try:
@@ -413,6 +596,8 @@ def main():
         ir = compile_ir(HERE/'main.vva', 'hub')
         with program(args.engine, ir) as (c, root):
             replay(c)
+        with program(args.engine, ir) as (c, root):
+            boundaries(c)
         completed += 1
         if args.through >= 2:
             brand(args.engine)
@@ -423,6 +608,16 @@ def main():
             with program(args.engine, ir) as (c, root):
                 live(c, root)
             mutation(args.engine, ir)
+            completed += 1
+        if args.through >= 4:
+            from pty_check import ptys
+            with program(args.engine, ir) as (c, root):
+                history(c)
+            with program(args.engine, ir) as (c, root):
+                monitoring(c)
+            with program(args.engine, ir) as (c, root):
+                interrupted_write(c, root)
+            ptys(args.engine, ir)
             completed += 1
     except Exception as exc:
         print(args.engine, 'expected', args.through, 'completed', completed,

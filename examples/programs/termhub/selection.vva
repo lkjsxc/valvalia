@@ -1,0 +1,8 @@
+// Both membership and threshold checks only borrow the selected value.
+pub trait Select<T> {
+    fn includes(&self, value: &T) -> bool;
+}
+
+pub fn accepts<T, S: Select<T>>(test: &S, value: &T) -> bool {
+    test.includes(value)
+}

@@ -1,6 +1,6 @@
 // One descriptor per live slot. The scheduler owns watches and the descriptor
 // together. An unregistered connection may be dropped without cleanup here.
-use super::queue::{self, Output};
+use super::queue::Output;
 use super::reconnect;
 
 pub struct Socket {
@@ -88,7 +88,7 @@ impl Socket {
         }
         if write.offset == write.bytes.len() {
             let completed = output.writes.pop().unwrap();
-            queue::committed(name, generation, &completed, out);
+            output.committed(name, generation, &completed, out);
         }
         Ok(())
     }

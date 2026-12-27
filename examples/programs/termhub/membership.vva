@@ -1,6 +1,6 @@
 use std::arena::{Arena, Handle};
 use super::script;
-use super::subscription::Select;
+use super::selection::Select;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct SessionKind;

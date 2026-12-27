@@ -1,0 +1,165 @@
+// Framing precedes command validation. A bad command consumes only its
+// own record. Offsets are relative to the first byte of that record.
+use super::{script, membership, packet};
+use super::script::Command;
+
+#[derive(Debug)]
+pub enum Fault {
+    Header,
+    Utf8,
+    Separator,
+    Verb,
+    Arguments,
+    Session,
+    Group,
+    Number,
+    Dimension,
+    Payload,
+    Literal,
+}
+
+pub struct Error {
+    pub fault: Fault,
+    pub at: usize,
+}
+
+pub fn error(fault: Fault, at: usize) -> Error {
+    Error { fault, at }
+}
+
+fn offset(c: &Command, i: usize) -> usize {
+    let mut at = c.verb.len();
+    for j in 0..i {
+        at += 1 + c.args[j].len();
+    }
+    if i < c.args.len() { at += 1; }
+    at
+}
+
+fn arity(c: &Command, min: usize, max: usize) -> Result<(), Error> {
+    let n = c.args.len();
+    if n < min || n > max {
+        return Err(error(Fault::Arguments, offset(c, n.min(max))));
+    }
+    Ok(())
+}
+
+fn name(c: &Command, i: usize) -> Result<(), Error> {
+    if script::slot(c.args[i]).is_none() {
+        return Err(error(Fault::Session, offset(c, i)));
+    }
+    Ok(())
+}
+
+fn group(c: &Command) -> Result<(), Error> {
+    if !membership::valid(c.args[0]) {
+        return Err(error(Fault::Group, offset(c, 0)));
+    }
+    Ok(())
+}
+
+fn number(c: &Command, i: usize, max: usize) -> Result<usize, Error> {
+    let at = offset(c, i);
+    let mut n = 0usize;
+    for (j, &b) in c.args[i].as_bytes().iter().enumerate() {
+        if !b.is_ascii_digit() {
+            return Err(error(Fault::Number, at + j));
+        }
+        let digit = (b - b'0') as usize;
+        if n > (max - digit) / 10 {
+            return Err(error(Fault::Number, at + j));
+        }
+        n = n * 10 + digit;
+    }
+    Ok(n)
+}
+
+fn dimensions(c: &Command, start: usize) -> Result<(), Error> {
+    for i in start..start + 2 {
+        if number(c, i, 65535)? == 0 {
+            return Err(error(Fault::Dimension, offset(c, i)));
+        }
+    }
+    Ok(())
+}
+
+fn literal(c: &Command, start: usize) -> Result<(), Error> {
+    if c.data.is_empty() || c.data.len() > 256 {
+        return Err(error(Fault::Literal, start + c.data.len().min(256)));
+    }
+    if let Err(e) = std::str::from_utf8(c.data) {
+        return Err(error(Fault::Utf8, start + e.valid_up_to()));
+    }
+    Ok(())
+}
+
+#[authority()]
+pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
+    let v = c.verb;
+    if v == "feed" {
+        arity(c, 1, 1)?;
+        return name(c, 0);
+    }
+    if v == "send" {
+        arity(c, 0, 0)?;
+        if c.data.is_empty() || c.data.len() > packet::MAX {
+            return Err(error(Fault::Payload, start + c.data.len().min(packet::MAX)));
+        }
+        return Ok(());
+    }
+    if v == "find" || v == "latest" || v == "forward" {
+        let max = if v == "forward" { 1 } else { 2 };
+        arity(c, 1, max)?;
+        group(c)?;
+        if c.args.len() == 2 { number(c, 1, usize::MAX)?; }
+        return literal(c, start);
+    }
+    if v == "watch" {
+        arity(c, 3, 3)?;
+        group(c)?;
+        if c.args[1] != "any" && c.args[1] != "all" {
+            return Err(error(Fault::Arguments, offset(c, 1)));
+        }
+        if c.args[2] == "text" { return literal(c, start); }
+        if c.args[2] != "frame" && c.args[2] != "exit" {
+            return Err(error(Fault::Arguments, offset(c, 2)));
+        }
+    } else if v == "open" || v == "reconnect" || v == "simulate" {
+        arity(c, 3, 3)?;
+        name(c, 0)?;
+        dimensions(c, 1)?;
+    } else if v == "resize" {
+        arity(c, 2, 2)?;
+        dimensions(c, 0)?;
+    } else if v == "join" || v == "leave" {
+        arity(c, 2, 2)?;
+        group(c)?;
+        name(c, 1)?;
+    } else if v == "subscribe" {
+        arity(c, 2, 2)?;
+        group(c)?;
+        number(c, 1, u32::MAX as usize)?;
+    } else if v == "members" || v == "unsubscribe" || v == "unwatch"
+        || v == "mark" || v == "changes" || v == "advance" || v == "collect" {
+        arity(c, 1, 1)?;
+        group(c)?;
+    } else if v == "show" {
+        arity(c, 2, 2)?;
+        name(c, 0)?;
+        number(c, 1, usize::MAX)?;
+    } else if v == "token" || v == "cancel" || v == "excerpt" {
+        arity(c, 1, 1)?;
+        number(c, 0, usize::MAX)?;
+    } else if v == "replay" || v == "focus" || v == "inspect" || v == "writes"
+        || v == "history" || v == "last" || v == "close" || v == "detach" {
+        arity(c, 1, 1)?;
+        name(c, 0)?;
+    } else if v == "poll" || v == "back" || v == "flush" || v == "hits"
+        || v == "next" || v == "prev" || v == "pending" {
+        arity(c, 0, 0)?;
+    } else {
+        return Err(error(Fault::Verb, 0));
+    }
+    if !c.data.is_empty() { return Err(error(Fault::Payload, start)); }
+    Ok(())
+}

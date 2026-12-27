@@ -1,3 +1,4 @@
+use super::watch::Watches;
 use super::{frame, packet, wire, membership, subscription};
 use super::history::History;
 
@@ -64,7 +65,8 @@ impl Link {
     }
 
     pub fn feed(&mut self, book: &membership::Book, key: membership::Key,
-                rules: &subscription::Subscriptions, bytes: &[u8], history: &mut History,
+                rules: &subscription::Subscriptions, watches: &mut Watches,
+                bytes: &[u8], history: &mut History,
                 out: &mut Stdout) -> Result<(), Failure> {
         let name = book.session(key).name.as_str();
         let mut pos = 0usize;
@@ -77,13 +79,16 @@ impl Link {
                 }
                 let status = wire::word(&p.body);
                 self.status = Some(status);
+                history.exits.record(self.generation, status, history.count, history.total);
                 out.write(format!("exit {} {} {}\n", name, self.generation, status).as_bytes());
+                watches.exit(book, key, self.generation, history.count, out);
                 break;
             }
             if let Some(s) = self.frames.accept(&p.body)? {
                 history.publish(self.generation, s);
                 history.entries.last().unwrap().emit(name, out);
                 rules.notify(book, key, history.entries.last().unwrap(), out);
+                watches.frame(book, key, history.entries.last().unwrap(), out);
             }
         }
         Ok(())

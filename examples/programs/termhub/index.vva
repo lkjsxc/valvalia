@@ -1,0 +1,28 @@
+use super::cells::Cell;
+
+// Each run is one searchable logical line, potentially many physical rows.
+// Never carry pending joins into a new frame, even at the same dimensions.
+pub struct Index {
+    pub cols: usize,
+    pub history: usize,
+    pub runs: Vec<Vec<Cell>>,
+    new_run: bool,
+}
+
+impl Index {
+    pub fn new(cols: usize) -> Index {
+        Index { cols, history: 0, runs: Vec::new(), new_run: true }
+    }
+
+    pub fn push(&mut self, cell: Cell) {
+        if self.new_run {
+            self.runs.push(Vec::new());
+            self.new_run = false;
+        }
+        self.runs.last_mut().unwrap().push(cell);
+    }
+
+    pub fn end_row(&mut self, wraps: bool) {
+        self.new_run = !wraps;
+    }
+}

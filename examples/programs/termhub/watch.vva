@@ -1,0 +1,171 @@
+// A one-shot condition can be armed before a command is flushed. The
+// input side never waits for completion, so unrelated work can continue.
+use super::history::Entry;
+use super::literal::{self, Pattern};
+use super::membership::{Book, Group, Key};
+use super::script::Command;
+
+enum Condition {
+    Frame,
+    Text(Pattern),
+    Exit,
+}
+
+struct Target {
+    key: Key,
+    observed: bool,
+}
+
+struct Watch {
+    label: String,
+    targets: Vec<Target>,
+    all: bool,
+    remaining: usize,
+    condition: Condition,
+}
+
+fn prepare(c: &Command, group: &Group) -> Option<Watch> {
+    if group.members.is_empty() { return None; }
+    let all = c.args[1] == "all";
+    if !all && c.args[1] != "any" { return None; }
+    let condition = if c.args[2] == "text" {
+        Condition::Text(literal::compile(c.data)?)
+    } else if c.args[2] == "exit" && c.data.is_empty() {
+        Condition::Exit
+    } else if c.args[2] == "frame" && c.data.is_empty() {
+        Condition::Frame
+    } else {
+        return None;
+    };
+    let mut targets = Vec::new();
+    for &key in &group.members {
+        targets.push(Target { key, observed: false });
+    }
+    Some(Watch {
+        label: group.label.clone(),
+        targets, all, condition,
+        remaining: group.members.len(),
+    })
+}
+
+impl Watch {
+    fn waiting(&self, key: Key) -> bool {
+        for target in &self.targets {
+            if target.key == key { return !target.observed; }
+        }
+        false
+    }
+
+    fn complete(&mut self, book: &Book, key: Key, generation: usize,
+                seq: usize, out: &mut Stdout) -> bool {
+        for target in &mut self.targets {
+            if target.key == key && !target.observed {
+                target.observed = true;
+                self.remaining -= 1;
+                let s = book.session(key);
+                out.write(format!("observed {} {} {} {} {}\n", self.label,
+                    s.name, generation, seq, self.remaining).as_bytes());
+                if !self.all || self.remaining == 0 {
+                    out.write(format!("satisfied {}\n", self.label).as_bytes());
+                    return true;
+                }
+                break;
+            }
+        }
+        false
+    }
+
+    fn matches(&self, entry: &Entry) -> bool {
+        match &self.condition {
+            Condition::Frame => true,
+            Condition::Exit => false,
+            Condition::Text(pattern) => {
+                let Ok(index) = &entry.cells else { return false; };
+                for line in &index.runs {
+                    let mut prefix = 0;
+                    for cell in line {
+                        if pattern.step(&mut prefix, cell.ch) { return true; }
+                    }
+                }
+                false
+            }
+        }
+    }
+}
+
+pub struct Watches {
+    active: Vec<Watch>,
+}
+
+pub fn watches() -> Watches {
+    Watches { active: Vec::new() }
+}
+
+impl Watches {
+    fn remove(&mut self, label: &str) -> Option<()> {
+        for i in 0..self.active.len() {
+            if self.active[i].label.as_str() == label {
+                self.active.remove(i);
+                return Some(());
+            }
+        }
+        None
+    }
+
+    pub fn command(&mut self, c: &Command, book: &Book, out: &mut Stdout) -> Option<()> {
+        if c.verb == "watch" && c.args.len() == 3 {
+            let label = c.args[0];
+            let watch = prepare(c, book.group(label)?)?;
+            let _ = self.remove(label);
+            out.write(format!("armed {} {}\n", label, watch.remaining).as_bytes());
+            self.active.push(watch);
+            return Some(());
+        }
+        if !c.data.is_empty() { return None; }
+        if c.verb == "unwatch" && c.args.len() == 1 {
+            let label = c.args[0];
+            self.remove(label)?;
+            out.write(format!("disarmed {}\n", label).as_bytes());
+            return Some(());
+        }
+        if c.verb == "pending" && c.args.is_empty() {
+            for watch in &self.active {
+                for target in &watch.targets {
+                    if !target.observed {
+                        let s = book.session(target.key);
+                        out.write(format!("waiting {} {}\n", watch.label, s.name).as_bytes());
+                    }
+                }
+            }
+            return Some(());
+        }
+        None
+    }
+
+    pub fn frame(&mut self, book: &Book, key: Key, entry: &Entry, out: &mut Stdout) {
+        let mut i = 0usize;
+        while i < self.active.len() {
+            let w = &mut self.active[i];
+            if w.waiting(key) && w.matches(entry)
+                && w.complete(book, key, entry.generation, entry.seq, out) {
+                self.active.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    pub fn exit(&mut self, book: &Book, key: Key, generation: usize,
+                seq: usize, out: &mut Stdout) {
+        let mut i = 0usize;
+        while i < self.active.len() {
+            let w = &mut self.active[i];
+            if matches!(&w.condition, Condition::Exit)
+                && w.complete(book, key, generation, seq, out) {
+                self.active.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+}

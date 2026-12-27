@@ -155,6 +155,7 @@ impl Scheduler {
     }
 
     pub fn shutdown(&mut self, ready: &mut Readiness, out: &mut Stdout) {
+        self.hub.deferred.shutdown(&self.hub.book, &mut self.hub.outputs, out);
         for i in 0..4 {
             if self.hub.links[i].live { self.stop(i, ready, out); }
         }

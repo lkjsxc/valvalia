@@ -1,3 +1,4 @@
+use super::receipts::{self, Ledger, Receipt, Outcome};
 use super::membership::{Book, Key};
 use super::session::Link;
 use super::{packet, wire};
@@ -65,16 +66,45 @@ impl Deferred {
         Some(())
     }
 
+    // Only events that have yet to enter any transport can be withdrawn.
+    pub fn cancel(&mut self, id: usize, book: &Book, outputs: &mut [Output],
+                  out: &mut Stdout) -> Option<()> {
+        for i in 0..self.pending.len() {
+            if self.pending.items[i].id == id {
+                let event = self.pending.items.remove(i);
+                let session = book.session(event.key);
+                outputs[session.slot].cancel(&session.name, event, Outcome::Withdrawn, out);
+                return Some(());
+            }
+        }
+        None
+    }
+
+    pub fn shutdown(&mut self, book: &Book, outputs: &mut [Output], out: &mut Stdout) {
+        while let Some(event) = self.pending.pop() {
+            let s = book.session(event.key);
+            outputs[s.slot].cancel(&s.name, event, Outcome::Shutdown, out);
+        }
+    }
+
+    pub fn inspect(&self, book: &Book, key: Key, out: &mut Stdout) {
+        let s = book.session(key);
+        for e in &self.pending.items {
+            if e.key == key {
+                out.write(format!("deferred {} {} {} {}\n", s.name, e.generation,
+                    e.id, e.bytes.len()).as_bytes());
+            }
+        }
+    }
+
     pub fn flush(&mut self, book: &Book, links: &[Link], outputs: &mut [Output], out: &mut Stdout) {
         while let Some(event) = self.pending.pop() {
             let s = book.session(event.key);
             let link = &links[s.slot];
             if !link.accepting() || event.generation != link.generation {
-                out.write(format!("cancel {} {} {} stale\n",
-                    s.name, event.generation, event.id).as_bytes());
+                outputs[s.slot].cancel(&s.name, event, Outcome::Stale, out);
             } else if outputs[s.slot].full() {
-                out.write(format!("cancel {} {} {} full\n",
-                    s.name, event.generation, event.id).as_bytes());
+                outputs[s.slot].cancel(&s.name, event, Outcome::Full, out);
             } else {
                 outputs[s.slot].push(event.id, event.bytes);
             }
@@ -92,9 +122,10 @@ pub struct Write {
 
 pub struct Output {
     pub writes: Queue<Write>,
+    ledger: Ledger,
 }
 
-pub fn output() -> Output { Output { writes: empty() } }
+pub fn output() -> Output { Output { writes: empty(), ledger: receipts::ledger() } }
 
 impl Output {
     pub fn full(&self) -> bool { self.writes.len() >= CAPACITY }
@@ -108,10 +139,40 @@ impl Output {
         self.push(0, packet::encode(packet::RESIZE, size));
     }
 
+    pub fn inspect(&self, name: &str, generation: usize, out: &mut Stdout) {
+        for w in &self.writes.items {
+            out.write(format!("writing {} {} {} {} {}\n", name, generation, w.id,
+                w.offset, w.bytes.len()).as_bytes());
+        }
+        self.ledger.inspect(name, out);
+    }
+
+    fn cancel(&mut self, name: &str, e: Event, outcome: Outcome, out: &mut Stdout) {
+        let receipt = Receipt {
+            id: e.id, generation: e.generation, length: e.bytes.len(), sent: 0, outcome,
+        };
+        self.ledger.record(name, receipt, out);
+    }
+
+    pub fn committed(&mut self, name: &str, generation: usize, write: &Write, out: &mut Stdout) {
+        let receipt = Receipt {
+            id: write.id, generation, length: write.bytes.len(),
+            sent: write.bytes.len(), outcome: Outcome::Committed,
+        };
+        self.ledger.record(name, receipt, out);
+    }
+
+    fn dropped(&mut self, name: &str, generation: usize, write: &Write, out: &mut Stdout) {
+        let receipt = Receipt {
+            id: write.id, generation, length: write.bytes.len(),
+            sent: write.offset, outcome: Outcome::Dropped,
+        };
+        self.ledger.record(name, receipt, out);
+    }
+
     pub fn drop_pending(&mut self, name: &str, generation: usize, out: &mut Stdout) {
         while let Some(write) = self.writes.pop() {
-            out.write(format!("dropped {} {} {} {} {}\n", name,
-                generation, write.id, write.offset, write.bytes.len()).as_bytes());
+            self.dropped(name, generation, &write, out);
         }
     }
 
@@ -120,8 +181,7 @@ impl Output {
         let mut first = self.writes.pop();
         if let Some(ref w) = first {
             if w.offset == 0 {
-                out.write(format!("dropped {} {} {} 0 {}\n", name,
-                    generation, w.id, w.bytes.len()).as_bytes());
+                self.dropped(name, generation, w, out);
                 first = None;
             }
         }
@@ -133,14 +193,7 @@ impl Output {
     pub fn simulate(&mut self, name: &str, generation: usize, out: &mut Stdout) {
         while let Some(write) = self.writes.pop() {
             wire::blob(out, &format!("tx {} {}", name, generation), &write.bytes);
-            committed(name, generation, &write, out);
+            self.committed(name, generation, &write, out);
         }
-    }
-}
-
-pub fn committed(name: &str, generation: usize, write: &Write, out: &mut Stdout) {
-    if write.id > 0 {
-        out.write(format!("committed {} {} {} {}\n", name, generation,
-            write.id, write.bytes.len()).as_bytes());
     }
 }

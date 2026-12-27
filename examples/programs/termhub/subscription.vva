@@ -1,9 +1,6 @@
+use super::selection::{accepts, Select};
 use super::membership::{Book, Key};
 use super::history::Entry;
-
-pub trait Select<T> {
-    fn includes(&self, value: &T) -> bool;
-}
 
 pub struct Summary {
     pub seq: usize,
@@ -18,10 +15,6 @@ struct Rule {
 
 impl Select<Summary> for Rule {
     fn includes(&self, s: &Summary) -> bool { (self.predicate)(s) }
-}
-
-fn accepts<T, S: Select<T>>(test: &S, value: &T) -> bool {
-    test.includes(value)
 }
 
 pub struct Subscriptions {

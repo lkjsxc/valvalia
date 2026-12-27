@@ -1,0 +1,86 @@
+// Keep the last few final dispositions per logical session. The event
+// payload itself is released immediately after cancellation or dispatch.
+const KEEP: usize = 64;
+
+#[derive(Clone, Copy)]
+pub enum Outcome {
+    Committed,
+    Dropped,
+    Stale,
+    Full,
+    Withdrawn,
+    Shutdown,
+}
+
+impl Outcome {
+    fn tag(&self) -> &'static str {
+        match self {
+            Outcome::Committed => "committed",
+            Outcome::Dropped => "dropped",
+            Outcome::Stale => "stale",
+            Outcome::Full => "full",
+            Outcome::Withdrawn => "withdrawn",
+            Outcome::Shutdown => "shutdown",
+        }
+    }
+}
+
+pub struct Receipt {
+    pub id: usize,
+    pub generation: usize,
+    pub length: usize,
+    pub sent: usize,
+    pub outcome: Outcome,
+}
+
+impl Receipt {
+    fn emit(&self, name: &str, out: &mut Stdout) {
+        match self.outcome {
+            Outcome::Committed => out.write(format!("committed {} {} {} {}\n", name,
+                self.generation, self.id, self.length).as_bytes()),
+            Outcome::Dropped => out.write(format!("dropped {} {} {} {} {}\n", name,
+                self.generation, self.id, self.sent, self.length).as_bytes()),
+            _ => out.write(format!("cancel {} {} {} {}\n", name,
+                self.generation, self.id, self.outcome.tag()).as_bytes()),
+        }
+    }
+}
+
+pub struct Ledger {
+    recent: Vec<Receipt>,
+    commits: usize,
+    cancelled: usize,
+    dropped: usize,
+}
+
+pub fn ledger() -> Ledger {
+    Ledger { recent: Vec::new(), commits: 0, cancelled: 0, dropped: 0 }
+}
+
+impl Ledger {
+    pub fn record(&mut self, name: &str, receipt: Receipt, out: &mut Stdout) {
+        // Internal setup, detach and acknowledgement packets have no user
+        // id. Report their loss, but exclude them from command accounting.
+        if receipt.id == 0 {
+            if matches!(receipt.outcome, Outcome::Dropped) { receipt.emit(name, out); }
+            return;
+        }
+        match receipt.outcome {
+            Outcome::Committed => self.commits += 1,
+            Outcome::Dropped => self.dropped += 1,
+            _ => self.cancelled += 1,
+        }
+        receipt.emit(name, out);
+        if self.recent.len() == KEEP { self.recent.remove(0); }
+        self.recent.push(receipt);
+    }
+
+    pub fn inspect(&self, name: &str, out: &mut Stdout) {
+        out.write(format!("ledger {} {} {} {} {}\n", name, self.commits,
+            self.cancelled, self.dropped, self.recent.len()).as_bytes());
+        for r in &self.recent {
+            out.write(format!("receipt {} {} {} {} {} {}\n", name, r.generation,
+                r.id, r.outcome.tag(), r.sent, r.length).as_bytes());
+        }
+    }
+}
