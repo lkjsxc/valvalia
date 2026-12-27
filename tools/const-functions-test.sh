@@ -21,6 +21,9 @@ trap cleanup EXIT
 trap 'exit 130' HUP INT TERM
 mkdir "$fixture/source" "$fixture/store"
 head -c 32 /dev/urandom > "$fixture/key"
+# Each level compiles its dependency in a fresh arena. Keep this fixture
+# independent of the size of the standard library.
+"$compiler" test tests/fixtures/const_dependencies.vva --no-library --no-store --jobs 1 --also-default --inline-limit 64
 cat > "$fixture/source/main.vva" <<'SOURCE'
 const fn make(value: i64) -> i64 { value + 1i64 }
 const fn answer() -> i64 { make(40i64) }
@@ -273,7 +276,4 @@ if "$compiler" check "${common[@]}" --debug-assertions on > "$fixture/dimension-
     exit 1
 fi
 grep -Fq ':5:28: E_CONST_EVAL integer overflow at line 2 in width' "$fixture/dimension-overflow.log"
-# Each level compiles its dependency in a fresh arena. Keep this fixture
-# independent of the size of the standard library.
-"$compiler" test tests/fixtures/const_dependencies.vva --no-library --no-store --jobs 1 --also-default --inline-limit 64
 printf 'ok const fn: checked edits, references, qualification, warm cache, dimension and type dependencies, reflected layouts and overflow modes on both engines\n'
