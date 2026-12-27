@@ -51,3 +51,16 @@ pub fn check(rows: &[Entry]) -> Result<(), Fault> {
     }
     Ok(())
 }
+
+pub fn same(files: &[Entry], expected: &[Entry]) -> bool {
+    if files.len() != expected.len() {
+        return false;
+    }
+    for i in 0..files.len() {
+        if files[i].name != expected[i].name
+            || files[i].data.as_slice() != expected[i].data.as_slice() {
+            return false;
+        }
+    }
+    true
+}

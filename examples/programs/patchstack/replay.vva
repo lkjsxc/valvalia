@@ -1,29 +1,73 @@
-// Regenerate each accepted reply and result using only its prior prefix.
-use crate::revision::{self, History, Table};
+// Decode a root and replay the exact accepted requests in order. A claim
+// never supplies inputs to the next action. The next parent is always a
+// freshly derived revision, even if its stored archive looks well formed.
+use crate::revision::{self, History, Revision};
 use crate::error::{Fault, at};
+use crate::objects::same;
 use crate::wire::{fields, number, take};
-use crate::{branches, export};
+use crate::{branches, edit, export, graph, validate};
 
-fn evidence(history: &History, index: usize) -> Vec<u8> {
-    let action = &history.actions[index];
-    let view = Table { files: &history.revisions[action.result].files };
-    let mut result = action.reply.clone();
-    result.extend_from_slice(&export::listing(&view, true));
-    result
+fn description(bytes: &[u8], pos: &mut usize, row: &Revision, id: usize)
+    -> Result<(), Fault> {
+    let line = fields(bytes, pos)?;
+    if line.len() != 4 || number(&line[0], 63, *pos)? != id {
+        return Err(at("revision", id));
+    }
+    if number(&line[1], 63, *pos)? != row.parent {
+        return Err(at("parent", id));
+    }
+    if line[2] != row.operation || number(&line[3], 63, *pos)? != row.source {
+        return Err(at("provenance", id));
+    }
+    Ok(())
 }
 
-#[authority()]
-pub fn encode(history: &History) -> Vec<u8> {
-    let mut image = format!("stack 1 {}\n", history.actions.len()).into_bytes();
-    let root = Table { files: &history.revisions[0].files };
-    image.extend_from_slice(&export::listing(&root, true));
-    for i in 0..history.actions.len() {
-        let action = &history.actions[i];
-        image.extend_from_slice(format!("action {}\n", action.request.len()).as_bytes());
-        image.extend_from_slice(&action.request);
-        image.extend_from_slice(&evidence(history, i));
+fn payload<'a>(bytes: &'a [u8], pos: &mut usize, label: &str)
+    -> Result<&'a [u8], Fault> {
+    let header = fields(bytes, pos)?;
+    if header.len() != 2 || header[0].as_str() != label {
+        return Err(at(label, *pos));
     }
-    image
+    let n = number(&header[1], 200000, *pos)?;
+    Ok(take(bytes, pos, n)?)
+}
+
+fn revision(bytes: &[u8], pos: &mut usize, history: &History, id: usize)
+    -> Result<(), Fault> {
+    let current = &history.revisions[id];
+    description(bytes, pos, current, id)?;
+    let reverse = payload(bytes, pos, "inverse")?;
+    // Check the transmitted result independently, including order and
+    // path safety. Check the transmitted inverse against those bytes.
+    let result = export::decode(bytes, pos)?;
+    if !same(&result, &current.files) {
+        return Err(at("result", id));
+    }
+    let patch = edit::parse(reverse, 0)?;
+    let restored = validate::apply(&result, &patch)?;
+    if !same(&restored.files, &history.revisions[current.parent].files) {
+        return Err(at("restoration", id));
+    }
+    // A different patch with the same effect would make retries or
+    // transplant preconditions ambiguous.
+    if reverse != edit::encode(&current.inverse).as_slice() {
+        return Err(at("inverse-bytes", id));
+    }
+    Ok(())
+}
+
+fn action(bytes: &[u8], pos: &mut usize, history: &mut History, index: usize)
+    -> Result<(), Fault> {
+    let request = payload(bytes, pos, "action")?;
+    branches::advance(history, request)?;
+    let record = &history.actions[index];
+    if take(bytes, pos, record.reply.len())? != record.reply.as_slice() {
+        return Err(at("reply", index));
+    }
+    if record.created {
+        revision(bytes, pos, history, record.result)?;
+    }
+    Ok(())
 }
 
 #[authority()]
@@ -36,18 +80,12 @@ pub fn decode(bytes: &[u8]) -> Result<History, Fault> {
     let count = number(&header[2], 70, 0)?;
     let mut history = revision::init(export::decode(bytes, &mut pos)?);
     for i in 0..count {
-        let row = fields(bytes, &mut pos)?;
-        if row.len() != 2 || row[0] != "action" {
-            return Err(at("record", i));
-        }
-        let size = number(&row[1], 200000, pos)?;
-        let request = take(bytes, &mut pos, size)?;
-        branches::advance(&mut history, request)?;
-        let expected = evidence(&history, i);
-        let actual = take(bytes, &mut pos, expected.len())?;
-        if actual != expected.as_slice() {
-            return Err(at("result", i));
-        }
+        action(bytes, &mut pos, &mut history, i)?;
+    }
+    graph::check(&history)?;
+    let manifest = graph::manifest(&history);
+    if take(bytes, &mut pos, manifest.len())? != manifest.as_slice() {
+        return Err(at("manifest", pos));
     }
     if pos != bytes.len() {
         return Err(at("tail", pos));

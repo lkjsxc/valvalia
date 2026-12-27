@@ -1,3 +1,4 @@
+use crate::{bundle, graph, exchange};
 use crate::error::{Fault, at};
 use crate::revision::{History, Table};
 use crate::{wire, objects, export, edit, branches, log, diff};
@@ -24,13 +25,33 @@ fn inspect(history: &History, words: &[String], id: usize) -> Result<Vec<u8>, Fa
     }
     if words.len() == 3 && words[0] == "diff" {
         let other = wire::number(&words[2], history.revisions.len() - 1, 0)?;
-        return Ok(diff::between(&revision.files, &history.revisions[other].files));
+        return diff::between(&revision.files, &history.revisions[other].files);
     }
     Err(at("command", 0))
 }
 
 #[authority()]
 pub fn answer(history: &History, words: &[String]) -> Result<Vec<u8>, Fault> {
+    if words.len() == 1 {
+        if words[0] == "verify" {
+            return Ok(exchange::summary(history));
+        }
+        if words[0] == "bundle" {
+            return Ok(bundle::encode(history));
+        }
+        if words[0] == "branches" {
+            return Ok(graph::heads(history));
+        }
+        if words[0] == "snapshots" {
+            return exchange::snapshots(history);
+        }
+    }
+    if words.len() == 2 && words[0] == "receipt" {
+        return exchange::receipt(history, &words[1]);
+    }
+    if words.len() == 3 && words[0] == "since" {
+        return graph::since(history, &words[1], &words[2]);
+    }
     if words.len() == 2 && words[0] == "tip" {
         return Ok(format!("tip {}\n", branches::tip(history, &words[1])?).into_bytes());
     }

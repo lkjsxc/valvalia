@@ -115,6 +115,7 @@ pub fn advance(history: &mut History, request: &[u8]) -> Result<(), Fault> {
         id: head[3].clone(),
         request: request.to_vec(),
         reply: reply.into_bytes(),
+        created: head[0] != "fork",
         result,
     });
     Ok(())

@@ -50,6 +50,9 @@ pub fn fields(bytes: &[u8], pos: &mut usize) -> Result<Vec<String>, Syntax> {
         }
         words.push(word.to_string());
     }
+    if words.is_empty() {
+        return Err(Syntax { field: "header".to_string(), offset: start });
+    }
     Ok(words)
 }
 

@@ -1,3 +1,5 @@
+use crate::revision::History;
+use crate::{bundle, graph};
 use crate::error::{Fault, at};
 
 pub const LIMIT: usize = 33554432;
@@ -59,12 +61,18 @@ impl Transaction {
     }
 }
 
-pub fn install(root: &mut Directory, image: Vec<u8>) -> Result<(), Fault> {
+pub fn finish(root: &mut Directory, history: &History, preview: bool) -> Result<(), Fault> {
+    graph::check(history)?;
+    let image = bundle::encode(history);
     let size = image.len();
     let tx = forward(Transaction::new(image));
     if size > LIMIT {
         tx.cancel();
         return Err(at("store-size", size));
+    }
+    if preview {
+        tx.cancel();
+        return Ok(());
     }
     tx.publish(root)
 }

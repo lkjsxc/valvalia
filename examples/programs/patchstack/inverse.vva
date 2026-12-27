@@ -1,7 +1,7 @@
 // Compute the inverse from the actual two trees. The original edit gives
 // coordinates, names and lengths. Only the trees supply the reverse payloads.
 use crate::edit::{self, Edit, CREATE, REMOVE, RENAME, SPLICE};
-use crate::objects::{Entry, find};
+use crate::objects::{Entry, find, same};
 use crate::revision::{Table, Pending};
 use crate::error::{at, Fault};
 use crate::validate;
@@ -107,14 +107,8 @@ pub fn checked(files: &[Entry], pending: &Pending, edits: &[Edit])
     let bytes = edit::encode(&inverse);
     let decoded = edit::parse(&bytes, 0)?;
     let restored = validate::apply(&pending.files, &decoded)?;
-    if restored.files.len() != files.len() {
-        return Err(at("inverse-count", restored.files.len()));
-    }
-    for i in 0..files.len() {
-        let item = &restored.files[i];
-        if item.name != files[i].name || item.data.as_slice() != files[i].data.as_slice() {
-            return Err(at("inverse-result", i));
-        }
+    if !same(&restored.files, files) {
+        return Err(at("inverse-result", 0));
     }
     Ok(decoded)
 }

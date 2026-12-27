@@ -1,0 +1,65 @@
+use crate::revision::{History, Table};
+use crate::error::{Fault, at};
+use crate::{bundle, edit, export, graph, log, replay};
+
+pub fn summary(history: &History) -> Vec<u8> {
+    format!("verified {} {} {}\n", history.revisions.len(),
+        history.branches.len(), history.actions.len()).into_bytes()
+}
+
+pub fn accept(bytes: &[u8]) -> Result<History, Fault> {
+    let history = replay::decode(bytes)?;
+    if bundle::encode(&history).as_slice() != bytes {
+        return Err(at("canonical", 0));
+    }
+    Ok(history)
+}
+
+pub fn receipt(history: &History, id: &str) -> Result<Vec<u8>, Fault> {
+    for i in 0..history.actions.len() {
+        if history.actions[i].id.as_str() == id {
+            return Ok(bundle::receipt(history, i));
+        }
+    }
+    Err(at("action", 0))
+}
+
+// A single read provides complete revision trees and branch reachability
+// even when a caller wants to verify a full store in one process.
+pub fn snapshots(history: &History) -> Result<Vec<u8>, Fault> {
+    let mut out = summary(history);
+    for id in 0..history.revisions.len() {
+        let tree = Table { files: &history.revisions[id].files };
+        out.extend_from_slice(log::describe(history, id).as_bytes());
+        out.extend_from_slice(&export::listing(&tree, true));
+    }
+    for head in &history.branches {
+        let chain = graph::lineage(history, head.tip)?;
+        out.extend_from_slice(format!("branch {} {}\n", head.name, chain.len()).as_bytes());
+        for id in chain {
+            out.extend_from_slice(format!("{id}\n").as_bytes());
+        }
+    }
+    Ok(out)
+}
+
+// Preview exposes both sides of a checked change and the full result.
+// The caller cancels the prepared write before returning these bytes.
+pub fn review(history: &History) -> Vec<u8> {
+    let action = &history.actions[history.actions.len() - 1];
+    let mut result = action.reply.clone();
+    if action.created {
+        let revision = &history.revisions[action.result];
+        let forward = edit::encode(&revision.edits);
+        let reverse = edit::encode(&revision.inverse);
+        let view = Table { files: &revision.files };
+        result.extend_from_slice(format!("patch {}\n", forward.len()).as_bytes());
+        result.extend_from_slice(&forward);
+        result.extend_from_slice(format!("inverse {}\n", reverse.len()).as_bytes());
+        result.extend_from_slice(&reverse);
+        result.extend_from_slice(&export::listing(&view, true));
+    } else {
+        result.extend_from_slice(&graph::heads(history));
+    }
+    result
+}

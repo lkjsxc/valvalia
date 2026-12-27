@@ -1,8 +1,10 @@
-// One replace region per changed file. Trim equal *whole* lines at both
+// Trim equal whole lines at both
 // ends. A missing final LF is part of a line, as is an embedded NUL.
 use crate::edit::{self, Edit, CREATE, REMOVE, SPLICE};
 use crate::objects::{Entry, find};
 use crate::revision::Table;
+use crate::error::{Fault, at};
+use crate::{lines, objects, validate};
 
 fn prefix(a: &[u8], b: &[u8]) -> usize {
     let mut boundary = 0usize;
@@ -39,18 +41,34 @@ fn suffix(a: &[u8], b: &[u8], begin: usize) -> usize {
     a.len() - x
 }
 
-fn change(old: &Entry, new: &Entry) -> Edit {
+fn splice(path: &str, offset: usize, before: &[u8], after: &[u8]) -> Edit {
+    Edit {
+        kind: SPLICE,
+        path: path.to_string(),
+        dest: String::new(),
+        offset,
+        before: before.to_vec(),
+        after: after.to_vec(),
+    }
+}
+
+fn change(old: &Entry, new: &Entry, changes: &mut Vec<Edit>, slots: usize,
+    budget: &mut lines::Budget) {
     let a = old.data.as_slice();
     let b = new.data.as_slice();
     let begin = prefix(a, b);
     let tail = suffix(a, b, begin);
-    Edit {
-        kind: SPLICE,
-        path: old.name.clone(),
-        dest: String::new(),
-        offset: begin,
-        before: a[begin..a.len() - tail].to_vec(),
-        after: b[begin..b.len() - tail].to_vec(),
+    let before = &a[begin..a.len() - tail];
+    let after = &b[begin..b.len() - tail];
+    match lines::regions(before, after, slots, budget) {
+        Some(regions) => {
+            for region in regions {
+                let cut = &before[region.old_start..region.old_end];
+                let insert = &after[region.new_start..region.new_end];
+                changes.push(splice(&old.name, begin + region.old_start, cut, insert));
+            }
+        }
+        None => changes.push(splice(&old.name, begin, before, after)),
     }
 }
 
@@ -67,15 +85,20 @@ fn file(row: &Entry, create: bool) -> Edit {
 }
 
 #[authority()]
-pub fn between(old: &[Entry], new: &[Entry]) -> Vec<u8> {
+pub fn between(old: &[Entry], new: &[Entry]) -> Result<Vec<u8>, Fault> {
     let left = Table { files: old };
     let right = Table { files: new };
     let mut changes = Vec::new();
+    let mut budget = lines::budget();
+    let mut reserve = old.len() + new.len();
     for a in old {
+        // Even if every remaining path needs an edit there will be room.
+        reserve -= 1;
         match find(&right, &a.name) {
             Some(b) => {
                 if a.data.as_slice() != b.data.as_slice() {
-                    changes.push(change(a, b));
+                    let slots = 128 - changes.len() - reserve;
+                    change(a, b, &mut changes, slots, &mut budget);
                 }
             }
             None => changes.push(file(a, false)),
@@ -86,5 +109,17 @@ pub fn between(old: &[Entry], new: &[Entry]) -> Vec<u8> {
             changes.push(file(b, true));
         }
     }
-    edit::encode(&changes)
+    let bytes = edit::encode(&changes);
+    if bytes.is_empty() {
+        if !objects::same(old, new) {
+            return Err(at("diff-empty", 0));
+        }
+    } else {
+        let patch = edit::parse(&bytes, 0)?;
+        let actual = validate::apply(old, &patch)?;
+        if !objects::same(&actual.files, new) {
+            return Err(at("diff-result", 0));
+        }
+    }
+    Ok(bytes)
 }

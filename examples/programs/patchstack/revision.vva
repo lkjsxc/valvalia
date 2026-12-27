@@ -35,6 +35,7 @@ pub struct Receipt {
     pub request: Vec<u8>,
     pub reply: Vec<u8>,
     pub result: usize,
+    pub created: bool,
 }
 
 pub struct Branch {

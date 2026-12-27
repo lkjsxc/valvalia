@@ -1,3 +1,7 @@
+mod lines;
+mod exchange;
+mod bundle;
+mod graph;
 mod log;
 mod query;
 mod diff;
@@ -17,7 +21,6 @@ mod publication;
 
 use error::{Fault, at};
 
-
 fn read(input: &mut Stdin) -> Result<Vec<u8>, Fault> {
     let mut bytes = Vec::new();
     let mut buf = [0u8; 8192];
@@ -33,35 +36,67 @@ fn read(input: &mut Stdin) -> Result<Vec<u8>, Fault> {
     }
 }
 
+fn initialize(source: &mut ReadDirectory, store: &mut Directory, command: &str, body: &[u8])
+    -> Result<Vec<u8>, Fault> {
+    if command == "import" {
+        if body.len() > publication::LIMIT {
+            return Err(at("store-size", body.len()));
+        }
+        let history = exchange::accept(body)?;
+        publication::finish(store, &history, false)?;
+        return Ok(exchange::summary(&history));
+    }
+    if !body.is_empty() {
+        return Err(at("tail", 5));
+    }
+    let pending = scan::scan(source)?;
+    let history = revision::init(pending.files);
+    publication::finish(store, &history, false)?;
+    Ok(b"written 0\n".to_vec())
+}
+
+fn update(store: &mut Directory, history: &mut revision::History, request: &[u8], preview: bool)
+    -> Result<Vec<u8>, Fault> {
+    let mut start = 0usize;
+    let header = wire::fields(request, &mut start)?;
+    if header.len() < 4 || !branches::mutation(&header[0]) {
+        return Err(at("command", 0));
+    }
+    if let Some(reply) = branches::retry(history, &header[3], request)? {
+        return Ok(reply);
+    }
+    branches::advance(history, request)?;
+    publication::finish(store, history, preview)?;
+    if preview {
+        return Ok(exchange::review(history));
+    }
+    Ok(history.actions.last().unwrap().reply.clone())
+}
+
 fn serve(source: &mut ReadDirectory, store: &mut Directory, request: &[u8])
     -> Result<Vec<u8>, Fault> {
     let mut pos = 0usize;
     let words = wire::fields(request, &mut pos)?;
     let image = publication::load(store)?;
-    if pos != request.len() && words[0] != "commit" {
-        return Err(at("tail", pos));
-    }
-    if words.len() == 1 && words[0] == "init" {
+    if words.len() == 1 && (words[0] == "init" || words[0] == "import") {
         if image.is_some() {
             return Err(at("exists", 0));
         }
-        let pending = scan::scan(source)?;
-        let history = revision::init(pending.files);
-        publication::install(store, replay::encode(&history))?;
-        return Ok(b"written 0\n".to_vec());
+        return initialize(source, store, &words[0], &request[pos..]);
     }
     let bytes = match image {
         Some(data) => data,
         None => return Err(at("missing", 0)),
     };
     let mut history = replay::decode(&bytes)?;
-    if words.len() >= 4 && branches::mutation(&words[0]) {
-        if let Some(reply) = branches::retry(&history, &words[3], request)? {
-            return Ok(reply);
-        }
-        branches::advance(&mut history, request)?;
-        publication::install(store, replay::encode(&history))?;
-        return Ok(history.actions.last().unwrap().reply.clone());
+    if words.len() == 1 && words[0] == "preview" {
+        return update(store, &mut history, &request[pos..], true);
+    }
+    if branches::mutation(&words[0]) {
+        return update(store, &mut history, request, false);
+    }
+    if pos != request.len() {
+        return Err(at("tail", pos));
     }
     query::answer(&history, &words)
 }
