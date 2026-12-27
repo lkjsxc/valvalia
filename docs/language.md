@@ -3648,6 +3648,9 @@ first `None` and drops its source there. `nth_back`, and `next_back` and `len` o
 includes the unused tail on an out-of-bounds `take(n).nth_back(i)` and the short
 gap left after the last step of `step_by`. Calling `take(0).next_back()` leaves
 the source untouched.
+The items that `nth_back` skips in a Vec, an array or a VecDeque
+[are dropped](../tests/conformance/library_slice4/skipped_from_back.vva) from the front to the back.
+`take(n)` drops [in Rust's order](../tests/conformance/library_slice4/reverse_take_order.vva) as well.
 `is_sorted`, `is_sorted_by` and `is_sorted_by_key` work on iterators, slices, Vec
 and arrays; a pair without an order, such as NaN, is not sorted.
 [Cases](../tests/conformance/library_slice4/iterator_bounds.vva)

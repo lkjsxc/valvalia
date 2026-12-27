@@ -1,0 +1,47 @@
+// expect: value 0
+// `nth_back` over items that the iterator owns drops the skipped ones from the
+// front to the back, as Rust's Vec, array and VecDeque do. The items of drain and
+// of a map or a filter go one by one from the back.
+use std::cell::Cell;
+use std::collections::VecDeque;
+
+struct Mark<'a> { id: usize, log: &'a Cell<usize> }
+impl<'a> Drop for Mark<'a> { fn drop(&mut self) { self.log.set(self.log.get() * 10 + self.id); } }
+fn marks<'a>(log: &'a Cell<usize>) -> Vec<Mark<'a>> {
+    let mut marks = Vec::new();
+    for id in 1usize..6 { marks.push(Mark { id, log }); }
+    marks
+}
+// The drops of the skipped items, the item itself, then the rest from the front.
+fn order<'a, I: DoubleEndedIterator<Item = Mark<'a>>>(log: &'a Cell<usize>, mut items: I, index: usize) -> usize {
+    log.set(0);
+    let found = items.nth_back(index);
+    drop(found);
+    drop(items);
+    log.get()
+}
+
+pub fn probe() -> usize {
+    let log = Cell::new(0usize);
+    if order(&log, marks(&log).into_iter(), 2) != 45312 { return 1; }
+    if order(&log, marks(&log).into_iter(), 1) != 54123 { return 2; }
+    if order(&log, marks(&log).into_iter(), 9) != 12345 { return 3; }
+    if order(&log, marks(&log).into_iter().collect::<VecDeque<_>>().into_iter(), 2) != 45312 { return 4; }
+    let row = [Mark { id: 1, log: &log }, Mark { id: 2, log: &log }, Mark { id: 3, log: &log }];
+    if order(&log, row.into_iter(), 2) != 231 { return 5; }
+    if order(&log, marks(&log).into_iter().chain(marks(&log)), 6) != 1234554123 { return 6; }
+    if order(&log, marks(&log).into_iter().take(4), 1) != 45312 { return 7; }
+    if order(&log, marks(&log).into_iter().skip(1), 9) != 34521 { return 8; }
+    if order(&log, marks(&log).into_iter().step_by(2), 1) != 45312 { return 9; }
+    if order(&log, marks(&log).into_iter().map(|mark| mark), 2) != 54312 { return 10; }
+    log.set(0);
+    let mut reversed = marks(&log).into_iter().rev();
+    drop(reversed.nth(2));
+    if log.get() != 453 { return 11; }
+    drop(reversed);
+    let mut items = marks(&log);
+    log.set(0);
+    drop(items.drain(1..).nth_back(2));
+    if log.get() != 5432 { return 12; }
+    0
+}

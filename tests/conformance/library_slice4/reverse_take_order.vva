@@ -1,0 +1,27 @@
+// expect: value 0
+// What nth_back on a taken prefix drops, and in which order: the digits of the log.
+use std::cell::Cell;
+struct Mark<'a>(usize, &'a Cell<usize>);
+impl<'a> Drop for Mark<'a> { fn drop(&mut self) { self.1.set(self.1.get() * 10 + self.0); } }
+fn row<'a>(log: &'a Cell<usize>) -> std::vec::IntoIter<Mark<'a>> {
+    log.set(0);
+    vec![Mark(1, log), Mark(2, log), Mark(3, log), Mark(4, log)].into_iter()
+}
+pub fn probe() -> i32 {
+    let log = Cell::new(0usize);
+    // Past the source but inside the prefix, the items go as one row.
+    let mut source = row(&log);
+    if source.by_ref().take(9).nth_back(7).is_some() || log.get() != 1234 { return 1; }
+    // Past the prefix, the first item goes last.
+    let mut source = row(&log);
+    if source.by_ref().take(9).nth_back(9).is_some() || log.get() != 2341 { return 2; }
+    // An empty prefix uses up the source, from either end.
+    let mut source = row(&log);
+    if source.by_ref().take(0).nth_back(0).is_some() || log.get() != 2341 { return 3; }
+    let mut source = row(&log);
+    if source.by_ref().take(0).rev().nth(0).is_some() || log.get() != 2341 { return 4; }
+    // A prefix of an empty prefix asks it for nothing past its own end.
+    let mut source = row(&log);
+    if source.by_ref().take(0).take(5).nth_back(7).is_some() || log.get() != 0 || source.len() != 4 { return 5; }
+    0
+}

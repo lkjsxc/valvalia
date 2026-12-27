@@ -335,6 +335,12 @@ impl<T> Iterator for IntoIter<T> {
 }
 impl<T> DoubleEndedIterator for IntoIter<T> {
     fn next_back(&mut self) -> Option<T> { self.deque.pop_back() }
+    fn __valvalia_advance_back(&mut self, count: usize) -> usize {
+        let length = self.deque.len();
+        let passed = if count < length { count } else { length };
+        self.deque.truncate(length - passed);
+        passed
+    }
 }
 impl<T> IntoIterator for VecDeque<T> {
     type Item = T;
