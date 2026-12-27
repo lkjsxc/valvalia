@@ -2029,6 +2029,25 @@ def borrowed_captures(_, engine):
     path.write_text(source)
 
 
+def borrowed_results(_, engine):
+    root = specimen("returning", "chosen.vva", "returning.vva")
+    path = root/"returning.vva"
+    source = path.read_text()
+    ir = emit(root, "returning", path.name)
+    compare("concrete and match", invoke([COMPILER, "run", ir, "--engine", engine,
+                                           "--grant", "out"]).stdout, b"a-outside")
+    path.write_text(source.replace("let pick = |i: usize| chosen::choose(i);",
+                                   "let pick: Box<dyn Fn(usize) -> Result<bool, Fault>> = "
+                                   "Box::new(|i| chosen::choose(i));"))
+    refused(path, b"E_UNSUPPORTED dyn closures returning views")
+    path.write_text(source.replace("match Capture::take(data, index) { Ok(v) => v, Err(_) => return None }",
+                                   "Capture::take(data, index).ok()?"))
+    refused(path, b"E_SEAL", b"chosen::Capture", b"prelude::ok")
+    for bad in ("let _fake = Capture { bytes: data };", "let _bytes = view.bytes;"):
+        path.write_text(source.replace("Some(view.read())", bad+" Some(view.read())"))
+        refused(path, b"E_SEAL", b"chosen::Capture")
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -2102,8 +2121,9 @@ EXTRA = {
     42: pending_union,
     43: recovered_pages,
     44: borrowed_captures,
+    45: borrowed_results,
 }
-STANDALONE = {44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

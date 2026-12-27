@@ -1,0 +1,19 @@
+pub sealed struct Capture<'a> {
+    pub bytes: &'a [u8],
+}
+
+impl<'a> Capture<'a> {
+    pub fn take(data: &'a [u8], index: usize) -> Result<Self, usize> {
+        if index >= data.len() { return Err(index); }
+        Ok(Self { bytes: &data[index..index+1] })
+    }
+
+    pub fn read(&self) -> u8 { self.bytes[0] }
+}
+
+pub struct Fault { pub reason: &'static str }
+
+pub fn choose(index: usize) -> Result<bool, Fault> {
+    if index > 1 { return Err(Fault { reason: "outside" }); }
+    Ok(index == 0)
+}
