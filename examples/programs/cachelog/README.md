@@ -7,8 +7,8 @@ The [checks](check.py) need Python 3, Git, tar, Build Mill at
 peers and their licenses under a temporary directory in target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 10
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 10
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 11
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 11
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -303,3 +303,15 @@ name, big-endian u32 value size and big-endian FNV-1a-32 of the value
 for each entry. Paired descriptors use concrete host-free par arms.
 A stored closure owns the namespace prefix outside those arms. Tests grant
 Threads widths 1 and 2. Scheduling permission gives no evidence of overlap.
+
+## Atomic groups
+
+`ONCE client sequence BATCH mutation...` takes 1..4 bulk strings, each
+containing one complete uppercase RESP SET, DEL or INCR array. Each inner
+array fits a 4096-byte bulk and the whole request still fits 4352 bytes.
+The [executor](keyspace.vva) applies them in order to a private candidate.
+Later commands see earlier results, including repeated keys. Any error
+discards the candidate and leaves the sequence available. Success produces
+one RESP array of replies, one receipt and one cursor advance. The
+[checks](atomic.py) include an error after a staged deletion, a changed
+retry, checkpoint recovery and follower publication.

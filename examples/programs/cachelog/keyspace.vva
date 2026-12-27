@@ -86,6 +86,9 @@ impl Table {
         let mut candidate = self.clone();
         let mut ticket = request.ticket.clone();
         let mut result = Vec::new();
+        if request.batch {
+            result.extend_from_slice(format!("*{}\r\n", request.changes.len()).as_bytes());
+        }
         for mutation in &request.changes {
             let change = mutation.borrow();
             let plan = candidate.prepare(&change)?;

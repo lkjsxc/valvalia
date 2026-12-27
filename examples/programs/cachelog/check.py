@@ -768,7 +768,12 @@ def mill(suite):
     exercise(suite)
 
 
-STAGES = [local, durable, checkpoints, catchup, traffic, retries, rotations, continuous, cuts, mill]
+def atomic(suite):
+    from atomic import atomic as exercise
+    exercise(suite)
+
+
+STAGES = [local, durable, checkpoints, catchup, traffic, retries, rotations, continuous, cuts, mill, atomic]
 
 
 def main():
