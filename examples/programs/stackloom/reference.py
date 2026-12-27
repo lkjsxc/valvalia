@@ -54,7 +54,10 @@ def evaluate(source):
     class Diagnostic(Exception):
         pass
 
-    env = ChainMap({"nil": None, "true": True, "false": False})
+    env = ChainMap({"nil": None, "true": True, "false": False,
+                    "len": lambda x: len(x.encode() if isinstance(x, str) else x),
+                    "push": lambda x, v: x.append(v) or x,
+                    "keys": lambda x: list(x), "str": show, "clock": lambda: 1729})
     output = []
 
     def expr(t):
@@ -71,8 +74,11 @@ def evaluate(source):
                 obj, key, value = map(expr, t.args)
                 obj[key] = value
                 return value
-            params, nodes, captured = expr(t.func)
+            fn = expr(t.func)
             args = [expr(x) for x in t.args]
+            if callable(fn):
+                return fn(*args)
+            params, nodes, captured = fn
             if len(args) != len(params):
                 raise Diagnostic(f"{line_no}:{offset+t.func.end_col_offset}: expected "
                                  f"{len(params)} arguments, got {len(args)}")

@@ -7,6 +7,7 @@ pub enum Value {
     Bool(bool),
     Nil,
     Ref(Handle),
+    Native(usize),
 }
 
 #[derive(Clone, Copy, PartialEq)]

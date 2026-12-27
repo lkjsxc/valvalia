@@ -1,4 +1,5 @@
 use crate::code::{Binary, Op, Program, Source, Value};
+use crate::native::{registry, Entry, Outcome};
 use crate::heap::{empty, Handle, Heap, Object};
 use crate::error::{Fault, Site};
 
@@ -21,6 +22,7 @@ fn equal(a: Value, b: Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => x == y,
         (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Native(x), Value::Native(y)) => x == y,
         (Value::Ref(x), Value::Ref(y)) => x == y,
         (Value::Nil, Value::Nil) => true,
         _ => false,
@@ -71,6 +73,7 @@ pub struct Open {
 }
 
 struct Machine {
+    natives: Vec<Entry>,
     heap: Heap,
     stress: bool,
     threshold: usize,
@@ -84,6 +87,7 @@ struct Machine {
 
 pub fn execute(p: &Program, stress: bool) -> Result<String, Fault> {
     let mut vm = Machine {
+        natives: registry(1729),
         heap: empty(),
         stress,
         threshold: 256,
@@ -94,6 +98,13 @@ pub fn execute(p: &Program, stress: bool) -> Result<String, Fault> {
         pc: 0,
         output: String::new(),
     };
+    for i in 0..p.names.len() {
+        for j in 0..vm.natives.len() {
+            if p.names[i] == vm.natives[j].name {
+                vm.globals[i] = Some(Value::Native(j));
+            }
+        }
+    }
     vm.run(p)?;
     Ok(vm.output)
 }
@@ -160,9 +171,26 @@ impl Machine {
         Ok(())
     }
 
+    fn native(&mut self, id: usize, base: usize, at: Site) -> Result<(), Fault> {
+        let entry = &self.natives[id];
+        let args = &self.stack[base..];
+        if args.len() != entry.arity {
+            return Err(at.error(&format!("expected {} arguments, got {}", entry.arity, args.len())));
+        }
+        let outcome = entry.body.invoke(&mut self.heap, args, at)?;
+        self.stack.truncate(base - 1);
+        let result = match outcome {
+            Outcome::Ready(v) => v,
+            Outcome::New(obj) => Value::Ref(self.allocate(obj)),
+        };
+        self.stack.push(result);
+        Ok(())
+    }
+
     fn call(&mut self, p: &Program, argc: usize, at: Site) -> Result<(), Fault> {
         let base = self.stack.len() - argc;
         let closure = match self.stack[base - 1] {
+            Value::Native(id) => return self.native(id, base, at),
             Value::Ref(h) => h,
             _ => return Err(at.error("not callable")),
         };

@@ -1,0 +1,105 @@
+use crate::code::Value;
+use crate::error::{Fault, Site};
+use crate::heap::{Heap, Object};
+use crate::items::handle;
+
+// A native may request an allocation, but only the machine inserts objects.
+// This keeps the collector's allocation safe point in one place.
+pub enum Outcome {
+    Ready(Value),
+    New(Object),
+}
+
+pub trait Native {
+    fn invoke(&self, heap: &mut Heap, args: &[Value], at: Site) -> Result<Outcome, Fault>;
+}
+
+pub struct Entry {
+    pub name: String,
+    pub arity: usize,
+    pub body: Box<dyn Native>,
+}
+
+struct Length {}
+struct Push {}
+struct Keys {}
+struct Stringify {}
+struct ClockStub {
+    read: Box<dyn Fn() -> i64>,
+}
+
+impl Native for Length {
+    fn invoke(&self, heap: &mut Heap, args: &[Value], at: Site) -> Result<Outcome, Fault> {
+        let h = handle(args[0], at)?;
+        let len = match heap.get(h, at)? {
+            Object::List(v) => v.len(),
+            Object::Map(v) => v.len(),
+            Object::Text(s) => s.len(),
+            _ => return Err(at.error("expected collection")),
+        };
+        Ok(Outcome::Ready(Value::Number(len as i64)))
+    }
+}
+
+impl Native for Push {
+    fn invoke(&self, heap: &mut Heap, args: &[Value], at: Site) -> Result<Outcome, Fault> {
+        let h = handle(args[0], at)?;
+        match heap.get_mut(h, at)? {
+            Object::List(v) => {
+                v.push(args[1]);
+                Ok(Outcome::Ready(args[0]))
+            }
+            _ => Err(at.error("expected list")),
+        }
+    }
+}
+
+impl Native for Keys {
+    fn invoke(&self, heap: &mut Heap, args: &[Value], at: Site) -> Result<Outcome, Fault> {
+        let h = handle(args[0], at)?;
+        match heap.get(h, at)? {
+            Object::Map(pairs) => {
+                let mut keys = Vec::new();
+                for pair in pairs {
+                    keys.push(Value::Ref(pair.0));
+                }
+                Ok(Outcome::New(Object::List(keys)))
+            }
+            _ => Err(at.error("expected map")),
+        }
+    }
+}
+
+impl Native for Stringify {
+    fn invoke(&self, heap: &mut Heap, args: &[Value], at: Site) -> Result<Outcome, Fault> {
+        let s = heap.display(args[0], at)?;
+        Ok(Outcome::New(Object::Text(s)))
+    }
+}
+
+impl Native for ClockStub {
+    fn invoke(&self, heap: &mut Heap, args: &[Value], at: Site) -> Result<Outcome, Fault> {
+        Ok(Outcome::Ready(Value::Number((self.read)())))
+    }
+}
+
+pub fn registry(epoch: i64) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    entries.push(Entry {
+        name: "len".to_string(), arity: 1, body: Box::new(Length {}),
+    });
+    entries.push(Entry {
+        name: "push".to_string(), arity: 2, body: Box::new(Push {}),
+    });
+    entries.push(Entry {
+        name: "keys".to_string(), arity: 1, body: Box::new(Keys {}),
+    });
+    entries.push(Entry {
+        name: "str".to_string(), arity: 1, body: Box::new(Stringify {}),
+    });
+    let clock = ClockStub { read: Box::new(move || epoch) };
+    entries.push(Entry {
+        name: "clock".to_string(), arity: 0, body: Box::new(clock),
+    });
+    entries
+}

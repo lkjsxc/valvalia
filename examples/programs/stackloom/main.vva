@@ -5,6 +5,7 @@ mod compile;
 mod machine;
 mod heap;
 mod items;
+mod native;
 mod collect;
 
 fn run(source: &str, stress: bool) -> Result<String, error::Fault> {

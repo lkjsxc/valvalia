@@ -28,6 +28,7 @@ impl Heap {
         Ok(match v {
             Value::Number(n) => n.to_string(),
             Value::Bool(b) => b.to_string(),
+            Value::Native(_) => "<native>".to_string(),
             Value::Nil => "nil".to_string(),
             Value::Ref(h) => match self.get(h, at)? {
                 Object::Text(s) => s.clone(),
