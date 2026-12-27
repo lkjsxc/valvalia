@@ -49,9 +49,14 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     let mut trace = explain::start(manifest.dry);
     for &id in &graph.order {
         let node = &graph.nodes[id];
-        let parts = collect(node, src, &mut sources, &staged)?;
+        let (parts, dependencies) = if node.spec.kind == 4 {
+            let expanded = crate::expansion::expand(src, &mut sources, node.inputs[0].identity, node.spec.line)?;
+            (vec![expanded.bytes], expanded.dependencies)
+        } else {
+            (collect(node, src, &mut sources, &staged)?, Vec::new())
+        };
         let job = Local { spec: node.spec, parts: &parts };
-        let key = record::key(&job);
+        let key = record::key(&job, dependencies);
         let bytes = match cache::lookup(work, current, node.spec, &key) {
             Ok(result) => {
                 trace.decision(node.spec.name.as_str(), "exact");

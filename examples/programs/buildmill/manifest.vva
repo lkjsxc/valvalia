@@ -64,6 +64,7 @@ fn declaration(row: &str, line: usize) -> Result<Target, Syntax> {
         Some("copy") => 1u8,
         Some("join") => 2u8,
         Some("archive") => 3u8,
+        Some("expand") => 4u8,
         _ => return Err(syntax("recipe", line)),
     };
     let raw = words.next().ok_or(syntax("option", line))?;
@@ -73,13 +74,14 @@ fn declaration(row: &str, line: usize) -> Result<Target, Syntax> {
     for word in words {
         if inputs.len() == 64 { return Err(syntax("arity", line)); }
         if word.starts_with("@") {
+            if kind == 4 { return Err(syntax("fragment", line)); }
             if !component(&word[1..]) { return Err(syntax("reference", line)); }
         } else if !relative(word) {
             return Err(syntax("path", line));
         }
         inputs.push(word.to_string());
     }
-    if inputs.is_empty() || (kind == 1 && inputs.len() != 1) {
+    if inputs.is_empty() || ((kind == 1 || kind == 4) && inputs.len() != 1) {
         return Err(syntax("arity", line));
     }
     Ok(Target {

@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 2
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 2
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 3
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 3
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -40,8 +40,8 @@ the old slot. No power-loss durability or concurrent tree changes are assumed.
 ## Reuse
 
 Each slot also has a cache directory named `cache1` or `cache2` with a record
-per selected target, keyed by name. MILL01 and a one-byte recipe code precede
-four fields (output basename, separator, ordered inputs, result). A field is a
+per selected target, keyed by name. MILL02 and a one-byte recipe code precede
+five fields (output basename, separator, ordered inputs, dependencies, result). A field is a
 little-endian u32 length followed by bytes. The inputs field contains a u32
 count then pairs of identity and content fields. Read at most 128 KiB per record.
 Use an exclusively owned work root. Exact comparison detects stale artifacts,
@@ -50,8 +50,26 @@ someone who can rewrite private state.
 
 Decisions appear in build order. A hit requires exact equality, including the
 actual output. Miss reasons are cold (no generation), absent (unreadable
-record), damaged (framing/version), recipe, output, options, inputs or artifact.
+record), damaged (framing/version), recipe, output, options, dependencies, inputs or artifact.
 A complete hit with the same file set leaves the selector unchanged.
 A subset goal publishes only its selected closure, even when it all hits.
 The check makes a scratch copy and sorts just the input pairs in its key.
 The same clean builder must then catch the erroneous hit after reversing a join.
+
+## Discovery
+
+The [include fixture](fixtures/includes) uses `expand -` with one source.
+Replace an entire `!include PATH` line including its LF or CRLF with the
+recursively expanded bytes of PATH. The directive also works at EOF.
+The spelling requires one ASCII space, no indentation or trailing spaces.
+Bare `!include` is an error. Other lines pass through verbatim. Paths use
+the source grant root even in nested files. Count the root in the limits of
+16 active files and 256 visits per expansion. Active repeats are cycles.
+The 16 KiB output bound applies during expansion. Each distinct file is
+read once per invocation and shared by all jobs.
+
+The dependencies field for expansion is a sequence of path and raw content
+field pairs in first-visit order. Rediscovering it from scratch drops removed
+edges. A switch between equal fragments reruns the expansion but can leave a
+downstream recipe eligible for reuse. Other recipes have an empty dependencies
+field. A failed expansion never reaches publication.

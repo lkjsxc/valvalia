@@ -31,6 +31,16 @@ def snapshot(root):
             for p in root.rglob("*")}
 
 
+def expand(path, files):
+    data = bytearray()
+    for line in files[path].splitlines(keepends=True):
+        if line.startswith(b"!include "):
+            data.extend(expand(line[9:].rstrip(b"\r\n").decode(), files))
+        else:
+            data.extend(line)
+    return bytes(data)
+
+
 def clean(manifest, files):
     header, *rows = manifest.splitlines()
     goal = header.split()[1]
@@ -59,6 +69,8 @@ def clean(manifest, files):
         parts = [results[x[1:]] if x.startswith("@") else files[x] for x in inputs]
         if kind == "archive":
             data = b"".join(len(x).to_bytes(2, "little") + x for x in parts)
+        elif kind == "expand":
+            data = expand(inputs[0], files)
         elif kind == "join":
             data = (b"" if option == "-" else bytes.fromhex(option)).join(parts)
         else:
@@ -193,6 +205,48 @@ class Suite:
         self.run(options.replace("title.txt", "other").replace("build bundle", "build title"),
                  reasons=dict(title="output"))
 
+    def fragments(self):
+        self.reset()
+        manifest = (HERE / "fixtures/includes").read_text()
+        hits = dict(page="exact", greeting="exact", help="exact")
+        changed = dict(hits, page="dependencies", help="inputs")
+        self.run(manifest)
+        self.put("detail", b"new text\n")
+        self.run(manifest, reasons=changed)
+        self.put("nested/same", b"new text\n")
+        self.put("section", b"!include nested/same\r\n")
+        self.run(manifest, reasons=dict(hits, page="dependencies"))
+        (self.src / "detail").unlink()
+        self.run(manifest, reasons=hits, publish=False)
+        self.put("nested/same", b"more")
+        self.run(manifest, reasons=changed)
+        self.put("nested/same", b"!include page")
+        self.run(manifest, error="include-cycle 2")
+        self.put("nested/same", b"!include ../escape\n")
+        self.run(manifest, error="include-path 2")
+        self.put("nested/same", b"!include absent\n")
+        self.run(manifest, error="open 2")
+        self.put("nested/same", b"more")
+        self.run(manifest, reasons=hits, publish=False)
+        incremental = snapshot(self.active("files"))
+        self.reset()
+        self.run(manifest)
+        assert incremental == snapshot(self.active("files"))
+        self.put("section", b"!include big\n" * 9)
+        self.put("big", b"a" * 2048)
+        self.run(manifest, error="expansion-size 2")
+        self.put("section", b"!include empty-group\n" * 17)
+        self.put("empty-group", b"!include zero\n" * 16)
+        self.put("zero", b"")
+        self.run(manifest, error="include-count 2")
+        self.put("section", b"!include f0\n")
+        for i in range(15):
+            self.put(f"f{i}", f"!include f{i+1}\n".encode())
+        self.run(manifest, error="include-depth 2")
+        self.put("section", b"x!include absent\n!include zero\nending")
+        self.run(manifest, reasons=changed)
+        self.run("build *\nx x expand - @x\n", error="fragment 1")
+
     def order_witness(self):
         self.reset()
         self.put("a", b"A")
@@ -235,9 +289,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=[1, 2])
+    parser.add_argument("--through", required=True, type=int, choices=[1, 2, 3])
     args = parser.parse_args()
-    expected = {1: 16, 2: 34}[args.through]
+    expected = {1: 16, 2: 34, 3: 49}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -248,6 +302,8 @@ def main():
             if args.through >= 2:
                 suite.history()
                 suite.mutation()
+            if args.through >= 3:
+                suite.fragments()
             assert suite.count == expected
         except Exception as error:
             count = suite.count if suite else 0
