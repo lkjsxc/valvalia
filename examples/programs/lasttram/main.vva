@@ -1,0 +1,116 @@
+mod minute;
+mod table;
+mod schedule;
+mod parse;
+mod route;
+mod search;
+mod disruption;
+
+use minute::Fault;
+use table::Table;
+use schedule::{Baseline, Changes, Schedule};
+use parse::{Command, Query};
+use route::Route;
+
+const MAX_COMMANDS: usize = 32;
+
+struct Answer {
+    query: Query,
+    route: Option<Route>,
+}
+
+struct Session {
+    table: Table,
+    changes: Changes,
+    updated: bool,
+    last: Option<Answer>,
+    commands: usize,
+    invalid: bool,
+}
+
+impl Session {
+    fn new() -> Self {
+        Self {
+            table: Table::new(),
+            changes: Changes::new(),
+            updated: false,
+            last: None,
+            commands: 0,
+            invalid: false,
+        }
+    }
+
+    fn execute(&mut self, fields: &[&str]) -> Result<String, Fault> {
+        if self.commands == 0 && (fields[0] == "stop" || fields[0] == "trip") {
+            if let Err(e) = parse::define(&mut self.table, fields) {
+                self.invalid = true;
+                return Err(e);
+            }
+            return Ok(String::new());
+        }
+        if self.commands == MAX_COMMANDS {
+            self.invalid = true;
+            return Err(Fault::Limit);
+        }
+        self.commands += 1;
+        match parse::command(&self.table, fields)? {
+            Command::Ask(q) => {
+                let (answer, text) = if self.updated {
+                    ask(&self.table, &self.changes, q)?
+                } else {
+                    ask(&self.table, &Baseline {}, q)?
+                };
+                self.last = Some(answer);
+                Ok(text)
+            }
+            Command::Edit(trip, delay) => {
+                self.changes.apply(&self.table, trip, delay)?;
+                self.updated = true;
+                let old = match &self.last {
+                    Some(a) => a,
+                    None => return Ok(String::from("updated\n")),
+                };
+                let q = old.query;
+                let mut text = disruption::inspect(&self.table, &self.changes, q, &old.route);
+                let (answer, fresh) = ask(&self.table, &self.changes, q)?;
+                text.push_str(&fresh);
+                self.last = Some(answer);
+                Ok(text)
+            }
+        }
+    }
+}
+
+fn ask<S: Schedule>(table: &Table, view: &S, query: Query) -> Result<(Answer, String), Fault> {
+    let route = search::plan(table, view, query)?;
+    let text = disruption::describe(table, view, query, &route);
+    Ok((Answer { query, route }, text))
+}
+
+fn run(text: &str, out: &mut Stdout) {
+    let mut session = Session::new();
+    for row in text.lines() {
+        let fields: Vec<&str> = row.split_whitespace().collect();
+        if fields.is_empty() {
+            continue;
+        }
+        if fields.len() == 1 && fields[0] == "end" {
+            session = Session::new();
+        } else if !session.invalid {
+            match session.execute(&fields) {
+                Ok(result) => out.write(result.as_bytes()),
+                Err(e) => out.write(format!("error {}\n", e.code()).as_bytes()),
+            }
+        }
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    match input.read_to_end() {
+        Ok(bytes) => match std::str::from_utf8(&bytes) {
+            Ok(text) => run(text, &mut out),
+            Err(_) => out.write(b"error encoding\n"),
+        },
+        Err(_) => out.write(b"error input\n"),
+    }
+}

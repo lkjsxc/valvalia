@@ -1,0 +1,13 @@
+stop Pier 10
+stop Loop 2
+stop Hill 0
+trip Owl Pier 1430 1435 Loop 1440 1441
+trip Star Loop 1443 1443 Hill 1450 1450
+trip Moon Pier 1436 1436 Loop 1446 1446 Hill 1456 1457
+query Pier Hill 1434
+delay Owl 1
+delay Owl 1
+cancel Moon
+delay Star 1
+delay Star 2879
+query Pier Hill 1434

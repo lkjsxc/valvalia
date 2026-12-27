@@ -1,0 +1,65 @@
+use crate::parse::Query;
+use crate::route::{Leg, Route};
+use crate::schedule::Schedule;
+use crate::table::Table;
+
+struct Times {
+    depart: usize,
+    arrive: usize,
+}
+
+fn times<S: Schedule>(table: &Table, view: &S, leg: Leg) -> Option<Times> {
+    let offset = view.shift(leg.trip)?;
+    let calls = &table.trips[leg.trip].calls;
+    Some(Times {
+        depart: calls[leg.board].departure.read() + offset,
+        arrive: calls[leg.alight].arrival.read() + offset,
+    })
+}
+
+// Check the last answer in passenger order. The old route contains
+// indices only, so even the incoming arrival uses the new schedule.
+pub fn inspect<S: Schedule>(table: &Table, view: &S, q: Query, route: &Option<Route>) -> String {
+    let path = match route {
+        Some(r) => r,
+        None => return String::from("old none\n"),
+    };
+    let mut arrival = q.ready.read();
+    for (i, leg) in path.legs.iter().enumerate() {
+        let trip = table.trip_name(leg.trip);
+        let clock = match times(table, view, *leg) {
+            Some(t) => t,
+            None => return format!("old cancelled {i} {trip}\n"),
+        };
+        let stop = table.trips[leg.trip].calls[leg.board].stop;
+        let required = if i == 0 { arrival } else { arrival + table.stops[stop].transfer.read() };
+        if required > clock.depart {
+            let missing = required - clock.depart;
+            return format!("old missed {i} {trip} {missing}\n");
+        }
+        arrival = clock.arrive;
+    }
+    format!("old valid {arrival}\n")
+}
+
+pub fn describe<S: Schedule>(table: &Table, view: &S, q: Query, route: &Option<Route>) -> String {
+    let path = match route {
+        Some(r) => r,
+        None => return String::from("unreachable\n"),
+    };
+    let mut arrival = q.ready.read();
+    let mut waiting = 0usize;
+    let mut detail = String::new();
+    for leg in &path.legs {
+        let clock = times(table, view, *leg).unwrap();
+        let wait = clock.depart - arrival;
+        let name = table.trip_name(leg.trip);
+        detail.push_str(&format!("leg {} {} {} {} {} {}\n",
+            name, leg.board, leg.alight, clock.depart, clock.arrive, wait));
+        waiting += wait;
+        arrival = clock.arrive;
+    }
+    let count = path.legs.len();
+    let transfers = count.saturating_sub(1);
+    format!("route {arrival} {count} {transfers} {waiting}\n{detail}")
+}

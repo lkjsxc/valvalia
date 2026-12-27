@@ -1,0 +1,47 @@
+use crate::minute::{Fault, Minute, LAST};
+use crate::table::{Table, MAX_TRIPS};
+
+// None removes every departure of this trip.
+pub trait Schedule {
+    fn shift(&self, trip: usize) -> Option<usize>;
+}
+
+pub struct Baseline {}
+
+impl Schedule for Baseline {
+    fn shift(&self, trip: usize) -> Option<usize> { Some(0) }
+}
+
+pub struct Changes {
+    shifts: [Option<usize>; MAX_TRIPS],
+}
+
+impl Schedule for Changes {
+    fn shift(&self, trip: usize) -> Option<usize> { self.shifts[trip] }
+}
+
+impl Changes {
+    pub fn new() -> Self {
+        Self { shifts: [Some(0usize); MAX_TRIPS] }
+    }
+
+    pub fn apply(&mut self, table: &Table, trip: usize, delay: Option<Minute>)
+        -> Result<(), Fault>
+    {
+        let old = self.shifts[trip].ok_or(Fault::Cancelled)?;
+        let next = match delay {
+            None => None,
+            Some(delta) => {
+                let offset = old + delta.read();
+                let last = table.trips[trip].calls.last().unwrap().departure.read();
+                // A trip's final departure bounds all its times, including dwell.
+                if last + offset > LAST {
+                    return Err(Fault::Time);
+                }
+                Some(offset)
+            }
+        };
+        self.shifts[trip] = next;
+        Ok(())
+    }
+}
