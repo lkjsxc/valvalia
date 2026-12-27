@@ -2259,6 +2259,56 @@ def live_keys(run):
             yield ("gray" if count == 1 else "rgb") + str(depth)
 
 
+def retry_exports(run):
+    args = ["export", "a", 4, 256, 256, "crop", 0, 0, 1, 1]
+    with stage_fixture(run) as (cmd, work):
+        keyed, _ = key_image(1, 2)
+        rgb, _ = key_image(3, 16)
+        for label, png, why in [
+                ("gray", source(1, 1, 0, 2, b"\0\0", chunk(b"tRNS", b"\0\4")), "trns.range 41"),
+                ("rgb", source(1, 1, 2, 8, bytes(4), chunk(b"tRNS", bytes(4)+b"\1\0")), "trns.range 45"),
+                ("packed", keyed, "packed.format 24"),
+                ("trailer", rgb[:-1]+bytes([rgb[-1]^1]), f"chunk.crc {len(rgb)-4}")]:
+            staged(cmd, args[:5]+["packed"]+args[6:] if label == "packed" else args, png, why)
+            assert not list(work.iterdir())
+            yield label
+
+        values = [i % 3 for i in range(15)]
+        png = indexed_input(5, 3, values)
+        def check(data, box):
+            assert [t for _, t, _ in unpack(data)] == [b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND"]
+            with Image.open(io.BytesIO(png)) as src, Image.open(io.BytesIO(data)) as dest:
+                crop = src.crop(box)
+                assert dest.mode == "P" and dest.size == crop.size
+                assert dest.tobytes() == crop.tobytes()
+                assert dest.convert("RGBA").tobytes() == crop.convert("RGBA").tobytes()
+        first = work/"image.png"
+        staged(cmd, [*args[:5], "indices", 0, 0, 1, 1], png)
+        original, inode = first.read_bytes(), first.stat().st_ino
+        check(original, (0, 0, 1, 1))
+        yield "first"
+        anchor = 'if let Err(errno) = root.rename_new(name, "image.png")'
+        barrier = ('root.create_private(&format!("{}.ready", name)).unwrap();\n'
+                   '    root.open_regular("gate").unwrap().lock_wait().unwrap();\n    ')
+        selection = ["indices", "2", "1", "3", "2"]
+        with stage_fixture(run, ("spool.vva", anchor, barrier+anchor)) as (paused, other):
+            export_barrier(paused, other, [("b", png)], True, selection)
+            pending = (other/"b.part").read_bytes()
+            assert not (other/"image.png").exists()
+            check(pending, (2, 1, 5, 3))
+            yield "interrupted"
+            with stage_fixture(run) as (retry, new):
+                request = ["export", "b", 5, len(pending), len(pending), *selection]
+                staged(retry, request, png[:-1]+bytes([png[-1]^1]), f"chunk.crc {len(png)-4}")
+                assert not list(new.iterdir())
+                yield "corrupt"
+                staged(retry, request, png)
+                assert (new/"image.png").read_bytes() == pending
+                assert first.read_bytes() == original and first.stat().st_ino == inode
+                assert (other/"b.part").read_bytes() == pending
+                yield "retry"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2308,7 +2358,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (slot_names, 3),
           (retained_gray, 4),
           (cleanup_sync, 2),
-          (live_keys, 5)]
+          (live_keys, 5),
+          (retry_exports, 8)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

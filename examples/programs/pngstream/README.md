@@ -504,3 +504,12 @@ Adam7 reads and verify staged exports with the same compiler as above.
 ~~~sh
 nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --stage 42 --controls
 ~~~
+
+Stage 43 reports trns.range at the offending channel before staging.
+A bad final CRC still prevents publication after the last selected row.
+For two independent files run export twice on the same input with separate
+root grants, selections and budgets. A completed first export stays in
+place while the second is retried under a fresh root. The test kills the
+second process at the pre-rename barrier and compares the complete pending
+bytes to the retry. The abandoned private slot needs cleanup at the old
+root after its writer exits. This tests process interruption only.

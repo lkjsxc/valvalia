@@ -405,3 +405,11 @@ live_keys gray8
 live_keys gray16
 live_keys rgb8
 live_keys rgb16
+retry_exports gray
+retry_exports rgb
+retry_exports packed
+retry_exports trailer
+retry_exports first
+retry_exports interrupted
+retry_exports corrupt
+retry_exports retry
