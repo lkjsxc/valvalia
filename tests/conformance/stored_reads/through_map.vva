@@ -1,0 +1,35 @@
+// expect: value 3820
+// witness: {}
+// A record that a map or a plain struct names by reference: the copy outlives
+// the container and the record. In a loop the first read may find nothing yet.
+use std::collections::BTreeMap;
+struct Row<'a> { label: &'a str, note: Option<&'a str> }
+struct Card<'b, 'a> { row: &'b Row<'a> }
+fn size(note: Option<&str>) -> usize { match note { Some(text) => text.len(), None => 9 } }
+pub fn probe() -> usize {
+    let mut text = String::from("oak");
+    let mut total = 0;
+    {
+        let mut one = None;
+        let mut two = None;
+        {
+            let row = Row { label: "maple", note: Some(&text) };
+            let mut rows: BTreeMap<usize, &Row> = BTreeMap::new();
+            for turn in 0..3usize {
+                if let Some(found) = rows.get(&1) { one = found.note; total += found.label.len(); }
+                if turn == 0 { rows.insert(1, &row); }
+            }
+            let card = Card { row: &row };
+            let cards = vec![&card];
+            for held in &cards { two = held.row.note; }
+            let mut plain: Vec<&Row> = Vec::new();
+            for turn in 0..3usize {
+                if let Some(found) = plain.get(0) { let label = found.label; total += label.len(); }
+                if turn == 0 { plain.push(&row); }
+            }
+        }
+        total += size(one) * 1000 + size(two) * 200;
+    }
+    text.push('s');
+    total + 200
+}

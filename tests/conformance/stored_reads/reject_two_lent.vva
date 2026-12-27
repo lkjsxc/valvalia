@@ -1,0 +1,15 @@
+// expect: reject E_BORROW 13
+// witness: {"rustCode":"E0502"}
+// The same through get(), stored on a later turn of a loop than the read.
+struct Row<'a> { note: Option<&'a str> }
+fn size(note: Option<&str>) -> usize { match note { Some(text) => text.len(), None => 9 } }
+pub fn probe() -> usize {
+    let mut text = String::from("oak");
+    let mut last = None;
+    { let row = Row { note: Some(&text) }; let mut rows: Vec<&Row> = Vec::new();
+      for turn in 0..3usize {
+        if let Some(one) = rows.get(0) { last = one.note; }
+        if turn == 0 { rows.push(&row); } } }
+    text.push('s');
+    size(last)
+}
