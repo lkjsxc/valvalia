@@ -1,0 +1,11 @@
+//! A sorted run is identified by its first source ordinal.
+pub struct Invalid {
+    pub first: usize,
+    pub index: usize,
+}
+
+pub fn decode(pair: [u8; 2], first: usize, end: usize, index: usize) -> Result<usize, Invalid> {
+    let id = u16::from_le_bytes(pair) as usize;
+    if id < first || id >= end { return Err(Invalid { first, index }); }
+    Ok(id)
+}

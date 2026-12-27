@@ -131,6 +131,7 @@ pub fn populate(root: &mut ReadDirectory, large: bool, tables: &mut [Table], kin
         };
         let limit = if large { 131072usize } else { 65536usize };
         let mut reader = csv::reader(if large { 512 } else { 128 });
+        reader.source = at;
         let mut size = 0usize;
         let mut chunk = [0u8; 4096];
         loop {

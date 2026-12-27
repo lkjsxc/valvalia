@@ -92,7 +92,15 @@ pub fn run<S: order::Sorter>(sorter: &mut S, mut tables: ReadDirectory, mut inpu
     for line in commands.lines() {
         match request(sorter, &mut tables, line, &mut cache) {
             Ok(s) => { out.write(s.as_bytes()); }
-            Err(err) => report(&mut out, err),
+            Err(err) => {
+                if line.split('\t').nth(1).unwrap_or("").starts_with("page-") {
+                    if let Some((run, ordinal)) = err.location {
+                        out.write(format!("!\t{}\t{}\trun={}\tordinal={}\n", err.op, err.at, run, ordinal).as_bytes());
+                        continue;
+                    }
+                }
+                report(&mut out, err);
+            }
         }
     }
 }

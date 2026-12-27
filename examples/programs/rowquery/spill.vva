@@ -28,6 +28,7 @@ mod explain;
 mod session;
 mod cursor;
 mod cache;
+mod ordinal;
 mod runs;
 mod partition;
 

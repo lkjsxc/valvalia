@@ -126,3 +126,33 @@ def lazy(here, s, engine, command, emit, wire):
         assert cols == ["id", "score"] and meta["runs"] == "2"
         assert rows == [(wire(i), wire(k)) for k, i in trace[cut:cut+2]]
     print("complete 3/3 lazy pages, equal heads 0 then 2, exhausted tail")
+
+
+def late(here, s, engine, command, emit, wire):
+    from advanced import publish
+    catalog = s.root / "damage"
+    catalog.mkdir()
+    s.dataset("healthy", T=("id:i64", [(i,) for i in range(6)]))
+    for label in ("clean", "bad"):
+        shutil.copytree(s.root / "healthy", catalog / label)
+    (catalog / "bad/T.csv").write_bytes(b"0\n1\n2\n3\n4\nx\n")
+    line = "@damage\tpage-scan\tselect id from T order by id limit 1"
+    program = emit(here / "spill.vva", s.root / "correct.vvair")
+    publish(catalog, "bad")
+    assert invoke(command, program, engine, s.root, [line], 3) == "!\tinteger\t10\trun=0\tordinal=5\n"
+    publish(catalog, "clean")
+    [(_, rows, meta)] = frames(invoke(command, program, engine, s.root, [line], 3))
+    assert rows == [("i0",)] and meta["next"].startswith("+0:")
+    scratch = s.root / "damaged"
+    scratch.mkdir()
+    for src in here.glob("*.vva"):
+        shutil.copy(src, scratch)
+    path = scratch / "runs.vva"
+    code = path.read_text()
+    mark = "if file.write_all(&bytes)"
+    assert code.count(mark) == 1
+    path.write_text(code.replace(mark, "if first == 3 { bytes[4] = 255; }\n    "+mark))
+    broken = emit(scratch / "spill.vva", s.root / "damaged.vvair")
+    result = invoke(command, broken, engine, s.root, [line], 3)
+    assert result == "!\tordinal\t10\trun=3\tordinal=2\n", result
+    print("complete 2/2 late errors without cursors plus clean first page")

@@ -68,7 +68,22 @@ fn decode(input: &str, columns: &[Column]) -> Result<Vec<Cell>, Error> {
 
 // Framing needs only quote parity. Doubled quotes toggle twice. Keep raw
 // bytes until the record closes, so a split inside UTF-8 needs no repair.
+pub struct RecordError {
+    cause: Error,
+    source: usize,
+    ordinal: usize,
+}
+
+impl From<RecordError> for Error {
+    fn from(bad: RecordError) -> Error {
+        let mut error = bad.cause;
+        error.location = Some((bad.source, bad.ordinal));
+        error
+    }
+}
+
 pub struct Reader {
+    pub source: usize,
     start: usize,
     pending: Vec<u8>,
     quoted: bool,
@@ -77,7 +92,7 @@ pub struct Reader {
 }
 
 pub fn reader(limit: usize) -> Reader {
-    Reader { start: 0, pending: Vec::new(), quoted: false, limit, rows: Vec::new() }
+    Reader { source: 0, start: 0, pending: Vec::new(), quoted: false, limit, rows: Vec::new() }
 }
 
 impl Reader {
@@ -96,13 +111,19 @@ impl Reader {
         Ok(())
     }
 
-    pub fn feed(&mut self, bytes: &[u8], columns: &[Column]) -> Result<(), Error> {
+    fn checked(&mut self, columns: &[Column]) -> Result<(), RecordError> {
+        self.record(columns).map_err(|cause| RecordError {
+            cause, source: self.source, ordinal: self.rows.len(),
+        })
+    }
+
+    pub fn feed(&mut self, bytes: &[u8], columns: &[Column]) -> Result<(), RecordError> {
         let mut begin = 0usize;
         for i in 0..bytes.len() {
             if bytes[i] == b'"' { self.quoted = !self.quoted; }
             if !self.quoted && bytes[i] == b'\n' {
                 self.pending.extend_from_slice(&bytes[begin..i + 1]);
-                self.record(columns)?;
+                self.checked(columns)?;
                 begin = i + 1;
             }
         }
@@ -110,8 +131,8 @@ impl Reader {
         Ok(())
     }
 
-    pub fn finish(mut self, columns: &[Column]) -> Result<Vec<Vec<Cell>>, Error> {
-        if !self.pending.is_empty() { self.record(columns)?; }
+    pub fn finish(mut self, columns: &[Column]) -> Result<Vec<Vec<Cell>>, RecordError> {
+        if !self.pending.is_empty() { self.checked(columns)?; }
         Ok(self.rows)
     }
 }

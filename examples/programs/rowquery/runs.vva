@@ -20,6 +20,14 @@ struct Cursor {
     head: usize,
 }
 
+impl From<crate::ordinal::Invalid> for Error {
+    fn from(bad: crate::ordinal::Invalid) -> Error {
+        let mut error = fail("ordinal", bad.index * 2);
+        error.location = Some((bad.first, bad.index - bad.first));
+        error
+    }
+}
+
 fn advance(file: &mut File, run: &mut Cursor) -> Result<(), Error> {
     let pos = run.next * 2;
     if file.seek(pos as i64, 0).is_err() { return Err(fail("seek", pos)); }
@@ -32,9 +40,7 @@ fn advance(file: &mut File, run: &mut Cursor) -> Result<(), Error> {
             Err(_) => return Err(fail("scratch_read", pos + n)),
         }
     }
-    let id = u16::from_le_bytes(pair) as usize;
-    if id < run.first || id >= run.end { return Err(fail("ordinal", pos)); }
-    run.head = id;
+    run.head = crate::ordinal::decode(pair, run.first, run.end, run.next)?;
     run.next += 1;
     Ok(())
 }
@@ -272,6 +278,9 @@ impl Sorter for External {
         counts.spilled = rows.len() * 2;
         let mut reader = Reader { source: merge(file, cursors, rows, &plan.keys) };
         reader.skip_rows(plan.offset + counts.skip)?;
-        reader.read_page(plan.limit)
+        let page = reader.read_page(plan.limit)?;
+        // A late bad ordinal invalidates the whole answer, including its cursor.
+        while let Some(item) = reader.source.next() { item?; }
+        Ok(page)
     }
 }

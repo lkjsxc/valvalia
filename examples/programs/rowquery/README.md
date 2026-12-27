@@ -488,3 +488,10 @@ The external page reader stores a lazy merge iterator owning the final
 file and cursors. Within an invocation it suspends after skipping the
 prefix and resumes before collecting the page. Separate requests
 recreate the runs. Checkpoint 31 cuts between equal keys in two runs.
+
+Checkpoint 32 checks late CSV and spill errors after LIMIT 1. Page
+mode adds zero-based run and ordinal fields for record failures and
+invalid spill ordinals. CSV run means table index, spill run means
+the first source ordinal covered by that run. The ordinal is relative
+to the run. The external reader drains the remaining heads before it
+publishes a page. Failure produces only the error record.
