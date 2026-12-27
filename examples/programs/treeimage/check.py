@@ -272,6 +272,8 @@ class Suite:
             assert list(dest.iterdir()) == [dest / IMAGE], (command[:90], result.stdout[:120])
         else:
             assert prior == {p: p.read_bytes() for p in dest.iterdir()}
+        if expected is None:
+            return result.stdout
         assert result.stdout == expected, (command[:90], result.stdout[:150], expected[:150])
         self.results += 1
         return dest
@@ -624,10 +626,103 @@ class Suite:
         self.completed = 6
 
 
+    def stage7(self):
+        import io
+        import tarfile
+
+        def write(entries):
+            output = io.BytesIO()
+            with tarfile.open(fileobj=output, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+                for path, body in entries:
+                    info = tarfile.TarInfo(path)
+                    if isinstance(body, bytes):
+                        info.size = len(body)
+                        archive.addfile(info, io.BytesIO(body))
+                    else:
+                        if body is None:
+                            info.type = tarfile.DIRTYPE
+                        else:
+                            info.type = tarfile.LNKTYPE
+                            info.linkname = body
+                        archive.addfile(info)
+            return output.getvalue()
+
+        def read(blob, root):
+            assert len(blob) % 512 == 0 and blob[-1024:] == bytes(1024)
+            with tarfile.open(fileobj=io.BytesIO(blob), mode="r:", format=tarfile.USTAR_FORMAT) as tar:
+                groups = {}
+                seen = set()
+                for info in tar:
+                    name = info.name
+                    assert name not in seen
+                    seen.add(name)
+                    inode = root.paths[name]
+                    if not inode:
+                        assert info.isdir()
+                        continue
+                    if inode in groups:
+                        assert info.islnk() and info.linkname == groups[inode]
+                    else:
+                        assert info.isfile()
+                        groups[inode] = name
+                    assert tar.extractfile(info).read() == root.data[inode]
+                assert seen == set(root.paths)
+                self.results += len(seen)
+
+        def submit(data, expected, publish=False):
+            source = self.folder()
+            (source / "tree.tar").write_bytes(data)
+            return self.invoke(source, "untar", expected, publish)
+
+        items = [("d", None), ("d/empty", None), ("d/x", bytes(range(256)) * 2 + b"\0"),
+                 ("a", "d/x"), ("b", "a"), ("zero", b""), ("z", b"!")]
+        blob = write(items)
+        folder = submit(blob, b"ok 1\n", True)
+        model = Model({k: v for k, v in items if not isinstance(v, str)}, 2)
+        model.live.paths.update(a=1, b=1)
+        self.verify_roots(folder, model)
+        changed, newer = self.edit(folder, model, "snapshot export", "write a 2048 ff",
+                                   "unlink b", "mkdir e", "rename d e/d")
+        for label, root in newer.roots.items():
+            read(self.invoke(changed, "tar " + label, None), root)
+        self.invoke(changed, "tar absent", b"error unknown-root 0 0\n")
+
+        def change(offset, data, reseal=True):
+            altered = bytearray(blob)
+            altered[offset:offset + len(data)] = data
+            base = offset // 512 * 512
+            if reseal:
+                altered[base+148:base+156] = b" " * 8
+                total = sum(altered[base:base+512])
+                altered[base+148:base+156] = f"{total:06o}\0 ".encode()
+            return altered
+
+        last = 8 * 512
+        assert blob[last:last+2] == b"z\0"
+        for bad, reason in [
+                (write([("x", b""), ("x", b"")]), "exists 1"),
+                (write([("../a", b"")]), "path 1"),
+                (write([("/abs", b"")]), "path 1"),
+                (write([("a", "z"), ("z", b"x")]), "missing 1"),
+                (write([("x", None), ("z", "x")]), "directory 1"),
+                (write([(str(i), b"") for i in range(33)]), "files 32"),
+                (change(last, b"y", False), f"tar-checksum {last+148}"),
+                (change(last+156, b"2"), f"tar-type {last+156}"),
+                (change(last+124, b"8"), f"tar-number {last+124}"),
+                (change(last+124, b"77777777777"), f"tar-size {last+124}"),
+                (change(last+257, b"U"), f"tar-format {last+257}"),
+                (change(last+513, b"x", False), f"tar-padding {last+513}"),
+                (blob[:last+513], f"tar-short {last+512}"),
+                (blob[:last+1536], f"tar-end {last+1024}"),
+                (blob[:-1] + b"!", f"tar-padding {len(blob)-1}")]:
+            submit(bad, f"error {reason} 0\n".encode())
+        self.completed = 7
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 8), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

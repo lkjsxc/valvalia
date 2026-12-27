@@ -1,3 +1,4 @@
+mod archive;
 mod batch;
 mod claims;
 mod survey;
@@ -51,6 +52,16 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     if words.is_empty() {
         return Err(error("syntax", 0));
     }
+    if words[0] == "untar" && words.len() == 1 {
+        let mut file = io(source.open("tree.tar"), "open-tar")?;
+        let bytes = import::read_file(&mut file, archive::MAX)?;
+        let mut catalog = inodes::empty();
+        catalog.widen();
+        let mut store = blocks::open(&[]);
+        archive::unpack(&bytes, &mut catalog, &mut store)?;
+        publish::save(dest, &catalog, &store)?;
+        return Ok(b"ok 1\n".to_vec());
+    }
     if (words[0] == "pack" || words[0] == "pack2") && words.len() == 1 {
         let mut catalog = inodes::empty();
         if words[0] == "pack2" {
@@ -85,6 +96,9 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     }
     validation::check(&image.catalog, &store)?;
     validation::free_slots(&image.catalog, &store)?;
+    if words[0] == "tar" && words.len() == 2 {
+        return archive::pack(&image.catalog, &store, words[1]);
+    }
     if words[0] == "upgrade" && words.len() == 1 {
         if image.catalog.version != 1 {
             return Err(error("version", 4));

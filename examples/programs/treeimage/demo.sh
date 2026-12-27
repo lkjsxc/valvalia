@@ -6,9 +6,10 @@ work=$(mktemp -d target/treeimage-demo.XXXXXXXX)
 mkdir "$work/src" "$work/src/empty" "$work/v1" "$work/out"
 printf abc > "$work/src/a"
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" ir examples/programs/treeimage/main.vva -o "$work/demo.vvair"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" build "$work/demo.vvair" -o "$work/demo" \
+    --grant source=env:TREE_SOURCE --grant dest=env:TREE_DEST --grant input --grant out
 treeimage() {
-    nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$work/demo.vvair" \
-        --engine native --grant source="$1" --grant dest="$2" --grant input --grant out
+    TREE_SOURCE="$1" TREE_DEST="$2" nice -n 19 ionice -c 3 "$work/demo"
 }
 echo pack | treeimage "$work/src" "$work/v1"
 echo list | treeimage "$work/v1" "$work/out"
@@ -52,8 +53,14 @@ echo scan | treeimage "$work/fixed" "$work/out"
 test "$(echo owners 0 2 | treeimage "$work/v3" "$work/out")" = "0 1 before:1:0
 1 1 live:1:0"
 test "$(echo scan | treeimage "$work/fixed" "$work/out")" = "scan 1 1 2 1 1 1"
-printf '%s\n' "$work"
 mkdir "$work/wide" "$work/sparse"
 echo upgrade | treeimage "$work/v3" "$work/wide"
 printf 'edit\nwrite a 65280 5a\n' | treeimage "$work/wide" "$work/sparse"
 test "$(echo get d/b 65280 1 | treeimage "$work/sparse" "$work/out")" = Z
+mkdir "$work/exchange" "$work/imported"
+echo tar before | treeimage "$work/sparse" "$work/out" > "$work/exchange/tree.tar"
+echo untar | treeimage "$work/exchange" "$work/imported"
+echo get d/b | treeimage "$work/imported" "$work/out" > "$work/member"
+echo at before get a | treeimage "$work/sparse" "$work/out" > "$work/original"
+cmp "$work/member" "$work/original"
+printf '%s\n' "$work"

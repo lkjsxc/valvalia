@@ -1,8 +1,9 @@
 # Tree Image
 
-An offline tree archive with up to 320 pages of 256 bytes. Its format is
-specific to this example. Use disjoint directories, a stable source and an
-empty private destination. Start in the repository root with
+Tree Image stores named trees in a shared pool of 256-byte pages. Version 1
+has 128 slots. Version 2 has 8–320. For imports and exclusive exports, use
+disjoint directories, a stable source and an empty private destination.
+Start in the repository root with
 `VALVALIA_COMPILER` set to a valvalia binary. Run the shell blocks below
 in order in the same shell, or run the [demo](demo.sh) with
 `sh examples/programs/treeimage/demo.sh`.
@@ -13,29 +14,31 @@ work=$(mktemp -d target/treeimage-demo.XXXXXXXX)
 mkdir "$work/src" "$work/src/empty" "$work/v1" "$work/out"
 printf abc > "$work/src/a"
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" ir examples/programs/treeimage/main.vva -o "$work/demo.vvair"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" build "$work/demo.vvair" -o "$work/demo" \
+    --grant source=env:TREE_SOURCE --grant dest=env:TREE_DEST --grant input --grant out
 treeimage() {
-    nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$work/demo.vvair" \
-        --engine native --grant source="$1" --grant dest="$2" --grant input --grant out
+    TREE_SOURCE="$1" TREE_DEST="$2" nice -n 19 ionice -c 3 "$work/demo"
 }
 echo pack | treeimage "$work/src" "$work/v1"
 echo list | treeimage "$work/v1" "$work/out"
 echo get a | treeimage "$work/v1" "$work/out"
 ```
 
-The source grant is a ReadDirectory. Pack reads names in ASCII order,
+The source grant is a ReadDirectory. The destination is a Directory.
+Use `pack` for v1 or `pack2` for v2. Both read names in ASCII order,
 depth first, allocating one inode per regular file. Empty directories survive.
 The maximum is four components, 32 files, 96 entries including directories,
-and 32,768 bytes per file. Each component is 1–63 printable ASCII bytes
+and 32,768 bytes per v1 file or 81,920 per v2 file. Each component is 1–63 printable ASCII bytes
 excluding spaces, slash and the names `.` and `..`. File contents are arbitrary.
 The directory listing primitive materializes each directory before the
 entry cap can be checked. Use small source directories. Import discards host
 metadata and hard-link identity. Descendant symlinks and special files refuse.
 
-Other requests read `tree.img` from source. Stdin holds one UTF-8 request
+Queries and edits read `tree.img` from source. Stdin holds one UTF-8 request
 of up to 131,072 bytes. Stdout is the entire response. `check` validates,
 `list` returns directories and files with inode, length and link count.
 `get PATH [START COUNT]` writes raw bytes and `extents PATH [START COUNT]`
-reports logical byte offset, physical slot (255 for holes), and byte count.
+reports logical byte offset, physical slot (holes are 255 in v1 and 65535 in v2), and byte count.
 Requests past EOF fail. Errors are `error CODE POSITION LINE` on the same
 stream. A successful binary extract can look like an error. Check the image
 and path first. There is no exit-status grant. Positions are byte offsets
@@ -47,10 +50,10 @@ by 1–64 queries (check, list, get, extents, at, owners or roots). Success
 starts with the four bytes DATA, then the u32 little-endian length and
 exact bytes of each response in order. A failed batch returns only the error.
 
-Publication reopens the encoded bytes in memory before creating a private
+Exclusive publication reopens the encoded bytes in memory before creating a private
 exclusive file named `pending` under dest. It writes, syncs and renames
 without replacement to `tree.img`. Keep dest private and unused throughout.
-There is no crash recovery or directory durability guarantee.
+Exclusive exports have no crash recovery or directory durability guarantee.
 
 ## Edits
 
@@ -187,13 +190,13 @@ and map byte 114 selects slot 0. Pool byte 115 is the first byte of abc.
 
 The [driver](check.py) compares decoded records and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
-emitted valvalia IR under `target/treeimage` by compiler and source digest.
+emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Each compiler or engine invocation has a 90-second test deadline. Run one
-engine at a time. Use `--through N` to stop at any checkpoint from 1 to 6.
+engine at a time. Use `--through N` to stop at any checkpoint from 1 to 7.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 6
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 7
 done
 ```
 
@@ -224,3 +227,21 @@ bytes and append a final frame `read BYTES peak PAGES` with LF. The page
 count covers pool input buffers only. The test changes the data predicate
 for physical slot 255 in a scratch reader and requires 00 instead of 5a
 at offset 65,280 with unchanged slot 254 and hole responses.
+
+## Ustar
+
+`untar` reads `tree.tar` under source and writes a fresh v2 image to dest.
+`tar ROOT` writes a complete archive of the named tree to stdout. Regular
+files (type 0), earlier file links (1) and explicit directories (5) use
+printable Tree Image paths up to 100 bytes, without a prefix field.
+Directory names may have one trailing slash. Parents precede children.
+Export sorts by path and writes bytes only for the first name of an inode.
+Sparse files expand to bytes. Import allocates those zeros as data.
+
+The 196,608-byte archive limit includes 512-byte headers and zero padding.
+Require ustar with NUL and version 00, octal sizes with eleven digits and
+NUL, six checksum digits followed by NUL and space, zero-filled path fields
+after the name, no prefix or extension data, and two or more complete
+zero records at EOF. The sum treats its field as spaces. Ownership, modes
+and timestamps are ignored. Export uses mode 0755 for directories, 0644
+for files, uid, gid and timestamp zero. No paths are extracted on the host.
