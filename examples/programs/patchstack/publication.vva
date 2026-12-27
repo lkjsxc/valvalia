@@ -1,0 +1,70 @@
+use crate::error::{Fault, at};
+
+pub const LIMIT: usize = 33554432;
+
+pub fn load(root: &mut Directory) -> Result<Option<Vec<u8>>, Fault> {
+    let mut file = match root.open_regular("history") {
+        Ok(f) => f,
+        Err(2) => return Ok(None),
+        Err(e) => return Err(at("open", e as usize)),
+    };
+    let mut data = Vec::new();
+    let mut block = [0u8; 8192];
+    loop {
+        let used = file.read(&mut block)?;
+        if used == 0 {
+            return Ok(Some(data));
+        }
+        if data.len() + used > LIMIT {
+            return Err(at("store-size", data.len()));
+        }
+        data.extend_from_slice(&block[..used]);
+    }
+}
+
+linear struct Transaction {
+    image: Vec<u8>,
+}
+
+fn forward<T: ?Drop>(value: T) -> T {
+    value
+}
+
+impl Transaction {
+    fn new(image: Vec<u8>) -> Self {
+        Self { image }
+    }
+
+    fn cancel(self) {
+        let Transaction { image } = self;
+        drop(image);
+    }
+
+    fn publish(self, root: &mut Directory) -> Result<(), Fault> {
+        let Transaction { image } = self;
+        match root.remove("next") {
+            Ok(()) => {}
+            Err(2) => {}
+            Err(e) => return Err(at("cleanup", e as usize)),
+        }
+        let mut file = root.create_private("next")?;
+        file.write_all(&image)?;
+        file.sync()?;
+        drop(file);
+        root.rename("next", "history")?;
+        if let Err(e) = root.sync() {
+            return Err(at("uncertain", e as usize));
+        }
+        Ok(())
+    }
+}
+
+pub fn install(root: &mut Directory, image: Vec<u8>) -> Result<(), Fault> {
+    let size = image.len();
+    let tx = forward(Transaction::new(image));
+    if size > LIMIT {
+        tx.cancel();
+        return Err(at("store-size", size));
+    }
+    tx.publish(root)
+}

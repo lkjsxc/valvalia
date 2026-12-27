@@ -1,0 +1,68 @@
+use crate::error::{Fault, at};
+use crate::objects::{Entry, check, entry};
+use crate::revision::Pending;
+use crate::path;
+
+struct Walk {
+    files: Vec<Entry>,
+    left: usize,
+    visited: usize,
+}
+
+fn read(file: &mut ReadFile, left: usize) -> Result<Vec<u8>, Fault> {
+    let mut data = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let space = block.len().min(left + 1 - data.len());
+        let n = file.read(&mut block[..space])?;
+        if n == 0 {
+            return Ok(data);
+        }
+        if data.len() + n > left {
+            return Err(at("size", data.len() + n));
+        }
+        data.extend_from_slice(&block[..n]);
+    }
+}
+
+fn descend(dir: &mut ReadDirectory, prefix: &str, depth: usize, walk: &mut Walk)
+    -> Result<(), Fault> {
+    let names = dir.list()?;
+    if names.len() > 128 - walk.visited {
+        return Err(at("entries", walk.visited));
+    }
+    walk.visited += names.len();
+    for raw in names {
+        if !path::component(&raw) {
+            return Err(at("path", depth));
+        }
+        let name = String::from_utf8(raw).unwrap();
+        let path = format!("{prefix}{name}");
+        match dir.open_directory(&name) {
+            Ok(mut child) => {
+                if depth >= 4 {
+                    return Err(at("depth", depth));
+                }
+                descend(&mut child, &format!("{path}/"), depth + 1, walk)?;
+            }
+            Err(_) => {
+                if walk.files.len() >= 32 {
+                    return Err(at("files", 33));
+                }
+                let mut file = dir.open(&name)?;
+                let bytes = read(&mut file, walk.left)?;
+                walk.left -= bytes.len();
+                walk.files.push(entry(path, bytes));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn scan(source: &mut ReadDirectory) -> Result<Pending, Fault> {
+    let mut walk = Walk { files: Vec::new(), left: 65536, visited: 0 };
+    descend(source, "", 1, &mut walk)?;
+    walk.files.sort_by(|a, b| a.name.cmp(&b.name));
+    check(&walk.files)?;
+    Ok(Pending { files: walk.files })
+}

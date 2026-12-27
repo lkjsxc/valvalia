@@ -1,0 +1,35 @@
+use crate::objects::{Reader, Entry, check, entry};
+use crate::error::{Fault, at};
+use crate::wire::{number, fields, take};
+
+pub fn listing<R: Reader<Entry>>(tree: &R, bodies: bool) -> Vec<u8> {
+    let mut out = format!("tree {}\n", tree.rows().len()).into_bytes();
+    for row in tree.rows() {
+        out.extend_from_slice(format!("{} {}\n", row.name, row.data.len()).as_bytes());
+        if bodies {
+            out.extend_from_slice(row.data.as_slice());
+        }
+    }
+    out
+}
+
+pub fn decode(bytes: &[u8], pos: &mut usize) -> Result<Vec<Entry>, Fault> {
+    let head = fields(bytes, pos)?;
+    if head.len() != 2 || head[0] != "tree" {
+        return Err(at("tree", *pos));
+    }
+    let count = number(&head[1], 32, *pos)?;
+    let mut left = 65536usize;
+    let mut rows = Vec::new();
+    for _ in 0..count {
+        let line = fields(bytes, pos)?;
+        if line.len() != 2 {
+            return Err(at("entry", *pos));
+        }
+        let n = number(&line[1], left, *pos)?;
+        left -= n;
+        rows.push(entry(line[0].clone(), take(bytes, pos, n)?.to_vec()));
+    }
+    check(&rows)?;
+    Ok(rows)
+}
