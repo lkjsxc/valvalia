@@ -62,6 +62,7 @@ impl<I: Iterator> Iterator for &mut I {
 impl<I: DoubleEndedIterator> DoubleEndedIterator for &mut I {
     fn next_back(&mut self) -> Option<I::Item> { (**self).next_back() }
     fn __valvalia_advance_back(&mut self, count: usize) -> usize { (**self).__valvalia_advance_back(count) }
+    fn __valvalia_nth_back(&mut self, index: usize) -> Option<I::Item> { (**self).__valvalia_nth_back(index) }
 }
 impl<I: ExactSizeIterator> ExactSizeIterator for &mut I {
     fn len(&self) -> usize { (**self).len() }
@@ -166,6 +167,7 @@ impl<I: Iterator> Iterator for Box<I> {
 impl<I: DoubleEndedIterator> DoubleEndedIterator for Box<I> {
     fn next_back(&mut self) -> Option<I::Item> { (**self).next_back() }
     fn __valvalia_advance_back(&mut self, count: usize) -> usize { (**self).__valvalia_advance_back(count) }
+    fn __valvalia_nth_back(&mut self, index: usize) -> Option<I::Item> { (**self).__valvalia_nth_back(index) }
 }
 impl<I: ExactSizeIterator> ExactSizeIterator for Box<I> {
     fn len(&self) -> usize { (**self).len() }
@@ -1658,6 +1660,10 @@ pub trait DoubleEndedIterator: Iterator {
         }
         passed
     }
+    fn __valvalia_nth_back(&mut self, index: usize) -> Option<<Self as Iterator>::Item> {
+        if self.__valvalia_advance_back(index) < index { return None; }
+        self.next_back()
+    }
 }
 
 #[derive(Clone)]
@@ -1674,12 +1680,14 @@ impl<I: Iterator + DoubleEndedIterator> Iterator for Rev<I> {
     }
     fn size_hint(&self) -> (usize, Option<usize>) { self.iterator.size_hint() }
     fn __valvalia_advance(&mut self, count: usize) -> usize { self.iterator.__valvalia_advance_back(count) }
+    fn __valvalia_nth(&mut self, index: usize) -> Option<I::Item> { self.iterator.nth_back(index) }
 }
 impl<I: Iterator + DoubleEndedIterator> DoubleEndedIterator for Rev<I> {
     fn next_back(&mut self) -> Option<I::Item> {
         self.iterator.next()
     }
     fn __valvalia_advance_back(&mut self, count: usize) -> usize { self.iterator.__valvalia_advance(count) }
+    fn __valvalia_nth_back(&mut self, index: usize) -> Option<I::Item> { self.iterator.__valvalia_nth(index) }
 }
 pub trait DoubleEndedIteratorExt<I: DoubleEndedIterator> {
     fn rev(self) -> Rev<I>;
@@ -1723,10 +1731,7 @@ impl<I: DoubleEndedIterator> DoubleEndedIteratorExt<I> for I {
         }
         None
     }
-    fn nth_back(&mut self, index: usize) -> Option<I::Item> {
-        if self.__valvalia_advance_back(index) < index { return None; }
-        self.next_back()
-    }
+    fn nth_back(&mut self, index: usize) -> Option<I::Item> { self.__valvalia_nth_back(index) }
 }
 impl<'a, T> DoubleEndedIterator for Iter<'a, T> {
     fn next_back(&mut self) -> Option<&'a T> {
@@ -1806,6 +1811,10 @@ impl<I: Iterator + DoubleEndedIterator + ExactSizeIterator> DoubleEndedIterator 
         }
     }
     fn __valvalia_advance_back(&mut self, count: usize) -> usize { self.iterator.__valvalia_advance_back(count) }
+    fn __valvalia_nth_back(&mut self, index: usize) -> Option<(usize, I::Item)> {
+        let value = self.iterator.nth_back(index)?;
+        Some((self.index + self.iterator.len(), value))
+    }
 }
 
 impl<I: Iterator + DoubleEndedIterator, B, F: FnMut(I::Item) -> B> DoubleEndedIterator for Map<I, F> {
@@ -1858,15 +1867,16 @@ impl<T, I: DoubleEndedIterator + Iterator<Item = T>, J: DoubleEndedIterator + It
             None => passed,
         }
     }
-}
-// An adapter that knows its length asks for its first item when it is asked for one
-// beyond its end, so that item goes after all others.
-fn advance_back_past<I: DoubleEndedIterator>(iterator: &mut I, count: usize, ends: bool) {
-    if !ends {
-        iterator.__valvalia_advance_back(count);
-    } else if count > 0 {
-        iterator.__valvalia_advance_back(count - 1);
-        drop(iterator.next_back());
+    fn __valvalia_nth_back(&mut self, index: usize) -> Option<T> {
+        let mut rest = index;
+        if let Some(right) = &mut self.right {
+            rest -= right.__valvalia_advance_back(index);
+            if rest == 0 {
+                if let Some(value) = right.next_back() { return Some(value); }
+            }
+        }
+        self.right = None;
+        match &mut self.left { Some(left) => left.nth_back(rest), None => None }
     }
 }
 // Items past the taken prefix are consumed from the back before its last item.
@@ -1879,12 +1889,23 @@ impl<I: Iterator + DoubleEndedIterator + ExactSizeIterator> DoubleEndedIterator 
     }
     // The items past the prefix go even if none is asked for, also those of take(0).
     fn __valvalia_advance_back(&mut self, count: usize) -> usize {
-        let length = self.iterator.len();
-        let beyond = length.saturating_sub(self.remaining);
-        let passed = if count < length - beyond { count } else { length - beyond };
-        advance_back_past(&mut self.iterator, beyond + passed, count >= self.remaining);
-        self.remaining -= passed;
+        let beyond = self.iterator.len().saturating_sub(self.remaining);
+        let gone = self.iterator.__valvalia_advance_back(beyond.saturating_add(count));
+        let passed = gone.saturating_sub(beyond);
+        self.remaining = self.remaining.saturating_sub(passed);
         passed
+    }
+    // Beyond its end, an adapter that knows its length asks for its first item. So that
+    // item goes after all others.
+    fn __valvalia_nth_back(&mut self, index: usize) -> Option<I::Item> {
+        let length = self.iterator.len();
+        if index < self.remaining {
+            let beyond = length.saturating_sub(self.remaining);
+            self.remaining -= index + 1;
+            return self.iterator.nth_back(beyond + index);
+        }
+        if length > 0 { drop(self.iterator.nth_back(length - 1)); }
+        None
     }
 }
 impl<I: ExactSizeIterator> ExactSizeIterator for Take<I> {
@@ -1899,9 +1920,13 @@ impl<I: Iterator + DoubleEndedIterator + ExactSizeIterator> DoubleEndedIterator 
     }
     fn __valvalia_advance_back(&mut self, count: usize) -> usize {
         let length = self.iterator.len().saturating_sub(self.remaining);
-        let passed = if count < length { count } else { length };
-        advance_back_past(&mut self.iterator, passed, count >= length);
-        passed
+        self.iterator.__valvalia_advance_back(if count < length { count } else { length })
+    }
+    fn __valvalia_nth_back(&mut self, index: usize) -> Option<I::Item> {
+        let length = self.iterator.len().saturating_sub(self.remaining);
+        if index < length { return self.iterator.nth_back(index); }
+        if length > 0 { drop(self.iterator.nth_back(length - 1)); }
+        None
     }
 }
 impl<I: ExactSizeIterator> ExactSizeIterator for Skip<I> {
@@ -1939,24 +1964,14 @@ impl<T, I: ExactSizeIterator + Iterator<Item = T>> ExactSizeIterator for Peekabl
 }
 // Items after the last step are consumed from the back before it.
 impl<I: Iterator + DoubleEndedIterator + ExactSizeIterator> DoubleEndedIterator for StepBy<I> {
-    fn next_back(&mut self) -> Option<I::Item> {
-        let count = self.iterator.len();
-        let steps = self.steps(count);
-        // A short final gap still runs the source's callbacks from the back.
-        let used = if steps == 0 { 0 } else if self.started { steps * (self.gap + 1) }
-            else { (steps - 1) * (self.gap + 1) + 1 };
-        self.iterator.nth_back(count - used)
-    }
-    fn __valvalia_advance_back(&mut self, count: usize) -> usize {
-        let length = self.iterator.len();
-        let steps = self.steps(length);
-        if count >= steps {
-            self.iterator.__valvalia_advance_back(length);
-            return steps;
-        }
-        let used = if self.started { steps * (self.gap + 1) } else { (steps - 1) * (self.gap + 1) + 1 };
-        self.iterator.__valvalia_advance_back(length - used + count * (self.gap + 1));
-        count
+    fn next_back(&mut self) -> Option<I::Item> { self.__valvalia_nth_back(0) }
+    // A short final gap still runs the source's callbacks from the back, and so does an
+    // index beyond the end.
+    fn __valvalia_nth_back(&mut self, index: usize) -> Option<I::Item> {
+        let step = self.gap.saturating_add(1);
+        let rest = self.iterator.len() % step;
+        let last = if self.started { rest } else if rest == 0 { self.gap } else { rest - 1 };
+        self.iterator.nth_back(index.saturating_mul(step).saturating_add(last))
     }
 }
 impl<I: ExactSizeIterator> ExactSizeIterator for StepBy<I> {
@@ -1979,6 +1994,14 @@ impl<I: Iterator + DoubleEndedIterator> DoubleEndedIterator for Fuse<I> {
         }
         self.iterator = None;
         passed
+    }
+    fn __valvalia_nth_back(&mut self, index: usize) -> Option<I::Item> {
+        if let Some(iterator) = &mut self.iterator {
+            if let Some(value) = iterator.nth_back(index) { return Some(value); }
+            if __valvalia_fused::<I>() { return None; }
+        }
+        self.iterator = None;
+        None
     }
 }
 impl<I: ExactSizeIterator> ExactSizeIterator for Fuse<I> {
