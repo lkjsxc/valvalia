@@ -1,0 +1,8 @@
+//! Read through a live cache or an immutable copy source.
+pub trait Reader<T> {
+    fn read(&self, id: usize) -> T;
+}
+
+pub fn fetch<T, R: Reader<T>>(source: &R, id: usize) -> T {
+    source.read(id)
+}

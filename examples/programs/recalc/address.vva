@@ -1,0 +1,68 @@
+//! Row-major identifiers stay stable across insertion, deletion and arena reuse.
+pub const WIDTH: usize = 26;
+pub const HEIGHT: usize = 64;
+pub const AREA: usize = WIDTH * HEIGHT;
+
+pub fn sheet(id: usize) -> usize { id / AREA }
+pub fn row(id: usize) -> usize { id % AREA / WIDTH }
+pub fn col(id: usize) -> usize { id % WIDTH }
+
+pub fn name(id: usize) -> String {
+    let letter = (b'A' + col(id) as u8) as char;
+    if sheet(id) == 0 {
+        format!("{}{}", letter, row(id) + 1)
+    } else {
+        format!("PLAN!{}{}", letter, row(id) + 1)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Reference {
+    pub id: usize,
+    pub named: bool,
+    pub fixed_col: bool,
+    pub fixed_row: bool,
+}
+
+pub fn reference(text: &str, page: usize) -> Option<Reference> {
+    let (local, owner, named) = if let Some(tail) = text.strip_prefix("STOCK!") {
+        (tail, 0usize, true)
+    } else if let Some(tail) = text.strip_prefix("PLAN!") {
+        (tail, 1usize, true)
+    } else {
+        (text, page, false)
+    };
+    let fixed_col = local.starts_with('$');
+    let column = local.strip_prefix('$').unwrap_or(local);
+    let first = *column.as_bytes().first()?;
+    if first < b'A' || first > b'Z' { return None; }
+    let rest = &column[1..];
+    let fixed_row = rest.starts_with('$');
+    let digits = rest.strip_prefix('$').unwrap_or(rest);
+    if digits.is_empty() || digits.len() > 2 || digits.starts_with('0') { return None; }
+    if !digits.as_bytes().iter().all(|n| n.is_ascii_digit()) { return None; }
+    let y = digits.parse::<usize>().ok()?;
+    if y > HEIGHT { return None; }
+    let id = owner * AREA + (y - 1) * WIDTH + (first - b'A') as usize;
+    Some(Reference { id, named, fixed_col, fixed_row })
+}
+
+pub fn shifted(addr: Reference, dx: i64, dy: i64) -> String {
+    let mut x = col(addr.id) as i64;
+    let mut y = row(addr.id) as i64;
+    if !addr.fixed_col { x += dx; }
+    if !addr.fixed_row { y += dy; }
+    if x < 0 || y < 0 || x >= WIDTH as i64 || y >= HEIGHT as i64 {
+        return String::from("#REF!");
+    }
+    let mut out = String::new();
+    if addr.named {
+        if sheet(addr.id) == 0 { out.push_str("STOCK!"); }
+        else { out.push_str("PLAN!"); }
+    }
+    if addr.fixed_col { out.push('$'); }
+    out.push((b'A' + x as u8) as char);
+    if addr.fixed_row { out.push('$'); }
+    out.push_str(&(y + 1).to_string());
+    out
+}

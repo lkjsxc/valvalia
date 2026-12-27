@@ -1,0 +1,46 @@
+use std::arena::{Arena, Handle};
+use crate::ranges::Rect;
+
+#[derive(Clone, Copy)]
+pub enum Value {
+    Empty,
+    Number(i64),
+    Text,
+    Overflow,
+    Division,
+    Type,
+    Cycle,
+    Dependency,
+    Reference,
+}
+
+#[derive(Clone, Copy)]
+pub enum Aggregate { Sum, Min, Max }
+
+#[derive(Clone, Copy)]
+pub enum Op {
+    Literal(Value),
+    Read(usize),
+    Fold(Aggregate, Rect),
+    Negate,
+    Binary(u8),
+    Clamp,
+}
+
+pub struct Expression {
+    pub code: Vec<Op>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct Kind;
+
+pub type Root = Handle<Kind>;
+pub type Store = Arena<Expression, Kind>;
+
+pub fn lookup(store: &Store, root: Root) -> &Expression {
+    store.get(&root).unwrap()
+}
+
+pub fn literal(value: Value) -> Expression {
+    Expression { code: vec![Op::Literal(value)] }
+}

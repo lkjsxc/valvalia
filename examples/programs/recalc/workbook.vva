@@ -1,0 +1,88 @@
+//! Portable field records omit all execution-local state. Verify spelling,
+//! order, count and checksum before publishing a rebuilt graph.
+use crate::address::{name, reference};
+use crate::book::{self, Book};
+use crate::csv;
+use crate::transactions;
+
+/// Adler-32 over canonical records, including each LF. Accidental corruption
+/// check only. Every loaded field still goes through normal validation.
+fn checksum(data: &str) -> u32 {
+    let mut a = 1u32;
+    let mut b = 0u32;
+    for byte in data.as_bytes() {
+        a = (a + *byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    b * 65536 + a
+}
+
+fn row(id: usize, raw: &str) -> String {
+    let mut result = name(id);
+    result.push(',');
+    csv::write(&mut result, raw);
+    result
+}
+
+pub fn save(book: &Book, out: &mut String) {
+    let mut ids: Vec<usize> = Vec::new();
+    for page in &book.pages {
+        for cell in page { ids.push(cell.id); }
+    }
+    ids.sort();
+    let mut body = String::new();
+    for id in &ids {
+        let cell = book.cell(*id).unwrap();
+        body.push_str(&row(*id, &cell.raw));
+        body.push('\n');
+    }
+    out.push_str(&format!("WORKBOOK,1,{},{}\n", ids.len(), checksum(&body)));
+    out.push_str(&body);
+}
+
+fn checked_header(fields: &[String], lines: &[&str]) -> Result<(), String> {
+    if fields[1] != "1" { return Err(String::from("FORMAT")); }
+    if lines.len() > 256 { return Err(String::from("FULL")); }
+    if fields[2] != lines.len().to_string() { return Err(String::from("COUNT")); }
+    let mut body = String::new();
+    for line in lines {
+        if line.len() > 2064 { return Err(String::from("RECORD_SIZE")); }
+        body.push_str(line);
+        body.push('\n');
+    }
+    if fields[3] != checksum(&body).to_string() {
+        return Err(String::from("CHECKSUM"));
+    }
+    Ok(())
+}
+
+fn load_record(next: &mut Book, line: &str, previous: Option<usize>) -> Result<usize, String> {
+    let fields = match csv::record(line) {
+        Ok(fields) => fields,
+        Err(error) => return Err(format!("CSV,{}", error.at)),
+    };
+    if fields.len() != 2 { return Err(String::from("FIELDS")); }
+    let addr = reference(&fields[0], 0).ok_or(String::from("ADDRESS"))?;
+    if let Some(last) = previous {
+        if addr.id <= last { return Err(String::from("ORDER")); }
+    }
+    if fields[1].is_empty() { return Err(String::from("EMPTY")); }
+    if row(addr.id, &fields[1]) != line { return Err(String::from("SPELLING")); }
+    let edit = transactions::prepare(addr.id, fields[1].clone())?;
+    next.insert(edit.id, edit.raw, edit.expr);
+    Ok(addr.id)
+}
+
+pub fn open(fields: &[String], lines: &[&str]) -> Result<Book, String> {
+    checked_header(fields, lines)?;
+    let mut next = book::new();
+    let mut previous: Option<usize> = None;
+    for (index, line) in lines.iter().enumerate() {
+        match load_record(&mut next, line, previous) {
+            Ok(id) => previous = Some(id),
+            Err(reason) => return Err(format!("LOAD,{},{}", index + 1, reason)),
+        }
+    }
+    next.calculate();
+    Ok(next)
+}

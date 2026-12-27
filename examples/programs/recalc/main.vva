@@ -1,0 +1,169 @@
+//! One input stream holds a sequence of framed requests.
+mod address;
+mod book;
+mod csv;
+mod dependencies;
+mod evaluate;
+mod expression;
+mod export;
+mod parser;
+mod ranges;
+mod reader;
+mod tokens;
+mod dirty;
+mod marks;
+mod schedule;
+mod transactions;
+mod explain;
+mod copying;
+mod trace;
+mod batch;
+mod history;
+mod workbook;
+mod verify;
+
+use address::{HEIGHT, WIDTH};
+use book::Book;
+
+fn import(lines: &[&str]) -> Result<Book, String> {
+    if lines.len() > HEIGHT { return Err(String::from("HEIGHT")); }
+    let mut next = book::new();
+    let mut rows: Vec<Vec<&str>> = Vec::new();
+    for line in lines {
+        match csv::fields(line) {
+            Ok(row) => rows.push(row),
+            Err(e) => return Err(format!("CSV,{},{}", rows.len() + 1, e.at)),
+        }
+    }
+    for (y, row) in rows.iter().enumerate() {
+        if row.len() > WIDTH { return Err(String::from("WIDTH")); }
+        for (x, text) in row.iter().map(|part: &&str| csv::decode(*part)).enumerate() {
+            if text.is_empty() { continue; }
+            if next.length() == 256 { return Err(String::from("FULL")); }
+            let id = y * WIDTH + x;
+            if text.len() > 1024 { return Err(format!("SIZE,{}", address::name(id))); }
+            let expr = match parser::compile(&text, 0) {
+                Ok(expr) => expr,
+                Err(e) => return Err(format!("{},{},{}", e.phase, address::name(id), e.at)),
+            };
+            next.insert(id, text, expr);
+        }
+    }
+    next.calculate();
+    Ok(next)
+}
+
+fn response(out: &mut String, version: usize, result: Result<(), String>) {
+    match result {
+        Ok(()) => out.push_str(&format!("OK,{}\n", version)),
+        Err(reason) => out.push_str(&format!("ERR,{}\n", reason)),
+    }
+}
+
+fn reset(book: &mut Book, result: Result<Book, String>, out: &mut String) {
+    match result {
+        Ok(next) => {
+            *book = next;
+            out.push_str("OK,0\n");
+        }
+        Err(reason) => out.push_str(&format!("ERR,{}\n", reason)),
+    }
+}
+
+fn command(book: &mut Book, args: &[String], out: &mut String) {
+    let op = args[0].as_str();
+    let result = match op {
+        "COPY" if args.len() == 4 => copying::copy(book, args),
+        "SET" if args.len() == 4 => transactions::set(book, args),
+        "UNDO" if args.len() == 2 => history::undo(book, &args[1]),
+        "REDO" if args.len() == 2 => history::redo(book, &args[1]),
+        "VERIFY" if args.len() == 1 => verify::audit(book),
+        _ => {
+            query(book, args, out);
+            return;
+        }
+    };
+    response(out, book.version, result);
+}
+
+fn query(book: &Book, args: &[String], out: &mut String) {
+    let op = args[0].as_str();
+    match op {
+        "SAVE" if args.len() == 1 => workbook::save(book, out),
+        "USERS" if args.len() == 2 => explain::users(book, &args[1], out),
+        "PATH" if args.len() == 3 => explain::path(book, &args[1], &args[2], out),
+        "VISITS" if args.len() == 1 => explain::list(out, "VISITS", &book.visits),
+        "CYCLES" if args.len() == 1 => explain::cycles(book, out),
+        "DEPS" if args.len() == 2 => explain::dependencies(book, &args[1], out),
+        "DUMP" | "CSV" if args.len() == 2 => {
+            match ranges::parse(&args[1]) {
+                Some(rect) => export::rectangle(book, rect, op == "DUMP", out),
+                None => out.push_str("ERR,RECT\n"),
+            }
+        }
+        _ => out.push_str("ERR,COMMAND\n"),
+    }
+}
+
+fn frame(book: &mut Book, args: &[String], body: &[&str], out: &mut String) {
+    match args[0].as_str() {
+        "IMPORT" => reset(book, import(body), out),
+        "WORKBOOK" => reset(book, workbook::open(args, body), out),
+        _ => {
+            let result = batch::apply(book, &args[1], body);
+            response(out, book.version, result);
+        }
+    }
+}
+
+#[authority()]
+fn session(text: &str) -> String {
+    let mut out = String::new();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut at = 0usize;
+    let mut book = book::new();
+    while at < lines.len() {
+        let line = lines[at];
+        at += 1;
+        if line.is_empty() { continue; }
+        let Ok(args) = csv::record(line) else {
+            out.push_str("ERR,CSV\n");
+            continue;
+        };
+        let op = args[0].as_str();
+        let required = match op {
+            "IMPORT" => 2usize,
+            "BATCH" => 3usize,
+            "WORKBOOK" => 4usize,
+            _ => 0usize,
+        };
+        if required == 0 {
+            command(&mut book, &args, &mut out);
+            continue;
+        }
+        if args.len() != required {
+            out.push_str("ERR,FRAME\n");
+            break;
+        }
+        let index = if op == "IMPORT" { 1usize } else { 2usize };
+        let Ok(count) = args[index].parse::<usize>() else {
+            out.push_str("ERR,FRAME\n");
+            break;
+        };
+        if count > lines.len() - at {
+            out.push_str("ERR,FRAME\n");
+            break;
+        }
+        frame(&mut book, &args, &lines[at..at + count], &mut out);
+        at += count;
+    }
+    out
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let bytes = input.read_to_end().unwrap();
+    match std::str::from_utf8(&bytes) {
+        Ok(text) => out.write(session(text).as_bytes()),
+        Err(_) => out.write(b"ERR,UTF8\n"),
+    }
+}

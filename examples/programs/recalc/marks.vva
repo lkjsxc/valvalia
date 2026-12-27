@@ -1,0 +1,25 @@
+//! Compact membership for the fixed address universe. One word per column's
+//! worth of cells. Bit positions follow row-major IDs, independent of storage.
+use crate::address::AREA;
+
+pub struct Marks {
+    words: Vec<u64>,
+}
+
+pub fn empty() -> Marks {
+    Marks { words: vec![0u64; 2 * AREA / 64] }
+}
+
+impl Marks {
+    pub fn contains(&self, id: usize) -> bool {
+        let mask = 1u64 << (id % 64);
+        self.words[id / 64] & mask != 0
+    }
+
+    pub fn add(&mut self, id: usize) -> bool {
+        let mask = 1u64 << (id % 64);
+        let word = self.words[id / 64];
+        self.words[id / 64] = word | mask;
+        word & mask == 0
+    }
+}

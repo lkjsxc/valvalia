@@ -1,0 +1,37 @@
+//! Queue entries and the bitmap are local to a single revision.
+use crate::marks;
+use crate::dependencies::Reverse;
+
+pub struct Dirty {
+    pub queue: Vec<usize>,
+    pub marked: marks::Marks,
+}
+
+impl Dirty {
+    pub fn extend<'a, I: Iterator<Item = &'a usize>>(&mut self, ids: I) {
+        for id in ids {
+            if self.marked.add(*id) {
+                self.queue.push(*id);
+            }
+        }
+    }
+}
+
+/// Before replacing incoming formula edges, take the closure in the old graph.
+/// All new edges end at edited cells, which are already in roots.
+pub fn affected(reverse: &Reverse, roots: &[usize]) -> Dirty {
+    let mut set = Dirty {
+        queue: Vec::new(),
+        marked: marks::empty(),
+    };
+    set.extend(roots.iter());
+    let mut cursor = 0usize;
+    while cursor < set.queue.len() {
+        let id = set.queue[cursor];
+        if let Some(users) = reverse.get(&id) {
+            set.extend(users.iter());
+        }
+        cursor += 1;
+    }
+    set
+}

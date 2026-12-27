@@ -1,0 +1,52 @@
+use crate::expression::{Expression, Op};
+use crate::marks;
+
+/// Set membership is independent of how many occurrences evaluation needs.
+pub fn precedents(expr: &Expression) -> Vec<usize> {
+    let mut result: Vec<usize> = Vec::new();
+    let mut seen = marks::empty();
+    for op in &expr.code {
+        match *op {
+            Op::Read(id) => {
+                if seen.add(id) {
+                    result.push(id);
+                }
+            }
+            Op::Fold(_, rect) => {
+                let end = rect.len();
+                for i in 0..end {
+                    let id = rect.member(i);
+                    if seen.add(id) {
+                        result.push(id);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    result.sort();
+    result
+}
+
+use std::collections::HashMap;
+pub type Reverse = HashMap<usize, Vec<usize>>;
+
+pub fn connect(reverse: &mut Reverse, target: usize, inputs: &[usize]) {
+    for key in inputs {
+        let input = *key;
+        if let Some(users) = reverse.get_mut(&input) {
+            users.push(target);
+        } else {
+            reverse.insert(input, vec![target]);
+        }
+    }
+}
+
+pub fn disconnect(reverse: &mut Reverse, target: usize, inputs: &[usize]) {
+    for input in inputs {
+        if let Some(users) = reverse.get_mut(input) {
+            users.retain(|user| *user != target);
+            if users.is_empty() { reverse.remove(input); }
+        }
+    }
+}

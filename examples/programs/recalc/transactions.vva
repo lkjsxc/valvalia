@@ -1,0 +1,82 @@
+//! Compile edits before removing any cell. Arena handles never enter the script.
+use crate::address::{name, reference, sheet};
+use crate::book::{Book, Cell};
+use crate::dependencies::{disconnect, Reverse};
+use crate::dirty;
+use crate::expression::{Expression, Root, Store};
+use crate::parser;
+
+pub struct Edit {
+    pub id: usize,
+    pub raw: String,
+    pub expr: Expression,
+}
+
+pub fn prepare(id: usize, raw: String) -> Result<Edit, String> {
+    if raw.len() > 1024 { return Err(format!("SIZE,{}", name(id))); }
+    match parser::compile(&raw, sheet(id)) {
+        Ok(expr) => Ok(Edit { id, raw, expr }),
+        Err(e) => Err(format!("{},{},{}", e.phase, name(id), e.at)),
+    }
+}
+
+fn erase<F: Fn(usize) -> bool>(
+    page: &mut Vec<Cell>,
+    store: &mut Store,
+    reverse: &mut Reverse,
+    replacing: &F,
+    retired: &mut Vec<Root>,
+) {
+    let mut index = 0usize;
+    while index < page.len() {
+        if !replacing(page[index].id) {
+            index += 1;
+            continue;
+        }
+        let old = page.swap_remove(index);
+        disconnect(reverse, old.id, &old.deps);
+        let _removed = store.remove(&old.root).unwrap();
+        assert!(store.get(&old.root).is_none());
+        retired.push(old.root);
+    }
+}
+
+pub fn install(book: &mut Book, edits: Vec<Edit>) -> Result<(), String> {
+    let mut roots: Vec<usize> = Vec::new();
+    let mut count = book.length();
+    for edit in &edits {
+        if roots.contains(&edit.id) { return Err(format!("DUP,{}", name(edit.id))); }
+        roots.push(edit.id);
+        if book.cell(edit.id).is_some() { count -= 1; }
+        if !edit.raw.is_empty() { count += 1; }
+    }
+    if count > 256 { return Err(String::from("FULL")); }
+    let dirty = dirty::affected(&book.reverse, &roots);
+    let replacing = |id: usize| dirty.marked.contains(id) && roots.contains(&id);
+    let mut retired: Vec<Root> = Vec::new();
+    let (first, second) = book.pages.split_at_mut(1);
+    erase(&mut first[0], &mut book.store, &mut book.reverse, &replacing, &mut retired);
+    erase(&mut second[0], &mut book.store, &mut book.reverse, &replacing, &mut retired);
+    for edit in edits {
+        if !edit.raw.is_empty() { book.insert(edit.id, edit.raw, edit.expr); }
+    }
+    for root in &retired { assert!(book.store.get(root).is_none()); }
+    book.recalculate(&dirty);
+    book.version += 1;
+    Ok(())
+}
+
+pub fn version(book: &Book, text: &str) -> Result<(), String> {
+    if text.parse::<usize>().ok() != Some(book.version) {
+        return Err(format!("VERSION,{}", book.version));
+    }
+    if book.version >= 128 { return Err(String::from("LIMIT")); }
+    Ok(())
+}
+
+pub fn set(book: &mut Book, args: &[String]) -> Result<(), String> {
+    version(book, &args[1])?;
+    let addr = reference(&args[2], 0).ok_or(String::from("ADDRESS"))?;
+    let edit = prepare(addr.id, args[3].clone())?;
+    crate::history::commit(book, vec![edit])
+}
