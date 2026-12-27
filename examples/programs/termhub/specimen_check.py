@@ -133,3 +133,40 @@ def late(engine):
         probe(engine, entry, entry.read_text(), None, 'E_TRAIT associated-type equality binding does not match', 'mismatch.vva')
         run(engine, FIX/'scope.vva', b'ok')
         probe(engine, entry, (FIX/'holder.vva').read_text(), b'ok', 'E_BORROW', 'holder.vva')
+
+
+def span_case(n, split):
+    data = bytes(range(240))
+    rows = [(3, 8), (7, 7), (7, 247), (10, 13), (246, 247)] * (n//5+1)
+    rows = rows[:n]
+    if n > 100:
+        rows = [(7+i%4, 247) for i in range(n)]
+    words = []
+    for start, end in rows:
+        page = b'' if start < 7 else data[start-7:end-7]
+        words.append(bytes([max(start, 7), len(page)]) + sum(page).to_bytes(6, 'little'))
+    return (split.to_bytes(4, 'little') + data + b''.join(map(bytes, rows)), b''.join(words))
+
+
+def spans(engine):
+    from scan_check import observe
+    entry = FIX/'spans.vva'
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        root = Path(d)
+        for width in (1, 2):
+            grants = ['--grant', 'input', '--grant', 'out', '--grant', f'threads={width}']
+            ir = root/f'span{width}.vvair'
+            sp.run([COMPILER, 'ir', entry, '-o', ir], check=True, timeout=90)
+            for n, split in [(5, 2), (3, 0), (5, 5), (0, 0)]:
+                data, expected = span_case(n, split)
+                got = sp.run([COMPILER, 'run', ir, '--engine', engine, *grants],
+                             input=data, capture_output=True, timeout=90, check=True)
+                assert got.stdout == expected
+            print('verified spans width', width)
+        if engine == 'native':
+            binary = root/'spans'
+            sp.run([COMPILER, 'build', ir, *grants, '-o', binary], check=True, timeout=90)
+            observe(binary, root, span_case(65536, 32768))
+        source = root/'spans.vva'
+        probe(engine, source, entry.read_text().replace('7, b, right)', '7, b, left)'),
+              None, 'E_BORROW left.* conflicts with exclusive borrow', 'overlap.vva')

@@ -21,8 +21,8 @@ def example(n):
     return data, expected
 
 
-def observe(binary, root):
-    data, expected = example(65536)
+def observe(binary, root, sample=None):
+    data, expected = sample or example(65536)
     with (root/'input').open('w+b') as source, (root/'result').open('w+b') as result:
         source.write(data)
         for _ in range(8):
