@@ -1,0 +1,65 @@
+//! `Self` in a struct or enum declaration is the declared type with its own
+//! parameters. The fields name it before any implementation gives a
+//! receiver, so the path is rewritten to the name, as if written out.
+use super::*;
+
+/// Parameter defaults keep `Self`: Rust refuses it there. So do bounds: a bound
+/// on the declared type itself, `where Node<T>: Sized`, is not decided yet.
+pub(super) fn expand(program: &mut Program) {
+    for index in 0..program.structs.len() {
+        let owner = &program.structs[index];
+        let mut roots: Vec<TypeId> = Vec::new();
+        for field in &owner.fields { roots.push(field.ty); }
+        if !names_self(program, &roots) { continue; }
+        let name = owner.name.clone();
+        let generics = owner.generics.clone();
+        rewrite(program, roots, name.as_str(), &generics);
+    }
+    for index in 0..program.enums.len() {
+        let owner = &program.enums[index];
+        let mut roots: Vec<TypeId> = Vec::new();
+        for variant in &owner.variants {
+            for field in &variant.fields { roots.push(field.ty); }
+        }
+        if !names_self(program, &roots) { continue; }
+        let name = owner.name.clone();
+        let generics = owner.generics.clone();
+        rewrite(program, roots, name.as_str(), &generics);
+    }
+}
+
+fn own(node: &Type) -> bool {
+    matches!(node, Type::Path(path) if path.name == "Self" && path.qualification.is_none()
+        && path.args.is_empty() && path.bindings.is_empty())
+}
+
+fn names_self(program: &Program, roots: &[TypeId]) -> bool {
+    let mut work: Vec<TypeId> = roots.to_vec();
+    while let Some(ty) = work.pop() {
+        if own(&program.types[ty].kind) { return true; }
+        work.extend_from_slice(&alias_heads::parts(&program.types[ty].kind));
+    }
+    false
+}
+
+fn rewrite(program: &mut Program, roots: Vec<TypeId>, name: &str, generics: &[GenericParam]) {
+    let mut work = roots;
+    while let Some(ty) = work.pop() {
+        if !own(&program.types[ty].kind) {
+            work.extend_from_slice(&alias_heads::parts(&program.types[ty].kind));
+            continue;
+        }
+        let mut arguments: Vec<TypeId> = Vec::new();
+        for parameter in generics {
+            let mut node = program.types[ty].clone();
+            node.kind = plain(parameter.name.clone(), Vec::new());
+            program.types.push(node);
+            arguments.push(program.types.len() - 1usize);
+        }
+        program.types[ty].kind = plain(name.to_string(), arguments);
+    }
+}
+
+fn plain(name: String, args: Vec<TypeId>) -> Type {
+    Type::Path(Path { qualification: None, declaration: None, name, args, bindings: Vec::new() })
+}

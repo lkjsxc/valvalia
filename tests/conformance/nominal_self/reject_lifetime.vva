@@ -1,0 +1,6 @@
+// expect: reject E_BORROW 5
+// witness: {"rustCode":"E0515"}
+// The link inside keeps the lifetime of its owner.
+struct Link<'a, T> { item: &'a T, next: Option<Box<Self>> }
+fn hold<'a>(n: &'a usize) -> Link<'a, usize> { let own = 3usize; Link { item: n, next: Some(Box::new(Link { item: &own, next: None })) } }
+pub fn probe() -> bool { let n = 1usize; *hold(&n).item == 1 }

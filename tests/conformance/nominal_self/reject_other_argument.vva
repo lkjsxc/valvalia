@@ -1,0 +1,4 @@
+// expect: reject E_TYPE 4
+// witness: {"rustCode":"E0308"}
+struct Slot<T> { item: T, next: Option<Box<Self>> }
+pub fn probe() -> bool { let slot = Slot { item: 1usize, next: Some(Box::new(Slot { item: true, next: None })) }; slot.item == 1 }

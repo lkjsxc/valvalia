@@ -63,7 +63,7 @@ fn hole(program: &mut Program, like: TypeId, span: Span) -> TypeId {
     program.types.len() - 1usize
 }
 
-fn parts(node: &Type) -> Vec<TypeId> {
+pub(super) fn parts(node: &Type) -> Vec<TypeId> {
     match node {
         Type::Path(path) => {
             let mut found = path.args.clone();
