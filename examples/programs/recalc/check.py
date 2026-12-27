@@ -1686,10 +1686,51 @@ def reverse_control(ir, engine):
     print(f"{engine} 36 deliveries and partial reversals")
 
 
+def stage27():
+    data = (HERE/"fixtures/months.txt").read_text()
+    jan = {"A": ("EQUAL", 2, 2), "B": ("MISSING", None, None), "C": ("EXTRA", None, None)}
+    feb = {"A": ("EQUAL", 4, 4), "C": ("MISSING", None, None), "D": ("EXTRA", None, None)}
+    expected = "OK,0\n" + "".join(line("OK", i)*2 for i in range(1, 4))
+    absent = ("ABSENT", None, None)
+    for v, (a, b) in enumerate(((jan, feb), (feb, jan)), 1):
+        expected += line("STEP", 202600+v, v, 202601+v, v+1)
+        for sku in sorted(a.keys() | b.keys()):
+            expected += line("ITEM", sku, *a.get(sku, absent), *b.get(sku, absent))
+    yield data, expected + "FEED,202603,8\n"
+    yield ("FEED,202501\nIMPORT,1\nA,5\nSET,0,PLAN!A1,A\nMONTH,202500,A1:C1,PLAN!A1:B1\n"
+           "MONTH,202513,A1:C1,PLAN!A1:B1\nMONTH,202501,A1:C1,PLAN!A1:B1\n"
+           "MONTH,202501,A1:C1,PLAN!A1:B1\nMONTH,202412,A1:C1,PLAN!A1:B1\nFEED,202501\n",
+           "ERR,CURSOR\nOK,0\nOK,1\nERR,MONTH\nERR,MONTH\nOK,1\nERR,ORDER\nERR,ORDER\nFEED,202501,0\n")
+
+
+def feed_control(ir, engine):
+    data = "IMPORT,1\nA,0\nSET,0,PLAN!A1,A\n"
+    answer = "OK,0\nOK,1\n"
+    versions = {}
+    rows = []
+    for i, value in enumerate([1, 2, 4, 5, 6, 7, 8, -6, 9, MIN, MAX, 7, 3]):
+        label = 202501+i if i < 12 else 202601
+        if i == 12:
+            data += "MONTH,202601,A1:C1,PLAN!A2:B2\nFEED,202501\n"
+            answer += "ERR,CELL,PLAN!A2\n" + "".join(rows) + line("FEED", 202512, 11)
+        data += line("SET", i+1, "B1", value) + line("MONTH", label, "A1:C1", "PLAN!A1:B1")
+        answer += line("OK", i+2)*2
+        if versions:
+            previous = max(versions)
+            rows.append(line("STEP", previous, i+1, label, i+2)
+                        + line("ITEM", "A", "MISMATCH", versions[previous], "", "MISMATCH", value, ""))
+        versions[label] = value
+    data += "FEED,202501\nFEED,202502\nIMPORT,1\nA,3\nSET,0,PLAN!A1,A\nMONTH,202602,A1:C1,PLAN!A1:B1\nFEED,202601\n"
+    answer += ("ERR,CURSOR\n" + "".join(rows[1:]) + "FEED,202601,11\nOK,0\nOK,1\nOK,1\n"
+               "STEP,202601,14,202602,1\nFEED,202602,0\n")
+    assert_equal(answer, execute(ir, engine, data))
+    print(f"{engine} monthly cursor window, rejection, eviction, reload")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 27), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 28), required=True)
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
@@ -1707,7 +1748,7 @@ def main():
             cases.extend(extra)
             batches.append(extra)
         generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21, stage22, stage23, stage24, stage25, stage26]
+                      twelfth, thirteenth, fourteenth, fifteenth, stage16, stage17, stage18, stage19, stage20, stage21, stage22, stage23, stage24, stage25, stage26, stage27]
         for generate in generators[:max(0, args.through - 3)]:
             # Share one startup for a sequence of small resetting imports.
             # Keep separate roots for file cases and process-local state.
@@ -1730,7 +1771,7 @@ def main():
         for stage, control in [(2, mutation), (6, movement), (9, recovery),
                                (10, peer_export), (12, paired_width), (16, adjacency), (17, subtotal_brand), (19, restore_rules),
                                (20, paired_summary), (21, ledgers), (23, competing),
-                               (24, power), (25, closed), (26, reverse_control)]:
+                               (24, power), (25, closed), (26, reverse_control), (27, feed_control)]:
             if args.through >= stage:
                 control(ir, args.engine)
         brand(args.engine)

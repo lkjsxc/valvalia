@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 26
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 26
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 27
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 27
 ```
 
 ## Records and cells
@@ -457,3 +457,19 @@ can continue until the remaining balance reaches zero. An invalid row
 or intermediate subtotal overflow rejects the entire query. The result
 gives SUBTOTAL rows followed by BALANCE for each original ID, its
 quantity address and remaining amount in input order.
+
+## Monthly changes
+
+Run [months.txt](fixtures/months.txt) with the usual grants. Capture
+reconciled months in increasing YYYYMM order with
+`MONTH,202601,A1:C2,PLAN!A1:B2`. Keep the last 12 successful captures in
+this input stream across edits and reloads. Each label identifies one
+snapshot, even when workbook revisions repeat. Checkpoints omit the feed.
+
+`FEED,202601` emits each subsequent STEP with old and new month and
+revision, including steps without changes. For each changed SKU in key
+order ITEM contains its prior and next category, actual and declared
+totals. ABSENT means neither range contained that key. MISSING and EXTRA
+distinguish a blank sum from an absent row. FEED ends with the current
+cursor and the number of ITEM rows. Unknown or expired cursors return
+ERR,CURSOR. A refused capture never evicts a month.
