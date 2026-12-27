@@ -85,7 +85,7 @@ impl Token {
         let mut token = b"SG5\n".to_vec();
         wire::append(&mut token, &spec);
         token.extend_from_slice(format!("{}\n", count).as_bytes());
-        let multi = mode == b"multi";
+        let multi = mode == b"multi" || mode == b"picked";
         let mut command = b"multi".to_vec();
         let mut batch = Vec::new();
         let mut heads = Vec::new();
@@ -107,6 +107,8 @@ impl Token {
             checkpoint.extend_from_slice(b"SG6\n");
             wire::append(&mut checkpoint, &token);
         }
+        let indices = if mode == b"picked" { crate::picks::read(src)? } else { Vec::new() };
+        let mut requested = crate::picks::start(&indices);
         let mut first = true;
         for (id, version, line) in records {
             if first && mode == b"retry" {
@@ -118,18 +120,28 @@ impl Token {
             let hits = crate::selection::select(all).winners;
             if hits.len() > 64 { return Err(fault("edits", id).into()); }
             if mode == b"pause" && hits.is_empty() { return Err(fault("empty", id).into()); }
-            if multi && !hits.is_empty() {
-                for byte in &line.text {
-                    if *byte == 13 { return Err(fault("carriage", id).into()); }
-                }
-                command.extend_from_slice(format!(" {} {} {}", id, version, hits.len()).as_bytes());
-            }
+            let mut changes = Vec::new();
+            let mut kept = 0;
             batch.extend_from_slice(format!("B:{}:{}:{}\n", id, version, hits.len()).as_bytes());
             for hit in hits {
                 let (row, bytes) = crate::describe(&plan, &line, hit);
-                if multi { edit(&mut command, hit, &bytes)?; }
+                if multi && requested.take() {
+                    edit(&mut changes, hit, &bytes)?;
+                    kept += 1;
+                }
                 if batch.len()+row.len() > 1048576 { return Err(fault("batch", id).into()); }
                 batch.extend_from_slice(&row);
+            }
+            if kept > 0 {
+                for byte in &line.text {
+                    if *byte == 13 { return Err(fault("carriage", id).into()); }
+                }
+                let header = format!(" {} {} {}", id, version, kept);
+                if command.len()+header.len()+changes.len() >= 1048576 {
+                    return Err(fault("script", id).into());
+                }
+                command.extend_from_slice(header.as_bytes());
+                command.extend_from_slice(&changes);
             }
             if mode == b"pause" {
                 wire::append(&mut checkpoint, &batch);
@@ -140,6 +152,7 @@ impl Token {
             first = false;
             heads.push(Head { id, version, text: line.text });
         }
+        requested.finish()?;
         wire::append(&mut token, &batch);
         if mode == b"offer" || mode == b"retry" {
             let mut reply = b"V:".to_vec();

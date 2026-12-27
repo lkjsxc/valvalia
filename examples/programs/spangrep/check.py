@@ -1845,6 +1845,29 @@ def reopen_batch(_, engine):
             b"E:stale:0:%d\n" % (token.index(b"<a>")+1))
 
 
+def pick_winners(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    rules = GROUP_TIE + [(b"empty", b"()", b"!")]
+    fields, token, _ = offer(rules, HEADS)
+
+    def picked(indices, fresh=HEADS):
+        choices = b"%d\n" % len(indices) + b"".join(b"%d\n" % i for i in indices)
+        return search(ir, engine, b"picked\n"+fields+choices+blob(token)+documents(fresh))
+
+    # Winners are ab, empty, empty | empty, ab, empty. Dropping the first
+    # winner never promotes the other capture or an empty tie at zero.
+    for indices in ([1], [4, 6], [2, 5], [3, 4, 6]):
+        script = picked(indices)
+        want, heads = expected_multi(rules, HEADS, indices)
+        compare(("picked", indices), script, want)
+        if indices == [2, 5]:
+            editor_apply(engine, script, heads)
+    for indices, why in [([], b"picks:0:0"), ([0], b"order:0:0"), ([2, 2], b"order:0:2"),
+                         ([5, 2], b"order:0:2"), ([1, 7], b"missing:0:7")]:
+        compare("invalid subset", picked(indices), b"E:"+why+b"\n")
+    compare("stale unpicked", picked([1], [HEADS[0], (2, 2, b"yab")]), b"E:fresh:0:2\n")
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1913,8 +1936,9 @@ EXTRA = {
     37: span_contracts,
     38: versioned_edits,
     39: reopen_batch,
+    40: pick_winners,
 }
-STANDALONE = {39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

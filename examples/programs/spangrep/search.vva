@@ -17,6 +17,7 @@ mod named;
 mod paths;
 mod rank;
 mod proposal;
+mod picks;
 mod script;
 mod binding;
 mod slices;
@@ -110,7 +111,8 @@ fn describe(plan: &Plan, line: &Line, hit: Range) -> (Vec<u8>, Vec<u8>) {
 fn run(src: &mut Stream, out: &mut Stdout, threads: &Threads) -> Result<(), Fault> {
     let mode = cursor::field(src, 16)?;
     if &mode[..] == b"offer" || &mode[..] == b"verify" || &mode[..] == b"release"
-        || &mode[..] == b"multi" || &mode[..] == b"pause" || &mode[..] == b"retry" {
+        || &mode[..] == b"multi" || &mode[..] == b"picked"
+        || &mode[..] == b"pause" || &mode[..] == b"retry" {
         proposal::request(src, out, &mode);
         return Ok(());
     }
