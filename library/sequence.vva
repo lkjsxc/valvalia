@@ -2065,10 +2065,38 @@ impl<T, const N: usize> ArrayMap for [T; N] {
     }
 }
 /// Rust stops at 32 elements, and asks nothing of the element of an empty array.
-macro_rules! array_defaults {
-    ($($length:tt)*) => { $(impl<T: Default> Default for [T; $length] {
-        fn default() -> [T; $length] { array_from_fn(|_: usize| T::default()) }
-    })* };
-}
-array_defaults! { 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 }
+// Written out: a macro in a file that every program loads would switch off the
+// frontend checkpoint and renumber the macros of every program.
+impl<T: Default> Default for [T; 1] { fn default() -> [T; 1] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 2] { fn default() -> [T; 2] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 3] { fn default() -> [T; 3] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 4] { fn default() -> [T; 4] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 5] { fn default() -> [T; 5] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 6] { fn default() -> [T; 6] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 7] { fn default() -> [T; 7] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 8] { fn default() -> [T; 8] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 9] { fn default() -> [T; 9] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 10] { fn default() -> [T; 10] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 11] { fn default() -> [T; 11] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 12] { fn default() -> [T; 12] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 13] { fn default() -> [T; 13] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 14] { fn default() -> [T; 14] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 15] { fn default() -> [T; 15] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 16] { fn default() -> [T; 16] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 17] { fn default() -> [T; 17] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 18] { fn default() -> [T; 18] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 19] { fn default() -> [T; 19] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 20] { fn default() -> [T; 20] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 21] { fn default() -> [T; 21] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 22] { fn default() -> [T; 22] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 23] { fn default() -> [T; 23] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 24] { fn default() -> [T; 24] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 25] { fn default() -> [T; 25] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 26] { fn default() -> [T; 26] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 27] { fn default() -> [T; 27] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 28] { fn default() -> [T; 28] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 29] { fn default() -> [T; 29] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 30] { fn default() -> [T; 30] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 31] { fn default() -> [T; 31] { array_from_fn(|_: usize| T::default()) } }
+impl<T: Default> Default for [T; 32] { fn default() -> [T; 32] { array_from_fn(|_: usize| T::default()) } }
 impl<T> Default for [T; 0] { fn default() -> [T; 0] { [] } }
