@@ -11,6 +11,7 @@ pub struct Change<'a> {
 }
 
 pub enum Command<'a> {
+    Version(&'a [u8]),
     Get(&'a [u8]),
     Many(Vec<&'a [u8]>),
     Once(crate::receipt::Request),
@@ -84,6 +85,7 @@ fn validate<'a>(parts: &[&'a [u8]], wire: &[u8]) -> Command<'a> {
         return Command::Write(Change { kind: Kind::Set, key, value: parts[2] });
     }
     if parts.len() != 2 { return Command::Invalid; }
+    if name == "VERSION" { return Command::Version(key); }
     if name == "GET" { return Command::Get(key); }
     let kind = match name.as_str() {
         "DEL" => Kind::Delete,

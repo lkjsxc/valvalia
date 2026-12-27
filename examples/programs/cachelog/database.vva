@@ -25,6 +25,10 @@ impl<'a> Visitor<'a> for Database {
                 out.extend_from_slice(b"+OK\r\n");
                 return true;
             }
+            Command::Version(key) => match self.table.version(key) {
+                Some(n) => crate::resp::bulk(out, n.to_string().as_bytes()),
+                None => out.extend_from_slice(b"-ERR untracked\r\n"),
+            },
             Command::Get(key) => {
                 self.table.get(key, out);
                 return false;
@@ -84,9 +88,9 @@ impl Database {
             Ok(Some(saved)) => { out.extend_from_slice(&saved); return; }
             Ok(None) => {}
         }
-        let candidate = match self.table.stage(&request) {
+        let candidate = match crate::revision::check(&request, &self.table) {
             Ok(table) => table,
-            Err(reason) => { out.extend_from_slice(reason); return; }
+            Err(reason) => { out.extend_from_slice(&reason); return; }
         };
         for ticket in &candidate.book.entries {
             if ticket.client == request.ticket.client {

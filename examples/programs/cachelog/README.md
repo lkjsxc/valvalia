@@ -8,8 +8,8 @@ They export Build Mill at
 including both licenses, into a temporary directory under target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 14
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 14
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 15
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 15
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -72,7 +72,7 @@ after the original key and value slices have been released and overwritten.
   directory, then truncates and syncs `tail`. The snapshot starts with
   `43 4c 53 01`, big-endian u64 stream and last ID, then the Cache Carry
   count and records without CCM magic. Count can be zero. All values must
-  be present. FNV-1a-32 covers all preceding bytes. Limit 338,330 bytes.
+  be present. FNV-1a-32 covers all preceding bytes. Limit 343,003 bytes.
   [Recovery](recovery.vva) checks the physical sequence even under overlap,
   skips through the snapshot ID and finishes a pending rotation when the
   old log ends there. A mixed old prefix and newer suffix consume physical
@@ -145,7 +145,7 @@ replication compatibility.
 [Protocol](replication.vva) integers are big-endian. PULL1 is a RESP array
 of three bulk strings containing the command, u64 stream and u64 last ID.
 A cursor above the writer's last ID or the wrong stream returns an error.
-Success is one bulk string, at most 1,408,954 bytes, with these fields.
+Success is one bulk string, at most 1,413,627 bytes, with these fields.
 
 | Bytes | Field |
 | --- | --- |
@@ -164,7 +164,7 @@ ID refuse the batch. [Follower storage](replica.vva) retains up to the last
 the batch. The `replica` file stores `43 4c 46 01`, u32 snapshot size,
 u8 history count, the current snapshot including cursor, recent frames and
 a final FNV-1a-32. It uses the same sync and rename protocol as a checkpoint.
-The file is bounded by 482,631 bytes.
+The file is bounded by 487,304 bytes.
 
 The checks use independent RESP and journal parsers and compare exact snapshot,
 batch and replica bytes. They split replies, drop transfers and reject a bad
@@ -364,3 +364,20 @@ Advance a local cursor only after consuming the entire frame. [Checks](resume.py
 disconnect without reading the batch reply, compact, reopen and compare
 both replay paths with a separate map and subscriber positions. A scratch
 checkpoint that omits the only client increments both keys a second time.
+
+## Conditional groups
+
+`ONCE client sequence CAS mutation...` uses BATCH framing. Append the
+expected decimal u64 version as the last bulk of **each inner array**.
+All versions refer to the same pre-commit view, including repeated keys.
+A mismatch gives `-ERR version` and consumes no sequence. `VERSION key`
+returns a decimal bulk. Enroll an absent key at zero. Existing untracked
+values give `untracked` and must be removed before enrollment. Every
+successful mutation of an enrolled key increments its counter, including
+ordinary writes and deletes. A tombstone keeps the counter. Enrollment
+stops at 64 distinct keys, and exhausted counters refuse further writes.
+
+CLS version 3 adds the [version table](revision.vva) between receipts and
+rows. A u8 count precedes entries in enrollment order, each with u8 key
+length, key and big-endian u64 counter. [Checks](compare.py) compare local
+and replicated application, a failed final condition and checkpoint bytes.

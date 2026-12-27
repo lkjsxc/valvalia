@@ -791,11 +791,17 @@ def resume(suite):
     exercise(suite)
 
 
+def compare(suite):
+    from compare import compare as exercise
+    exercise(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
     restore,
     resume,
+    compare,
 ]
 
 

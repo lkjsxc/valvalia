@@ -1,0 +1,71 @@
+//! Opt in on absent keys. Keep tombstones so a delete cannot resurrect zero.
+use crate::binary::wide;
+use crate::failure::{Failure, invalid};
+use crate::keyspace::Table;
+use crate::source::span;
+
+pub const LIMIT: usize = 64;
+
+#[derive(Clone)]
+pub struct Version {
+    pub key: Vec<u8>,
+    pub counter: u64,
+}
+
+pub trait Mutation {
+    type Outcome;
+    fn validate(&self, before: &Table) -> Self::Outcome;
+}
+
+pub fn check<M: Mutation>(change: &M, before: &Table) -> M::Outcome {
+    change.validate(before)
+}
+
+impl Table {
+    pub fn version(&self, key: &[u8]) -> Option<u64> {
+        for stamp in &self.versions {
+            if stamp.key.as_slice() == key { return Some(stamp.counter); }
+        }
+        for row in &self.rows {
+            if row.key.as_slice() == key { return None; }
+        }
+        Some(0)
+    }
+
+    pub fn enroll(&mut self, key: &[u8]) -> Result<(), &'static [u8]> {
+        for stamp in &self.versions {
+            if stamp.key.as_slice() == key { return Ok(()); }
+        }
+        if self.versions.len() == LIMIT { return Err(b"-ERR versions\r\n"); }
+        self.versions.push(Version { key: key.to_vec(), counter: 0 });
+        Ok(())
+    }
+
+    pub fn write_versions(&self, dst: &mut Vec<u8>) {
+        dst.push(self.versions.len() as u8);
+        for stamp in &self.versions {
+            dst.push(stamp.key.len() as u8);
+            dst.extend_from_slice(&stamp.key);
+            dst.extend_from_slice(&stamp.counter.to_be_bytes());
+        }
+    }
+}
+
+pub fn read(bytes: &[u8], at: &mut usize) -> Result<Vec<Version>, Failure> {
+    let n = span(bytes, at, 1)?[0] as usize;
+    if n == 0 || n > LIMIT { return Err(invalid("versions", *at)); }
+    let mut stamps: Vec<Version> = Vec::new();
+    for _ in 0..n {
+        let len = span(bytes, at, 1)?[0] as usize;
+        let key = span(bytes, at, len)?;
+        let counter = wide(bytes, at)?;
+        if !crate::command::valid_key(key) || counter == 0 {
+            return Err(invalid("version", *at));
+        }
+        for old in &stamps {
+            if old.key.as_slice() == key { return Err(invalid("duplicate-version", *at)); }
+        }
+        stamps.push(Version { key: key.to_vec(), counter });
+    }
+    Ok(stamps)
+}

@@ -1,20 +1,36 @@
 //! Each stored receipt is self-delimiting, including inside a checkpoint.
-use std::antivalue::{Be, Draft};
+use std::antivalue::{Be, Draft, Hole};
 
 pub const REQUEST: usize = 4352;
 pub const REPLY: usize = 128;
+
+trait Payload {
+    #[authority()]
+    fn valid(&self) -> bool;
+}
+
+impl Payload for usize {
+    #[authority()]
+    fn valid(&self) -> bool { *self > 0 && *self <= REPLY }
+}
+
+fn finish<T: Payload>(
+    mut packet: Draft, hole: Hole<Be<u32>>, n: usize, size: T, reply: &[u8],
+) -> Option<Vec<u8>> {
+    if n == 0 || n > REQUEST || !size.valid() {
+        hole.give_up(&mut packet);
+        return None;
+    }
+    hole.fill(&mut packet, Be(n as u32));
+    packet.put(Be(reply.len() as u32));
+    packet.write(reply);
+    packet.finish()
+}
 
 pub fn encode(raw: &[u8], reply: &[u8]) -> Option<Vec<u8>> {
     let mut packet = Draft::new();
     let (size, hole) = packet.later::<Be<u32>>();
     packet.place(size);
     packet.write(raw);
-    if raw.is_empty() || raw.len() > REQUEST || reply.is_empty() || reply.len() > REPLY {
-        hole.give_up(&mut packet);
-        return None;
-    }
-    hole.fill(&mut packet, Be(raw.len() as u32));
-    packet.put(Be(reply.len() as u32));
-    packet.write(reply);
-    packet.finish()
+    finish(packet, hole, raw.len(), reply.len(), reply)
 }
