@@ -1,0 +1,15 @@
+// expect: reject E_BORROW 13
+// witness: {"rustCode":"E0505"}
+// The text of a record behind a second stored reference is still lent.
+struct Row<'a> { note: Option<&'a str> }
+struct Card<'b, 'a> { row: &'b Row<'a> }
+fn size(note: Option<&str>) -> usize { match note { Some(text) => text.len(), None => 9 } }
+pub fn probe() -> usize {
+    let text = String::from("oak");
+    let note;
+    { let row = Row { note: Some(&text) }; let card = Card { row: &row };
+      let cards = vec![&card]; note = cards[0].row.note; }
+    // The record, the card and the Vec are gone.
+    drop(text);
+    size(note)
+}

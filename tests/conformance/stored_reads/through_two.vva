@@ -1,0 +1,46 @@
+// expect: value 3942
+// witness: {}
+// The record lies behind a second stored reference: in a Vec of references to
+// references, in a field of an element, or in a part that a method lends. The
+// copy still is the record's own view, and everything on the way may end first.
+struct Row<'a> { label: &'a str, note: Option<&'a str> }
+struct Card<'b, 'a> { first: Option<&'a str>, row: &'b Row<'a> }
+struct Page<'b, 'a> { rows: Vec<&'b Row<'a>> }
+fn size(note: Option<&str>) -> usize { match note { Some(text) => text.len(), None => 9 } }
+pub fn probe() -> usize {
+    let mut text = String::from("oak");
+    let mut total = 0;
+    {
+        let one;
+        let two;
+        let three;
+        let four;
+        {
+            let row = Row { label: "maple", note: Some(&text) };
+            let view = &row;
+            let views = vec![&view];
+            one = views[0].note;
+            let card = Card { first: None, row: &row };
+            let cards = [&card];
+            two = cards[0].row.note;
+            let page = Page { rows: vec![&row] };
+            let pages = vec![&page];
+            three = pages[0].rows[0].note;
+            let rows = vec![&row];
+            four = rows.get(0).unwrap().label;
+            total += rows.first().unwrap().label.len() * 10;
+        }
+        total += size(one) * 1000 + size(two) * 100 + size(three) * 100 + four.len();
+    }
+    text.push('s');
+    let mut last = None;
+    {
+        let row = Row { label: "elm", note: Some(&text) };
+        let mut rows: Vec<&Row> = Vec::new();
+        for turn in 0..3usize {
+            if let Some(one) = rows.get(0) { last = one.note; }
+            if turn == 0 { rows.push(&row); }
+        }
+    }
+    total + size(last) * 71 + 3
+}

@@ -1,0 +1,15 @@
+// expect: reject E_BORROW 13
+// witness: {"rustCode":"E0505"}
+// The text of a record that a map names by reference is still lent.
+use std::collections::BTreeMap;
+struct Row<'a> { note: Option<&'a str> }
+fn size(note: Option<&str>) -> usize { match note { Some(text) => text.len(), None => 9 } }
+pub fn probe() -> usize {
+    let text = String::from("oak");
+    let mut last = None;
+    { let row = Row { note: Some(&text) };
+      let mut rows = BTreeMap::new(); rows.insert(1usize, &row);
+      if let Some(found) = rows.get(&1) { last = found.note; } }
+    drop(text);
+    size(last)
+}
