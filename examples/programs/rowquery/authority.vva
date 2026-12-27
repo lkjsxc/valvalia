@@ -1,0 +1,28 @@
+//! The checker also substitutes the helper call in a private copy.
+trait Operator {
+    #[authority()]
+    fn visit(&self, out: &mut Stdout) -> i64;
+}
+
+struct Count {}
+
+fn announce(out: &mut Stdout) -> i64 {
+    out.write(b"write\n");
+    1
+}
+
+impl Operator for Count {
+    fn visit(&self, out: &mut Stdout) -> i64 {
+        1 // substitute announce(out)
+    }
+}
+
+#[authority()]
+fn apply<T: Operator>(op: &T, out: &mut Stdout) -> i64 {
+    op.visit(out)
+}
+
+pub fn main(mut out: Stdout) {
+    let count = apply(&Count {}, &mut out);
+    out.write(format!("{}\n", count).as_bytes());
+}

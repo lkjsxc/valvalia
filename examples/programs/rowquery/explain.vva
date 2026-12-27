@@ -1,0 +1,56 @@
+//! Each number refers to the actual run. A repeated left row with m
+//! matches contributes m-1 extra pairs. Unmatched counts left rows even
+//! when an inner join drops them before WHERE.
+use crate::prepare::Prepared;
+
+#[derive(Default)]
+pub struct Counts {
+    pub left: usize,
+    pub right: usize,
+    pub unmatched: usize,
+    pub extra: usize,
+    pub joined: usize,
+    pub kept: usize,
+    pub groups: usize,
+    pub visible: usize,
+}
+
+impl Counts {
+    pub fn matches(&mut self, n: usize) {
+        if n == 0 {
+            self.unmatched += 1;
+        } else {
+            self.extra += n - 1;
+        }
+    }
+}
+
+fn join_name(query: &Prepared) -> String {
+    let Some(join) = &query.plan.join else {
+        return String::from("none");
+    };
+    let method = if join.hash { "hash" } else { "nested" };
+    let kind = if join.outer { "left" } else { "inner" };
+    format!("{}-{}", method, kind)
+}
+
+pub fn footer(query: &Prepared, c: &Counts, reused: bool) -> String {
+    let plan = &query.plan;
+    let scan = if query.split { "split" } else { "serial" };
+    let join = join_name(query);
+    let reduction = if !plan.reduction.groups.is_empty() {
+        "group"
+    } else if plan.reduction.active() {
+        "aggregate"
+    } else {
+        "none"
+    };
+    let mut s = format!("E\tscan={}\tjoin={}\treduce={}", scan, join, reduction);
+    s.push_str(&format!("\torder={}\treuse={}", plan.keys.len(), reused as usize));
+    s.push_str(&format!("\tleft={}\tright={}", c.left, c.right));
+    s.push_str(&format!("\tunmatched={}\textra={}", c.unmatched, c.extra));
+    s.push_str(&format!("\tjoined={}\tkept={}", c.joined, c.kept));
+    s.push_str(&format!("\tgroups={}\tvisible={}", c.groups, c.visible));
+    s.push_str(&format!("\temitted={}\n", c.visible.min(plan.limit)));
+    s
+}

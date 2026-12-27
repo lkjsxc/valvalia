@@ -1,0 +1,72 @@
+//! Scan whole records, including line breaks inside double quotes.
+use crate::error::{fail, Error};
+use crate::value::{self, Cell};
+use crate::table::Column;
+
+fn field(input: &str, cursor: &mut usize, kind: u8) -> Result<Cell, Error> {
+    let bytes = input.as_bytes();
+    let start = *cursor;
+    let mut i = start;
+    let quoted = i < bytes.len() && bytes[i] == b'"';
+    let mut decoded = String::new();
+    if quoted {
+        i += 1;
+        let mut part = i;
+        loop {
+            if i == bytes.len() {
+                return Err(fail("quote", start));
+            }
+            if bytes[i] != b'"' {
+                i += 1;
+                continue;
+            }
+            decoded.push_str(&input[part..i]);
+            i += 1;
+            if i == bytes.len() || bytes[i] != b'"' { break; }
+            decoded.push('"');
+            i += 1;
+            part = i;
+        }
+    } else {
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b == b',' || b == b'\r' || b == b'\n' { break; }
+            if b == b'"' { return Err(fail("quote", i)); }
+            i += 1;
+        }
+        decoded.push_str(&input[start..i]);
+    }
+    *cursor = i;
+    if !quoted && decoded == "\\N" { return Ok(value::null()); }
+    if kind == value::INT {
+        return value::parse_number(&decoded, start);
+    }
+    Ok(value::text(decoded))
+}
+
+pub fn rows(input: &str, columns: &[Column]) -> Result<Vec<Vec<Cell>>, Error> {
+    let bytes = input.as_bytes();
+    let mut result: Vec<Vec<Cell>> = Vec::new();
+    let mut at = 0usize;
+    while at < bytes.len() {
+        if result.len() == 128 { return Err(fail("rows", at)); }
+        let mut row: Vec<Cell> = Vec::new();
+        loop {
+            if row.len() == columns.len() { return Err(fail("width", at)); }
+            let cell = field(input, &mut at, columns[row.len()].kind)?;
+            row.push(cell);
+            if at == bytes.len() { break; }
+            let delim = bytes[at];
+            at += 1;
+            if delim == b'\n' { break; }
+            if delim == b'\r' && at < bytes.len() && bytes[at] == b'\n' {
+                at += 1;
+                break;
+            }
+            if delim != b',' { return Err(fail("delimiter", at - 1)); }
+        }
+        if row.len() != columns.len() { return Err(fail("width", at)); }
+        result.push(row);
+    }
+    Ok(result)
+}
