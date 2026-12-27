@@ -1341,10 +1341,53 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 19
 
 
+    def stage20(self):
+        initial, before = self.pack({"a": b"a", "b": b"b"})
+        base, state = self.compact(initial, before, 8, [])
+        requests = ["write a 0 41", "write b 0 42"]
+        store = self.folder()
+        shutil.copyfile(base / IMAGE, store / IMAGE)
+        with self.writer(base, store) as first, self.writer(base, store) as second:
+            for p, edit in zip((first, second), requests):
+                p.stdin.write(f"guarded 2\n{edit}\n".encode())
+                p.stdin.close()
+            for p in (first, second):
+                assert p.wait(timeout=120) == 0
+            replies = [first.stdout.read(), second.stdout.read()]
+        assert sorted(replies) == [b"error refresh 3 0\n", b"ok 3\n"]
+        self.results += 2
+        winner = replies.index(b"ok 3\n")
+        state.edit([requests[winner]])
+        self.verify_roots(store, state)
+        inode = (store / "tree.lock").stat().st_ino
+        fresh = self.folder()
+        shutil.copyfile(store / IMAGE, fresh / IMAGE)
+        loser = requests[1 - winner]
+        self.request(base, store, "guarded 2\n" + loser, b"error refresh 3 0\n")
+        self.request(base, store, "guarded 3\n" + loser, b"error base-generation 2 0\n")
+        alternative = self.folder()
+        shutil.copyfile(base / IMAGE, alternative / IMAGE)
+        self.request(base, alternative, "guarded 2\n" + loser, b"ok 3\n")
+        self.request(alternative, store, "guarded 3\n" + loser, b"error refresh 3 0\n")
+        original = self.ir
+        self.ir = self.pause_ir("update", ['io(dest.rename(NEXT, IMAGE)'])
+        try:
+            self.interrupt(fresh, store, "guarded 3\n" + loser, 0)
+        finally:
+            self.ir = original
+        assert (store / IMAGE).read_bytes() == (fresh / IMAGE).read_bytes()
+        self.verify_roots(store, state)
+        self.request(fresh, store, "guarded 3\n" + loser, b"ok 4\n")
+        state.edit([loser])
+        assert (store / "tree.lock").stat().st_ino == inode
+        self.verify_roots(store, state)
+        self.completed = 20
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 20), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 21), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

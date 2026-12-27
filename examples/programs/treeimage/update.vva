@@ -205,3 +205,38 @@ pub fn mend(source: &mut ReadDirectory, dest: &mut Directory,
     drop(lock);
     result
 }
+
+// Require the caller's exact read snapshot as well as its generation.
+// Both comparisons and publication use the same lock inode.
+pub fn guarded(source: &mut ReadDirectory, dest: &mut Directory,
+               text: &str) -> Result<Vec<u8>, Error> {
+    let mut lines = text.lines();
+    let header: Vec<&str> = lines.next().unwrap().split_whitespace().collect();
+    if header.len() != 2 {
+        return Err(error("syntax", 1));
+    }
+    let expected = crate::export::number(header[1])?;
+    if expected >= 4294967295usize {
+        return Err(error("generation", 8));
+    }
+    let mut edits = String::from("edit\n");
+    for line in lines {
+        edits.push_str(line);
+        edits.push('\n');
+    }
+    let mut file = io(source.open(IMAGE), "base")?;
+    let base = crate::import::read_file(&mut file, HEADER + MAX_METADATA + LIMIT)?;
+    let prior = verify(&base)?;
+    if prior.catalog.generation != expected {
+        return Err(error("base-generation", prior.catalog.generation));
+    }
+    let lock = acquire(dest)?;
+    let current = load(dest, IMAGE)?;
+    if current != base {
+        let known = verify(&current)?;
+        return Err(error("refresh", known.catalog.generation));
+    }
+    let result = locked(dest, Pending::new(expected + 1), &edits);
+    drop(lock);
+    result
+}

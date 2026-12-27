@@ -77,6 +77,9 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
         publish::save(dest, &catalog, &store)?;
         return Ok(format!("ok {count}\n").into_bytes());
     }
+    if words[0] == "guarded" {
+        return update::guarded(source, dest, text);
+    }
     if words[0] == "update" {
         return update::run(dest, text);
     }

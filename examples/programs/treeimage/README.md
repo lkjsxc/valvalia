@@ -449,6 +449,15 @@ metadata cost against 131,072 before encoding. V3 compaction preserves
 the version. Older limits, 320-page scrub steps and v2 tar imports remain
 unchanged.
 
+## Refreshing writers
+
+`guarded GENERATION` followed by edit lines takes a stable read snapshot
+as source and a private store as dest. It verifies the supplied generation
+and requires exact current bytes under the writer lock. After a
+`refresh` refusal, take a new snapshot, re-evaluate the edit against it
+and use its generation. The checker races disjoint writes, kills a refreshed
+writer before rename and reopens the surviving parent before retry.
+
 ## Check
 
 Use Python with tarfile extraction filters, Git with the pinned peer object
@@ -456,10 +465,10 @@ and a host with flock. The [driver](check.py) compares decoded records and the e
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 19.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 20.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 19
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 20
 done
 ```
