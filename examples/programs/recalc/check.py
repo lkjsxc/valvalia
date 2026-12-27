@@ -591,10 +591,79 @@ def fifth():
            "OK,0\n7\nERR,FRAME\n")
 
 
+def movement(ir, engine):
+    fixture = (HERE / "fixtures/absolute.txt").read_text()
+    answer = "OK,0\nOK,1\nOK,2\n7\nUSERS,PLAN!B1\n"
+    nearby = fixture.replace("ROW,A2", "ROW,A3").replace("USERS,A3", "USERS,A2")
+
+    def check(source):
+        assert_equal(answer, execute(source, engine, nearby))
+        result = execute(source, engine, fixture)
+        assert result == answer, result
+
+    check(ir)
+    root = scratch("absolute")
+    source = root / "reshape.vva"
+    text = source.read_text()
+    old = "if self.vertical && shift != 0 {"
+    assert text.count(old) == 1
+    source.write_text(text.replace(old, "if self.vertical && shift != 0 && !addr.fixed_row {"))
+    wrong = emit(root, "absolute")
+    try:
+        check(wrong)
+    except AssertionError as mismatch:
+        assert mismatch.args == ("OK,0\nOK,1\nOK,2\n0\nUSERS\n",), mismatch
+        print(f"{engine} rejected stationary absolute row 0 for 7, adjacent control 7")
+    else:
+        raise AssertionError("stationary absolute row escaped")
+
+
+def sixth():
+    # Independent identities. Each tuple gives the live position of each original
+    # row and column. Formula spelling is asserted separately from its value.
+    data = ("IMPORT,3\n\n7,3\n5,4\nBATCH,0,2\nPLAN!A1,=SUM(STOCK!A2:A3)\n"
+            "PLAN!B1,=STOCK!$A2+STOCK!B$3\n")
+    expected = "OK,0\nOK,1\n"
+    steps = [
+        ("", "AB", "23"),
+        ("INSERT,1,ROW,A3", "AB", "24"),
+        ("INSERT,2,COL,A1", "BC", "24"),
+        ("DELETE,3,ROW,A3", "BC", "23"),
+        ("DELETE,4,COL,A1", "AB", "23"),
+        ("UNDO,5", "BC", "23"),
+        ("REDO,6", "AB", "23"),
+    ]
+    previous = {}
+    for version, (op, (a, b), (y, z)) in enumerate(steps, 1):
+        book = {a+y: 7, b+y: 3, a+z: 5, b+z: 4,
+                "PLAN!A1": ("SUM", a+y, a+z), "PLAN!B1": ("+", ref(a+y), ref(b+z))}
+        roots = {k for k in book.keys() | previous.keys() if book.get(k) != previous.get(k)}
+        if not op:
+            roots = {"PLAN!A1", "PLAN!B1"}
+        else:
+            data += op + "\n"
+            expected += line("OK", version)
+        query, answer = audit(book, 3, 4, roots, True)
+        spellings = dict(book, **{"PLAN!A1": f"=SUM(STOCK!{a}{y}:{a}{z})",
+                                 "PLAN!B1": f"=STOCK!${a}{y}+STOCK!{b}${z}"})
+        data += query + "SAVE\nVERIFY\n" + line("USERS", a+y)
+        expected += answer + saved(spellings) + line("OK", version) + "USERS,PLAN!A1,PLAN!B1\n"
+        previous = book
+    yield data, expected
+    yield ("IMPORT,2\n=A2,=SUM(A1:A2)\n7\nDELETE,0,ROW,A2\nSET,1,A2,9\n"
+           "DUMP,A1:B1\nDEPS,A1\nUSERS,A2\nUNDO,2\nUNDO,3\nCSV,A1:B1\nREDO,4\nCSV,A1:B1\n",
+           "OK,0\nOK,1\nOK,2\nA1,E,#REF\nB1,E,#REF\nDEPS\nUSERS\nOK,3\nOK,4\n7,14\nOK,5\n#REF,#REF\n")
+    yield ("IMPORT,1\n7,=$A$1\nSET,0,AZ1,1\nSET,1,A1,9\nUNDO,2\nINSERT,3,COL,A1\n"
+           "VISITS\nCSV,A1:B1\nDEPS,B1\nREDO,3\nCSV,A1:B1\n",
+           "OK,0\nOK,1\nOK,2\nOK,3\nERR,BOUNDS\nVISITS,A1,B1\n7,7\nDEPS,A1\nOK,4\n9,9\n")
+
+
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 7), required=True)
     args = cli.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE, "recalc")
@@ -616,6 +685,11 @@ def main():
         cases.extend(extra + boundary)
     if args.through >= 5:
         for case in fifth():
+            count += compare(ir, args.engine, [case])
+            cases.append(case)
+    if args.through >= 6:
+        movement(ir, args.engine)
+        for case in sixth():
             count += compare(ir, args.engine, [case])
             cases.append(case)
     brand(args.engine)

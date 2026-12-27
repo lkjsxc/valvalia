@@ -1,5 +1,6 @@
 //! One input stream holds a sequence of framed requests.
 mod address;
+mod reshape;
 mod stream;
 mod book;
 mod csv;
@@ -74,6 +75,7 @@ fn reset(book: &mut Book, result: Result<Book, String>, out: &mut String) {
 fn command(book: &mut Book, args: &[String], out: &mut String) {
     let op = args[0].as_str();
     let result = match op {
+        "INSERT" | "DELETE" if args.len() == 4 => reshape::apply(book, args),
         "COPY" if args.len() == 4 => copying::copy(book, args),
         "SET" if args.len() == 4 => transactions::set(book, args),
         "UNDO" if args.len() == 2 => history::undo(book, &args[1]),

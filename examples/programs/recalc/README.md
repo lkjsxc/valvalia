@@ -15,8 +15,8 @@ The program uses only `input` (Stdin) and `out` (Stdout).
 p=examples/programs/recalc
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 5
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 5
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 6
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 6
 ```
 
 ## Records and cells
@@ -152,3 +152,14 @@ lookup and requires E_BRAND alongside a running same-owner twin.
   New incoming edges end at edited roots, so walking the old reverse graph
   before installation covers all affected cells. [Tarjan traversal](schedule.vva)
   then schedules the changed components in prerequisite order.
+
+## Structural edits
+
+`INSERT,v,ROW,A2` inserts a blank row before row 2. Replace INSERT with
+DELETE to remove that row, or ROW with COL to edit the anchor column.
+References follow targets across sheets even with dollar signs. Ranges grow
+or shrink between surviving endpoints. A deleted endpoint or a reference
+pushed outside the grid becomes permanent `#REF!`. An occupied cell pushed
+out refuses the transaction. VISITS starts from changed raw fields including
+vacated positions. Undo and redo restore all spellings in one revision.
+[Absolute row control](fixtures/absolute.txt) leaves the total at 7.
