@@ -1,0 +1,46 @@
+use crate::classes::{self, Class};
+use crate::diagnostics::{PatternError, syntax};
+
+fn special(b: u8) -> bool {
+    b".^$*+?()[]{}|\\".contains(&b)
+}
+
+fn atom(p: &[u8], at: usize) -> Result<(Class, usize), PatternError> {
+    let b = p[at];
+    if b == b'[' {
+        return classes::bracket(p, at);
+    }
+    if b == b'.' {
+        return Ok((classes::any(), at + 1));
+    }
+    if b == b'\\' {
+        if at + 1 == p.len() || !special(p[at + 1]) {
+            return Err(syntax("escape", at));
+        }
+        return Ok((classes::literal(p[at + 1]), at + 2));
+    }
+    if special(b) {
+        return Err(syntax("atom", at));
+    }
+    Ok((classes::literal(b), at + 1))
+}
+
+#[authority()]
+pub fn compile(p: &[u8]) -> Result<Vec<Class>, PatternError> {
+    if p.len() > 256 {
+        return Err(syntax("pattern", 256));
+    }
+    for i in 0..p.len() {
+        if p[i] < 32 || p[i] > 126 {
+            return Err(syntax("printable", i));
+        }
+    }
+    let mut path = Vec::new();
+    let mut at = 0;
+    while at < p.len() {
+        let (set, end) = atom(p, at)?;
+        path.push(set);
+        at = end;
+    }
+    Ok(path)
+}

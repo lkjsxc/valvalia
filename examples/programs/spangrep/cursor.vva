@@ -1,0 +1,19 @@
+use crate::diagnostics::Fault;
+
+pub trait Cursor<T> {
+    fn next_byte(&mut self) -> Result<Option<T>, Fault>;
+}
+
+pub fn field<C: Cursor<u8>>(src: &mut C, limit: usize) -> Result<Vec<u8>, Fault> {
+    let mut bytes = Vec::new();
+    while let Some(b) = src.next_byte()? {
+        if b == b'\n' {
+            return Ok(bytes);
+        }
+        if bytes.len() == limit {
+            return Err(crate::diagnostics::fault("field", limit));
+        }
+        bytes.push(b);
+    }
+    Err(crate::diagnostics::fault("header", bytes.len()))
+}

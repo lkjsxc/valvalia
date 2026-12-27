@@ -1,0 +1,31 @@
+use crate::classes::Class;
+
+pub struct Span<'a> {
+    pub start: usize,
+    pub bytes: &'a [u8],
+}
+
+fn follows(path: &[Class], text: &[u8], start: usize) -> bool {
+    for i in 0..path.len() {
+        if !path[i].accepts(text[start + i]) {
+            return false;
+        }
+    }
+    true
+}
+
+#[authority()]
+pub fn find<'a>(path: &[Class], text: &'a [u8]) -> Vec<Span<'a>> {
+    let mut spans = Vec::new();
+    let mut start = 0;
+    while !path.is_empty() && start + path.len() <= text.len() {
+        if follows(path, text, start) {
+            let end = start + path.len();
+            spans.push(Span { start, bytes: &text[start..end] });
+            start = end;
+        } else {
+            start += 1;
+        }
+    }
+    spans
+}

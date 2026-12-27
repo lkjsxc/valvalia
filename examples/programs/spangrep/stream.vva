@@ -1,0 +1,33 @@
+use crate::cursor::Cursor;
+use crate::diagnostics::{Fault, fault};
+
+pub struct Stream {
+    input: Stdin,
+    buf: [u8; 1024],
+    head: usize,
+    tail: usize,
+    read: usize,
+}
+
+pub fn open(input: Stdin) -> Stream {
+    Stream { input, buf: [0; 1024], head: 0, tail: 0, read: 0 }
+}
+
+impl Cursor<u8> for Stream {
+    fn next_byte(&mut self) -> Result<Option<u8>, Fault> {
+        if self.head == self.tail {
+            self.head = 0;
+            self.tail = match self.input.read(&mut self.buf) {
+                Ok(n) => n,
+                Err(_) => return Err(fault("read", self.read)),
+            };
+            if self.tail == 0 {
+                return Ok(None);
+            }
+        }
+        let b = self.buf[self.head];
+        self.head += 1;
+        self.read += 1;
+        Ok(Some(b))
+    }
+}

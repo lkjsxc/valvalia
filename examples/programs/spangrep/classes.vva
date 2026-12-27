@@ -1,0 +1,79 @@
+use crate::diagnostics::{PatternError, syntax};
+
+// The alphabet fits in two machine words. Negation includes ASCII controls.
+#[derive(Clone, Copy)]
+pub struct Class {
+    low: u64,
+    high: u64,
+}
+
+pub fn none() -> Class {
+    Class { low: 0, high: 0 }
+}
+
+pub fn any() -> Class {
+    Class { low: !0u64, high: !0u64 }
+}
+
+pub fn literal(b: u8) -> Class {
+    let mut one = none();
+    one.insert(b);
+    one
+}
+
+impl Class {
+    fn insert(&mut self, b: u8) {
+        if b < 64 {
+            self.low |= 1u64 << b;
+        } else {
+            self.high |= 1u64 << (b - 64);
+        }
+    }
+
+    pub fn accepts(&self, b: u8) -> bool {
+        if b < 64 {
+            return self.low & (1u64 << b) != 0;
+        }
+        self.high & (1u64 << (b - 64)) != 0
+    }
+}
+
+pub fn bracket(p: &[u8], start: usize) -> Result<(Class, usize), PatternError> {
+    let mut i = start + 1;
+    let invert = i < p.len() && p[i] == b'^';
+    if invert {
+        i += 1;
+    }
+    let first = i;
+    let mut set = none();
+    while i < p.len() {
+        let lo = p[i];
+        if lo == b']' && i > first {
+            if invert {
+                set.low = !set.low;
+                set.high = !set.high;
+            }
+            return Ok((set, i + 1));
+        }
+        if lo == b'[' || lo == b'\\' || (lo == b'-' && i > first
+            && i + 1 < p.len() && p[i + 1] != b']') {
+            return Err(syntax("class", i));
+        }
+        i += 1;
+        if i + 1 < p.len() && p[i] == b'-' && p[i + 1] != b']' {
+            let hi = p[i + 1];
+            if hi < lo || hi == b'[' || hi == b'\\' || hi == b'-' || lo == b'-' {
+                return Err(syntax("range", i));
+            }
+            let mut b = lo;
+            while b <= hi {
+                set.insert(b);
+                b += 1;
+            }
+            i += 2;
+        } else {
+            set.insert(lo);
+        }
+    }
+    Err(syntax("bracket", start))
+}

@@ -1,0 +1,46 @@
+use crate::cursor::Cursor;
+use crate::diagnostics::{Fault, fault};
+
+pub struct Lines {
+    pub remaining: Option<usize>,
+    pub offset: usize,
+    pub number: usize,
+}
+
+impl Lines {
+    pub fn read<C: Cursor<u8>>(&mut self, src: &mut C) -> Result<Option<Vec<u8>>, Fault> {
+        let mut line = Vec::new();
+        while self.remaining != Some(0) {
+            if let Some(n) = self.remaining {
+                self.remaining = Some(n - 1);
+            }
+            let b = match src.next_byte()? {
+                Some(b) => b,
+                None => {
+                    if self.remaining.is_some() {
+                        return Err(fault("short", self.offset));
+                    }
+                    break;
+                }
+            };
+            if b == b'\n' {
+                self.number += 1;
+                self.offset += 1;
+                return Ok(Some(line));
+            }
+            if line.len() == 4096 {
+                return Err(fault("line", self.offset));
+            }
+            if b > 127 {
+                return Err(fault("ascii", self.offset));
+            }
+            self.offset += 1;
+            line.push(b);
+        }
+        if line.is_empty() {
+            return Ok(None);
+        }
+        self.number += 1;
+        Ok(Some(line))
+    }
+}

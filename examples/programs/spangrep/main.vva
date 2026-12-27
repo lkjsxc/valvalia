@@ -1,0 +1,84 @@
+mod classes;
+mod cursor;
+mod diagnostics;
+mod grammar;
+mod lines;
+mod matching;
+mod stream;
+
+use cursor::{Cursor, field};
+use diagnostics::{Fault, fault};
+use lines::Lines;
+use stream::Stream;
+
+fn scan(src: &mut Stream, out: &mut Stdout, lines: &mut Lines, p: &[u8]) -> Result<(), Fault> {
+    let path = grammar::compile(p)?;
+    let mut count = 0;
+    loop {
+        let base = lines.offset;
+        let text = match lines.read(src)? {
+            Some(line) => line,
+            None => break,
+        };
+        let spans = matching::find(&path, &text);
+        if !spans.is_empty() || path.is_empty() {
+            count += 1;
+            out.write(format!("S:{}\n", lines.number).as_bytes());
+        }
+        for span in spans {
+            let at = base + span.start;
+            out.write(format!("M:{}:{}:{}:", lines.number, at, at + span.bytes.len()).as_bytes());
+            out.write(span.bytes);
+            out.write(b"\n");
+        }
+    }
+    out.write(format!("C:{}\n", count).as_bytes());
+    Ok(())
+}
+
+fn run(src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
+    let first = field(src, 16)?;
+    let cases = &first[..] == b"cases";
+    loop {
+        let mut size = None;
+        if cases {
+            let header = field(src, 10)?;
+            if header.is_empty() {
+                break;
+            }
+            let mut n = 0usize;
+            for b in header {
+                if !b.is_ascii_digit() {
+                    return Err(fault("size", 0));
+                }
+                n = n * 10 + (b - b'0') as usize;
+            }
+            size = Some(n);
+        } else if &first[..] != b"find" {
+            return Err(fault("mode", 0));
+        }
+        let pattern = field(src, 257)?;
+        let mut lines = Lines { remaining: size, number: 0, offset: 0 };
+        if let Err(err) = scan(src, out, &mut lines, &pattern) {
+            diagnostics::write(out, err);
+            if let Some(left) = lines.remaining {
+                for i in 0..left {
+                    if src.next_byte()?.is_none() {
+                        return Err(fault("short", i));
+                    }
+                }
+            }
+        }
+        if !cases {
+            break;
+        }
+    }
+    Ok(())
+}
+
+pub fn main(input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut src = stream::open(input);
+    if let Err(err) = run(&mut src, &mut out) {
+        diagnostics::write(&mut out, err);
+    }
+}
