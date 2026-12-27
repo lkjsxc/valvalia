@@ -75,3 +75,21 @@ def chosen(engine):
         run(engine, FIX/'match.vva', b'42\n')
         for name in ('closure.vva', 'unwrap.vva'):
             probe(engine, source, (FIX/name).read_text(), b'42\n', 'E_SEAL', name)
+
+
+def paths(engine):
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        source = Path(d)/'exit.vva'
+        text = (FIX/source.name).read_text()
+        source.write_text(text)
+        expected = b'bcefbcefhi'
+        run(engine, source, expected)
+        for name, variant in [
+            ('conditional', text.replace('return;', "if !row.is_empty() { return; }")),
+            ('scoped', text.replace('let row', '{ let row').replace('buf.clear();', '} buf.clear();')),
+        ]:
+            path = source.parent/(name+'.vva')
+            path.write_text(variant)
+            run(engine, path, expected)
+        conflict = text.replace('out.write(row); return;', 'buf.clear(); out.write(row); return;')
+        probe(engine, source, conflict, None, 'E_BORROW', 'conflict.vva')
