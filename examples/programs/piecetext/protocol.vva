@@ -1,0 +1,81 @@
+use crate::chunks::Store;
+use crate::errors::{Fault, syntax};
+use crate::index::Index;
+use crate::positions;
+use crate::views;
+
+pub fn number(words: &[&str], i: usize) -> Result<usize, Fault> {
+    if i >= words.len() { return Err(syntax(i)); }
+    match words[i].parse::<usize>() {
+        Ok(n) => Ok(n),
+        Err(_) => Err(syntax(i)),
+    }
+}
+
+pub fn hex(out: &mut String, bytes: &[u8]) {
+    let digits = b"0123456789abcdef";
+    for b in bytes {
+        out.push(digits[(*b / 16) as usize] as char);
+        out.push(digits[(*b % 16) as usize] as char);
+    }
+}
+
+pub fn list(values: &[usize]) -> String {
+    let mut out = String::new();
+    for value in values {
+        if !out.is_empty() { out.push(','); }
+        out.push_str(&value.to_string());
+    }
+    out
+}
+
+fn selected(index: &Index, store: &Store, words: &[&str]) -> Result<String, Fault> {
+    let slices = {
+        let mut plan = Vec::new();
+        if words[0] == "export" {
+            plan.push(index.spans(0, index.total.bytes));
+        } else {
+            let mut i = 1;
+            while i < words.len() {
+                let start = number(words, i)?;
+                let end = number(words, i + 1)?;
+                positions::boundary(index, store, start)?;
+                positions::boundary(index, store, end)?;
+                if end < start { return Err(Fault { reason: "order", at: end }); }
+                plan.push(index.spans(start, end));
+                i += 2;
+            }
+        }
+        views::select(store, &plan)
+    };
+    let mut result = String::new();
+    for row in &slices {
+        if !result.is_empty() { result.push(','); }
+        result.push('x');
+        for part in row { hex(&mut result, *part); }
+    }
+    Ok(result)
+}
+
+#[authority()]
+pub fn query(index: &Index, store: &Store, words: &[&str]) -> Result<String, Fault> {
+    let n = words.len();
+    match words[0] {
+        "pos" if n == 2 => {
+            let (line, column) = positions::locate(index, store, number(words, 1)?)?;
+            Ok(format!("{line} {column}"))
+        }
+        "at" if n == 3 => {
+            let at = positions::offset(index, store, number(words, 1)?, number(words, 2)?)?;
+            Ok(at.to_string())
+        }
+        "starts" if n == 1 => Ok(list(&positions::starts(index, store))),
+        "select" if n >= 3 && n % 2 == 1 => selected(index, store, words),
+        "export" if n == 1 => selected(index, store, words),
+        "stats" if n == 1 => {
+            let sum = index.total;
+            Ok(format!("{} {} {} {} {}", sum.bytes, sum.scalars, sum.lines, index.count, index.blocks.len()))
+        }
+        _ => Err(syntax(0)),
+    }
+}

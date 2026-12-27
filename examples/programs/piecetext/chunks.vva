@@ -1,0 +1,22 @@
+use crate::views::{Reader, Span};
+use crate::utf8;
+
+pub const DOCUMENT: usize = 65536;
+
+// Slot zero is the frozen file. Source IDs are stable across revisions.
+pub struct Store {
+    pub data: Vec<Vec<u8>>,
+}
+
+pub fn original(data: Vec<u8>) -> Store {
+    Store { data: vec![data] }
+}
+
+impl Reader<Span> for Store {
+    fn lend(&self, key: Span) -> &[u8] {
+        let tail = &self.data[key.source][key.start..];
+        let count = key.end - key.start;
+        if count > tail.len() { panic!("piece outside chunk"); }
+        utf8::take(tail, count)
+    }
+}

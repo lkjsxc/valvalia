@@ -1,0 +1,98 @@
+use crate::breaks::{self, Summary};
+use crate::chunks::Store;
+use crate::views::{Reader, Span};
+
+#[derive(Clone, Copy)]
+pub struct Piece {
+    pub span: Span,
+    pub metrics: Summary,
+}
+
+pub struct Block {
+    pub before: Summary,
+    pub items: Vec<Piece>,
+}
+
+pub struct Index {
+    pub blocks: Vec<Block>,
+    pub total: Summary,
+    pub count: usize,
+}
+
+pub fn initial(store: &Store) -> Index {
+    let mut blocks = Vec::new();
+    let total = breaks::scan(&store.data[0]);
+    let mut count = 0;
+    if total.bytes > 0 {
+        let span = Span { source: 0, start: 0, end: total.bytes };
+        let piece = Piece { span, metrics: total };
+        blocks.push(Block { before: breaks::empty(), items: vec![piece] });
+        count = 1;
+    }
+    Index { blocks, total, count }
+}
+
+impl Index {
+    // Last block beginning at or before the requested byte.
+    pub fn block_at(&self, offset: usize) -> usize {
+        let mut lo = 0;
+        let mut hi = self.blocks.len();
+        while hi > lo + 1 {
+            let mid = (lo + hi) / 2;
+            if self.blocks[mid].before.bytes <= offset {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    pub fn spans(&self, start: usize, end: usize) -> Vec<Span> {
+        let mut ranges = Vec::new();
+        if start >= end { return ranges; }
+        let first = self.block_at(start);
+        for block in &self.blocks[first..] {
+            let mut at = block.before.bytes;
+            for piece in &block.items {
+                if at >= end { return ranges; }
+                let next = at + piece.metrics.bytes;
+                if next > start {
+                    let span = piece.span;
+                    let from = span.start + (start.max(at) - at);
+                    let to = span.start + (end.min(next) - at);
+                    ranges.push(Span { source: span.source, start: from, end: to });
+                }
+                at = next;
+            }
+        }
+        ranges
+    }
+
+    pub fn byte(&self, store: &Store, offset: usize) -> u8 {
+        let block = &self.blocks[self.block_at(offset)];
+        let mut within = offset - block.before.bytes;
+        for piece in &block.items {
+            if within < piece.metrics.bytes {
+                return store.lend(piece.span)[within];
+            }
+            within -= piece.metrics.bytes;
+        }
+        panic!("missing byte")
+    }
+
+    pub fn prefix(&self, store: &Store, offset: usize) -> Summary {
+        if offset == self.total.bytes { return self.total; }
+        let block = &self.blocks[self.block_at(offset)];
+        let mut sum = block.before;
+        for piece in &block.items {
+            let n = offset - sum.bytes;
+            if n < piece.metrics.bytes {
+                let fragment = &store.lend(piece.span)[..n];
+                return breaks::join(sum, breaks::scan(fragment));
+            }
+            sum = breaks::join(sum, piece.metrics);
+        }
+        sum
+    }
+}

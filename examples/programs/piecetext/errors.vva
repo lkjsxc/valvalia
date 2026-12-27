@@ -1,0 +1,16 @@
+use crate::positions::Invalid;
+
+pub struct Fault {
+    pub reason: &'static str,
+    pub at: usize,
+}
+
+impl From<Invalid> for Fault {
+    fn from(err: Invalid) -> Fault {
+        Fault { reason: "position", at: err.at }
+    }
+}
+
+pub fn syntax(at: usize) -> Fault {
+    Fault { reason: "syntax", at }
+}

@@ -1,0 +1,46 @@
+mod breaks;
+mod chunks;
+mod errors;
+mod files;
+mod index;
+mod positions;
+mod protocol;
+mod utf8;
+mod views;
+
+pub fn main(mut source: ReadDirectory, dest: Directory, mut input: Stdin, mut out: Stdout) {
+    let Some(text) = files::commands(&mut input) else {
+        out.write(b"err stream\n");
+        return;
+    };
+    let mut lines = text.lines();
+    let Some(name) = lines.next() else {
+        out.write(b"err name\n");
+        return;
+    };
+    let data = match files::load(&mut source, name) {
+        Ok(data) => data,
+        Err(reason) => {
+            out.write(format!("err {reason}\n").as_bytes());
+            return;
+        }
+    };
+    let store = chunks::original(data);
+    let index = index::initial(&store);
+    for (i, line) in lines.enumerate() {
+        if i == 256 {
+            out.write(b"err limit\n");
+            return;
+        }
+        let words: Vec<&str> = line.split_ascii_whitespace().collect();
+        if words.is_empty() {
+            out.write(b"err empty\n");
+            continue;
+        }
+        let reply = match protocol::query(&index, &store, &words) {
+            Ok(value) => format!("ok {value}\n"),
+            Err(fault) => format!("err {} {} {}\n", words[0], fault.reason, fault.at),
+        };
+        out.write(reply.as_bytes());
+    }
+}

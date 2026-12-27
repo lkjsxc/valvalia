@@ -1,0 +1,64 @@
+use crate::chunks::Store;
+use crate::index::Index;
+use crate::utf8;
+use crate::views::Reader;
+
+pub struct Invalid {
+    pub at: usize,
+}
+
+pub fn boundary(index: &Index, store: &Store, at: usize) -> Result<(), Invalid> {
+    if at > index.total.bytes { return Err(Invalid { at }); }
+    if at > 0 && at < index.total.bytes {
+        let b = index.byte(store, at);
+        if utf8::continuation(b) || (b == 10 && index.byte(store, at - 1) == 13) {
+            return Err(Invalid { at });
+        }
+    }
+    Ok(())
+}
+
+pub fn locate(index: &Index, store: &Store, at: usize) -> Result<(usize, usize), Invalid> {
+    boundary(index, store, at)?;
+    let sum = index.prefix(store, at);
+    Ok((sum.lines, sum.column))
+}
+
+// Delay emitting a line start until it is clear whether LF follows CR.
+pub fn starts(index: &Index, store: &Store) -> Vec<usize> {
+    let mut result = vec![0usize];
+    let mut cr = false;
+    let mut at = 0;
+    for block in &index.blocks {
+        for piece in &block.items {
+            for byte in store.lend(piece.span) {
+                if cr && *byte != 10 { result.push(at); }
+                at += 1;
+                if *byte == 10 { result.push(at); }
+                cr = *byte == 13;
+            }
+        }
+    }
+    if cr { result.push(at); }
+    result
+}
+
+pub fn offset(index: &Index, store: &Store, line: usize, column: usize) -> Result<usize, Invalid> {
+    let lines = starts(index, store);
+    if line >= lines.len() { return Err(Invalid { at: line }); }
+    let mut at = lines[line];
+    let mut units = 0;
+    for span in index.spans(at, index.total.bytes) {
+        for b in store.lend(span) {
+            if !utf8::continuation(*b) {
+                if units == column { return Ok(at); }
+                if units > column || *b == 13 || *b == 10 {
+                    return Err(Invalid { at: column });
+                }
+                units += utf8::units(*b);
+            }
+            at += 1;
+        }
+    }
+    if units == column { Ok(at) } else { Err(Invalid { at: column }) }
+}
