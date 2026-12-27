@@ -17,9 +17,9 @@ fn offset(v: Value, len: usize, at: Site) -> Result<usize, Fault> {
 }
 
 impl Heap {
-    pub fn text(&self, h: Handle, at: Site) -> Result<&str, Fault> {
+    pub fn text(&self, h: Handle, at: Site) -> Result<&String, Fault> {
         match self.get(h, at)? {
-            Object::Text(s) => Ok(s.as_str()),
+            Object::Text(s) => Ok(s),
             _ => Err(at.error("expected string")),
         }
     }
@@ -46,8 +46,10 @@ impl Heap {
             Object::List(values) => Ok(values[offset(key, values.len(), at)?]),
             Object::Map(pairs) => {
                 let id = handle(key, at)?;
-                self.text(id, at)?;
-                Ok(pairs.get(&id).copied().unwrap_or(Value::Nil))
+                match self.intern(self.text(id, at)?) {
+                    Some(canonical) => Ok(pairs.get(&canonical).copied().unwrap_or(Value::Nil)),
+                    None => Ok(Value::Nil),
+                }
             }
             _ => Err(at.error("expected list or map")),
         }
@@ -55,20 +57,27 @@ impl Heap {
 
     pub fn update(&mut self, obj: Value, key: Value, v: Value, at: Site) -> Result<(), Fault> {
         let h = handle(obj, at)?;
-        let i = match self.get(h, at)? {
-            Object::List(values) => offset(key, values.len(), at)?,
-            Object::Map(_) => {
-                self.text(handle(key, at)?, at)?;
-                0
+        // Dynamic strings become interned only when used as keys. In
+        // particular, successive concatenation results need no table slot.
+        if let Object::Map(_) = self.get(h, at)? {
+            let id = handle(key, at)?;
+            let text = self.text(id, at)?;
+            let canonical = match self.intern(text) {
+                Some(existing) => existing,
+                None => {
+                    let owned = text.clone();
+                    self.register(owned, id);
+                    id
+                }
+            };
+            if let Object::Map(pairs) = self.get_mut(h, at)? {
+                pairs.insert(canonical, v);
             }
-            _ => return Err(at.error("expected list or map")),
-        };
-        match self.get_mut(h, at)? {
-            Object::List(values) => values[i] = v,
-            Object::Map(pairs) => {
-                pairs.insert(handle(key, at)?, v);
-            }
-            _ => return Err(at.error("expected list or map")),
+        } else if let Object::List(values) = self.get_mut(h, at)? {
+            let i = offset(key, values.len(), at)?;
+            values[i] = v;
+        } else {
+            return Err(at.error("expected list or map"));
         }
         Ok(())
     }

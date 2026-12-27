@@ -24,7 +24,7 @@ fn run(source: &str, options: Options) -> Result<String, error::Fault> {
     if options.dump {
         return Ok(listing::disassemble(&program));
     }
-    machine::execute(&program, options.stress)
+    machine::execute(&program, options.stress, native::registry(1729))
 }
 
 pub fn main(mut args: Arguments, mut files: ReadDirectory, mut out: Stdout) {

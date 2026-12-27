@@ -14,10 +14,20 @@ pub trait Native {
     fn invoke(&self, heap: &mut Heap, args: &[Value], at: Site) -> Result<Outcome, Fault>;
 }
 
-pub struct Entry {
-    pub name: String,
-    pub arity: usize,
-    pub body: Box<dyn Native>,
+pub trait Library {
+    fn lookup(&self, name: &str) -> Option<usize>;
+    fn arity(&self, id: usize) -> usize;
+    fn call(&self, id: usize, heap: &mut Heap, args: &[Value], at: Site) -> Result<Outcome, Fault>;
+}
+
+pub struct Registry {
+    entries: Vec<Box<dyn Native>>,
+}
+
+// A parallel arm needs a closed call graph. Use the same implementations
+// through direct calls and keep the epoch as an owned scalar.
+pub struct Direct {
+    pub epoch: i64,
 }
 
 struct Length {}
@@ -83,23 +93,72 @@ impl Native for ClockStub {
     }
 }
 
-pub fn registry(epoch: i64) -> Vec<Entry> {
-    let mut entries = Vec::new();
-    entries.push(Entry {
-        name: "len".to_string(), arity: 1, body: Box::new(Length {}),
-    });
-    entries.push(Entry {
-        name: "push".to_string(), arity: 2, body: Box::new(Push {}),
-    });
-    entries.push(Entry {
-        name: "keys".to_string(), arity: 1, body: Box::new(Keys {}),
-    });
-    entries.push(Entry {
-        name: "str".to_string(), arity: 1, body: Box::new(Stringify {}),
-    });
-    let clock = ClockStub { read: Box::new(move || epoch) };
-    entries.push(Entry {
-        name: "clock".to_string(), arity: 0, body: Box::new(clock),
-    });
-    entries
+const LEN: usize = 0;
+const PUSH: usize = 1;
+const KEYS: usize = 2;
+const STR: usize = 3;
+const CLOCK: usize = 4;
+
+fn lookup(name: &str) -> Option<usize> {
+    match name {
+        "len" => Some(LEN),
+        "push" => Some(PUSH),
+        "keys" => Some(KEYS),
+        "str" => Some(STR),
+        "clock" => Some(CLOCK),
+        _ => None,
+    }
+}
+
+fn arity(id: usize) -> usize {
+    match id {
+        CLOCK => 0,
+        PUSH => 2,
+        _ => 1,
+    }
+}
+
+pub fn registry(epoch: i64) -> Registry {
+    let mut entries: Vec<Box<dyn Native>> = Vec::new();
+    entries.push(Box::new(Length {}));
+    entries.push(Box::new(Push {}));
+    entries.push(Box::new(Keys {}));
+    entries.push(Box::new(Stringify {}));
+    entries.push(Box::new(ClockStub { read: Box::new(move || epoch) }));
+    Registry { entries }
+}
+
+impl Library for Registry {
+    fn lookup(&self, name: &str) -> Option<usize> {
+        lookup(name)
+    }
+
+    fn arity(&self, id: usize) -> usize {
+        arity(id)
+    }
+
+    fn call(&self, id: usize, heap: &mut Heap, args: &[Value], at: Site) -> Result<Outcome, Fault> {
+        self.entries[id].invoke(heap, args, at)
+    }
+}
+
+impl Library for Direct {
+    fn lookup(&self, name: &str) -> Option<usize> {
+        lookup(name)
+    }
+
+    fn arity(&self, id: usize) -> usize {
+        arity(id)
+    }
+
+    fn call(&self, id: usize, heap: &mut Heap, args: &[Value], at: Site) -> Result<Outcome, Fault> {
+        match id {
+            LEN => Length {}.invoke(heap, args, at),
+            PUSH => Push {}.invoke(heap, args, at),
+            KEYS => Keys {}.invoke(heap, args, at),
+            STR => Stringify {}.invoke(heap, args, at),
+            CLOCK => Ok(Outcome::Ready(Value::Number(self.epoch))),
+            _ => Err(at.error("unknown native")),
+        }
+    }
 }

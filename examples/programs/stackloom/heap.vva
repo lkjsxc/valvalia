@@ -56,6 +56,10 @@ impl Heap {
         self.interned.get(text).copied()
     }
 
+    pub fn register(&mut self, text: String, h: Handle) {
+        self.interned.insert(text, h);
+    }
+
     pub fn occupied(&self) -> usize {
         self.slots.len() - self.free.len()
     }
@@ -69,9 +73,6 @@ impl Heap {
             self.slots.push(Slot { generation: 0, object: None });
             Handle { index, generation: 0 }
         };
-        if let Object::Text(s) = &obj {
-            self.interned.insert(s.clone(), h);
-        }
         self.slots[h.index].object = Some(obj);
         h
     }

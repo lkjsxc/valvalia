@@ -110,7 +110,8 @@ checks on lookup. The cache is private to one execution.
 
 Maps, interned strings and globals use one open-addressing table. Its
 bucket array indexes a dense insertion-ordered vector, doubling at 75%
-occupancy. The interning table is weak. After tracing, sweeping removes
+occupancy. Only literals and map keys are interned, so building a string
+does not retain every intermediate result in the table. The table is weak. After tracing, sweeping removes
 dead strings before a handle can be reused. Map keys are strong edges to
 canonical strings, so a key remains valid while its map is live.
 
@@ -127,12 +128,13 @@ use a Python cache.
 
 ```sh
 for engine in interpreter native; do
-  nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 12
+  nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 13
 done
 ```
 
-The default runs all checks. On a busy host use `--part scripts` and
-`--part controls` separately. Controls match the location, diagnostic code
+The default runs all checks. On a busy host use `--part scripts`, `--part threads` and
+`--part controls` separately. Split `scripts` further with `--part normal`
+and `--part stress` if needed. Controls match the location, diagnostic code
 and reason for each refused source in [mistakes](mistakes/) and run its
 corrected twin. The arena control checks valvalia's standard arena brands.
 The script heap uses its own generation check inside one machine.
@@ -149,3 +151,34 @@ for engine in interpreter native; do
     --grant clock --grant out
 done
 ```
+
+## Parallel files
+
+The batch entry reads the requested files on the caller's thread. Each
+worker compiles and runs one script in an independent machine. Workers
+write disjoint slots of a shared output vector. The caller prints the
+slots in input order after the join. The scheduling grant sets the maximum
+concurrency. Use width one for sequential execution. The optional
+`--stress` flag applies to the whole batch.
+
+```sh
+"$VALVALIA_COMPILER" run "$p/batch.vva" --engine native \
+  --grant args --grant out --grant files="$p/fixtures" --grant threads=4 -- \
+  --stress 01-sum.loom 02-recursion.loom 03-accumulator.loom 04-heap.loom \
+  05-open.loom 06-natives.loom 08-trace.loom 11-intern.loom
+```
+
+The ordinary runner registers boxed implementations of a native function
+trait. Its clock wraps an owned closure. A parallel arm in valvalia needs
+a closed call graph, so the batch entry selects a statically dispatched
+library with the same native operations and an owned clock value. Both
+entries share the compiler, interpreter, heap and collector.
+
+The [open-cell test](fixtures/05-open.loom) intentionally overwrites the
+only helper closure referring to a live local. At the empty-list allocation
+the open-cell vector is the only remaining root for the counter. To check
+the test, copy this directory under `target/`, delete only the
+`for binding in open` loop in [collect.vva](collect.vva) there, and run
+the copy with `--stress 05-open.loom` on both engines. The copy reports
+`11:11: stale handle` with the caller `in run at 15:4`. The original prints
+1, 2 and 3 on separate lines.

@@ -1,7 +1,7 @@
 use crate::code::{Binary, Op, Program, Source, Value};
 use crate::memo::Memo;
 use crate::table::Table;
-use crate::native::{registry, Entry, Outcome};
+use crate::native::{Library, Outcome};
 use crate::heap::{empty, Handle, Heap, Object};
 use crate::error::{Fault, Site};
 
@@ -75,9 +75,9 @@ pub struct Open {
     pub cell: Handle,
 }
 
-struct Machine {
+struct Machine<L: Library> {
     memo: Memo,
-    natives: Vec<Entry>,
+    natives: L,
     heap: Heap,
     stress: bool,
     threshold: usize,
@@ -89,10 +89,10 @@ struct Machine {
     output: String,
 }
 
-pub fn execute(p: &Program, stress: bool) -> Result<String, Fault> {
+pub fn execute<L: Library>(p: &Program, stress: bool, natives: L) -> Result<String, Fault> {
     let mut vm = Machine {
         memo: Memo::new(),
-        natives: registry(1729),
+        natives,
         heap: empty(),
         stress,
         threshold: 256,
@@ -104,10 +104,8 @@ pub fn execute(p: &Program, stress: bool) -> Result<String, Fault> {
         output: String::new(),
     };
     for i in 0..p.names.len() {
-        for j in 0..vm.natives.len() {
-            if p.names[i] == vm.natives[j].name {
-                vm.globals.insert(i, Value::Native(j));
-            }
+        if let Some(id) = vm.natives.lookup(&p.names[i]) {
+            vm.globals.insert(i, Value::Native(id));
         }
     }
     if let Err(mut e) = vm.run(p) {
@@ -120,15 +118,10 @@ pub fn execute(p: &Program, stress: bool) -> Result<String, Fault> {
     Ok(vm.output)
 }
 
-impl Machine {
+impl<L: Library> Machine<L> {
     // Collection is after insertion. The new object is a temporary root,
     // including list elements just removed from the operand stack.
     fn allocate(&mut self, obj: Object) -> Handle {
-        if let Object::Text(text) = &obj {
-            if let Some(h) = self.heap.intern(text) {
-                return h;
-            }
-        }
         let h = self.heap.allocate(obj);
         if self.stress || self.heap.occupied() >= self.threshold {
             self.stack.push(Value::Ref(h));
@@ -188,12 +181,12 @@ impl Machine {
     }
 
     fn native(&mut self, id: usize, base: usize, at: Site) -> Result<(), Fault> {
-        let entry = &self.natives[id];
         let args = &self.stack[base..];
-        if args.len() != entry.arity {
-            return Err(at.error(&format!("expected {} arguments, got {}", entry.arity, args.len())));
+        let arity = self.natives.arity(id);
+        if args.len() != arity {
+            return Err(at.error(&format!("expected {} arguments, got {}", arity, args.len())));
         }
-        let outcome = entry.body.invoke(&mut self.heap, args, at)?;
+        let outcome = self.natives.call(id, &mut self.heap, args, at)?;
         self.stack.truncate(base - 1);
         let result = match outcome {
             Outcome::Ready(v) => v,
@@ -278,7 +271,15 @@ impl Machine {
             self.pc += 1;
             match inst.op {
                 Op::String(id) => {
-                    let h = self.allocate(Object::Text(p.names[id].clone()));
+                    let text = &p.names[id];
+                    let h = match self.heap.intern(text) {
+                        Some(existing) => existing,
+                        None => {
+                            let fresh = self.allocate(Object::Text(text.clone()));
+                            self.heap.register(text.clone(), fresh);
+                            fresh
+                        }
+                    };
                     self.stack.push(Value::Ref(h));
                 }
                 Op::List(n) => {

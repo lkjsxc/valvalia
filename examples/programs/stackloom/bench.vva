@@ -16,7 +16,7 @@ mod scan;
 fn sample(clock: &mut Clock, out: &mut Stdout, name: &str, source: &str, stress: bool) {
     let program = compile::compile(source, true).unwrap();
     let start = clock.nanoseconds().unwrap();
-    let text = machine::execute(&program, stress).unwrap();
+    let text = machine::execute(&program, stress, native::registry(1729)).unwrap();
     let end = clock.nanoseconds().unwrap();
     out.write(format!("{name} {stress} {} {text}", end - start).as_bytes());
 }
