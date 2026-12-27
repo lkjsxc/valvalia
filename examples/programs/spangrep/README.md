@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 26
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 27
 done
 ```
 
@@ -134,7 +134,9 @@ absolute entry path and source digest. Run one check at a time.
 For the shared grammar it runs C-locale `grep -aEnbo` and `grep -aEn`
 independently and splices replacements from reported offsets. The
 [pattern list](patterns.txt) is tested against all 31 lines of length
-zero through four over a and b. Each stage includes the previous stages.
+zero through four over a and b. Use `--through N` for all stages up to N. Use `--stage N` for only N plus
+the frozen checks expr.0 (aa), expr.11 (empty input) and expr.16 (bad range).
+Stage 27 checks exact case IDs and rejects a missing boundary case.
 
 | Through | Added checks |
 | --- | --- |

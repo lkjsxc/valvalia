@@ -76,6 +76,16 @@ def compare(case, actual, expected):
 
 
 def fixtures(stage):
+    if stage == 1:
+        yield from basic()
+        return
+    if stage == 8:
+        yield from classes()
+        return
+    yield from extended_patterns()
+
+
+def basic():
     log = (HERE / "demo.log").read_bytes()
     for p in (b"aa", b"[a-z][0-9]", b".:", b"[^ab]", b"[-a]", b"[]a]",
               rb"\.", rb"\[a\]", rb"\\", b"no such string", b""):
@@ -87,8 +97,8 @@ def fixtures(stage):
                      (b"a\t", b"printable:1"), (b"a" * 257, b"pattern:256")]:
         yield p, b"ignored\n", b"E:" + error + b"\n"
 
-    if stage < 2:
-        return
+
+def extended_patterns():
     corpus = b"".join(bytes(row) + b"\n" for n in range(5)
                       for row in itertools.product(b"ab", repeat=n))
     patterns = (HERE / "patterns.txt").read_bytes().splitlines()
@@ -114,21 +124,21 @@ def fixtures(stage):
         yield p, b"ignored\n", b"E:" + error + b"\n"
 
 
-    if stage >= 8:
-        alphabet = bytes(range(128))
-        for name in b"alnum alpha blank cntrl digit graph lower print punct space upper xdigit".split():
-            p = b"[[:" + name + b":]]+"
-            yield p, alphabet, report(p, alphabet)
-        for p in (b"a{1,}", b"a{2}", b"[[:digit:]]", b"[^[:space:]x]+", b"[-[:alnum:]_]+",
-                  b"^([[:alpha:]]{2,})$", b"a{0}", b"a{0,}", b"(a?){3,}", b"(ab){2,}$",
-                  b"x{16}", b"([[:digit:]]?){0,}", rb"\{2\}"):
-            data = b"\naa\nx\nababab\nABC\na12\n :-_\t\n{2}\n" + b"x" * 16
-            yield p, data, report(p, data)
-        for p, error in [(b"[[:word:]]", b"class-name:3"), (b"x[[:digit]", b"class-end:2"),
-                         (b"[[:alnum:]-a]", b"class:10"), (b"[a-[:digit:]]", b"range:2"),
-                         (b"ab{17}", b"bound:3"), (b"a{,}", b"number:2"),
-                         (b"((a{16}){16}){8,}", b"states:13")]:
-            yield p, b"", b"E:" + error + b"\n"
+def classes():
+    alphabet = bytes(range(128))
+    for name in b"alnum alpha blank cntrl digit graph lower print punct space upper xdigit".split():
+        p = b"[[:" + name + b":]]+"
+        yield p, alphabet, report(p, alphabet)
+    for p in (b"a{1,}", b"a{2}", b"[[:digit:]]", b"[^[:space:]x]+", b"[-[:alnum:]_]+",
+              b"^([[:alpha:]]{2,})$", b"a{0}", b"a{0,}", b"(a?){3,}", b"(ab){2,}$",
+              b"x{16}", b"([[:digit:]]?){0,}", rb"\{2\}"):
+        data = b"\naa\nx\nababab\nABC\na12\n :-_\t\n{2}\n" + b"x" * 16
+        yield p, data, report(p, data)
+    for p, error in [(b"[[:word:]]", b"class-name:3"), (b"x[[:digit]", b"class-end:2"),
+                     (b"[[:alnum:]-a]", b"class:10"), (b"[a-[:digit:]]", b"range:2"),
+                     (b"ab{17}", b"bound:3"), (b"a{,}", b"number:2"),
+                     (b"((a{16}){16}){8,}", b"states:13")]:
+        yield p, b"", b"E:" + error + b"\n"
 
 
 def mutation(engine, ir):
@@ -1362,154 +1372,191 @@ def resumed_union(ir, engine):
         compare("late zero", run(b"1\n0\n"), b"F:1:a\nP:0:1:1:0:1:1\nE:work:0\n")
 
 
+# Freeze the original 322 case identities independently of fixture generation.
+GROUPS = {
+    1: dict(expr=22, find=1),
+    2: dict(grammar=45, longest=2, brand=2),
+    3: dict(fragment=74, pipe=1),
+    4: dict(cache=15, paired=18, boundary=7, protocol=8),
+    5: dict(tree=7), 6: dict(budget=4, long=7),
+    7: dict(authority=2, tie=4, rule=9), 8: dict(classes=32),
+    9: dict(capture=15), 10: dict(peer=12), 11: dict(filter=10),
+    12: dict(page=4, held=2), 13: dict(bundle=6),
+}
+SAMPLE = {"expr.0", "expr.11", "expr.16"}
+
+
+def ids(group, size):
+    return {f"{group}.{i}" for i in range(size)}
+
+
+def inventory(stage, focused):
+    chosen = set(SAMPLE) if focused else set()
+    for number in ([stage] if focused else range(1, stage + 1)):
+        for name, count in GROUPS[number].items():
+            chosen.update(ids(name, count))
+    return chosen
+
+
+def account(expected, completed):
+    if set(completed) != expected or len(completed) != len(expected):
+        raise AssertionError(("case inventory", expected - set(completed), set(completed) - expected))
+
+
+def inventory_control(_, engine):
+    full = set()
+    for n in range(1, len(GROUPS) + 1):
+        local = {f"{name}.{i}" for name, count in GROUPS[n].items() for i in range(count)}
+        assert local and not full.intersection(local)
+        full.update(local)
+        if n == 26:
+            assert len(full) == 322
+        account(local | SAMPLE, inventory(n, True))
+        account(full, inventory(n, False))
+    try:
+        account(full, full - {"expr.11"})
+    except AssertionError as exc:
+        assert exc.args[0][1] == {"expr.11"}
+    else:
+        raise AssertionError("omission escaped")
+    print(engine, "inventory", len(full), "omission rejected")
+
+
+# Only cases naming a forest entry need a directory build.
+EXTRA = {
+    14: tickets, 15: slices_of_work, 16: window_checks, 17: merged_context,
+    18: policy_checks, 19: file_pairs, 20: long_records, 21: nul_records,
+    22: checkpoints, 23: reviews, 24: editor_history, 25: reverse_pages,
+    26: resumed_union, 27: inventory_control,
+}
+STANDALONE = {22, 27}
+for number, test in EXTRA.items():
+    GROUPS[number] = {test.__name__: 1}
+
+
+def expressions(ir, engine, cases):
+    data = b"cases\n" + b"".join(b"%d\n%s\n%s" % (len(log), p, log) for p, log, _ in cases)
+    compare("cases", execute(ir, engine, data + b"\n"), b"".join(c[2] for c in cases))
+
+
+def smoke(engine):
+    demo = (HERE / "demo.log").read_bytes()
+    cases = {"expr.0": (b"aa", demo, report(b"aa", demo)),
+             "expr.11": (b".", b"", report(b".", b"")),
+             "expr.16": (b"x[z-a]", b"ignored\n", b"E:range:3\n")}
+    account(SAMPLE, cases)
+    expressions(emit(HERE, "main"), engine, cases.values())
+    return cases.keys()
+
+
+def run(engine, stages, done):
+    directory = None
+    if any(n >= 5 and n != 8 and n not in STANDALONE for n in stages):
+        directory = emit(HERE, "forest", "forest.vva")
+    for n in stages:
+        if n in EXTRA:
+            test = EXTRA[n]
+            test(directory, engine)
+            done.append(test.__name__ + ".0")
+            print(test.__name__, "complete")
+    for n, group, generate in [(7, "rule", rule_cases), (9, "capture", capture_cases),
+                               (11, "filter", filter_cases), (12, "page", page_errors)]:
+        if n in stages:
+            for i, (files, data, width, expected) in enumerate(generate()):
+                with tempfile.TemporaryDirectory(dir=BUILD) as work:
+                    populate(Path(work), files)
+                    compare((group, width), forest(directory, engine, work, data, width), expected)
+                    done.append(f"{group}.{i}")
+    if 12 in stages:
+        for i in range(2):
+            held_pages(directory, engine, i+1)
+            done.append(f"held.{i}")
+    if 7 in stages or 10 in stages:
+        bad = tie_mutant()
+    if 7 in stages:
+        authority(engine)
+        done.extend(ids("authority", 2))
+        tie_checks(directory, bad, engine)
+        done.extend(ids("tie", 4))
+    if 10 in stages or 13 in stages:
+        peer = editor()
+    if 10 in stages:
+        for i, case in enumerate(peer_cases()):
+            peer_check(directory, bad, peer, engine, case)
+            done.append(f"peer.{i}")
+    if 13 in stages:
+        for i, case in enumerate(bundle_cases()):
+            bundle_check(directory, peer, engine, case)
+            done.append(f"bundle.{i}")
+    if 5 in stages:
+        for i, (files, pattern, expected) in enumerate(directories()):
+            with tempfile.TemporaryDirectory(dir=BUILD) as work:
+                populate(Path(work), files)
+                compare("tree", forest(directory, engine, work, b"tree\n" + pattern + b"\n"), expected)
+                done.append(f"tree.{i}")
+    if not stages.intersection({1, 2, 3, 4, 6, 8}):
+        return
+    ir = emit(HERE, "main")
+    for n, group in [(1, "expr"), (2, "grammar"), (8, "classes")]:
+        if n in stages:
+            cases = list(fixtures(n))
+            expressions(ir, engine, cases)
+            done.extend(ids(group, len(cases)))
+    if 1 in stages:
+        demo = (HERE / "demo.log").read_bytes()
+        compare("find", execute(ir, engine, b"find\naa\n" + demo), report(b"aa", demo))
+        done.append("find.0")
+    if 2 in stages:
+        mutation(engine, ir)
+        done.extend(ids("longest", 2))
+        brands(engine)
+        done.extend(ids("brand", 2))
+    if 3 in stages:
+        parts = list(fragments())
+        framed_check(ir, engine, parts)
+        done.extend(ids("fragment", len(parts)))
+        pipe_check(ir, engine)
+        done.append("pipe.0")
+    if 4 in stages:
+        cached, paired, boundaries = list(cache_cases()), list(batch_cases()), list(boundary_cases())
+        cache_check(ir, engine, cached)
+        done.extend(ids("cache", len(cached)))
+        parallel(ir, engine, paired)
+        done.extend(ids("paired", 2 * len(paired)))
+        framed_check(ir, engine, boundaries)
+        done.extend(ids("boundary", len(boundaries)))
+        for i, (request, wanted) in enumerate(protocol_cases()):
+            compare("protocol", execute(ir, engine, request), wanted)
+            done.append(f"protocol.{i}")
+    if 6 in stages:
+        budgets(ir, engine)
+        done.extend(ids("budget", 4))
+        for i, case in enumerate(long_lines()):
+            framed_check(ir, engine, [case])
+            done.append(f"long.{i}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 27))
+    mode = parser.add_mutually_exclusive_group(required=True)
+    for option in ("--stage", "--through"):
+        mode.add_argument(option, type=int, choices=sorted(GROUPS))
     args = parser.parse_args()
-    BUILD.mkdir(exist_ok=True, parents=True)
-    cases = list(fixtures(args.through))
-    total, done = len(cases) + 1 + (4 if args.through >= 2 else 0), 0
-    parts = list(fragments()) if args.through >= 3 else []
-    if parts:
-        total += len(parts) + 1
-    if args.through >= 4:
-        paired = list(batch_cases())
-        cached = list(cache_cases())
-        boundaries = list(boundary_cases())
-        errors = list(protocol_cases())
-        total += len(errors) + len(paired) * 2 + len(cached) + len(boundaries)
-    peers = list(peer_cases()) if args.through >= 10 else []
-    bundles = list(bundle_cases()) if args.through >= 13 else []
-    total += len(peers) + len(bundles)
-    sets = list(rule_cases()) if args.through >= 7 else []
-    if args.through >= 9:
-        sets.extend(capture_cases())
-    if args.through >= 11:
-        sets.extend(filter_cases())
-    if args.through >= 12:
-        sets.extend(page_errors())
-        total += 2
-    if sets:
-        total += len(sets) + 6
-    trees = list(directories()) if args.through >= 5 else []
-    total += len(trees)
-    extended = list(long_lines()) if args.through >= 6 else []
-    if extended:
-        total += len(extended) + 4
-    additions = []
-    if args.through >= 14:
-        additions.append(tickets)
-    if args.through >= 15:
-        additions.append(slices_of_work)
-    if args.through >= 16:
-        additions.append(window_checks)
-    if args.through >= 17:
-        additions.append(merged_context)
-    if args.through >= 18:
-        additions.append(policy_checks)
-    if args.through >= 19:
-        additions.append(file_pairs)
-    if args.through >= 20:
-        additions.append(long_records)
-    if args.through >= 21:
-        additions.append(nul_records)
-    if args.through >= 22:
-        additions.append(checkpoints)
-    if args.through >= 23:
-        additions.append(reviews)
-    if args.through >= 24:
-        additions.append(editor_history)
-    if args.through >= 25:
-        additions.append(reverse_pages)
-    if args.through >= 26:
-        additions.append(resumed_union)
-    total += len(additions)
+    stage = args.stage or args.through
+    expected = inventory(stage, bool(args.stage))
+    done = []
+    status = "failed (see exception)"
     try:
-        print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())
-        if trees:
-            directory_ir = emit(HERE, "forest", "forest.vva")
-            for test in additions:
-                test(directory_ir, args.engine)
-                done += 1
-                print(test.__name__, "complete")
-            if args.through >= 12:
-                for width in (1, 2):
-                    held_pages(directory_ir, args.engine, width)
-                    done += 1
-                print("retained page requests and replay passed at both widths")
-            if sets:
-                authority(args.engine)
-                done += 2
-                bad = tie_mutant()
-                if peers:
-                    peer = editor()
-                    for case in peers:
-                        peer_check(directory_ir, bad, peer, args.engine, case)
-                        done += 1
-                    print(f"Piece Text {PEER} {len(peers)} cases, saved ab X vs Y, ac X both, undo")
-                    if bundles:
-                        for case in bundles:
-                            bundle_check(directory_ir, peer, args.engine, case)
-                            done += 1
-                        print(f"{len(bundles)} directory transaction cases complete")
-                tie_checks(directory_ir, bad, args.engine)
-                done += 4
-                for files, data, width, expected in sets:
-                    with tempfile.TemporaryDirectory(dir=BUILD) as work:
-                        populate(Path(work), files)
-                        compare(("set", width), forest(directory_ir, args.engine, work, data, width), expected)
-                        done += 1
-                print(f"{len(sets)} named rule cases complete")
-            for files, pattern, expected in trees:
-                with tempfile.TemporaryDirectory(dir=BUILD) as work:
-                    populate(Path(work), files)
-                    compare("tree", forest(directory_ir, args.engine, work, b"tree\n" + pattern + b"\n"), expected)
-                    done += 1
-            print(f"{len(trees)} tree cases complete")
-        ir = emit(HERE, "main")
-        data = b"cases\n"
-        wanted = b""
-        for p, log, answer in cases:
-            data += b"%d\n%s\n%s" % (len(log), p, log)
-            wanted += answer
-        compare("cases", execute(ir, args.engine, data + b"\n"), wanted)
-        done += len(cases)
-        print(f"{len(cases)} expression and input cases complete")
-        if extended:
-            budgets(ir, args.engine)
-            done += 4
-            for case in extended:
-                framed_check(ir, args.engine, [case])
-                done += 1
-            print("line and frame limits complete")
-        demo = (HERE / "demo.log").read_bytes()
-        compare("find", execute(ir, args.engine, b"find\naa\n" + demo), report(b"aa", demo))
-        done += 1
-        if args.through >= 2:
-            mutation(args.engine, ir)
-            done += 2
-            brands(args.engine)
-            done += 2
-        if parts:
-            framed_check(ir, args.engine, parts)
-            done += len(parts)
-            pipe_check(ir, args.engine)
-            done += 1
-        if args.through >= 4:
-            cache_check(ir, args.engine, cached)
-            done += len(cached)
-            parallel(ir, args.engine, paired)
-            done += 2 * len(paired)
-            framed_check(ir, args.engine, boundaries)
-            done += len(boundaries)
-            for request, wanted in errors:
-                compare("protocol", execute(ir, args.engine, request), wanted)
-                done += 1
+        BUILD.mkdir(exist_ok=True, parents=True)
+        if args.stage and stage != 1:
+            done.extend(smoke(args.engine))
+        run(args.engine, {stage} if args.stage else set(range(1, stage+1)), done)
+        account(expected, done)
+        status = "complete"
     finally:
-        status = "complete" if done == total else "failed (see exception)"
-        print(f"{args.engine} stage={args.through} expected={total} completed={done} "
-              f"results={done} {status}")
+        print(f"{args.engine} {'stage' if args.stage else 'through'}={stage} expected={len(expected)} "
+              f"completed={len(done)} results={len(done)} {status}")
 
 
 if __name__ == "__main__":
