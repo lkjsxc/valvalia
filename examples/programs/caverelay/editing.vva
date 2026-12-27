@@ -1,0 +1,37 @@
+// Apply a suggested continuation or correct one past pair while preserving
+// both suffixes. Validate the complete edit before replacing the log.
+use crate::model::Orders;
+use crate::fields::{arity, bad, number, Problem};
+use crate::orders::LAST;
+use crate::playback::{replay, Session};
+use crate::{records, tracks};
+
+pub fn append(session: &mut Session, words: &[&str]) -> Result<String, Problem> {
+    arity(words, 3)?;
+    let extension = tracks::parse(words, 1)?;
+    let mut pairs = session.log.pairs.clone();
+    if extension.is_empty() || pairs.len() + extension.len() > session.mission.limit {
+        return Err(bad("W", 1, "length"));
+    }
+    for pair in extension {
+        pairs.push(pair);
+    }
+    let updated = replay(&session.mission, &pairs, "W", 1)?;
+    session.log = updated;
+    Ok(records::state(&session.log.state))
+}
+
+pub fn replace(session: &mut Session, words: &[&str]) -> Result<String, Problem> {
+    arity(words, 4)?;
+    let tick = number(words, 1, 40)?;
+    if tick == 0 || tick > session.log.pairs.len() {
+        return Err(bad("X", 1, "history"));
+    }
+    let a = number(words, 2, LAST)?;
+    let b = number(words, 3, LAST)?;
+    let mut pairs = session.log.pairs.clone();
+    pairs[tick - 1] = Orders { a, b };
+    let updated = replay(&session.mission, &pairs, "X", 1)?;
+    session.log = updated;
+    Ok(records::state(&session.log.state))
+}

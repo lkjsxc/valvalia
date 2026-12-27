@@ -1,4 +1,5 @@
 use crate::model::{Mission, State, WALL, ORE};
+use crate::reason::Failure;
 
 pub const PAD: u8 = 3;
 pub const UNSTABLE: u8 = 4;
@@ -33,19 +34,32 @@ fn pressed(m: &Mission, s: &State, plate: u8) -> bool {
     m.tiles[s.a.at] == plate || m.tiles[s.b.at] == plate
 }
 
-pub fn admits(m: &Mission, s: &State, dst: usize) -> bool {
+pub fn entry(m: &Mission, s: &State, dst: usize) -> Result<usize, Failure> {
     if s.overlay[dst] & RUBBLE != 0 {
-        return false;
+        return Err(Failure::Rubble);
     }
     match m.tiles[dst] {
-        WALL => false,
-        GATE_ONE => pressed(m, s, PLATE_ONE),
-        GATE_TWO => pressed(m, s, PLATE_TWO),
-        _ => true,
+        WALL => Err(Failure::Wall),
+        GATE_ONE if !pressed(m, s, PLATE_ONE) => Err(Failure::Gate),
+        GATE_TWO if !pressed(m, s, PLATE_TWO) => Err(Failure::Gate),
+        _ => Ok(dst),
     }
 }
 
-pub fn fragile(m: &Mission, s: &State, at: usize) -> bool {
+pub fn brace(m: &Mission, s: &State, dst: usize) -> Result<usize, Failure> {
+    if m.tiles[dst] != UNSTABLE {
+        return Err(Failure::Stable);
+    }
+    if s.overlay[dst] & RUBBLE != 0 {
+        return Err(Failure::Rubble);
+    }
+    if s.overlay[dst] & BRACED != 0 {
+        return Err(Failure::Braced);
+    }
+    Ok(dst)
+}
+
+fn fragile(m: &Mission, s: &State, at: usize) -> bool {
     m.tiles[at] == UNSTABLE && s.overlay[at] & (BRACED | RUBBLE) == 0
 }
 

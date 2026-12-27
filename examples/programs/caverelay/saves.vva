@@ -38,5 +38,6 @@ pub fn load(words: &[&str]) -> Result<Session, Problem> {
         }
         field += 1;
     }
-    Ok(Session { mission, log })
+    let judge = crate::scoring::judge(&mission);
+    Ok(Session { judge, mission, log })
 }

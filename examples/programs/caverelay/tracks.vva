@@ -9,6 +9,15 @@ pub fn symbol(order: usize) -> char {
     if order == 10 { 'a' } else { 'b' }
 }
 
+pub fn order(op: &str, field: usize, byte: u8) -> Result<usize, Problem> {
+    match byte {
+        b'a' => Ok(10),
+        b'b' => Ok(11),
+        n if n >= b'0' && n <= b'9' => Ok((n - b'0') as usize),
+        _ => Err(bad(op, field, "order")),
+    }
+}
+
 fn decode(op: &str, field: usize, text: &str) -> Result<Vec<usize>, Problem> {
     let mut result = Vec::new();
     if text == "-" {
@@ -18,13 +27,7 @@ fn decode(op: &str, field: usize, text: &str) -> Result<Vec<usize>, Problem> {
         return Err(bad(op, field, "length"));
     }
     for byte in text.as_bytes() {
-        let order = match *byte {
-            b'a' => 10,
-            b'b' => 11,
-            n if n >= b'0' && n <= b'9' => (n - b'0') as usize,
-            _ => return Err(bad(op, field, "order")),
-        };
-        result.push(order);
+        result.push(order(op, field, *byte)?);
     }
     Ok(result)
 }

@@ -1,20 +1,21 @@
 use crate::coordinates::neighbor;
 use crate::model::{Mission, Orders, Robot, State};
 use crate::orders::{TRANSFER, WAIT};
+use crate::reason::Failure;
 use crate::terrain::PAD;
 
 pub const CAP: usize = 12;
 
-pub fn connected(m: &Mission, bot: Robot, other: Robot) -> bool {
-    if bot.charge == 0 || other.charge == CAP {
-        return false;
-    }
+pub fn connection(m: &Mission, bot: Robot, other: Robot) -> Result<usize, Failure> {
     for d in 1..5 {
         if neighbor(m, bot.at, d) == Some(other.at) {
-            return true;
+            if other.charge == CAP {
+                return Err(Failure::Capacity);
+            }
+            return Ok(bot.at);
         }
     }
-    false
+    Err(Failure::Distance)
 }
 
 fn pad(m: &Mission, order: usize, bot: &mut Robot) {

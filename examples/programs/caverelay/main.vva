@@ -1,22 +1,32 @@
 // Cave Relay command stream. Each nonempty line is one transaction.
-mod fields;
-mod scenario;
-mod coordinates;
-mod model;
-mod orders;
-mod legal;
-mod moves;
-mod objectives;
-mod power;
-mod terrain;
-mod records;
-
+mod advice;
+mod alternatives;
 mod campaign;
 mod compare;
+mod constraints;
+mod coordinates;
+mod editing;
+mod explain;
+mod fields;
+mod ledger;
+mod legal;
+mod model;
+mod moves;
+mod objectives;
+mod orders;
+mod path;
 mod playback;
-mod tracks;
-mod scoring;
+mod power;
+mod ranking;
+mod reason;
+mod records;
+mod rules;
 mod saves;
+mod scenario;
+mod scoring;
+mod search;
+mod terrain;
+mod tracks;
 
 use fields::{Problem, arity, bad, number};
 use playback::Session;
@@ -39,6 +49,9 @@ fn history(current: &mut Session, words: &[&str]) -> Result<String, Problem> {
             Ok(records::state(&current.log.state))
         }
         "J" => compare::compare(current, words),
+        "Y" => explain::past(current, words),
+        "Z" => explain::totals(current, words),
+        "X" => editing::replace(current, words),
         "Q" => {
             arity(words, 1)?;
             Ok(scoring::record(scoring::measure(&current.log.state)))
@@ -84,11 +97,20 @@ fn command(game: &mut Option<Session>, words: &[&str]) -> Result<String, Problem
         Some(active) => active,
         None => return Err(bad(op, 0, "mission")),
     };
-    if op != "L" && op != "T" {
+    if !matches!(op, "L" | "T" | "H" | "B" | "A" | "W") {
         return history(current, words);
     }
     if current.log.state.status != LIVE {
         return Err(bad(op, 0, "terminal"));
+    }
+    if op == "A" {
+        return explain::preview(current, words);
+    }
+    if op == "W" {
+        return editing::append(current, words);
+    }
+    if op == "H" || op == "B" {
+        return advice::hint(&current.mission, &current.log.state, &current.judge, words);
     }
     if op == "L" {
         arity(words, 1)?;

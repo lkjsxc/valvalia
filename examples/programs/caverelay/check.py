@@ -10,15 +10,20 @@ import tempfile
 
 from oracle import Board
 from campaign_check import campaign
+from advice_check import advice
+from explain_check import explanations
 
 HERE = Path(__file__).resolve().parent
 TARGET = Path("target/caverelay")
 COMPILER = os.environ["VALVALIA_COMPILER"]
+TIMEOUT = int(os.environ.get("VALVALIA_CAVERELAY_TIMEOUT", "60"))
+if not __debug__:
+    raise RuntimeError("run with Python assertions enabled")
 
 
 def compiler(*argv, data=""):
     proc = subprocess.run([COMPILER, *argv], input=data, capture_output=True,
-                          timeout=45, text=True)
+                          timeout=TIMEOUT, text=True)
     if proc.returncode:
         raise RuntimeError((argv, proc.returncode, proc.stderr, proc.stdout[-200:]))
     return proc.stdout
@@ -158,10 +163,43 @@ def wrong_version(ir, engine):
     raise AssertionError("mutant survived")
 
 
+def authority(engine):
+    control = HERE / "fixtures" / "score.vva"
+    with tempfile.TemporaryDirectory(dir=TARGET) as scratch:
+        root = Path(scratch)
+        positive = root / "main.vva"
+        shutil.copyfile(control, positive)
+        ir = emit(root)
+        for width in (1, 2):
+            result = compiler("run", ir, "--engine", engine, "--grant", "out",
+                              "--grant", f"threads={width}")
+            assert result == "42\n"
+        marker = "    assert!(scores[0] + scores[1] == 42);"
+        text = control.read_text()
+        assert text.count(marker) == 1
+        positive.write_text(text.replace(marker, marker + "\n    report(out);"))
+        proc = subprocess.run([COMPILER, "check", positive], text=True,
+                              capture_output=True, timeout=TIMEOUT)
+        expected = (":10:1: E_AUTHORITY function verify exceeds declared authority: "
+                    "stdout_write; call path: verify -> report -> stdout_write")
+        assert proc.returncode == 1 and expected in proc.stderr, proc
+        print("authority twin 42 at widths 1,2; refused", expected)
+
+
+def tactics(ir, engine):
+    batch = Batch()
+    counts = advice(batch)
+    print("exhaustive trees", len(counts), "total (nodes, leaves)", tuple(map(sum, zip(*counts))))
+    for width in (1, 2):
+        batch.verify(run(ir, engine, batch.commands, width))
+        print(engine, "width", width, len(batch.commands), "records; (nodes, leaves)", counts)
+    authority(engine)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 5))
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     ir = emit(HERE)
@@ -171,8 +209,12 @@ def main():
         cave(batch)
     if args.through >= 3:
         campaign(batch)
+    if args.through >= 4:
+        explanations(batch)
     batch.verify(run(ir, args.engine, batch.commands))
     wrong_version(ir, args.engine)
+    if args.through >= 4:
+        tactics(ir, args.engine)
     print(args.engine, "through", args.through, "PASS", len(batch.commands), "records",
           batch.turns, "ticks including 300 strip cases")
 

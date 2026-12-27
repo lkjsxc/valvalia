@@ -1,5 +1,6 @@
 use crate::model::{Mission, State};
-use crate::legal::choices;
+use crate::legal::{First, Second};
+use crate::rules::generate;
 
 pub fn overlay(s: &State) -> String {
     let mut layer = String::new();
@@ -18,12 +19,12 @@ pub fn state(s: &State) -> String {
 
 pub fn legal(m: &Mission, s: &State) -> String {
     let mut record = String::from("L");
-    for order in choices(m, s, s.a) {
-        record.push_str(&format!(" {order}"));
+    for intent in generate::<First>(m, s) {
+        record.push_str(&format!(" {}", intent.order));
     }
     record.push_str(" /");
-    for order in choices(m, s, s.b) {
-        record.push_str(&format!(" {order}"));
+    for intent in generate::<Second>(m, s) {
+        record.push_str(&format!(" {}", intent.order));
     }
     record
 }

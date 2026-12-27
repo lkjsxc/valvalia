@@ -1,0 +1,70 @@
+// A preview and the receipt for a recorded turn use the same projection.
+use crate::model::{Mission, Orders, State};
+use crate::moves::resolve;
+use crate::playback::{inspect, Session};
+use crate::fields::{arity, bad, number, Problem};
+use crate::terrain::{PLATE_ONE, PLATE_TWO};
+use crate::{ledger, orders, records};
+
+fn switches(m: &Mission, state: &State) -> usize {
+    let a = m.tiles[state.a.at];
+    let b = m.tiles[state.b.at];
+    let mut mask = 0;
+    if a == PLATE_ONE || b == PLATE_ONE {
+        mask += 1;
+    }
+    if a == PLATE_TWO || b == PLATE_TWO {
+        mask += 2;
+    }
+    mask
+}
+
+fn receipt(m: &Mission, start: &State, pair: Orders) -> String {
+    let turn = resolve(m, start, pair);
+    let audit = ledger::audit(m, start, pair, &turn);
+    let initial = switches(m, start);
+    let final_mask = switches(m, &turn.next);
+    let state = records::state(&turn.next);
+    format!("A {} {} {} {} {} {} {} {} {} {} {}",
+        pair.a, pair.b, turn.reason_a, turn.reason_b, initial, final_mask,
+        audit.a.gained, audit.b.gained, audit.collapsed, audit.lost, state)
+}
+
+pub fn preview(session: &Session, words: &[&str]) -> Result<String, Problem> {
+    let pair = orders::parse(words)?;
+    Ok(receipt(&session.mission, &session.log.state, pair))
+}
+
+pub fn past(session: &Session, words: &[&str]) -> Result<String, Problem> {
+    arity(words, 2)?;
+    let tick = number(words, 1, 40)?;
+    if tick == 0 || tick > session.log.pairs.len() {
+        return Err(bad("Y", 1, "history"));
+    }
+    let start = inspect(session, tick - 1)?;
+    let orders = session.log.pairs[tick - 1];
+    Ok(receipt(&session.mission, &start, orders))
+}
+
+// Recover the ledger on demand. A save cannot inject unverified statistics.
+pub fn totals(session: &Session, words: &[&str]) -> Result<String, Problem> {
+    arity(words, 1)?;
+    let mut a = ledger::empty();
+    let mut b = ledger::empty();
+    let mut collapsed = 0;
+    let mut lost = 0;
+    let m = &session.mission;
+    let mut before = m.initial.clone();
+    for pair in &session.log.pairs {
+        let turn = resolve(m, &before, *pair);
+        let line = ledger::audit(m, &before, *pair, &turn);
+        ledger::accumulate(&mut a, line.a);
+        ledger::accumulate(&mut b, line.b);
+        collapsed += line.collapsed;
+        lost += line.lost;
+        before = turn.next;
+    }
+    let left = ledger::record(a);
+    let right = ledger::record(b);
+    Ok(format!("Z {left} / {right} / {collapsed} {lost}"))
+}

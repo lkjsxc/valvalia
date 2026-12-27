@@ -1,0 +1,21 @@
+#[authority()]
+fn score(part: &mut [usize], value: usize) {
+    part[0] = value;
+}
+
+fn report(out: &mut Stdout) {
+    out.write(b"42\n");
+}
+
+#[authority()]
+fn verify(out: &mut Stdout, scores: &[usize]) {
+    assert!(scores[0] + scores[1] == 42);
+}
+
+fn main(threads: Threads, mut out: Stdout) {
+    let mut scores = [0usize; 2];
+    let (left, right) = scores.split_at_mut(1);
+    par { score(left, 17), score(right, 25) };
+    verify(&mut out, &scores);
+    report(&mut out);
+}

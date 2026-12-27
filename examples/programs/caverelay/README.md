@@ -7,7 +7,7 @@ export VALVALIA_COMPILER=target/valvalia
 game=examples/programs/caverelay
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$game/main.vva" --engine interpreter --grant input --grant out --grant threads=1 < "$game/fixtures/demo.txt"
 for engine in interpreter native; do
-  nice -n 19 ionice -c 3 python3 -B "$game/check.py" "$engine" --through 3
+  nice -n 19 ionice -c 3 python3 -B "$game/check.py" "$engine" --through 4
 done
 ```
 
@@ -19,7 +19,8 @@ field index counting the verb and leaves the session unchanged.
 * `M width height limit posA chargeA posB chargeB tiles ore` starts a mission.
   Each side is 1–10, time 1–40, charge 0–12. Cells start at zero in row-major
   order. Each of the last two fields contains one digit per cell. Tile 0 is
-  floor, 1 wall, 2 exit, 3 pad, 4 unstable, 5 and 7 plates, 6 and 8 their respective gates. Ore is 1 for a single loose load, 0 for none.
+  floor, 1 wall, 2 exit, 3 pad, 4 unstable, 5 and 7 plates, 6 and 8 their respective
+  gates. Ore is 1 for a single loose load, 0 for none.
   Require two distinct walkable starts, an exit and some ore.
 * `S` repeats the state. The same record follows M. Its fields are
   `S tick status delivered posA chargeA loadA posB chargeB loadB overlay energy`.
@@ -76,3 +77,111 @@ On the third, recharge A and send power to B. Pipe
   D validates the level, replays from tick zero and compares every S field
   before resuming. The format checks internal consistency. Anyone can supply
   another consistent mission and recording. No file grants are required.
+
+## Inspect and change a turn
+
+Use `A a b` for a preview, or `Y tick` for a recorded tick from 1 onward.
+Both reply with the following fields and the resulting S record, leaving
+the playhead in place.
+
+```text
+A a b reasonA reasonB openBefore openAfter padGainA padGainB collapses lostOre
+```
+
+Gate bits 0 and 1 correspond to plates 5 and 7. Gains exclude transfers.
+Reason 0 means success. The first applicable local failure wins before
+joint movement and prop conflicts are considered.
+
+| Code | Failure | Code | Failure |
+| --- | --- | --- | --- |
+| 1 | No charge | 10 | Partner out of reach |
+| 2 | Outside the board | 11 | Partner full |
+| 3 | Wall | 12 | Stable prop target |
+| 4 | Rubble | 13 | Already braced |
+| 5 | Closed gate | 14 | Same destination |
+| 6 | Hands full | 15 | Swap |
+| 7 | No ore | 16 | Occupant stayed |
+| 8 | Hands empty | 17 | Other prop won |
+| 9 | Cache occupied | | |
+
+* `X tick a b` replaces one recorded pair, keeping later orders. `W trackA
+  trackB` appends nonempty tracks. Both return S. If either edit would
+  continue past the end of play, the original recording stays intact.
+* `Z` rebuilds accounts from the recording. Its reply is `Z accountA /
+  accountB / collapses lostOre`. Each account gives waits, steps, props,
+  transfers sent, pad charge received, loads taken, loads cached, deliveries
+  and failed orders. The reconstruction checks energy and cargo after each
+  tick, including ore lost in a collapse.
+
+## Tactical search
+
+`H depth budget` explores one to three turns starting at the current state.
+The budget is 0–16384 simulated order pairs, excluding the initial board and
+subsequent verification replays. At each node try the product of the two L
+lists, including possible conflicts. Stop at the horizon or a terminal state.
+Wins outrank live states, then losses follow. Within a tier, apply Q and
+finally the lexicographically smallest sequence of numeric (A, B) pairs.
+
+Optionally add two tracks of exactly the requested depth, with `?` for
+uncommitted positions. Only matching legal intents are explored. Reaching
+a terminal state ends the track immediately. An unplayable prefix without
+a terminal result contributes no leaf.
+
+* `I nodes` means the budget ran out before every branch was resolved.
+* `N nodes` means a complete search found no compatible plan.
+* `H nodes leaves trackA trackB accepted cellA tileA cellB tileB` followed
+  by S gives the winning plan under that ranking. The mask and both targets
+  describe the last pair. Steps and props target a neighbor. Other orders
+  refer to the acting robot's own tile. Targets reflect intent even on a
+  collision. The engine replays the selected tracks before returning S.
+  Apply them with W to advance play.
+* `B` takes the same arguments. On completion with plans it returns
+  `B nodes leaves openings` followed by a slash-delimited group for each
+  first pair with at least one continuation, in numeric command order.
+  Each group starts with the decisive criterion against the overall winner
+  (0 winner, 1 tier, 2 deliveries, 3 turns, 4 energy, 5 command order),
+  the number of continuations tied for best score and tier in that group,
+  and five leaf counts in status order 0–4. Then come its own best witness
+  fields from trackA through the S record.
+
+For example, load the third mission, look for a way to support B's first
+three orders, play it, then finish the remaining moves.
+
+```text
+C 3
+H 3 100 ?77 5?2
+W 077 502
+H 2 100 00 26
+W 00 26
+P
+V
+```
+
+## Implementation and checks
+
+The game needs stdin, stdout and a thread budget. No storage access is
+used. [Rules](rules.vva) generate live intents for both robots using the
+[implementations](legal.vva). [Search](search.vva) splits the first pairs
+in half, gives each arm its own score slice and returns nested ordered maps
+whose candidates still borrow mission tiles. An unused quota can finish
+the other stack after the join. Each simulated edge is counted once.
+[Ranking](ranking.vva) filters and copies tied candidates, then calls the
+mission's [captured comparator](scoring.vva) outside parallel code.
+[Advice](advice.vva) replays the chosen plans after dropping the search tree.
+[Field errors](fields.vva) convert through From and `?` in the scenario,
+orders, campaign, history and advice parsers.
+
+The cumulative checks accept `--through 1` (rescue), 2 (terrain), 3
+(campaign) or 4 (advice and turn explanations). They hash the compiler and
+source files to reuse locally emitted valvalia IR under `target/caverelay`.
+Use a trusted local target directory. Set `VALVALIA_CAVERELAY_TIMEOUT`
+to change the 60-second deadline for each compiler process.
+
+The [model](oracle.py) copies the board and enumerates mutually feasible
+destinations. A scratch mutation forbids following and must fail for the
+exact positions and charge. The [advice oracle](advice_check.py) explores
+in reverse command order at each depth and compares witnesses, alternatives,
+counts and cutoffs at thread widths 1 and 2. A [passing control](fixtures/score.vva)
+writes disjoint slices. Adding an indirect stdout write to its authority-free
+verifier must fail with E_AUTHORITY. Ordinary Rust or C type checking imposes
+no such host ceiling. The ceiling alone cannot establish the game rules.

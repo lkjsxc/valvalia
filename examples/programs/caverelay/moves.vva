@@ -1,7 +1,8 @@
 use crate::legal::target;
 use crate::model::{Mission, Orders, Robot, State, Turn, EXIT, ORE};
-use crate::orders::{step, prop, TAKE, DROP};
 use crate::objectives::finish;
+use crate::orders::{step, prop, TAKE, DROP};
+use crate::reason::{Failure, code};
 
 // If only one robot aims at a square, its occupant must actually leave.
 // With two robots a blocked departure then forces both to stay.
@@ -33,6 +34,23 @@ fn apply(m: &Mission, s: &mut State, mut bot: Robot, order: usize, to: usize) ->
     bot
 }
 
+fn decision(intent: Result<usize, Failure>, order: usize, from: usize, to: usize,
+            moving_partner: bool, shared: bool) -> usize {
+    if let Err(failure) = intent {
+        return code(failure);
+    }
+    if !step(order) || from != to {
+        return 0;
+    }
+    if !moving_partner {
+        return code(Failure::Stationary);
+    }
+    if shared {
+        return code(Failure::SameTarget);
+    }
+    code(Failure::Swap)
+}
+
 #[authority()]
 pub fn resolve(m: &Mission, s: &State, orders: Orders) -> Turn {
     let a = target(m, s, s.a, orders.a);
@@ -42,15 +60,20 @@ pub fn resolve(m: &Mission, s: &State, orders: Orders) -> Turn {
     let proposed_a = if step(orders.a) { ax } else { s.a.at };
     let proposed_b = if step(orders.b) { by } else { s.b.at };
     let (x, y) = destinations(s.a.at, s.b.at, proposed_a, proposed_b);
-    let competing = prop(orders.a) && prop(orders.b) && a.is_some() && ax == by;
+    let shared = proposed_a == proposed_b;
+    let reason_a = decision(a, orders.a, s.a.at, x, proposed_b != s.b.at, shared);
+    let mut reason_b = decision(b, orders.b, s.b.at, y, proposed_a != s.a.at, shared);
+    if prop(orders.a) && prop(orders.b) && reason_a == 0 && reason_b == 0 && ax == by {
+        reason_b = code(Failure::Competing);
+    }
     let mut next = s.clone();
     let mut accepted = 0;
-    if a.is_some() && (!step(orders.a) || x != s.a.at) {
+    if reason_a == 0 {
         let bot = apply(m, &mut next, s.a, orders.a, ax);
         next.a = bot;
         accepted += 1;
     }
-    if !competing && b.is_some() && (!step(orders.b) || y != s.b.at) {
+    if reason_b == 0 {
         let bot = apply(m, &mut next, s.b, orders.b, by);
         next.b = bot;
         accepted += 2;
@@ -59,5 +82,5 @@ pub fn resolve(m: &Mission, s: &State, orders: Orders) -> Turn {
     crate::terrain::settle(m, s, &mut next);
     next.tick += 1;
     next.status = finish(m, &next);
-    Turn { next, accepted }
+    Turn { next, accepted, reason_a, reason_b }
 }

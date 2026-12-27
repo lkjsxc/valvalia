@@ -11,13 +11,15 @@ pub struct Log {
 }
 
 pub struct Session {
+    pub judge: crate::scoring::Judge,
     pub mission: Mission,
     pub log: Log,
 }
 
 pub fn fresh(mission: Mission) -> Session {
     let state = mission.initial.clone();
-    Session { mission, log: Log { state, pairs: Vec::new() } }
+    let judge = crate::scoring::judge(&mission);
+    Session { judge, mission, log: Log { state, pairs: Vec::new() } }
 }
 
 pub fn commit(m: &Mission, log: &mut Log, pair: Orders) -> usize {

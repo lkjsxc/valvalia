@@ -37,4 +37,6 @@ pub struct Orders {
 pub struct Turn {
     pub next: State,
     pub accepted: usize,
+    pub reason_a: usize,
+    pub reason_b: usize,
 }

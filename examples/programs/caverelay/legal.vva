@@ -1,40 +1,66 @@
 use crate::coordinates::neighbor;
 use crate::model::{Mission, Robot, State, EXIT, ORE};
-use crate::orders::{step, prop, TRANSFER, WAIT, TAKE, DROP, LAST};
+use crate::orders::{step, prop, TRANSFER, TAKE, DROP};
+use crate::power;
+use crate::reason::Failure;
+use crate::rules::{Rule, Intent};
+use crate::terrain;
 
-// Orders are local intents. The destination may be occupied until the join.
-pub fn target(m: &Mission, s: &State, bot: Robot, order: usize) -> Option<usize> {
-    if step(order) && bot.charge > 0 {
-        let to = neighbor(m, bot.at, order)?;
-        if crate::terrain::admits(m, s, to) {
-            return Some(to);
-        }
-    }
-    if prop(order) && bot.charge > 0 {
-        let to = neighbor(m, bot.at, order - TRANSFER)?;
-        if crate::terrain::fragile(m, s, to) {
-            return Some(to);
-        }
-    }
-    let other = if bot.at == s.a.at { s.b } else { s.a };
-    if order == TRANSFER && crate::power::connected(m, bot, other) {
-        return Some(bot.at);
-    }
+fn cargo(m: &Mission, s: &State, bot: Robot, order: usize) -> Result<usize, Failure> {
     let loose = s.overlay[bot.at] & ORE != 0;
     match order {
-        WAIT => Some(bot.at),
-        TAKE if !bot.loaded && loose => Some(bot.at),
-        DROP if bot.loaded && (!loose || m.tiles[bot.at] == EXIT) => Some(bot.at),
-        _ => None,
+        TAKE if bot.loaded => Err(Failure::Loaded),
+        TAKE if !loose => Err(Failure::NoOre),
+        DROP if !bot.loaded => Err(Failure::Empty),
+        DROP if loose && m.tiles[bot.at] != EXIT => Err(Failure::Occupied),
+        _ => Ok(bot.at),
     }
 }
 
-pub fn choices(m: &Mission, s: &State, bot: Robot) -> Vec<usize> {
-    let mut list = Vec::new();
-    for order in 0..LAST + 1 {
-        if target(m, s, bot, order).is_some() {
-            list.push(order);
-        }
+fn adjacent(m: &Mission, bot: Robot, direction: usize) -> Result<usize, Failure> {
+    match neighbor(m, bot.at, direction) {
+        Some(cell) => Ok(cell),
+        None => Err(Failure::Boundary),
     }
-    list
+}
+
+// Return the affected cell, including the prop target for stationary bots.
+// An occupied destination is legal here because the occupant may move.
+pub fn target(m: &Mission, s: &State, bot: Robot, order: usize) -> Result<usize, Failure> {
+    if (step(order) || prop(order) || order == TRANSFER) && bot.charge == 0 {
+        return Err(Failure::Exhausted);
+    }
+    if step(order) {
+        let to = adjacent(m, bot, order)?;
+        return terrain::entry(m, s, to);
+    }
+    if prop(order) {
+        let to = adjacent(m, bot, order - TRANSFER)?;
+        return terrain::brace(m, s, to);
+    }
+    if order == TRANSFER {
+        let other = if bot.at == s.a.at { s.b } else { s.a };
+        return power::connection(m, bot, other);
+    }
+    cargo(m, s, bot, order)
+}
+
+pub struct First;
+pub struct Second;
+
+fn intent<'a>(m: &'a Mission, s: &State, bot: Robot, order: usize) -> Option<Intent<'a>> {
+    let cell = target(m, s, bot, order).ok()?;
+    Some(Intent { order, cell, tile: &m.tiles[cell] })
+}
+
+impl<'a> Rule<'a> for First {
+    fn propose(m: &'a Mission, s: &State, order: usize) -> Option<Intent<'a>> {
+        intent(m, s, s.a, order)
+    }
+}
+
+impl<'a> Rule<'a> for Second {
+    fn propose(m: &'a Mission, s: &State, order: usize) -> Option<Intent<'a>> {
+        intent(m, s, s.b, order)
+    }
 }
