@@ -537,3 +537,39 @@ def late_fill(c, engine, peer_ir):
             ack(c, port, "slow", 3)
             c.fetch(port, progress, dict(waiting, waiting=False))
             c.mark("current")
+
+
+def phases(c, engine):
+    import select
+    import time
+    import check_cache as cache
+
+    archive = c.emit(c.HERE, function="cached_download")
+    data = b"\x01\0\xff"
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp, cache.proxy() as listener:
+        root = Path(tmp)
+        for n in (1, 2):
+            c.generation(root, n, sample(n))
+        c.publish(root, 1)
+        with c.server(archive, engine, root, publishing=True, download=True,
+                      peer=listener.getsockname()[1]) as port:
+            for mode in ("missing", "verified", "cancelled"):
+                c.verify(get(c, port, LOG, []), expected(1, data))
+                for i, (request, reply) in enumerate(cache.fill(b"1/r7/log", data)):
+                    with listener.accept()[0] as conn:
+                        conn.settimeout(c.TIMEOUT)
+                        c.verify(cache.read_command(conn), request)
+                        if i == 2 and mode == "cancelled":
+                            c.publish(root, 2)
+                            c.fetch(port, "/refresh", dict(generation=2), "POST")
+                            c.verify(conn.recv(1), b"")
+                        else:
+                            conn.sendall(cache.NULL if i == 2 and mode == "missing" else reply)
+                end = time.monotonic()+c.TIMEOUT
+                while (counts := cache.stats(c, port))["cache"]["pending"]:
+                    assert time.monotonic() < end and not select.select([listener], [], [], .02)[0]
+                stats = counts["cache"]
+                c.verify((stats["failed"], stats["hits"], stats["served"], stats["cancelled"],
+                          counts["abandoned_fills"]), (1, int(mode != "missing"), int(mode == "cancelled"),
+                                                       int(mode == "cancelled"), 0))
+                c.mark(mode)

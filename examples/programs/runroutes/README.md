@@ -22,7 +22,7 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 32 for snapshots, routing, comparison, publication,
+stage number from 1 to 39 for snapshots, routing, comparison, publication,
 events, cache checks, change exports and three-way comparison. Stages 13–25 add replay,
 publication recovery, conditional transfers and subscriber pressure. The runner
 uses a 20-second I/O timeout and a 120-second IR emission timeout. These
@@ -31,8 +31,8 @@ route cases (ordinary capture, UTF-8 basename and empty segment).
 Checkpoint 26 checks inventory and the missing-case control.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 32
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 32
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 39
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 39
 ```
 
 ## Snapshot
@@ -585,3 +585,17 @@ an acknowledgement. The cached download entry adds `abandoned_fills`
 to GET /cache to count local fills discarded on refresh. A disconnected
 socket does not undo a command at the writer. This is a process restart
 with a controlled transport delay on a stable filesystem.
+
+Checkpoint 39 distinguishes lookup, fill and verification with an enum.
+Only a missing lookup may start a SET. An absent verification result
+fails once. Cancelling verification counts as a cancelled operation,
+and leaves abandoned_fills unchanged because the SET already completed.
+
+Use the smaller resume demo to inspect a one-byte response, its pinned
+continuation and a full replacement for a client with an old validator.
+
+```sh
+nice -n 19 ionice -c 3 python3 -B "$D/demo.py" native --resume
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --stage 38
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --stage 39
+```

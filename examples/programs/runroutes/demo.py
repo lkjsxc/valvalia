@@ -51,7 +51,32 @@ def demo(engine):
             print(deploy.rebuild(c, port, 10, feed.sample(10)))
 
 
+def resume(engine):
+    import check_download as client
+    c.WORK.mkdir(exist_ok=True, parents=True)
+    ir = c.emit(c.HERE, function="download")
+    with tempfile.TemporaryDirectory(dir=c.WORK) as tmp:
+        root = Path(tmp)
+        for n in (1, 2):
+            c.generation(root, n, feed.sample(n))
+        c.publish(root, 1)
+        with c.server(ir, engine, root, publishing=True, download=True) as port:
+            status, headers, data = client.get(c, port, cache.LOG, [("Range", "bytes=0-0")])
+            c.verify((status, headers, data), client.expected(1, b"\x01\x00\xff", 206, (0, 1)))
+            print("first byte", headers["ETag"], data.hex())
+            c.publish(root, 2)
+            c.fetch(port, "/refresh", dict(generation=2), "POST")
+            for n in (1, 2):
+                fields = [("Last-Event-ID", str(n)), ("If-Range", headers["ETag"]), ("Range", "bytes=1-")]
+                answer = client.get(c, port, cache.LOG+f"?generation={n}", fields)
+                c.verify(answer, client.expected(1, b"\x01\x00\xff", 206, (1, 3)) if n == 1
+                         else client.expected(2, b"\x02\x00\xff"))
+                print("cursor", n, answer[0], answer[1]["ETag"], answer[2].hex())
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    demo(parser.parse_args().engine)
+    parser.add_argument("--resume", action="store_true")
+    args = parser.parse_args()
+    (resume if args.resume else demo)(args.engine)
