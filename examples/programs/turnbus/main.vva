@@ -1,0 +1,68 @@
+const TICKS: usize = 32;
+
+trait Producer {
+    fn offer(&mut self, id: usize, item: usize);
+}
+
+fn produce<P: Producer>(bus: &mut P, id: usize) {
+    let mut item = 1usize;
+    while item <= TICKS {
+        bus.offer(id, item);
+        item += 1;
+    }
+}
+
+fn choose(cursor: usize, mask: u8) -> Option<usize> {
+    for offset in 0..3usize {
+        let id = (cursor + offset) % 3;
+        if mask & (1u8 << id) != 0 { return Some(id); }
+    }
+    None
+}
+
+fn simulate(masks: &[u8], out: &mut Stdout) {
+    let mut turns: Vec<suspend produce> = Vec::new();
+    for id in 0..3usize { turns.push(suspend produce(_, id)); }
+    let mut cursor = 0usize;
+    for (tick, mask) in masks.iter().enumerate() {
+        if tick > 0 { out.write(b" "); }
+        if let Some(winner) = choose(cursor, *mask) {
+            // Put the next turn back in the same slot. A producer can finish
+            // only if it wins all 32 ticks, including the last.
+            match turns.remove(winner) {
+                Producer::offer(id, item, k) => {
+                    cursor = (winner + 1) % 3;
+                    out.write(format!("{id}/{item}>{cursor}").as_bytes());
+                    turns.insert(winner, k.resume(()));
+                }
+                Done(()) => panic!("producer exhausted before the last grant"),
+            }
+        } else {
+            out.write(format!("idle>{cursor}").as_bytes());
+        }
+    }
+    out.write(b"\n");
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let mut chunk = [0u8; 256];
+    let mut masks = Vec::new();
+    let mut invalid = false;
+    loop {
+        let n = input.read(&mut chunk).unwrap();
+        for &byte in &chunk[..n] {
+            if byte == b'\n' {
+                if invalid { out.write(b"invalid\n"); } else { simulate(&masks, &mut out); }
+                masks.clear();
+                invalid = false;
+            } else if byte < b'0' || byte > b'7' || masks.len() == TICKS {
+                invalid = true;
+            } else {
+                masks.push(byte - b'0');
+            }
+        }
+        if n == 0 { break; }
+    }
+    if invalid { out.write(b"invalid\n"); }
+    else if !masks.is_empty() { simulate(&masks, &mut out); }
+}
