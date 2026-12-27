@@ -929,7 +929,7 @@ impl Compiler<'_> {
     /// parameter. A shared view is offered as an input where the implementations
     /// name its region. An exclusive one can be none, so it is known only where it
     /// supplies no result.
-    fn views_behind(&self, index: usize, root: usize, leaf: Leaf, wanted: &[Label],
+    fn offer_behind(&self, index: usize, root: usize, leaf: Leaf, wanted: &[Label],
         members: &Option<super::implementation_regions::MemberRegions>, inventory: &mut BTreeSet<ir::InputLeaf>,
         behind: &mut Vec<(Label, Candidate)>) {
         if leaf.borrowed && leaf.mutable && matches!(leaf.label, Label::Elided { .. }) {
@@ -1660,7 +1660,7 @@ impl Compiler<'_> {
         let mut behind: Vec<(Label, Candidate)> = Vec::new();
         for (index, parameter) in source.params.iter().enumerate() {
             for leaf in self.signature_leaf_inventory(source, source_index, parameter.ty, locals[index].ty, LeafPurpose::Regions) {
-                self.views_behind(index, locals[index].ty, leaf, &wanted, &members, &mut inventory, &mut behind);
+                self.offer_behind(index, locals[index].ty, leaf, &wanted, &members, &mut inventory, &mut behind);
             }
         }
         let mut widened = false;

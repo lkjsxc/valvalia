@@ -203,7 +203,7 @@ impl MemberRegions {
             else { return false; };
         let Some(Held { own: held, .. }) = self.views.get(from).and_then(|views| views.get(at)) else { return false; };
         let Some(Held { own: wanted, .. }) = self.views.get(to).and_then(|views| views.get(place)) else { return false; };
-        let reached = self.regions.reached(held);
+        let reached = self.regions.reached(held, true);
         !reached.contains(&STATIC) && !wanted.is_empty() && !wanted.iter().any(|region| reached.contains(region))
     }
 
