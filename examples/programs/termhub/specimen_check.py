@@ -270,3 +270,23 @@ def phases(engine):
                 assert answer[32:] == expected
                 print('phases', engine, width, i, *struct.unpack('<4Q', answer[:32]),
                       ns, rss, flush=True)
+
+
+def reduced(engine):
+    for variant in ('linear', 'ordered'):
+        with tempfile.TemporaryDirectory(dir=TARGET) as d:
+            root = Path(d)
+            source = root/(variant+'.vva')
+            text = (FIX/'linear.vva').read_text()
+            if variant == 'ordered':
+                text = text.replace('for &n in rows { if n == pos { return false; } }',
+                                    'if !rows.is_empty() { return rows[rows.len()-1] < pos; }')
+            source.write_text(text)
+            cmd = build(engine, source, True)
+            for count in (32, 320):
+                expected = b''.join((1+16*i).to_bytes(8, 'little') for i in range(count))
+                for i in range(4):
+                    answer, ns, rss = timed(cmd, count.to_bytes(2, 'little'), root)
+                    assert answer[8:] == expected
+                    print('reduce', engine, variant, count, i, int.from_bytes(answer[:8], 'little'),
+                          ns, rss, flush=True)
