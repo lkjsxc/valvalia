@@ -1,0 +1,73 @@
+use crate::dimacs::{Formula, var};
+use crate::trail::Trail;
+
+pub struct Arena {
+    pub clauses: Vec<Vec<i32>>,
+    lists: Vec<Vec<usize>>,
+}
+
+fn index(lit: i32) -> usize {
+    let base = 2 * var(lit);
+    if lit < 0 { base + 1 } else { base }
+}
+
+impl Arena {
+    pub fn new(f: &Formula, t: &mut Trail) -> Option<Self> {
+        let mut arena = Arena {
+            clauses: Vec::new(),
+            lists: vec![Vec::new(); 2 * (f.vars + 1)],
+        };
+        for clause in &f.clauses {
+            if clause.is_empty() { return None; }
+            if clause.len() == 1 && !t.assign(clause[0]) { return None; }
+            arena.add(clause.clone());
+        }
+        Some(arena)
+    }
+
+    // Positions zero and one are always the watches of a non-unit.
+    pub fn add(&mut self, clause: Vec<i32>) -> usize {
+        let id = self.clauses.len();
+        if clause.len() >= 2 {
+            self.lists[index(clause[0])].push(id);
+            self.lists[index(clause[1])].push(id);
+        }
+        self.clauses.push(clause);
+        id
+    }
+
+    pub fn propagate(&mut self, t: &mut Trail) -> Option<usize> {
+        while t.head < t.order.len() {
+            let false_lit = -t.order[t.head];
+            t.head += 1;
+            let source = index(false_lit);
+            let mut cursor = 0;
+            while cursor < self.lists[source].len() {
+                let id = self.lists[source][cursor];
+                let clause = &mut self.clauses[id];
+                if clause[0] == false_lit { clause.swap(0, 1); }
+                let other = clause[0];
+                if t.values[var(other)] == other {
+                    cursor += 1;
+                    continue;
+                }
+                let mut moved = false;
+                for k in 2..clause.len() {
+                    let candidate = clause[k];
+                    if t.values[var(candidate)] != -candidate {
+                        clause.swap(1, k);
+                        // The swapped-in entry still needs inspection.
+                        self.lists[source].swap_remove(cursor);
+                        self.lists[index(candidate)].push(id);
+                        moved = true;
+                        break;
+                    }
+                }
+                if moved { continue; }
+                if !t.assign(other) { return Some(id); }
+                cursor += 1;
+            }
+        }
+        None
+    }
+}

@@ -1,3 +1,5 @@
+mod arena;
+mod trail;
 mod dimacs;
 mod solver;
 

@@ -1,33 +1,27 @@
-use crate::dimacs::{Formula, var};
-
-fn dpll(f: &Formula, mut values: Vec<i32>) -> Option<Vec<i32>> {
-    loop {
-        let mut changed = false;
-        for clause in &f.clauses {
-            let mut open = 0;
-            let mut unit = 0;
-            let mut satisfied = false;
-            for &lit in clause {
-                let x = values[var(lit)];
-                if x == lit { satisfied = true; break; }
-                if x == 0 { open += 1; unit = lit; }
-            }
-            if satisfied { continue; }
-            if open == 0 { return None; }
-            if open == 1 { values[var(unit)] = unit; changed = true; }
-        }
-        if !changed { break; }
-    }
-    for v in 1..=f.vars {
-        if values[v] != 0 { continue; }
-        values[v] = v as i32;
-        if let Some(model) = dpll(f, values.clone()) { return Some(model); }
-        values[v] = -(v as i32);
-        return dpll(f, values);
-    }
-    Some(values)
-}
+use crate::arena::Arena;
+use crate::dimacs::Formula;
+use crate::trail::Trail;
 
 pub fn solve(f: &Formula) -> Option<Vec<i32>> {
-    dpll(f, vec![0; f.vars + 1])
+    let mut t = Trail::new(f.vars);
+    let mut arena = Arena::new(f, &mut t)?;
+    loop {
+        if arena.propagate(&mut t).is_some() {
+            loop {
+                let level = t.limits.len();
+                if level == 0 { return None; }
+                let last = t.order[t.limits[level - 1]];
+                t.undo(level - 1);
+                if last > 0 {
+                    t.decide(-last);
+                    break;
+                }
+            }
+        } else {
+            let mut next = 1;
+            while next <= f.vars && t.values[next] != 0 { next += 1; }
+            if next > f.vars { return Some(t.values); }
+            t.decide(next as i32);
+        }
+    }
 }
