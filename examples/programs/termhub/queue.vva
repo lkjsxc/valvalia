@@ -1,0 +1,127 @@
+use super::membership::{Book, Key};
+use super::session::Link;
+use super::{packet, wire};
+
+const CAPACITY: usize = 64;
+
+pub struct Queue<T> {
+    items: Vec<T>,
+}
+
+pub fn empty<T>() -> Queue<T> {
+    Queue { items: Vec::new() }
+}
+
+impl<T> Queue<T> {
+    pub fn len(&self) -> usize { self.items.len() }
+
+    pub fn push(&mut self, item: T) {
+        self.items.push(item);
+    }
+
+    pub fn pop(&mut self) -> Option<T> {
+        if self.items.is_empty() { return None; }
+        Some(self.items.remove(0))
+    }
+}
+
+// An Event is still cancellable. No byte of it has entered the stream.
+pub struct Event {
+    key: Key,
+    generation: usize,
+    id: usize,
+    bytes: Vec<u8>,
+}
+
+pub struct Deferred {
+    pending: Queue<Event>,
+    serial: usize,
+}
+
+pub fn deferred() -> Deferred {
+    Deferred { pending: empty(), serial: 0 }
+}
+
+impl Deferred {
+    pub fn accept(&mut self, book: &Book, links: &[Link], kind: u32, data: &[u8],
+                  out: &mut Stdout) -> Option<()> {
+        let key = book.current?;
+        let session = book.session(key);
+        let link = &links[session.slot];
+        if !link.active || link.status.is_some() { return None; }
+        if data.is_empty() || data.len() > packet::MAX { return None; }
+        if self.pending.len() >= CAPACITY { return None; }
+        self.serial = self.serial.checked_add(1)?;
+        let generation = link.generation;
+        let id = self.serial;
+        let bytes = packet::encode(kind, data);
+        self.pending.push(Event { key, generation, id, bytes });
+        out.write(format!("queued {} {} {} {} {}\n", session.name, generation,
+            id, kind, data.len()).as_bytes());
+        Some(())
+    }
+
+    pub fn flush(&mut self, book: &Book, links: &[Link], outputs: &mut [Output], out: &mut Stdout) {
+        while let Some(event) = self.pending.pop() {
+            let s = book.session(event.key);
+            let link = &links[s.slot];
+            if !link.active || link.status.is_some() || event.generation != link.generation {
+                out.write(format!("cancel {} {} {} stale\n",
+                    s.name, event.generation, event.id).as_bytes());
+            } else if outputs[s.slot].full() {
+                out.write(format!("cancel {} {} {} full\n",
+                    s.name, event.generation, event.id).as_bytes());
+            } else {
+                outputs[s.slot].push(event.id, event.bytes);
+            }
+        }
+    }
+}
+
+// The transport owns each dispatched packet and the next unsent offset.
+// Setup, detach and exit packets are internal and have id zero.
+pub struct Write {
+    pub id: usize,
+    pub bytes: Vec<u8>,
+    pub offset: usize,
+}
+
+pub struct Output {
+    pub writes: Queue<Write>,
+}
+
+pub fn output() -> Output { Output { writes: empty() } }
+
+impl Output {
+    pub fn full(&self) -> bool { self.writes.len() >= CAPACITY }
+
+    pub fn push(&mut self, id: usize, bytes: Vec<u8>) {
+        self.writes.push(Write { id, bytes, offset: 0 });
+    }
+
+    pub fn setup(&mut self, size: &[u8]) {
+        self.push(0, packet::encode(packet::ATTACH, &[0u8; 4]));
+        self.push(0, packet::encode(packet::RESIZE, size));
+    }
+
+    pub fn drop_pending(&mut self, name: &str, generation: usize, out: &mut Stdout) {
+        while let Some(write) = self.writes.pop() {
+            out.write(format!("dropped {} {} {} {} {}\n", name,
+                generation, write.id, write.offset, write.bytes.len()).as_bytes());
+        }
+    }
+
+    pub fn simulate(&mut self, name: &str, generation: usize, out: &mut Stdout) {
+        while let Some(write) = self.writes.pop() {
+            wire::blob(out, &format!("tx {} {}", name, generation), &write.bytes);
+            committed(name, generation, &write, out);
+        }
+    }
+}
+
+pub fn committed(name: &str, generation: usize, write: &Write, out: &mut Stdout) {
+    if write.id > 0 {
+        out.write(format!("committed {} {} {} {}\n", name, generation,
+            write.id, write.bytes.len()).as_bytes());
+    }
+}

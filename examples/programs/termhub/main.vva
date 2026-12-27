@@ -4,6 +4,10 @@ mod frame;
 mod history;
 mod session;
 mod script;
+mod membership;
+mod subscription;
+mod queue;
+mod reconnect;
 mod dispatch;
 
 pub fn main(mut root: Directory, mut control: File, mut ready: Readiness,

@@ -1,4 +1,4 @@
-use super::{frame, packet, wire};
+use super::{frame, packet, wire, membership, subscription};
 use super::history::History;
 
 pub enum Failure {
@@ -55,8 +55,10 @@ impl Link {
         out.write(format!("closed {} {}\n", name, self.generation).as_bytes());
     }
 
-    pub fn feed(&mut self, name: &str, bytes: &[u8], history: &mut History,
+    pub fn feed(&mut self, book: &membership::Book, key: membership::Key,
+                rules: &subscription::Subscriptions, bytes: &[u8], history: &mut History,
                 out: &mut Stdout) -> Result<(), Failure> {
+        let name = book.session(key).name.as_str();
         let mut pos = 0usize;
         while pos < bytes.len() {
             let Some(p) = self.packets.next(bytes, &mut pos)? else { break; };
@@ -73,6 +75,7 @@ impl Link {
             if let Some(s) = self.frames.accept(&p.body)? {
                 history.publish(self.generation, s);
                 history.entries.last().unwrap().emit(name, out);
+                rules.notify(book, key, history.entries.last().unwrap(), out);
             }
         }
         Ok(())

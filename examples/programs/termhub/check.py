@@ -195,10 +195,82 @@ def replay(c):
     print(f'replay {len(sample)+1} splits, Unicode, truncation, limits and exit', flush=True)
 
 
+def brand(engine):
+    source = HERE/'fixtures/brand.vva'
+    ir = compile_ir(source, 'brand')
+    result = sp.run([COMPILER, 'run', ir, '--engine', engine, '--grant', 'out'],
+                    capture_output=True, timeout=15, check=True)
+    assert result.stdout == b'42\n'
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        foreign = Path(d)/'foreign.vva'
+        text = source.read_text()
+        assert text.count('lookup(&a,') == 1
+        foreign.write_text(text.replace('lookup(&a,', 'lookup(&b,'))
+        probe = sp.run([COMPILER, 'check', foreign], capture_output=True, timeout=20)
+        diagnostic = probe.stderr + probe.stdout
+        assert probe.returncode and b':14:31: E_BRAND foreign arena handle' in diagnostic, diagnostic
+        print('arena 42, foreign rejected', diagnostic.splitlines()[0].decode(), flush=True)
+
+
+def resize(rows, cols):
+    return packet(3, struct.pack('<HH', rows, cols))
+
+
+def setup(rows=3, cols=8):
+    return packet(1, bytes(4)) + resize(rows, cols)
+
+
+def workspace(c):
+    m = Model()
+    for name in ('build', 'test'):
+        tx = 'tx '+name+' 1'
+        c.expect('simulate '+name+' 3 8', [m.start(name), (tx, packet(1, bytes(4))),
+                                           (tx, resize(3, 8))])
+        c.expect('join ci '+name, ['join ci '+name])
+    c.expect('members ci', ['member ci build 0', 'member ci test 1'])
+    c.expect('subscribe ci 5', ['subscribe ci 5'])
+    c.expect('focus build', ['focus build'])
+    c.expect('send', ['queued build 1 1 0 1'], b'A')
+    c.expect('focus test', ['focus test'])
+    c.expect('resize 7 12', ['queued test 1 2 3 4'])
+    c.expect('send', ['queued test 1 3 0 2'], b'B\n')
+    c.expect('back', ['focus build'])
+    c.expect('send', ['queued build 1 4 0 1'], b'C')
+    c.expect('flush', [
+        ('tx build 1', packet(0, b'A')), 'committed build 1 1 9',
+        ('tx build 1', packet(0, b'C')), 'committed build 1 4 9',
+        ('tx test 1', resize(7, 12)), 'committed test 1 2 12',
+        ('tx test 1', packet(0, b'B\n')), 'committed test 1 3 10'])
+    c.expect('send', ['reject'], bytes(4089))
+    c.expect('resize 0 12', ['reject'])
+    c.expect('token 5', ['token 5 build'])
+    c.expect('send', ['queued build 1 5 0 1'], b'X')
+    c.expect('detach build', [('tx build 1', packet(2)), 'closed build 1'])
+    c.expect('replay build', [m.start('build')])
+    c.expect('token 5', ['stale 5'])
+    c.expect('token 9', ['token 9 build'])
+    c.expect('flush', ['cancel build 1 5 stale'])
+    c.expect('feed build', ['fault build packet Kind 0', 'truncated build 8 0',
+                            'closed build 2'], packet(9))
+    c.expect('send', ['reject'], b'Z')
+    for n in (4, 5, 8):
+        data = snapshot(n, b'ok\n.\n')
+        expected = m.feed('test', data)
+        if n == 5:
+            expected.append('notice ci test 2 5 5')
+        c.expect('feed test', expected, data)
+        if n == 5:
+            c.expect('leave ci test', ['leave ci test'])
+    c.expect('unsubscribe ci', ['unsubscribe ci'])
+    c.expect('inspect test', ['state test 1 true 3 17 0 0 None'])
+    c.expect('close test', ['closed test 1'])
+    print('workspace focus, 4 commits, stale cancellation, failure isolation, notices', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 2))
+    parser.add_argument('--through', required=True, type=int, choices=range(1, 3))
     args = parser.parse_args()
     completed = 0
     try:
@@ -207,6 +279,11 @@ def main():
         with program(args.engine, ir) as (c, root):
             replay(c)
         completed += 1
+        if args.through >= 2:
+            brand(args.engine)
+            with program(args.engine, ir) as (c, root):
+                workspace(c)
+            completed += 1
     except Exception as exc:
         print(args.engine, 'expected', args.through, 'completed', completed,
               'results', completed, 'failed', str(exc)[:240], flush=True)

@@ -1,0 +1,69 @@
+use super::membership::{Book, Key};
+use super::history::Entry;
+
+pub trait Select<T> {
+    fn includes(&self, value: &T) -> bool;
+}
+
+pub struct Summary {
+    pub seq: usize,
+    pub consumed: u32,
+    pub size: usize,
+}
+
+struct Rule {
+    label: String,
+    predicate: Box<dyn Fn(&Summary) -> bool>,
+}
+
+impl Select<Summary> for Rule {
+    fn includes(&self, s: &Summary) -> bool { (self.predicate)(s) }
+}
+
+fn accepts<T, S: Select<T>>(test: &S, value: &T) -> bool {
+    test.includes(value)
+}
+
+pub struct Subscriptions {
+    rules: Vec<Rule>,
+}
+
+pub fn empty() -> Subscriptions {
+    Subscriptions { rules: Vec::new() }
+}
+
+impl Subscriptions {
+    pub fn remove(&mut self, label: &str) -> Option<()> {
+        for i in 0..self.rules.len() {
+            if self.rules[i].label.as_str() == label {
+                self.rules.remove(i);
+                return Some(());
+            }
+        }
+        None
+    }
+
+    pub fn subscribe(&mut self, label: &str, minimum: u32) {
+        let _ = self.remove(label);
+        self.rules.push(Rule {
+            label: label.to_string(),
+            predicate: Box::new(move |s| s.consumed >= minimum),
+        });
+    }
+
+    pub fn notify(&self, book: &Book, key: Key, entry: &Entry, out: &mut Stdout) {
+        let s = Summary {
+            seq: entry.seq,
+            consumed: entry.frame.consumed,
+            size: entry.frame.text.len(),
+        };
+        for rule in &self.rules {
+            if let Some(group) = book.group(&rule.label) {
+                if accepts(group, &key) && accepts(rule, &s) {
+                    out.write(format!("notice {} {} {} {} {}\n", rule.label,
+                        book.session(key).name, s.seq, s.consumed, s.size).as_bytes());
+                }
+            }
+        }
+    }
+}
