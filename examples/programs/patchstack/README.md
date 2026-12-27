@@ -17,8 +17,8 @@ transfers the suffix, materializes an offline tree and audits the copy.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 22
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 22
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 23
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 23
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -341,7 +341,7 @@ a functioning filesystem. They make no prediction about power loss.
   history only after comparing metadata and every referenced body under
   lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–22 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–23 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
@@ -479,3 +479,21 @@ The checks reconstruct representative old/new states, reopen every
 surviving branch and inverse, and collect again. Failed directory sync
 after reclamation reports `uncertain`. This is a model under explicit
 ordering assumptions, without a physical power interruption.
+
+### Index exchange (23)
+
+`patchset OLD NEW` emits a section per changed path. Unchanged binary paths
+are skipped. `apply-set BRANCH TIP ID` takes the concatenated patch after
+the header LF and validates all sections against that tip before one commit.
+Use `git apply --cached --check -` before `git apply --cached -` in an
+isolated matching index. To send staged edits use
+`git diff --cached --no-renames --no-ext-diff --no-textconv TREE`.
+Only regular 100644, unchanged path spelling, ASCII path tokens without
+a .git component, UTF-8 without NUL and the existing hunk rules are
+supported. A rename crosses as remove and create. Index identifiers are
+syntax hints. Source lines and coordinates decide applicability.
+New and deleted files require mode lines and /dev/null for nonempty
+content. Mode alone represents an empty file. Up to 64 distinct sections,
+128 hunks each, 199888 bytes on export and 200000 including the action
+header on import. A duplicate path, binary patch, mode change or bad
+preimage refuses the entire action. The regular tree budgets still apply.

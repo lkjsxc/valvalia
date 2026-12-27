@@ -1644,11 +1644,84 @@ class Test:
                         f"{sum(k not in (new if advanced else old) and k != 'next' for k in image)}\n".encode())
             reopen(advanced)
 
+    def stage23(self):
+        from git_fixture import git
+        source = {"a": b"before\n", "gone": b"x\nlast", "none": b"", "same": b"\0"}
+        target = {"a": b"after", "dir/add": b"diff --git a/a b/a\nline\n", "empty": b"", "same": b"\0"}
+        changes = {
+            "a": record("splice", "a", source["a"], target["a"]),
+            "gone": record("remove", "gone", source["gone"]),
+            "none": record("remove", "none"),
+            "dir/add": record("create", "dir/add", new=target["dir/add"]),
+            "empty": record("create", "empty"),
+        }
+        model = Oracle(self, source)
+        model.change("edit", "main", target, b"".join(changes.values()))
+        self.expect(b"patchset 1 1\n", b"")
+        diff = self.run(b"patchset 0 1\n")
+        assert diff.count(b"new file mode 100644\n") == diff.count(b"deleted file mode 100644\n") == 2
+        repo = self.root / "staged"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        for name, body in source.items():
+            (repo / name).write_bytes(body)
+        git(repo, "add", "-A")
+        tree = git(repo, "write-tree").strip().decode()
+
+        def apply(patch, expected):
+            git(repo, "apply", "--cached", "--check", "-", data=patch)
+            git(repo, "apply", "--cached", "-", data=patch)
+            actual = {}
+            for entry in git(repo, "ls-files", "--stage", "-z").split(b"\0")[:-1]:
+                mode, _, stage, path = entry.split()
+                assert (mode, stage) == (b"100644", b"0")
+                actual[path.decode()] = git(repo, "show", ":" + path.decode())
+            assert actual == expected, actual
+            self.count += 1
+
+        apply(diff, target)
+        def staged(*opts):
+            return git(repo, "diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv",
+                       *opts, tree)
+        incoming = staged()
+        assert incoming.count(b"\ndiff --git ") == 4
+        (repo / "same").write_bytes(b"\0\xff")
+        git(repo, "add", "same")
+        binary = staged("--binary")
+        assert b"GIT binary patch" in binary
+        git(repo, "restore", "--staged", "--source=" + tree, "same")
+        apply(self.run(b"patchset 1 0\n"), source)
+        assert git(repo, "write-tree").strip().decode() == tree
+        self.close()
+        model = Oracle(self, source)
+        base = walk(self.store)
+        header = b"apply-set main 0 accept\n"
+        for bad, code in [
+                (binary, b"metadata"),
+                (incoming.replace(b"100644", b"100755"), b"metadata"),
+                (incoming.replace(b"/dev/null", b"a/no"), b"metadata"),
+                (incoming.replace(b"-last\n", b"-lost\n"), b"context"),
+                (incoming + incoming, b"duplicate-path"),
+                (incoming + b"\0", b"binary")]:
+            assert bad != incoming
+            reply = self.run(header + bad)
+            assert reply.startswith(b"error " + code + b" "), (code, reply)
+            assert walk(self.store) == base
+            self.count += 1
+        edits = b"".join(changes[name] for name in sorted(changes))
+        model.derived("accept", "main", header + incoming, target, edits)
+        self.expect(b"export 1\n", archive(target))
+        self.expect(b"inverse 1\n", reverse_patch(source, target, edits))
+        self.expect(header + incoming, b"written 1\n")
+        model.reopened()
+        model.change("binary", "main", target | {"same": b"\0\xff"}, record("splice", "same", b"\0", b"\0\xff"))
+        self.expect(b"patchset 1 2\n", b"error binary 0\n")
+
 
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 23), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 24), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")
