@@ -1952,6 +1952,47 @@ def pending_union(_, engine):
         compare("nullable", search(ir, engine, b"resume\n"+fields+saved), want)
 
 
+def recovered_pages(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    rules = LATE+[(b"tie", b"a(b)", b"wrong"), (b"empty", b"()", b"!")]
+    for docs in [HEADS, [(1, 1, b"abcZ"), HEADS[1]]]:
+        fields, saved, want = saved_search(ir, engine, rules, docs, 2)
+        with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+            path = Path(tmp)/"continuation"
+            path.write_bytes(saved)
+            reloaded = path.read_bytes()
+            args = fields+reloaded
+            published = search(ir, engine, b"resume\n"+args)
+            compare("recovered", published, want)
+            rows = list(map(match_row, enumerated(rules, docs[0][2])))
+            requests = []
+            expected = b""
+            for reverse, seq in enumerate((rows, rows[::-1])):
+                for i in range(len(seq)+1):
+                    requests.append(b"%d\n%d\n1\n" % (reverse, i))
+                    expected += b"".join(seq[i:i+1])+b"P:%d:%d\n" % (min(i+1,len(seq)),len(seq))
+            pages = b"%d\n" % len(requests)+b"".join(requests)
+            compare("reopened pages", search(ir, engine, b"repage\n"+args+pages), expected)
+            selection = b"1\n1\n2\n0\n1\n1\n"
+            request = b"pagepick\n"+fields+selection+published[2:]
+            script = search(ir, engine, request+documents(docs))
+            want_script, heads = expected_multi(rules, docs, [1, 2, len(rows)+2])
+            compare("selected bytes", script, want_script)
+            if docs == HEADS:
+                editor_apply(engine, script, heads)
+            files = [Path(tmp)/name for name in ("first", "last")]
+            for file, (_, _, text) in zip(files, docs):
+                file.write_bytes(text)
+            files[1].write_bytes(b"yab")
+            fresh = [(i, v, file.read_bytes()) for file, (i, v, _) in zip(files, docs)]
+            compare("stale after publication", search(ir, engine, request+documents(fresh)), b"E:fresh:0:2\n")
+            compare("untouched first", files[0].read_bytes(), docs[0][2])
+            changed = offer(rules, fresh)[0]
+            at = (b"SG7\n"+blob(b"SG5\n"+fields)).index(b"zab")
+            compare("stale at resume", search(ir, engine, b"resume\n"+changed+saved),
+                    b"E:stale:0:%d\n" % at)
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -2023,8 +2064,9 @@ EXTRA = {
     40: pick_winners,
     41: approve_pages,
     42: pending_union,
+    43: recovered_pages,
 }
-STANDALONE = {42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

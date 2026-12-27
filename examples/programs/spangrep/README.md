@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 42
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 43
 done
 ```
 
@@ -182,6 +182,7 @@ Stage 27 checks exact case IDs and rejects a missing boundary case.
 | 40 | Selected winner ordinals and zero-width edits |
 | 41 | Approve directional pages after reopening a review |
 | 42 | Per-expression restart and lost pending winner |
+| 43 | Reopened pages and stale later document |
 
 Changing the accepting update to return immediately in a scratch copy
 must produce spans [0,1) and [1,2) for `a|aa` on `aa` LF. The unchanged
@@ -772,3 +773,18 @@ Keep the checkpoint intact with the same build in trusted storage.
 This is a clean process stop. Only a newly recomputed review can approve
 edits. Run the cut, losing-candidate mutant and passing control with
 python3 -B examples/programs/spangrep/check.py interpreter --stage 42.
+
+Use repage with resume fields followed by a page request count and
+triples as for pages. Only the first record is displayed. A bad later
+request can follow already emitted pages. To apply edits, take the V:
+blob from resume into pagepick and supply fresh heads. The complete
+review is recomputed before release, including unselected records.
+Run this two-engine demo from the repository root to save a checkpoint,
+read it in another process, page in both directions and test the selected
+edits in Piece Text. A changed second file must leave the first untouched.
+
+~~~sh
+for engine in interpreter native; do
+    nice -n 19 ionice -c 3 python3 -B examples/programs/spangrep/check.py "$engine" --stage 43
+done
+~~~
