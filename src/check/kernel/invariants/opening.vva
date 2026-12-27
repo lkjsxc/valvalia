@@ -456,6 +456,12 @@ struct Opening<'a> {
     // Elements that are open on some edges to a site only. On the others the
     // index may be out of range, so a planned guard goes on the open edges.
     partial: BTreeSet<(usize, Owner)>,
+    // The open owners on every edge, by target and source, and whether the
+    // source itself opened them. Only a plan keeps these.
+    carried: BTreeMap<usize, BTreeMap<usize, BTreeMap<Owner, bool>>>,
+    // Boundaries that a loan into the owner outlives: the owner, a site that
+    // the guard has to stand at or before, and the place to report.
+    outlived: BTreeSet<(Owner, usize, usize)>,
     // The first owner that no planned guard can reach.
     unreachable: Option<Diagnostic>,
 }
@@ -475,37 +481,85 @@ impl Opening<'_> {
                 let Some(method) = self.declarations.get(&owner.ty).unwrap().method else {
                     return Err(failure(self.function, at, "an imported invariant has no local definition for this guard"));
                 };
-                let Some(guards) = self.guards.as_mut() else {
+                if self.guards.is_none() {
                     return Err(failure(self.function, at, "sealed invariant requires a live guard on this edge"));
-                };
-                // The calls of one fork stay adjacent to it.
-                let mut before = before;
-                let first = if before < 2usize { 0usize } else { before - 2usize };
-                for site in first..before {
-                    if matches!(self.function.body[site].op, Op::Par) { before = site; }
                 }
-                // A loan into the owner may outlive the last write of what the
-                // predicate reads. The guard then goes right after that write.
-                let mut sites = vec![before];
-                if self.trace.blocked.contains(&(before, owner.place.clone())) {
-                    sites = Vec::new();
-                    for opening in &state.open.get(owner).unwrap().sites {
-                        let after = *opening + 1usize;
-                        if !self.trace.blocked.contains(&(after, owner.place.clone())) { sites.push(after); }
-                        else if self.unreachable.is_none() {
-                            self.unreachable = Some(failure(self.function, at, "sealed invariant cannot be checked here while an exclusive loan into its owner is live"));
-                        }
-                    }
-                }
-                for before in sites {
-                    guards.insert(GuardSite { function: self.index, before, at, owner: owner.place.clone(), method,
-                        locals: self.locals, literals: self.literals.clone() });
+                if self.lendable(before, owner) {
+                    self.plan(owner, method, before, at);
+                } else if before <= at {
+                    self.outlived.insert((owner.clone(), before, at));
+                } else {
+                    // The owner ends on the edge out of this very operation.
+                    let opened = state.open.get(owner).unwrap().sites.contains(&at);
+                    self.retreat(owner, method, (at, before), opened, at);
                 }
             }
         }
         self.assume(state, owner);
         state.open.remove(owner);
         Ok(())
+    }
+
+    // The calls of one fork stay adjacent to it, so a guard goes before all of them.
+    fn fork(&self, before: usize) -> usize {
+        let first = if before < 2usize { 0usize } else { before - 2usize };
+        for site in first..before {
+            if matches!(self.function.body[site].op, Op::Par) { return site; }
+        }
+        before
+    }
+
+    fn lendable(&self, before: usize, owner: &Owner) -> bool {
+        !self.trace.blocked.contains(&(self.fork(before), owner.place.clone()))
+    }
+
+    fn plan(&mut self, owner: &Owner, method: usize, before: usize, at: usize) {
+        let site = GuardSite { function: self.index, before: self.fork(before), at, owner: owner.place.clone(), method,
+            locals: self.locals, literals: self.literals.clone() };
+        if let Some(guards) = self.guards.as_mut() { guards.insert(site); }
+    }
+
+    // Whether an open owner inside this one is met by a guard here. That one
+    // may still be repaired later, beside the loan.
+    fn encloses(&self, before: usize, owner: &Owner) -> bool {
+        let Some(edges) = self.carried.get(&self.fork(before)) else { return false; };
+        let guard = Touch { place: Some((&owner.place, Mode::Observe)), locals: Vec::new() };
+        edges.values().any(|owners| owners.keys().any(|open| !coincide(&owner.place, &open.place) && guard.meets(&open.place, &[0usize; 0])))
+    }
+
+    // Move a guard that is too late on an edge to the place before its source.
+    fn retreat(&mut self, owner: &Owner, method: usize, edge: (usize, usize), opened: bool, at: usize) {
+        let (source, target) = edge;
+        if !opened { self.outlived.insert((owner.clone(), source, at)); }
+        else if self.lendable(target, owner) { self.plan(owner, method, target, at); }
+        else if self.unreachable.is_none() {
+            self.unreachable = Some(failure(self.function, at, "sealed invariant cannot be checked here while an exclusive loan into its owner is live"));
+        }
+    }
+
+    // A loan into the owner may outlive the last write of what the predicate
+    // reads. On every path the guard then goes just before that loan begins,
+    // where no write is left. The edges to that place are known only once the
+    // flow is settled: the arm that repairs the owner may be visited last.
+    fn precede(&mut self) {
+        let mut seen: BTreeSet<(Owner, usize, usize)> = BTreeSet::new();
+        while let Some(boundary) = self.outlived.pop_first() {
+            if !seen.insert(boundary.clone()) { continue; }
+            let (owner, before, at) = boundary;
+            let method = self.declarations.get(&owner.ty).unwrap().method.unwrap();
+            if self.lendable(before, &owner) && !self.encloses(before, &owner) {
+                self.plan(&owner, method, before, at);
+                continue;
+            }
+            let target = self.fork(before);
+            let mut sources: Vec<(usize, bool)> = Vec::new();
+            if let Some(edges) = self.carried.get(&target) {
+                for (source, owners) in edges {
+                    if let Some(opened) = owners.get(&owner) { sources.push((*source, *opened)); }
+                }
+            }
+            for (source, opened) in sources { self.retreat(&owner, method, (source, target), opened, at); }
+        }
     }
 
     fn open(&self, state: &mut Incoming, owner: Owner, site: usize) {
@@ -702,9 +756,14 @@ fn indexed(owner: &Owner) -> bool {
 
 impl Opening<'_> {
     // Pass a state along an edge. Returns whether it leaves an element open on some edges only.
-    fn pass(&mut self, inputs: &mut BTreeMap<usize, Incoming>, queued: &mut BTreeSet<usize>, target: usize, state: Incoming) -> bool {
+    fn pass(&mut self, inputs: &mut BTreeMap<usize, Incoming>, queued: &mut BTreeSet<usize>, site: usize, target: usize, state: Incoming) -> bool {
         let mut found: Vec<Owner> = Vec::new();
         if self.guards.is_some() {
+            // The last visit of the source sees its settled state.
+            let mut owners: BTreeMap<Owner, bool> = BTreeMap::new();
+            for (owner, opened) in &state.open { owners.insert(owner.clone(), opened.sites.contains(&site)); }
+            if !self.carried.contains_key(&target) { self.carried.insert(target, BTreeMap::new()); }
+            self.carried.get_mut(&target).unwrap().insert(site, owners);
             if let Some(previous) = inputs.get(&target) {
                 for owner in previous.open.keys() {
                     if indexed(owner) && !state.open.contains_key(owner) { found.push(owner.clone()); }
@@ -747,7 +806,7 @@ impl Opening<'_> {
                 }
                 if let (Some(mut otherwise), spec_flow::Edge::Branch(target)) = (otherwise, edges[site]) {
                     self.cross(&mut otherwise, site, target, site)?;
-                    if self.pass(&mut inputs, &mut queued, target, otherwise) { again = true; }
+                    if self.pass(&mut inputs, &mut queued, site, target, otherwise) { again = true; }
                 }
                 if !entered { continue; }
             }
@@ -757,18 +816,18 @@ impl Opening<'_> {
                     // Both arms of a branch reach the row after its end marker.
                     let before = if matches!(row.op, Op::If { .. } | Op::End) { site } else { site + 1usize };
                     self.cross(&mut state, site, site + 1usize, before)?;
-                    if self.pass(&mut inputs, &mut queued, site + 1usize, state) { again = true; }
+                    if self.pass(&mut inputs, &mut queued, site, site + 1usize, state) { again = true; }
                 }
                 spec_flow::Edge::Jump(target) => {
                     self.cross(&mut state, site, target, site)?;
-                    if self.pass(&mut inputs, &mut queued, target, state) { again = true; }
+                    if self.pass(&mut inputs, &mut queued, site, target, state) { again = true; }
                 }
                 spec_flow::Edge::Reset(target) => {
                     self.cross(&mut state, site, target, site)?;
                     state.numbers.clear();
                     state.lent = BTreeMap::new();
                     state.copied = BTreeMap::new();
-                    if self.pass(&mut inputs, &mut queued, target, state) { again = true; }
+                    if self.pass(&mut inputs, &mut queued, site, target, state) { again = true; }
                 }
                 spec_flow::Edge::Stop => {}
             }
@@ -792,17 +851,20 @@ pub(super) fn check(program: &Program, index: usize, declarations: &BTreeMap<usi
     }
     let function = match &extended { Some(function) => function, None => &program.functions[index] };
     let mut opening = Opening { program, function, locals, literals, index, declarations, trace, methods, guards: None,
-        partial: BTreeSet::new(), unreachable: None };
+        partial: BTreeSet::new(), carried: BTreeMap::new(), outlived: BTreeSet::new(), unreachable: None };
     let eligible = vec![true; function.locals.len()];
     let mut inputs: BTreeMap<usize, Incoming> = BTreeMap::new();
     loop {
         opening.unreachable = None;
+        opening.carried = BTreeMap::new();
+        opening.outlived = BTreeSet::new();
         if plan { opening.guards = Some(BTreeSet::new()); }
         if let Some(found) = opening.replay(&eligible)? {
             inputs = found;
             break;
         }
     }
+    opening.precede();
     if let Some(problem) = &opening.unreachable { return Err(problem.clone()); }
     let mut bounds = Vec::new();
     // Record evidence on the joined incoming state, before the operation consumes operands.
