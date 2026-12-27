@@ -752,7 +752,11 @@ def rotations(suite):
     from rotate import rotations as exercise
     exercise(suite)
 
-STAGES = [local, durable, checkpoints, catchup, traffic, retries, rotations]
+def continuous(suite):
+    from continuous import continuous as exercise
+    exercise(suite)
+
+STAGES = [local, durable, checkpoints, catchup, traffic, retries, rotations, continuous]
 
 
 def main():

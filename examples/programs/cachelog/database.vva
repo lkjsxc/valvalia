@@ -33,6 +33,9 @@ impl<'a> Visitor<'a> for Database {
                 out.extend_from_slice(format!("*{}\r\n", keys.len()).as_bytes());
                 for key in keys { self.table.get(key, out); }
             }
+            Command::Sync => {
+                crate::resp::bulk(out, self.store.outcome.as_bytes());
+            }
             Command::Status => {
                 inspect::status(&self.store, out);
                 return false;

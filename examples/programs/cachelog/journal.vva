@@ -9,6 +9,7 @@ pub const RECORD_LIMIT: usize = 256;
 pub const MAX_FRAME: usize = 21 + crate::receipt::MAX_BYTES;
 pub const MAX_LOG: usize = 4182 * RECORD_LIMIT;
 
+#[derive(Clone)]
 pub struct Record {
     pub id: u64,
     pub bytes: Vec<u8>,

@@ -31,11 +31,12 @@ impl Replica {
     // alone do not establish that two records with the same ID are identical.
     pub fn verify_duplicate(&self, id: u64, raw: &[u8], at: usize) -> Result<(), Failure> {
         for record in &self.history {
-            if record.id == id && record.bytes.as_slice() != raw {
-                return Err(invalid("divergent", at));
+            if record.id == id {
+                if record.bytes.as_slice() != raw { return Err(invalid("divergent", at)); }
+                return Ok(());
             }
         }
-        Ok(())
+        Err(invalid("unverifiable", at))
     }
 
     fn serialize(&self, stream: u64) -> Vec<u8> {

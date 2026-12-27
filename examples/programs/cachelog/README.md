@@ -6,8 +6,8 @@ The [checks](check.py) need Python 3, Git, tar, and Cache Carry at
 client and its license under a temporary directory in target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 7
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 7
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 8
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 8
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -87,7 +87,7 @@ after the original key and value slices have been released and overwritten.
 ## Pull replication
 
 For a complete disposable run including the pinned client, two writer
-lifetimes and two follower lifetimes, use the [demo](demo.py).
+lifetimes and two live follower lifetimes, use the [demo](demo.py).
 
 ```sh
 nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/demo.py native
@@ -117,7 +117,7 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.
 
 In another shell at the repository root, set `pair` to the printed directory
 and `PORT` to the announced writer port. Start the [follower](follower.vva).
-It alone has a Connector grant. Relaunch after STOP to pull again, setting
+It alone has a Connector grant. In finite mode relaunch after STOP to pull again, setting
 PORT to the current leader port if the leader restarted.
 
 ```sh
@@ -126,9 +126,9 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/follo
   --grant out --grant "store=$pair/follower" --grant "peer=127.0.0.1:$PORT"
 ```
 
-The [exchange](transfer.vva) has one 15-second deadline from connect through
+By default the [exchange](transfer.vva) has one 15-second deadline from connect through
 the last reply byte. The follower makes one request, publishes a validated
-candidate and announces its own port. GET, STATUS and STOP work there. All
+candidate and announces its own port. GET, MGET, SYNC, STATUS and STOP work there. All
 client mutations return `-ERR readonly`. STATUS treats the follower's latest
 publication as a checkpoint. A failed pull refuses startup. A retry starts
 from the last published file. A directory sync error after rename can leave
@@ -157,8 +157,8 @@ The [candidate](catchup.vva) must end at the advertised ID. A full snapshot
 must advance the cursor. An incremental response can redeliver a contiguous
 prefix. Already committed IDs are skipped, and divergent bytes for a retained
 ID refuse the batch. [Follower storage](replica.vva) retains up to the last
-32 applied frames since the latest full snapshot. Older duplicates have no
-byte comparison. The `replica` file stores `43 4c 46 01`, u32 snapshot size,
+32 applied frames since the latest full snapshot. Older duplicates refuse
+the batch. The `replica` file stores `43 4c 46 01`, u32 snapshot size,
 u8 history count, the current snapshot including cursor, recent frames and
 a final FNV-1a-32. It uses the same sync and rename protocol as a checkpoint.
 The file is bounded by 482,631 bytes.
@@ -225,3 +225,31 @@ Equality fits. A single frame larger than the configured byte budget
 gets `record-size` before any checkpoint or append. Reopening with a
 smaller budget still checks the existing log against the physical bounds.
 Changing policy never excuses a malformed complete record.
+
+## Continuous replication
+
+Write a [poll file](watch.vva) in the follower root before starting the
+same command to enable recurring pulls. Its two big-endian u32 fields
+give an absolute per-attempt budget (50..15000 ms) and the normal interval
+(10..1000 ms). For example, use the following before starting the follower.
+
+```sh
+python3 - "$pair/follower/poll" <<'PY'
+from pathlib import Path
+import struct, sys
+Path(sys.argv[1]).write_bytes(struct.pack(">II", 2000, 100))
+PY
+```
+
+This mode opens immediately on the last durable replica or an empty table.
+A failure retries from the same cursor with exponential backoff starting
+at the interval, capped at one second. SYNC reports a bulk string with
+the last attempt's operation, `idle` or `ok`. STATUS remains the committed
+cursor. An older duplicate with no byte evidence returns `unverifiable`.
+A writer whose checkpoint is ahead supplies a fresh snapshot automatically.
+Only complete, contiguous, checked batches can replace the visible view.
+A connect may wait at most 20 ms. Subsequent socket work takes one
+nonblocking read or write per readiness event. Validation and durable
+publication run synchronously and can delay readers. These checks use
+one local leader per provisioned stream, with no freshness guarantee while
+it is unavailable.

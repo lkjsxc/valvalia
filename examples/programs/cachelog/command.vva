@@ -19,6 +19,7 @@ pub enum Command<'a> {
     Checkpoint,
     Import,
     Status,
+    Sync,
     Changes(u64),
     Pull(u64, u64),
     Invalid,
@@ -39,6 +40,7 @@ fn validate<'a>(parts: &[&'a [u8]], wire: &[u8]) -> Command<'a> {
             "STOP" => Command::Stop,
             "CHECKPOINT" => Command::Checkpoint,
             "IMPORT" => Command::Import,
+            "SYNC" => Command::Sync,
             "STATUS" => Command::Status,
             _ => Command::Invalid,
         };

@@ -19,9 +19,25 @@ fn advance(peer: &mut Peer, db: &mut Database, ready: &mut Readiness, now: usize
     }
 }
 
-pub fn serve(
+pub trait Background {
+    fn tick(&mut self, db: &mut Database, ready: &mut Readiness, now: usize, event: bool) -> usize;
+}
+
+struct Idle {}
+
+impl Background for Idle {
+    fn tick(&mut self, db: &mut Database, ready: &mut Readiness, now: usize, event: bool) -> usize {
+        usize::MAX
+    }
+}
+
+pub fn serve(listener: Listener, clock: Clock, ready: Readiness, out: Stdout, db: Database) {
+    run(listener, clock, ready, out, db, Idle {});
+}
+
+pub fn run<B: Background>(
     mut listener: Listener, mut clock: Clock, mut ready: Readiness,
-    mut out: Stdout, mut db: Database,
+    mut out: Stdout, mut db: Database, mut background: B,
 ) {
     listener.set_nonblocking(true).unwrap();
     ready.watch_listener(&mut listener, 0).unwrap();
@@ -31,7 +47,7 @@ pub fn serve(
     let mut stopping = false;
     loop {
         let now = clock.nanoseconds().unwrap();
-        let mut until = usize::MAX;
+        let mut until = background.tick(&mut db, &mut ready, now, false);
         let mut i = peers.len();
         while i > 0 {
             i -= 1;
@@ -44,7 +60,12 @@ pub fn serve(
         let events = ready.wait(&mut clock, until).unwrap();
         for (token, _flags) in events {
             let time = clock.nanoseconds().unwrap();
+            if token == usize::MAX {
+                background.tick(&mut db, &mut ready, time, true);
+                continue;
+            }
             if token == 0 {
+                if next == usize::MAX { return; }
                 let mut socket = match listener.accept_nodelay() {
                     Ok(socket) => socket,
                     Err(11i64) | Err(4i64) => continue,
