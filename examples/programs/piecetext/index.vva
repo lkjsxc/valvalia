@@ -24,6 +24,7 @@ pub struct Index {
     pub total: Summary,
     pub count: usize,
     pub rescored: usize,
+    pub scanned: usize,
 }
 
 pub const WIDTH: usize = 16;
@@ -45,6 +46,7 @@ pub struct Builder {
     count: usize,
     tail: Vec<Piece>,
     rescored: usize,
+    scanned: usize,
 }
 
 fn adjacent(a: Span, b: Span) -> bool {
@@ -58,6 +60,7 @@ impl Builder {
             total: breaks::empty(),
             count: 0,
             rescored: 0,
+            scanned: 0,
             tail: Vec::new(),
         }
     }
@@ -130,6 +133,7 @@ impl Builder {
                 return;
             }
         }
+        self.scanned += bytes.len();
         let metrics = breaks::scan(bytes);
         self.push(Piece { span, metrics });
     }
@@ -181,7 +185,7 @@ impl Builder {
 
     pub fn finish(mut self) -> Index {
         self.close_tail();
-        Index { rescored: self.rescored, blocks: self.blocks, count: self.count, total: self.total }
+        Index { scanned: self.scanned, rescored: self.rescored, blocks: self.blocks, count: self.count, total: self.total }
     }
 }
 

@@ -1,0 +1,78 @@
+// Encode text from reviewed branches against each live version. Coordinates
+// come from the unchanged base, even when earlier hunks change line counts.
+use crate::errors::{Fault, syntax};
+use crate::protocol::number;
+use crate::workspace::{Document, Space};
+use crate::{files, positions, stage};
+
+fn quoted(out: &mut Vec<u8>, data: &[u8]) {
+    out.push(34);
+    let digits = b"0123456789abcdef";
+    for b in data {
+        if *b < 32 {
+            out.extend_from_slice(b"\\u00");
+            out.push(digits[(*b / 16) as usize]);
+            out.push(digits[(*b % 16) as usize]);
+        } else {
+            if *b == 34 || *b == 92 { out.push(92); }
+            out.push(*b);
+        }
+    }
+    out.push(34);
+}
+
+fn position(out: &mut Vec<u8>, doc: &Document, at: usize) -> Result<(), Fault> {
+    let (line, column) = positions::locate(doc.history.text(), &doc.store, at)?;
+    out.extend_from_slice(b"{\"line\":");
+    out.extend_from_slice(line.to_string().as_bytes());
+    out.extend_from_slice(b",\"character\":");
+    out.extend_from_slice(column.to_string().as_bytes());
+    out.push(125);
+    Ok(())
+}
+
+fn document(out: &mut Vec<u8>, doc: &Document, head: usize) -> Result<(), Fault> {
+    let plan = stage::between(doc, doc.history.current, head)?;
+    let count = plan.changes.len();
+    if count == 0 || count > 64 { return Err(Fault { reason: "count", at: count }); }
+    if doc.version > 2147483647 { return Err(Fault { reason: "version", at: doc.version }); }
+    out.extend_from_slice(b"{\"textDocument\":{\"uri\":");
+    quoted(out, format!("file:///{}", doc.name).as_bytes());
+    out.extend_from_slice(b",\"version\":");
+    out.extend_from_slice(doc.version.to_string().as_bytes());
+    out.extend_from_slice(b"},\"edits\":[");
+    for (i, h) in plan.changes.iter().enumerate() {
+        if i > 0 { out.push(44); }
+        out.extend_from_slice(b"{\"range\":{\"start\":");
+        position(out, doc, plan.old.offsets[h.a])?;
+        out.extend_from_slice(b",\"end\":");
+        position(out, doc, plan.old.offsets[h.b])?;
+        out.extend_from_slice(b"},\"newText\":");
+        quoted(out, plan.new.slice(h.x, h.y));
+        out.push(125);
+    }
+    out.extend_from_slice(b"]}");
+    Ok(())
+}
+
+pub fn write(space: &Space, dest: &mut Directory, w: &[&str]) -> Result<String, Fault> {
+    if w.len() < 5 || (w.len() - 2) % 3 != 0 { return Err(syntax(2)); }
+    let mut seen = Vec::new();
+    let mut out = b"{\"documentChanges\":[".to_vec();
+    let mut i = 2;
+    while i < w.len() {
+        let id = number(w, i)?;
+        let slot = space.slot(id, number(w, i + 1)?)?;
+        if seen.contains(&slot) { return Err(Fault { reason: "duplicate", at: id }); }
+        seen.push(slot);
+        if i > 2 { out.push(44); }
+        document(&mut out, &space.docs[slot], number(w, i + 2)?)?;
+        if out.len() + 2 > crate::chunks::DOCUMENT {
+            return Err(Fault { reason: "size", at: out.len() + 2 });
+        }
+        i += 3;
+    }
+    out.extend_from_slice(b"]}");
+    files::publish(dest, w[1], &out)?;
+    Ok(seen.len().to_string())
+}

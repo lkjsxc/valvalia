@@ -1,0 +1,218 @@
+// Single-file unified diffs. Match paths and every old record exactly.
+// No fuzzy placement, mode changes, binary patches or path traversal.
+use crate::edits::Edit;
+use crate::errors::Fault;
+use crate::files;
+use crate::hunks::{self, Review, Text};
+use crate::protocol::number;
+use crate::workspace::Document;
+
+const LIMIT: usize = 131072;
+const MARKER: &[u8] = b"\\ No newline at end of file\n";
+
+fn invalid(at: usize) -> Fault { Fault { reason: "patch", at } }
+
+fn path(doc: &Document) -> Result<(), Fault> {
+    for b in doc.name.as_bytes() {
+        if !b.is_ascii_alphanumeric() && *b != 46 && *b != 95 && *b != 45 {
+            return Err(Fault { reason: "path", at: doc.id });
+        }
+    }
+    Ok(())
+}
+
+fn supported(data: &[u8]) -> Result<(), Fault> {
+    for (i, b) in data.iter().enumerate() {
+        if *b == 0 || (*b == 13 && (i + 1 == data.len() || data[i + 1] != 10)) {
+            return Err(invalid(i));
+        }
+    }
+    Ok(())
+}
+
+fn record(out: &mut Vec<u8>, prefix: u8, data: &[u8]) {
+    out.push(prefix);
+    out.extend_from_slice(data);
+    if !data.ends_with(b"\n") {
+        out.push(10);
+        out.extend_from_slice(MARKER);
+    }
+}
+
+fn origin(start: usize, end: usize) -> usize {
+    if start == end { start } else { start + 1 }
+}
+
+// Give each change one line of context. Merge windows that touch.
+fn body(plan: &Review, out: &mut Vec<u8>) {
+    let mut i = 0;
+    while i < plan.changes.len() {
+        let first = plan.changes[i];
+        let mut last = first;
+        let mut j = i + 1;
+        while j < plan.changes.len() && plan.changes[j].a <= last.b + 2 {
+            last = plan.changes[j];
+            j += 1;
+        }
+        let a = first.a.saturating_sub(1);
+        let x = first.x.saturating_sub(1);
+        let b = (last.b + 1).min(plan.old.count());
+        let y = (last.y + 1).min(plan.new.count());
+        let header = format!("@@ -{},{} +{},{} @@\n", origin(a, b), b - a, origin(x, y), y - x);
+        out.extend_from_slice(header.as_bytes());
+        let mut at = a;
+        for h in &plan.changes[i..j] {
+            for k in at..h.a { record(out, 32, plan.old.line(k)); }
+            for k in h.a..h.b { record(out, 45, plan.old.line(k)); }
+            for k in h.x..h.y { record(out, 43, plan.new.line(k)); }
+            at = h.b;
+        }
+        for k in at..b { record(out, 32, plan.old.line(k)); }
+        i = j;
+    }
+}
+
+pub fn write(doc: &Document, dest: &mut Directory, w: &[&str]) -> Result<String, Fault> {
+    path(doc)?;
+    let review = hunks::compare(hunks::revision(doc, number(w, 3)?)?, hunks::current(doc))?;
+    supported(&review.old.bytes)?;
+    supported(&review.new.bytes)?;
+    let mut out = Vec::new();
+    if !review.changes.is_empty() {
+        let header = format!("--- a/{}\n+++ b/{}\n", doc.name, doc.name);
+        out.extend_from_slice(header.as_bytes());
+        body(&review, &mut out);
+    }
+    if out.len() > LIMIT { return Err(invalid(out.len())); }
+    files::publish(dest, w[4], &out)
+}
+
+fn decimal(raw: &[u8], at: &mut usize, row: usize) -> Result<usize, Fault> {
+    let start = *at;
+    let mut n = 0;
+    while *at < raw.len() && raw[*at].is_ascii_digit() {
+        n = n * 10 + (raw[*at] - 48) as usize;
+        if n > LIMIT { return Err(invalid(row)); }
+        *at += 1;
+    }
+    if *at == start { return Err(invalid(row)); }
+    Ok(n)
+}
+
+fn range(raw: &[u8], at: &mut usize, row: usize) -> Result<(usize, usize), Fault> {
+    let start = decimal(raw, at, row)?;
+    let mut count = 1;
+    if *at < raw.len() && raw[*at] == 44 {
+        *at += 1;
+        count = decimal(raw, at, row)?;
+    }
+    if count == 0 { return Ok((start, 0)); }
+    if start == 0 { return Err(invalid(row)); }
+    Ok((start - 1, count))
+}
+
+fn header(raw: &[u8], row: usize) -> Result<(usize, usize, usize, usize), Fault> {
+    if !raw.starts_with(b"@@ -") { return Err(invalid(row)); }
+    let mut at = 4;
+    let (a, m) = range(raw, &mut at, row)?;
+    if !raw[at..].starts_with(b" +") { return Err(invalid(row)); }
+    at += 2;
+    let (x, n) = range(raw, &mut at, row)?;
+    if !raw[at..].starts_with(b" @@") { return Err(invalid(row)); }
+    Ok((a, m, x, n))
+}
+
+fn paths(doc: &Document, patch: &Text) -> Result<usize, Fault> {
+    let mut i = 0;
+    if patch.line(0).starts_with(b"diff --git ") {
+        let title = format!("diff --git a/{} b/{}\n", doc.name, doc.name);
+        if patch.line(0) != title.as_bytes() { return Err(Fault { reason: "path", at: 0 }); }
+        i += 1;
+        if i < patch.count() && patch.line(i).starts_with(b"index ") { i += 1; }
+    }
+    let left = format!("--- a/{}\n", doc.name);
+    let right = format!("+++ b/{}\n", doc.name);
+    if i + 1 >= patch.count() || patch.line(i) != left.as_bytes() || patch.line(i + 1) != right.as_bytes() {
+        return Err(Fault { reason: "path", at: i });
+    }
+    Ok(i + 2)
+}
+
+fn parse(doc: &Document, patch: &Text) -> Result<Vec<Edit>, Fault> {
+    let mut edits = Vec::new();
+    if patch.count() == 0 { return Ok(edits); }
+    if !patch.bytes.ends_with(b"\n") { return Err(invalid(patch.count())); }
+    let mut i = paths(doc, patch)?;
+    let base = hunks::current(doc);
+    supported(&base.bytes)?;
+    let mut old = 0;
+    let mut new = 0;
+    let mut sealed = false;
+    while i < patch.count() {
+        let (a, m, x, n) = header(patch.line(i), i)?;
+        if a < old || a + m > base.count() || x != new + (a - old) || sealed {
+            return Err(invalid(i));
+        }
+        i += 1;
+        // An unchanged final record without LF cannot have a successor.
+        if a > old && a == base.count() && !base.bytes.ends_with(b"\n") { return Err(invalid(i)); }
+        old = a;
+        new = x;
+        let mut start = a;
+        let mut data = Vec::new();
+        let before = edits.len();
+        while i < patch.count() && !patch.line(i).starts_with(b"@@ ") {
+            let raw = patch.line(i);
+            let tag = raw[0];
+            if tag != 32 && tag != 45 && tag != 43 { return Err(invalid(i)); }
+            i += 1;
+            let marker = i < patch.count() && patch.line(i) == MARKER;
+            if marker { i += 1; }
+            let end = if marker { raw.len() - 1 } else { raw.len() };
+            if end <= 1 { return Err(invalid(i)); }
+            let bytes = &raw[1..end];
+            if marker { supported(bytes)?; }
+            if tag != 43 {
+                if old >= a + m || base.line(old) != bytes {
+                    return Err(Fault { reason: "context", at: old });
+                }
+            }
+            if tag != 45 {
+                if new >= x + n || sealed { return Err(invalid(i)); }
+                new += 1;
+                sealed = marker;
+            }
+            if tag == 32 {
+                if old != start || !data.is_empty() {
+                    edits.push(Edit { start: base.offsets[start], end: base.offsets[old], data });
+                    data = Vec::new();
+                }
+                start = old + 1;
+            } else if tag == 43 {
+                data.extend_from_slice(bytes);
+            }
+            if tag != 43 { old += 1; }
+        }
+        if old != a + m || new != x + n || (sealed && old != base.count()) { return Err(invalid(i)); }
+        if old != start || !data.is_empty() {
+            edits.push(Edit { start: base.offsets[start], end: base.offsets[old], data });
+        }
+        if edits.len() == before { return Err(invalid(i)); }
+    }
+    if edits.is_empty() { return Err(invalid(i)); }
+    Ok(edits)
+}
+
+pub fn read(doc: &mut Document, source: &mut ReadDirectory, name: &str) -> Result<String, Fault> {
+    path(doc)?;
+    let chunks = match files::load(source, name) {
+        Ok(chunks) => chunks,
+        Err(reason) => return Err(Fault { reason, at: 3 }),
+    };
+    let mut data = Vec::new();
+    for chunk in &chunks { data.extend_from_slice(chunk); }
+    if data.len() > LIMIT { return Err(invalid(data.len())); }
+    supported(&data)?;
+    let edits = parse(doc, &hunks::rows(data))?;
+    crate::stage::apply(doc, edits)
+}

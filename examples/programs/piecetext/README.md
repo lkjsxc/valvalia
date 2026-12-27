@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 12
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 26
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 26
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -153,7 +153,7 @@ undo or redo advances the version. A key below means two decimal fields,
 document ID and exact version. IDs increase from 1 even after close.
 
 - `open basename` returns a fresh ID. Names must be unique while open.
-  At most four documents and 196608 live text bytes can be open.
+  At most four documents can be open. The default live budget is 196608 bytes.
 - `close KEY` discards one document. `do KEY command` runs a single-buffer
   operation, including independent undo, mark and save operations.
 - `snap KEY` reports ID, version, tree, marks and hex bytes. `family`
@@ -315,3 +315,212 @@ to complete string reassembly after 36 edits against three persisted files.
 a revision restored by `resume`. It avoids reloading the archive and skips
 ranges sharing the same chunk and offset without comparing their contents.
 A pruned revision is an error. Chunk identity is only used inside one store.
+
+## Zero-context review
+
+Run [review.txt](review.txt) in place of demo.txt in the first command.
+The first and last records change. Previewing one hunk keeps the old last record.
+
+- `hunks KEY revision` or `hunks KEY archive oldVersion` returns a dash
+  for equality, otherwise records separated by `|`. Each record gives
+  `oldStart oldEnd newStart newEnd xOLD xNEW`. Ranges are zero-based,
+  half-open physical lines. The two hex fields preserve the exact bytes.
+- `preview KEY revision forward count` returns the old bytes with the first
+  count changes applied. Use `back` to undo that prefix in the current text.
+  Neither command changes history. A missing revision or excess count fails.
+
+Every equal line separates hunks. A longest common subsequence keeps
+equal heads immediately and skips the old head first on tied alternatives.
+This review materializes both inputs and limits the score table to
+262144 cells, including one extra row and column. Use the incremental
+`delta` or `diff` for a covering interval on larger inputs. Stage 13 checks
+Git ranges on unique LF records, repeated lines, CRLF, lone CR, missing LF,
+saved forks, exact replay in both directions and a covering-hunk mutant.
+
+`clip DST OLD NEW` compares two open documents and writes the concatenated
+replacement bytes into a third. Supply three distinct keys. It returns
+`xOLD xNEW` pairs separated by `|` and makes one undo step. Equal inputs
+return a dash and leave the target alone. Stage 14 checks every borrowed
+run against flat bytes across UTF-16 conversion and the target edit.
+The [generic lookup](lookup.vva) uses handles from a particular revision
+arena. A foreign handle of the same type fails with `E_BRAND`.
+
+## Stage selected hunks
+
+`stage KEY baseRevision headRevision [index ...]` uses the current base
+and a retained head. Give zero-based hunk numbers in strictly increasing
+order. An empty list leaves history unchanged. Version, branch, selection,
+overlap and capacity checks precede the single transaction. Stage 15 tests
+all eight subsets of a three-hunk fork and one undo per nonempty subset.
+
+## Three-way merge
+
+`merge KEY base left right policy` takes three retained revision numbers.
+The current revision must be the base and both heads must descend from it.
+The merge uses physical lines. Identical changes appear once. Intersecting
+deleted ranges, insertions inside a deletion and edits sharing a start
+conflict when the changes differ. Insertion at the far end is disjoint.
+`stop` refuses at the first conflict. `left` or `right` keeps every hunk
+on that side and only nonoverlapping hunks from the other. A losing
+multi-line hunk is dropped whole. Stage 16 checks a missing line against
+a blank one, coincident insertions, disjoint changes and undo.
+
+## Paired review
+
+`pair KEY base head index KEY base head index` stages one hunk in each
+of two distinct files. Each host-free arm compares its own frozen pair
+and builds edits. The caller checks both results, both local budgets and
+the workspace total before publishing. Stage 17 reverses submission order
+and checks a failed second selection against text, marks, history and pool
+usage. Widths 1 and 2 have the same serial contract. The width permits
+scheduling. These checks cannot establish actual overlap.
+
+## Context patches
+
+`patch KEY revision output` writes an exclusive unified diff against the
+retained revision. `import KEY input` reads a source file and applies
+all changes in one undo step. An empty patch leaves the document alone.
+Stage 18 applies exports with Git and imports `git diff --no-index
+--no-prefix -U1 a/log b/log` for an open document named `log`.
+
+Use ASCII letters, digits, dots, hyphens and underscores in basenames.
+The file headers must be exactly `--- a/name` and `+++ b/name`.
+An optional matching Git title and index line are accepted. Each
+`@@ -start,count +start,count @@` range uses Git numbering and may
+omit a count of one. The writer supplies one context line where possible.
+The reader checks positions, counts, context and removed bytes without
+searching for a different offset. It accepts LF and CRLF records and
+the English no-final-newline marker. Maximum patch size is 131072 bytes.
+NUL, bare CR, unrelated paths and multiple files are outside this subset.
+
+## Explicit workspace budgets
+
+Before opening files, `budget fileBytes liveBytes` sets positive limits
+up to 262144 per document and 524288 across all live documents.
+The default limits remain 131072 and 196608. Plain single-file scripts
+retain the default. Retained insertion bytes remain separately limited.
+A nondefault budget uses `PTB1` followed by the two limits as little-endian
+32-bit fields, then the ordinary PTW1 fields starting with next ID.
+
+`scanned` reports the number of bytes fed to the metric scanner when
+building the current index. It excludes equality comparisons, reused
+metrics and position queries. Collection and reopen build new indexes.
+Stage 19 replaces an astral scalar split by a 4096-byte read, checks the
+four bytes rescored, then visits the same redo branch after collection.
+
+## Checked generations
+
+In a private destination, `checkpoint` publishes the next generation.
+Use `recover` in a fresh session to open the highest complete generation.
+The previous slot survives replacement of the other. A corrupt newest
+slot falls back to its predecessor. With no complete slot recovery fails.
+Reserve `.pt-odd`, `.pt-even`, `.pt-staging` and `.pt-lock`.
+A leftover staging file is ignored by recovery. The next eligible writer
+removes it under the writer lock.
+
+The binary envelope has magic PTG1, generation (1 through 2147483647),
+payload length, complete PTW1 or PTB1 bytes, then Adler-32 of everything
+before the checksum. Integers are unsigned little-endian 32-bit.
+This detects accidental damage. Writers and directory contents are trusted.
+
+Stage 20 interrupts fresh processes during a private write, after file
+sync, after rename and after directory sync. Recovery ignores the private
+file and sees a completed rename after a process interruption. A separate
+model allows loss of unsynced data and directory updates. It assumes a
+local filesystem with atomic rename, file sync persisting data and directory
+sync persisting names. After rename and before successful directory sync
+either old or new may survive power loss. A failed directory sync reports
+`uncertain`. Reopen before retrying. No physical power loss was tested.
+
+## Concurrent generation writers
+
+For incremental operation use the same grants with `run ... --entry live`.
+Send LF-terminated workspace commands directly, omitting the `workspace/1`
+header. Each reply completes one command. EOF ends the session. A partial
+last line fails without undoing earlier replies. The same 1 MiB and 256
+command caps apply.
+
+Use a private directory on a local filesystem and keep the `.pt-lock` inode
+stable. All generation writers take the same nonblocking advisory lock from
+the exact saved-byte comparison through directory sync. Contention reports
+`lock 11`. The next eligible writer clears abandoned staging under lock.
+A stale or uncertain save does not advance the session's base. Inspect a
+fresh recovery before retrying. The ordinary export operations retain their
+single-writer contract.
+
+`rebase KEY` explicitly moves one direct, unmarked local text revision with
+one hunk into a newer generation of the same single-document workspace.
+Overlapping lines or shared starts refuse. Earlier remote insertions and
+deletions shift the destination. Success adopts the newest tree and makes
+one undoable edit on it, returning that generation number. Checkpoint again
+to publish. Another intervening writer can still make that save stale.
+
+## Two-file search transaction
+
+Create each request with `find` and run the pinned Span Grep as above.
+Put the original requests and corresponding peer responses under the
+source grant. `matches2 xREPLACEMENT KEY REQUEST RESPONSE KEY REQUEST RESPONSE`
+checks both versions, the full original inputs, ordered match records and
+the final aggregate size. The reply is the total live byte count. Each
+changed file gets one undo step. On a stale input refresh its request and
+response together. Peer responses still use the default 131072-byte input
+cap and the inherited ASCII and line limits apply. Supply trusted request
+and response pairs. Match validation checks the bytes at each returned
+span and relies on the peer for pattern semantics and completeness.
+
+## Resumable review
+
+`pause KEY HEAD NAME [INDEX ...]` saves the ordered selection under NAME
+and returns its count. Keep the version and both roots alive, for example
+with `persist` and `resume`. Storage-only `compact` and `gc` are safe.
+`continue KEY NAME` validates the saved review against both current trees
+and applies the selection in one transaction. Version changes, including
+undo, invalidate the review. No pin is implied.
+
+PTR1 contains little-endian u32 document ID, version, base revision, head
+revision and index count, followed by those u32 indices and length-prefixed
+name, base bytes and head bytes. A final little-endian Adler-32 covers all
+preceding bytes. Retaining both texts lets the reader check exact content
+after storage remapping. Review files contain private document content.
+
+## Versioned LSP workspace edits
+
+`lsp NAME` reads a raw UTF-8 WorkspaceEdit object from the source grant
+(up to 131072 bytes). Use the following field order. The bounded subset
+takes 1–4 distinct open documents, 1–64 edits per document, exact unsigned
+versions up to 2147483647 and literal `file:///BASENAME` URIs.
+
+```json
+{"documentChanges":[{"textDocument":{"uri":"file:///a","version":0},"edits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"newText":"😀"}]}]}
+```
+
+All UTF-16 positions refer to the frozen input. Ranges may arrive in any
+order. Equal starts, overlaps, split scalars, out-of-bounds positions,
+duplicate destinations, null versions and resource operations refuse the
+whole request. One success returns total live bytes and advances each
+affected version once. Undo each document separately. This command has
+no JSON-RPC or Content-Length envelope.
+
+## Export reviewed heads
+
+`offer NAME KEY HEAD [KEY HEAD ...]` writes one versioned WorkspaceEdit
+to a new file in the destination. Each head is a retained revision of
+that document. Its differences from the live key become one TextEdit
+per hunk, in base order, with exact break bytes in each replacement.
+The reply counts documents. Equal texts, duplicate documents, more than
+64 changes per file or JSON above 131072 bytes refuse publication.
+An offer leaves versions and history unchanged. Applying the result
+still requires a current key and sufficient storage and live budgets.
+
+For example, after [review.txt](review.txt), send `do 1 1 undo` then
+`offer review.json 1 2 1`. Supply the saved bytes as `review.json` under
+the read grant to a session at that same base and version. Run
+`lsp review.json` to apply both changes. A second attempt is stale.
+
+## Bounding transaction plans
+
+`multi` and `wrap` check each document key before reading its edit count
+or expanding any replacement. A repeated valid key reports `duplicate`
+immediately, even if its group is incomplete. At most one plan per open
+document is retained. The common publication check also enforces distinct
+destinations for the paired, search and LSP commands.

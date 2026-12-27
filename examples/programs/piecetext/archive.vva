@@ -1,13 +1,13 @@
 // PTW1 keeps stable numbers and chunk-relative spans. It never serializes
 // a pointer, arena brand, compiled block summary or host file handle.
 use crate::anchors::{Anchor, Selection};
-use crate::chunks::{Store, DOCUMENT, POOL};
+use crate::chunks::{Store, POOL};
 use crate::errors::Fault;
 use crate::history::{self, History, Node};
 use crate::index::{Builder, Index};
 use crate::reclaim::Pin;
 use crate::views::Span;
-use crate::workspace::{Document, Space, OPEN, TOTAL};
+use crate::workspace::{Document, Space, OPEN};
 use crate::{files, positions, utf8};
 
 pub const LIMIT: usize = 4194304;
@@ -99,6 +99,11 @@ impl Writer {
 
 pub fn encode(space: &Space) -> Result<Vec<u8>, Fault> {
     let mut out = Writer { data: b"PTW1".to_vec(), overflow: false };
+    if !space.budget.is_standard() {
+        out.data = b"PTB1".to_vec();
+        out.number(space.budget.file);
+        out.number(space.budget.live);
+    }
     out.number(space.next);
     out.number(space.docs.len());
     for doc in &space.docs { out.document(doc); }
@@ -107,6 +112,7 @@ pub fn encode(space: &Space) -> Result<Vec<u8>, Fault> {
 }
 
 struct Input<'a> {
+    limit: usize,
     bytes: &'a [u8],
     at: usize,
 }
@@ -156,11 +162,11 @@ impl<'a> Input<'a> {
         let mut kinds = Vec::new();
         for i in 0..count {
             let frozen = self.number(1)? == 1;
-            let bytes = self.blob(DOCUMENT)?;
+            let bytes = self.blob(self.limit)?;
             if !utf8::valid(&bytes) { return Err(invalid(self.at)); }
             if i < originals {
                 original += bytes.len();
-                if frozen || original > DOCUMENT { return Err(invalid(self.at)); }
+                if frozen || original > self.limit { return Err(invalid(self.at)); }
             } else if frozen {
                 packed += bytes.len();
             } else {
@@ -170,11 +176,11 @@ impl<'a> Input<'a> {
             data.push(bytes);
             kinds.push(frozen);
         }
-        Ok(Store { originals, data, kinds, packed, retained })
+        Ok(Store { limit: self.limit, originals, data, kinds, packed, retained })
     }
 
     fn index(&mut self, store: &Store) -> Result<Index, Fault> {
-        let count = self.number(DOCUMENT)?;
+        let count = self.number(self.limit)?;
         let mut builder = Builder::new();
         let mut total = 0;
         for i in 0..count {
@@ -187,14 +193,14 @@ impl<'a> Input<'a> {
                 return Err(invalid(self.at));
             }
             total += end - start;
-            if total > DOCUMENT { return Err(invalid(self.at)); }
+            if total > self.limit { return Err(invalid(self.at)); }
             builder.append(store, Span { source, start, end });
         }
         Ok(builder.finish())
     }
 
     fn anchor(&mut self, index: &Index, store: &Store) -> Result<Anchor, Fault> {
-        let value = self.number(DOCUMENT * 2 + 1)?;
+        let value = self.number(self.limit * 2 + 1)?;
         let offset = value / 2;
         if positions::boundary(index, store, offset).is_err() { return Err(invalid(self.at)); }
         Ok(Anchor { offset, right: value % 2 == 1 })
@@ -264,8 +270,16 @@ impl<'a> Input<'a> {
 }
 
 pub fn decode(bytes: &[u8]) -> Result<Space, Fault> {
-    if bytes.len() > LIMIT || !bytes.starts_with(b"PTW1") { return Err(invalid(0)); }
-    let mut input = Input { bytes, at: 4 };
+    if bytes.len() > LIMIT { return Err(invalid(0)); }
+    let mut input = Input { bytes, at: 4, limit: 0 };
+    let budget = if bytes.starts_with(b"PTB1") {
+        let file = input.number(crate::budget::MAX_FILE)?;
+        let live = input.number(crate::budget::MAX_LIVE)?;
+        crate::budget::choose(file, live)?
+    } else if bytes.starts_with(b"PTW1") {
+        crate::budget::standard()
+    } else { return Err(invalid(0)); };
+    input.limit = budget.file;
     let next = input.number(MAX_ID)?;
     if next == 0 { return Err(invalid(4)); }
     let count = input.number(OPEN)?;
@@ -275,7 +289,7 @@ pub fn decode(bytes: &[u8]) -> Result<Space, Fault> {
     for i in 0..count {
         let doc = input.document()?;
         total += doc.size();
-        if doc.id <= previous || doc.id >= next || total > TOTAL { return Err(invalid(input.at)); }
+        if doc.id <= previous || doc.id >= next || total > budget.live { return Err(invalid(input.at)); }
         for old in &docs {
             if old.name == doc.name { return Err(invalid(input.at)); }
         }
@@ -283,5 +297,5 @@ pub fn decode(bytes: &[u8]) -> Result<Space, Fault> {
         docs.push(doc);
     }
     if input.at != bytes.len() { return Err(invalid(input.at)); }
-    Ok(Space { next, docs })
+    Ok(Space { budget, next, docs })
 }

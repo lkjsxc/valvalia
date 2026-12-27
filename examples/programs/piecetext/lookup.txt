@@ -1,0 +1,11 @@
+mod lookup;
+use std::arena::Arena;
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Revision;
+pub fn main() {
+    let mut a: Arena<usize, Revision> = Arena::new();
+    let mut b: Arena<usize, Revision> = Arena::new();
+    let local = a.insert(42usize);
+    let foreign = b.insert(7usize);
+    assert_eq!(*lookup::read(&a, local), 42usize);
+}

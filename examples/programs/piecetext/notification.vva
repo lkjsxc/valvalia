@@ -154,7 +154,7 @@ impl<'a> Cursor<'a> {
         Ok(Position { line, column })
     }
 
-    fn change(&mut self) -> Result<Change, Malformed> {
+    fn change(&mut self, workspace: bool) -> Result<Change, Malformed> {
         self.need(123)?;
         let first = self.string()?;
         self.need(58)?;
@@ -167,10 +167,10 @@ impl<'a> Cursor<'a> {
             let end = self.position()?;
             self.need(125)?;
             self.need(44)?;
-            self.field("text")?;
+            self.field(if workspace { "newText" } else { "text" })?;
             Some((start, end))
         } else {
-            if first.as_str() != "text" { return Err(self.bad()); }
+            if workspace || first.as_str() != "text" { return Err(self.bad()); }
             None
         };
         let data = self.string()?.into_bytes();
@@ -188,6 +188,14 @@ impl<'a> Cursor<'a> {
         self.need(44)?;
         self.field("params")?;
         self.need(123)?;
+        let event = self.document(false)?;
+        self.need(125)?;
+        self.spaces();
+        if self.i != self.data.len() { return Err(self.bad()); }
+        Ok(event)
+    }
+
+    fn document(&mut self, workspace: bool) -> Result<Notification, Malformed> {
         self.field("textDocument")?;
         self.need(123)?;
         self.field("uri")?;
@@ -197,19 +205,16 @@ impl<'a> Cursor<'a> {
         let version = self.number()?;
         self.need(125)?;
         self.need(44)?;
-        self.field("contentChanges")?;
+        self.field(if workspace { "edits" } else { "contentChanges" })?;
         self.need(91)?;
         let mut changes = Vec::new();
         loop {
             if changes.len() == 64 { return Err(self.bad()); }
-            changes.push(self.change()?);
+            changes.push(self.change(workspace)?);
             if !self.eat(44) { break; }
         }
         self.need(93)?;
         self.need(125)?;
-        self.need(125)?;
-        self.spaces();
-        if self.i != self.data.len() { return Err(self.bad()); }
         Ok(Notification { uri, version, changes })
     }
 }
@@ -217,4 +222,23 @@ impl<'a> Cursor<'a> {
 pub fn decode(data: &[u8]) -> Result<Notification, Malformed> {
     let mut cursor = Cursor { data, i: 0 };
     cursor.parse()
+}
+
+pub fn workspace(data: &[u8]) -> Result<Vec<Notification>, Malformed> {
+    let mut cursor = Cursor { data, i: 0 };
+    cursor.need(123)?;
+    cursor.field("documentChanges")?;
+    cursor.need(91)?;
+    let mut docs = Vec::new();
+    loop {
+        if docs.len() == crate::workspace::OPEN { return Err(cursor.bad()); }
+        cursor.need(123)?;
+        docs.push(cursor.document(true)?);
+        if !cursor.eat(44) { break; }
+    }
+    cursor.need(93)?;
+    cursor.need(125)?;
+    cursor.spaces();
+    if cursor.i != data.len() { return Err(cursor.bad()); }
+    Ok(docs)
 }

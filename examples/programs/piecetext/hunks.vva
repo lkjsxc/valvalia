@@ -1,0 +1,151 @@
+// A review is directional. Both coordinates refer to the unmodified inputs.
+use crate::errors::Fault;
+use crate::protocol::{hex, number};
+use crate::workspace::Document;
+use crate::views;
+use crate::index::Index;
+
+pub struct Text {
+    pub bytes: Vec<u8>,
+    pub offsets: Vec<usize>,
+}
+
+pub fn rows(bytes: Vec<u8>) -> Text {
+    let mut offsets = vec![0usize];
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        i += 1;
+        if b == 13 && i < bytes.len() && bytes[i] == 10 { i += 1; }
+        if b == 10 || b == 13 || i == bytes.len() { offsets.push(i); }
+    }
+    Text { bytes, offsets }
+}
+
+impl Text {
+    pub fn count(&self) -> usize { self.offsets.len() - 1 }
+    pub fn slice(&self, first: usize, end: usize) -> &[u8] {
+        &self.bytes[self.offsets[first]..self.offsets[end]]
+    }
+    pub fn line(&self, i: usize) -> &[u8] { self.slice(i, i + 1) }
+}
+
+pub fn snapshot(doc: &Document, index: &Index) -> Text {
+    let plan = vec![index.spans(0, index.total.bytes)];
+    rows(views::flatten(&views::select(&doc.store, &plan)))
+}
+
+pub fn current(doc: &Document) -> Text { snapshot(doc, doc.history.text()) }
+
+pub fn revision(doc: &Document, id: usize) -> Result<Text, Fault> {
+    let h = &doc.history;
+    if !h.live(id) { return Err(Fault { reason: "revision", at: id }); }
+    Ok(snapshot(doc, &h.roots[crate::lookup::read(&h.arena, h.nodes[id]).root]))
+}
+
+#[derive(Clone, Copy)]
+pub struct Hunk {
+    pub a: usize,
+    pub b: usize,
+    pub x: usize,
+    pub y: usize,
+}
+
+pub struct Review {
+    pub old: Text,
+    pub new: Text,
+    pub changes: Vec<Hunk>,
+}
+
+fn same(a: &Text, b: &Text, i: usize, j: usize) -> bool {
+    a.line(i) == b.line(j)
+}
+
+// Longest common subsequence on physical records. Keep equal records
+// immediately. If either skip gives the same score, consume old first.
+pub fn compare(old: Text, new: Text) -> Result<Review, Fault> {
+    let m = old.count();
+    let n = new.count();
+    let width = n + 1;
+    let cells = (m + 1) * width;
+    if cells > 262144 { return Err(Fault { reason: "matrix", at: cells }); }
+    let mut scores = vec![0usize; cells];
+    for i in (0..m).rev() {
+        for j in (0..n).rev() {
+            let k = i * width + j;
+            let value = if same(&old, &new, i, j) {
+                scores[k + width + 1] + 1
+            } else { scores[k + width].max(scores[k + 1]) };
+            scores[k] = value;
+        }
+    }
+    let mut changes = Vec::new();
+    let mut i = 0;
+    let mut j = 0;
+    while i < m || j < n {
+        if i < m && j < n && same(&old, &new, i, j) {
+            i += 1;
+            j += 1;
+            continue;
+        }
+        let a = i;
+        let x = j;
+        while i < m || j < n {
+            if i < m && j < n && same(&old, &new, i, j) { break; }
+            let k = i * width + j;
+            if j == n || (i < m && scores[k + width] >= scores[k + 1]) {
+                i += 1;
+            } else { j += 1; }
+        }
+        changes.push(Hunk { a, b: i, x, y: j });
+    }
+    Ok(Review { old, new, changes })
+}
+
+impl Review {
+    pub fn describe(&self) -> String {
+        let mut result = String::new();
+        for h in &self.changes {
+            if !result.is_empty() { result.push('|'); }
+            result.push_str(&format!("{} {} {} {} x", h.a, h.b, h.x, h.y));
+            hex(&mut result, self.old.slice(h.a, h.b));
+            result.push_str(" x");
+            hex(&mut result, self.new.slice(h.x, h.y));
+        }
+        if result.is_empty() { result.push('-'); }
+        result
+    }
+
+    pub fn preview(&self, reverse: bool, count: usize) -> Result<String, Fault> {
+        if count > self.changes.len() { return Err(Fault { reason: "hunk", at: count }); }
+        let base = if reverse { &self.new } else { &self.old };
+        let mut result = String::from("x");
+        let mut start = 0;
+        for h in &self.changes[..count] {
+            if reverse {
+                hex(&mut result, base.slice(start, h.x));
+                hex(&mut result, self.old.slice(h.a, h.b));
+                start = h.y;
+            } else {
+                hex(&mut result, base.slice(start, h.a));
+                hex(&mut result, self.new.slice(h.x, h.y));
+                start = h.b;
+            }
+        }
+        hex(&mut result, base.slice(start, base.count()));
+        Ok(result)
+    }
+}
+
+pub fn review(doc: &Document, dest: &mut Directory, w: &[&str]) -> Result<String, Fault> {
+    let prior = if w[0] == "hunks" && w.len() == 5 {
+        let saved = crate::files::reopen(dest, w[3])?;
+        let other = &saved.docs[saved.slot(doc.id, number(w, 4)?)?];
+        if other.name != doc.name { return Err(Fault { reason: "identity", at: doc.id }); }
+        current(other)
+    } else { revision(doc, number(w, 3)?)? };
+    let result = compare(prior, current(doc))?;
+    if w[0] == "hunks" { return Ok(result.describe()); }
+    if w[4] != "forward" && w[4] != "back" { return Err(crate::errors::syntax(4)); }
+    result.preview(w[4] == "back", number(w, 5)?)
+}

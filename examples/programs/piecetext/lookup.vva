@@ -1,0 +1,6 @@
+use std::arena::{Arena, Handle};
+
+// Keep the handle's arena relationship through the generic call.
+pub fn read<T, K>(arena: &Arena<T, K>, handle: Handle<K>) -> &T {
+    arena.get(&handle).unwrap()
+}

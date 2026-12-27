@@ -1,0 +1,82 @@
+use crate::errors::Fault;
+use crate::hunks::{self, Text};
+use crate::positions;
+use crate::protocol::hex;
+use crate::views::{self, Reader, Span};
+use crate::workspace::Document;
+
+// A flat row needs only two offsets. A fragmented row uses chunk spans.
+// Descriptors are disposable as soon as their views have been collected.
+pub trait LineSource {
+    type Run: Copy;
+    fn runs(&self, start: usize, end: usize) -> Vec<Self::Run>;
+    fn bytes(&self, run: Self::Run) -> &[u8];
+}
+
+impl LineSource for Text {
+    type Run = (usize, usize);
+    fn runs(&self, start: usize, end: usize) -> Vec<(usize, usize)> { vec![(start, end)] }
+    fn bytes(&self, run: (usize, usize)) -> &[u8] { &self.bytes[run.0..run.1] }
+}
+
+impl LineSource for Document {
+    type Run = Span;
+    fn runs(&self, start: usize, end: usize) -> Vec<Span> {
+        self.history.text().spans(start, end)
+    }
+    fn bytes(&self, run: Span) -> &[u8] { self.store.lend(run) }
+}
+
+fn coordinates(doc: &Document, ranges: &[(usize, usize)]) -> Result<(), Fault> {
+    let index = doc.history.text();
+    for range in ranges {
+        for point in [range.0, range.1] {
+            let (line, column) = positions::locate(index, &doc.store, point)?;
+            let back = positions::offset(index, &doc.store, line, column)?;
+            assert_eq!(back, point);
+        }
+    }
+    Ok(())
+}
+
+fn record(result: &mut String, parts: &[&[u8]], flat: &[&[u8]]) {
+    let mut at = 0;
+    result.push('x');
+    for part in parts {
+        let end = at + part.len();
+        assert!(*part == &flat[0][at..end]);
+        hex(result, *part);
+        at = end;
+    }
+    assert_eq!(at, flat[0].len());
+}
+
+// Copy only replacement payloads into the scratch document. Report each
+// before/after slice from the original borrowed rows after the transaction.
+pub fn clip(dest: &mut Document, a: &Document, b: &Document) -> Result<String, Fault> {
+    let review = hunks::compare(hunks::current(a), hunks::current(b))?;
+    if review.changes.is_empty() { return Ok(String::from("-")); }
+    let mut old = Vec::new();
+    let mut new = Vec::new();
+    for h in &review.changes {
+        old.push((review.old.offsets[h.a], review.old.offsets[h.b]));
+        new.push((review.new.offsets[h.x], review.new.offsets[h.y]));
+    }
+    let left = views::borrow(a, &old);
+    let right = views::borrow(b, &new);
+    let flat_a = views::borrow(&review.old, &old);
+    let flat_b = views::borrow(&review.new, &new);
+    coordinates(a, &old)?;
+    coordinates(b, &new)?;
+    let data = views::flatten(&right);
+    let end = dest.size();
+    dest.paste(0, end, data)?;
+    let mut result = String::new();
+    for i in 0..left.len() {
+        if i != 0 { result.push('|'); }
+        record(&mut result, &left[i], &flat_a[i]);
+        result.push(' ');
+        record(&mut result, &right[i], &flat_b[i]);
+    }
+    Ok(result)
+}

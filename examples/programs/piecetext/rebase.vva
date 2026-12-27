@@ -1,0 +1,43 @@
+// Move a single local text hunk into the remote tree. Check the original
+// document and direct-child shape before discarding the local tree.
+use crate::edits::Edit;
+use crate::errors::Fault;
+use crate::hunks;
+use crate::protocol::number;
+use crate::workspace::Space;
+
+pub fn apply(base: &Space, local: &Space, remote: &mut Space, w: &[&str]) -> Result<(), Fault> {
+    let id = number(w, 1)?;
+    let i = local.slot(id, number(w, 2)?)?;
+    if base.docs.len() != 1 || local.docs.len() != 1 || remote.docs.len() != 1 ||
+       local.next != base.next || remote.next != base.next {
+        return Err(Fault { reason: "scope", at: id });
+    }
+    let a = &base.docs[0];
+    let b = &local.docs[i];
+    let c = &mut remote.docs[0];
+    if a.id != id || c.id != id || a.name != b.name || a.name != c.name ||
+       a.version + 1 != b.version || a.history.current != b.history.node().parent ||
+       b.history.current != a.history.nodes.len() || !b.history.node().marks.is_empty() {
+        return Err(Fault { reason: "shape", at: id });
+    }
+    let own = hunks::compare(hunks::current(a), hunks::current(b))?;
+    let other = hunks::compare(hunks::current(a), hunks::current(c))?;
+    if own.changes.len() != 1 { return Err(Fault { reason: "count", at: own.changes.len() }); }
+    let h = own.changes[0];
+    let mut line = h.a;
+    for k in &other.changes {
+        if crate::merge::overlap(h, *k) {
+            return Err(Fault { reason: "conflict", at: h.a.max(k.a) });
+        }
+        if k.a < h.a { line = line - (k.b - k.a) + (k.y - k.x); }
+    }
+    let edit = Edit {
+        start: other.new.offsets[line],
+        end: other.new.offsets[line + (h.b - h.a)],
+        data: own.new.slice(h.x, h.y).to_vec(),
+    };
+    c.history.limit = remote.budget.live;
+    crate::stage::apply(c, vec![edit])?;
+    Ok(())
+}

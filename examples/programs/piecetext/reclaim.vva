@@ -140,6 +140,7 @@ fn pool(store: &Store, maps: &mut [Map]) -> Store {
         initial.push(maps[i].rewrite(&store.data[i]));
     }
     let mut next = chunks::original(initial);
+    next.limit = store.limit;
     for i in store.originals..store.data.len() {
         if maps[i].extents.is_empty() { continue; }
         let bytes = maps[i].rewrite(&store.data[i]);
