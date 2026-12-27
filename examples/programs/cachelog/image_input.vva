@@ -1,0 +1,14 @@
+use crate::checkpoint;
+use crate::failure::{Failure, invalid, io};
+
+pub fn read(input: &mut Stdin) -> Result<Vec<u8>, Failure> {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = io(input.read(&mut chunk), "read", bytes.len())?;
+        if n == 0 { break; }
+        if bytes.len() + n > checkpoint::MAX_SNAPSHOT { return Err(invalid("size", bytes.len())); }
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    Ok(bytes)
+}

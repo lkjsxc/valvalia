@@ -8,8 +8,8 @@ They export Build Mill at
 including both licenses, into a temporary directory under target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 17
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 17
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 18
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 18
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -403,3 +403,19 @@ usual idle deadline. Reconnect at the last received ID. A queued reply
 holds at most one 4,509-byte frame plus nine bytes of bulk framing.
 Kernel buffers are separate. [Tests](prefixes.py) defer reads across
 rotation and reconnect between frames.
+
+## Snapshot verification
+
+[Verify](verify.vva) checks the stream, checksum, metadata and rows, then
+writes a canonical snapshot. Use `serial` or `pair` followed by the
+expected decimal stream. Over 32 rows, the paired path finds the middle
+boundary, validates the two intervals independently and checks strict
+order across the seam. Both paths retain the 64-key cap. [Tests](paired.py)
+grant widths 1 and 2 and check identical bytes and duplicate refusals.
+These grants permit scheduling without proving concurrent execution.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/verify.vva \
+  --engine native --grant args --grant input --grant out --grant status --grant threads=2 \
+  -- pair 0 < "$root/snapshot" > "$dest/verified"
+```

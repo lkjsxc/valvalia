@@ -33,6 +33,11 @@ pub fn encode(table: &Table, stream: u64, id: u64) -> Vec<u8> {
 
 #[authority()]
 pub fn decode(bytes: &[u8], stream: u64) -> Result<Image, Failure> {
+    verify(bytes, stream, true)
+}
+
+#[authority()]
+pub fn verify(bytes: &[u8], stream: u64, paired: bool) -> Result<Image, Failure> {
     if bytes.len() < 25 || bytes.len() > MAX_SNAPSHOT || (&bytes[..4] != b"CLS\x01" && &bytes[..4] != b"CLS\x02" && &bytes[..4] != b"CLS\x03") {
         return Err(invalid("snapshot", 0));
     }
@@ -51,7 +56,7 @@ pub fn decode(bytes: &[u8], stream: u64) -> Result<Image, Failure> {
         if book.entries.is_empty() { return Err(invalid("version-book", at)); }
         crate::revision::read(&bytes[..end], &mut at)?
     } else { Vec::new() };
-    let mut table = manifest::read_rows(&bytes[..end], at, false)?;
+    let mut table = manifest::read_rows(&bytes[..end], at, false, paired)?;
     table.book = book;
     table.versions = versions;
     if id == 0 && (!table.rows.is_empty() || !table.book.entries.is_empty()) {

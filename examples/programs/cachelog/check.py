@@ -806,6 +806,11 @@ def prefixes(suite):
     exercise(suite)
 
 
+def paired(suite):
+    from paired import paired as exercise
+    exercise(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
@@ -814,6 +819,7 @@ STAGES = [
     compare,
     fragments,
     prefixes,
+    paired,
 ]
 
 
