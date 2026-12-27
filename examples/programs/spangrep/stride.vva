@@ -34,11 +34,19 @@ pub fn begin(machine: &Machine) -> Runner {
 impl Runner {
     #[authority()]
     pub fn advance<W: crate::windows::View>(&mut self, m: &Machine, text: &W, left: &mut usize) -> Event {
+        self.next_match(m, text, left, false)
+    }
+
+    #[authority()]
+    pub fn next_match<W: crate::windows::View>(
+        &mut self, m: &Machine, text: &W, left: &mut usize, empty: bool,
+    ) -> Event {
         while self.start + m.facts.minimum <= text.len() {
             if !self.ready {
                 self.pos = self.start;
                 self.best = None;
                 self.closure.start(m, self.pos == 0, self.pos == text.len(), &mut self.current);
+                if empty && self.current.accepting { self.best = Some(self.pos); }
                 self.ready = true;
             }
             while self.pos < text.len() && !self.current.active.is_empty() {
@@ -57,7 +65,7 @@ impl Runner {
             self.ready = false;
             if let Some(end) = self.best {
                 let start = self.start;
-                self.start = end;
+                self.start = end.max(start+1);
                 return Event::Hit(start, end);
             }
             self.start += 1;

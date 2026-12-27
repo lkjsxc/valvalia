@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 28
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 29
 done
 ```
 
@@ -605,3 +605,27 @@ are enabled. Participating groups follow each M as G:id:start:end. Offset
 stays at the record start while paused. Generation stops at 9999999999.
 Use smaller pages if the reply exceeds 1 MiB. Trust state contents and
 keep the same build. Publication and recovery assumptions are as for SG2.
+
+## Winner pages
+
+Run the [two-direction example](pages.txt) from the repository root.
+
+```sh
+p=examples/programs/spangrep
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/search.vva" --engine native --grant input --grant out --grant threads=1 <"$p/pages.txt"
+```
+
+The search entry takes pages, the capture declarations (cache and chunk
+fields validated but unused), and one blob of up to 16384 ASCII bytes
+without LF. Follow with a request count (0–1024) and triples of direction
+(0 forward or 1 reverse), skipped winners and requested count (0–16385).
+All numbers use decimal lines. Search each expression as for union, also
+keeping empty matches and advancing one byte after each. Use earliest
+start, longest span, then lowest ID. Skip overlaps and ties at an empty
+winner. Reverse these same winners for backward requests. The table lives
+for this session. One million transitions total are available before
+E:work:id. E:page reports an invalid skip or request.
+
+M:id:start:end precedes each hit. Participating captures use G:id:start:end:
+then a blob. R: and a blob give the expansion. P:next:total ends each page.
+Use next as the next skip in the same direction. A terminal empty hit counts.

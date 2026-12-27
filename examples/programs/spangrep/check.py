@@ -1,5 +1,6 @@
 """Independent span and line selection checks. Run from the repository root."""
 import argparse
+import re
 import hashlib
 import itertools
 import os
@@ -1433,6 +1434,89 @@ def restart_frontier(_, engine):
             live.unlink()
 
 
+def search(ir, engine, data, width=1):
+    return execute(ir, engine, data, width)
+
+
+def matches(rules, line):
+    # Shared subset: one record, greedy atoms and captures, no competing
+    # alternatives within a pattern. Empty matches advance by one byte.
+    found = []
+    for ident, (_, pattern, repl) in enumerate(rules, 1):
+        pos = 0
+        while pos <= len(line):
+            hit = re.compile(pattern).search(line, pos)
+            if not hit:
+                break
+            a, b = hit.span()
+            found.append((a, -b, ident, hit, repl))
+            pos = max(a+1, b)
+    return sorted(found)
+
+
+def priority(found):
+    cursor = 0
+    for item in found:
+        a, neg, *_ = item
+        if a >= cursor:
+            yield item
+            cursor = max(a+1, -neg)
+
+
+def match_row(item):
+    a, neg, ident, hit, repl = item
+    row = b"M:%d:%d:%d\n" % (ident, a, -neg)
+    for i, value in enumerate(hit.groups(), 1):
+        if value is not None:
+            row += b"G:%d:%d:%d:" % ((i,) + hit.span(i)) + blob(value)
+    return row + b"R:" + blob(hit.expand(repl))
+
+
+GROUP_TIE = [(b"left", b"(a)b", rb"<\1>"), (b"right", b"a(b)", rb"<\1>")]
+
+
+def winning_pages(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    rules = GROUP_TIE + [(b"short", b"(a)", rb"\1"), (b"zero", b"()", b"!")]
+    for data in (b"abxaba", b"", b"ab\x00ab"):
+        hits = [match_row(item) for item in priority(matches(rules, data))]
+        n = len(hits)
+        requests = []
+        expected = b""
+        for rev, rows in enumerate((hits, hits[::-1])):
+            for cut in range(n+1):
+                for start, stop in [(0, cut), (cut, n)]:
+                    requests.append(b"%d\n%d\n%d\n" % (rev, start, stop-start))
+                    expected += b"".join(rows[start:stop]) + b"P:%d:%d\n" % (stop, n)
+        frame = pattern_file(rules, mode=b"pages") + blob(data)
+        compare("every cutoff", search(ir, engine, frame + b"%d\n" % len(requests)
+                                        + b"".join(requests)), expected)
+    scratch = BUILD / "lost-id"
+    scratch.mkdir(exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, scratch/path.name)
+    path = scratch/"search.vva"
+    source = path.read_text()
+    site = "let hit = hits[index];"
+    assert source.count(site) == 1
+    path.write_text(source.replace(site, "let mut hit = hits[index]; if skip > 0 { hit.id = plan.rules.len(); }"))
+    mutant = emit(scratch, "lost-id", "search.vva")
+    for rules in (GROUP_TIE, GROUP_TIE[:1]):
+        data = b"abab"
+        request = pattern_file(rules, mode=b"pages") + blob(data) + b"2\n0\n0\n1\n0\n1\n1\n"
+        rows = matches(rules, data)
+        first, last = map(match_row, priority(rows))
+        prefix = first + b"P:1:2\n"
+        want = prefix + last + b"P:2:2\n"
+        compare("stored ID", search(ir, engine, request), want)
+        wrong = search(mutant, engine, request)
+        if len(rules) == 1:
+            compare("single", wrong, want)
+        else:
+            compare("lost identity", wrong, prefix + match_row(rows[-1]) + b"P:2:2\n")
+            assert wrong != want and b"<b>" in wrong and b"<a>" in last
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1490,8 +1574,9 @@ EXTRA = {
     22: checkpoints, 23: reviews, 24: editor_history, 25: reverse_pages,
     26: resumed_union, 27: inventory_control,
     28: restart_frontier,
+    29: winning_pages,
 }
-STANDALONE = {28, 22, 27}
+STANDALONE = {29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 
