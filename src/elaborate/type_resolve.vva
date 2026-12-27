@@ -84,6 +84,8 @@ struct Resolution {
     values: Vec<usize>,
     environments: Vec<BTreeMap<String, usize>>,
     resolved: BTreeMap<(a::TypeId, usize), usize>,
+    /// The nominal types whose fields this resolution reads.
+    reserved: Vec<usize>,
 }
 
 impl Resolution {
@@ -93,6 +95,7 @@ impl Resolution {
             values: Vec::new(),
             environments: vec![substitutions.clone()],
             resolved: BTreeMap::new(),
+            reserved: Vec::new(),
         }
     }
 
@@ -191,7 +194,13 @@ impl Compiler<'_> {
     fn resolve_work(&mut self, start: Work, sub: &BTreeMap<String, usize>,
         holes: Option<&BTreeMap<a::TypeId, usize>>) -> Result<usize> {
         self.associated_queries.resolution_depth += 1;
-        let result = self.resolve_frames(start, sub, holes);
+        let mut work = Resolution::new(start, sub);
+        let result = self.resolve_frames(&mut work, holes);
+        if result.is_err() {
+            for id in &work.reserved {
+                if matches!(self.types[*id].kind, ir::TypeKind::Unit) { self.applications.remove(id); }
+            }
+        }
         self.associated_queries.resolution_depth -= 1;
         if self.associated_queries.resolution_depth == 0 && self.associated_queries.refresh_copy {
             if result.is_ok() { self.settle_copy(); }
@@ -200,9 +209,8 @@ impl Compiler<'_> {
         result
     }
 
-    fn resolve_frames(&mut self, start: Work, sub: &BTreeMap<String, usize>,
+    fn resolve_frames(&mut self, work: &mut Resolution,
         holes: Option<&BTreeMap<a::TypeId, usize>>) -> Result<usize> {
-        let mut work = Resolution::new(start, sub);
         while let Some(frame) = work.pending.pop() {
             match frame {
                 Work::Source { id, environment } => {
@@ -423,17 +431,17 @@ impl Compiler<'_> {
                     arguments,
                 } => {
                     let args = work.take_values(arguments);
-                    self.apply_named_type(path, args, environment, span, &mut work)?;
+                    self.apply_named_type(path, args, environment, span, work)?;
                 }
                 Work::Instantiated { declaration, arguments, span } => {
                     let path = a::Path { qualification: None, bindings: Vec::new(),
                         declaration: Some(declaration), name: self.source.declarations[declaration].name.clone(),
                         args: Vec::new() };
-                    self.apply_named_type(path, arguments, 0, span, &mut work)?;
+                    self.apply_named_type(path, arguments, 0, span, work)?;
                 }
                 Work::Default { path, environment, span, mut arguments } => {
                     arguments.push(work.values.pop().expect("type argument default"));
-                    self.apply_named_type(path, arguments, environment, span, &mut work)?;
+                    self.apply_named_type(path, arguments, environment, span, work)?;
                 }
                 Work::Reference { mutable, span } => {
                     let inner = work.values.pop().expect("reference child");
@@ -551,10 +559,6 @@ impl Compiler<'_> {
                         let sealed = !must_consume && definition.attrs.iter().any(|attr| attr.name == "sealed");
                         self.types[id].kind = ir::TypeKind::Struct { sealed, must_consume, fields, copy: requested_copy && fields_copy && arguments_copy };
                     }
-                    self.applications.insert(
-                        id,
-                        (super::qualified(&definition.module, &definition.name), args),
-                    );
                     work.values.push(id);
                 }
                 Work::Enum {
@@ -611,10 +615,6 @@ impl Compiler<'_> {
                         variants,
                         copy: requested_copy && fields_copy && arguments_copy,
                     };
-                    self.applications.insert(
-                        id,
-                        (super::qualified(&definition.module, &definition.name), args),
-                    );
                     work.values.push(id);
                 }
                 Work::Alias { key } => {
@@ -905,6 +905,15 @@ impl Compiler<'_> {
             name: description,
             kind: ir::TypeKind::Unit,
         });
+        // A field may ask for an implementation of the type itself, as in
+        // `<Slot as Has>::Out`, so its declaration is known before its fields.
+        let owner = match item {
+            Some(a::Item::Struct(index)) => super::qualified(&self.source.structs[index].module, &self.source.structs[index].name),
+            Some(a::Item::Enum(index)) => super::qualified(&self.source.enums[index].module, &self.source.enums[index].name),
+            _ => unreachable!("nominal declaration"),
+        };
+        self.applications.insert(id, (owner, args.clone()));
+        work.reserved.push(id);
         match item {
             Some(a::Item::Struct(index)) => {
                 work.pending.push(Work::Struct {
