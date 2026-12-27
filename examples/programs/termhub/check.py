@@ -71,7 +71,7 @@ class Client:
         e = self.buf.index(10)
         line = self.buf[:e].decode()
         del self.buf[:e+1]
-        if line.startswith(('tx ', 'frame ', 'excerpt ', 'range ')):
+        if line.startswith(('tx ', 'frame ', 'excerpt ', 'range ', 'cast ')):
             head, size = line.rsplit(' ', 1)
             n = int(size)
             while len(self.buf) < n:
@@ -678,7 +678,7 @@ def borrowed(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 22))
+    parser.add_argument('--through', required=True, type=int, choices=range(1, 23))
     args = parser.parse_args()
     completed = 0
     try:
@@ -776,6 +776,10 @@ def main():
         if args.through >= 21:
             from flow_check import limits
             limits(args.engine)
+            completed += 1
+        if args.through >= 22:
+            from cast_check import recording
+            recording(args.engine)
             completed += 1
     except Exception as exc:
         print(args.engine, 'expected', args.through, 'completed', completed,

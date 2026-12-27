@@ -18,11 +18,11 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 21
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 21
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 22
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 22
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 21.
+[The check](check.py) accepts a cumulative stage from 1 to 22.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -109,6 +109,9 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 21
 21. Stall an observer beside 16 readers. Check the exact prefix, turn
     count and unsent bytes at eviction and time out a split confirmation.
 
+22. Decode every [asciicast](cast.vva) line, compare millisecond timing,
+    split escapes and all C0 bytes and reject invalid UTF-8.
+
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
 socket paths must fit in 107 bytes. With `root` and `control` set to absolute
@@ -171,7 +174,7 @@ hyphens. Up to 16 groups persist for the lifetime of the hub.
 
 ## Machine records and limits
 
-Stdout uses LF-terminated records with space-separated fields. Four records
+Stdout uses LF-terminated records with space-separated fields. Five records
 have a final byte count followed immediately after LF by that many bytes,
 without an extra separator. Each command ends in `done`. Live records can
 arrive between commands. The controller should synchronize on stream name,
@@ -182,6 +185,7 @@ frame NAME GEN SEQ PTY_BYTES LENGTH
 tx NAME GEN LENGTH
 excerpt ID NAME SEQ LENGTH
 range NAME FIRST NEXT LENGTH
+cast EVENTS LENGTH
 open NAME GEN
 closed NAME GEN
 exit NAME GEN STATUS
@@ -403,3 +407,14 @@ TURNS counts writable batches with work. QUEUED includes framing and
 freezes immediately before closure. REFUSED gives the size of the first
 whole turn excluded by overflow, zero otherwise. The 16 logical filters
 share these two physical output streams.
+
+## Synthetic recordings
+
+The cast command takes ROWS then COLS in 1..65535. Its payload repeats
+u32 elapsed milliseconds, u32 length and that many synthetic terminal
+output bytes within the control limit. Time must be nondecreasing.
+A cast reply contains asciicast v2 JSON lines with a dimensions header
+and output events in seconds. Each event must be valid UTF-8. Invalid
+input yields “invalid utf8 OFFSET” relative to the payload and no partial
+file. Incomplete records or decreasing time yield reject. Terminal escapes
+may span events. This does not recover original child bytes from snapshots.

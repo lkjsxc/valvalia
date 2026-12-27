@@ -1,0 +1,53 @@
+// Asciicast v2 output-only subset. Input events are synthetic terminal
+// bytes, never the viewer's decoded cell representation.
+use super::{sinks::Records, wire};
+
+fn quote(bytes: &[u8], output: &mut Vec<u8>) {
+    let hex = b"0123456789abcdef";
+    for &b in bytes {
+        if b < 32 {
+            output.extend_from_slice(b"\\u00");
+            output.push(hex[(b >> 4) as usize]);
+            output.push(hex[(b & 15) as usize]);
+        } else {
+            if b == 34 || b == 92 { output.push(92); }
+            output.push(b);
+        }
+    }
+}
+
+fn event(ms: u32, bytes: &[u8], output: &mut Vec<u8>) {
+    let seconds = ms / 1000;
+    let fraction = ms % 1000;
+    output.extend_from_slice(format!("[{}.{}{}{},\"o\",\"", seconds,
+        fraction / 100, fraction / 10 % 10, fraction % 10).as_bytes());
+    quote(bytes, output);
+    output.extend_from_slice(b"\"]\n");
+}
+
+pub fn export(rows: usize, cols: usize, data: &[u8], out: &mut Records) -> Option<()> {
+    let mut output = b"{\"version\":2,\"width\":".to_vec();
+    output.extend_from_slice(format!("{},\"height\":{}", cols, rows).as_bytes());
+    output.extend_from_slice(b"}\n");
+    let mut pos = 0usize;
+    let mut last = 0u32;
+    let mut count = 0usize;
+    while pos < data.len() {
+        if data.len() - pos < 8 { return None; }
+        let ms = wire::word(&data[pos..]);
+        let n = wire::word(&data[pos+4..]) as usize;
+        pos += 8;
+        if ms < last || n > data.len()-pos { return None; }
+        let bytes = &data[pos..pos+n];
+        if let Err(error) = std::str::from_utf8(bytes) {
+            out.write(format!("invalid utf8 {}\n", pos + error.valid_up_to()).as_bytes());
+            return Some(());
+        }
+        event(ms, bytes, &mut output);
+        pos += n;
+        last = ms;
+        count += 1;
+    }
+    wire::blob(out, &format!("cast {}", count), &output);
+    Some(())
+}

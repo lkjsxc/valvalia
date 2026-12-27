@@ -135,6 +135,10 @@ impl Hub {
 
     pub fn command(&mut self, c: &Command, out: &mut Records) -> Option<()> {
         let n = c.args.len();
+        if c.verb == "cast" {
+            return super::cast::export(c.args[0].parse::<usize>().ok()?,
+                c.args[1].parse::<usize>().ok()?, c.data, out);
+        }
         if c.verb == "range" {
             let i = self.book.slot(c.args[0])?;
             let first = c.args[1].parse::<usize>().ok()?;

@@ -1,6 +1,7 @@
 """Emit the hub's machine records for a short two-session script."""
 import argparse
 import json
+import struct
 
 from check import HERE, TARGET, compile_ir, exit_packet, fixtures, program, snapshot
 
@@ -26,6 +27,7 @@ def main():
     ]
     if args.workspace:
         commands.extend([
+            ('cast 24 80', struct.pack('<II', 13, 3) + b'ok\n'),
             ('register alpha peer4',), ('replay alpha',),
             ('follow log alpha 6 0',),
             ('feed alpha', snapshot(5, frames[1])),

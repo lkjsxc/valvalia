@@ -96,6 +96,10 @@ fn literal(c: &Command, start: usize) -> Result<(), Error> {
 #[authority()]
 pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
     let v = c.verb;
+    if v == "cast" {
+        arity(c, 2, 2)?;
+        return dimensions(c, 0);
+    }
     if v == "feed" {
         arity(c, 1, 1)?;
         return name(c, 0);
