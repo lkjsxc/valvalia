@@ -110,6 +110,7 @@ class Suite:
         if self.work.exists():
             shutil.rmtree(self.work)
         self.work.mkdir()
+        (self.work / "writer").touch()
 
     def put(self, path, data):
         dest = self.src / path
@@ -140,7 +141,9 @@ class Suite:
                 assert after == before
                 generation = current
             else:
-                generation = 2 if current == 1 else 1
+                generation = current + 1
+                while any(f"{prefix}{generation}" in before for prefix in ("files", "cache", "sealed")):
+                    generation += 1
             if not dry:
                 selected = after["current"][0]
                 observed = snapshot(self.work / f"files{selected}")
@@ -322,6 +325,57 @@ class Suite:
             volumes += f"v{i} part{i} join - {group}\n"
         self.run(volumes, reasons={f"v{i}": "absent" for i in range(4)})
         self.run(volumes + "z excess copy - letter\n", error="source-total 5")
+
+    def generations(self):
+        self.reset()
+        text = "build *\na result copy - data\n"
+        changed = {"a": "inputs"}
+        self.put("data", b"A")
+        self.run(text)
+        old = self.active("files") / "result"
+        with old.open("rb") as reader:
+            for value in [b"B", b"C"]:
+                self.put("data", value)
+                self.run(text, reasons=changed)
+            assert reader.read() == old.read_bytes() == b"A"
+        assert (self.work / "files2/result").read_bytes() == b"B"
+        scratch = self.root / "crash"
+        scratch.mkdir()
+        for source in HERE.glob("*.vva"):
+            shutil.copyfile(source, scratch / source.name)
+        publication = scratch / "publication.vva"
+        original = publication.read_text()
+        correct = self.program
+        self.put("data", b"D")
+        for point, selector in [("before", 3), ("after", 5)]:
+            anchor = ('    work.rename("pending", "current")' if point == "before" else
+                      '    work.sync().map_err(|_| fault("commit-sync"')
+            assert original.count(anchor) == 1
+            publication.write_text(original.replace(anchor,
+                '    if next > 0 { return Err(fault("injected", 0)); }\n' + anchor))
+            dest = scratch / point
+            dest.mkdir()
+            self.program = emit(scratch / "main.vva", dest)
+            result = command("run", self.program, "--engine", self.engine,
+                             "--grant", f"src={self.src}", "--grant", f"work={self.work}",
+                             "--grant", "input", "--grant", "out", data=text.encode())
+            assert result == b"error injected 0\n"
+            assert (self.work / "current").read_bytes() == bytes([selector])
+            assert (self.active("files") / "result").read_bytes() == (b"C" if point == "before" else b"D")
+            assert old.read_bytes() == b"A"
+            self.count += 1
+            self.program = correct
+            if point == "before":
+                self.put("data", b"C")
+            self.run(text, publish=False, reasons={"a": "exact"})
+            self.put("data", b"D")
+        self.reset()
+        (self.work / "current").write_bytes(bytes([254]))
+        self.run(text, error="unsealed 0")
+        (self.work / "sealed254").write_bytes(bytes([254]))
+        self.run(text, reasons={"a": "absent"})
+        self.put("data", b"E")
+        self.run(text, error="generation-limit 0")
 
     def sequences(self):
         self.reset()
@@ -579,9 +633,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 8))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 9))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -589,6 +643,9 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 8:
+                suite.generations()
+                suite.reset()
             if args.through >= 6:
                 pool = root / "pool"
                 pool.mkdir()

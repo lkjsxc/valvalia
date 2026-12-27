@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 7
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 7
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 8
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 8
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -34,16 +34,25 @@ Limits are 64 targets, 1–64 inputs per recipe, 64 distinct sources of up to
 A dry run computes proposed bytes in memory. Stdout records actions and generation,
 or `error OP POSITION` with one-based declaration number or zero for global errors.
 
-Use a separate empty private work root and a single writer. Consumers read the
-one-byte binary selector `current` (1 or 2) then open `files1` or `files2`.
-Zero in the log means nothing published. The inactive directory is disposable.
-A rename selects a fully staged generation. Coordinate readers before recycling
-the old slot. No power-loss durability or concurrent tree changes are assumed.
+Use a separate empty private work root. A permanent file named `writer`
+serializes publishers with a nonblocking exclusive lock. Its creation can
+be the first filesystem effect even on a dry run. The one-byte binary
+`current` selects `filesN` and `cacheN` for decimal generation N (1–255).
+A matching one-byte `sealedN` marker is required. Zero in the log means
+nothing published. Numbers never wrap. Start a fresh root upon exhaustion.
+
+Each publication creates fresh directories. It syncs the files and both
+directories, seals the generation, syncs the work directory, then writes
+and syncs `pending`, renames it to `current` and syncs the directory again.
+Interrupted staging can leave unreachable directories and pending data.
+Reopen the selector after a post-rename error. A failed final sync can
+leave the new selector visible. The checks inject process-level failure on
+each side of rename. They do not simulate disk faults or power loss.
 
 ## Reuse
 
-Each slot also has a cache directory named `cache1` or `cache2` with a record
-per selected target, keyed by name. MILL03 and a one-byte recipe code precede
+Each generation has one cache record per selected target, keyed by name.
+MILL03 and a one-byte recipe code precede
 five fields (output basename, separator, ordered inputs, dependencies, result). A field is a
 little-endian u32 length followed by bytes. The inputs field contains a u32
 count then pairs of identity and content fields. A final little-endian u32

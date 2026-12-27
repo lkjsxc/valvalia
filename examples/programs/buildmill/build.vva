@@ -105,6 +105,7 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     text: &str, engine: &mut E) -> Result<String, Fault> {
     let manifest = manifest::parse(text)?;
     let graph = plan(&manifest)?;
+    let writer = crate::publication::lock(work)?;
     let current = selected(work)?;
     let mut staged = Vec::new();
     let mut sources = snapshot();
@@ -146,6 +147,7 @@ pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     } else {
         publish(work, current, &staged)?
     };
+    drop(writer);
     Ok(trace.complete(generation))
 }
 

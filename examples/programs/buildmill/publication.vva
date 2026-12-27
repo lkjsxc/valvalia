@@ -8,6 +8,14 @@ pub struct Artifact {
     pub bytes: Vec<u8>,
 }
 
+// This inode is permanent. All publishers hold it from selection through
+// cache lookup, verification, rename and the final directory sync.
+pub fn lock(work: &mut Directory) -> Result<File, Fault> {
+    let mut writer = work.open_append("writer").map_err(|_| fault("writer", 0))?;
+    writer.lock_exclusive().map_err(|_| fault("busy", 0))?;
+    Ok(writer)
+}
+
 pub fn selected(work: &mut Directory) -> Result<u8, Fault> {
     let mut file = match work.open_regular("current") {
         Ok(file) => file,
@@ -16,25 +24,37 @@ pub fn selected(work: &mut Directory) -> Result<u8, Fault> {
     };
     let mut buf = [0u8; 2];
     let n = file.read(&mut buf).map_err(|_| fault("current", 0))?;
-    if n != 1 || (buf[0] != 1 && buf[0] != 2) {
+    if n != 1 || buf[0] == 0 {
         return Err(fault("current", 0));
     }
-    Ok(buf[0])
+    let id = buf[0];
+    let name = format!("sealed{}", id);
+    let mut seal = work.open_regular(name.as_str()).map_err(|_| fault("unsealed", 0))?;
+    let n = seal.read(&mut buf).map_err(|_| fault("unsealed", 0))?;
+    if n != 1 || buf[0] != id { return Err(fault("unsealed", 0)); }
+    Ok(id)
 }
 
-fn reset(work: &mut Directory, name: &str) -> Result<Directory, Fault> {
-    match work.create_directory(name) {
-        Ok(()) => (),
-        Err(17) => (),
-        Err(_) => return Err(fault("mkdir", 0)),
+fn fresh(work: &mut Directory, name: &str) -> Result<Directory, Fault> {
+    work.create_directory(name).map_err(|_| fault("mkdir", 0))?;
+    work.open_directory(name).map_err(|_| fault("directory", 0))
+}
+
+// Never infer ownership of an interrupted generation or reuse its number.
+fn allocate(work: &mut Directory, current: u8) -> Result<u8, Fault> {
+    let names = work.list().map_err(|_| fault("list", 0))?;
+    let mut next = current;
+    while next < 255 {
+        next += 1;
+        let files = format!("files{}", next);
+        let cache = format!("cache{}", next);
+        let seal = format!("sealed{}", next);
+        if !names.iter().any(|raw| raw.as_slice() == files.as_bytes()
+                || raw.as_slice() == cache.as_bytes() || raw.as_slice() == seal.as_bytes()) {
+            return Ok(next);
+        }
     }
-    let mut dir = work.open_directory(name).map_err(|_| fault("directory", 0))?;
-    let names = dir.list().map_err(|_| fault("list", 0))?;
-    for raw in names {
-        let leaf = String::from_utf8(raw).map_err(|_| fault("leaf", 0))?;
-        dir.remove(leaf.as_str()).map_err(|_| fault("clear", 0))?;
-    }
-    Ok(dir)
+    Err(fault("generation-limit", 0))
 }
 
 fn write(dir: &mut Directory, name: &str, bytes: &[u8]) -> Result<(), Fault> {
@@ -44,15 +64,17 @@ fn write(dir: &mut Directory, name: &str, bytes: &[u8]) -> Result<(), Fault> {
 }
 
 pub fn publish(work: &mut Directory, current: u8, outputs: &[Artifact]) -> Result<u8, Fault> {
-    let next = if current == 1 { 2u8 } else { 1u8 };
-    let mut tree = reset(work, format!("files{}", next).as_str())?;
-    let mut cache = reset(work, format!("cache{}", next).as_str())?;
+    let next = allocate(work, current)?;
+    let mut tree = fresh(work, format!("files{}", next).as_str())?;
+    let mut cache = fresh(work, format!("cache{}", next).as_str())?;
     for item in outputs {
         write(&mut tree, item.name.as_str(), &item.bytes)?;
         write(&mut cache, item.target.as_str(), &item.record)?;
     }
     tree.sync().map_err(|_| fault("sync", 0))?;
     cache.sync().map_err(|_| fault("sync", 0))?;
+    write(work, format!("sealed{}", next).as_str(), &[next])?;
+    work.sync().map_err(|_| fault("stage-sync", 0))?;
     match work.remove("pending") {
         Ok(()) => (),
         Err(2) => (),
@@ -60,5 +82,6 @@ pub fn publish(work: &mut Directory, current: u8, outputs: &[Artifact]) -> Resul
     }
     write(work, "pending", &[next])?;
     work.rename("pending", "current").map_err(|_| fault("commit", 0))?;
+    work.sync().map_err(|_| fault("commit-sync", next as usize))?;
     Ok(next)
 }
