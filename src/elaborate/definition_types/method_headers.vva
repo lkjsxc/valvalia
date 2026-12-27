@@ -551,7 +551,8 @@ impl Infer<'_, '_, '_> {
             let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(false); };
             let mut possible = false;
             for candidate in self.implementations.trait_candidates_by_head(owner, None) {
-                if !matches!(self.source.types[self.source.impls[candidate].target].kind, a::Type::Ref { .. }) { continue; }
+                let head = crate::generics::target_head(self.source, &self.source.impls[candidate]);
+                if !matches!(self.source.types[head].kind, a::Type::Ref { .. }) { continue; }
                 possible = !matches!(self.implementation_environment(candidate, reference)?, projection_equations::Match::No);
                 if possible { break; }
             }

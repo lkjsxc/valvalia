@@ -2328,16 +2328,49 @@ pub(crate) struct ImplementationIndex {
     conversion: Option<usize>,
 }
 
+/// The part of the target that says what kind of type it is, read through the
+/// aliases that name it: `&'a P` for `impl K for View<'a>`. Only the head is
+/// followed, so a type inside it can keep the names of an alias declaration.
+pub(crate) fn target_head(source: &Program, implementation: &Impl) -> TypeId {
+    let mut ty = implementation.target;
+    // The aliases entered, each with the types given for its parameters.
+    let mut entered: Vec<(usize, usize, Vec<TypeId>)> = Vec::new();
+    // An alias that names itself is refused elsewhere, perhaps after this.
+    for _ in 0usize..source.types.len() {
+        let Type::Path(path) = &source.types[ty].kind else { return ty; };
+        if path.qualification.is_some() { return ty; }
+        if let Some(declaration) = path.declaration {
+            let Item::Alias(index) = source.declarations[declaration].item else { return ty; };
+            entered.push((index, omitted_lifetimes(source, path), path.args.clone()));
+            ty = source.aliases[index].ty;
+            continue;
+        }
+        // A parameter of the alias stands for what the place outside it gives.
+        let Some((index, omitted, given)) = entered.pop() else { return ty; };
+        let parameters = &source.aliases[index].generics;
+        let Some(position) = parameters.iter().position(|parameter: &GenericParam|
+            !parameter.lifetime && !parameter.constant && parameter.name == path.name) else { return ty; };
+        if position >= omitted && position - omitted < given.len() {
+            ty = given[position - omitted];
+        } else if let Some(default) = parameters[position].default {
+            // A default is written inside the alias.
+            entered.push((index, omitted, given));
+            ty = default;
+        } else { return ty; }
+    }
+    ty
+}
+
 /// An implementation outside the library whose target is a reference.
 pub(crate) fn authored_reference(source: &Program, implementation: &Impl) -> bool {
     implementation.trait_ty.is_some() && !implementation.module.starts_with("$std")
-        && matches!(source.types[implementation.target].kind, Type::Ref { .. })
+        && matches!(source.types[target_head(source, implementation)].kind, Type::Ref { .. })
 }
 
 /// The type parameter that is the whole target, as in `impl<I: Iterator> Trait for I`.
 pub(crate) fn blanket_parameter(source: &Program, implementation: &Impl) -> Option<usize> {
     if implementation.trait_ty.is_none() { return None; }
-    let Type::Path(path) = &source.types[implementation.target].kind else { return None; };
+    let Type::Path(path) = &source.types[target_head(source, implementation)].kind else { return None; };
     if path.declaration.is_some() || path.qualification.is_some()
         || !path.args.is_empty() || !path.bindings.is_empty() { return None; }
     implementation.generics.iter().position(|parameter|
@@ -2352,7 +2385,7 @@ pub(crate) fn blanket_parameter(source: &Program, implementation: &Impl) -> Opti
 pub(crate) fn covers_references(source: &Program, implementation: &Impl) -> bool {
     let Some(bound) = implementation.trait_ty else { return false; };
     let library = implementation.module.starts_with("$std");
-    if matches!(source.types[implementation.target].kind, Type::Ref { .. }) {
+    if matches!(source.types[target_head(source, implementation)].kind, Type::Ref { .. }) {
         return library && names_trait(source, bound, "$std::iter::IntoIterator");
     }
     if blanket_parameter(source, implementation).is_none() { return false; }
@@ -2693,7 +2726,7 @@ impl ImplementationIndex {
                 if let TraitIdentity::Declared(owner) = bound_identity(source, path) {
                     // The index lists `&mut I` with the blankets: it has no name either.
                     met &= self.trait_candidates_by_head(owner, Some(head)).iter().any(|found: &usize|
-                        matches!(source.types[source.impls[*found].target].kind, Type::Path(_)));
+                        matches!(source.types[target_head(source, &source.impls[*found])].kind, Type::Path(_)));
                 }
             }
             if met { return true; }

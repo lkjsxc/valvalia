@@ -1,0 +1,63 @@
+// expect: value 0
+// witness: {}
+// A header that names a reference by an alias is one for that reference, so a
+// dot call meets it before the implementation for a reference to the reference.
+mod shapes { pub struct Q(pub u8); pub type Seen<'a> = &'a Q; }
+use shapes::{Q, Seen as Looked};
+const N: usize = 2;
+struct P(u8);
+trait Code { fn code(self) -> usize; }
+type View<'a> = &'a P;
+impl Code for P { fn code(self) -> usize { 1 } }
+impl<'a> Code for View<'a> { fn code(self) -> usize { 2 } }
+impl<'a, 'b> Code for &'b &'a P { fn code(self) -> usize { 3 } }
+type Edit<'a> = &'a mut P;
+impl<'a> Code for Edit<'a> { fn code(self) -> usize { 4 } }
+impl<'a, 'b> Code for &'b &'a mut P { fn code(self) -> usize { 5 } }
+// An imported alias, and one with its lifetime left out.
+impl Code for Q { fn code(self) -> usize { 1 } }
+impl Code for Looked<'_> { fn code(self) -> usize { 2 } }
+impl Code for &Looked<'_> { fn code(self) -> usize { 3 } }
+// The type is what the alias is given, through a second alias.
+struct R(u8);
+type Id<T> = T;
+type Twice<U> = Id<U>;
+impl Code for R { fn code(self) -> usize { 1 } }
+impl<'a> Code for Twice<&'a R> { fn code(self) -> usize { 2 } }
+impl<'a, 'b> Code for &'b &'a R { fn code(self) -> usize { 3 } }
+// The rest of the type can use names of the place where the alias stands.
+type Pair<'a> = &'a [u8; N];
+impl Code for [u8; N] { fn code(self) -> usize { 1 } }
+impl<'a> Code for Pair<'a> { fn code(self) -> usize { 2 } }
+impl<'a, 'b> Code for &'b &'a [u8; N] { fn code(self) -> usize { 3 } }
+// With &self the value of type &S comes before S itself.
+struct S(u8);
+trait Mark { fn mark(&self) -> usize; }
+type Shown<'a> = &'a S;
+impl Mark for S { fn mark(&self) -> usize { 1 } }
+impl<'a> Mark for Shown<'a> { fn mark(&self) -> usize { 2 } }
+// Only the reference has it: the call borrows.
+struct T(u8);
+type Lent<'a> = &'a T;
+impl<'a> Code for Lent<'a> { fn code(self) -> usize { self.0 as usize } }
+pub fn probe() -> usize {
+    let mut p = P(1);
+    let view: View = &p;
+    if view.code() != 2 || (&view).code() != 3 || Code::code(view) != 2 { return 1; }
+    { let edit = &mut p; if (&edit).code() != 5 || edit.code() != 4 { return 2; } }
+    let q = Q(1);
+    let seen = &q;
+    if seen.code() != 2 || (&seen).code() != 3 { return 3; }
+    let r = R(1);
+    let given = &r;
+    if given.code() != 2 || (&given).code() != 3 { return 4; }
+    let bytes = [1u8, 2];
+    let pair = &bytes;
+    if pair.code() != 2 || (&pair).code() != 3 { return 5; }
+    let s = S(1);
+    let shown = &s;
+    if s.mark() != 1 || shown.mark() != 1 || (&shown).mark() != 2 { return 6; }
+    let t = T(7);
+    if t.code() != 7 || (&t).code() != 7 { return 7; }
+    0
+}

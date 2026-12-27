@@ -2876,7 +2876,8 @@ object, a callable, or a cell that stores a reference.
 
 A dot call tries the receiver type, then `&`, then `&mut`, and repeats this
 after each dereference. An implementation for `&T` thus wins over one for
-`T` when a by-value method is called on a reference. A `&mut` receiver taken by
+`T` when a by-value method is called on a reference, also when its header
+[names `&T` by an alias](../tests/conformance/trait_resolution/header_alias.vva). A `&mut` receiver taken by
 value is reborrowed, so it stays usable. Two traits at the same step are
 ambiguous (`E_TRAIT`). All implementations of one trait for one type are
 [one candidate](../tests/conformance/method_forms/one_trait_twice.vva): with `Score<usize>` and `Score<u16>`
