@@ -1,0 +1,32 @@
+//! A session ties its reusable state to the program it came from.
+use crate::nfa::Program;
+use crate::find::Span;
+
+pub trait Matcher {
+    type State;
+    fn init(&self, p: &Program) -> Self::State;
+    fn exists(&self, state: &mut Self::State, p: &Program, text: &[u8]) -> bool;
+    fn longest(&self, state: &mut Self::State, p: &Program, text: &[u8], from: usize) -> Option<(usize, usize)>;
+}
+
+pub struct Session<'p, M: Matcher> {
+    program: &'p Program,
+    engine: M,
+    state: M::State,
+}
+
+pub fn session<'p, M: Matcher>(program: &'p Program, engine: M) -> Session<'p, M> {
+    let state = engine.init(program);
+    Session { program, engine, state }
+}
+
+impl<'p, M: Matcher> Session<'p, M> {
+    pub fn is_match(&mut self, text: &[u8]) -> bool {
+        self.engine.exists(&mut self.state, self.program, text)
+    }
+
+    pub fn search<'t>(&mut self, text: &'t [u8], from: usize) -> Option<Span<'t>> {
+        let (start, end) = self.engine.longest(&mut self.state, self.program, text, from)?;
+        Some(Span { start, end, bytes: &text[start..end] })
+    }
+}

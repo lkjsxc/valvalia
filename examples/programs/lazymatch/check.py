@@ -93,6 +93,12 @@ def cases(stage):
                 yield [mode, p, t], span(longest(p, t))
 
 
+    if stage >= 7:
+        for p, t in [("a+", "baaa"), ("(a|b)*abbbb", "ababbbb")]:
+            for mode in ("reuse-dfa", "reuse-sim"):
+                yield [mode, p, t], str(bool(re.search(p, "another input"))).lower() + "|" + longest(p, t)[0]
+
+
 def run(engine, stage):
     rows = list(cases(stage))
     cmd = [os.environ["VALVALIA_COMPILER"], "run", str(HERE / "main.vva"),

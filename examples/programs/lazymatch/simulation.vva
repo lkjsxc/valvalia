@@ -78,3 +78,19 @@ pub fn search(p: &Program, text: &[u8], from: usize, longest: bool) -> Option<(u
     }
     best
 }
+
+pub struct Simulation {}
+
+impl crate::matcher::Matcher for Simulation {
+    type State = ();
+
+    fn init(&self, p: &Program) -> () { () }
+
+    fn exists(&self, state: &mut (), p: &Program, text: &[u8]) -> bool {
+        is_match(p, text)
+    }
+
+    fn longest(&self, state: &mut (), p: &Program, text: &[u8], from: usize) -> Option<(usize, usize)> {
+        search(p, text, from, true)
+    }
+}

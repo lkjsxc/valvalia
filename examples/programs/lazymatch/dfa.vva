@@ -132,3 +132,23 @@ impl Cache {
         None
     }
 }
+
+pub struct Lazy {
+    pub limit: usize,
+}
+
+impl crate::matcher::Matcher for Lazy {
+    type State = Cache;
+
+    fn init(&self, p: &Program) -> Cache {
+        Cache::new(p, self.limit)
+    }
+
+    fn exists(&self, state: &mut Cache, p: &Program, text: &[u8]) -> bool {
+        state.search(p, text, 0, false).is_some()
+    }
+
+    fn longest(&self, state: &mut Cache, p: &Program, text: &[u8], from: usize) -> Option<(usize, usize)> {
+        state.search(p, text, from, true)
+    }
+}

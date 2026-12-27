@@ -1,3 +1,4 @@
+mod matcher;
 mod alphabet;
 mod dfa;
 mod find;
@@ -13,18 +14,17 @@ fn execute(mode: &[u8], pattern: &[u8], text: &[u8]) -> String {
         Err(e) => return format!("error {} {}", e.at, e.reason),
     };
     let program = nfa::compile(tree);
-    if mode == b"dfa" || mode == b"dfa-long" || mode == b"flush" {
+    if mode == b"dfa" || mode == b"dfa-long" || mode == b"reuse-dfa" {
+        return probe(&program, dfa::Lazy { limit: 8 }, mode, text);
+    }
+    if mode == b"bool" || mode == b"long" || mode == b"reuse-sim" {
+        return probe(&program, simulation::Simulation {}, mode, text);
+    }
+    if mode == b"flush" {
         let mut cache = dfa::Cache::new(&program, 8);
-        let answer = cache.search(&program, text, 0, mode == b"dfa-long");
-        if mode == b"flush" {
-            let repeated = cache.search(&program, text, 0, true);
-            return format!("{} {}", cache.flushes > 0, answer.is_some() && repeated.is_some());
-        }
-        if mode == b"dfa" { return format!("{}", answer.is_some()); }
-        return match answer {
-            Some((a, b)) => format!("{}-{}", a, b),
-            None => "-".to_string(),
-        };
+        let answer = cache.search(&program, text, 0, false);
+        let repeated = cache.search(&program, text, 0, true);
+        return format!("{} {}", cache.flushes > 0, answer.is_some() && repeated.is_some());
     }
     if mode == b"find" {
         let hits: Vec<&[u8]> = find::find_iter(&program, text)
@@ -53,13 +53,25 @@ fn execute(mode: &[u8], pattern: &[u8], text: &[u8]) -> String {
         }
         return "-".to_string();
     }
-    if mode == b"span" || mode == b"long" {
-        return match simulation::search(&program, text, 0, mode == b"long") {
-            Some((a, b)) => format!("{}-{}", a, b),
-            None => "-".to_string(),
-        };
+    match simulation::search(&program, text, 0, false) {
+        Some((a, b)) => format!("{}-{}", a, b),
+        None => "-".to_string(),
     }
-    format!("{}", simulation::is_match(&program, text))
+}
+
+fn probe<M: matcher::Matcher>(p: &nfa::Program, engine: M, mode: &[u8], text: &[u8]) -> String {
+    let mut matcher = matcher::session(p, engine);
+    if mode == b"bool" || mode == b"dfa" {
+        return format!("{}", matcher.is_match(text));
+    }
+    if let Some(hit) = matcher.search(text, 0) {
+        if mode == b"reuse-sim" || mode == b"reuse-dfa" {
+            let again = matcher.is_match(b"another input");
+            return format!("{}|{}", again, std::str::from_utf8(hit.bytes).unwrap());
+        }
+        return format!("{}-{}", hit.start, hit.end);
+    }
+    "-".to_string()
 }
 
 pub fn main(mut args: Arguments, mut out: Stdout) {
