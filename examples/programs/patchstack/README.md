@@ -17,8 +17,8 @@ transfers the suffix, materializes an offline tree and audits the copy.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 18
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 18
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 19
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 19
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -341,7 +341,7 @@ a functioning filesystem. They make no prediction about power loss.
   history only after comparing metadata and every referenced body under
   lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–18 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–19 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
@@ -418,3 +418,15 @@ borrowed trees. A path collision or budget failure in the intermediate
 tree refuses the group. The reply contains length-prefixed `patch`,
 `inverse` and `remainder` batches followed by the staged tree archive.
 No branch moves. Commit only the desired batch with the expected tip.
+
+### Compare detached archives
+
+`compare serial` and `compare split` take two consecutive tree archives.
+Each may contain 64 files and 131,072 payload bytes. These requests
+use only the input frame and leave the store unopened. The response is
+a batch of at most 128 whole-file edits in path order. Store admission
+still checks its smaller tree and payload limits. [Comparison](compare.vva)
+pairs paths before splitting the sorted rows between two host-free
+arms. Each returns a bounded result at the join. There is no worker
+queue. Tests compare every byte with serial output and Python at
+Threads widths 1 and 2. Actual overlap is unmeasured.

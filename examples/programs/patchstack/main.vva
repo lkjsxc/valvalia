@@ -1,3 +1,4 @@
+mod compare;
 mod ancestry;
 mod groups;
 mod local;
@@ -119,6 +120,9 @@ fn serve(cache: &mut Option<Cache>, source: &mut ReadDirectory, store: &mut Dire
     -> Result<Vec<u8>, Fault> {
     let mut pos = 0usize;
     let words = wire::fields(request, &mut pos)?;
+    if words.len() == 2 && words[0] == "compare" {
+        return compare::run(&words[1], &request[pos..]);
+    }
     let guard = lock::acquire(store)?;
     let image = publication::load(store)?;
     if words.len() == 1 && (words[0] == "init" || words[0] == "import") {

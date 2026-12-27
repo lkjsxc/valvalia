@@ -1403,10 +1403,47 @@ class Test:
         self.expect(b"finish q\n", b"error incomplete 0\n")
 
 
+    def stage19(self):
+        self.reset()
+        before = walk(self.store)
+
+        def compare(a, b):
+            expected = []
+            for path in sorted(set(a) | set(b)):
+                if path not in a:
+                    expected.append(record("create", path, new=b[path]))
+                elif path not in b:
+                    expected.append(record("remove", path, a[path]))
+                elif a[path] != b[path]:
+                    expected.append(record("splice", path, a[path], b[path]))
+            request = archive(a) + archive(b)
+            edits = b"".join(expected)
+            reverse_patch(a, b, edits)
+            self.expect(b"compare serial\n" + request, edits)
+            for width in (1, 2):
+                self.close()
+                self.width = width
+                self.expect(b"compare split\n" + request, edits)
+
+        old = {f"f{i:02}": b"same" for i in range(32)}
+        old["big"] = b"A" * (81921 - 32 * 4)
+        new = old | {"f21": b"\x00", "x": b"same", "z": b""}
+        del new["f02"]
+        compare(old, new)
+        compare({f"p{i}": b"" for i in range(64)}, {f"q{i}": b"" for i in range(64)})
+        self.expect(b"compare split\ntree 65\n", b"error number 8\n")
+        self.expect(b"compare split\ntree 1\nf 131073\n", b"error number 16\n")
+        self.expect(b"compare split\n" + archive({"f": b"k" * 131072}) + archive({}),
+                    record("remove", "f", b"k" * 131072))
+        self.expect(b"compare split\n" + archive({}) + archive({"a": b"", "a/b": b""}),
+                    b"error collision 1\n")
+        assert walk(self.store) == before
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 19), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 20), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")
