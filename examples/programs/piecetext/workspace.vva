@@ -197,6 +197,7 @@ impl Space {
             "import" if n == 4 => crate::patch::read(&mut self.docs[i], source, w[3]),
             "pause" if n >= 5 => crate::ticket::pause(&self.docs[i], dest, w),
             "continue" if n == 4 => crate::ticket::resume(&mut self.docs[i], dest, w[3]),
+            "window" if n == 6 => self.docs[i].window(w),
             "cursor" if n == 4 => crate::runs::inspect(&self.docs[i], number(w, 3)?),
             "sparse" if n == 4 => crate::hunks::review(&self.docs[i], dest, w),
             "hunks" if n == 4 || n == 5 => crate::hunks::review(&self.docs[i], dest, w),
@@ -224,5 +225,24 @@ impl Space {
             "join" if n == 13 => self.join(i, w),
             _ => Err(syntax(0)),
         }
+    }
+}
+
+impl Document {
+    fn window(&self, w: &[&str]) -> Result<String, Fault> {
+        let rev = number(w, 3)?;
+        if !self.history.live(rev) { return Err(Fault { reason: "revision", at: rev }); }
+        let root = &self.history.roots[self.history.at(rev).root];
+        let start = number(w, 4)?;
+        let end = number(w, 5)?;
+        positions::boundary(root, &self.store, start)?;
+        positions::boundary(root, &self.store, end)?;
+        let Some(span) = crate::window::Window::checked(rev, root.total.bytes, start, end)
+            else { return Err(Fault { reason: "order", at: end }); };
+        let Some((a, b)) = span.at(self.history.current)
+            else { return Err(Fault { reason: "stale", at: rev }); };
+        let mut reply = format!("{} x", b - a);
+        for part in views::project(self, a, b) { protocol::hex(&mut reply, part); }
+        Ok(reply)
     }
 }

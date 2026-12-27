@@ -251,3 +251,27 @@ def alternatives(suite, tree):
             assert (root / "reply").read_text().splitlines() == expected
             print("native task peak", peak, "36 replies checked")
             assert peak >= 2, "second native task not observed"
+
+
+def sealed(suite, tree):
+    import shutil
+    from check import invoke
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        root = Path(folder)
+        shutil.copy(HERE / "window.vva", root)
+        path = root / "main.vva"
+        twin = (HERE / "seal.txt").read_text()
+        path.write_text(twin)
+        invoke("run", emit(root), "--engine", suite.engine)
+        for column, mistake in [(5, "item.revision = 2;"),
+                                (12, "item = Window { revision: 2, start: 2, end: 5 };")]:
+            path.write_text(twin.replace("    assert!(item.at(2)", f"    {mistake}\n    assert!(item.at(2)"))
+            diagnostic = invoke("check", path, success=False)
+            assert f"main.vva:5:{column}: E_SEAL only the defining unit may access a sealed representation through a declared member of window::Window" in diagnostic, diagnostic
+    f = Family(tree, {"a": "ab"})
+    f.open("a")
+    f.docs[1].batch([(0, 1, "c")])
+    f.update(1)
+    f.check("window 1 1 0 0 2", "window stale 0", True)
+    f.check("window 1 1 1 0 2", "2 x6362")
+    f.run(suite)

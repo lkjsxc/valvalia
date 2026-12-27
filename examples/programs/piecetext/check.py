@@ -690,6 +690,7 @@ CASES = [
     "continuation.cursor",
     "continuation.conversion",
     "continuation.alternatives",
+    "continuation.sealed",
 ]
 SAMPLE = ("read.mixed", "read.empty", "read.bad")
 

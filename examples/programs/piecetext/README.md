@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 35
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 35
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 36
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 36
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -557,3 +557,8 @@ base in one thread scope. Both arms borrow the document store. Results
 give both complete hunk lists and the number of differing intersecting
 pairs. The dense matrix limit applies per arm. Checkpoint 35 uses thread
 grants 1 and 2 and samples its own native child's tasks on Linux.
+
+`window ID VERSION REVISION START END` validates byte endpoints against a
+retained revision and requires that revision still to be current. It
+returns width and hex bytes. The seal protects even public fields against
+construction or retargeting outside declared members.

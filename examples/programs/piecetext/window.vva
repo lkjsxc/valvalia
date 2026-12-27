@@ -1,0 +1,17 @@
+pub sealed struct Window {
+    pub revision: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Window {
+    pub fn checked(revision: usize, size: usize, start: usize, end: usize) -> Option<Window> {
+        if start > end || end > size { return None; }
+        Some(Window { revision, start, end })
+    }
+
+    pub fn at(&self, head: usize) -> Option<(usize, usize)> {
+        if self.revision != head { return None; }
+        Some((self.start, self.end))
+    }
+}
