@@ -1537,10 +1537,40 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 23
 
 
+    def stage24(self):
+        src, start = self.pack({"a": b"same", "b": b"same"})
+        src, start = self.compact(src, start, 16, [])
+        store, prior = self.edit(src, start, "snapshot pin", "write b 0 42",
+                                 "snapshot drop", "truncate a 821")
+        target, final = self.compact(store, prior, 8, ["pin"])
+        self.request(src, store, "shrink 1 16 pin", b"error shrink 16 0\n")
+        self.request(src, store, "shrink 1 8 pin", b"partial 1 8\n")
+        pos = store / "transfer.pos"
+        raw = (store / IMAGE).read_bytes()
+        output = (target / IMAGE).read_bytes()
+        wire = Wire(output, final)
+        first = b"SHR1" + raw + output[:wire.base+256]
+        assert pos.read_bytes() == first
+        self.request(src, store, "shrink 1 8 drop", b"error transfer-prefix 4096 0\n")
+        original = self.ir
+        self.ir = self.pause_ir("transfer", ["io(dest.rename(NEXT, CURSOR)"])
+        try:
+            self.interrupt(src, store, "shrink 3 8 pin", 0)
+        finally:
+            self.ir = original
+        assert pos.read_bytes() == first
+        self.verify_roots(store, prior)
+        self.request(src, store, "shrink 3 8 pin", b"partial 4 8\n")
+        self.request(src, store, "shrink 4 8 pin", b"ok 4\n")
+        assert not pos.exists() and (store / IMAGE).read_bytes() == output
+        self.verify_roots(store, final)
+        self.completed = 24
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 24), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 25), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

@@ -496,6 +496,17 @@ After completion use the normal lost-reply recovery procedure. `fetch reset`
 discards progress. The checker uses the pinned peer exports for three-
 and four-revision compacted images and resumes after a killed receiver.
 
+## Resumable shrink
+
+`shrink PAGES SLOTS [PIN ...]` works entirely in dest. It keeps live
+and the named saved roots, and requires a smaller pool. The transfer
+prefix contains SHR1, the exact current image, the planned metadata
+and the copied pool pages. Each step rechecks and reconstructs the plan
+under lock. The page budget bounds additional saved pages, with full
+parent and prefix I/O each time. Resume with the same arguments except
+for the page budget or cancel with `fetch reset`. Keep the transfer
+names private. A generation change or different plan invalidates progress.
+
 ## Check
 
 Use Python with tarfile extraction filters, Git with the pinned peer object
@@ -503,10 +514,10 @@ and a host with flock. The [driver](check.py) compares decoded records and the e
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 23.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 24.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 23
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 24
 done
 ```

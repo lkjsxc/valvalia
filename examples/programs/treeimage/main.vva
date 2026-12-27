@@ -78,6 +78,9 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
         publish::save(dest, &catalog, &store)?;
         return Ok(format!("ok {count}\n").into_bytes());
     }
+    if words[0] == "shrink" && words.len() >= 3 {
+        return transfer::shrink(dest, &words[1..]);
+    }
     if words[0] == "fetch" && words.len() == 2 {
         return transfer::fetch(source, dest, words[1]);
     }

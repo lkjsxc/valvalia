@@ -85,3 +85,40 @@ pub fn fetch(source: &mut ReadDirectory, dest: &mut Directory,
     drop(lock);
     Ok(reply)
 }
+
+// Store the full parent as an exact revision witness before the first
+// output page. A changed parent or selection must restart explicitly.
+pub fn shrink(dest: &mut Directory, args: &[&str]) -> Result<Vec<u8>, Error> {
+    let pages = crate::export::number(args[0])?;
+    let slots = crate::export::number(args[1])?;
+    let lock = update::acquire(dest)?;
+    let bytes = update::load(dest, layout::IMAGE)?;
+    let image = update::verify(&bytes)?;
+    if slots >= image.catalog.slots() || pages == 0 || pages > crate::inodes::POOL {
+        return Err(error("shrink", slots));
+    }
+    let store = crate::blocks::open(&bytes[image.data..]);
+    let output = crate::compact::encode(&image.catalog, &store, &args[1..])?;
+    let proposal = update::verify(&output)?;
+    let mut stream = b"SHR1".to_vec();
+    stream.extend_from_slice(&bytes);
+    stream.extend_from_slice(&output);
+    let prefix = 4 + bytes.len() + proposal.data;
+    let start = previous(dest, &stream)?;
+    let block = crate::inodes::BLOCK;
+    if start > 0 && (start < prefix || (start - prefix) % block != 0) {
+        return Err(error("shrink-position", start));
+    }
+    let budget = if start == 0 { prefix } else { 0 };
+    let end = advance(dest, &stream, budget + pages * block)?;
+    if end < stream.len() {
+        return Ok(format!("partial {} {slots}\n", (end - prefix) / block).into_bytes());
+    }
+    if previous(dest, &stream)? != end {
+        return Err(error("transfer-length", end));
+    }
+    let result = update::install(dest, proposal.catalog.generation, &output)?;
+    finish(dest)?;
+    drop(lock);
+    Ok(result)
+}
