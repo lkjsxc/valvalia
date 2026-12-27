@@ -527,3 +527,9 @@ The same-module free function must also fail to construct a row directly.
 Stage 46 reuses the same row buffer on continuing loop paths. Both exits
 and the explicitly scoped variant check the second and third iterations.
 Moving a write before the last read must still conflict.
+
+Stage 47 archives Build Mill at 20d086003bf4949b6edcf3b27ef8cc86c07ad274
+from the local Git object store. The checker verifies ready.vva, LICENSE
+and NOTICE against that commit. The standalone adapter requests only out
+and runs two ticket types at five pass masks and three batch widths.
+It checks the complete admission order and every skipped count.

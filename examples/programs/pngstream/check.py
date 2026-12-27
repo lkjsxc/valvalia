@@ -2387,6 +2387,40 @@ def row_loans(run):
     yield "conflict"
 
 
+QUEUE_PIN = "20d086003bf4949b6edcf3b27ef8cc86c07ad274"
+
+
+@contextmanager
+def ready_module():
+    import tarfile
+    path = "examples/programs/buildmill/ready.vva"
+    with tempfile.TemporaryDirectory(dir=BUILD) as temp:
+        data = subprocess.check_output(["git", "archive", QUEUE_PIN, "LICENSE", "NOTICE",
+                                        "examples/programs/buildmill"])
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            for item in ["LICENSE", "NOTICE", path]:
+                blob = archive.extractfile(item).read()
+                assert blob == subprocess.check_output(["git", "show", QUEUE_PIN+":"+item])
+                dest = Path(temp)/Path(item).name
+                dest.write_bytes(blob)
+                assert dest.read_bytes() == blob
+        yield dest
+
+
+def scheduled(run):
+    expected = bytearray()
+    for mask in (0, 1, 5, 69, 127):
+        passes = {i for i in range(7) if mask & (1 << i)}
+        crops = [i for i, need in [(7, {0, 6}), (1, {0}), (3, {2}), (9, set())] if need <= passes]
+        bands = [i for i in (6, 0, 2) if i in passes]
+        for width in (0, 2, 4):
+            a, b = crops[:width], bands[:width]
+            expected.extend([len(crops)-len(a), len(bands)-len(b), len(a), len(b), *a, *b])
+    with ready_module() as ready:
+        assert probe(run, "schedule.vva", grants=["out"], extra=[ready]) == expected
+    yield "stable"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2440,7 +2474,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (retry_exports, 8),
           (ranges, 4),
           (sealed_rows, 5),
-          (row_loans, 4)]
+          (row_loans, 4),
+          (scheduled, 1)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

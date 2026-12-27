@@ -426,3 +426,4 @@ row_loans return
 row_loans conditional
 row_loans scope
 row_loans conflict
+scheduled stable

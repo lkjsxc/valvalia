@@ -1,0 +1,19 @@
+use crate::ready::Ready;
+
+pub struct Crop { pub id: usize, pub needs: usize }
+impl Ready for Crop {
+    type Ticket = usize;
+    #[authority()]
+    fn ticket(&self, mask: usize) -> Option<usize> {
+        if mask & self.needs == self.needs { Some(self.id) } else { None }
+    }
+}
+
+pub struct Band { pub pass: usize }
+impl Ready for Band {
+    type Ticket = u8;
+    #[authority()]
+    fn ticket(&self, mask: usize) -> Option<u8> {
+        if mask & (1usize << self.pass) != 0 { Some(self.pass as u8) } else { None }
+    }
+}
