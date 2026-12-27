@@ -1,0 +1,4 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0605"}
+enum Held { None, Some(usize) }
+pub fn probe() -> usize { let held = Held::Some(3); held as usize }

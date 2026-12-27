@@ -1,0 +1,6 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false}
+trait Parent<T> { type Out; fn give(&self, input: T) -> Self::Out; }
+trait Child: Parent<Self::Item, Out = usize> { type Item; }
+fn child<T: Child<Item = usize>>(value: &T) -> usize { value.give(true) }
+pub fn probe() -> i64 { 42 }

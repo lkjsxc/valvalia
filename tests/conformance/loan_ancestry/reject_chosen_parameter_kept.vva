@@ -1,0 +1,4 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0382"}
+fn add(a: &mut usize, b: &mut usize, first: bool) -> usize { let chosen = if first { a } else { b }; *chosen += 7; *a }
+pub fn probe() -> usize { let (mut a, mut b) = (1, 2); add(&mut a, &mut b, true) }

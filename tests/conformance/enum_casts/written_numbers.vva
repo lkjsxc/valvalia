@@ -1,0 +1,29 @@
+// expect: value 42
+// witness: {}
+// An enum without fields casts to its declared number, not to the place of the variant.
+#[derive(Clone, Copy)]
+enum Level { High = 10, Low = 4, Next }
+enum Plain { First, Second, Third }
+#[derive(Clone, Copy)]
+#[repr(i8)]
+enum Signed { Below = -3, Above = 100, Top }
+#[repr(u8)]
+enum Wide { Full = 255, Base = BASE + 1 }
+const BASE: u8 = 6;
+enum Single { Only = 7 }
+enum Empty { Tuple(), Named {} }
+const LOW: usize = Level::Low as usize;
+fn pick(at: usize) -> Level { if at == 0 { Level::High } else if at == 1 { Level::Low } else { Level::Next } }
+pub fn probe() -> usize {
+    let mut good = 0usize;
+    let list = [3, 4, 2];
+    if pick(0) as i32 == 10 && pick(1) as u8 == 4 && pick(2) as i64 == 5 { good += 10; }
+    if (Level::Low as i32) < (Level::High as i32) && LOW == 4 { good += 10; }
+    let plain = Plain::Second;
+    if plain as usize + Plain::First as usize == 1 && list[Plain::Third as usize] + good == 22 { good += 5; }
+    let below = Signed::Below;
+    if below as i32 == -3 && below as u8 == 253 && below as u128 as u8 == 253 && Signed::Top as i16 == 101 { good += 5; }
+    if Wide::Full as i8 == -1 && Wide::Full as u32 == 255 && Wide::Base as usize == 7 { good += 5; }
+    if Single::Only as u64 == 7 && (Empty::Named {}) as i32 == 1 && Empty::Tuple() as i32 == 0 { good += 7; }
+    good
+}

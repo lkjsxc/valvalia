@@ -1,0 +1,36 @@
+// expect: value 42
+// witness: {}
+use std::collections::binary_heap::PeekMut;
+use std::collections::{BinaryHeap, VecDeque};
+pub fn probe() -> usize {
+    let mut seen = Vec::new();
+    let mut numbers = 0..10;
+    let stopped: Result<usize, usize> = numbers.try_rfold(0, |sum, x| { seen.push(x); if x == 7 { Err(sum) } else { Ok(sum + x) } });
+    assert_eq!(stopped, Err(17));
+    assert_eq!(seen, [9, 8, 7]);
+    assert_eq!(numbers.try_rfold(0, |sum: usize, x| sum.checked_add(x)), Some(21));
+
+    let mut items = vec![1, 2].into_iter().peekable();
+    if let Some(item) = items.peek_mut() { *item = 7; }
+    assert_eq!(items.next(), Some(7));
+    items.next();
+    assert!(items.peek_mut().is_none());
+
+    let mut heap = BinaryHeap::from([3, 9, 5, 8, 1, 7]);
+    *heap.peek_mut().unwrap() = 4;
+    { let top = heap.peek_mut().unwrap(); assert_eq!(*top, 8); }
+    let mut top = heap.peek_mut().unwrap();
+    *top = 2;
+    assert_eq!(PeekMut::pop(top), 2);
+    let mut order = Vec::new();
+    while let Some(value) = heap.pop() { order.push(value); }
+    assert_eq!(order, [7, 5, 4, 3, 1]);
+    assert!(heap.peek_mut().is_none());
+
+    let mut queue = VecDeque::from([2, 3, 4]);
+    queue.push_front(1);
+    let mut tail = queue.split_off(1);
+    assert_eq!(queue.split_off(1).len(), 0);
+    tail.push_back(5);
+    if queue.len() == 1 && queue[0] == 1 && tail.into_iter().collect::<Vec<usize>>() == [2, 3, 4, 5] { 42 } else { 0 }
+}

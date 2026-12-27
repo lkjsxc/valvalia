@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0596"}
+use std::ops::{Deref, DerefMut};
+struct Held(usize);
+impl Deref for Held { type Target = usize; fn deref(&self) -> &usize { &self.0 } }
+impl DerefMut for Held { fn deref_mut(&mut self) -> &mut usize { &mut self.0 } }
+pub fn probe() -> usize { let held = Held(1); *held = 2; held.0 }

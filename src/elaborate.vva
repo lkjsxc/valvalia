@@ -7,6 +7,7 @@ mod spec_contracts;
 mod associated_bindings;
 mod borrow_cleanup;
 mod box_methods;
+mod enum_casts;
 mod loan_ends;
 mod map_loops;
 mod brand;
@@ -1645,15 +1646,17 @@ impl Compiler<'_> {
 
     // Index is an ordinary shared source call; its result loan belongs to the
     // receiver, and the existing checker validates all returned origins.
-    fn index_instance(&mut self, receiver: usize, index: usize, span: a::Span) -> Result<usize> {
-        let (_, owner) = numeric_operators::declaration(self.source, &self.names,
-            numeric_operators::Operator::Index, span)?;
+    fn index_instance(&mut self, receiver: usize, index: usize, mutable: bool, span: a::Span) -> Result<usize> {
+        let operator = if mutable { numeric_operators::Operator::IndexMut } else { numeric_operators::Operator::Index };
+        let (_, owner) = numeric_operators::declaration(self.source, &self.names, operator, span)?;
         let identity = crate::generics::TraitIdentity::application(owner, vec![index]);
         if !self.satisfies_identity(receiver, &identity) {
+            if mutable { return Err(self.missing_index_mut(receiver, span)); }
             return Err(err(span, "E_TRAIT", &format!("{} has no applicable std::ops::Index<{}> implementation",
                 self.display_type(receiver), self.display_type(index))));
         }
-        let source = self.names.library_function("ops", "__valvalia_index", span)?;
+        let helper = if mutable { "__valvalia_index_mut" } else { "__valvalia_index" };
+        let source = self.names.library_function("ops", helper, span)?;
         let parameters: Vec<String> = self.source.functions[source].generics.iter()
             .filter(|parameter| !parameter.lifetime).map(|parameter| parameter.name.clone()).collect();
         if parameters.len() != 2usize {
@@ -1664,14 +1667,19 @@ impl Compiler<'_> {
         substitutions.insert(parameters[1usize].clone(), index);
         let function = self.instantiate(source, substitutions)
             .map_err(|problem| at_use_site(problem, span))?;
-        let input = self.reference(receiver, false);
+        let input = self.reference(receiver, mutable);
         let contract = &self.functions[function];
         if contract.params != 2usize || contract.locals[0usize].ty != input
             || contract.locals[1usize].ty != index
-            || !matches!(self.types[contract.result].kind, ir::TypeKind::Ref { mutable: false, .. }) {
-            return Err(err(span, "E_TYPE", "source index helper must return a shared view"));
+            || !matches!(self.types[contract.result].kind, ir::TypeKind::Ref { mutable: exclusive, .. } if exclusive == mutable) {
+            return Err(err(span, "E_TYPE", "source index helper must return a view as its receiver is borrowed"));
         }
         Ok(function)
+    }
+
+    fn missing_index_mut(&mut self, receiver: usize, span: a::Span) -> a::Diagnostic {
+        err(span, "E_TRAIT", &format!("{} is indexed to change its element, but it does not implement std::ops::IndexMut",
+            self.display_type(receiver)))
     }
 
     fn instantiate(&mut self, index: usize, mut sub: BTreeMap<String, usize>) -> Result<usize> {
@@ -1957,9 +1965,9 @@ impl Compiler<'_> {
             const_calls: BTreeMap::new(),
             const_constructors: BTreeSet::new(),
             carriers: BTreeMap::new(),
-            dependents: BTreeMap::new(), narrowed: BTreeMap::new(),
+            dependents: BTreeMap::new(), narrowed: BTreeMap::new(), exclusive: None,
             assignment_types: BTreeMap::new(),
-            range_borrows: BTreeMap::new(),
+            range_borrows: BTreeMap::new(), index_calls: BTreeMap::new(),
             inferred,
             written: live.clone(),
             definite_live: live.clone(),
@@ -2172,8 +2180,12 @@ struct Builder<'a, 'b> {
     carriers: borrow_cleanup::Dependencies,
     dependents: borrow_cleanup::Dependencies,
     narrowed: borrow_cleanup::Dependencies,
+    /// What each local holds through exclusive references alone, while loan_ends walks the finished body.
+    exclusive: Option<borrow_cleanup::Dependencies>,
     assignment_types: BTreeMap<usize, usize>,
     range_borrows: BTreeMap<usize, usize>,
+    // The result of a call of `index` -> its expression.
+    index_calls: BTreeMap<usize, a::ExprId>,
     inferred: definition_types::Types,
     live: Facts,
     definite_live: Facts,
@@ -2767,8 +2779,10 @@ impl Builder<'_, '_> {
             a::Expr::Index { value, index } => {
                 let receiver = self.hint(value)?;
                 let (_, t) = self.indexed_path(id, receiver);
-                if self.is_range(index) {
-                    let span = self.compiler.source.exprs[id].span;
+                let span = self.compiler.source.exprs[id].span;
+                let range = self.is_range(index);
+                let t = self.indexed_type(t, range, span).ok()?;
+                if range {
                     return self.range_referent(t, span).ok();
                 }
                 match self.compiler.types[t].kind {
@@ -2833,7 +2847,10 @@ impl Builder<'_, '_> {
                 };
                 if !matches!(self.compiler.types[receiver].kind,
                     ir::TypeKind::Ref { .. } | ir::TypeKind::Box { .. } | ir::TypeKind::Rc { .. } | ir::TypeKind::Guard { .. }) {
-                    return self.called_place(place, node.span);
+                    // A written place turns the call into one of deref_mut.
+                    let place = self.called_place(place, node.span)?;
+                    if mutable { self.promote_range_place(&place, node.span)?; }
+                    return Ok(place);
                 }
                 place.projections.push(ir::Projection::Deref);
                 Ok(place)
@@ -2873,7 +2890,8 @@ impl Builder<'_, '_> {
                 let (steps, ty) = self.indexed_path(id, receiver);
                 self.record_indexed_path(id, steps);
                 for _ in 0..steps { place.projections.push(ir::Projection::Deref); }
-                let choice = place_order::IndexChoice::select(self, id, ty, place, index, borrowing, node.span)?;
+                let (place, ty) = self.indexed_place(place, ty, false, mutable, node.span)?;
+                let choice = place_order::IndexChoice::select(self, id, ty, place, index, mutable, borrowing, node.span)?;
                 let prepared = choice.prepare();
                 prepared.operand(self)
             }
@@ -4022,7 +4040,10 @@ impl Builder<'_, '_> {
                         return Ok(coerced);
                     }
                 }
-                let (src, _) = self.expr(value, None)?;
+                let (src, from) = self.expr(value, None)?;
+                if matches!(self.compiler.types[from].kind, ir::TypeKind::Enum { .. }) {
+                    return Ok((self.enum_cast(src, from, t, node.span)?, t));
+                }
                 let dst = self.temp(t);
                 self.emit(
                     ir::Op::Intrinsic {
@@ -5412,6 +5433,9 @@ impl Builder<'_, '_> {
                     .is_some_and(|arguments| arguments.1);
             let receiver_arguments = if associated_arguments { Vec::new() } else { path.args.clone() };
             let omitted = receiver_arguments.is_empty();
+            // `Owner::<(_, u8)>::make(value)`: only inference has read what is written.
+            let inferred = omitted || receiver_arguments.iter().any(|ty|
+                qualified_paths::written_hole(self.compiler.source, *ty));
             let written = expected.is_some_and(|t| {
                 self.compiler
                     .applications
@@ -5445,7 +5469,7 @@ impl Builder<'_, '_> {
                     inferred_method = Some(method);
                 }
             }
-            if omitted && target_type.is_none() {
+            if inferred && target_type.is_none() {
                 if let Some(application) = self.inferred.method_applications.get(&expression) {
                     if let Some(receiver) = application.arguments.get(&"Self".to_string()) {
                         if self.compiler.applications.get(receiver).is_some_and(|(name, _)| name == owner) {
@@ -5455,7 +5479,7 @@ impl Builder<'_, '_> {
                     }
                 }
             }
-            if omitted && target_type.is_none() {
+            if inferred && target_type.is_none() {
                 // Inference found the arguments of an owner such as `Vec::from(values)`.
                 target_type = self.inferred.owner_calls.get(&callee).map(|call| call.receiver);
             }
@@ -6817,6 +6841,14 @@ impl Builder<'_, '_> {
                     self.pattern_condition(&plan, pattern, original.clone())?
                 })
             };
+            let mut condition = condition;
+            if flat && condition.is_none() && index > 0usize && index + 1usize == arms.len() {
+                if let Some(variant) = self.linear_remainder(&plan, &roots[..index], ty) {
+                    let dst = self.temp(ir::BOOL);
+                    self.emit(ir::Op::TagTest { dst, place: original.clone(), variant }, arm.span.line);
+                    condition = Some(dst);
+                }
+            }
             if let Some(condition) = condition {
                 self.emit(ir::Op::If { condition }, arm.span.line);
                 conditional_arms += 1;

@@ -138,6 +138,11 @@ shift extends the sign bit. Shared scalar-reference forwarding keeps the
 existing single-reference rule. These configuration choices are source
 lowering: [ordinary IR arithmetic and shifts](ir.md#operations) remain checked.
 
+An enum without fields casts to an integer type, `Level::Low as i32`. The number is the
+declared one, with `repr` as its type or isize, then converted like any other integer
+([case](../tests/conformance/enum_casts/written_numbers.vva)). An enum with a field or with
+a Drop implementation has no such cast ([refusal](../tests/conformance/enum_casts/reject_fields.vva)).
+
 Numeric casts between wide and existing integers preserve the source sign when
 widening and keep the low destination bits when narrowing. `bool` and `char`
 can cast to either wide type; wide-to-bool and wide-to-char casts are refused.
@@ -499,8 +504,8 @@ intrinsic calls, allocation, mutable borrowing and mutation through references
 remain located limits. Source queries retain const qualification, and checked
 renames/body edits preserve it; changing a callee to non-const is rejected when
 a const caller depends on it. A module constant or immutable static can call
-const functions to compute an integer, `bool`, `char`, or a tuple or ordinary
-non-generic struct made from these types. The checked interpreter returns the
+const functions to compute an integer, `bool`, `char`, `()`, or a tuple or
+ordinary non-generic struct made from these types. The checked interpreter returns the
 fields in declaration order. The initializer must be allowed to construct
 each record in its own scope. Sealed records, values with destructors and
 calls to ordinary functions are refused.
@@ -907,6 +912,8 @@ maximum endpoint does not overflow. Struct update evaluates explicit fields in
 written order, then its base once, transferring only the remaining fields.
 
 Integer/byte/character patterns accept inclusive, half-open and open literal ranges.
+[Float ranges](../tests/conformance/float_ranges/ranges.vva) are the same comparisons; they never
+match a NaN, so they never make a match exhaustive.
 Empty/reversed ranges reject. Exhaustiveness unions intervals over the concrete
 domain, including signed minima, u64::MAX and the Unicode surrogate gap; it never
 enumerates the domain. Runtime/named endpoints need ordinary guards instead.
@@ -1016,6 +1023,8 @@ from caller parameters. Fixed/reordered/nested alias arguments participate in no
 structural constraints. Type aliases create no tuple constructor in the value
 namespace: use the original constructor or a use alias. Variants are constructors
 or patterns, never types; suffixes cannot reuse an enclosing enum's type identity.
+A path such as `Alias::member` names the member of the alias's target, also for a
+[primitive type, Vec, array or an alias whose arguments are left out](../tests/conformance/trait_paths/alias_heads.vva).
 
 Explicit declarations/imports shadow module/enum globs. Unused glob ambiguity is
 allowed; conflicting use is diagnosed. Public globs preserve private binding
@@ -1066,7 +1075,10 @@ A separately serialized program must receive the same external runtime source an
 configuration to reproduce a source invocation using a custom runtime. The source snapshot,
 frontend checkpoint, whole-program/unit cache keys, and query selectors bind the
 value; exact macro-origin replay reparses with that same explicit input.
-The recognized but unsupported debug_assert macros retain their existing boundary.
+`debug_assert!`, `debug_assert_eq!` and `debug_assert_ne!` mean `if cfg!(debug_assertions)`
+around the assert of the same form, as in Rust. With the option off the operands
+are still checked for names, types, ownership and capabilities, but nothing is
+evaluated.
 
 Outer `#[cfg_attr(predicate, attr1, attr2, ...)]` and inner `#![cfg_attr(...)]`
 select zero or more attributes through the ordinary attribute parser and implemented
@@ -1161,7 +1173,9 @@ and atomics, and `thread_local!` are refused. Pass mutable module state
 explicitly through function signatures.
 
 Scalars/shared references are Copy. Nominal types require a valid Copy derive or [implementation](../tests/conformance/trait_resolution/written_copy.vva); a derived trait asks for the same trait of every type argument, also where no field stores one ([cases](../tests/conformance/trait_resolution/derived_arguments.vva));
-otherwise even scalar-only aggregates move. Box/Vec own contents. Arrays have fixed
+otherwise even scalar-only aggregates move. `Self` in a field is the declared type with its own parameters, as in
+`struct Node<'a, T> { item: &'a T, next: Option<Box<Self>> }` ([cases](../tests/conformance/nominal_self/)); a bound of the declaration cannot use it yet.
+Box/Vec own contents. Arrays have fixed
 length: repeats evaluate the seed once, copy it without Clone for counts >=2,
 move it for one, and evaluate/destroy it for zero. Repetition is compact IR/native
 loop work; interpreted elements are independent. Repeated Vec literals instead
@@ -1349,7 +1363,7 @@ coercion; inferred type equality alone never converts a move to a reborrow.
 | Reference-bearing replacement | Returns old provenance and installs new provenance; initialized borrowed/indexed storage stays initialized while the separate old owner is destroyed. | Reference-field writes must preserve enclosing source/exclusivity contracts. |
 | External parameter writes | May clear a leaf, keep its entry origin, move a shared view within its old referent, or store a shared view from its declared inputs. A parser can therefore advance its own remainder: `self.rest = &self.rest[1..]` ([case](../tests/conformance/container_views/cursor_words.vva)). Direct calls add declared origins to caller storage. | A different origin without a checked store contract gives E_BORROW. So does a step to an object behind another reference, such as the next node of a list of references ([refusal](../tests/conformance/container_views/cursor_list.vva)). An erased callable or dynamic method cannot carry a store contract. |
 | Writes through opaque results | Reference-free writes preserve sibling leaves/tag facts. Shared container writes add origins to every matching leaf under the bound. Other reference-bearing writes require an exact destination identity. | A conservative alias footprint cannot authorize clearing sibling reference evidence; mutate through the original exact place. |
-| Holder lifetime | A reference ends after its last use on each path, as in Rust. This does not depend on the block it was declared in: a loan can end inside an inner block, in one arm of a `match` while another arm still uses it, or before a loop repeats ([block](../tests/conformance/loan_ancestry/path_outer.vva), [arm](../tests/conformance/loan_ancestry/path_arm.vva), [else if](../tests/conformance/loan_ancestry/path_else_if.vva)). The same holds for every local whose destruction only frees memory, such as `Option<&T>`, a tuple of views, an iterator or a parser over borrowed input ([case](../tests/conformance/loan_ancestry/holder_named_tuple.vva)), `Vec<&T>`, `HashMap<&str, T>` or a struct with a view and a `String` ([vector](../tests/conformance/loan_ancestry/path_owned_views.vva), [map](../tests/conformance/loan_ancestry/storage_hash_map.vva), [match](../tests/conformance/loan_ancestry/storage_match_enum.vva)), and for unnamed values ([match](../tests/conformance/loan_ancestry/holder_match_move.vva), [let else](../tests/conformance/loan_ancestry/holder_let_else.vva)). Such a value then also frees its memory there, not at the end of its scope. Assigning a new value to the whole local ends the need for the old one ([case](../tests/conformance/loan_ancestry/path_overwrite.vva)), also when each arm of a branch does it ([arms](../tests/conformance/loan_ancestry/join_replaced.vva)); if a path keeps the old value, or only a field is replaced, the loan stays ([one arm](../tests/conformance/loan_ancestry/join_replaced_one_arm.vva), [field](../tests/conformance/loan_ancestry/join_replaced_field.vva)). A reference field of a tuple that ends by itself, because another field has a destructor, gives up the old loan when it is replaced. A later use on the same path, or in the next turn of a loop, keeps the loan ([after](../tests/conformance/loan_ancestry/path_outer_kept.vva), [next turn](../tests/conformance/loan_ancestry/path_next_turn.vva)). So does a live value derived from it. A declared lifetime counts as a use where it is declared ([case](../tests/conformance/loan_ancestry/path_annotation_unread.vva)). | A value with a destructor of the program or a guard anywhere in it lasts to the end of its scope, and that end uses the references in it ([refusal](../tests/conformance/loan_ancestry/storage_destructor.vva)). So does an iterator over the references of an array or a BTreeMap that it owns, as in Rust ([array](../tests/conformance/loan_ancestry/reject_array_iterator.vva), [map](../tests/conformance/loan_ancestry/reject_map_iterator.vva)); that of a Vec, HashMap or VecDeque ends after its last use ([case](../tests/conformance/loan_ancestry/storage_owning_iterators.vva)). End such a value's scope before exclusive access. After a join, a reference may point to any owner that a path gave it ([refusal](../tests/conformance/loan_ancestry/path_joined.vva)). A reference result of a generic iterator adapter such as `iter().find(..)` keeps its iterator through arms that may bind its payload; `{ let saved = expression; saved }` ends the iterator before a later match on the result ([associated](../tests/conformance/pass/iterator_saved_in_impl.vva), [generic](../tests/conformance/pass/iterator_saved_generic_find.vva), [closure](../tests/conformance/pass/iterator_saved_generic_closure.vva)), and a live payload still borrows the source ([refusal](../tests/conformance/fail/iterator_saved_live_payload.vva)). Before returning a sliced owner, compute a scalar result inside { let view = &owner.bytes[range]; view.len() }, then assign it outside that scope. |
+| Holder lifetime | A reference ends after its last use on each path, as in Rust. This does not depend on the block it was declared in: a loan can end inside an inner block, in one arm of a `match` while another arm still uses it, or before a loop repeats ([block](../tests/conformance/loan_ancestry/path_outer.vva), [arm](../tests/conformance/loan_ancestry/path_arm.vva), [else if](../tests/conformance/loan_ancestry/path_else_if.vva)). A parameter that only one arm moves ends in the others, so `if f { a } else { b }` can choose between two `&mut` parameters ([case](../tests/conformance/loan_ancestry/chosen_parameter.vva)). The same holds for every local whose destruction only frees memory, such as `Option<&T>`, a tuple of views, an iterator or a parser over borrowed input ([case](../tests/conformance/loan_ancestry/holder_named_tuple.vva)), `Vec<&T>`, `HashMap<&str, T>` or a struct with a view and a `String` ([vector](../tests/conformance/loan_ancestry/path_owned_views.vva), [map](../tests/conformance/loan_ancestry/storage_hash_map.vva), [match](../tests/conformance/loan_ancestry/storage_match_enum.vva)), and for unnamed values ([match](../tests/conformance/loan_ancestry/holder_match_move.vva), [let else](../tests/conformance/loan_ancestry/holder_let_else.vva)). Such a value then also frees its memory there, not at the end of its scope. Assigning a new value to the whole local ends the need for the old one ([case](../tests/conformance/loan_ancestry/path_overwrite.vva)), also when each arm of a branch does it ([arms](../tests/conformance/loan_ancestry/join_replaced.vva)); if a path keeps the old value, or only a field is replaced, the loan stays ([one arm](../tests/conformance/loan_ancestry/join_replaced_one_arm.vva), [field](../tests/conformance/loan_ancestry/join_replaced_field.vva)). A reference field of a tuple that ends by itself, because another field has a destructor, gives up the old loan when it is replaced. A later use on the same path, or in the next turn of a loop, keeps the loan ([after](../tests/conformance/loan_ancestry/path_outer_kept.vva), [next turn](../tests/conformance/loan_ancestry/path_next_turn.vva)). So does a live value derived from it. A declared lifetime counts as a use where it is declared ([case](../tests/conformance/loan_ancestry/path_annotation_unread.vva)). | A value with a destructor of the program or a guard anywhere in it lasts to the end of its scope, and that end uses the references in it ([refusal](../tests/conformance/loan_ancestry/storage_destructor.vva)). So does an iterator over the references of an array or a BTreeMap that it owns, as in Rust ([array](../tests/conformance/loan_ancestry/reject_array_iterator.vva), [map](../tests/conformance/loan_ancestry/reject_map_iterator.vva)); that of a Vec, HashMap or VecDeque ends after its last use ([case](../tests/conformance/loan_ancestry/storage_owning_iterators.vva)). End such a value's scope before exclusive access. A list that such a value points into may be declared before it and filled from in a loop ([case](../tests/conformance/loan_ancestry/scope_end_loop_filled.vva)); a list declared after it is gone when its destructor runs ([refusal](../tests/conformance/loan_ancestry/reject_scope_end_loop_filled.vva)). After a join, a reference may point to any owner that a path gave it ([refusal](../tests/conformance/loan_ancestry/path_joined.vva)). A reference result of a generic iterator adapter such as `iter().find(..)` keeps its iterator through arms that may bind its payload; `{ let saved = expression; saved }` ends the iterator before a later match on the result ([associated](../tests/conformance/pass/iterator_saved_in_impl.vva), [generic](../tests/conformance/pass/iterator_saved_generic_find.vva), [closure](../tests/conformance/pass/iterator_saved_generic_closure.vva)), and a live payload still borrows the source ([refusal](../tests/conformance/fail/iterator_saved_live_payload.vva)). Before returning a sliced owner, compute a scalar result inside { let view = &owner.bytes[range]; view.len() }, then assign it outside that scope. |
 | Receiver reads in arguments | The arguments of a `&mut self` call may read the receiver, as in `self.add(self.get())` or `v.insert(v.len(), x)`. The receiver's place, including an index and its bounds check, is evaluated first; the exclusive borrow begins at the call ([self](../tests/conformance/receiver_reads/self.vva), [order](../tests/conformance/receiver_reads/order.vva), [bounds](../tests/conformance/receiver_reads/trap_index_first.vva)). It holds for owned values, references, fields, elements, boxes, captures, bounds and trait objects. An argument may also use a sibling field of the receiver exclusively ([case](../tests/conformance/receiver_reads/disjoint.vva)). | An argument may not change, move or exclusively borrow the receiver ([call](../tests/conformance/receiver_reads/reject_exclusive.vva), [assignment](../tests/conformance/receiver_reads/reject_assign_field.vva)), nor still borrow it at the call ([view](../tests/conformance/receiver_reads/reject_kept_view.vva)). An argument that reads the receiver may not also point a reference on its path elsewhere, or use what lies beside the receiver behind such a reference exclusively; rustc accepts both ([case](../tests/conformance/receiver_reads/retarget.vva)). rustc refuses three forms accepted here, because it reaches the receiver through a call: an element of a Vec ([case](../tests/conformance/receiver_reads/vec_index.vva)), a slice method on a Vec ([case](../tests/conformance/receiver_reads/swap_vec.vva)) and a RefMut guard ([case](../tests/conformance/receiver_reads/refmut_guard.vva)). |
 | Nested indexing | Each earlier bounds check runs [before the next key](../tests/conformance/receiver_reads/index_prefix_trap.vva). The check also precedes an early exit from a [key](../tests/conformance/receiver_reads/trap_index_question.vva) or an argument to [push](../tests/conformance/receiver_reads/trap_index_push.vva) or [split_at_mut](../tests/conformance/receiver_reads/trap_index_split.vva). The key may [read the slice](../tests/conformance/receiver_reads/index_prefix.vva). | It may not [replace a slice](../tests/conformance/receiver_reads/reject_checked_prefix.vva) that supplied a length for an earlier check. The check borrows the row, so a live exclusive view into the array can [prevent the check](../tests/conformance/receiver_reads/reject_index_alias_array.vva) where Rust accepts it. |
 | Index of a Vec | The base is taken before the index. Its original length determines whether the access is valid ([shorter replacement](../tests/conformance/receiver_reads/index_shorter.vva), [longer replacement](../tests/conformance/receiver_reads/index_longer.vva)). `s[{ s = &other; 0 }]` reads the Vec that `s` named before ([case](../tests/conformance/receiver_reads/index_retarget.vva), [rows](../tests/conformance/receiver_reads/index_retarget_row.vva)). The index may read the Vec and change sibling fields ([case](../tests/conformance/receiver_reads/index_reads.vva)). The argument of `push`, `split_at_mut` and `disjoint_mut` follows the same order ([push](../tests/conformance/receiver_reads/push_retarget.vva)). A plain array or slice is read after its [index](../tests/conformance/receiver_reads/index_order.vva). | The index may not change the Vec, directly ([case](../tests/conformance/receiver_reads/reject_index_clears.vva)), through a reference, a closure ([case](../tests/conformance/receiver_reads/reject_index_closure.vva)) or a method of its owner. Nor may it assign an exclusive reference on the way to the Vec; rustc accepts that ([case](../tests/conformance/receiver_reads/reject_index_retarget_mut.vva)). rustc refuses `b[b.len() - 1] = 5` on a Vec, which is accepted here ([case](../tests/conformance/receiver_reads/index_reads_written.vva)). |
@@ -1457,8 +1471,9 @@ They also share `split`, `split_inclusive`, `rsplit`, `rsplitn` and
 splits and `chunk_by` run from both ends, and the ones of a fixed size have a
 `len`. `chunks_mut`, `split_mut`, `split_inclusive_mut` and `chunk_by_mut` give
 `&mut [T]` groups as [Iterators](../tests/conformance/group_loops/iterator.vva),
-with the limits of [`iter_mut`](../tests/conformance/taken/); `chunks_mut` also has
-`rev` and `len`. A `for` directly over one borrows each group in place, so such
+with the limits of [`iter_mut`](../tests/conformance/taken/); `chunks_mut` and `rchunks_mut`
+also have `rev` and `len`. `chunks_exact_mut` has `len` and `into_remainder` but no `rev`
+([cases](../tests/conformance/group_loops/sized_groups.vva)). A `for` directly over one borrows each group in place, so such
 [loops nest](../tests/conformance/group_loops/loops.vva). Views of a
 slice as arrays (`as_chunks`, `first_chunk`, `array_windows`, `as_flattened`) are
 not available: no IR operation changes a slice view into an array view.
@@ -1472,8 +1487,7 @@ the unstable names) moves elements by exchanging slots, so it needs no `Clone`
 ([cases](../tests/conformance/library_slice5/slice_permute_owners.vva)).
 `copy_within` (for `T: Copy`, with overlap), `clone_from_slice` and `swap_with_slice`
 work on Vec, arrays and subslices and panic on the lengths and ranges that Rust
-rejects ([cases](../tests/conformance/library_slice4/slice_moves.vva)). `chunks_exact_mut` remains
-unavailable. Fixed arrays offer
+rejects ([cases](../tests/conformance/library_slice4/slice_moves.vva)). Fixed arrays offer
 `contains` and `iter` through their whole-array slice.
 [Cases](../tests/conformance/library_slice2/).
 
@@ -1693,6 +1707,8 @@ Sealed structs, tuples and affine enums can carry linear owners. `Vec<T>`
 transfers them with `push` and `pop`. A vector can be dropped after `Vec::new()`
 or after control flow observes `None` from a pop of that exact local vector,
 as in `while let Some(ticket) = queue.pop() { settle(ticket); }`.
+A pattern that skips a single variant without such a value, as `Some(ticket)` skips `None`,
+[leaves nothing to settle](../tests/conformance/linear_loans/let_else_empty.vva), whatever gave the value.
 [Destructuring the payload](../tests/conformance/linear_loans/pop_product.vva)
 also works when its fields only bind or ignore values. A pattern like
 `Some((ticket, true))` can fail on a nonempty pop, so leaving the loop
@@ -2031,6 +2047,8 @@ This bound also determines the type of [numbers used in field assignments](../te
 and [closure results inferred from field reads](../tests/conformance/trait_resolution/field_member_closure.vva).
 Equality bindings such as `Source<Item = i64>` work in generic parameter bounds, parameter where clauses, supertraits and associated-type bounds.
 Nested binding values, repeated equal constraints and sibling generic parameters are supported.
+An equality can settle [a supertrait's argument](../tests/conformance/trait_resolution/supertrait_settled_argument.vva): with
+`trait Child: Parent<Self::Item, Out = X>`, the bound `T: Child<Item = usize>` gives `T: Parent<usize, Out = X>`.
 Cycles consisting only of unresolved projection dependencies are refused; finite relationships such as `A::Next = B, B::Next = A` are supported.
 A bound such as `T: Add<Output = T>` tells nothing about `T` in a call: [the arguments do](../tests/conformance/trait_resolution/bound_to_itself.vva).
 Definitions retain equality before generic-body checking; every concrete instance checks the implementation's actual associated type.
@@ -2723,6 +2741,11 @@ parameter used only in the corresponding impl argument also permits every
 input region. Fixed arguments consumed by trait calls still need their
 ordinary reference origins to outlive the selected region. Both execution
 routes run the resulting ordinary checked calls.
+A call by the trait's path, such as `Trait::member(x, &key)` or
+`<T as Trait<&'q X>>::member(x, key)`, finds the bound
+[as a method call does](../tests/conformance/trait_paths/bound_reference_argument.vva).
+An argument without a written lifetime takes the one of the bound, and
+[a shorter reference is refused](../tests/conformance/trait_paths/reject_bound_reference_path.vva).
 
 An argument of an implementation may also be a value that holds views, as in
 `impl<'a> From<Line<'a>> for Size`, `From<Option<&str>>` or `Take<&Vec<&str>>`
@@ -2748,7 +2771,13 @@ Supported regional arguments occur at most once as a direct input in each
 required, nongeneric method. The standard `Add` contract permits an associated `Output`
 with a checked return origin; `AddAssign` returns unit. `Index` can take a
 reference too, as in `impl Index<&Key> for Shelf`: the view it returns borrows the
-receiver, not the key ([case](../tests/conformance/operator_traits/index_reference_argument.vva)). Other regional contracts refuse region-dependent
+receiver, not the key ([case](../tests/conformance/operator_traits/index_reference_argument.vva)).
+An element that is written or borrowed exclusively goes through `IndexMut`, which borrows
+the receiver before it evaluates the key ([case](../tests/conformance/operator_traits/index_mut.vva),
+[refusal](../tests/conformance/operator_traits/reject_index_mut_receiver_read.vva)). It can
+take fewer keys than `Index`, such as only `&'static Key`
+([case](../tests/conformance/operator_traits/index_mut_static_key.vva)). A bound on
+`IndexMut` with a reference key has to hold for every lifetime, `for<'k> IndexMut<&'k Key>`. Other regional contracts refuse region-dependent
 results and associated members. Supertraits, implementation prerequisites
 requiring region substitution, other tied receiver regions, nested or shared binders,
 and higher-ranked outlives predicates remain located refusals.
@@ -2888,7 +2917,9 @@ code steps through `T: Deref` and every instance keeps that choice. A chain that
 returns to a type ends there, and one longer than 32 steps is `E_TYPE`.
 `String`, `Vec` and arrays reach a program's implementation for `str` or `[T]`
 the same way. An exclusive method on `str` is refused, because `&mut str` has no
-representation. Fields and operators do not follow `Deref`; write `(*w).field`.
+representation. An index and a range [follow `Deref` too](../tests/conformance/deref_methods/index_target.vva)
+where the type has no `Index` of its own, except in generic code on a type parameter. Other
+operators and fields do not; write `(*w).field`.
 [Cases](../tests/conformance/deref_methods).
 
 A build with `--index` keeps the method that each call of the program chose. The
@@ -3105,7 +3136,7 @@ caller executes both arms in order.
 | `&[]`, `&mut []` | An empty view covers no storage. It conflicts with no other view and [may leave its function](../tests/conformance/empty_view/returned.vva), for every element type. | An exclusive result needs a parameter that it could borrow from, so `fn f() -> &'static mut [T]` still refuses. A view of an empty Vec or an empty range of an array views that owner. |
 | Slice/Vec helpers | starts_with borrows. copy_from_slice needs Copy and equal lengths, including array and Vec receivers. It and copy_within [never run a written Clone](../tests/conformance/bulk/copy_runs_no_clone.vva); repeat runs it for the first copy only, and fill for every slot but the last. ends_with and join also accept Vec. get_mut takes the same ranges as get. [`fill_with`, `pop_if`, `repeat`, `sort_by_cached_key` and `concat`](../tests/conformance/library_slice4/slice_owners.vva) follow Rust; sort_by_cached_key calls its key once per element, in order, and not at all below two elements. [`extract_if`](../tests/conformance/library_slice4/slice_extract.vva) is lazy and linear, and leaves unvisited elements in place. `trim_ascii`, `trim_ascii_start` and `trim_ascii_end` work on bytes. concat joins rows (Vec, array or slice) or text; join also puts one element between Vec rows. Predicate split retains empty groups at delimiters. clear/truncate destroy removed elements forward. `Vec::remove` transfers the indexed element, shifts the tail in order and traps if the index is out of bounds. Stable sort/sort_by_key, retain and remove use ordinary checked source. sort_by_key requires only an ordered key, and keeps equal-key elements in their input order. | Iterator's `eq` and a slice as the separator of `join` are absent. extract_if refuses elements that hold references. `into_boxed_slice` is absent, as `Box<[T]>` is. `select_nth_unstable`, `split_first_mut`, `split_last_mut` and `split_at_mut_checked` are absent: the checker refuses a call that returns two mutable views inside an Option, or the three views of select_nth_unstable. |
 | Arrays | `map` and [`std::array::from_fn`](../tests/conformance/library_slice4/array_map.vva) build an array in index order and move owners; `Default` needs a Default element and works at every length, also a const parameter (Rust stops at 32). Slice methods (to_vec, windows, chunks, sort family, binary_search, first/last, split_first/split_last, strip_prefix/strip_suffix, rotate_left/rotate_right, get with any usize range) apply to arrays directly. | Built through a Vec, so `map` allocates. |
-| Ordered maps/sets | BTreeMap uses an indexed AVL arena/free slots with logarithmic lookup/insertion/removal; BTreeSet reuses it. Both have [`retain`](../tests/conformance/retain/collections.vva). Sorted shared/owned iteration [from both ends](../tests/conformance/library_slice4/ordered_ends.vva), with `len` except on `range`, map keys/values/first_key_value/last_key_value/pop_first/pop_last/retain, `entry` (or_insert, or_insert_with, or_insert_with_key, [insert_entry](../tests/conformance/library_slice4/ordered_entry_keyed.vva), or_default, and_modify, occupied and vacant entries), [first_entry, last_entry and remove_entry](../tests/conformance/library_slice4/ordered_end_entries.vva), get_key_value, [append, split_off, extract_if, into_keys and into_values](../tests/conformance/library_slice4/ordered_bulk.vva), indexing and lookup by any Borrow form of the key (indexing panics when it is absent), `range` over any RangeBounds, including a pair of Bounds (an inverted range or equal excluded bounds panic, as in Rust), `range_mut` through its `for_each` and set first/last/pop_first/pop_last. Set `contains` and `remove` take any Borrow form of the value. [union, intersection, difference and symmetric_difference](../tests/conformance/library_slice3/ordered_set_operations.vva) are lazy, ascending views of both sets, which stay borrowed; is_subset, is_superset and is_disjoint compare whole sets. Clear/drop and partially consumed iterators destroy in key order; Clone/Default/equality ignore arena shape. | Entirely source algorithms over existing storage, not new trusted primitives. |
+| Ordered maps/sets | BTreeMap uses an indexed AVL arena/free slots with logarithmic lookup/insertion/removal; BTreeSet reuses it, and has [`get` and `replace`](../tests/conformance/std_collections/set_replace.vva). Both have [`retain`](../tests/conformance/retain/collections.vva). Sorted shared/owned iteration [from both ends](../tests/conformance/library_slice4/ordered_ends.vva), with `len` except on `range`, map keys/values/first_key_value/last_key_value/pop_first/pop_last/retain, `entry` (or_insert, or_insert_with, or_insert_with_key, [insert_entry](../tests/conformance/library_slice4/ordered_entry_keyed.vva), or_default, and_modify, occupied and vacant entries), [first_entry, last_entry and remove_entry](../tests/conformance/library_slice4/ordered_end_entries.vva), get_key_value, [append, split_off, extract_if, into_keys and into_values](../tests/conformance/library_slice4/ordered_bulk.vva), indexing and lookup by any Borrow form of the key (indexing panics when it is absent), `range` over any RangeBounds, including a pair of Bounds (an inverted range or equal excluded bounds panic, as in Rust), `range_mut` through its `for_each` and set first/last/pop_first/pop_last. Set `contains` and `remove` take any Borrow form of the value. [union, intersection, difference and symmetric_difference](../tests/conformance/library_slice3/ordered_set_operations.vva) are lazy, ascending views of both sets, which stay borrowed; is_subset, is_superset and is_disjoint compare whole sets. Clear/drop and partially consumed iterators destroy in key order; Clone/Default/equality ignore arena shape. | Entirely source algorithms over existing storage, not new trusted primitives. |
 | Generational arenas | `std::arena::Arena<T, Kind>::new()` mints a nonzero execution-local incarnation; Copy value handles retain the nominal Kind, incarnation, slot and generation. get/get_mut lend temporary checked views, remove moves the value, and each lookup/removal validates all three runtime coordinates; removal increments the generation or retires an exhausted slot. | Distinct Kind is rejected statically. Inferred [brands](#branded-arena-handles) refuse proven foreign uses with E_BRAND. A runtime mismatch returns None or false. IDs and handles are execution-local. Generic field privacy is source-checked. [Million-node specimen](../examples/object_graph/README.md). |
 
 For keys that compare equal, BTreeMap and BTreeSet [keep the last key](../tests/conformance/collection_ordering/equal_tree_keys.vva)
@@ -3117,7 +3148,8 @@ preserve the stored key. In both cases the map keeps the last value.
 `std::collections::BinaryHeap<T>` provides `new`, `len`, `is_empty`, `peek`,
 `clear`, `iter`, `into_vec`, `Default` and conditional `Clone`. `for` walks a heap
 and a shared borrow of one [in unspecified order](../tests/conformance/collection_ordering/heap_walk.vva). With `T: Ord`,
-`push`, `pop` and `retain` maintain a max-heap. Empty `peek`/`pop` return `None`;
+`push`, `pop` and `retain` maintain a max-heap, and `collect`, `from_iter`, `extend`
+and `From` of a Vec or an array [fill one](../tests/conformance/collection_ordering/heap_collected.vva). Empty `peek`/`pop` return `None`;
 `peek` borrows the actual owner. Equal elements have no stable pop order.
 `into_vec` transfers every value in unspecified heap order. Ordinary owning
 cleanup destroys the remaining values on normal scope exit or early return.
@@ -3178,11 +3210,14 @@ The operand of a constructor coerces to what the context asks for: `Some(&text)`
 `Option<&str>` [where one is declared](../tests/conformance/deref_coercion/constructor_context.vva), and a field
 of a tuple likewise. It converts [as any reference does](../tests/conformance/deref_coercion/constructor_targets.vva):
 through a type's own `Deref`, exclusively through `DerefMut`, or to a trait object.
-Vec, Box, String and Cow implement `Deref`. `DerefMut` adds `deref_mut`, implemented for
+Vec, Box, String, Cow and
+[references](../tests/conformance/trait_paths/reference_deref_bound.vva) implement `Deref`. `DerefMut` adds `deref_mut`, implemented for
 Vec and Box; String has no exclusive form because `&mut str` has no representation.
 A dot call [follows the chain](../tests/conformance/deref_methods), so a `Cow<str>` has the
 [`str` methods](../tests/conformance/std_cow/text_methods.vva) and a `Cow<[T]>` those of a slice.
-Assignment through unary `*` on a source `DerefMut` remains outside this surface.
+A place behind unary `*` that is written or borrowed exclusively, as in `*w += 2` and
+`(*w).n = 5`, [calls `deref_mut`](../tests/conformance/deref_methods/written.vva) after the
+incoming value is evaluated.
 
 `Cow::from(&value)` uses the inherent borrowed constructor. Ordinary
 `From<String>` and `From<Vec<T>>` implementations support owned
@@ -3225,7 +3260,7 @@ takes values, not references, and `extract_if` is missing.
 front/back push and pop, checked access, reserve/capacity, clear, truncate,
 append, [`insert` and `remove`](../tests/conformance/library_slice4/deque_edit.vva)
 at any position (moving the shorter side; `insert` panics past the length and
-`remove` returns None), `retain`/`retain_mut` (refused elements drop after the last call), `rotate_left`/`rotate_right` (panicking past the length), `Index<usize>`,
+`remove` returns None), `retain`/`retain_mut` (refused elements drop after the last call), `rotate_left`/`rotate_right` (panicking past the length), `Index<usize>`, `IndexMut<usize>`,
 shared, [exclusive](../tests/conformance/deque_items/iter_mut.vva) and owning iteration,
 [`extend` and `collect`](../tests/conformance/deque_items/extend_collect.vva), Clone, Default and
 conversion from Vec, also as `VecDeque::from(vec)`. `iter_mut` first moves a ring that
@@ -3361,7 +3396,7 @@ satisfy a Send requirement.
 | Payloads | Any sized owned value, including Vec, String, Box and nominal types with destructors. Each owned payload is moved out or destroyed once, including custom cleanup during replacement and cell destruction. | A cell cannot store a view, including `Cell<&T>` and a guard: `E_BORROW`. Store an owned value or an owner index. |
 | Guards in storage | Locals, parameters, results and view aggregates. | Guards are views, so `Vec<Ref<T>>` and `Box<RefMut<T>>` refuse with `E_BORROW`. Keep each guard in a local. |
 | Tail expressions | A temporary guard in a block's tail expression is released before the block's locals, so `cell.borrow().len()` may end a function that owns `cell`. | None. Rust before the 2024 edition refuses that form (E0597). |
-| Other cell forms | None. | `get_mut`, `swap`, `Ref::map`, `Ref::clone` and `Ref::leak` are not implemented. `UnsafeCell`, `OnceCell`, `LazyCell` and interior-mutable statics keep `E_CAPABILITY` or the static refusal. Unsized payloads refuse. |
+| Other cell forms | None. | `swap` exchanges two RefCells, or two Cells of a Copy type ([case](../tests/conformance/cells/swapped.vva)). `Cell::swap` without Copy, `get_mut`, `Cell::from_mut`, `Ref::map`, `Ref::clone` and `Ref::leak` are not implemented. `UnsafeCell`, `OnceCell`, `LazyCell` and interior-mutable statics keep `E_CAPABILITY` or the static refusal. Unsized payloads refuse. |
 
 Cases: [cells](../tests/conformance/cells/cell_values.vva),
 [aliasing writes](../tests/conformance/cells/cell_shared_alias.vva),
@@ -3526,7 +3561,7 @@ comparison bounds; key operations require `Eq + Hash` and a `BuildHasher`.
 | Entry | `entry`, `key`, `or_insert`, `or_insert_with`, `or_insert_with_key`, `insert_entry`, `or_default`, `and_modify`, and occupied/vacant access, insertion and removal. Vacant insertion moves the key once; lazy defaults run only for a vacant entry. `insert_entry` drops a replaced value and returns the [occupied entry](../tests/conformance/std_hashmap/entry_keyed.vva). |
 | Shared and owned iteration | Map `iter`, `keys`, `values`, owned `into_iter`, `into_keys` and `into_values`, shared `IntoIterator`, and `drain`; sets provide corresponding key iterators. Shared, owned and drain iterators expose their remaining length through `ExactSizeIterator`. Dropping a drain or owning iterator drops its remaining entries. |
 | Collection traits | `FromIterator`, `Extend`, `Clone`, `PartialEq`, `Eq`, and `Debug`. Equality compares membership and values independently of insertion order. Both types accept `collect` and `from_iter`. |
-| Set operations | `insert`, `contains`, `get`, `remove`, `take`, `retain`, `union`, `intersection`, `difference`, `symmetric_difference`, `is_disjoint`, `is_subset`, and `is_superset`. |
+| Set operations | `insert`, [`replace`](../tests/conformance/std_collections/set_replace.vva), `contains`, `get`, `remove`, `take`, `retain`, `union`, `intersection`, `difference`, `symmetric_difference`, `is_disjoint`, `is_subset`, and `is_superset`. |
 
 Iteration follows insertion order, including after growth and compaction.
 This insertion order is an valvalia extension; Rust leaves hash iteration
@@ -3577,7 +3612,7 @@ states the type of the operand ([case](../tests/conformance/map_loops/qualified.
 `IterMut` does not implement `Iterator` or `IntoIterator`, so a function that takes
 an `IntoIterator` refuses `&mut map`, and adapters such as
 `enumerate` refuse `iter_mut`: use `for`, `while let` or their consuming `for_each`
-method. HashMap's `for_each` takes separate key and value arguments.
+methods.
 [Cases](../tests/conformance/map_loops/). Explicit
 entry and `IterMut` type annotations include the builder parameter;
 the existing lifetime-bearing default-type-parameter boundary remains.
@@ -3605,7 +3640,7 @@ when that default applies, lowering requires a receiver or key annotation rather
 than choosing an implementation from the sequence default. Other missing
 Index implementations name the receiver in the refusal. Range syntax keeps the
 existing built-in view rules; nominal range indexing remains unsupported.
-`IndexMut` is not provided; use `get_mut` or an entry method. No hash-table
+As in Rust, no map implements `IndexMut`; use `get_mut` or an entry method. No hash-table
 operation adds checker authority.
 
 ### Borrowed formatting arguments
@@ -3829,6 +3864,9 @@ itself; [one that is](../tests/conformance/library_slice4/reference_conversion_o
 `rposition`, `std::iter::once` and `std::iter::repeat` follow Rust. `step_by(0)`
 traps. [Cases](../tests/conformance/library_slice3/adapters.vva)
 
+The shared iterator of a slice, an array or a Vec gives [what is left](../tests/conformance/library_slice6/iter_as_slice.vva)
+with `as_slice`. An owning iterator does not store its items as one slice and has no such method.
+
 `Iterator::size_hint` is a provided method that returns `(0, None)`. Library
 iterators and adapters give Rust's bounds, and a program's own `size_hint` passes
 through adapters. `flatten` and `flat_map` [know](../tests/conformance/library_slice6/flatten_hints.vva)
@@ -3844,6 +3882,8 @@ the source untouched.
 The items that `nth_back` skips in a Vec, an array or a VecDeque
 [are dropped](../tests/conformance/library_slice4/skipped_from_back.vva) from the front to the back.
 `take(n)` drops [in Rust's order](../tests/conformance/library_slice4/reverse_take_order.vva) as well.
+After `peek`, `last`, `count` and `nth`
+[drop](../tests/conformance/library_slice4/peeked_drop_order.vva) the item already looked at after those behind it.
 `is_sorted`, `is_sorted_by` and `is_sorted_by_key` work on iterators, slices, Vec
 and arrays; a pair without an order, such as NaN, is not sorted.
 [Cases](../tests/conformance/library_slice4/iterator_bounds.vva)

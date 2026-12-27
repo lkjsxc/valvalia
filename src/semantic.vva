@@ -1207,6 +1207,9 @@ fn catalog_mode(program: &a::Program, inputs: &[(String, Vec<u8>)], checked: &cr
             if let a::Type::Path(path) = &node.kind {
                 let file = &files[node.span.file];
                 let Some(owner) = owners.get(&file.path, node.span.start, node.span.end) else { continue; };
+                // A field's `Self` was resolved to its declaration and parameters. The source names none of them.
+                if path.name != "Self" && file.tokens.get(token_at(&file.tokens, node.span.start))
+                    .is_some_and(|token| token.span.start == node.span.start && token.span.end == node.span.end && token.text == "Self") { continue; }
                 if has_constant_parameters && parameters.declared(node.span, &path.name) {
                     constant_reference(&mut result, &files, &owner, &path.name, node.span);
                     continue;

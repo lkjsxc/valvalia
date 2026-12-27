@@ -10,7 +10,7 @@ pub fn probe() -> i64 {
           *entry.get_mut() += key;
       }
     }
-    map.iter_mut().for_each(|key, value| *value += *key);
+    map.iter_mut().for_each(|(key, value)| *value += *key);
     map.retain(|key, value| { *value += 1; *key != 99 });
     *map.get(&1i64).unwrap() + *map.get(&2i64).unwrap() + 15
 }

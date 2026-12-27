@@ -1,0 +1,7 @@
+// expect: reject E_OBLIGATION
+// Two variants are left, and one of them holds a ticket.
+linear struct Ticket { count: Box<usize> }
+impl Ticket { fn settle(self) -> usize { let count = self.count; *count } }
+enum Slot { Free, Taken(Ticket), Shut(Ticket) }
+fn held(slot: Slot) -> usize { if let Slot::Taken(ticket) = slot { ticket.settle() } else { 2 } }
+pub fn probe() -> i64 { held(Slot::Free) as i64 }

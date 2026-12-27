@@ -26,6 +26,14 @@ pub trait Iterator {
         }
         passed
     }
+    // `nth` and `count`. An adapter passes the whole call on where Rust's does,
+    // since a Peekable then drops the item it holds after those behind it.
+    fn __valvalia_nth(&mut self, index: usize) -> Option<Self::Item> {
+        // Also for 0: the end of take(0) that rev puts first uses up the source.
+        if self.__valvalia_advance(index) < index { return None; }
+        self.next()
+    }
+    fn __valvalia_count(&mut self) -> usize { self.__valvalia_advance(usize::MAX) }
     /// The last remaining item. The iterator is not used afterwards.
     fn __valvalia_last(&mut self) -> Option<Self::Item> {
         let mut last = self.next()?;
@@ -43,6 +51,7 @@ impl<I: Iterator> Iterator for &mut I {
     fn next(&mut self) -> Option<I::Item> { (**self).next() }
     fn size_hint(&self) -> (usize, Option<usize>) { (**self).size_hint() }
     fn __valvalia_advance(&mut self, count: usize) -> usize { (**self).__valvalia_advance(count) }
+    fn __valvalia_nth(&mut self, index: usize) -> Option<I::Item> { (**self).__valvalia_nth(index) }
     fn __valvalia_last(&mut self) -> Option<I::Item> {
         let mut last = (**self).next()?;
         while let Some(value) = (**self).next() { last = value; }
@@ -151,6 +160,7 @@ impl<I: Iterator> Iterator for Box<I> {
     fn next(&mut self) -> Option<I::Item> { (**self).next() }
     fn size_hint(&self) -> (usize, Option<usize>) { (**self).size_hint() }
     fn __valvalia_advance(&mut self, count: usize) -> usize { (**self).__valvalia_advance(count) }
+    fn __valvalia_nth(&mut self, index: usize) -> Option<I::Item> { (**self).__valvalia_nth(index) }
     fn __valvalia_last(&mut self) -> Option<I::Item> { (**self).__valvalia_last() }
 }
 impl<I: DoubleEndedIterator> DoubleEndedIterator for Box<I> {
@@ -172,6 +182,10 @@ pub fn __valvalia_next<I: Iterator>(iterator: &mut I) -> Option<I::Item> {
     iterator.next()
 }
 
+impl<'a, T> Iter<'a, T> {
+    /// The items that are left.
+    pub fn as_slice(&self) -> &'a [T] { &self.items[self.index..self.end] }
+}
 // A cursor copies its position; the elements stay shared.
 impl<'a, T> Clone for Iter<'a, T> {
     fn clone(&self) -> Self { Iter { items: self.items, index: self.index, end: self.end } }
@@ -309,6 +323,13 @@ impl<I: Iterator> Iterator for Enumerate<I> {
         self.index += passed;
         passed
     }
+    fn __valvalia_nth(&mut self, index: usize) -> Option<Self::Item> {
+        let value = self.iterator.__valvalia_nth(index)?;
+        let place = self.index + index;
+        self.index = place + 1;
+        Some((place, value))
+    }
+    fn __valvalia_count(&mut self) -> usize { self.iterator.__valvalia_count() }
 }
 
 #[derive(Clone)]
@@ -338,6 +359,16 @@ impl<I: Iterator> Iterator for Take<I> {
         self.remaining -= if passed < wanted { passed + 1 } else { passed };
         passed
     }
+    fn __valvalia_nth(&mut self, index: usize) -> Option<Self::Item> {
+        let rest = self.remaining;
+        if index < rest {
+            self.remaining = rest - index - 1;
+            return self.iterator.__valvalia_nth(index);
+        }
+        self.remaining = 0;
+        if rest > 0 { drop(self.iterator.__valvalia_nth(rest - 1)); }
+        None
+    }
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.remaining == 0 { return exact(0); }
         let (lower, upper) = self.iterator.size_hint();
@@ -362,15 +393,27 @@ impl<I: Iterator> Skip<I> {
     fn __valvalia_start(&mut self) -> bool {
         let skipped = self.remaining;
         self.remaining = 0;
-        skipped == 0 || self.iterator.__valvalia_advance(skipped) == skipped
+        skipped == 0 || self.iterator.__valvalia_nth(skipped - 1).is_some()
     }
 }
 impl<I: Iterator> Iterator for Skip<I> {
     type Item = I::Item;
     fn __valvalia_indexed() -> bool { I::__valvalia_indexed() }
     fn next(&mut self) -> Option<Self::Item> {
-        if self.remaining > 0 && !self.__valvalia_start() { return None; }
-        self.iterator.next()
+        if self.remaining == 0 { return self.iterator.next(); }
+        let skipped = self.remaining;
+        self.remaining = 0;
+        self.iterator.__valvalia_nth(skipped)
+    }
+    fn __valvalia_nth(&mut self, index: usize) -> Option<Self::Item> {
+        let index = match self.remaining.checked_add(index) {
+            Some(whole) => { self.remaining = 0; whole }
+            None => { if !self.__valvalia_start() { return None; } index }
+        };
+        self.iterator.__valvalia_nth(index)
+    }
+    fn __valvalia_count(&mut self) -> usize {
+        if self.__valvalia_start() { self.iterator.__valvalia_count() } else { 0 }
     }
     fn __valvalia_advance(&mut self, count: usize) -> usize {
         if count == 0 || !self.__valvalia_start() { return 0; }
@@ -443,6 +486,30 @@ impl<T, I: Iterator<Item = T>, J: Iterator<Item = T>> Iterator for Chain<I, J> {
         let left = match &self.left { Some(left) => left.size_hint(), None => exact(0) };
         let right = match &self.right { Some(right) => right.size_hint(), None => exact(0) };
         add_hints(left, right)
+    }
+    fn __valvalia_nth(&mut self, index: usize) -> Option<T> {
+        let mut index = index;
+        if let Some(left) = &mut self.left {
+            let passed = left.__valvalia_advance(index);
+            index -= passed;
+            if index == 0 {
+                if let Some(value) = left.next() { return Some(value); }
+            }
+        }
+        self.left = None;
+        match &mut self.right { Some(right) => right.__valvalia_nth(index), None => None }
+    }
+    fn __valvalia_count(&mut self) -> usize {
+        let left = match &mut self.left { Some(left) => left.__valvalia_count(), None => 0 };
+        self.left = None;
+        left + match &mut self.right { Some(right) => right.__valvalia_count(), None => 0 }
+    }
+    // The left side's last item is kept until the right side has ended.
+    fn __valvalia_last(&mut self) -> Option<T> {
+        let left = match &mut self.left { Some(left) => left.__valvalia_last(), None => None };
+        self.left = None;
+        let right = match &mut self.right { Some(right) => right.__valvalia_last(), None => None };
+        if right.is_some() { right } else { left }
     }
 }
 
@@ -651,11 +718,7 @@ impl<I: Iterator> IteratorExt<I> for I {
         assert!(step != 0);
         StepBy { iterator: self, gap: step - 1, started: false }
     }
-    fn nth(&mut self, index: usize) -> Option<I::Item> {
-        // Also for 0: the end of take(0) that rev puts first uses up the source.
-        if self.__valvalia_advance(index) < index { return None; }
-        self.next()
-    }
+    fn nth(&mut self, index: usize) -> Option<I::Item> { self.__valvalia_nth(index) }
     fn last(self) -> Option<I::Item> {
         let mut iterator = self;
         iterator.__valvalia_last()
@@ -1104,6 +1167,16 @@ impl<T, I: Iterator<Item = T>> PeekableState<I, T> {
             _ => None,
         }
     }
+    /// The same with exclusive access; `next` then gives the changed item.
+    pub fn peek_mut<'a>(&'a mut self) -> Option<&'a mut T> {
+        if self.peeked.is_none() {
+            self.peeked = Some(self.iterator.next());
+        }
+        match &mut self.peeked {
+            Some(Some(value)) => Some(value),
+            _ => None,
+        }
+    }
     /// Consume the next item only when it satisfies the predicate.
     pub fn next_if<F: FnOnce(&T) -> bool>(&mut self, predicate: F) -> Option<T> {
         let accept = match self.peek() {
@@ -1130,6 +1203,40 @@ impl<T, I: Iterator<Item = T>> Iterator for PeekableState<I, T> {
             Some(None) => exact(0),
             Some(Some(_)) => add_hints(exact(1), self.iterator.size_hint()),
             None => self.iterator.size_hint(),
+        }
+    }
+    // As in Rust, the item already looked at is dropped after those behind it.
+    fn __valvalia_nth(&mut self, index: usize) -> Option<T> {
+        match self.peeked.take() {
+            Some(None) => None,
+            Some(Some(first)) => {
+                if index == 0 { return Some(first); }
+                let found = self.iterator.__valvalia_nth(index - 1);
+                drop(first);
+                found
+            }
+            None => self.iterator.__valvalia_nth(index),
+        }
+    }
+    fn __valvalia_count(&mut self) -> usize {
+        match self.peeked.take() {
+            Some(None) => 0,
+            Some(Some(first)) => {
+                let rest = self.iterator.__valvalia_count();
+                drop(first);
+                rest + 1
+            }
+            None => self.iterator.__valvalia_count(),
+        }
+    }
+    fn __valvalia_last(&mut self) -> Option<T> {
+        match self.peeked.take() {
+            Some(None) => None,
+            Some(Some(first)) => match self.iterator.__valvalia_last() {
+                Some(value) => { drop(first); Some(value) }
+                None => Some(first),
+            },
+            None => self.iterator.__valvalia_last(),
         }
     }
 }
@@ -1184,9 +1291,8 @@ impl<I> StepBy<I> {
 impl<I: Iterator> Iterator for StepBy<I> {
     type Item = I::Item;
     fn next(&mut self) -> Option<I::Item> {
-        let skipped = if self.started { self.gap } else { 0 };
+        if self.started { return self.iterator.__valvalia_nth(self.gap); }
         self.started = true;
-        if skipped > 0 && self.iterator.__valvalia_advance(skipped) < skipped { return None; }
         self.iterator.next()
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -1215,6 +1321,20 @@ impl<I: Iterator> Iterator for Fuse<I> {
         }
         self.iterator = None;
         None
+    }
+    fn __valvalia_nth(&mut self, index: usize) -> Option<I::Item> {
+        if let Some(iterator) = &mut self.iterator {
+            if let Some(value) = iterator.__valvalia_nth(index) { return Some(value); }
+            if __valvalia_fused::<I>() { return None; }
+        }
+        self.iterator = None;
+        None
+    }
+    fn __valvalia_count(&mut self) -> usize {
+        match &mut self.iterator { Some(iterator) => iterator.__valvalia_count(), None => 0 }
+    }
+    fn __valvalia_last(&mut self) -> Option<I::Item> {
+        match &mut self.iterator { Some(iterator) => iterator.__valvalia_last(), None => None }
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         match &self.iterator { Some(iterator) => iterator.size_hint(), None => exact(0) }
@@ -1298,7 +1418,7 @@ impl<I: ExactSizeIterator, F: FnMut(&I::Item)> ExactSizeIterator for Inspect<I, 
 
 /// Consume every item in order, dropping each before requesting the next.
 pub fn count<I: Iterator>(mut iterator: I) -> usize {
-    iterator.__valvalia_advance(usize::MAX)
+    iterator.__valvalia_count()
 }
 
 /// Collect into Vec when no other destination is requested.
@@ -1647,6 +1767,7 @@ impl<I: Iterator + DoubleEndedIterator> DoubleEndedIterator for Rev<I> {
 pub trait DoubleEndedIteratorExt<I: DoubleEndedIterator> {
     fn rev(self) -> Rev<I>;
     fn rfold<B, F: FnMut(B, I::Item) -> B>(self, initial: B, function: F) -> B;
+    fn try_rfold<B, R: Try<Output = B>, F: FnMut(B, I::Item) -> R>(&mut self, initial: B, function: F) -> R;
     fn rfind<F: FnMut(&I::Item) -> bool>(&mut self, predicate: F) -> Option<I::Item>;
     fn rposition<F: FnMut(I::Item) -> bool>(&mut self, predicate: F) -> Option<usize> where I: ExactSizeIterator;
     fn nth_back(&mut self, index: usize) -> Option<I::Item>;
@@ -1659,6 +1780,17 @@ impl<I: DoubleEndedIterator> DoubleEndedIteratorExt<I> for I {
         let mut accumulator = initial;
         while let Some(value) = iterator.next_back() { accumulator = function(accumulator, value); }
         accumulator
+    }
+    fn try_rfold<B, R: Try<Output = B>, F: FnMut(B, I::Item) -> R>(&mut self, initial: B, function: F) -> R {
+        let mut function = function;
+        let mut accumulator = initial;
+        while let Some(value) = self.next_back() {
+            match function(accumulator, value).branch() {
+                Result::Ok(next) => accumulator = next,
+                Result::Err(stopped) => return stopped,
+            }
+        }
+        R::from_output(accumulator)
     }
     fn rfind<F: FnMut(&I::Item) -> bool>(&mut self, predicate: F) -> Option<I::Item> {
         let mut predicate = predicate;

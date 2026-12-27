@@ -1,0 +1,5 @@
+// expect: trap R0005 4
+// witness: {}
+pub fn main(_world: World) {
+    debug_assert!(1 + 1 == 3);
+}

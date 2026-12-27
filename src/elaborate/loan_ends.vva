@@ -3,7 +3,7 @@
 //! forward to place the drops. Lowering has already settled names, macros and
 //! evaluation order. This decides only where optional drops go: the IR check
 //! still judges every drop and every access.
-use super::{array_drop_order, borrow_cleanup::Dependencies, ir, live_indices, Builder, Facts, Result};
+use super::{array_drop_order, borrow_cleanup::{exclusive_part, Dependencies, Flow}, ir, live_indices, Builder, Facts, Result};
 use ir::Op;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -644,6 +644,63 @@ impl Placer<'_> {
     }
 }
 
+/// All storage that a local can point into, directly or through other locals.
+fn reached(local: usize, parents: &BTreeMap<usize, Vec<usize>>) -> BTreeSet<usize> {
+    let mut found = BTreeSet::new();
+    let mut pending = vec![local];
+    while let Some(local) = pending.pop() {
+        let Some(next) = parents.get(&local) else { continue; };
+        for parent in next { if found.insert(*parent) { pending.push(*parent); } }
+    }
+    found
+}
+
+/// The next drop of a scope's end. A silent local waits for each one that can
+/// point into it, unless both point into each other. It waits for a destructor
+/// only when that value was declared later, as in Rust. No other drop waits,
+/// so destructors keep their order.
+fn next_drop(waiting: &[(usize, BTreeSet<usize>)], kinds: &[u8]) -> usize {
+    for (index, (local, own)) in waiting.iter().enumerate() {
+        let held = kinds[*local] == WHOLE && waiting.iter().any(|(other, reached): &(usize, BTreeSet<usize>)|
+            reached.contains(local) && !own.contains(other) && (kinds[*other] == WHOLE || other > local));
+        if !held { return index; }
+    }
+    0usize
+}
+
+/// Lowering orders the drops at the end of a scope by what it has seen up to
+/// there. An earlier turn of a loop can have stored a reference that only later
+/// code makes, so the whole body decides again.
+fn order_drops(body: &mut Vec<ir::Instruction>, kinds: &[u8], parents: &BTreeMap<usize, Vec<usize>>) {
+    let mut at = 0usize;
+    while at < body.len() {
+        let start = at;
+        let mut silent = false;
+        let mut points = false;
+        while at < body.len() {
+            let Some(local) = whole_drop(&body[at].op) else { break; };
+            silent |= kinds[local] == WHOLE;
+            points |= parents.contains_key(&local);
+            at += 1usize;
+        }
+        if at - start > 1usize && silent && points {
+            let mut waiting = Vec::new();
+            let mut drops = Vec::new();
+            for instruction in &body[start..at] {
+                let local = whole_drop(&instruction.op).unwrap();
+                waiting.push((local, reached(local, parents)));
+                drops.push(instruction.clone());
+            }
+            for slot in start..at {
+                let index = next_drop(&waiting, kinds);
+                waiting.remove(index);
+                body[slot] = drops.remove(index);
+            }
+        }
+        if at == start { at += 1usize; }
+    }
+}
+
 /// An open `if` or loop, with the locals that may be empty on the paths that wait for it.
 struct Emptied {
     open: usize,
@@ -800,6 +857,9 @@ impl Builder<'_, '_> {
         let mut assigned = Facts::new(count);
         for instruction in &self.function.body {
             if let Some(local) = defined(&instruction.op) { assigned.set(local, true); }
+            if let Op::Read { place, moving: true, .. } = &instruction.op {
+                if place.projections.is_empty() { assigned.set(place.local, true); }
+            }
         }
         let mut known: BTreeMap<usize, u8> = BTreeMap::new();
         let mut kinds = vec![0u8; count];
@@ -808,7 +868,8 @@ impl Builder<'_, '_> {
         let mut any = false;
         for local in 0usize..count {
             // A parameter's own referent has no other name here, so its loan
-            // can only matter after the program gives it another value.
+            // can only matter after the program gives it another value or moves
+            // it to another name, which one arm of an `if` can do alone.
             if self.capture_locals.contains(&local) || !assigned.at(local) { continue; }
             let ty = self.ty(local);
             let seen = known.get(&ty).copied();
@@ -837,6 +898,8 @@ impl Builder<'_, '_> {
         }
         if !any { return Ok(()); }
         let (mut parents, written) = self.storage_parents(&kinds);
+        // The drop of a tuple drops its references too, so the order reads what the whole tuple points into.
+        order_drops(&mut self.function.body, &kinds, &parents);
         self.part_parents(&kinds, &parts, &captures, &mut parents);
         let mut tracked = Facts::new(kinds.len());
         for local in 0usize..kinds.len() {
@@ -921,6 +984,7 @@ impl Builder<'_, '_> {
             }
         }
         self.narrowed = BTreeMap::new();
+        self.exclusive = None;
         meets
     }
 
@@ -949,19 +1013,27 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// Follow the flows, in any order, until they add nothing.
+    fn close_flows(&mut self, flows: &[Flow]) {
+        self.carriers = BTreeMap::new();
+        self.dependents = BTreeMap::new();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for flow in flows { if self.add_flow(flow) { changed = true; } }
+        }
+    }
+
     /// Which silent locals each local can point into, over the whole body. An
     /// order-free union can only keep a loan longer than one path needs. Also the
     /// locals that some operation writes through a path.
     fn storage_parents(&mut self, kinds: &[u8]) -> (BTreeMap<usize, Vec<usize>>, BTreeSet<usize>) {
-        self.carriers = BTreeMap::new();
-        self.dependents = BTreeMap::new();
         let mut flows = Vec::new();
         for instruction in &self.function.body { flows.append(&mut self.flows(&instruction.op)); }
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for flow in &flows { if self.add_flow(flow) { changed = true; } }
-        }
+        self.exclusive = None;
+        self.close_flows(&exclusive_part(&flows));
+        self.exclusive = Some(self.carriers.clone());
+        self.close_flows(&flows);
         let mut parents = BTreeMap::new();
         for (local, all) in &self.carriers {
             let mut silent = Vec::new();

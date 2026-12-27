@@ -5,6 +5,7 @@
 use super::{Builder, Result, a, err, ir};
 use std::collections::BTreeMap;
 use super::generic_check::{BuiltinMethod, MethodSelection, MethodTarget};
+use super::deref_methods::{LIMIT, endless};
 use super::primitive_methods::{Receiver, adapted_rank};
 
 /// `as_ref` and `as_mut` borrow the contents of a box, whatever they are.
@@ -40,13 +41,20 @@ impl super::Compiler<'_> {
         let inner = self.pointee(ty)?;
         let boxed = matches!(self.types[ty].kind, ir::TypeKind::Box { .. });
         if !boxed && !matches!(self.types[ty].kind, ir::TypeKind::Ref { .. }) { return Some(inner); }
+        if self.indexes_itself(ty, !boxed) { None } else { Some(inner) }
+    }
+
+    /// Whether an implementation of Index is for this very type, one that the
+    /// program wrote if `authored`. The candidates of a type include every
+    /// implementation for a slice, an array or a parameter.
+    fn indexes_itself(&mut self, ty: usize, authored: bool) -> bool {
         let span = a::Span::default();
         let Ok((_, owner)) = super::numeric_operators::declaration(self.source, &self.names,
-            super::numeric_operators::Operator::Index, span) else { return Some(inner); };
+            super::numeric_operators::Operator::Index, span) else { return false; };
         let candidates = self.implementations.candidates(&self.types, &self.applications, ty,
             &crate::generics::TraitIdentity::Declared(owner));
         for index in candidates {
-            if !boxed && !super::reference_methods::authored(self.source, index) { continue; }
+            if authored && !super::reference_methods::authored(self.source, index) { continue; }
             let target = self.source.impls[index].target;
             let mut substitutions = BTreeMap::new();
             if !self.infer_type_bindings(target, ty, &mut substitutions).unwrap_or(false) { continue; }
@@ -57,15 +65,60 @@ impl super::Compiler<'_> {
             let Some(bound) = self.source.impls[index].trait_ty else { continue; };
             let a::Type::Path(path) = self.source.types[bound].kind.clone() else { continue; };
             match self.trait_identity(ty, &path, &substitutions, span) {
-                Ok(identity) => if self.satisfies_identity(ty, &identity) { return None; },
-                Err(_) => return None,
+                Ok(identity) => if self.satisfies_identity(ty, &identity) { return true; },
+                Err(_) => return true,
             }
         }
-        Some(inner)
+        false
+    }
+
+    /// What `deref` reaches from a type that has no index of its own. An
+    /// implementation of Index for the type ends the search, as in Rust. A
+    /// String is a source of text ranges itself.
+    fn indexed_target(&mut self, ty: usize, range: bool, span: a::Span) -> Result<Option<usize>> {
+        if !matches!(self.types[ty].kind, ir::TypeKind::Struct { .. } | ir::TypeKind::Enum { .. })
+            || self.contracts.as_ref().is_some_and(|contracts| contracts.rigid.contains_key(&ty)) { return Ok(None); }
+        if !range && self.indexes_itself(ty, false) { return Ok(None); }
+        self.called_target(ty, span)
     }
 }
 
 impl Builder<'_, '_> {
+    fn below(&mut self, ty: usize, range: bool) -> Option<usize> {
+        if range { self.compiler.pointee(ty) } else { self.compiler.indexed_pointee(ty) }
+    }
+
+    /// The type that an index of `ty` applies to, after every call of `deref`.
+    pub(super) fn indexed_type(&mut self, mut ty: usize, range: bool, span: a::Span) -> Result<usize> {
+        let first = ty;
+        for _ in 0usize..LIMIT {
+            if self.library_string(ty, span) { return Ok(ty); }
+            let Some(target) = self.compiler.indexed_target(ty, range, span)? else { return Ok(ty); };
+            ty = target;
+            while let Some(inner) = self.below(ty, range) { ty = inner; }
+        }
+        Err(endless(&self.compiler.display_type(first), span))
+    }
+
+    /// Call `deref` until the place can be indexed. The calls become
+    /// `deref_mut` when the element is written.
+    pub(super) fn indexed_place(&mut self, mut place: ir::Place, mut ty: usize, range: bool, mutable: bool,
+        span: a::Span) -> Result<(ir::Place, usize)> {
+        let last = self.indexed_type(ty, range, span)?;
+        if last == ty { return Ok((place, ty)); }
+        while ty != last {
+            place = self.called_place(place, span)?;
+            ty = super::place_type(&self.compiler.types, self.function, &place)
+                .ok_or_else(|| err(span, "E_TYPE", "invalid index base"))?;
+            while let Some(inner) = self.below(ty, range) {
+                place.projections.push(ir::Projection::Deref);
+                ty = inner;
+            }
+        }
+        if mutable { self.promote_range_place(&place, span)?; }
+        Ok((place, ty))
+    }
+
     /// How many dereferences an index expression takes from `from`, and the
     /// type it applies to. A generic definition makes this choice from its
     /// declared bounds, and every instance repeats it.

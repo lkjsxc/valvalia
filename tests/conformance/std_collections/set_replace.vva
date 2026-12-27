@@ -1,0 +1,28 @@
+// expect: value 42
+// witness: {}
+// replace keeps the new one of two equal values, where insert keeps the old one.
+use std::cmp::Ordering;
+use std::collections::{BTreeSet, HashSet};
+use std::hash::{Hash, Hasher};
+struct Entry { id: usize, note: String }
+impl PartialEq for Entry { fn eq(&self, other: &Self) -> bool { self.id == other.id } }
+impl Eq for Entry {}
+impl Hash for Entry { fn hash<H: Hasher>(&self, state: &mut H) { self.id.hash(state); } }
+impl PartialOrd for Entry { fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) } }
+impl Ord for Entry { fn cmp(&self, other: &Self) -> Ordering { self.id.cmp(&other.id) } }
+fn entry(id: usize, note: &str) -> Entry { Entry { id, note: note.to_string() } }
+
+pub fn probe() -> i64 {
+    let mut hashed: HashSet<Entry> = HashSet::new();
+    let mut ordered: BTreeSet<Entry> = BTreeSet::new();
+    assert!(hashed.replace(entry(3, "a")).is_none() && ordered.replace(entry(3, "a")).is_none());
+    assert!(!hashed.insert(entry(3, "bb")) && !ordered.insert(entry(3, "bb")));
+    let first = hashed.replace(entry(3, "ccc")).unwrap();
+    let second = ordered.replace(entry(3, "ccc")).unwrap();
+    assert!(first.note == "a" && second.note == "a" && hashed.len() == 1 && ordered.len() == 1);
+    let key = entry(3, "");
+    assert!(hashed.get(&key).unwrap().note == "ccc" && ordered.get(&key).unwrap().note == "ccc");
+    let names: BTreeSet<String> = ["x".to_string(), "yy".to_string()].into_iter().collect();
+    assert!(names.get("yy").map(|name| name.len()) == Some(2) && names.get("z").is_none());
+    42
+}

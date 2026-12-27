@@ -13,7 +13,8 @@ fn order(library: bool) -> Order {
 enum IndexPlan { Call(Option<numeric_operators::RegionalIndex>), Field(usize), Project(Order) }
 pub(super) sealed struct IndexChoice<'e, 'a, 'b> {
     builder: &'e mut Builder<'a, 'b>,
-    plan: IndexPlan, base: ir::Place, ty: usize, index: a::ExprId, span: a::Span,
+    plan: IndexPlan, base: ir::Place, ty: usize, span: a::Span,
+    expression: a::ExprId, index: a::ExprId, mutable: bool,
 }
 enum PreparedBase {
     Call(usize, usize, Option<usize>),
@@ -21,12 +22,14 @@ enum PreparedBase {
     Field(ir::Place),
     Project(ir::Place, Vec<usize>),
 }
-struct IndexInput { base: PreparedBase, index: a::ExprId, span: a::Span }
+struct IndexInput {
+    base: PreparedBase, expression: a::ExprId, index: a::ExprId, mutable: bool, span: a::Span,
+}
 pub(super) linear struct PreparedIndex { input: Result<IndexInput> }
 
 impl<'e, 'a, 'b> IndexChoice<'e, 'a, 'b> {
     pub(super) fn select(b: &'e mut Builder<'a, 'b>, id: usize, ty: usize, base: ir::Place,
-                         index: usize, borrowing: bool, span: a::Span) -> Result<IndexChoice<'e, 'a, 'b>> {
+                         index: usize, mutable: bool, borrowing: bool, span: a::Span) -> Result<IndexChoice<'e, 'a, 'b>> {
         let plan = if b.compiler.applications.contains_key(&ty)
             || !matches!(b.compiler.types[ty].kind, ir::TypeKind::Vec { .. }
                 | ir::TypeKind::Slice { .. } | ir::TypeKind::Array { .. }) {
@@ -49,7 +52,7 @@ impl<'e, 'a, 'b> IndexChoice<'e, 'a, 'b> {
         } else {
             IndexPlan::Project(order(b.indexed_by_call(&base, ty)))
         };
-        Ok(IndexChoice { builder: b, plan, base, ty, index, span })
+        Ok(IndexChoice { builder: b, plan, base, ty, span, expression: id, index, mutable })
     }
 
     pub(super) fn prepare(self) -> PreparedIndex {
@@ -60,10 +63,15 @@ impl<'e, 'a, 'b> IndexChoice<'e, 'a, 'b> {
         let b = self.builder;
         let span = self.span;
         let ty = self.ty;
+        let expression = self.expression;
         let index = self.index;
+        let mutable = self.mutable;
         let mut place = self.base;
         let base = match self.plan {
             IndexPlan::Call(Some(method)) => PreparedBase::Regional(place, method),
+            // Reserve the shared receiver before evaluating the key. A written
+            // place turns the call into one of index_mut, whose receiver is
+            // exclusive from here.
             IndexPlan::Call(None) => {
                 let input = b.borrow(place, false, span.line)?.0;
                 let map = b.compiler.names.library_type("hash_map", "HashMap", span).ok()
@@ -103,8 +111,17 @@ impl<'e, 'a, 'b> IndexChoice<'e, 'a, 'b> {
                 PreparedBase::Project(base, held)
             }
         };
-        Ok(IndexInput { base, index, span })
+        Ok(IndexInput { base, expression, index, mutable, span })
     }
+}
+
+/// The place behind a finished call of `index`. The call stays open to become
+/// one of `index_mut`, at once for a written place.
+fn called(b: &mut Builder<'_, '_>, output: usize, expression: a::ExprId, mutable: bool, span: a::Span) -> Result<ir::Place> {
+    b.keep_index_call(output, expression);
+    let place = ir::Place { local: output, projections: vec![ir::Projection::Deref] };
+    if mutable { b.promote_range_place(&place, span)?; }
+    Ok(place)
 }
 
 impl PreparedIndex {
@@ -118,15 +135,15 @@ impl PreparedIndex {
             PreparedBase::Field(place) => Ok(place),
             PreparedBase::Regional(place, method) => {
                 let output = method.call(b, &place, index, span)?;
-                Ok(ir::Place { local: output, projections: vec![ir::Projection::Deref] })
+                called(b, output, input.expression, input.mutable, span)
             }
-            PreparedBase::Call(input, ty, expected) => {
+            PreparedBase::Call(receiver, ty, expected) => {
                 let (argument, argument_type) = b.expr(index, expected)?;
-                let function = b.compiler.index_instance(ty, argument_type, span)?;
+                let function = b.compiler.index_instance(ty, argument_type, false, span)?;
                 let result = b.compiler.functions[function].result;
                 let output = b.temp(result);
-                b.emit(ir::Op::Call { dst: output, function, args: vec![input, argument] }, span.line);
-                Ok(ir::Place { local: output, projections: vec![ir::Projection::Deref] })
+                b.emit(ir::Op::Call { dst: output, function, args: vec![receiver, argument] }, span.line);
+                called(b, output, input.expression, input.mutable, span)
             }
             PreparedBase::Project(mut base, held) => {
                 let position = b.expr(index, Some(ir::U64))?.0;

@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0597"}
+use std::ops::{Index, IndexMut};
+struct Shelf(Vec<usize>);
+impl Index<&'static usize> for Shelf { type Output = usize; fn index(&self, key: &'static usize) -> &usize { &self.0[*key] } }
+impl IndexMut<&'static usize> for Shelf { fn index_mut(&mut self, key: &'static usize) -> &mut usize { &mut self.0[*key] } }
+pub fn probe() -> usize { let mut shelf = Shelf(vec![4]); let key = shelf.0.len() - 1; shelf[&key] = 3; 0 }

@@ -23,6 +23,17 @@ impl Infer<'_, '_, '_> {
         }
     }
 
+    /// Whether an implementation of this trait can be for this very type. Its head
+    /// alone also finds every one for a reference, a slice or an array.
+    pub(super) fn may_implement(&mut self, owner: usize, ty: Variable) -> Result<bool> {
+        let head = self.shape_head(ty);
+        let head = match &head { Some(head) => Some(head.as_str()), None => None };
+        for candidate in self.implementations.trait_candidates_by_head(owner, head) {
+            if !matches!(self.implementation_environment(candidate, ty)?, projection_equations::Match::No) { return Ok(true); }
+        }
+        Ok(false)
+    }
+
     /// What one call of `deref` reaches from this type.
     pub(super) fn called_target(&mut self, base: Variable, span: a::Span) -> Result<Option<Variable>> {
         if self.counted_payload(base).is_some() { return Ok(None); }
@@ -32,11 +43,7 @@ impl Infer<'_, '_, '_> {
         let Some(declaration) = path.declaration else { return Ok(None); };
         let a::Item::Trait(owner) = self.source.declarations[declaration].item else { return Ok(None); };
         let implemented = match shape {
-            Shape::Vec(_) | Shape::Nominal(_, _) => {
-                let head = self.shape_head(base);
-                let head = match &head { Some(head) => Some(head.as_str()), None => None };
-                !self.implementations.trait_candidates_by_head(owner, head).is_empty()
-            }
+            Shape::Vec(_) | Shape::Nominal(_, _) => self.may_implement(owner, base)?,
             Shape::Rigid(_) | Shape::Opaque(..) | Shape::Projected(_, _) | Shape::Projection(_, _, _, _) => {
                 let mut declared = false;
                 for Recorded { receiver: target, declaration: header, .. } in &self.trait_headers {

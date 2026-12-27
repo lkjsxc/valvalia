@@ -168,3 +168,19 @@ grep -Fq 'Row::<{crate::EXTRA + 1}> { cells: [1u8; 1 + crate::EXTRA] }' "$fixtur
 publish expression-renamed
 execute 24
 printf 'ok length expressions: written types, exact references, checked rename of constants and parameters, both engines\n'
+cat > "$fixture/source/main.vva" <<'SOURCE'
+enum Maybe<T> { Some(T), None }
+struct Knot<T, const N: usize> { cells: [T; N], next: Maybe<Box<Self>> }
+fn probe() -> i64 {
+    let knot = Knot { cells: [40i64], next: Maybe::Some(Box::new(Knot { cells: [2i64], next: Maybe::None })) };
+    knot.cells[0] + match knot.next { Maybe::Some(next) => next.cells[0], Maybe::None => 0 }
+}
+SOURCE
+publish self-field
+execute 42
+printf '%s\n' '{"version":1,"operations":[{"op":"rename","id":"Knot","name":"Plait"},{"op":"rename","id":"Knot::generic:N","name":"LEN"},{"op":"rename","id":"Knot::generic:T","name":"Item"}]}' > "$fixture/request"
+"$compiler" edit "${common[@]}" --request "$fixture/request" > "$fixture/self-field-rename.log"
+grep -Fq 'struct Plait<Item, const LEN: usize> { cells: [Item; LEN], next: Maybe<Box<Self>> }' "$fixture/source/main.vva"
+publish self-field-renamed
+execute 42
+printf 'ok Self in a field: checked rename of its type and parameters keeps it, both engines\n'

@@ -1,4 +1,5 @@
 //! Module and declaration identity. Later phases consume resolved paths, never bare-name guesses.
+mod alias_heads;
 mod associated_constants;
 mod block_items;
 pub(crate) mod constants;
@@ -17,6 +18,7 @@ mod primitive_limits;
 pub(crate) mod reflection;
 mod suspend;
 mod library_crates;
+mod nominal_self;
 use crate::ast::*;
 use crate::names::qualified;
 use block_items::{ItemBoundary, ValueContexts};
@@ -1604,6 +1606,7 @@ fn resolve_names(source: &Program, demand: bool) -> Result<(Program, constants::
     let resolver = Resolver::new(source)?;
     let mut result = source.clone();
     bind_lexical_scopes(&mut result);
+    nominal_self::expand(&mut result);
     resolve_nodes(&mut result, &resolver)?;
     resolver.bind_block_item_names(&mut result);
     let mut staged = false;
@@ -1890,6 +1893,7 @@ fn resolve_nodes(result: &mut Program, resolver: &Resolver<'_>) -> Result<()> {
             }
         }
     }
+    if !result.resolved { alias_heads::expand(result, resolver); }
     patterns::resolve(result, resolver)?;
     // Expression paths select locals and block imports together during elaboration.
     for id in 0..result.exprs.len() {

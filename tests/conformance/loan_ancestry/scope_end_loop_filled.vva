@@ -1,0 +1,49 @@
+// expect: value 42
+// witness: {}
+// Each container points into a list that is declared before it, and a loop fills
+// it. The list is released after the container, whatever the way out.
+use std::collections::{BTreeMap, HashMap};
+struct Mark(usize);
+impl Drop for Mark { fn drop(&mut self) {} }
+fn pushed() -> usize {
+    let a = 1usize;
+    let refs = [&a];
+    let mut m: Vec<(&&usize, Mark)> = Vec::new();
+    for r in &refs { m.push((r, Mark(5))); }
+    m[0].1.0 + m.len()
+}
+fn counted() -> usize {
+    let text = "a b a".to_string();
+    let words: Vec<&str> = text.split(' ').collect();
+    let mut m: HashMap<&&str, usize> = HashMap::new();
+    for k in &words { *m.entry(k).or_insert(0) += 1; }
+    m[&"a"] * 10 + m.len()
+}
+fn ordered(stop: usize) -> usize {
+    let a = 3usize;
+    let b = 4usize;
+    let refs = vec![&a, &b];
+    let mut m: BTreeMap<&&usize, Mark> = BTreeMap::new();
+    let mut i = 0usize;
+    while i < refs.len() {
+        if i == stop { return m.len(); }
+        m.insert(&refs[i], Mark(i));
+        i += 1;
+    }
+    m.len() * 5
+}
+// The list and the text are also changed before the loop. The text is declared
+// after the map that borrows it.
+fn changed() -> usize {
+    let mut words: Vec<&str> = Vec::new();
+    words.push("a");
+    words.push("a");
+    let mut m: HashMap<&&str, usize> = HashMap::new();
+    for k in &words { *m.entry(k).or_insert(0) += 1; }
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut text = String::from("b");
+    text.push_str(" c b");
+    for w in text.split(' ') { *seen.entry(w).or_insert(0) += 1; }
+    m[&"a"] * 10 + seen["b"] + seen.len()
+}
+pub fn probe() -> usize { pushed() + counted() + ordered(1) + ordered(9) + changed() - 21 }

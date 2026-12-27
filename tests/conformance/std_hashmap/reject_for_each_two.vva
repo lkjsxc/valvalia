@@ -1,0 +1,5 @@
+// expect: reject E_TYPE
+// witness: {"rustAccept":false,"rustCode":"E0593"}
+// exact: $SOURCE:5:104: E_TYPE callable argument count differs
+use std::collections::HashMap;
+pub fn probe() -> usize { let mut map: HashMap<usize, usize> = HashMap::new(); map.iter_mut().for_each(|key, value| *value += *key); 1 }

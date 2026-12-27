@@ -1,0 +1,39 @@
+// expect: value true
+// witness: {}
+use std::rc::Rc;
+use std::cell::RefCell;
+struct Node { n: usize, next: Option<Box<Self>> }
+struct Pair<'a, T>(&'a T, Vec<Self>);
+enum Tree<T> { Leaf(T), Branch { left: Box<Self>, right: Box<Self> } }
+struct Grid<const N: usize> { cells: [usize; N], under: Option<Box<Self>> }
+struct Shared { value: usize, kids: RefCell<Vec<Rc<Self>>> }
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+struct Plain { n: usize, kids: Vec<Self> }
+fn sum(tree: &Tree<usize>) -> usize {
+    match tree { Tree::Leaf(n) => *n, Tree::Branch { left, right } => sum(left) + sum(right) }
+}
+struct Outer;
+impl Outer {
+    fn inner(&self) -> usize {
+        struct Link { n: usize, next: Option<Box<Self>> }
+        let link = Link { n: 5, next: Some(Box::new(Link { n: 6, next: None })) };
+        link.n + link.next.map_or(0, |next| next.n)
+    }
+}
+pub fn probe() -> bool {
+    let node = Node { n: 4, next: Some(Box::new(Node { n: 3, next: None })) };
+    let seven = 7usize;
+    let pair = Pair(&seven, vec![Pair(&seven, Vec::new())]);
+    let tree = Tree::Branch { left: Box::new(Tree::Leaf(1usize)), right: Box::new(Tree::Leaf(2)) };
+    let grid = Grid { cells: [1usize, 2], under: Some(Box::new(Grid { cells: [3usize, 4], under: None })) };
+    let shared = Shared { value: 1, kids: RefCell::new(Vec::new()) };
+    shared.kids.borrow_mut().push(Rc::new(Shared { value: 9, kids: RefCell::new(Vec::new()) }));
+    let plain = Plain { n: 1, kids: vec![Plain::default()] };
+    node.n + node.next.map_or(0, |next| next.n) == 7
+        && *pair.0 + *pair.1[0].0 == 14 && sum(&tree) == 3
+        && grid.cells[1] + grid.under.map_or(0, |under| under.cells[0]) == 5
+        && shared.value + shared.kids.borrow()[0].value == 10
+        && plain.clone() == plain && plain > Plain::default()
+        && format!("{:?}", plain) == "Plain { n: 1, kids: [Plain { n: 0, kids: [] }] }"
+        && Outer.inner() == 11
+}

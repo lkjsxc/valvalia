@@ -1,0 +1,7 @@
+// expect: reject E_TYPE 7
+// witness: {"rustCode":"E0308"}
+// The alias writes the second type, so the call cannot choose another.
+struct Holder<T> { item: T }
+impl<T> Holder<T> { fn new(item: T) -> Self { Self { item } } }
+type Tagged<T> = Holder<(T, u8)>;
+pub fn probe() -> i64 { let word = 2u16; Tagged::new((1i64, word)).item.0 }

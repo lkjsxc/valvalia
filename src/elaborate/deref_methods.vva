@@ -2,7 +2,7 @@
 //! itself is looked up on its `Deref::Target`, and so on along the chain, as in
 //! Rust. The nearest type that has the method wins. An array ends in its slice.
 //! Each such step is an ordinary call of `deref`. It becomes `deref_mut` when
-//! the selected method then borrows the target exclusively.
+//! the target is written or the selected method borrows it exclusively.
 use super::{Builder, Result, a, box_methods, err, ir, methods};
 use super::generic_check::BuiltinMethod;
 use super::reference_methods::{Supplied, supplied, view_rank};
@@ -23,7 +23,7 @@ pub(super) fn endless(display: &str, span: a::Span) -> a::Diagnostic {
 impl super::Compiler<'_> {
     /// What one call of `deref` reaches from this type. References, boxes, Rc
     /// and guards are places and take no call.
-    fn called_target(&mut self, ty: usize, span: a::Span) -> Result<Option<usize>> {
+    pub(super) fn called_target(&mut self, ty: usize, span: a::Span) -> Result<Option<usize>> {
         if self.pointee(ty).is_some() { return Ok(None); }
         let declared = self.applications.contains_key(&ty);
         if !declared {

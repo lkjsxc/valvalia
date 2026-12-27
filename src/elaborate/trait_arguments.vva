@@ -69,6 +69,12 @@ impl super::Builder<'_, '_> {
 
     pub(super) fn record_trait_input_region(&mut self, owner: usize,
         regional: Option<&crate::generics::trait_regions::Argument>, method: &str) {
+        let instruction = self.function.body.len() - 1usize;
+        self.require_trait_input_region(instruction, owner, regional, method);
+    }
+
+    pub(super) fn require_trait_input_region(&mut self, instruction: usize, owner: usize,
+        regional: Option<&crate::generics::trait_regions::Argument>, method: &str) {
         let Some(regional) = regional else { return; };
         let region = match &regional.region {
             a::TraitRegion::Static => crate::check::scoped::Region { scope: 0, name: "'static".to_string() },
@@ -79,7 +85,6 @@ impl super::Builder<'_, '_> {
             if self.compiler.source.functions[*index].name.as_str() != method { continue; }
             let Some(argument) = crate::resolve::trait_regions::method_input(
                 self.compiler.source, owner, *index, regional.position) else { return; };
-            let instruction = self.function.body.len() - 1usize;
             self.require_input(instruction, crate::check::scoped::Requirement {
                 argument, projections: Vec::new(), region, preserve: false, mutable_storage: false,
             });
@@ -255,6 +260,23 @@ impl Compiler<'_> {
             recipe.region = region.clone();
             Ok(super::generic_check::MethodTarget::AppliedTrait(*owner, recipe))
         } else { Ok(super::generic_check::MethodTarget::Trait(identity.clone())) }
+    }
+
+    /// The declared bound on the same types. An argument without a written
+    /// lifetime takes the one that the bound states, and the call has to meet it.
+    pub(super) fn declared_application(&self, receiver: usize, wanted: &TraitIdentity, span: a::Span) -> Result<Option<TraitIdentity>> {
+        let Some(contracts) = &self.contracts else { return Ok(None); };
+        let arguments = wanted.arguments();
+        let mut selected = None;
+        for (base, identity) in contracts.traits.keys() {
+            if *base != receiver || identity.declaration() != wanted.declaration()
+                || identity.arguments() != arguments { continue; }
+            if selected.is_some() {
+                return Err(err(span, "E_TRAIT", "several bounds differ only in the lifetime of a trait argument"));
+            }
+            selected = Some(identity.clone());
+        }
+        Ok(selected)
     }
 
     pub(super) fn environment_trait_identity(&self, owner: usize, substitutions: &BTreeMap<String, usize>) -> TraitIdentity {

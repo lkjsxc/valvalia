@@ -163,7 +163,7 @@ for mode in off on; do
     exact_refusal "$cow/reject_intrinsic_vec_import.vva" \
         "$cow/reject_intrinsic_vec_import.vva:3:1: E_UNSUPPORTED import aliases for intrinsic types or functions are not implemented" "$mode"
     exact_refusal "$cow/reject_shared_mutation.vva" \
-        "$cow/reject_shared_mutation.vva:8:5: E_BORROW assignment through an immutable place" "$mode"
+        "$cow/reject_shared_mutation.vva:8:5: E_TRAIT borrow::Cow<i64> is dereferenced to change its target, but it does not implement std::ops::DerefMut" "$mode"
     if [[ -n $witness ]]; then
         for optimization in 0 3; do
             for suite in "${suites[@]}"; do

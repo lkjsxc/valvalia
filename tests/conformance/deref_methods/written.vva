@@ -1,0 +1,29 @@
+// expect: value 42
+// witness: {}
+use std::cell::RefCell;
+use std::ops::{Deref, DerefMut};
+struct Held<'a, T> { inner: T, log: &'a RefCell<Vec<usize>> }
+impl<'a, T> Deref for Held<'a, T> { type Target = T; fn deref(&self) -> &T { &self.inner } }
+impl<'a, T> DerefMut for Held<'a, T> {
+    fn deref_mut(&mut self) -> &mut T { self.log.borrow_mut().push(2); &mut self.inner }
+}
+struct Point { x: usize, y: Vec<usize> }
+fn next(log: &RefCell<Vec<usize>>) -> usize { log.borrow_mut().push(1); 5 }
+pub fn probe() -> usize {
+    let log = RefCell::new(Vec::new());
+    let mut number = Held { inner: 3, log: &log };
+    *number += next(&log);
+    *number = *number * 2;
+    let mut point = Held { inner: Point { x: 1, y: vec![1, 2] }, log: &log };
+    (*point).x = 4;
+    (*point).y[1] = 6;
+    let mut boxed = Box::new(Held { inner: 1, log: &log });
+    **boxed += 1;
+    let lent = &mut number;
+    **lent += 1;
+    let mut text = Held { inner: "old".to_string(), log: &log };
+    *text = "new one".to_string();
+    assert_eq!(*log.borrow(), [1, 2, 2, 2, 2, 2, 2, 2]);
+    assert_eq!(*text, "new one");
+    *number + point.inner.x + point.inner.y[1] + **boxed + text.inner.len() + 6
+}

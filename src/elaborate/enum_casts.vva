@@ -1,0 +1,54 @@
+//! `value as Integer` for an enum without fields. The number is the declared
+//! discriminant, which can differ from the place of the variant.
+use super::{Builder, Result, a, err, ir};
+
+impl Builder<'_, '_> {
+    /// The operand is evaluated already, and moved if its type is not Copy.
+    pub(super) fn enum_cast(&mut self, source: usize, from: usize, target: usize, span: a::Span) -> Result<usize> {
+        let ir::TypeKind::Enum { variants, .. } = self.compiler.types[from].kind.clone() else {
+            return Err(err(span, "E_TYPE", "expected an enum"));
+        };
+        let name = self.compiler.display_type(from);
+        if !matches!(self.compiler.types[target].kind, ir::TypeKind::Int { .. }) {
+            let written = self.compiler.display_type(target);
+            return Err(err(span, "E_TYPE", &format!("enum {name} casts to an integer type, not to {written}")));
+        }
+        if variants.is_empty() || variants.iter().any(|variant: &ir::Variant| !variant.fields.is_empty()) {
+            return Err(err(span, "E_TYPE", &format!("{name} does not cast to an integer: only an enum with variants and without fields does")));
+        }
+        if self.compiler.has_destructor(from) {
+            return Err(err(span, "E_TYPE", &format!("{name} does not cast to an integer, because it implements Drop")));
+        }
+        let (representation, numbers) = self.compiler.enum_discriminants(from, span)?;
+        let line = span.line;
+        let mut ordinary = true;
+        for (place, number) in numbers.iter().enumerate() {
+            if *number != (0u64, place as u64) { ordinary = false; }
+        }
+        let (number, given) = if ordinary {
+            let place = self.temp(ir::U64);
+            self.emit(ir::Op::Discriminant { dst: place, src: source }, line);
+            (place, ir::U64)
+        } else {
+            let result = self.integer_bits(numbers[0usize], representation, line);
+            self.function.locals[result].mutable = true;
+            for variant in 1usize..numbers.len() {
+                let condition = self.temp(ir::BOOL);
+                self.emit(ir::Op::TagTest { dst: condition, place: ir::Place::local(source), variant }, line);
+                self.emit(ir::Op::If { condition }, line);
+                let before = self.snapshot();
+                let start = self.live.len();
+                let value = self.integer_bits(numbers[variant], representation, line);
+                self.emit(ir::Op::Assign { place: ir::Place::local(result), src: value }, line);
+                self.cleanup(start, None, line);
+                self.emit(ir::Op::End, line);
+                self.restore(&before);
+            }
+            (result, representation)
+        };
+        if given == target { return Ok(number); }
+        let dst = self.temp(target);
+        self.emit(ir::Op::Intrinsic { dst, name: ir::IntrinsicOp::Cast, args: vec![number] }, line);
+        Ok(dst)
+    }
+}

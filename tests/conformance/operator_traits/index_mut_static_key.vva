@@ -1,0 +1,15 @@
+// expect: value 9
+// witness: {}
+// IndexMut can hold for fewer lifetimes of the key than Index does.
+use std::ops::{Index, IndexMut};
+struct Key(usize);
+struct Shelf(Vec<usize>);
+impl<'k> Index<&'k Key> for Shelf { type Output = usize; fn index(&self, key: &'k Key) -> &usize { &self.0[key.0] } }
+impl IndexMut<&'static Key> for Shelf { fn index_mut(&mut self, key: &'static Key) -> &mut usize { &mut self.0[key.0] } }
+static FIRST: Key = Key(0);
+pub fn probe() -> usize {
+    let mut shelf = Shelf(vec![4, 3]);
+    shelf[&FIRST] += 2;
+    let key = Key(shelf.0.len() - 1);
+    shelf[&key] + shelf[&FIRST]
+}
