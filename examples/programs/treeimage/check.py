@@ -1587,10 +1587,33 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 25
 
 
+    def stage26(self):
+        body = b"".join(bytes([i+1]) * BLOCK for i in range(8))
+        src, model = self.pack({"a": body})
+        src, model = self.edit(src, model, "snapshot saved")
+        sibling, model = self.compact(src, model, 8, ["saved"])
+        wire = Wire((sibling / IMAGE).read_bytes(), model)
+        store = self.damage(wire, len(wire.raw)-1, b"!", False)
+        original = (store / IMAGE).read_bytes()
+        wrong = self.damage(wire, wire.base, b"?")
+        self.request(wrong, store, "mend 3 7", b"error sibling 7 0\n")
+        broken = self.damage(wire, wire.base, b"?", False)
+        self.request(broken, store, "mend 3 7", b"error payload 28 0\n")
+        self.request(sibling, store, "scrub 7", b"partial 3 0 7 8\n")
+        with (store / IMAGE).open("rb") as pinned:
+            self.request(sibling, store, "mend 3 7", b"ok 4\n")
+            assert pinned.read() == original
+        model.edit([])
+        self.verify_roots(store, model)
+        self.invoke(store, "compare live saved a 1792 256", b"1792 256 data data same\n")
+        self.invoke(store, "available 1", b"error space 8 0\n")
+        self.completed = 26
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 26), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 27), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

@@ -1,8 +1,8 @@
 # Tree Image
 
 Tree Image stores named trees in a shared pool of 256-byte pages. Version 1
-has 128 slots. Version 2 has 8–320 and version 3 has 8–384. For imports and exclusive exports, use
-disjoint directories, a stable source and an empty private destination.
+has 128 slots. Version 2 has 8–320 and version 3 has 8–384.
+For imports and exclusive exports, use disjoint directories, a stable source and an empty private destination.
 Start in the repository root with
 `VALVALIA_COMPILER` set to a valvalia binary. Run the shell blocks below
 in order in the same shell, or run the [demo](demo.sh) with
@@ -25,21 +25,24 @@ echo get a | treeimage "$work/v1" "$work/out"
 ```
 
 The source grant is a ReadDirectory. The destination is a Directory.
-Use `pack` for v1 or `pack2` for v2. Both read names in ASCII order,
-depth first, allocating one inode per regular file. Empty directories survive.
+Use `pack` for v1, `pack2` for v2 or `pack3` for v3. All read names in
+ASCII order, depth first, allocating one inode per regular file. Empty
+directories survive.
 The maximum is four components, 32 files, 96 entries including directories,
-and 32,768 bytes per v1 file, 81,920 per v2 file or 98,304 per v3 file. Each component is 1–63
-printable ASCII bytes excluding spaces, slash and the names `.` and `..`. File contents are arbitrary.
+and 32,768 bytes per v1 file, 81,920 per v2 file or 98,304 per v3 file.
+Each component is 1–63 printable ASCII bytes excluding spaces, slash and
+the names `.` and `..`. File contents are arbitrary.
 The directory listing primitive materializes each directory before the
 entry cap can be checked. Use small source directories. Import discards host
 metadata and hard-link identity. Descendant symlinks and special files refuse.
 
-Queries and exclusive edits read `tree.img` from source. Stdin holds one UTF-8 request
-of up to 131,072 bytes. Stdout is the entire response. `check` validates,
+Queries and exclusive edits read `tree.img` from source. Stdin holds
+one UTF-8 request of up to 131,072 bytes, except for the binary
+[offline request](#offline-restore). Stdout is the entire response. `check` validates,
 `list` returns directories and files with inode, length and link count.
 `get PATH [START COUNT]` writes raw bytes and `extents PATH [START COUNT]`
 reports logical byte offset, physical slot and byte count. Holes are
-255 in v1 and 65535 in v2.
+255 in v1 and 65535 in v2 and v3.
 Requests past EOF fail. Errors are `error CODE POSITION LINE` on the same
 stream. A successful binary extract can look like an error. Check the image
 and path first. There is no exit-status grant. Positions are byte offsets
@@ -272,7 +275,8 @@ with the original expected generation must fail as stale.
 `compact SLOTS [SAVED ...]` keeps live and the listed saved roots in that
 order. Use `update EXPECTED compact SLOTS [SAVED ...]` for private replacement.
 Both advance live by one generation. Saved generations stay fixed. Request
-a multiple of eight from 8 through 320. A small pool can still hold long
+a multiple of eight from 8 through 320 for v1 or v2 input, or through
+384 for v3. Compaction promotes v1 to v2. A small pool can hold long
 sparse files. The required size is the number of distinct retained physical
 slots rounded up, with a minimum of eight. Pages move in old slot order.
 Equal content has no effect on the mapping.
@@ -343,7 +347,8 @@ escape a resumed pass.
 
 These commands continue the example with two small canonical archives.
 The [demo](demo.sh) also exercises upgrade, ustar, locked edits and a
-comparison of the reconstructed bytes.
+comparison of the reconstructed bytes. It then restores an offline image,
+writes the last byte of a sparse v3 file and repairs a damaged copy.
 
 ```sh
 mkdir "$work/revisions" "$work/history" "$work/packed"
@@ -377,8 +382,9 @@ filesystems and restart. The memory copy has no persistence guarantee.
 independently checked copy as source/tree.img. The images must agree on
 the exact header, all metadata, and every byte outside one damaged,
 allocated page. A partial scrub must match and the visited prefix is
-rechecked. Reset first if damage precedes the cursor. One free slot is
-required. All references move together to the lowest free slot. The live
+rechecked. Reset first if damage precedes the cursor. All references move
+together to the lowest free slot if available.
+A full pool reuses the old number in a freshly staged image. The live
 generation advances on publication. Use `scrub reset` after repair before
 starting a new pass. Neither checksums nor a matching sibling authenticate
 the sender. Use trusted copies only. Missing, stale, unrelated or damaged
@@ -490,8 +496,8 @@ Start with the exact base in dest. Grant a stable source with the
 prefix by up to N bytes. Partial replies report saved and total lengths.
 Reserve transfer.pos and transfer.next. Each step revalidates the source,
 checks the previous prefix and rewrites the cumulative prefix under the
-writer lock. The budget bounds new progress only. This is an offline
-restart protocol with full-source reads, not a network bandwidth limit.
+writer lock. The budget bounds new progress only. The offline protocol reads
+the full source on every restart.
 After completion use the normal lost-reply recovery procedure. `fetch reset`
 discards progress. The checker uses the pinned peer exports for three-
 and four-revision compacted images and resumes after a killed receiver.
@@ -515,17 +521,27 @@ no partial list. The prediction applies only to the observed image.
 Alternating copy-on-write edits and snapshot drops check the next actual
 allocations and the complete free list against an independent owner map.
 
+## Repairing a full pool
+
+With no spare page, `mend` retains the existing slot number. The complete
+replacement is still staged, checked, synced and published under lock.
+Stage 26 repairs the last byte shared by two roots, refuses a same-generation
+wrong sibling and corrupt witness, and checks that an already open descriptor
+still sees the original bytes.
+
 ## Check
 
-Use Python with tarfile extraction filters, Git with the pinned peer object
-and a host with flock. The [driver](check.py) compares decoded records and the entire physical pool
+Use Linux with flock and memfd on a different device from the checkout,
+Python with tarfile extraction filters, a system tar and Git with the
+pinned peer object. The [driver](check.py) compares decoded records
+and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 25.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 26.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 25
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 26
 done
 ```

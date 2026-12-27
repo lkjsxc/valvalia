@@ -31,7 +31,12 @@ pub fn relocate<R: Reader<usize>>(bad: &[u8], good: &[u8], witness: &R,
     if owners.counts[slot] == 0 {
         return Err(error("unowned", slot));
     }
-    let next = owners.free()?;
+    // A full pool can keep its physical number. This still writes
+    // into a freshly staged image, never through an existing reader.
+    let next = match owners.free() {
+        Ok(number) => number,
+        Err(_) => slot,
+    };
     let mut store = blocks::open(&bad[image.data..]);
     store.stage.replacements[next] = witness.get_block(slot).to_vec();
     let mut changed = 0usize;
