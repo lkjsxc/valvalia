@@ -32,6 +32,8 @@ reject generic 'E_PRIVACY' 'fn forge<T>(program: ir::Program, unused: T) -> chec
 reject closure 'E_PRIVACY' 'fn forge(program: ir::Program) -> check::CheckedProgram { let f = |p: ir::Program| check::CheckedProgram { program: p }; f(program) }'
 reject projection 'E_PRIVACY' 'struct Boxed { value: check::CheckedProgram } fn forge(value: Boxed) -> ir::Program { value.value.program }'
 reject decode 'E_TYPE' 'fn forge(bytes: &[u8]) -> check::CheckedProgram { ir_binary::read(bytes).unwrap() }'
+reject pattern 'E_PRIVACY.*CheckedProgram::program is private' 'fn take(value: check::CheckedProgram) -> ir::Program { let check::CheckedProgram { program } = value; program }'
+reject rest 'E_PRIVACY.*CheckedProgram::program is private' 'fn copy_fields(value: check::CheckedProgram) -> check::CheckedProgram { check::CheckedProgram { ..value } }'
 reject cached 'E_PRIVACY' 'fn forge(value: check::CheckedProgram, keys: reuse::Keys) -> check::Checked { check::Checked::cached(value, keys) }'
 reject receipt 'E_PRIVACY' 'fn forge() -> check::units::InterfaceReceipt { check::units::InterfaceReceipt { digest: [0u8; 32] } }'
 reject restore 'E_PRIVACY' 'fn forge(domain: &reuse::ProofDomain, payload: reuse::VerifiedPayload) -> Option<check::units::Interface> { check::units::Interface::restore_driver(domain, "p", "i", &[], payload) }'

@@ -32,6 +32,27 @@ pub fn main(mut out: Stdout) {
     assert_eq!(changed.program(), &body(43));
     let producer = [17u8; 32];
     let secret = [34u8; 32];
+    // A genuine transport record from the earlier body is well formed.
+    // Restoring it, or rejecting damaged bytes, must preserve the new body.
+    let old_keys = reuse::Keys::new(&valid);
+    let old_key = old_keys.function(0);
+    let old_bytes = reuse::seal(&producer, &secret, "check", old_key, b"ok");
+    let mut records = reuse::Records::new(&producer, &secret);
+    assert!(records.load("check", old_key, &old_bytes));
+    let newer = body(43);
+    let (fresh, exact) = check::recheck_all_cached(&checked, reuse::Prepared::new(newer.clone()), &mut records).unwrap();
+    assert_eq!(exact, 0usize);
+    assert_eq!(records.hits, 0usize);
+    assert_eq!(fresh.program(), &newer);
+    let mut damaged = old_bytes;
+    let last = damaged.len() - 1usize;
+    damaged[last] ^= 1u8;
+    let mut records = reuse::Records::new(&producer, &secret);
+    assert!(!records.load("check", old_key, &damaged));
+    assert_eq!(records.rejected, 1usize);
+    let fresh = check::check_all_cached(reuse::Prepared::new(newer.clone()), &mut records).unwrap();
+    assert_eq!(records.hits, 0usize);
+    assert_eq!(fresh.program(), &newer);
     for variant in 0usize..2 {
         let mut bad = valid.clone();
         if variant == 0 { bad.functions[0].body[1].op = ir::Op::Return { src: 10 }; }
