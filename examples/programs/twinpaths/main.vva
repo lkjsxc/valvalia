@@ -1,0 +1,88 @@
+const MAX_FILES: usize = 64;
+const MAX_NAME: usize = 64;
+const MAX_BYTES: usize = 16384;
+
+struct Entry {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+fn read_file(file: &mut ReadFile) -> Option<Vec<u8>> {
+    // One extra byte distinguishes an exact fit from a longer file.
+    let mut buf = vec![0u8; MAX_BYTES + 1];
+    let mut used = 0;
+    while used <= MAX_BYTES {
+        let count = file.read(&mut buf[used..]).ok()?;
+        if count == 0 { return Some(buf[..used].to_vec()); }
+        used += count;
+    }
+    None
+}
+
+fn scan(root: &mut ReadDirectory) -> Option<Vec<Entry>> {
+    let names = root.list().ok()?;
+    if names.len() > MAX_FILES { return None; }
+    let mut entries = Vec::new();
+    for raw in names {
+        if raw.is_empty() || raw.len() > MAX_NAME { return None; }
+        for &b in &raw {
+            if !b.is_ascii_alphanumeric() && b != b'.' && b != b'-' && b != b'_' {
+                return None;
+            }
+        }
+        let name = String::from_utf8(raw).ok()?;
+        let mut file = root.open(&name).ok()?;
+        let bytes = read_file(&mut file)?;
+        entries.push(Entry { name, bytes });
+    }
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    Some(entries)
+}
+
+fn plan(old: &[Entry], new: &[Entry]) -> String {
+    // Reserve both sides of every common name, even when the bytes changed.
+    let mut common = vec![None; old.len()];
+    let mut taken = vec![false; new.len()];
+    for i in 0..old.len() {
+        for j in 0..new.len() {
+            if old[i].name == new[j].name {
+                common[i] = Some(j);
+                taken[j] = true;
+                break;
+            }
+        }
+    }
+
+    let mut result = String::new();
+    for i in 0..old.len() {
+        let entry = &old[i];
+        if let Some(j) = common[i] {
+            if entry.bytes != new[j].bytes {
+                result.push_str(&format!("modify {}\n", entry.name));
+            }
+            continue;
+        }
+
+        // Sorted traversal takes the next free name in each byte group.
+        let mut paired = false;
+        for j in 0..new.len() {
+            if !taken[j] && entry.bytes == new[j].bytes {
+                result.push_str(&format!("rename {} {}\n", entry.name, new[j].name));
+                taken[j] = true;
+                paired = true;
+                break;
+            }
+        }
+        if !paired { result.push_str(&format!("remove {}\n", entry.name)); }
+    }
+    for j in 0..new.len() {
+        if !taken[j] { result.push_str(&format!("add {}\n", new[j].name)); }
+    }
+    result
+}
+
+pub fn main(mut left: ReadDirectory, mut right: ReadDirectory, mut out: Stdout) {
+    let Some(old) = scan(&mut left) else { out.write(b"reject left\n"); return; };
+    let Some(new) = scan(&mut right) else { out.write(b"reject right\n"); return; };
+    out.write(plan(&old, &new).as_bytes());
+}
