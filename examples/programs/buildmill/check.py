@@ -894,6 +894,35 @@ class Suite:
                 self.passed()
         self.reset()
 
+    def walk(self):
+        dest = self.root / "walk"
+        dest.mkdir()
+        for name in ("manifest", "dependency", "graph", "error"):
+            shutil.copy(HERE / (name + ".vva"), dest)
+        for name in ("walk.vva", "walk.mill"):
+            shutil.copy(HERE / "fixtures" / name, dest)
+        entry = emit(dest / "walk.vva", dest)
+        with subprocess.Popen([COMPILER, "run", entry, "--engine", self.engine, "--grant", "input",
+                               "--grant", "out"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as proc:
+            try:
+                for name in (b"top", b"left", b"leaf", b"right"):
+                    assert select.select([proc.stdout], [], [], TIMEOUT)[0]
+                    assert proc.stdout.readline() == name + b"\n"
+                    proc.stdin.write(b"+")
+                assert proc.communicate(timeout=TIMEOUT)[0] == b"done\n" and not proc.returncode
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=TIMEOUT)
+        self.passed()
+        self.reset()
+        self.put("header", b"X")
+        rows = (dest / "walk.mill").read_text()
+        self.run(rows)
+        self.run(rows.replace("copy - header", "copy - @top"), error="cycle 0")
+        self.run(rows, reasons=dict.fromkeys(("top", "left", "right", "leaf"), "exact"), publish=False)
+        self.reset()
+
     def generated_args(self, program):
         return ["run", program, "--engine", self.engine, "--grant", f"src={self.src}",
                 "--grant", f"work={self.work}", "--grant", "out"]
@@ -1757,6 +1786,7 @@ LEGACY = {
     27: dict(interrupted=8), 28: dict(generated=6), 29: dict(streams=4),
     30: dict(turns=3),
     31: dict(retry=4),
+    32: dict(walk=4),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

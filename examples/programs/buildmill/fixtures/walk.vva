@@ -1,0 +1,19 @@
+mod error;
+mod dependency;
+mod manifest;
+mod graph;
+
+// The first declaration is the query root. A byte on stdin resumes each
+// paused traversal, including the final step to exhaustion.
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    let rows = include_str!("walk.mill");
+    let m = manifest::parse(rows).unwrap();
+    let plan = graph::plan(&m).unwrap();
+    let mut planner = graph::Planner { remaining: graph::reachable(&plan.nodes, 1), wanted: 0 };
+    while let Some(id) = planner.advance() {
+        out.write(format!("{}\n", m.targets[id].name).as_bytes());
+        let mut token = [0u8; 1];
+        if input.read(&mut token).unwrap() != 1 { return; }
+    }
+    out.write(b"done\n");
+}

@@ -484,3 +484,9 @@ is two. Each dispatched recipe stores a closure over its budget. The worker
 parent consults that closure on transport loss after draining both replies.
 A preview alone never installs an output. Retry policy does not affect
 output bytes or cache identity.
+
+[The planner](graph.vva) keeps an iterator over pending node IDs across
+calls to advance. Repeated edges schedule one node but still contribute
+repeated recipe bytes. The [walk fixture](fixtures/walk.mill) pauses at
+a shared leaf and resumes the remaining branch. A fresh plan checks the
+entire graph for cycles even if a requested closure omits some nodes.
