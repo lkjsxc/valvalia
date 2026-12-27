@@ -1,3 +1,4 @@
+mod content;
 mod lock;
 mod lines;
 mod exchange;
@@ -77,6 +78,7 @@ fn update(guard: &lock::Held, store: &mut Directory, history: &mut revision::His
 // Cache only a successful read. Match the entire committed image while
 // holding the lock before using it, and forget it before any update.
 struct Cache {
+    pool: Vec<content::Body>,
     bytes: Vec<u8>,
     history: revision::History,
 }
@@ -85,10 +87,13 @@ fn reopen(store: &mut Directory, bytes: &[u8], cache: &mut Option<Cache>)
     -> Result<revision::History, Fault> {
     if let Some(saved) = cache.take() {
         if saved.bytes.as_slice() == bytes {
+            if bytes.starts_with(b"refs ") {
+                content::confirm(store, &saved.pool)?;
+            }
             return Ok(saved.history);
         }
     }
-    replay::decode(bytes)
+    content::reopen(store, bytes)
 }
 
 fn serve(cache: &mut Option<Cache>, source: &mut ReadDirectory, store: &mut Directory, request: &[u8])
@@ -117,8 +122,11 @@ fn serve(cache: &mut Option<Cache>, source: &mut ReadDirectory, store: &mut Dire
     if pos != request.len() {
         return Err(at("tail", pos));
     }
+    if words.len() == 1 && words[0] == "gc" {
+        return content::collect(store, &history);
+    }
     let reply = query::answer(&history, &words)?;
-    *cache = Some(Cache { bytes, history });
+    *cache = Some(Cache { pool: content::plan(&history).pool, bytes, history });
     Ok(reply)
 }
 

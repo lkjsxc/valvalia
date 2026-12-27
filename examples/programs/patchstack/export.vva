@@ -19,7 +19,7 @@ pub fn decode(bytes: &[u8], pos: &mut usize) -> Result<Vec<Entry>, Fault> {
         return Err(at("tree", *pos));
     }
     let count = number(&head[1], 32, *pos)?;
-    let mut left = 65536usize;
+    let mut left = crate::objects::BYTES;
     let mut rows = Vec::new();
     for _ in 0..count {
         let line = fields(bytes, pos)?;

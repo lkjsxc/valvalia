@@ -10,25 +10,25 @@ use crate::{branches, edit, export, graph, validate};
 fn description(bytes: &[u8], pos: &mut usize, row: &Revision, id: usize)
     -> Result<(), Fault> {
     let line = fields(bytes, pos)?;
-    if line.len() != 4 || number(&line[0], 63, *pos)? != id {
+    if line.len() != 4 || number(&line[0], 79, *pos)? != id {
         return Err(at("revision", id));
     }
-    if number(&line[1], 63, *pos)? != row.parent {
+    if number(&line[1], 79, *pos)? != row.parent {
         return Err(at("parent", id));
     }
-    if line[2] != row.operation || number(&line[3], 63, *pos)? != row.source {
+    if line[2] != row.operation || number(&line[3], 79, *pos)? != row.source {
         return Err(at("provenance", id));
     }
     Ok(())
 }
 
-fn payload<'a>(bytes: &'a [u8], pos: &mut usize, label: &str)
+pub fn payload<'a>(bytes: &'a [u8], pos: &mut usize, label: &str)
     -> Result<&'a [u8], Fault> {
     let header = fields(bytes, pos)?;
     if header.len() != 2 || header[0].as_str() != label {
         return Err(at(label, *pos));
     }
-    let n = number(&header[1], 200000, *pos)?;
+    let n = number(&header[1], 240000, *pos)?;
     Ok(take(bytes, pos, n)?)
 }
 
@@ -77,7 +77,7 @@ pub fn decode(bytes: &[u8]) -> Result<History, Fault> {
     if header.len() != 3 || header[0] != "stack" || header[1] != "1" {
         return Err(at("version", 0));
     }
-    let count = number(&header[2], 70, 0)?;
+    let count = number(&header[2], 86, 0)?;
     let mut history = revision::init(export::decode(bytes, &mut pos)?);
     for i in 0..count {
         action(bytes, &mut pos, &mut history, i)?;

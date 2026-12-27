@@ -21,8 +21,8 @@ pub struct Edit {
 pub fn parse(request: &[u8], start: usize) -> Result<Vec<Edit>, Fault> {
     let mut batch = Vec::new();
     let mut pos = start;
-    let mut old_left = 65536usize;
-    let mut new_left = 65536usize;
+    let mut old_left = crate::objects::BYTES;
+    let mut new_left = crate::objects::BYTES;
     while pos < request.len() {
         let site = pos;
         if batch.len() == 128 {
@@ -43,7 +43,7 @@ pub fn parse(request: &[u8], start: usize) -> Result<Vec<Edit>, Fault> {
         let mut old = 0usize;
         let mut new = 0usize;
         if row.len() == 5 && row[0] == "splice" {
-            edit.offset = number(&row[2], 65536, site)?;
+            edit.offset = number(&row[2], crate::objects::BYTES, site)?;
             old = number(&row[3], old_left, site)?;
             new = number(&row[4], new_left, site)?;
         } else if row.len() == 3 && row[0] == "create" {

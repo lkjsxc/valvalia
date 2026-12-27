@@ -94,7 +94,7 @@ pub fn advance(history: &mut History, request: &[u8]) -> Result<(), Fault> {
     }
     let branch = index(history, &head[1])?;
     let parent = history.branches[branch].tip;
-    if number(&head[2], 63, 0)? != parent {
+    if number(&head[2], 79, 0)? != parent {
         return Err(at("stale", parent));
     }
     let mut result = parent;
@@ -103,7 +103,7 @@ pub fn advance(history: &mut History, request: &[u8]) -> Result<(), Fault> {
         format!("forked {} {parent}\n", head[4])
     } else {
         result = history.revisions.len();
-        if result >= 64 {
+        if result >= 80 {
             return Err(at("revisions", result));
         }
         let revision = produce(history, &head, parent, request, pos)?;

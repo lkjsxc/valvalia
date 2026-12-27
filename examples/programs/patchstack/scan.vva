@@ -60,7 +60,7 @@ fn descend(dir: &mut ReadDirectory, prefix: &str, depth: usize, walk: &mut Walk)
 }
 
 pub fn scan(source: &mut ReadDirectory) -> Result<Pending, Fault> {
-    let mut walk = Walk { files: Vec::new(), left: 65536, visited: 0 };
+    let mut walk = Walk { files: Vec::new(), left: crate::objects::BYTES, visited: 0 };
     descend(source, "", 1, &mut walk)?;
     walk.files.sort_by(|a, b| a.name.cmp(&b.name));
     check(&walk.files)?;

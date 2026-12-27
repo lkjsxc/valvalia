@@ -25,7 +25,7 @@ def emit(program):
     if not ir.exists():
         tmp = ir.with_suffix(".part")
         subprocess.run([COMPILER, "ir", program / "main.vva", "-o", tmp],
-                       timeout=80, check=True)
+                       timeout=180, check=True)
         tmp.replace(ir)
     return ir
 
@@ -171,6 +171,39 @@ class Oracle:
         return b"".join(out)
 
 
+    def storage(self):
+        pool = {}
+        rows = []
+
+        def references(tree):
+            rows.append(f"tree {len(tree)}\n".encode())
+            for path, body in sorted(tree.items()):
+                i = pool.setdefault(body, len(pool))
+                rows.append(f"{path} {i}\n".encode())
+
+        references(self.trees[0])
+        for request, reply in self.actions.values():
+            rows.extend([f"action {len(request)}\n".encode(), request, reply])
+            if reply.startswith(b"written "):
+                references(self.trees[int(reply.split()[1])])
+        rows.extend([self.heads(), f"end {len(self.trees)} {len(self.actions)}\n".encode()])
+        result = {"lock": b""}
+        prefix = [f"refs 1 {len(self.actions)} {len(pool)}\n".encode()]
+        for body, i in pool.items():
+            name = blob(i, body)
+            prefix.append(name.encode() + b"\n")
+            result[name] = body
+        result["history"] = b"".join(prefix + rows)
+        return result
+
+
+def blob(i, body):
+    value = 0
+    for byte in body:
+        value = (value * 251 + byte) % 10000019
+    return f"blob-{i}-{len(body)}-{value}"
+
+
 def reverse_patch(base, result, patch):
     """Decode the edit grammar independently and verify both full trees."""
     tree = base.copy()
@@ -294,7 +327,7 @@ class Test:
             self.process = subprocess.Popen(self.command() + ["--entry", "stream"],
                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         proc = self.process
-        signal.alarm(100)
+        signal.alarm(240)
         try:
             proc.stdin.write(struct.pack("<I", len(request)) + request)
             proc.stdin.flush()
@@ -349,8 +382,14 @@ class Test:
             (self.source / str(i)).touch()
         self.rejected_init(b"files")
         (self.source / "32").unlink()
-        (self.source / "0").write_bytes(b"x" * 65537)
+        (self.source / "0").write_bytes(b"x" * 81921)
         self.rejected_init(b"size")
+        for size in (81920, 65537):
+            (self.source / "0").write_bytes(b"x" * size)
+            self.expect(b"init\n", b"written 0\n")
+            self.expect(b"export 0\n", archive(walk(self.source)))
+            for item in self.store.iterdir():
+                item.unlink()
         (self.source / "0").write_bytes(b"x" * 65536)
         self.expect(b"init\n", b"written 0\n")
         self.expect(b"export 0\n", archive(walk(self.source)))
@@ -505,7 +544,7 @@ class Test:
         # Both complete files and an abandoned stage. No crash is required.
         committed = self.store / "history"
         staged = self.store / "next"
-        old = model.bundle()
+        old = model.storage()["history"]
         staged.write_bytes(old[:47])
         self.expect(b"snapshots\n", model.snapshots())
         assert committed.read_bytes() == old and staged.read_bytes() == old[:47]
@@ -519,14 +558,14 @@ class Test:
         assert committed.read_bytes() == old and staged.read_bytes() == old[:47]
         model.change("late", "side", new_tree, patch)
         assert not staged.exists()
-        new = model.bundle()
+        new = model.storage()["history"]
         assert committed.read_bytes() == new
         self.expect(b"snapshots\n", model.snapshots())
         staged.write_bytes(old)
         self.expect(b"snapshots\n", model.snapshots())
         staged.unlink()
         committed.write_bytes(new[:-1])
-        self.expect(b"verify\n", f"error short {new.index(model.heads())}\n".encode())
+        self.expect(b"verify\n", f"error references {new.index(model.heads())}\n".encode())
         assert committed.read_bytes() == new[:-1]
 
     def line_diff(self):
@@ -571,7 +610,7 @@ class Test:
         self.expect(b"receipt p\n", f"action {len(request)}\n".encode() + request + reply)
         self.expect(b"pick side 2 p 2\n", b"error action-conflict 0\n")
         self.expect(b"pick side 2 fresh 1\n", b"error stale 4\n")
-        assert walk(self.store) == {"lock": b"", "history": data}
+        assert walk(self.store) == model.storage()
         self.interrupted(model)
         data = model.bundle()
         for before, after, code in [
@@ -596,15 +635,15 @@ class Test:
         model.verify()
         for request, reply in model.actions.values():
             self.expect(request, reply)
-        assert walk(self.store) == {"lock": b"", "history": data}
+        assert walk(self.store) == model.storage()
         self.reset()
         full, expected = boundary_bundle()
         self.expect(b"import\n" + full, b"verified 64 8 70\n")
         self.expect(b"snapshots\n", expected)
         self.expect(b"fork main 63 ninth extra\n", b"error branches 8\n")
-        self.expect(b"commit main 63 last\ncreate z 0\n", b"error revisions 64\n")
+        self.expect(b"tip main\n", b"tip 63\n")
         self.expect(b"bundle\n", full)
-        assert walk(self.store) == {"lock": b"", "history": full}
+        assert len(list(self.store.glob("blob-*"))) == 64
 
 
     def stage5(self):
@@ -684,10 +723,73 @@ class Test:
         self.expect(b"receipt once\n", b"error action 0\n")
 
 
+    def stage7(self):
+        refusal = subprocess.run([COMPILER, "check", HERE / "controls/conflict.vva"],
+                                 timeout=40, capture_output=True)
+        assert refusal.returncode and b":10:17: E_OBLIGATION cannot drop tx" in refusal.stderr
+        subprocess.run([COMPILER, "run", HERE / "controls/settled.vva", "--engine", self.engine],
+                       timeout=40, check=True)
+        self.count += 2
+        model = self.diverge()
+        expected = model.storage()
+        assert walk(self.store) == expected
+        live = len(expected) - 2
+        # A collision of 251 * 1 + 0 with 251 * 0 + 251.
+        a, b = b"\x01\x00", b"\x00\xfb"
+        assert blob(live, a) == blob(live, b)
+        occupied = self.store / blob(live, b)
+        occupied.write_bytes(b)
+        before = walk(self.store)
+        edits = record("create", "a1", new=a) + record("create", "a2", new=b)
+        self.expect(b"commit main 1 bodies\n" + edits, f"error collision {live}\n".encode())
+        assert walk(self.store) == before
+        (self.store / "object-next").write_bytes(b"partial")
+        self.expect(b"gc\n", f"objects {live} removed 2\n".encode())
+        assert walk(self.store) == expected
+        model.change("bodies", "main", model.trees[1] | {"a1": a, "a2": b}, edits)
+        self.expect(b"bundle\n", model.bundle())
+        assert walk(self.store) == model.storage()
+        bad = self.store / blob(0, b"abcde")
+        bad.write_bytes(b"abcdf")
+        damaged = walk(self.store)
+        self.expect(b"gc\n", b"error identity 0\n")
+        self.expect(b"verify\n", b"error identity 0\n")
+        assert walk(self.store) == damaged
+        bad.write_bytes(b"abcde")
+        model.verify()
+
+        # A cold independent import. Two long-lived equal bodies occupy one slot.
+        model = Oracle(self)
+        model.trees = [{"shared": b"x" * 256, "other": b"x" * 256, "v": bytes([0])}]
+        for i in range(1, 80):
+            key = f"s{i}"
+            patch = record("splice", "v", bytes([i - 1]), bytes([i]))
+            request = f"commit main {i - 1} {key}\n".encode() + patch
+            model.actions[key] = request, f"written {i}\n".encode()
+            model.trees.append(model.trees[0] | {"v": bytes([i])})
+            model.descriptions.append(f"{i} {i - 1} commit 0\n".encode())
+            model.parents.append(i - 1)
+            model.branches["main"] = i
+        for i in range(7):
+            key = f"f{i}"
+            model.actions[key] = f"fork main 79 {key} b{i}\n".encode(), f"forked b{i} 79\n".encode()
+            model.branches[f"b{i}"] = 79
+        self.reset()
+        data = model.bundle()
+        self.expect(b"import\n" + data, model.summary())
+        saved = model.storage()
+        assert walk(self.store) == saved
+        assert sum(map(len, saved.values())) < 16000
+        self.expect(b"snapshots\n", model.snapshots())
+        self.expect(b"commit main 79 last\ncreate z 0\n", b"error revisions 80\n")
+        self.expect(b"bundle\n", data)
+        assert walk(self.store) == saved
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 8), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")

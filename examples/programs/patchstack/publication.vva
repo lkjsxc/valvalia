@@ -1,5 +1,5 @@
 use crate::revision::History;
-use crate::{bundle, graph};
+use crate::{content, graph};
 use crate::error::{Fault, at};
 
 pub const LIMIT: usize = 33554432;
@@ -28,12 +28,16 @@ linear struct Transaction {
     image: Vec<u8>,
 }
 
-fn stage(root: &mut Directory, image: &[u8]) -> Result<(), Fault> {
+fn cleanup(root: &mut Directory) -> Result<(), Fault> {
     match root.remove("next") {
         Ok(()) => {}
         Err(2) => {}
         Err(e) => return Err(at("cleanup", e as usize)),
     }
+    Ok(())
+}
+
+fn stage(root: &mut Directory, image: &[u8]) -> Result<(), Fault> {
     let mut file = root.create_private("next")?;
     file.write_all(image)?;
     file.sync()?;
@@ -74,9 +78,15 @@ impl Transaction {
     }
 }
 
+fn confirm_refs<T: ?Drop>(pool: &[content::Body], root: &mut Directory, token: T)
+    -> (T, Result<(), Fault>) {
+    (token, content::confirm(root, pool))
+}
+
 pub fn finish(guard: &crate::lock::Held, root: &mut Directory, history: &History, preview: bool) -> Result<(), Fault> {
     graph::check(history)?;
-    let image = bundle::encode(history);
+    let plan = content::plan(history);
+    let image = plan.refs;
     let size = image.len();
     let tx = guard.prepare(Transaction::new(image));
     if size > LIMIT {
@@ -87,5 +97,19 @@ pub fn finish(guard: &crate::lock::Held, root: &mut Directory, history: &History
         tx.cancel();
         return Ok(());
     }
-    tx.publish(root)
+    if let Err(e) = cleanup(root) {
+        tx.cancel();
+        return Err(e);
+    }
+    let (ready, result) = content::write(root, &plan.pool, tx);
+    if let Err(e) = result {
+        ready.cancel();
+        return Err(e);
+    }
+    let (checked, verified) = confirm_refs(&plan.pool, root, ready);
+    if let Err(e) = verified {
+        checked.cancel();
+        return Err(e);
+    }
+    checked.publish(root)
 }

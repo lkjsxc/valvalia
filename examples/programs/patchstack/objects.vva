@@ -2,6 +2,8 @@ use std::rc::Rc;
 use crate::error::{Fault, at};
 use crate::path;
 
+pub const BYTES: usize = 81920;
+
 #[derive(Clone)]
 pub struct Entry {
     pub name: String,
@@ -36,7 +38,7 @@ pub fn check(rows: &[Entry]) -> Result<(), Fault> {
             return Err(at("path", i));
         }
         total += here.data.len();
-        if total > 65536 {
+        if total > BYTES {
             return Err(at("size", i));
         }
         if i > 0 && rows[i - 1].name.as_str() >= here.name.as_str() {

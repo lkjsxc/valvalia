@@ -1,5 +1,5 @@
-// A bundle contains all heads and their complete shared ancestry. The same
-// bytes are published locally. No append position or final partial record
+// A bundle contains all heads and their complete shared ancestry. Local
+// references are expanded for exchange. No append position or final partial record
 // has any meaning without the manifest.
 use crate::revision::{History, Table};
 use crate::{edit, export, graph, log};

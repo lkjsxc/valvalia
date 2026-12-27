@@ -13,8 +13,8 @@ it, transfers the history and compares both results after reopening.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 6
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 6
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 7
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 7
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -139,8 +139,7 @@ splice. Every nonempty diff is reparsed and applied to verify the target.
 ## Stored format and checks
 
 An archive is `tree COUNT` and COUNT entries sorted by path bytes. Each
-entry is `PATH SIZE` and SIZE raw bytes. The bundle and the file
-`history` share the following format. Every header ends with LF.
+entry is `PATH SIZE` and SIZE raw bytes. The exchange bundle uses the following format. Every header ends with LF.
 
 1. `stack 1 ACTIONS` and the root archive.
 2. For each accepted action, `action SIZE`, SIZE original request bytes
@@ -158,7 +157,25 @@ inverse bytes. Import also checks the complete re-encoding before
 publication. A consistent rewrite of the entire history, including its
 root, cannot be detected without an external reference.
 
-[Publication](publication.vva) removes an abandoned `next`, creates it
+[Local storage](content.vva) keeps the ordered references in `history`.
+It begins with `refs 1 ACTIONS BODIES`, then one object basename per line.
+Names are `blob-ORDINAL-LENGTH-SUM` in first occurrence order. Start SUM
+at zero, multiply by 251, add the byte and reduce modulo 10000019 at each
+step. Equality uses complete bytes even on a checksum collision. The
+checksum detects some accidental damage. It offers no authentication.
+The root and each result use `tree N` and N lines of `PATH ORDINAL`.
+Keep the exchange action frames and footer, deriving descriptions and
+inverses from replay. A cold open checks the referenced bytes and exact
+canonical metadata. An original `stack 1` file upgrades on the next write.
+Use `gc` under the same lock to remove unused `blob-*` files and
+`object-next` after a verified open. All retained revisions stay live.
+Reserve these names. Concurrent uncooperative filesystem edits are outside
+the model.
+
+[Publication](publication.vva) removes an abandoned `next`, stages
+new bodies via `object-next`, syncs each file and renames without replacement.
+It syncs the directory and compares all bodies before staging the references.
+For `next` it creates the file
 privately, writes all bytes, syncs the file, closes it, renames it to
 `history` and syncs the directory. Reads ignore `next`. A directory
 sync failure after rename yields `error uncertain ERRNO`. Reopen and
@@ -184,7 +201,7 @@ a functioning filesystem. They make no prediction about power loss.
 
 ## Bounds and evidence
 
-- At most 32 files and 65,536 file bytes per tree, including duplicate
+- At most 32 files and 81,920 file bytes per tree, including duplicate
   content. Empty directories and metadata are omitted. The walk visits
   up to 128 entries including directories. The host lists each directory
   before the program can check the entry count.
@@ -192,14 +209,14 @@ a functioning filesystem. They make no prediction about power loss.
   the file name. Components, branch names and IDs contain 1–48 ASCII
   letters, digits, dots, underscores or hyphens, excluding `.` and `..`.
 - A batch holds 1–128 edits. Old and new payload totals are independently
-  capped at 65,536 bytes. Headers allow 512 bytes before LF. Action and
-  inverse frames allow 200,000 bytes apiece.
-- At most 64 revisions including init, eight branches including main and
-  70 actions. The file limit is 32 MiB and the input limit adds 512 bytes.
+  capped at 81,920 bytes. Headers allow 512 bytes before LF. Action and
+  inverse frames allow 240,000 bytes apiece.
+- At most 80 revisions including init, eight branches including main and
+  86 actions. The file limit is 32 MiB and the input limit adds 512 bytes.
   Cold opens replay the whole history. Stream reads can reuse a checked
-  history only after comparing the entire file under lock. Mutations evict it. Heap needs include temporary
+  history only after comparing metadata and every referenced body under lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–6 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–7 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
@@ -220,3 +237,9 @@ a functioning filesystem. They make no prediction about power loss.
 The design draws on [guarded history](../../README.md#guarded-history-reference),
 the line comparison in [diff](../diff.vva) and the scan and shared revisions
 of Branch Box at `cf75dfce9`. The implementation and fixture are original.
+
+The [conflict control](controls/conflict.vva) loses a prepared update
+after generic lock and object helpers. The [settled twin](controls/settled.vva)
+cancels it. Publication keeps the token through index verification and
+explicitly cancels, publishes or reports uncertainty. A local copy of
+the index at the write boundary avoids a conservative loan refusal.
