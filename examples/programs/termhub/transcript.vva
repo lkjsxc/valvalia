@@ -105,10 +105,10 @@ impl Pin {
     pub fn emit(self, out: &mut Records) { wire::blob(out, &self.header, &self.data); }
 }
 
-pub fn pin(book: &Book, logs: &[History], key: super::membership::Key, offset: usize,
+pub fn pin(book: &Book, logs: &[History], key: super::membership::Key, offset: usize, limit: usize,
            out: &mut Records) -> Option<Option<Pin>> {
     let member = book.lookup(key)?;
-    let range = match MemberRange::lookup(book, logs, &member.name, member.identity, offset, 131072) {
+    let range = match MemberRange::lookup(book, logs, &member.name, member.identity, offset, limit) {
         Ok(range) => range,
         Err(_) => return None,
     };

@@ -720,6 +720,7 @@ STAGES = (
     'obligations',  # 35
     'compaction',  # 36
     'retirement',  # 37
+    'resumed',  # 38
 )
 
 
@@ -882,6 +883,9 @@ def run_case(name, engine):
     elif name == 'retirement':
         from retire_check import retirement
         retirement(engine)
+    elif name == 'resumed':
+        from byte_check import resumed
+        resumed(engine)
     else:
         raise AssertionError(name)
 

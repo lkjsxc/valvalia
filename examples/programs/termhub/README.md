@@ -18,12 +18,12 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 37
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 37
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 38
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 38
 ```
 
 [The check](check.py) accepts either `--through N` for all stages up to N or
-`--stage N` for one stage (1 to 37). Both run three fixed cases first,
+`--stage N` for one stage (1 to 38). Both run three fixed cases first,
 `brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
 selection, including the refusal of an incomplete result set.
 
@@ -518,3 +518,9 @@ preserves a visible rename. The separate loss model discards pending data
 and rolls back a rename until directory sync. A failed pending-file
 creation leaves the old primary intact. These are local filesystem
 assumptions, with no physical power-loss claim.
+
+`resume READER EPOCH LIMIT` reads from the confirmed byte without
+advancing it. It uses the same bound, gap and data replies as `bytes`.
+Reusing a reader name with a new epoch invalidates an old request.
+Checkpoint 38 reopens two readers mid-transfer. The workspace demo
+acknowledges two bytes, resumes, then tries the prior ID on another label.

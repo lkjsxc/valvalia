@@ -129,7 +129,7 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         if c.data.is_empty() { return Ok(()); }
         return literal(c, start);
     }
-    if v == "frames" || v == "range" || v == "chunk" || v == "bytes" {
+    if v == "resume" || v == "frames" || v == "range" || v == "chunk" || v == "bytes" {
         let count = if v == "chunk" || v == "bytes" { 4 } else { 3 };
         arity(c, count, count)?;
         if count == 4 { number(c, 3, usize::MAX)?; }

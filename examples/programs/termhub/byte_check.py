@@ -276,3 +276,34 @@ def compaction(engine):
         with channels(engine, ir, grant) as (c, _, _):
             c.expect('hold held', [f'bytegap docs 2 {trim}'])
     print('pinned prefix finished after trim, live and reopened reads reported byte gap', trim)
+
+
+def resumed(engine):
+    from delivery_check import ledger
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    data = b'one\n.\nt\0wo\n.\n'
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        path = Path(d)/'sealed'
+        grant = ['--grant', f'store={d}']
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('replay docs', ['open docs 1'])
+            feed(c, 'docs', 1, [data[:6], data[6:]])
+            c.expect('follow a docs 0 0', [])
+            c.expect('follow b docs 0 0', [])
+            c.expect('resume a 1 2', reply('docs', 4, data, 0, 2))
+            c.expect('ackbytes a', [], receipt(4, 1, 2))
+            c.expect('resume a 1 7', reply('docs', 4, data, 2, 7))
+            c.expect('resume b 2 7', reply('docs', 4, data, 0, 7))
+            ledger(validate(path), 2, (1, 'a', 3, 0, 0, 0, 0, b''),
+                   (2, 'b', 3, 0, 0, 0, 0, b''), offsets={'a': 2})
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('resume a 1 7', reply('docs', 4, data, 2, 7))
+            c.expect('resume b 2 7', reply('docs', 4, data, 0, 7))
+            c.expect('resume a 1 0', ['reject'])
+            c.expect('unfollow a', [])
+            c.expect('follow a docs 0 0', [])
+            c.expect('resume a 1 7', ['expired receipt'])
+            c.expect('resume a 3 7', reply('docs', 4, data, 0, 7))
+            ledger(validate(path), 3, (2, 'b', 3, 0, 0, 0, 0, b''),
+                   (3, 'a', 3, 0, 0, 0, 0, b''))
+    print('reader resume across restart and independent reader epoch rollover')

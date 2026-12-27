@@ -250,7 +250,26 @@ impl Readers {
                 c.held.take()?.emit(out);
             } else {
                 if c.held.is_some() { return None; }
-                c.held = super::transcript::pin(book, logs, c.key, c.byte, out)?;
+                c.held = super::transcript::pin(book, logs, c.key, c.byte, 131072, out)?;
+            }
+            return Some(());
+        }
+        None
+    }
+}
+
+impl Readers {
+    // Resume is read-only. The client separately acknowledges the exact next byte.
+    pub fn resume(&self, label: &str, epoch: usize, limit: usize, book: &Book,
+                  logs: &[History], out: &mut Records) -> Option<()> {
+        for cursor in &self.cursors {
+            if cursor.label.as_str() != label { continue; }
+            if cursor.epoch != epoch {
+                out.write(b"expired receipt\n");
+                return Some(());
+            }
+            if let Some(pin) = super::transcript::pin(book, logs, cursor.key, cursor.byte, limit, out)? {
+                pin.emit(out);
             }
             return Some(());
         }
