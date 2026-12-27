@@ -58,6 +58,24 @@ pub fn file(layout: Layout, rows: &[u8], plan: Plan) -> Vec<u8> {
 }
 
 pub fn container(layout: Layout, stream: &[u8], plan: Plan) -> Vec<u8> {
+    emit(layout, stream, plan, b"", b"")
+}
+
+pub fn indexed(layout: Layout, stream: &[u8], rgb: &[u8], alpha: &[u8])
+    -> Result<Vec<u8>, Error>
+{
+    let mut plan = sized(stream.len(), 32768)?;
+    plan.total += 12 + rgb.len();
+    if !alpha.is_empty() {
+        plan.total += 12 + alpha.len();
+    }
+    if plan.total > MAX_INPUT {
+        return Err(fail("output.limit", plan.total));
+    }
+    Ok(emit(layout, stream, plan, rgb, alpha))
+}
+
+fn emit(layout: Layout, stream: &[u8], plan: Plan, rgb: &[u8], alpha: &[u8]) -> Vec<u8> {
     let crc = Crc::new();
     assert!(stream.len() == plan.stream);
     let mut out = Draft::after(Vec::with_capacity(plan.total));
@@ -65,6 +83,12 @@ pub fn container(layout: Layout, stream: &[u8], plan: Plan) -> Vec<u8> {
     let mut sizes = Vec::new();
     out.write(b"\x89PNG\r\n\x1a\n");
     chunk(&mut out, &crc, &mut holes, &mut sizes, b"IHDR", &header(layout));
+    if !rgb.is_empty() {
+        chunk(&mut out, &crc, &mut holes, &mut sizes, b"PLTE", rgb);
+    }
+    if !alpha.is_empty() {
+        chunk(&mut out, &crc, &mut holes, &mut sizes, b"tRNS", alpha);
+    }
     let mut at = 0;
     while at < stream.len() {
         let end = (at + plan.split).min(stream.len());

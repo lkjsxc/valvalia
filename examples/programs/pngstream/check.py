@@ -993,9 +993,47 @@ def archive(run):
         yield error
 
 
+def indexed(run):
+    for n in (1, 2, 3, 4, 5, 16, 17, 256):
+        w, h = (128, 2) if n == 256 else (n + 2, 2)
+        palette = [bytes([i, i//3, i ^ 0xaa, 255]) for i in range(n)]
+        if n >= 3:
+            palette[0] = palette[0][:3] + b"\0"
+            palette[1] = palette[1][:3] + b"\0"
+            palette[2] = palette[0][:3] + b"\x80"
+        indices = [i % n for i in range(w*h)]
+        raw = b"".join(palette[i] for i in indices)
+        png = source(w, h, 6, 8, force(raw, w*4, 4, [1, 4]))
+        result = run(png, "indexed")
+        depth = next(bits for bits in [1, 2, 4, 8] if 2**bits >= n)
+        header = struct.pack(">IIBBBBB", w, h, depth, 3, 0, 0, 0)
+        triples = b"".join(p[:3] for p in palette)
+        alpha = bytes(p[3] for p in palette).rstrip(b"\xff")
+        before = chunk(b"IHDR", header) + chunk(b"PLTE", triples)
+        if alpha:
+            before += chunk(b"tRNS", alpha)
+        rows = bytearray()
+        for y in range(h):
+            bits = "".join(format(i, f"0{depth}b") for i in indices[y*w:y*w+w])
+            rows.append(0)
+            bits += "0" * (-len(bits) % 8)
+            rows += int(bits, 2).to_bytes(len(bits)//8, "big")
+        body = min([stored(rows), fixed_oracle(rows)[0]], key=len)
+        assert result == SIGNATURE+before+chunk(b"IDAT", body)+chunk(b"IEND")
+        assert zlib.decompress(body) == rows
+        assert pillow(result, "RGBA") == run(result, "decode") == raw
+        assert run(result, "indexed") == result
+        yield f"exact palette {n} entries depth {depth}"
+    rgb = b"".join(i.to_bytes(3, "big") for i in range(257)) + bytes(3)
+    run(source(86, 3, 2, 8, force(rgb, 258, 3, [0]*3)), "indexed", error="indexed.colors 256")
+    yield "257th distinct color"
+    run(source(1, 1, 0, 16, b"\0\1\2"), "indexed", error="indexed.depth 16")
+    yield "no silent 16-bit palette loss"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 21), (compression, 4),
-          (archive, 9)]
+          (archive, 9), (indexed, 10)]
 
 
 def main():

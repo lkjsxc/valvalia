@@ -186,6 +186,16 @@ under a temporary target directory. It runs the unmodified direct
 `png bundle archive - z.png a.png last.png`. It verifies both generations
 after changing only the last input.
 
+## Exact palette
+
+`indexed` maps expanded 8-bit pixels to the first occurrence of each
+RGBA tuple. RGB gets opaque alpha. Hidden colors and alpha differences
+remain distinct. The [writer](indexed.vva) emits the smallest legal
+1/2/4/8-bit depth, zero padding and filter zero. It omits trailing opaque
+alpha bytes and chooses fixed or stored compression. A 257th distinct
+color reports its zero-based pixel index. Depth 16 is refused to avoid
+silently changing precision.
+
 ## Failure positions
 
 All positions start at zero. Container errors give file offsets, usually
@@ -204,12 +214,12 @@ From the root, set `VALVALIA_COMPILER` as above. The harness needs Python
 the grants above, repeating small repacks with `threads=2`.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 10 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 10 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 11 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 11 --controls
 ```
 
 `--through` selects encoding (1), reading (2), palettes and failures (3)
-deterministic repacking (4), packed rows (5), sample precision (6), Adam7 (7), live input (8), compression (9) or Build Mill (10), cumulatively.
+deterministic repacking (4), packed rows (5), sample precision (6), Adam7 (7), live input (8), compression (9), Build Mill (10) or exact palette (11), cumulatively.
 The native harness builds once per source and thread width in each run.
 `--controls` checks that reversing depth-2 samples reverses 0x1b levels
 while 0x55 is unchanged. Filling another draft must produce `E_BRAND`,
