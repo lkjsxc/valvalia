@@ -1,0 +1,10 @@
+// expect: reject E_BORROW
+// witness: {}
+trait Read<Q> { fn read(&self, q: Q) -> usize; }
+fn read<'x, T: Read<&'x str>>(r: &T, q: &'x str) -> usize { r.read(q) }
+fn go<'a, T: Read<&'a str>>(r: &T, q: &'a str) -> usize {
+    let first = read(r, q);
+    let short = String::from("abc");
+    first + read(r, &short)
+}
+pub fn probe() -> usize { 4 }

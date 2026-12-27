@@ -7,6 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type RegionBindings = BTreeMap<Label, BTreeSet<Region>>;
 
+/// Available only while proving the signature at a direct call. These
+/// substitutions are obligations on the caller, never solver assumptions.
+#[derive(Default)]
+pub(super) struct Forwarding {
+    pub(super) source: Option<usize>,
+    pub(super) regions: BTreeMap<String, Region>,
+}
+
 fn region(scope: usize, name: &str) -> Region {
     Region {
         scope: if name == "'static" { 0 } else { scope },
@@ -538,8 +546,49 @@ impl Compiler<'_> {
         Ok(())
     }
 
+    /// A named input at the callee can stand for a caller's fixed input.
+    /// Match the entire resolved application except for the two region names.
+    /// Fresh and independently established applications need no such equation.
+    pub(super) fn forwarded_bound(&mut self, ty: usize, bound: a::TypeId,
+        substitutions: &BTreeMap<String, usize>, inputs: &mut Forwarding) -> Result<bool> {
+        let Some(callee) = inputs.source else { return Ok(false); };
+        let node = &self.source.types[bound];
+        let a::Type::Path(path) = &node.kind else { return Ok(false); };
+        if !path.bindings.is_empty() || self.source.relaxed_bounds.contains(&bound) { return Ok(false); }
+        let Some(requested) = crate::generics::trait_regions::argument(self.source, path) else { return Ok(false); };
+        let a::TraitRegion::Function(scope, name) = requested.region else { return Ok(false); };
+        let contracts = self.contracts.as_ref().unwrap();
+        if scope != callee || scope == contracts.active_scope || !contracts.parameters.contains(&ty) {
+            return Ok(false);
+        }
+        let path = path.clone();
+        let span = node.span;
+        let identity = self.trait_identity(ty, &path, substitutions, span)?;
+        let crate::generics::TraitIdentity::Applied(owner, arguments, Some(needed)) = &identity
+            else { return Ok(false); };
+        self.trait_argument_contract(ty, &identity, span)?;
+        if self.satisfies_identity(ty, &identity) { return Ok(true); }
+        let contracts = self.contracts.as_ref().unwrap();
+        let Some(given) = contracts.rigid.get(&ty) else { return Ok(false); };
+        let mut fixed: Option<Region> = None;
+        for assumption in given {
+            let crate::generics::TraitIdentity::Applied(other, values, Some(input)) = assumption else { continue; };
+            if owner != other || arguments != values || needed.position != input.position { continue; }
+            let a::TraitRegion::Function(caller, lifetime) = &input.region else { continue; };
+            if *caller != contracts.active_scope || fixed.is_some() { return Ok(false); }
+            fixed = Some(region(*caller, lifetime));
+        }
+        let Some(fixed) = fixed else { return Ok(false); };
+        if inputs.regions.get(&name).is_some_and(|previous| *previous != fixed) {
+            return Err(err(span, "E_TRAIT", "one input lifetime cannot stand for two different fixed trait arguments"));
+        }
+        inputs.regions.insert(name, fixed);
+        Ok(true)
+    }
+
     fn source_requirements(
         &self,
+        target: usize,
         instance: &Instance,
         function: &ir::Function,
     ) -> Result<Vec<Requirement>> {
@@ -563,6 +612,25 @@ impl Compiler<'_> {
         // If 'long: 'short and the call fixes 'short to an enclosing region,
         // every 'long argument must outlive that same enclosing obligation.
         let edges = self.region_edges(instance.source);
+        let forwarded = match &self.contracts {
+            Some(contracts) => contracts.forwarded.get(&target),
+            None => None,
+        };
+        if let Some(inputs) = forwarded {
+            let source = &self.source.functions[instance.source];
+            // Input origins prove a lower bound. A returned view or a second
+            // fixed region could also demand the opposite inequality.
+            if self.has_view(function.result) || crate::resolve::trait_regions::uses_lifetime(self.source, source.result) {
+                return Err(err(source.span, "E_UNSUPPORTED", "forwarding a fixed trait input requires a result without views"));
+            }
+            for (name, fixed) in inputs {
+                let label = Label::Lifetime(name.clone());
+                if edges.contains_key(&region(instance.source, name)) || bindings.contains_key(&label) {
+                    return Err(err(source.span, "E_UNSUPPORTED", "forwarding needs an independent trait input lifetime"));
+                }
+                insert_region(&mut bindings, label, fixed.clone());
+            }
+        }
         loop {
             let mut changed = false;
             for (long, shorts) in &edges {
@@ -600,6 +668,7 @@ impl Compiler<'_> {
                 type_regions.get_mut(&name).unwrap().insert(region);
             }
         }
+        let mut supplied: BTreeSet<String> = BTreeSet::new();
         for (argument, parameter) in self.source.functions[instance.source]
             .params
             .iter()
@@ -608,6 +677,14 @@ impl Compiler<'_> {
             for leaf in
                 self.region_leaves(instance.source, parameter.ty, function.locals[argument].ty)
             {
+                if let (Some(inputs), Label::Lifetime(name)) = (forwarded, &leaf.label) {
+                    if inputs.contains_key(name) {
+                        if leaf.mutable_storage {
+                            return Err(err(parameter.span, "E_UNSUPPORTED", "a forwarded trait input cannot name mutable storage"));
+                        }
+                        supplied.insert(name.clone());
+                    }
+                }
                 let mut regions = if leaf.label == Label::Static {
                     // Every constructor and write must establish this field's
                     // promise. A capture that reaches it need only live until
@@ -636,6 +713,10 @@ impl Compiler<'_> {
                     });
                 }
             }
+        }
+        if forwarded.is_some_and(|inputs| supplied.len() != inputs.len()) {
+            return Err(err(self.source.functions[instance.source].span, "E_UNSUPPORTED",
+                "a forwarded trait bound needs an input carrying its lifetime"));
         }
         Ok(normalize(requirements))
     }
@@ -881,7 +962,7 @@ impl Compiler<'_> {
         let mut calls = BTreeMap::new();
         let mut failures = BTreeMap::new();
         for (function, instance) in &instances {
-            match self.source_requirements(instance, &self.functions[*function]) {
+            match self.source_requirements(*function, instance, &self.functions[*function]) {
                 Ok(requirements) => {
                     if !requirements.is_empty() {
                         calls.insert(*function, requirements);
