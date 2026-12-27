@@ -1,0 +1,65 @@
+// Offline byte index for a sequence of retained frame lengths (zero for a gap).
+sealed struct Table { lengths: Vec<usize> }
+
+fn word(bytes: &[u8]) -> usize {
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize
+}
+
+impl Table {
+    fn parse(bytes: &[u8]) -> Option<Table> {
+        if bytes.is_empty() || bytes.len() % 4 != 0 { return None; }
+        let mut lengths = Vec::new();
+        for row in bytes.chunks(4) {
+            let n = word(row);
+            if n > 131072 { return None; }
+            lengths.push(n);
+        }
+        Some(Table { lengths })
+    }
+
+    fn count(&self) -> usize { self.lengths.len() }
+
+    fn scan(&self, from: usize, output: &mut [usize]) {
+        let mut total = 0;
+        let mut gap = 0;
+        for i in from..self.lengths.len() {
+            let n = self.lengths[i];
+            if n == 0 && gap == 0 { gap = i + 1; }
+            total += n;
+            output[i - from] = total;
+        }
+        output[self.lengths.len() - from] = gap;
+    }
+}
+
+fn scan(table: &Table, from: usize, out: &mut [usize]) { table.scan(from, out); }
+
+fn pair(table: &Table, a: usize, b: usize, result: &mut [usize]) {
+    let (left, right) = result.split_at_mut(table.count() - a + 1);
+    par { scan(table, a, left), scan(table, b, right) };
+}
+
+fn process(bytes: &[u8], threads: &Threads) -> Option<Vec<u8>> {
+    if bytes.len() < 12 { return None; }
+    let table = Table::parse(&bytes[8..])?;
+    let a = word(bytes);
+    let b = word(&bytes[4..]);
+    if a > table.count() || b > table.count() { return None; }
+    let mut result = vec![0usize; 2 * (table.count() + 1) - a - b];
+    threads.run(|| pair(&table, a, b, &mut result));
+    let mut output = Vec::new();
+    for n in result { output.extend_from_slice(&(n as u64).to_le_bytes()); }
+    Some(output)
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let n = input.read(&mut block).unwrap();
+        if n == 0 { break; }
+        if bytes.len() + n > 262152 { return; }
+        bytes.extend_from_slice(&block[..n]);
+    }
+    if let Some(answer) = process(&bytes, &threads) { out.write(&answer); }
+}

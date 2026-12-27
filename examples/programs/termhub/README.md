@@ -18,12 +18,12 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 32
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 32
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 33
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 33
 ```
 
 [The check](check.py) accepts either `--through N` for all stages up to N or
-`--stage N` for one stage (1 to 32). Both run three fixed cases first,
+`--stage N` for one stage (1 to 33). Both run three fixed cases first,
 `brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
 selection, including the refusal of an incomplete result set.
 
@@ -487,3 +487,15 @@ record gives `badlength N`, a changed ID or epoch gives `expired receipt`,
 and a missing reader, regression or excess gives reject. No such failure
 advances the stored position. The byte watermark is independent of
 sequence delivery and does not guarantee retention.
+
+## Two-reader index
+
+[scan.vva](scan.vva) scans frame lengths for two readers. Give it stdin
+with two zero-based starts followed by 1..65536 snapshot lengths
+(1..131072, zero for a gap), all u32 little endian. Each start may reach
+the end. Stdout contains little-endian u64 words for each reader in
+order, one cumulative sum for every sequence from the start to the end,
+then the first missing one-based sequence or zero. Invalid input gives
+empty output. Use `--grant input --grant out --grant threads=2`.
+Checkpoint 33 runs grants 1 and 2 and samples only its own native
+child's task directory on Linux. Thread width limits concurrency.
