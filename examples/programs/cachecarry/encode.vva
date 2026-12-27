@@ -1,0 +1,44 @@
+//! Requests use RESP arrays of bulk strings, even for empty values.
+use crate::manifest::Entry;
+
+fn bulk(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(format!("${}\r\n", bytes.len()).as_bytes());
+    out.extend_from_slice(bytes);
+    out.extend_from_slice(b"\r\n");
+}
+
+pub struct Pipeline {
+    pub bytes: Vec<u8>,
+    ends: Vec<usize>,
+}
+
+impl Pipeline {
+    // First request not completely written. Used only on a failed send.
+    pub fn index_at(&self, offset: usize) -> usize {
+        let mut index = 0usize;
+        for &end in &self.ends {
+            if offset < end { break; }
+            index += 1;
+        }
+        index
+    }
+}
+
+pub fn pipeline(entries: &[Entry]) -> Pipeline {
+    let mut ends = Vec::with_capacity(entries.len());
+    let mut out = Vec::new();
+    for entry in entries {
+        out.extend_from_slice(b"*2\r\n$3\r\nGET\r\n");
+        bulk(&mut out, entry.key.as_bytes());
+        ends.push(out.len());
+    }
+    Pipeline { bytes: out, ends }
+}
+
+pub fn set(key: &str, value: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(b"*3\r\n$3\r\nSET\r\n");
+    bulk(&mut out, key.as_bytes());
+    bulk(&mut out, value);
+    out
+}

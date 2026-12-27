@@ -1,0 +1,23 @@
+//! Keep the original positions so a duplicate can identify both arguments.
+use crate::error::{Failure, Issue, Stage};
+use crate::manifest::{self, Entry};
+use std::collections::BTreeMap;
+
+pub fn names<'a>(args: &'a [Vec<u8>]) -> Result<Vec<Entry<'a>>, Failure> {
+    if args.is_empty() || args.len() > manifest::MAX_KEYS {
+        return Err(Failure::new(Stage::Args, 0, Issue::Count));
+    }
+    let mut positions: BTreeMap<&str, usize> = BTreeMap::new();
+    for (index, arg) in args.iter().enumerate() {
+        let key = manifest::key_name(arg)
+            .map_err(|issue| Failure::new(Stage::Args, index, issue))?;
+        if let Some(first) = positions.insert(key, index) {
+            return Err(Failure::new(Stage::Args, index, Issue::Duplicate(first)));
+        }
+    }
+    let mut entries = Vec::new();
+    for (key, _) in positions {
+        entries.push(Entry { key, value: None });
+    }
+    Ok(entries)
+}

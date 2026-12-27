@@ -1,0 +1,79 @@
+//! Migrate a named set of keys between disposable mini-redis peers.
+mod compare;
+mod decode;
+mod encode;
+mod error;
+mod keys;
+mod manifest;
+mod writer;
+mod restore;
+mod transport;
+
+use error::{Failure, Issue, Stage};
+use restore::Progress;
+use transport::Socket;
+
+// Limit allocation before parsing. At the limit only a single EOF probe remains.
+fn read_input(input: &mut Stdin) -> Result<Vec<u8>, Failure> {
+    let mut bytes = Vec::new();
+    let mut block = [0u8; 4096];
+    loop {
+        let room = (manifest::MAX_BYTES + 1 - bytes.len()).min(block.len());
+        let n = input.read(&mut block[..room])
+            .map_err(|e| Failure::new(Stage::Input, 0, Issue::Io(e)))?;
+        if n == 0 { return Ok(bytes); }
+        if bytes.len() + n > manifest::MAX_BYTES {
+            return Err(Failure::new(Stage::Input, 0, Issue::Size));
+        }
+        bytes.extend_from_slice(&block[..n]);
+    }
+}
+
+fn run(
+    args: &[Vec<u8>],
+    peer: &mut Connector,
+    input: &mut Stdin,
+    progress: &mut Progress,
+) -> Result<Vec<u8>, Failure> {
+    let bad_mode = Failure::new(Stage::Args, 0, Issue::Mode);
+    if args.is_empty() { return Err(bad_mode); }
+    let mode = args[0].as_slice();
+    if mode == b"capture" {
+        let entries = keys::names(&args[1..])?;
+        let mut socket = Socket::open(peer)?;
+        let batch = transport::fetch(&mut socket, &entries, Stage::Capture)?;
+        return Ok(writer::write(&entries, &batch));
+    }
+    if args.len() != 1 || (mode != b"restore" && mode != b"compare") {
+        return Err(bad_mode);
+    }
+    let bytes = read_input(input)?;
+    let entries = manifest::validate(&bytes)?;
+    let mut socket = Socket::open(peer)?;
+    if mode == b"compare" {
+        let batch = transport::fetch(&mut socket, &entries, Stage::Compare)?;
+        return Ok(compare::changes(&entries, &batch));
+    }
+    restore::restore(&mut socket, &entries, progress)?;
+    Ok(Vec::new())
+}
+
+pub fn main(
+    mut args: Arguments,
+    mut peer: Connector,
+    mut input: Stdin,
+    mut out: Stdout,
+    mut err: Stderr,
+    mut status: ExitStatus,
+) {
+    let mut progress = Progress::new();
+    let argv = args.args();
+    match run(&argv, &mut peer, &mut input, &mut progress) {
+        Ok(bytes) => out.write(&bytes),
+        Err(failure) => {
+            err.write(failure.report().as_bytes());
+            err.write(progress.report().as_bytes());
+            status.set_status(1);
+        }
+    }
+}
