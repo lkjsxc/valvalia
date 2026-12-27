@@ -1097,10 +1097,37 @@ def long_records(ir, engine):
         compare("limit", forest(ir, engine, root, b"long\n2\n262145\n"), b"E:record-limit:262145\n")
 
 
+def nul_records(ir, engine):
+    samples = {"a\nfile": b"\0ab\nab\0\0a\nab\0tailab", "other": b"ab\0", "empty": b""}
+    expected = []
+    for name, data in sorted(samples.items()):
+        expected.append(b"F:" + name.encode() + b"\0")
+        offset = 0
+        spans = []
+        for record in data.split(b"\0"):
+            if offset == len(data):
+                break
+            expected.append(b"L:%d:%d\n" % (offset, offset + len(record)))
+            pos = 0
+            while (start := record.find(b"ab", pos)) != -1:
+                pos = start + 2
+                expected.append(window_row(0, start, pos, record, offset))
+                spans.append(b"%d:ab\0" % (offset + start))
+            offset += len(record) + 1
+        compare("grep -az", invoke(["grep", "-azbo", "-e", "ab"], data, (0, 1)).stdout, b"".join(spans))
+    with tempfile.TemporaryDirectory(dir=BUILD) as root:
+        populate(Path(root), samples)
+        for width in (0, 2):
+            request = b"nul\n%d\n6\nab\n" % width
+            compare("nul", forest(ir, engine, root, request), b"".join(expected))
+        prefix = b"F:a\nfile\0L:0:0\n"
+        compare("nul bound", forest(ir, engine, root, b"nul\n1\n4\nab\n"), prefix+b"E:line:5\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 21))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 22))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -1147,6 +1174,8 @@ def main():
         additions.append(file_pairs)
     if args.through >= 20:
         additions.append(long_records)
+    if args.through >= 21:
+        additions.append(nul_records)
     total += len(additions)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())

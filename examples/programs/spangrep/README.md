@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 20
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 21
 done
 ```
 
@@ -467,3 +467,12 @@ modes now borrow their pieces directly from held file storage. A piece
 starts every width bytes within a record. Metadata uses one slice per
 piece. The first excess byte gives E:line with its absolute offset.
 Only long mode raises the 16384-byte line ceiling.
+
+## Zero-delimited input
+
+Directory mode `nul` has the same width, length limit and pattern fields
+as long mode. NUL ends a record. LF is ordinary record data. Each path is
+framed as F, a colon, UTF-8 path bytes and a NUL. L and R retain their
+ordinary format. Read the byte counts of both R payloads before consuming
+the final LF. Offsets include all prior separators. ASCII rules still
+apply. Use GNU grep with -az on common expressions to compare hits.

@@ -37,7 +37,7 @@ fn scan<P: Provider>(block: &P, machine: &Machine, out: &mut Stdout) -> Result<(
 }
 
 pub fn search<C: Cursor<u8>>(
-    root: &mut ReadDirectory, src: &mut C, out: &mut Stdout, extended: bool,
+    root: &mut ReadDirectory, src: &mut C, out: &mut Stdout, extended: bool, nul: bool,
 ) -> Result<(), Fault> {
     let width = crate::ticket::number(src)?;
     if width > 16384 {
@@ -50,12 +50,19 @@ pub fn search<C: Cursor<u8>>(
     let machine = graph::build_machine(&cursor::pattern(src)?, true)?;
     let held = crate::snapshot::hold(root, &crate::paths::all())?;
     for file in &held.files {
-        crate::header(out, file);
+        if nul {
+            out.write(b"F:");
+            out.write(&file.name);
+            out.write(&[0u8]);
+        } else {
+            crate::header(out, file);
+        }
+        let delimiter = if nul { 0u8 } else { 10u8 };
         let bytes = &file.bytes;
         let mut base = 0;
         while base < bytes.len() {
             let mut end = base;
-            while end < bytes.len() && bytes[end] != 10 {
+            while end < bytes.len() && bytes[end] != delimiter {
                 if end - base == limit {
                     return Err(fault("line", end));
                 }

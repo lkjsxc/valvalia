@@ -77,8 +77,8 @@ fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(
     if &mode[..] == b"context" {
         return context::run(root, src, out);
     }
-    if &mode[..] == b"windows" || &mode[..] == b"long" {
-        return records::search(root, src, out, &mode[..] == b"long");
+    if &mode[..] == b"windows" || &mode[..] == b"long" || &mode[..] == b"nul" {
+        return records::search(root, src, out, &mode[..] != b"windows", &mode[..] == b"nul");
     }
     if &mode[..] == b"walk" {
         return walk::session(root, src, out);
