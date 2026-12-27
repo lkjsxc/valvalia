@@ -1,0 +1,48 @@
+mod wire;
+mod packet;
+mod frame;
+mod history;
+mod session;
+mod script;
+mod dispatch;
+
+pub fn main(mut root: Directory, mut control: File, mut ready: Readiness,
+            mut clock: Clock, mut out: Stdout) {
+    let mut hub = dispatch::hub();
+    let mut input = wire::input();
+    let mut block = [0u8; 4096];
+    control.set_nonblocking(false).unwrap();
+    loop {
+        let n = match control.read(&mut block) {
+            Ok(n) => n,
+            Err(e) => {
+                out.write(format!("control read {}\n", e).as_bytes());
+                return;
+            }
+        };
+        if n == 0 {
+            if input.pending() > 0 {
+                out.write(format!("control tail {}\n", input.pending()).as_bytes());
+            }
+            return;
+        }
+        let mut pos = 0usize;
+        while pos < n {
+            match input.take(&block[..n], &mut pos) {
+                Ok(Some(record)) => {
+                    let mut accepted = false;
+                    if let Some(c) = script::parse(&record) {
+                        accepted = hub.command(&c, &mut out).is_some();
+                    }
+                    if !accepted { out.write(b"reject\n"); }
+                    out.write(b"done\n");
+                }
+                Ok(None) => break,
+                Err(len) => {
+                    out.write(format!("control length {}\n", len).as_bytes());
+                    return;
+                }
+            }
+        }
+    }
+}

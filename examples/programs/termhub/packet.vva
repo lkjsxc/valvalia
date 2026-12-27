@@ -1,0 +1,87 @@
+use super::wire::word;
+
+pub const CONTENT: u32 = 0;
+pub const ATTACH: u32 = 1;
+pub const DETACH: u32 = 2;
+pub const RESIZE: u32 = 3;
+pub const EXIT: u32 = 4;
+pub const MAX: usize = 4088;
+
+pub fn encode(kind: u32, body: &[u8]) -> Vec<u8> {
+    assert!(body.len() <= MAX);
+    let mut bytes = kind.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(body);
+    bytes
+}
+
+pub struct Packet {
+    pub kind: u32,
+    pub body: Vec<u8>,
+}
+
+#[derive(Debug)]
+pub enum Fault {
+    Kind,
+    Length,
+    ExitLength,
+}
+
+pub struct Error {
+    pub fault: Fault,
+    pub at: usize,
+}
+
+// Offsets count wire bytes from the start of this incarnation.
+pub struct Reader {
+    start: usize,
+    header: Vec<u8>,
+    body: Vec<u8>,
+    kind: u32,
+    size: usize,
+}
+
+pub fn reader() -> Reader {
+    Reader { start: 0, header: Vec::new(), body: Vec::new(), kind: 0, size: 0 }
+}
+
+impl Reader {
+    pub fn buffered(&self) -> usize {
+        self.header.len() + self.body.len()
+    }
+
+    fn parse(&mut self) -> Result<(), Error> {
+        self.kind = word(&self.header);
+        self.size = word(&self.header[4..]) as usize;
+        if self.kind != CONTENT && self.kind != EXIT {
+            return Err(Error { fault: Fault::Kind, at: self.start });
+        }
+        if self.size > MAX {
+            return Err(Error { fault: Fault::Length, at: self.start + 4 });
+        }
+        if self.kind == EXIT && self.size != 4 {
+            return Err(Error { fault: Fault::ExitLength, at: self.start + 4 });
+        }
+        Ok(())
+    }
+
+    #[authority()]
+    pub fn next(&mut self, bytes: &[u8], pos: &mut usize) -> Result<Option<Packet>, Error> {
+        if self.header.len() < 8 {
+            let n = (8 - self.header.len()).min(bytes.len() - *pos);
+            self.header.extend_from_slice(&bytes[*pos..*pos + n]);
+            *pos += n;
+            if self.header.len() != 8 { return Ok(None); }
+            self.parse()?;
+        }
+        let n = (self.size - self.body.len()).min(bytes.len() - *pos);
+        self.body.extend_from_slice(&bytes[*pos..*pos + n]);
+        *pos += n;
+        if self.body.len() != self.size { return Ok(None); }
+
+        self.start += 8 + self.size;
+        self.header.clear();
+        let body = std::mem::take(&mut self.body);
+        Ok(Some(Packet { kind: self.kind, body }))
+    }
+}

@@ -1,0 +1,46 @@
+use super::frame::Snapshot;
+use super::wire;
+
+pub struct Entry {
+    pub seq: usize,
+    pub generation: usize,
+    pub frame: Snapshot,
+}
+
+pub struct History {
+    pub entries: Vec<Entry>,
+    pub count: usize,
+    pub total: u64,
+}
+
+pub fn empty() -> History {
+    History { entries: Vec::new(), count: 0, total: 0 }
+}
+
+impl Entry {
+    pub fn emit(&self, name: &str, out: &mut Stdout) {
+        let label = format!("frame {} {} {} {}", name, self.generation, self.seq, self.frame.consumed);
+        wire::blob(out, &label, self.frame.text.as_bytes());
+    }
+}
+
+impl History {
+    pub fn publish(&mut self, generation: usize, frame: Snapshot) {
+        if self.entries.len() == 4 {
+            self.entries.remove(0);
+        }
+        self.count += 1;
+        self.total += frame.consumed as u64;
+        self.entries.push(Entry { seq: self.count, generation, frame });
+    }
+
+    pub fn show(&self, name: &str, seq: usize, out: &mut Stdout) {
+        for entry in &self.entries {
+            if entry.seq == seq {
+                entry.emit(name, out);
+                return;
+            }
+        }
+        out.write(format!("missing {} {}\n", name, seq).as_bytes());
+    }
+}

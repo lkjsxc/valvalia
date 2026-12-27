@@ -1,0 +1,53 @@
+use super::{history, session, script, packet, wire};
+use super::script::Command;
+
+pub struct Hub {
+    pub links: Vec<session::Link>,
+    pub logs: Vec<history::History>,
+}
+
+pub fn hub() -> Hub {
+    let mut links = Vec::new();
+    let mut logs = Vec::new();
+    for _ in 0..4 {
+        links.push(session::link(0));
+        logs.push(history::empty());
+    }
+    Hub { links, logs }
+}
+
+impl Hub {
+    pub fn command(&mut self, c: &Command, out: &mut Stdout) -> Option<()> {
+        if c.args.len() != 1 { return None; }
+        let name = c.args[0];
+        let i = script::slot(name)?;
+        let link = &mut self.links[i];
+        let log = &mut self.logs[i];
+        if c.verb == "feed" && link.active {
+            if let Err(e) = link.feed(name, c.data, log, out) {
+                e.report(name, out);
+                link.finish(name, out);
+            } else if let Some(code) = link.status {
+                let ack = packet::encode(packet::EXIT, &code.to_le_bytes());
+                wire::blob(out, &format!("tx {} {}", name, link.generation), &ack);
+                link.finish(name, out);
+            }
+            return Some(());
+        }
+        if !c.data.is_empty() { return None; }
+        if c.verb == "replay" && !link.active {
+            let generation = link.generation.checked_add(1)?;
+            *link = session::link(generation);
+            out.write(format!("open {} {}\n", name, generation).as_bytes());
+        } else if c.verb == "inspect" {
+            link.inspect(name, log, out);
+        } else if c.verb == "last" {
+            log.show(name, log.count, out);
+        } else if c.verb == "close" && link.active {
+            link.finish(name, out);
+        } else {
+            return None;
+        }
+        Some(())
+    }
+}
