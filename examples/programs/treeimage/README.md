@@ -529,6 +529,21 @@ Stage 26 repairs the last byte shared by two roots, refuses a same-generation
 wrong sibling and corrupt witness, and checks that an already open descriptor
 still sees the original bytes.
 
+## Incremental RUN1 receive
+
+Put an immutable RUN1 file at `incoming.runs` in the private destination.
+Use `receive N` repeatedly with 1–256 bytes. The writable directory
+allows a seekable regular file. A read-only source grant lacks seek.
+Keep both names private and freeze the input until completion or reset.
+Under the writer lock, each step reads the 16-byte header and at most
+N new bytes. It compares each parent fragment before appending to
+`received.runs`. The saved length is the next offset. Partial writes
+resume from the actual length. On completion the receiver loads the
+saved stream and current parent, validates the full delta and publishes
+atomically. This final validation and installation still need whole
+buffers. After a lost reply check the visible generation before removing
+a stale prefix with `receive reset`. Never swap inputs mid-transfer.
+
 ## Check
 
 Use Linux with flock and memfd on a different device from the checkout,
@@ -538,13 +553,13 @@ and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 27.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 28.
 Use `--stage N` for one checkpoint plus three fixed stage 1 probes
 (`1.pack`, `1.get-z-255-2`, `1.range-256`). Stage 27 checks the complete
 inventory and deliberately omits a refusal to test accounting.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 27
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 28
 done
 ```

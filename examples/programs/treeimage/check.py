@@ -1649,10 +1649,51 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 27
 
 
+    def stage28(self):
+        src, model = self.pack({"a": b"abc"})
+        store, base = self.compact(src, model, 8, [])
+        target, final = self.edit(store, base, "write a 1 41")
+        parent = (store / IMAGE).read_bytes()
+        result = (target / IMAGE).read_bytes()
+        wire = Wire(result, final)
+        end = 16 + len(parent)
+        stream = (struct.pack("<4sIII", b"RUN1", len(parent), wire.base, 1) +
+                  parent + result[:wire.base] + struct.pack("<II", 0, 1) +
+                  result[wire.base:wire.base + BLOCK])
+        incoming = store / "incoming.runs"
+        saved = store / "received.runs"
+        incoming.write_bytes(stream[:16] + b"!" + stream[17:])
+        self.request(src, store, "receive 256", b"error delta-base 4 0\n")
+        assert not saved.exists() or saved.stat().st_size == 0
+        incoming.write_bytes(stream)
+        original = self.ir
+        self.ir = self.pause_ir("receive", ['io(output.sync(), "receive-sync")'])
+        try:
+            # Kill after appending each RUN1 section. A new opener seeks
+            # directly to the saved length. No cumulative rewrite.
+            at = 0
+            inode = None
+            for stop in (16, end, end + wire.base, end + wire.base + 8, len(stream)):
+                while stop - at > BLOCK:
+                    at += BLOCK
+                    self.request(src, store, "receive 256", f"partial {at} {len(stream)}\n".encode())
+                self.interrupt(src, store, f"receive {stop-at}", 0)
+                at = stop
+                inode = inode or saved.stat().st_ino
+                assert saved.stat().st_ino == inode and saved.read_bytes() == stream[:at]
+                assert (store / IMAGE).read_bytes() == parent
+        finally:
+            self.ir = original
+        self.request(src, store, "receive 1", b"ok 3\n")
+        assert not saved.exists() and (store / IMAGE).read_bytes() == result
+        self.verify_roots(store, final)
+        self.completed = 28
+
+
 # Each legacy ID is its checkpoint and original result ordinal. A batch
 # contributes one result per query. Freeze the three cross-stage probes.
 COUNTS = (0, 14, 13, 20, 60, 33, 23, 38, 34, 57, 40, 20, 20, 18, 43,
-          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3)
+          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22)
 LAST = len(COUNTS) - 1
 SAMPLE = {1: "1.pack", 9: "1.get-z-255-2", 10: "1.range-256"}
 

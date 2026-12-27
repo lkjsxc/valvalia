@@ -1,3 +1,4 @@
+mod receive;
 mod transfer;
 mod audit;
 mod retain;
@@ -80,6 +81,9 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     }
     if words[0] == "shrink" && words.len() >= 3 {
         return transfer::shrink(dest, &words[1..]);
+    }
+    if words[0] == "receive" && words.len() == 2 {
+        return receive::run(dest, words[1]);
     }
     if words[0] == "fetch" && words.len() == 2 {
         return transfer::fetch(source, dest, words[1]);
