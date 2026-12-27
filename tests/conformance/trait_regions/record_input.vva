@@ -1,0 +1,23 @@
+// expect: value 6
+// witness: {}
+// The bound sets the lifetime of each item consumed by the visitor.
+struct Item<'a> { bytes: &'a [u8] }
+trait Visitor<T> { fn visit(&mut self, x: T); }
+struct Count { n: usize }
+impl<'a> Visitor<Item<'a>> for Count {
+    fn visit(&mut self, x: Item<'a>) { self.n += x.bytes.len(); }
+}
+fn send<'a, V: Visitor<Item<'a>>>(v: &mut V, x: Item<'a>) { v.visit(x); }
+fn path<'a, V>(v: &mut V, x: Item<'a>) where V: Visitor<Item<'a>> {
+    Visitor::visit(v, x);
+}
+fn count<'a>(v: &mut impl Visitor<Item<'a>>, x: Item<'a>) { v.visit(x); }
+
+pub fn probe() -> usize {
+    let bytes = vec![1u8, 2, 3];
+    let mut c = Count { n: 0 };
+    send(&mut c, Item { bytes: &bytes });
+    path(&mut c, Item { bytes: b"xy" });
+    count(&mut c, Item { bytes: b"z" });
+    c.n
+}

@@ -328,6 +328,30 @@ impl Compiler<'_> {
         }
     }
 
+    // A fixed requirement on a by-value argument checks the origins of
+    // every view it carries. Require the complete set of shared leaves to
+    // name the same function lifetime. No borrow may hide another view.
+    fn fixed_record(&self, scope: usize, name: &str, syntax: a::TypeId, ty: usize) -> bool {
+        if self.unaccounted_views(ty, true) { return false; }
+        let mut paths = BTreeSet::new();
+        for leaf in self.region_leaves(scope, syntax, ty) {
+            if leaf.preserve || leaf.mutable_storage
+                || !matches!(&leaf.label, super::origins::Label::Lifetime(label) if label.as_str() == name) {
+                return false;
+            }
+            paths.insert(leaf.path);
+        }
+        let views = crate::check::reference_paths(&self.types, ty);
+        if paths.is_empty() || views.len() != paths.len() { return false; }
+        for (path, mutable) in views {
+            if mutable || !paths.contains(&path) || path.iter().any(|step| !matches!(step,
+                ir::Projection::Field(_) | ir::Projection::VariantField(..) | ir::Projection::Each)) {
+                return false;
+            }
+        }
+        true
+    }
+
     pub(super) fn trait_identity(&mut self, receiver: usize, path: &a::Path,
         substitutions: &BTreeMap<String, usize>, span: a::Span) -> Result<TraitIdentity> {
         let identity = crate::generics::bound_identity(self.source, path);
@@ -349,7 +373,14 @@ impl Compiler<'_> {
         for argument in &path.args {
             let regions = crate::resolve::trait_regions::trait_argument_regions(self.source, *argument);
             let ty = self.resolve(*argument, substitutions)?;
-            if self.source.types[*argument].trait_region.is_none()
+            let node = &self.source.types[*argument];
+            if let Some(a::TraitRegion::Function(scope, name)) = &node.trait_region {
+                if !matches!(node.kind, a::Type::Ref { .. }) && !self.fixed_record(*scope, name, *argument, ty) {
+                    return Err(err(node.span, "E_UNSUPPORTED",
+                        "a fixed trait argument must carry only shared views of its declared input lifetime"));
+                }
+            }
+            if node.trait_region.is_none()
                 && (regions.0 || (regions.1 && self.trait_argument_has_view(ty))) {
                 return Err(err(self.source.types[*argument].span, "E_UNSUPPORTED",
                     "lifetime-bearing positional trait arguments require region-aware witness identity"));
@@ -403,6 +434,13 @@ impl Compiler<'_> {
         let Some(regional) = regional else { return Ok(()); };
         for (position, argument) in arguments.iter().enumerate() {
             let stored = if position == regional.position {
+                // A fixed record has no type arguments to substitute. Its
+                // checked set of views stays the same in every instance.
+                if matches!(regional.region, a::TraitRegion::Function(_, _))
+                    && matches!(self.types[*argument].kind, ir::TypeKind::Struct { .. } | ir::TypeKind::Enum { .. })
+                    && self.applications.get(argument).is_some_and(|(_, args)| args.is_empty()) {
+                    continue;
+                }
                 let ir::TypeKind::Ref { inner, .. } = self.types[*argument].kind else {
                     return Err(err(span, "E_TRAIT", "regional trait witness requires a direct reference"));
                 };
@@ -416,6 +454,12 @@ impl Compiler<'_> {
     }
 
     fn regional_type_has_views(&self, ty: usize) -> bool {
+        self.unaccounted_views(ty, false)
+    }
+
+    // In an owned argument a shared leaf can meet the fixed obligation.
+    // Storage behind that borrow and indirect or hidden storage cannot.
+    fn unaccounted_views(&self, ty: usize, shared: bool) -> bool {
         let mut pending = vec![ty];
         let mut seen = BTreeSet::new();
         while let Some(ty) = pending.pop() {
@@ -427,7 +471,16 @@ impl Compiler<'_> {
                 pending.extend_from_slice(arguments);
             }
             match &self.types[ty].kind {
+                ir::TypeKind::Ref { inner, mutable: false } if shared => {
+                    let base = match self.types[*inner].kind { ir::TypeKind::Slice { inner, .. } => inner, _ => *inner };
+                    if self.regional_type_has_views(base) { return true; }
+                }
                 ir::TypeKind::Ref { .. } | ir::TypeKind::Slice { .. } => return true,
+                ir::TypeKind::Cell { inner } | ir::TypeKind::RefCell { inner }
+                | ir::TypeKind::Box { inner } | ir::TypeKind::Rc { inner } | ir::TypeKind::Weak { inner } if shared => {
+                    if self.regional_type_has_views(*inner) { return true; }
+                }
+                ir::TypeKind::Dyn { .. } | ir::TypeKind::Guard { .. } | ir::TypeKind::Function { .. } if shared => return true,
                 ir::TypeKind::Struct { fields, .. } => {
                     for field in fields { pending.push(field.ty); }
                 }
