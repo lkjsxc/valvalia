@@ -1,0 +1,26 @@
+// expect: value 42
+// witness: {}
+// A collected map or set reads its whole source before it drops one of two equal keys,
+// and drops them in key order.
+use std::cell::RefCell;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+struct Mark<'a> { key: usize, id: usize, log: &'a RefCell<Vec<usize>> }
+impl Drop for Mark<'_> { fn drop(&mut self) { self.log.borrow_mut().push(self.id); } }
+impl PartialEq for Mark<'_> { fn eq(&self, other: &Self) -> bool { self.key == other.key } }
+impl Eq for Mark<'_> {}
+impl PartialOrd for Mark<'_> { fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) } }
+impl Ord for Mark<'_> { fn cmp(&self, other: &Self) -> Ordering { self.key.cmp(&other.key) } }
+pub fn probe() -> usize {
+    let log = RefCell::new(Vec::new());
+    let keys = [5usize, 1, 5, 1];
+    let mark = |id: usize| { log.borrow_mut().push(90 + id); Mark { key: keys[id], id, log: &log } };
+    let set: BTreeSet<Mark> = (0..4usize).map(mark).collect();
+    let sound = *log.borrow() == [90, 91, 92, 93, 1, 0];
+    drop(set);
+    log.borrow_mut().clear();
+    let map: BTreeMap<Mark, Mark> = (0..4usize).map(|id| (mark(id), Mark { key: 0, id: 10 + id, log: &log })).collect();
+    let paired = *log.borrow() == [90, 91, 92, 93, 1, 11, 0, 10];
+    let kept: usize = map.values().map(|value| value.id).sum();
+    if sound && paired { kept + 17 } else { 0 }
+}

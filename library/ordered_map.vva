@@ -854,24 +854,36 @@ impl<IR, V> crate::prelude::Default for BTreeMap<IR, V> {
 
 impl<IR: Ord, V> crate::iter::FromIterator<(IR, V)> for BTreeMap<IR, V> {
     fn from_iter<I: crate::iter::IntoIterator<Item = (IR, V)>>(values: I) -> Self {
-        let mut map = BTreeMap::new();
-        for (key, value) in values { map.insert_pair(key, value, true); }
-        map
+        let mut rows: Vec<(IR, V)> = Vec::new();
+        for row in values { rows.push(row); }
+        BTreeMap::from_rows(rows)
     }
 }
 impl<IR: Ord, V> BTreeMap<IR, V> {
+    // The source has given every row before the first one goes: of equal keys only the
+    // last row stays, and the others are dropped in key order.
+    pub(crate) fn from_rows(mut rows: Vec<(IR, V)>) -> Self {
+        crate::sequence::VecSortBy::sort_by(&mut rows, |left: &(IR, V), right: &(IR, V)| left.0.cmp(&right.0));
+        rows.reverse();
+        let mut map = BTreeMap::new();
+        let mut last = 0usize;
+        // Taken from a Vec, a borrowed key and a borrowed value stay apart.
+        while let Some(row) = rows.pop() {
+            if let Some(next) = rows.last() {
+                if row.0 == next.0 { continue; }
+            }
+            let (key, value) = row;
+            last = map.attach(key, value, last, false);
+        }
+        map
+    }
     pub fn from_iter<I: crate::iter::IntoIterator<Item = (IR, V)>>(entries: I) -> Self {
         <Self as crate::iter::FromIterator<(IR, V)>>::from_iter(entries)
     }
 }
 impl<IR: Ord, V, const N: usize> crate::convert::From<[(IR, V); N]> for BTreeMap<IR, V> {
     fn from(entries: [(IR, V); N]) -> Self {
-        // Taken from a Vec, a borrowed key and a borrowed value stay apart.
-        let mut rest = Vec::from_array(entries);
-        rest.reverse();
-        let mut result = Self::new();
-        while let Some((key, value)) = rest.pop() { result.insert_pair(key, value, true); }
-        result
+        BTreeMap::from_rows(Vec::from_array(entries))
     }
 }
 impl<IR: Ord, V> crate::iter::Extend<(IR, V)> for BTreeMap<IR, V> {
