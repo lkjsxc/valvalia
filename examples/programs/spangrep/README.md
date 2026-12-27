@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 17
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 18
 done
 ```
 
@@ -433,3 +433,14 @@ neighbors a number and hyphen. Both include the line bytes and LF.
 Separate groups with two hyphens and LF only across a gap. Half-open
 ranges meeting exactly at an endpoint form one group. This mode retains
 all rows of one bounded file at a time, including empty rows.
+
+## Per-pattern paths
+
+Use directory mode `policy`, the number of policies (1–16), one include
+and exclude list pair per policy, then the capture declaration fields
+starting at cache capacity. The counts must agree. Each stored predicate
+owns its parsed globs. A path with at least one enabled expression gets
+one F header, then I:id and tree search records for each enabled ID in
+declaration order. The tree byte quota covers even disabled files here.
+The ticket operation uses one shared filter and binds its original bytes,
+including changes leaving the same selected names.

@@ -1007,10 +1007,44 @@ def merged_context(ir, engine):
         compare("context bound", forest(ir, engine, work, b"context\n0\n1025\n"), b"E:context:1025\n")
 
 
+def policy_checks(ir, engine):
+    files = {"a/b.log": b"ab", "a/c.log": b"ac\n", "a-": b"a",
+             "other": b"none", "deep/x/b.log": b"ab\n", "b.log": b"ab"}
+    filters = [([b"*.log", b"a-"], [b"a/b.log", b"b.log"]),
+               ([b"a/b.log", b"*/b.log", b"b.log", b"a/c.log"], [b"deep/*"])]
+    enabled = {"a-": [1], "a/b.log": [2], "a/c.log": [1, 2],
+               "b.log": [2], "deep/x/b.log": [1]}
+    request = b"policy\n2\n" + b"".join(filter_header(a, b).split(b"\n", 1)[1] for a, b in filters)
+    request += pattern_file(TIE).split(b"\n", 1)[1]
+    expected = []
+    for key, ids in sorted(enabled.items()):
+        expected.append(b"F:%d:%s\n" % (len(key), key.encode()))
+        for index in ids:
+            expected.append(b"I:%d\n" % index)
+            spans, selected = grep(TIE[index-1][1], files[key])
+            for line in selected:
+                expected.append(b"S:%d\n" % line)
+                for number, a, b, hit in spans:
+                    if number == line:
+                        expected.append(b"M:%d:%d:%d:%d:%s\n" % (line, a, b, len(hit), hit))
+            expected.append(b"C:%d\n" % len(selected))
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        populate(Path(work), files)
+        compare("policy", forest(ir, engine, work, request), b"".join(expected))
+        compare("too many", forest(ir, engine, work, b"policy\n17\n"), b"E:policies:17\n")
+        spec = spec_for(TIE, [b"*"])
+        token = b"SG1\n1\n" + identity(spec, files)
+        result = forest(ir, engine, work, b"ticket\n1\n" + blob(spec) + blob(b""))
+        assert result.endswith(b"K:" + blob(token))
+        for changed in (spec_for(TIE), spec_for(TIE, [b"*.log"])):
+            data = b"ticket\n1\n" + blob(changed) + blob(token)
+            compare("policy identity", forest(ir, engine, work, data), b"E:stale:1\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 18))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 19))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -1051,6 +1085,8 @@ def main():
         additions.append(window_checks)
     if args.through >= 17:
         additions.append(merged_context)
+    if args.through >= 18:
+        additions.append(policy_checks)
     total += len(additions)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())

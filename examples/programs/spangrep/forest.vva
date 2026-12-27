@@ -15,6 +15,7 @@ mod stride;
 mod windows;
 mod records;
 mod context;
+mod policies;
 mod walk;
 mod bundle;
 mod many;
@@ -66,6 +67,9 @@ fn search(out: &mut Stdout, file: &snapshot::Source, machine: &graph::Machine) -
 
 fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
     let mode = cursor::field(src, 16)?;
+    if &mode[..] == b"policy" {
+        return policies::run(root, src, out);
+    }
     if &mode[..] == b"context" {
         return context::run(root, src, out);
     }
