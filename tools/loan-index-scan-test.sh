@@ -121,9 +121,22 @@ if ($control ne "carrier-kind-no-scan") {
         once($anchor, $check . "    assert!(candidates == scanned);\n" . $anchor);
     }
 }
+# Build two local controls from the actual loop rule. Each changes one decision.
+my ($view) = $text =~ /^(fn loop_view\(.*?^\})/ms;
+die "missing loop_view\n" unless defined $view;
+my $prior = $view;
+$prior =~ s/fn loop_view/fn prior_view/;
+$prior =~ s/loop_bounds\(&mut old.sources, &none, known\)/loop_bounds(&mut old.sources, &none, &none)/ or die "missing old.mutable branch\n";
+$view =~ s/fn loop_view/fn unpruned_view/;
+$view =~ s/if covered_retired\(&joined, &parent\) \{ continue; \}// or die "missing coverage check\n";
+$text .= "\n$prior\n$view\n";
+once("    let linear = facts.linear.any();",
+    "    if function.name == \"split_guard_test\" { loop_view_cases(types, function); }\n    let linear = facts.linear.any();");
 print $text;
 ' "$work/$kernel" >"$work/kernel.instrumented"
 mv "$work/kernel.instrumented" "$work/$kernel"
+
+cat tools/loop-view-cases.vva >>"$work/$kernel"
 
 gzip -dc seed/valvalia.gz >"$work/seed"
 chmod 700 "$work/seed"
@@ -145,6 +158,10 @@ expect() {
 }
 
 if [ -z "$control" ]; then
+    sed 's/^fn "probe" /fn "split_guard_test" /' tests/conformance/taken/guarded_split.vvair >"$work/guard.vvair"
+    grep -qx 'fn "split_guard_test" 0 4' "$work/guard.vvair"
+    expect 0 '' check "$work/guard.vvair"
+    echo "ok guarded loop view and retired loan controls"
     bash tools/origin-rule-test.sh "$compiler"
     for source in "$zombie" "$cases/shared_siblings.vva"; do
         "$compiler" test "$source" --library-dir library --no-store

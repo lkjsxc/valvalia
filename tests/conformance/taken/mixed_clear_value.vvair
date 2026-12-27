@@ -1,6 +1,6 @@
 valvalia-ir 1
 # expect: value 0
-# Restore the value’s own reference through the exclusive sibling.
+# Store None through the exclusive sibling before returning the pair.
 type "()" unit
 type "bool" bool
 type "i32" int 32 signed
@@ -8,7 +8,7 @@ type "i64" int 64 signed
 type "usize" int 64 unsigned
 type "u8" int 8 unsigned
 type "f64" f64
-type "Row" struct move "left" 4 "right" 14
+type "Row" struct move "left" 4 "right" 16
 type "&mut Row" ref mut 7
 type "Rest" enum move
 variant "None"
@@ -17,9 +17,13 @@ endtype
 type "Reader" struct move "next" 9
 type "&mut Reader" ref mut 10
 type "&mut Rest" ref mut 9
-type "&mut &usize" ref mut 14
+type "&mut Option<&usize>" ref mut 16
 type "&usize" ref shared 4
 type "Item" struct move "key" 14 "value" 13
+type "Option<&usize>" enum copy
+variant "None"
+variant "Some" "0" 14
+endtype
 fn "step" 1 15
 return-leaf 0 field 0 taken 0 deref field 0 variant 1 0
 return-leaf 0 field 1 taken 0 deref field 0 variant 1 0
@@ -33,6 +37,9 @@ local "key" 14 let
 local "value" 13 let
 local "pair" 15 let
 local "copy" 14 let
+local "new" 16 let
+local "dest" 13 let
+local "previous" 16 let
 @1 borrow 1 mut 0 deref field 0
 @2 variant 2 0
 @3 intrinsic 3 "replace" 1 2
@@ -43,8 +50,12 @@ local "copy" 14 let
 @8 borrow 6 shared 5 deref field 0
 @9 borrow 7 mut 5 deref field 1
 @10 drop 5
-@11 read 9 copy 7 deref
-@12 assign 9 7 deref
+@11 read 9 copy 6
+@11 drop 9
+@11 variant 10 0
+@12 borrow 11 mut 7 deref
+@12 intrinsic 12 "replace" 11 10
+@12 drop 12
 @13 struct 8 6 7
 @14 drop 0
 @15 return 8
