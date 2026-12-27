@@ -1868,6 +1868,29 @@ def pick_winners(_, engine):
     compare("stale unpicked", picked([1], [HEADS[0], (2, 2, b"yab")]), b"E:fresh:0:2\n")
 
 
+def approve_pages(_, engine):
+    ir = emit(HERE, "search", "search.vva")
+    run = lambda data: search(ir, engine, data)
+    rules = GROUP_TIE + [(b"empty", b"()", b"!")]
+    fields, token, _ = offer(rules, HEADS)
+    checkpoint = run(b"pause\n"+fields)
+    resumed = run(b"retry\n"+fields+checkpoint[2:])
+    compare("reopened offer", resumed, b"V:"+blob(token))
+    request = b"pagepick\n"+fields
+    suffix = resumed[2:]+documents(HEADS)
+    pages = b"1\n1\n2\n0\n1\n1\n"
+    example = (HERE/"pagepick.txt").read_bytes()
+    compare("demo request", example, request+pages+suffix)
+    script = run(example)
+    want, heads = expected_multi(rules, HEADS, [1, 2, 5])
+    compare("reverse then forward", script, want)
+    editor_apply(engine, script, heads)
+    compare("zero then past end", run(request+b"0\n0\n0\n1\n2\n8\n"+suffix),
+            expected_multi(rules, HEADS, [4])[0])
+    compare("invalid last page", run(request+b"0\n0\n1\n1\n4\n1\n"+suffix), b"E:page:0:4\n")
+    compare("all omitted", run(request+b"0\n3\n1\n1\n3\n0\n"+suffix), b"E:empty:0:0\n")
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -1937,8 +1960,9 @@ EXTRA = {
     38: versioned_edits,
     39: reopen_batch,
     40: pick_winners,
+    41: approve_pages,
 }
-STANDALONE = {40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

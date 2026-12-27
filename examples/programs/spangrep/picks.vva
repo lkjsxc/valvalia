@@ -43,3 +43,44 @@ impl<'a> Requested<'a> {
         Err(fault("missing", self.indices[self.next]))
     }
 }
+
+// Page display and page approval share a half-open interval in the
+// reader's direction. Editor commands always run in source order.
+#[derive(Clone, Copy)]
+pub enum Direction {
+    Forward,
+    Reverse(usize),
+}
+
+impl Direction {
+    pub fn reflect(self, index: usize) -> usize {
+        match self {
+            Direction::Forward => index,
+            Direction::Reverse(total) => total-1-index,
+        }
+    }
+}
+
+pub struct Page {
+    pub direction: Direction,
+    pub skip: usize,
+    pub stop: usize,
+}
+
+impl Page {
+    pub fn contains(&self, index: usize) -> bool {
+        let ordinal = self.direction.reflect(index);
+        self.skip <= ordinal && ordinal < self.stop
+    }
+}
+
+pub fn page(src: &mut Stream, total: usize) -> Result<Page, Fault> {
+    let reverse = number(src)?;
+    let skip = number(src)?;
+    let count = number(src)?;
+    if reverse > 1 || skip > total || count > 16385 {
+        return Err(fault("page", skip));
+    }
+    let direction = if reverse == 1 { Direction::Reverse(total) } else { Direction::Forward };
+    Ok(Page { direction, skip, stop: (skip+count).min(total) })
+}

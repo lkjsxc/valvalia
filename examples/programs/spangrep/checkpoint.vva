@@ -1,4 +1,4 @@
-// Checkpoints commit at whole record boundaries. The last answer stays
+// SG2 commits at record boundaries and SG4 at byte pauses. The last answer stays
 // available to a returning reader even if delivery died after rename.
 mod analysis;
 mod frontier;

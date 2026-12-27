@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 40
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 41
 done
 ```
 
@@ -166,6 +166,21 @@ Stage 27 checks exact case IDs and rejects a missing boundary case.
 | 24 | Piece Text undo, redo and revision refusal |
 | 25 | Reverse cursors and bounded match retention |
 | 26 | Resumable ordered union against separate searches |
+| 27 | Focused and full inventories with a missing-case control |
+| 28 | Restart inside a record with active states and captures |
+| 29 | Winner identity, forward and reverse cuts and the lost-ID mutant |
+| 30 | Direct slice array, NUL and authority |
+| 31 | One generic selection library with Piece Text |
+| 32 | Stored file priority closures |
+| 33 | Stored borrowed iterators and exhaustion |
+| 34 | Pattern and checkpoint errors in review |
+| 35 | Shared record groups, context and native task observation |
+| 36 | Foreign token construction and fresh bytes |
+| 37 | Static and dynamic span contracts |
+| 38 | Retained editor histories and stale second version |
+| 39 | Interrupted review, reordered plans and prefix revalidation |
+| 40 | Selected winner ordinals and zero-width edits |
+| 41 | Approve directional pages after reopening a review |
 
 Changing the accepting update to return immediately in a scratch copy
 must produce spans [0,1) and [1,2) for `a|aa` on `aa` LF. The unchanged
@@ -725,3 +740,16 @@ and never promote overlapping candidates. All heads still need fresh
 comparison. Duplicate, decreasing or missing ordinals reject the command.
 Stage 40 applies a zero-width insertion in one buffer and a selected
 capture replacement in the other.
+
+Mode pagepick takes one pages triple per document in place of the
+picked list. Each triple addresses that document alone. Counts stop at
+the last available winner. The editor always gets changes in source
+order, even for a reverse page. The [example](pagepick.txt) omits the
+last empty match in the first buffer and keeps the middle winner in the
+second. Stage 41 checks the fixture against a pause and retry and runs
+the resulting command in Piece Text.
+
+```sh
+p=examples/programs/spangrep
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/search.vva" --engine native --grant input --grant out --grant threads=1 <"$p/pagepick.txt"
+```
