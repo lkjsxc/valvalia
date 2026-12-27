@@ -763,7 +763,12 @@ def cuts(suite):
     exercise(suite)
 
 
-STAGES = [local, durable, checkpoints, catchup, traffic, retries, rotations, continuous, cuts]
+def mill(suite):
+    from mill import mill as exercise
+    exercise(suite)
+
+
+STAGES = [local, durable, checkpoints, catchup, traffic, retries, rotations, continuous, cuts, mill]
 
 
 def main():

@@ -1,13 +1,14 @@
 # Cache Log
 
 Run from the repository root with `VALVALIA_COMPILER` set to a built valvalia.
-The [checks](check.py) need Python 3, Git, tar, and Cache Carry at
-`ef4307932d5a22375814a7a417f6896d7e43825e` in local history. They export that
-client and its license under a temporary directory in target.
+The [checks](check.py) need Python 3, Git, tar, Build Mill at
+`760d8633fa37e709013dcda71631b80b958cdd6f` and Cache Carry at
+`ef4307932d5a22375814a7a417f6896d7e43825e` in local history. They export both
+peers and their licenses under a temporary directory in target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 9
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 9
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 10
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 10
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -16,7 +17,7 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.
 
 The writer prints its loopback port. Use disposable private roots and trusted
 local clients only. No authentication. The RESP subset takes arrays of one to
-17 bulk strings. Names are ASCII case insensitive. GET, DEL and INCR take
+17 bulk strings. Command names are ASCII case insensitive unless specified. GET, DEL and INCR take
 one UTF-8 key of 1..64 bytes. SET adds a raw 0..4096 byte value. INCR parses
 signed i64 decimal, starting missing counters at zero. DEL returns 0 or 1.
 STOP is a test hook that sends OK and exits, closing all peers.
@@ -117,7 +118,7 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.
 
 In another shell at the repository root, set `pair` to the printed directory
 and `PORT` to the announced writer port. Start the [follower](follower.vva).
-It alone has a Connector grant. In finite mode relaunch after STOP to pull again, setting
+Give the follower an exact Connector grant. In finite mode relaunch after STOP to pull again, setting
 PORT to the current leader port if the leader restarted.
 
 ```sh
@@ -266,3 +267,39 @@ after a complete write and sees that frame again. The separate short-tail
 checks cover lost suffix bytes. An injected EIO checks the uncertain write
 path. A malformed later batch must leave independent readers and the
 published file on the previous view.
+
+## Build Mill generations
+
+Stage 10 exports the direct entry, LICENSE and NOTICE from local Git object
+`760d8633fa37e709013dcda71631b80b958cdd6f` into a fresh directory under
+target. The [integration check](mill.py) runs a join, archive and empty
+copy before and after one changed input, compares both with cold builds,
+and fetches both generations from a follower after rollover.
+
+For an existing Build Mill work directory, stop its writer first. Set
+`mill` to that directory, `PORT` to the Cache Log writer port and use a
+fresh build name. Keep the whole directory stable through upload.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/upload.vva \
+  --engine native --grant args --grant "root=$mill" --grant "peer=127.0.0.1:$PORT" \
+  --grant clock --grant ready --grant threads=2 --grant out --grant status -- build1
+```
+
+The [uploader](upload.vva) reads the one-byte binary selector `current` once,
+then opens files1 or files2 through ReadDirectory. Supply a small trusted
+directory. Listing collects names before enforcing the 1..16 output bound.
+Build and output names use ASCII letters, digits, dot, dash and underscore,
+excluding dot and dot-dot. Build names take 1..15 bytes, outputs 1..48.
+Each output must fit 4096 bytes. After local validation, the client sends
+SETs in byte order under `build/output`, then publishes `@build` last.
+The [link](upload_link.vva) requires a +OK per SET within one 15-second
+network deadline. A failed upload can leave orphan files. Never reuse a
+build name with different bytes. Readers should require the manifest.
+
+The [manifest](artifact.vva) returned on stdout and stored as `@build`
+contains CLM, byte 1, u8 selected slot, u8 count, then u8 name length,
+name, big-endian u32 value size and big-endian FNV-1a-32 of the value
+for each entry. Paired descriptors use concrete host-free par arms.
+A stored closure owns the namespace prefix outside those arms. Tests grant
+Threads widths 1 and 2. Scheduling permission gives no evidence of overlap.
