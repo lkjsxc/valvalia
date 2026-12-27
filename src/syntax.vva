@@ -5654,6 +5654,16 @@ impl Parser {
                 if separator != "," { return Err(Diagnostic::new(span, "E_FORMAT", "format arguments require comma separators")); }
                 self.normalize_format(&path.name, &mut args, span, format_origin)?;
             }
+            if let Some(checked) = path.name.strip_prefix("debug_") {
+                // As in Rust, `if cfg!(debug_assertions) { assert!(..); }`: the
+                // operands are always checked and run only when it is on.
+                let check = Expr::Macro { name: checked.to_string(), args, separator };
+                let value = self.add_finished_expr(check, span);
+                let enabled = self.configuration().debug_assertions;
+                let condition = self.add_expr(Expr::Bool(enabled), span);
+                let then_block = self.chain_block(vec![Stmt::Expr { value, semicolon: true }], None, span);
+                return Ok(self.add_finished_expr(Expr::If { condition, then_block, otherwise: None }, span));
+            }
             return Ok(self.add_finished_expr(
                 Expr::Macro {
                     name: path.name,

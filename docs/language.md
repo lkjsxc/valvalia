@@ -966,7 +966,10 @@ A separately serialized program must receive the same external runtime source an
 configuration to reproduce a source invocation using a custom runtime. The source snapshot,
 frontend checkpoint, whole-program/unit cache keys, and query selectors bind the
 value; exact macro-origin replay reparses with that same explicit input.
-The recognized but unsupported debug_assert macros retain their existing boundary.
+`debug_assert!`, `debug_assert_eq!` and `debug_assert_ne!` mean `if cfg!(debug_assertions)`
+around the assert of the same form, as in Rust. With the option off the operands
+are still checked for names, types, ownership and capabilities, but nothing is
+evaluated.
 
 Outer `#[cfg_attr(predicate, attr1, attr2, ...)]` and inner `#![cfg_attr(...)]`
 select zero or more attributes through the ordinary attribute parser and implemented
