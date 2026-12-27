@@ -72,6 +72,9 @@ impl<'a> Cursor<'a> {
         }
         let name = self.word("chunk.type")?;
         fields::check_name(&name, self.chunk + 4)?;
+        if &name == b"pHYs" {
+            return Err(fail("chunk.ancillary", self.chunk));
+        }
         self.group = self.order.accept(&name, length, self.chunk)?;
         if length + 4 > LIMIT - self.offset {
             return Err(fail("input.limit", LIMIT));

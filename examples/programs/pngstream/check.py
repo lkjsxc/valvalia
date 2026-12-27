@@ -1308,6 +1308,48 @@ def write_adam(run):
         yield f"Adam7 output {w}x{h} depth {depth}"
 
 
+def records(items):
+    return b"".join(struct.pack(">4sH", tag, len(data)) + data for tag, data in items)
+
+
+def metadata(run):
+    density = struct.pack(">IIB", 3780, 7560, 1)
+    phys = chunk(b"pHYs", density)
+    text = chunk(b"tEXt", b"Title\0caf\xe9")
+    body = [zlib.compress(b"\0abc")]
+    base = fixture(1, 1, 2, body)
+    png = fixture(1, 1, 2, body, phys + text, chunk(b"tEXt", b"After\0line\n2"))
+    expected = [(tag, data) for _, tag, data in unpack(png) if tag in (b"pHYs", b"tEXt")]
+    assert run(png, "metadata") == records(expected)
+    with Image.open(io.BytesIO(png)) as im:
+        im.load()
+        assert im.text == {"Title": "café", "After": "line\n2"}
+        assert tuple(round(v/.0254) for v in im.info["dpi"]) == (3780, 7560)
+    yield "Latin-1, LF and integer pixels per metre"
+    before = b"".join(chunk(b"tEXt", str(i).encode()+b"\0") for i in range(16))
+    png = fixture(1, 1, 2, body, before)
+    assert run(png, "metadata") == records([(b"tEXt", str(i).encode()+b"\0") for i in range(16)])
+    yield "sixteen distinct keys"
+    payload = b"k"*79 + b"\0" + b"v"*1024
+    assert run(fixture(1, 1, 2, body, chunk(b"tEXt", payload)), "metadata") == records([(b"tEXt", payload)])
+    yield "keyword and value limits"
+    for head, tail, error in [
+        (phys*2, b"", "phys.order 54"), (b"", phys, f"phys.order {len(base)-12}"),
+        (chunk(b"pHYs", density[:-1]), b"", "phys.size 33"),
+        (chunk(b"pHYs", density[:-1]+b"\2"), b"", "phys.unit 49"),
+        (text*2, b"", f"text.duplicate {33+len(text)}"),
+        (before+text, b"", f"text.count {33+len(before)}"),
+        (text, chunk(b"TEST"), f"chunk.critical {len(base)+len(text)-12}"),
+        (chunk(b"iTXt"), b"", "text.encoding 33")]:
+        run(fixture(1, 1, 2, body, head, tail), "metadata", error=error)
+        yield error
+    for payload, why in [(b"", "keyword"), (b"two  spaces\0", "keyword"),
+                         (b"a"*80+b"\0", "keyword"), (b"k\0v\0", "value"),
+                         (b"k\0"+b"v"*1025, "value")]:
+        run(fixture(1, 1, 2, body, chunk(b"tEXt", payload)), "metadata", error=f"text.{why} 33")
+        yield f"invalid text {why}"
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
           (precision, 24), (adam, 11), (live, 28), (compression, 4),
           (archive, 12), (indexed, 10), (crops, 15),
@@ -1316,7 +1358,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (palette_limits, 9),
           (squared_rows, 4),
           (pairs, 5),
-          (write_adam, 6)]
+          (write_adam, 6),
+          (metadata, 16)]
 
 
 def main():

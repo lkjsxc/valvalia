@@ -1,0 +1,80 @@
+//! Return only verified records, in file order. Prefixes keep the Latin-1
+//! payload independent of the host character set and line separators.
+use crate::error::{Error, fail};
+
+const MAX_FIELDS: usize = 16;
+const MAX_VALUE: usize = 1024;
+
+struct Text {
+    names: Vec<Vec<u8>>,
+}
+
+fn keyword(name: &[u8]) -> bool {
+    if name.is_empty() || name.len() > 79 || name[name.len()-1] == 32 {
+        return false;
+    }
+    let mut space = true;
+    for byte in name {
+        if *byte < 32 || (*byte > 126 && *byte < 161) || (*byte == 32 && space) {
+            return false;
+        }
+        space = *byte == 32;
+    }
+    true
+}
+
+impl Text {
+    fn add(&mut self, payload: &[u8], at: usize, out: &mut Vec<u8>) -> Result<(), Error> {
+        let mut end = 0;
+        while end < payload.len() && payload[end] != 0 {
+            end += 1;
+        }
+        let name = &payload[..end];
+        if end == payload.len() || !keyword(name) {
+            return Err(fail("text.keyword", at));
+        }
+        let value = &payload[end+1..];
+        if value.len() > MAX_VALUE || value.contains(&0u8) {
+            return Err(fail("text.value", at));
+        }
+        for prior in &self.names {
+            if prior.as_slice() == name {
+                return Err(fail("text.duplicate", at));
+            }
+        }
+        if self.names.len() == MAX_FIELDS {
+            return Err(fail("text.count", at));
+        }
+        self.names.push(name.to_vec());
+        record(out, b"tEXt", payload);
+        Ok(())
+    }
+}
+
+fn record(out: &mut Vec<u8>, tag: &[u8], payload: &[u8]) {
+    out.extend_from_slice(tag);
+    out.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    out.extend_from_slice(payload);
+}
+
+pub fn read(input: &[u8]) -> Result<Vec<u8>, Error> {
+    // Require full image validation, even for metadata preceding IDAT.
+    let source = crate::buffers::Whole { bytes: input };
+    let index = crate::chunks::read(&source)?;
+    crate::decode::from_index(&index, false)?;
+    let mut text = Text { names: Vec::new() };
+    let mut out = Vec::new();
+    for span in &index.spans {
+        let start = span.offset + 8;
+        let payload = &input[start..start+span.len];
+        let name = &span.name[..];
+        if name == b"tEXt" {
+            text.add(payload, span.offset, &mut out)?;
+        } else if name == b"pHYs" {
+            record(&mut out, name, payload);
+        } else if name == b"iTXt" || name == b"zTXt" {
+            return Err(fail("text.encoding", span.offset));
+        }
+    }
+    Ok(out)
+}

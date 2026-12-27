@@ -60,7 +60,7 @@ bytes. Adam7 adds at most 7 × 128 filter bytes to 131,072 sample bytes.
 Empty passes have no filter bytes. The zlib window must be 32 KiB with
 no preset dictionary.
 Stored, fixed and dynamic DEFLATE blocks are accepted. Text chunks (tEXt,
-iTXt, zTXt) are CRC-checked and discarded without interpreting the payload.
+iTXt, zTXt) are CRC-checked and discarded by ordinary image commands.
 For grayscale (type 0) below depth 8, values scale to 0..255. Each
 packed row begins with its most significant sample. Filters apply to bytes
 including the final padding bits, which are discarded after reconstruction.
@@ -68,8 +68,9 @@ Indexed PLTE size cannot exceed 2^depth.
 Color types 2 (RGB) and 6 (RGBA) may carry a suggested PLTE. Type 3
 (indexed) requires PLTE with 1..256 entries. It may have one tRNS with
 1..entry-count bytes, after PLTE and before the first IDAT. Remaining
-entries are opaque. Other
-ancillary types, including color transformations, are refused. Inspection reports source offsets and sizes before expansion.
+entries are opaque. Buffered commands also accept a checked pHYs
+chunk. Other ancillary types, including color transformations, are refused.
+Inspection reports source offsets and sizes before expansion.
 
 The [indexed fixture](fixtures/indices.png) includes a one-byte IDAT, an
 empty IDAT and a split Adler-32. Compare the complete result to the
@@ -258,8 +259,8 @@ permits concurrency, and the checks compare results across widths. They
 do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 18 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 18 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 19 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 19 --controls
 ```
 
 `--through` selects cumulative stages. Stages 1–4 cover encoding,
@@ -290,3 +291,15 @@ the returned code, consumed bytes, produced bytes and Adler-32.
 [Pass reconstruction](scanlines.vva) returns two disjoint bands after
 dropping its row reader. The generic sink scatters both before reusing
 scratch. A scratch edit writes early and must fail the borrow check.
+
+## Metadata
+
+Stage 19 adds `metadata` on the buffered entry. After complete image validation
+it emits records in file order. Each has the four type bytes, a big-endian
+u16 payload length and the exact payload. One pHYs before IDAT holds two
+big-endian u32 densities and unit 0 (unspecified) or 1 (metres). tEXt can
+precede or follow IDAT. At most 16 distinct, case-sensitive keywords use
+1..79 printable Latin-1 bytes without leading, trailing or repeated spaces.
+A NUL separates each keyword from up to 1,024 non-NUL Latin-1 bytes.
+Repeated keywords, iTXt and zTXt fail this command. The live entry
+still refuses pHYs. Repacking drops metadata.
