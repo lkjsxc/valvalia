@@ -7,7 +7,7 @@ use crate::lines::Line;
 use crate::collector::Record;
 use crate::winners::Range;
 
-const ABSENT: usize = 16385;
+const ABSENT: usize = 262145;
 
 #[derive(Clone, Copy)]
 struct Thread {

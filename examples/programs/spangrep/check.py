@@ -1072,10 +1072,35 @@ def file_pairs(ir, engine):
                 compare((mode, width, work), actual, wanted)
 
 
+def long_records(ir, engine):
+    with tempfile.TemporaryDirectory(dir=BUILD) as root:
+        files = Path(root)
+        header = b"F:1:f\n"
+        for size, mode, limit, accepted in [(16384, b"windows", 0, True),
+                                            (16385, b"windows", 0, False),
+                                            (16385, b"long", 16385, True),
+                                            (16386, b"long", 16385, False)]:
+            row = b"x"*(size-3) + b"abc"
+            populate(files, {"f": row})
+            request = mode + b"\n1024\n" + (b"%d\n" % limit if limit else b"") + b"(abc)$\n"
+            expected = header
+            if accepted:
+                if limit:
+                    expected += b"L:0:%d\n" % size
+                expected += b"".join(window_row(i, size-3, size, row) for i in (0, 1))
+            else:
+                expected += b"E:line:%d\n" % (limit or 16384)
+            compare("long boundary", forest(ir, engine, root, request), expected)
+        populate(files, {"f": b"ab\n\nabc\n\n"})
+        rows = b"L:0:2\nL:3:3\nL:4:7\n" + window_row(0, 0, 3, b"abc", 4) + b"L:8:8\n"
+        compare("delimiters", forest(ir, engine, root, b"long\n2\n262144\n^abc$\n"), header+rows)
+        compare("limit", forest(ir, engine, root, b"long\n2\n262145\n"), b"E:record-limit:262145\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 20))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 21))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -1120,6 +1145,8 @@ def main():
         additions.append(policy_checks)
     if args.through >= 19:
         additions.append(file_pairs)
+    if args.through >= 20:
+        additions.append(long_records)
     total += len(additions)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())

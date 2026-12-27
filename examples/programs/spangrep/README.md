@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 19
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 20
 done
 ```
 
@@ -456,3 +456,14 @@ E:work-file:index names the first exhausted file, starting at 1. Each
 worker owns its rows and returns them at the join. Only the parent calls
 the format closures. No channel or independently scheduled service
 participates. Widths 1 and 2 exercise scheduling permission only.
+
+## Longer bounded records
+
+Directory mode `long` inserts a record limit (0–262144) between width
+and expression. It emits L:base:end before each record, excluding the
+delimiter. An empty file has no records. Each LF completes one, including
+an empty record, and a final nonempty suffix needs no LF. Both window
+modes now borrow their pieces directly from held file storage. A piece
+starts every width bytes within a record. Metadata uses one slice per
+piece. The first excess byte gives E:line with its absolute offset.
+Only long mode raises the 16384-byte line ceiling.
