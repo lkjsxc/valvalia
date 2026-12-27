@@ -1,3 +1,9 @@
+mod batch;
+mod claims;
+mod survey;
+mod repair;
+mod scan;
+mod recovery;
 mod snapshots;
 mod report;
 mod directory;
@@ -54,12 +60,28 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     }
     let mut file = io(source.open(IMAGE), "open-image")?;
     let bytes = import::read_file(&mut file, HEADER + MAX_METADATA + LIMIT)?;
+    if words[0] == "scan" {
+        if words.len() == 1 {
+            return recovery::inspect(&bytes, false);
+        }
+        if words.len() == 2 && words[1] == "detail" {
+            return recovery::inspect(&bytes, true);
+        }
+        return Err(error("syntax", 0));
+    }
+    if words[0] == "repair" && words.len() == 1 {
+        return recovery::repair(dest, &bytes);
+    }
     let mut image = decode::parse(&bytes)?;
     let mut store = blocks::open(&bytes[image.data..]);
     if !image.intact {
         return Err(error("metadata", 24));
     }
     validation::check(&image.catalog, &store)?;
+    validation::free_slots(&image.catalog, &store)?;
+    if words[0] == "batch" {
+        return batch::read(&image.catalog, &store, text);
+    }
     if words[0] == "edit" {
         transaction::apply(&mut image.catalog, &mut store, text)?;
         publish::save(dest, &image.catalog, &store)?;

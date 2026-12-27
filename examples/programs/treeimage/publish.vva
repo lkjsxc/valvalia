@@ -5,7 +5,10 @@ use crate::blocks::Store;
 use crate::validation;
 use crate::decode;
 
-fn write(dest: &mut Directory, bytes: &[u8]) -> Result<(), Error> {
+pub fn write(dest: &mut Directory, bytes: &[u8]) -> Result<(), Error> {
+    if !io(dest.list(), "destination")?.is_empty() {
+        return Err(error("occupied", 0));
+    }
     let mut file = io(dest.create_private("pending"), "create")?;
     if let Err(errno) = file.write_all(bytes) {
         let _ = dest.remove("pending");
@@ -32,8 +35,6 @@ pub fn save(dest: &mut Directory, catalog: &Catalog, store: &Store) -> Result<()
     }
     let reopened = crate::blocks::open(&bytes[image.data..]);
     validation::check(&image.catalog, &reopened)?;
-    if !io(dest.list(), "destination")?.is_empty() {
-        return Err(error("occupied", 0));
-    }
+    validation::free_slots(&image.catalog, &reopened)?;
     write(dest, &bytes)
 }

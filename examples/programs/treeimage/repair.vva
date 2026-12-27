@@ -1,0 +1,88 @@
+use crate::error::{Error, error};
+use crate::layout::checksum;
+use std::fmt::Write;
+
+pub struct Correction {
+    pub code: String,
+    pub at: usize,
+    width: usize,
+    stored: usize,
+    wanted: usize,
+}
+
+pub struct Plan {
+    pub corrections: Vec<Correction>,
+    pub base: usize,
+    pub stored_sum: usize,
+    pub intact: bool,
+}
+
+impl Plan {
+    pub fn links(&mut self, at: usize, stored: usize, wanted: usize) {
+        self.corrections.push(Correction {
+            code: "links".to_string(),
+            at,
+            width: 4,
+            stored,
+            wanted,
+        });
+    }
+
+    pub fn bitmap(&mut self, at: usize, old: u8, new: u8) {
+        let missing = (old & new) != new;
+        let extra = (old & new) != old;
+        let code = if missing && extra {
+            "mixed-bits"
+        } else if missing {
+            "missing-bit"
+        } else {
+            "extra-bit"
+        };
+        self.corrections.push(Correction {
+            code: code.to_string(),
+            at,
+            width: 1,
+            stored: old as usize,
+            wanted: new as usize,
+        });
+    }
+
+    pub fn describe(&self, text: &mut String) {
+        for fix in &self.corrections {
+            writeln!(text, "fix {} {} {} {}", fix.at, fix.code, fix.stored, fix.wanted).unwrap();
+        }
+    }
+
+    pub fn clean(&self) -> Result<(), Error> {
+        if !self.corrections.is_empty() {
+            let first = &self.corrections[0];
+            return Err(error(&first.code, first.at));
+        }
+        if !self.intact {
+            return Err(error("metadata", 24));
+        }
+        Ok(())
+    }
+
+    // Change bytes only at offsets returned by the structural walk. If
+    // the input checksum is stale, all differences must be explained by
+    // correcting the derived fields under that same stored checksum.
+    pub fn corrected(&self, source: &[u8]) -> Result<Vec<u8>, Error> {
+        if self.corrections.is_empty() {
+            self.clean()?;
+            return Err(error("clean", 0));
+        }
+        let mut output = source.to_vec();
+        for fix in &self.corrections {
+            let bytes = (fix.wanted as u32).to_le_bytes();
+            output[fix.at..fix.at + fix.width].copy_from_slice(&bytes[..fix.width]);
+        }
+        output[24..28].fill(0);
+        let value = checksum(&output[..self.base]);
+        if !self.intact && value as usize != self.stored_sum {
+            return Err(error("metadata", 24));
+        }
+        output[24..28].copy_from_slice(&value.to_le_bytes());
+        Ok(output)
+    }
+}

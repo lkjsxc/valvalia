@@ -1,0 +1,38 @@
+use crate::{blocks, decode, publish, scan, validation};
+use crate::error::{Error, error};
+
+pub fn inspect(bytes: &[u8], detail: bool) -> Result<Vec<u8>, Error> {
+    let survey = scan::inspect(bytes)?;
+    if detail {
+        // Do not display a plausible correction plan for unexplained
+        // checksum damage, even if a stale derived field was also found.
+        if !survey.plan.intact {
+            survey.plan.corrected(bytes)?;
+        }
+        let mut result = survey.summary;
+        result.push_str(&survey.detail);
+        return Ok(result.into_bytes());
+    }
+    survey.plan.clean()?;
+    Ok(survey.summary.into_bytes())
+}
+
+fn recheck(bytes: &[u8]) -> Result<(), Error> {
+    let report = scan::inspect(bytes)?;
+    report.plan.clean()?;
+    let image = decode::parse(bytes)?;
+    if !image.intact {
+        return Err(error("metadata", 24));
+    }
+    let store = blocks::open(&bytes[image.data..]);
+    validation::check(&image.catalog, &store)
+}
+
+pub fn repair(dest: &mut Directory, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    let survey = scan::inspect(bytes)?;
+    let count = survey.plan.corrections.len();
+    let output = survey.plan.corrected(bytes)?;
+    recheck(&output)?;
+    publish::write(dest, &output)?;
+    Ok(format!("repaired {count}\n").into_bytes())
+}

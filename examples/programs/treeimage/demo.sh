@@ -1,0 +1,55 @@
+#!/bin/sh
+set -eu
+
+mkdir -p target
+work=$(mktemp -d target/treeimage-demo.XXXXXXXX)
+mkdir "$work/src" "$work/src/empty" "$work/v1" "$work/out"
+printf abc > "$work/src/a"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" ir examples/programs/treeimage/main.vva -o "$work/demo.vvair"
+treeimage() {
+    nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$work/demo.vvair" \
+        --engine native --grant source="$1" --grant dest="$2" --grant input --grant out
+}
+echo pack | treeimage "$work/src" "$work/v1"
+echo list | treeimage "$work/v1" "$work/out"
+echo get a | treeimage "$work/v1" "$work/out" > "$work/a"
+cmp "$work/src/a" "$work/a"
+
+mkdir "$work/v2"
+cat <<'END' | treeimage "$work/v1" "$work/v2"
+edit
+mkdir d
+link a d/b
+write d/b 1 ff
+expect a 0 61ff63
+truncate a 514
+create temp
+rename temp d/c
+unlink d/c
+END
+echo extents d/b | treeimage "$work/v2" "$work/out"
+
+mkdir "$work/v3"
+treeimage "$work/v2" "$work/v3" <<'END'
+edit
+snapshot before
+refs 0 2
+write a 1 00
+refs 0 1
+END
+echo roots | treeimage "$work/v3" "$work/out"
+echo owners 0 2 | treeimage "$work/v3" "$work/out"
+echo at before get d/b 0 3 | treeimage "$work/v3" "$work/out" | od -tx1
+
+mkdir "$work/bad" "$work/fixed"
+cp "$work/v1/tree.img" "$work/bad/tree.img"
+printf '\000' | dd of="$work/bad/tree.img" bs=1 seek=32 conv=notrunc status=none
+echo scan detail | treeimage "$work/bad" "$work/out"
+echo repair | treeimage "$work/bad" "$work/fixed"
+cmp "$work/v1/tree.img" "$work/fixed/tree.img"
+echo scan | treeimage "$work/fixed" "$work/out"
+
+test "$(echo owners 0 2 | treeimage "$work/v3" "$work/out")" = "0 1 before:1:0
+1 1 live:1:0"
+test "$(echo scan | treeimage "$work/fixed" "$work/out")" = "scan 1 1 2 1 1 1"
+printf '%s\n' "$work"

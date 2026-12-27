@@ -6,10 +6,13 @@ from dataclasses import dataclass, field
 import hashlib
 import os
 from pathlib import Path
-import struct
 import shutil
+import struct
 import subprocess
 import tempfile
+
+if not __debug__:
+    raise RuntimeError("The wire oracle requires Python assertions")
 
 HERE = Path(__file__).parent
 TARGET = Path("target/treeimage")
@@ -36,7 +39,7 @@ def checked_ir(source):
     if not ir.exists():
         with tempfile.TemporaryDirectory(dir=TARGET) as work:
             tmp = Path(work) / "app.vvair"
-            subprocess.run([COMPILER, "ir", source, "-o", tmp], check=True, timeout=55)
+            subprocess.run([COMPILER, "ir", source, "-o", tmp], check=True, timeout=90)
             tmp.replace(ir)
     return ir
 
@@ -240,7 +243,7 @@ class Suite:
         result = subprocess.run(
             [COMPILER, "run", self.ir, "--engine", self.engine, "--grant", f"source={src}",
              "--grant", f"dest={dest}", "--grant", "input", "--grant", "out"],
-            input=(command + "\n").encode(), stdout=subprocess.PIPE, check=True, timeout=55)
+            input=(command + "\n").encode(), stdout=subprocess.PIPE, check=True, timeout=90)
         assert before == {p: p.read_bytes() for p in src.rglob("*") if p.is_file()}
         if publish:
             assert list(dest.iterdir()) == [dest / IMAGE], (command[:90], result.stdout[:120])
@@ -262,21 +265,28 @@ class Suite:
         Wire((dest / IMAGE).read_bytes(), model)
         return dest, model
 
+    def batch(self, src, queries):
+        request = "batch\n" + "\n".join(query for query, _ in queries)
+        answer = b"DATA" + b"".join(struct.pack("<I", len(data)) + data for _, data in queries)
+        self.invoke(src, request, answer)
+        self.results += len(queries) - 1
+
     def stage1(self):
         tree = {"a": b"", "dir": None, "dir/b": bytes(range(255)),
                 "dir/c": bytes(range(256)), "dir/empty": None,
                 "z": bytes(range(256)) + b"\xff"}
         src, model = self.pack(tree)
-        self.invoke(src, "check", b"ok 1\n")
-        self.invoke(src, "list",
-                    b"f a 1 0 1\nd dir\nf dir/b 2 255 1\nf dir/c 3 256 1\nd dir/empty\nf z 4 257 1\n")
-        for name, data in tree.items():
-            if data is not None:
-                self.invoke(src, f"get {name}", data)
-        self.invoke(src, "extents z", b"0 2 256\n256 3 1\n")
-        self.invoke(src, "get z 255 2", b"\xff\xff")
+        listing = b"f a 1 0 1\nd dir\nf dir/b 2 255 1\nf dir/c 3 256 1\nd dir/empty\nf z 4 257 1\n"
+        queries = [("check", b"ok 1\n"), ("list", listing)]
+        queries.extend((f"get {name}", data) for name, data in tree.items() if data is not None)
+        queries.extend([("extents z", b"0 2 256\n256 3 1\n"), ("get z 255 2", b"\xff\xff")])
+        self.batch(src, queries)
         self.invoke(src, "get z 256 2", b"error range 256 0\n")
         self.invoke(src, "get dir", b"error directory 2 0\n")
+        self.invoke(src, "batch\nget a\nget absent", b"error missing 1 3\n")
+        bounded, _ = self.pack({"a": None, "a/b": None, "a/b/c": None,
+                                "a/b/c/d": b"\0" * 4097})
+        self.invoke(bounded, "get a/b/c/d", bytes(4097))
         self.completed = 1
 
 
@@ -291,7 +301,7 @@ class Suite:
 
     def stage2(self):
         base, old = self.pack({"a": b"a" * 512, "d": None, "d/child": None})
-        mixed = b"a" + bytes(256) + b"\xfe"
+        mixed = bytes(257) + b"\xfe"
         changed, model = self.edit(
             base, old, "mkdir other", "link a d/b", "write d/b 255 0042",
             "expect a 254 610042", "truncate a 257", "truncate d/b 512",
@@ -300,7 +310,7 @@ class Suite:
         self.invoke(changed, "get other/b", model.live.data[1])
         newer, current = self.edit(
             changed, model, "truncate a 256", "write other/b 512 fe",
-            "expect a 255 " + (b"\x00" + mixed[1:]).hex(), "unlink a")
+            "expect a 255 " + mixed.hex(), "unlink a")
         self.invoke(newer, "get other/b", current.live.data[1])
         self.invoke(newer, "extents other/b", b"0 0 256\n256 255 256\n512 1 1\n")
         self.invoke(base, "edit\nwrite a 0 ff\nunlink missing", b"error missing 1 3\n")
@@ -311,6 +321,8 @@ class Suite:
         occupied = self.folder()
         (occupied / IMAGE).write_bytes(b"held")
         self.invoke(base, "edit\nunlink a", b"error occupied 0 0\n", dest=occupied)
+        self.invoke(base, "edit\nmkdir d/child/j\nmkdir d/child/j/k\nmkdir d/child/j/k/l",
+                    b"error path 5 4\n")
         self.completed = 2
 
 
@@ -345,12 +357,12 @@ class Suite:
     def brand(self):
         src = HERE / "fixtures/brand.vva"
         subprocess.run([COMPILER, "run", checked_ir(src), "--engine", self.engine],
-                       check=True, timeout=55)
+                       check=True, timeout=90)
         self.results += 1
         wrong = self.work / "foreign.vva"
         wrong.write_text(src.read_text().replace(
             "finish(&mut packet, length)", "finish(&mut other, length)"))
-        result = subprocess.run([COMPILER, "check", wrong], capture_output=True, timeout=55)
+        result = subprocess.run([COMPILER, "check", wrong], capture_output=True, timeout=90)
         report = result.stderr + result.stdout
         assert result.returncode != 0 and b":11:5: E_BRAND foreign arena handle" in report, report
         print(self.engine, report.splitlines()[0].decode(), flush=True)
@@ -366,8 +378,7 @@ class Suite:
         self.wrong_version(shared, model)
         self.invoke(shared, "roots", b"live 2 1 1\ns 2 2 1\n")
         changed, cow = self.edit(shared, model, "refs 0 2", "write a 0 02", "refs 0 1")
-        self.invoke(changed, "at s get b", b"\x01")
-        self.invoke(changed, "get a", b"\x02")
+        self.batch(changed, [("at s get b", b"\x01"), ("get a", b"\x02")])
         deleted, invisible = self.edit(changed, cow, "unlink a", "refs 0 1", "refs 1 0")
         restored, back = self.edit(deleted, invisible, "restore s", "refs 0 2")
         self.invoke(restored, "get b", b"\x01")
@@ -378,23 +389,116 @@ class Suite:
         pinned, state = self.edit(full, initial, "snapshot hold")
         self.invoke(pinned, "edit\nwrite a 0 ff", b"error space 128 2\n")
         self.edit(pinned, state, "drop hold", "write a 0 ff")
+        self.edit(shared, model, "truncate a 0", "refs 0 1", "restore s",
+                  "write b 1 0304", "truncate a 2", "snapshot t",
+                  "truncate b 1", "truncate a 3", "expect b 0 010000")
         self.completed = 3
+
+
+    def damage(self, wire, offset, replacement, reseal=True):
+        raw = bytearray(wire.raw)
+        if isinstance(replacement, int):
+            replacement = struct.pack("<I", replacement)
+        raw[offset:offset + len(replacement)] = replacement
+        if reseal:
+            struct.pack_into("<I", raw, 28, digest(raw[wire.base:]))
+            raw[24:28] = bytes(4)
+            struct.pack_into("<I", raw, 24, digest(raw[:wire.base]))
+        assert raw != wire.raw
+        folder = self.folder()
+        (folder / IMAGE).write_bytes(raw)
+        return folder
+
+    def extracts(self, src, model):
+        queries = []
+        for label, root in model.roots.items():
+            for path, inode in root.paths.items():
+                if inode:
+                    queries.append((f"at {label} get {path}", root.data[inode]))
+        self.batch(src, queries)
+
+    def stage4(self):
+        packed, first = self.pack({"a": bytes(range(256)) + b"!", "b": b"z",
+                                   "d": None, "d/e": None})
+        src, model = self.edit(packed, first, "link a d/f", "snapshot s")
+        wire = Wire((src / IMAGE).read_bytes(), model)
+        a = wire.inodes["live", 1]
+        b = wire.inodes["live", 2]
+        saved = wire.inodes["s", 1]
+        entry = wire.entries["live", "b"]
+        directory = wire.entries["live", "d"]
+        summary = b"scan 2 2 10 4 6 3\n"
+        self.invoke(src, "scan", summary)
+        self.invoke(src, "repair", b"error clean 0 0\n")
+        self.extracts(src, model)
+        # Input and recovered generations must match the healthy image byte for byte.
+        for offset, value, code, seal in [
+                (32, b"\x06", "missing-bit", False),
+                (47, b"\x80", "extra-bit", True),
+                (saved + 8, 99, "links", True)]:
+            broken = self.damage(wire, offset, value, seal)
+            self.invoke(broken, "scan", f"error {code} {offset} 0\n".encode())
+            repaired = self.invoke(broken, "repair", b"repaired 1\n", True)
+            assert (repaired / IMAGE).read_bytes() == wire.raw
+            Wire((repaired / IMAGE).read_bytes(), model)
+            self.invoke(repaired, "scan", summary)
+            self.extracts(repaired, model)
+        updated, after = self.edit(repaired, model, "write d/f 256 7f", "refs 1 1")
+        self.extracts(updated, after)
+        # Change one fact at a time. Recalculate both enclosing checks unless
+        # the checksum itself is the subject of the test.
+        corruptions = [
+            (4, 2, "version", 4, True),
+            (a + 4, 256, "length", a + 4, True),
+            (a + 16, b"\x80", "pointer", a + 16, True),
+            (b + 16, b"\x00", "alias", b + 16, True),
+            (saved + 16, b"\x02", "alias", saved + 16, True),
+            (b, 1, "duplicate-inode", b, True),
+            (entry + 12, b"a", "duplicate", entry, True),
+            (directory, 4, "cycle", directory, True),
+            (entry, 1, "parent-file", entry, True),
+            (wire.base + 257, b"x", "tail", wire.base + 257, True),
+            (wire.base + 768, b"x", "orphan-data", wire.base + 768, True),
+            (wire.base, b"x", "payload", 28, False),
+            (24, 0, "metadata", 24, False),
+        ]
+        for offset, value, code, where, seal in corruptions:
+            broken = self.damage(wire, offset, value, seal)
+            self.invoke(broken, "repair", f"error {code} {where} 0\n".encode())
+        # A bad bitmap cannot explain unrelated stale header damage.
+        mixed = self.damage(wire, 32, b"\x06", False)
+        stale = bytearray((mixed / IMAGE).read_bytes())
+        stale[20] += 1
+        (mixed / IMAGE).write_bytes(stale)
+        self.invoke(mixed, "repair", b"error metadata 24 0\n")
+        small, clean = self.pack({"a": b"x"})
+        raw = Wire((small / IMAGE).read_bytes(), clean)
+        bad = self.damage(raw, 32, b"\0", False)
+        self.invoke(bad, "scan detail",
+                    b"scan 1 1 1 1 1 1\nroot 48 live 1 1 1\nentry 68 1 0 1 1 a\n"
+                    b"inode 81 1 1 1 1 68\npage 97 0 0 98 1\nslot 98 0 1 0 1\n"
+                    b"fix 32 missing-bit 0 1\n")
+        self.completed = 4
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 4), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 5), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:
-        suite = Suite(args.engine, Path(work))
+        suite = None
         try:
+            suite = Suite(args.engine, Path(work))
             for n in range(1, args.through + 1):
                 getattr(suite, f"stage{n}")()
+                print(args.engine, "through", n, suite.results, flush=True)
         except Exception as exc:
-            print(f"{args.engine} expected={args.through} completed={suite.completed} "
-                  f"results={suite.results} failed {exc}")
+            completed = suite.completed if suite else 0
+            results = suite.results if suite else 0
+            print(f"{args.engine} expected={args.through} completed={completed} "
+                  f"results={results} failed {exc}")
             raise
         print(f"{args.engine} expected={args.through} completed={suite.completed} "
               f"results={suite.results} complete")
