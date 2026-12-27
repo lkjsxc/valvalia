@@ -1202,10 +1202,74 @@ def checkpoints(_, engine):
                 compare("loss model state", live.read_bytes(), image(version+1))
 
 
+def review_fields(spec, versions):
+    return blob(spec) + b"%d\n" % len(versions) + b"".join(b"%d\n" % v for v in versions)
+
+
+def review_bytes(files, rules, spec, versions):
+    result = b"SG3\n" + blob(identity(spec, files)) + b"%d\n" % len(files)
+    for version, (name, data) in zip(versions, sorted(files.items()), strict=True):
+        hits = [(a, b, i, hit) for i, (_, pattern, _) in enumerate(rules, 1)
+                for _, a, b, hit in grep(pattern, data)[0]]
+        edits = list(merge(hits))
+        result += blob(name.encode()) + b"%d\n%d\n" % (version, len(edits))
+        frozen = bytearray(data)
+        changes = []
+        for a, b, i, hit in edits:
+            assert data[a:b] == hit
+            _, pattern, template = rules[i-1]
+            text = expand(template, hit, capture_answer(pattern, hit))
+            result += b"%d\n%d\n%d\n" % (i, a, b) + blob(hit) + blob(text)
+            changes.append((a, b, text))
+        for a, b, text in reversed(changes):
+            frozen[a:b] = text
+        compare("reverse splice", frozen, piece_answer(data, rules, Path(name).name)[1])
+    return result
+
+
+def reviews(ir, engine):
+    files = {"a": b"ab\n", "dir/b": b"log:45 ab\nfoo:0", "z": b""}
+    rules = TIE + [(b"key", b"([a-z]+):([0-9]+)", rb"\2<\1>")]
+    versions = [0, 42, 7]
+    spec = spec_for(rules)
+    fields = review_fields(spec, versions)
+    expected = review_bytes(files, rules, spec, versions)
+    with tempfile.TemporaryDirectory(dir=BUILD) as root:
+        populate(Path(root), files)
+        run = lambda data: forest(ir, engine, root, data, 2)
+        result = run(b"review\n" + fields)
+        compare("review", result, b"V:" + blob(expected))
+        supplied = result[2:]
+        accept = b"accept\n" + fields
+        compare("all accepted", run(accept + supplied), b"H\n" + paired_answer(files, rules))
+        for changed in [supplied[:-1] + b"1", blob(expected.replace(b"45<log>", b"54<log>"))]:
+            compare("altered plan", run(accept + changed), b"H\nE:plan-mismatch:0\n")
+        compare("stale revision", run(b"accept\n" + review_fields(spec, [0, 43, 7]) + supplied),
+                b"H\nE:plan-mismatch:0\n")
+        compare("plan cap", run(accept + b"4194305\n"), b"H\nE:length:4194304\n")
+        command = [COMPILER, "run", ir, "--engine", engine, "--grant", "input", "--grant", "out",
+                   "--grant", "threads=2", "--grant", f"root={root}"]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+            try:
+                proc.stdin.write(accept)
+                proc.stdin.flush()
+                compare("review barrier", read_exact(proc.stdout, 2), b"H\n")
+                changed = Path(root) / "next"
+                changed.write_bytes(files["dir/b"].replace(b"45", b"46"))
+                changed.replace(Path(root) / "dir/b")
+                tail, _ = proc.communicate(supplied, timeout=90)
+                assert proc.returncode == 0
+                compare("no partial scripts", tail, b"E:stale:0\n")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=30)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 23))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 24))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -1256,6 +1320,8 @@ def main():
         additions.append(nul_records)
     if args.through >= 22:
         additions.append(checkpoints)
+    if args.through >= 23:
+        additions.append(reviews)
     total += len(additions)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())

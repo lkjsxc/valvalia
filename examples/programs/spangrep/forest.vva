@@ -18,6 +18,7 @@ mod records;
 mod context;
 mod policies;
 mod pairs;
+mod review;
 mod walk;
 mod bundle;
 mod many;
@@ -69,6 +70,9 @@ fn search(out: &mut Stdout, file: &snapshot::Source, machine: &graph::Machine) -
 
 fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
     let mode = cursor::field(src, 16)?;
+    if &mode[..] == b"review" || &mode[..] == b"accept" {
+        return review::run(root, src, out, &mode[..] == b"accept");
+    }
     if &mode[..] == b"pairs" || &mode[..] == b"serial" {
         return pairs::run(root, src, out, &mode[..] == b"pairs");
     }

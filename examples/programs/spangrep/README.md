@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 22
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 23
 done
 ```
 
@@ -519,3 +519,24 @@ trusted state are assumptions. No filesystem-wide transaction is provided.
 For interruption tests flag 1 emits locked, written, synced, renamed and
 committed lines at reached steps and waits for a go line at each. The
 checker kills only its private processes and models unsynced loss separately.
+
+## Multi-file review
+
+Use directory mode `review` followed by a declaration blob as for ticket,
+a file count and one decimal caller revision per selected path in byte
+order. These are caller assertions, independent of file timestamps.
+Numbers end with LF. The reply is V, a colon and a private plan blob.
+The SG3 line precedes a blob holding the declaration blob and every
+selected path and file as alternating blobs. The file count follows,
+then per file a path blob, version and change count. Each change has
+rule ID, absolute start and end, original blob and expansion blob. Limit
+the plan to 4 MiB and each file to one million forward transitions.
+Ordinary paired script limits also apply.
+
+Send the same fields under `accept`. H and LF indicate that the first
+snapshot and plan are ready. Send the review blob alone. Exact comparison
+and a second held read precede all script frames. A plan mismatch,
+changed tree or other rejection yields no script. Successful output
+uses the pairs format. Keep inputs stable after validation. The protocol
+only validates a whole batch for export. Applying separate scripts
+cannot guarantee an atomic multi-file commit.

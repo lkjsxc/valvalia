@@ -1,0 +1,75 @@
+// A review binds both changed ranges and untouched bytes. Accepting a
+// plan reconstructs it from the declared inputs before emitting scripts.
+use crate::cursor::Cursor;
+use crate::diagnostics::{Fault, fault};
+use crate::pairs::{self, Packet};
+use crate::snapshot::{self, Snapshot};
+use crate::wire::{self, blob, number};
+
+const LIMIT: usize = 4194304;
+
+fn build(
+    held: &Snapshot, spec: &[u8], versions: &[usize], packets: &[Packet],
+) -> Result<Vec<u8>, Fault> {
+    let mut plan = b"SG3\n".to_vec();
+    wire::append(&mut plan, &wire::identity(spec, held));
+    plan.extend_from_slice(format!("{}\n", held.files.len()).as_bytes());
+    for i in 0..held.files.len() {
+        let file = &held.files[i];
+        wire::append(&mut plan, &file.name);
+        let changes = &packets[i].changes;
+        plan.extend_from_slice(format!("{}\n{}\n", versions[i], changes.len()).as_bytes());
+        for change in changes {
+            let hit = change.range;
+            plan.extend_from_slice(format!("{}\n{}\n{}\n", hit.id, hit.start, hit.end).as_bytes());
+            wire::append(&mut plan, &file.bytes[hit.start..hit.end]);
+            wire::append(&mut plan, &change.replacement);
+            if plan.len() > LIMIT {
+                return Err(fault("plan", LIMIT));
+            }
+        }
+        if plan.len() > LIMIT {
+            return Err(fault("plan", LIMIT));
+        }
+    }
+    Ok(plan)
+}
+
+pub fn run<C: Cursor<u8>>(
+    root: &mut ReadDirectory, src: &mut C, out: &mut Stdout, accept: bool,
+) -> Result<(), Fault> {
+    let spec = blob(src, 20000)?;
+    let mut fields = crate::slices::cursor(&spec);
+    let filter = crate::paths::read(&mut fields)?;
+    let plan = crate::rules::read(&mut fields, true)?;
+    if fields.next_byte()?.is_some() {
+        return Err(fault("declarations", 0));
+    }
+    let held = snapshot::hold(root, &filter)?;
+    let n = number(src)?;
+    if n != held.files.len() {
+        return Err(fault("versions", n));
+    }
+    let mut versions = Vec::new();
+    for _ in 0..n {
+        versions.push(number(src)?);
+    }
+    let packets = pairs::prepare(&held, &plan, 1000000, true)?;
+    let review = build(&held, &spec, &versions, &packets)?;
+    if accept {
+        out.write(b"H\n");
+        let supplied = blob(src, LIMIT)?;
+        if review != supplied {
+            return Err(fault("plan-mismatch", 0));
+        }
+        let fresh = snapshot::hold(root, &filter)?;
+        if !snapshot::same(&held, &fresh) {
+            return Err(fault("stale", 0));
+        }
+        pairs::publish(&held, &packets, out);
+    } else {
+        out.write(format!("V:{}\n", review.len()).as_bytes());
+        out.write(&review);
+    }
+    Ok(())
+}

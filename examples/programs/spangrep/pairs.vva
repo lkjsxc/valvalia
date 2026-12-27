@@ -63,24 +63,29 @@ fn scan(file: &Source, index: usize, rules: &[Rule], mut left: usize) -> Result<
     Ok(rows)
 }
 
+pub struct Change {
+    pub range: Range,
+    pub replacement: Vec<u8>,
+}
+
 pub struct Packet {
     pub script: Vec<u8>,
-    pub winners: Vec<Range>,
+    pub changes: Vec<Change>,
 }
 
 fn render(file: &Source, rows: &[Row], plan: &Plan) -> Result<Packet, Fault> {
     let mut batch = crate::piece::empty();
-    let mut winners = Vec::new();
+    let mut changes = Vec::new();
     let name = crate::bundle::basename(&file.name)?;
     for row in rows {
         for hit in &row.hits {
             let replacement = crate::many::render(plan, &row.line, *hit);
             batch.add(&file.bytes, *hit, &replacement)?;
-            winners.push(*hit);
+            changes.push(Change { range: *hit, replacement });
         }
     }
     let script = batch.finish(file, name)?;
-    Ok(Packet { script, winners })
+    Ok(Packet { script, changes })
 }
 
 fn add(packets: &mut Vec<Packet>, total: &mut usize, packet: Packet) -> Result<(), Fault> {
@@ -119,7 +124,8 @@ pub fn prepare(held: &Snapshot, plan: &Plan, work: usize, paired: bool) -> Resul
 pub fn publish(held: &Snapshot, packets: &[Packet], out: &mut Stdout) {
     for i in 0..packets.len() {
         crate::header(out, &held.files[i]);
-        for hit in &packets[i].winners {
+        for change in &packets[i].changes {
+            let hit = change.range;
             out.write(format!("W:{}:{}:{}\n", hit.id, hit.start, hit.end).as_bytes());
         }
         out.write(format!("B:{}\n", packets[i].script.len()).as_bytes());
