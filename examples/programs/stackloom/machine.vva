@@ -5,6 +5,7 @@ pub fn render(value: Value) -> String {
     match value {
         Value::Number(n) => n.to_string(),
         Value::Bool(b) => b.to_string(),
+        Value::Function(_) => "<fn>".to_string(),
         Value::Nil => "nil".to_string(),
     }
 }
@@ -28,6 +29,7 @@ fn equal(a: Value, b: Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => x == y,
         (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Function(x), Value::Function(y)) => x == y,
         (Value::Nil, Value::Nil) => true,
         _ => false,
     }
@@ -61,7 +63,16 @@ fn apply(op: Binary, a: Value, b: Value, at: Site) -> Result<Value, Fault> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Frame {
+    function: usize,
+    base: usize,
+    resume: usize,
+    site: Site,
+}
+
 struct Machine {
+    frames: Vec<Frame>,
     stack: Vec<Value>,
     globals: Vec<Option<Value>>,
     pc: usize,
@@ -70,6 +81,7 @@ struct Machine {
 
 pub fn execute(p: &Program) -> Result<String, Fault> {
     let mut vm = Machine {
+        frames: Vec::new(),
         stack: Vec::new(),
         globals: vec![None; p.names.len()],
         pc: 0,
@@ -82,6 +94,27 @@ pub fn execute(p: &Program) -> Result<String, Fault> {
 impl Machine {
     fn pop(&mut self) -> Value {
         self.stack.pop().unwrap()
+    }
+
+    fn call(&mut self, p: &Program, argc: usize, at: Site) -> Result<(), Fault> {
+        let base = self.stack.len() - argc;
+        let id = match self.stack[base - 1] {
+            Value::Function(id) => id,
+            _ => return Err(at.error("not callable")),
+        };
+        let f = &p.functions[id];
+        if argc != f.arity {
+            return Err(at.error(&format!("expected {} arguments, got {}", f.arity, argc)));
+        }
+        if self.frames.len() >= 4096 {
+            return Err(at.error("frame limit"));
+        }
+        self.frames.push(Frame { function: id, base, resume: self.pc, site: at });
+        for _ in argc..f.locals.len() {
+            self.stack.push(Value::Nil);
+        }
+        self.pc = f.entry;
+        Ok(())
     }
 
     fn run(&mut self, p: &Program) -> Result<(), Fault> {
@@ -105,6 +138,24 @@ impl Machine {
                     }
                     let v = self.pop();
                     self.globals[i] = Some(v);
+                }
+                Op::Call(n) => self.call(p, n, at)?,
+                Op::Return => {
+                    let result = self.pop();
+                    let frame = self.frames.pop().unwrap();
+                    self.stack.truncate(frame.base - 1);
+                    self.stack.push(result);
+                    self.pc = frame.resume;
+                }
+                Op::Local(i) => {
+                    let index = self.frames.last().unwrap().base + i;
+                    let v = self.stack[index];
+                    self.stack.push(v);
+                }
+                Op::Put(i) => {
+                    let index = self.frames.last().unwrap().base + i;
+                    let v = self.pop();
+                    self.stack[index] = v;
                 }
                 Op::Neg => {
                     let n = apply(Binary::Sub, Value::Number(0), self.pop(), at)?;

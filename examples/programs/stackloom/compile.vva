@@ -1,5 +1,5 @@
 use crate::scan::{scanner, Kind, Scanner, Token};
-use crate::code::{Binary, Instruction, Op, Program, Value};
+use crate::code::{Binary, Function, Instruction, Op, Program, Value};
 use crate::error::{Fault, Site};
 
 struct Compiler<'a> {
@@ -7,6 +7,7 @@ struct Compiler<'a> {
     current: Token<'a>,
     program: Program,
     depth: usize,
+    scopes: Vec<usize>,
 }
 
 pub fn compile(source: &str) -> Result<Program, Fault> {
@@ -15,7 +16,8 @@ pub fn compile(source: &str) -> Result<Program, Fault> {
     let mut c = Compiler {
         input,
         current,
-        program: Program { code: Vec::new(), names: Vec::new() },
+        scopes: Vec::new(),
+        program: Program { functions: Vec::new(), code: Vec::new(), names: Vec::new() },
         depth: 0,
     };
     while c.current.kind != Kind::End {
@@ -71,6 +73,64 @@ impl<'a> Compiler<'a> {
         Ok(self.program.symbol(t.text))
     }
 
+    fn local(&self, name: usize) -> Option<usize> {
+        if let Some(&id) = self.scopes.last() {
+            let locals = &self.program.functions[id].locals;
+            for i in 0..locals.len() {
+                if locals[i] == name { return Some(i); }
+            }
+        }
+        None
+    }
+
+    fn variable(&mut self, name: usize, define: bool, write: bool) -> Op {
+        if let Some(slot) = self.local(name) {
+            return if write { Op::Put(slot) } else { Op::Local(slot) };
+        }
+        if define {
+            if let Some(&id) = self.scopes.last() {
+                let locals = &mut self.program.functions[id].locals;
+                locals.push(name);
+                return Op::Put(locals.len() - 1);
+            }
+            return Op::Define(name);
+        }
+        if write { Op::Store(name) } else { Op::Load(name) }
+    }
+
+    fn function(&mut self, at: Site) -> Result<(), Fault> {
+        let name = self.name()?;
+        let bind = self.variable(name, true, true);
+        let skip = self.emit(at, Op::Jump(0));
+        let mut params = Vec::new();
+        self.expect("(")?;
+        if !self.eat(")")? {
+            loop {
+                let param = self.name()?;
+                if params.contains(&param) {
+                    return Err(at.error("duplicate parameter"));
+                }
+                params.push(param);
+                if self.eat(")")? { break; }
+                self.expect(",")?;
+            }
+        }
+        let id = self.program.functions.len();
+        let entry = self.program.code.len();
+        self.program.functions.push(Function {
+            name, entry, arity: params.len(), locals: params,
+        });
+        self.scopes.push(id);
+        self.block()?;
+        self.emit(at, Op::Literal(Value::Nil));
+        self.emit(at, Op::Return);
+        self.scopes.pop();
+        self.patch(skip);
+        self.emit(at, Op::Literal(Value::Function(id)));
+        self.emit(at, bind);
+        Ok(())
+    }
+
     fn emit(&mut self, at: Site, op: Op) -> usize {
         let pc = self.program.code.len();
         self.program.code.push(Instruction { at, op });
@@ -122,10 +182,24 @@ impl<'a> Compiler<'a> {
                 }
                 Kind::Word => {
                     let id = self.program.symbol(t.text);
-                    self.emit(at, Op::Load(id));
+                    let load = self.variable(id, false, false);
+                    self.emit(at, load);
                 }
                 _ => return Err(at.error("expected expression")),
             },
+        }
+        while self.current.text == "(" {
+            let call = self.take()?;
+            let mut count = 0;
+            if !self.eat(")")? {
+                loop {
+                    self.expression(1)?;
+                    count += 1;
+                    if self.eat(")")? { break; }
+                    self.expect(",")?;
+                }
+            }
+            self.emit(call.at, Op::Call(count));
         }
         while let Some((level, op)) = infix(self.current.text) {
             if level < min {
@@ -156,6 +230,18 @@ impl<'a> Compiler<'a> {
         let t = self.current;
         let at = t.at;
         match t.text {
+            "fn" => {
+                self.take()?;
+                return self.function(at);
+            }
+            "return" => {
+                if self.scopes.is_empty() {
+                    return Err(at.error("return outside function"));
+                }
+                self.take()?;
+                self.expression(1)?;
+                self.emit(at, Op::Return);
+            }
             "while" | "if" => {
                 self.take()?;
                 let head = self.program.code.len();
@@ -179,7 +265,8 @@ impl<'a> Compiler<'a> {
                 let id = self.name()?;
                 self.expect("=")?;
                 self.expression(1)?;
-                self.emit(at, if t.text == "let" { Op::Define(id) } else { Op::Store(id) });
+                let store = self.variable(id, t.text == "let", true);
+                self.emit(at, store);
             }
             "print" => {
                 self.take()?;

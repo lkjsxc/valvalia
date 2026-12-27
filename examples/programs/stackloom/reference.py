@@ -1,5 +1,6 @@
 """Independent tree evaluator. Python parses expressions, never executes them."""
 import ast
+from collections import ChainMap
 import operator
 import re
 
@@ -28,9 +29,13 @@ def parse(source):
                 blocks.pop()
                 continue
             head, _, tail = text.partition(" ")
-            if head not in ("if", "else", "while", "let", "set", "print"):
+            if head not in ("if", "else", "while", "let", "set", "print", "fn", "return"):
                 head, tail = "do", text
             name = None
+            if head == "fn":
+                name, params = tail[:-1].split("(")
+                name = name, [p.strip() for p in params.split(",") if p.strip()]
+                tail = ""
             if head in ("let", "set"):
                 name, tail = map(str.strip, tail.split("=", 1))
             value = ast.parse(tail.replace("!", "~") if "!=" not in tail else tail,
@@ -43,10 +48,32 @@ def parse(source):
 
 
 def evaluate(source):
-    env = {"nil": None, "true": True, "false": False}
+    class Return(Exception):
+        pass
+
+    class Diagnostic(Exception):
+        pass
+
+    env = ChainMap({"nil": None, "true": True, "false": False})
     output = []
 
     def expr(t):
+        nonlocal env
+        if isinstance(t, ast.Call):
+            params, nodes, captured = expr(t.func)
+            args = [expr(x) for x in t.args]
+            if len(args) != len(params):
+                raise Diagnostic(f"{line_no}:{offset+t.func.end_col_offset}: expected "
+                                 f"{len(params)} arguments, got {len(args)}")
+            old = env
+            env = captured.new_child(dict(zip(params, args)))
+            try:
+                block(nodes)
+            except Return as r:
+                return r.args[0]
+            finally:
+                env = old
+            return None
         if isinstance(t, ast.Constant):
             return t.value
         if isinstance(t, ast.Name):
@@ -64,9 +91,18 @@ def evaluate(source):
             return OPS[type(t.op)](a, b)
         raise ValueError(ast.dump(t))
 
+    line_no = offset = 0
+
     def block(nodes):
+        nonlocal line_no, offset
         for head, name, t, children, line, col in nodes:
-            if head == "while":
+            line_no, offset = line, col + (0 if head == "do" else len(head) + 1)
+            if head == "fn":
+                ident, params = name
+                env[ident] = params, children, env
+            elif head == "return":
+                raise Return(expr(t))
+            elif head == "while":
                 while truth(expr(t)):
                     block(children)
             elif head == "if":
@@ -80,8 +116,14 @@ def evaluate(source):
                 output.append(show(expr(t)) + "\n")
             elif head == "do":
                 expr(t)
+            elif head == "set":
+                scope = next(layer for layer in env.maps if name in layer)
+                scope[name] = expr(t)
             else:
                 env[name] = expr(t)
 
-    block(parse(source))
+    try:
+        block(parse(source))
+    except Diagnostic as e:
+        return str(e) + "\n"
     return "".join(output)

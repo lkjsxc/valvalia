@@ -5,6 +5,7 @@ pub enum Value {
     Number(i64),
     Bool(bool),
     Nil,
+    Function(usize),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -28,6 +29,10 @@ pub enum Op {
     Load(usize),
     Define(usize),
     Store(usize),
+    Local(usize),
+    Put(usize),
+    Call(usize),
+    Return,
     Neg,
     Not,
     Apply(Binary),
@@ -43,7 +48,15 @@ pub struct Instruction {
     pub at: Site,
 }
 
+pub struct Function {
+    pub name: usize,
+    pub entry: usize,
+    pub arity: usize,
+    pub locals: Vec<usize>,
+}
+
 pub struct Program {
+    pub functions: Vec<Function>,
     pub code: Vec<Instruction>,
     pub names: Vec<String>,
 }
