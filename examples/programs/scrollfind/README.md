@@ -104,17 +104,7 @@ checks the [owned source](owned.vva), and compares every record at thread
 widths 1 and 2 on a small batch. A temporary version joining every row must
 produce exactly one extra hit on the hard-ended `abc` / `def` pair.
 
-To reproduce the [raw frames](fixtures/viewer.snap) from the original
-producer, use a checkout containing the following commit. The [input](produce.py)
-ends text feeds with FF and the ASCII resize with FC, in hexadecimal.
-
-```sh
-set -e
-p=examples/programs/scrollfind
-mkdir -p target
-tmp=$(mktemp -d target/scrollfind.XXXXXX)
-git archive 544c1a11d31dc0c5cdaca886d280626796d18d0e examples/avt | tar -x -C "$tmp"
-python3 -B "$p/produce.py" | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run \
-  "$tmp/examples/avt/screen.vva" --engine native --grant input --grant out > "$tmp/viewer.snap"
-cmp "$tmp/viewer.snap" "$p/fixtures/viewer.snap"
-```
+The [six raw snapshots](fixtures/viewer.snap) came from the session viewer's
+screen reader. The [recorded inputs](produce.py) exercise styled text, a
+resize, a switch to the alternate buffer and history eviction. The demo
+and checks use the included snapshots directly.
