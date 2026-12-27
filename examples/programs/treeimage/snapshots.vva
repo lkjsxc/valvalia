@@ -1,0 +1,64 @@
+use crate::inodes::{Catalog, Root, valid};
+use crate::error::{Error, error};
+use std::fmt::Write;
+
+pub fn find(catalog: &Catalog, label: &str) -> Result<usize, Error> {
+    for i in 0..catalog.roots.len() {
+        if catalog.roots[i].label == label {
+            return Ok(i);
+        }
+    }
+    Err(error("unknown-root", 0))
+}
+
+fn saved(catalog: &Catalog, label: &str) -> Result<usize, Error> {
+    let index = find(catalog, label)?;
+    if index == 0 {
+        return Err(error("live-root", 0));
+    }
+    Ok(index)
+}
+
+// Cloning a root copies directory entries and inode maps only. The pool
+// belongs to the image and is addressed through the same physical numbers.
+pub fn save(catalog: &mut Catalog, label: &str) -> Result<(), Error> {
+    if !valid(label) || find(catalog, label).is_ok() {
+        return Err(error("snapshot-name", 0));
+    }
+    if catalog.roots.len() == 4 {
+        return Err(error("snapshot-limit", 3));
+    }
+    let mut version = catalog.roots[0].clone();
+    version.label = label.to_string();
+    catalog.roots.push(version);
+    Ok(())
+}
+
+pub fn restore(catalog: &mut Catalog, label: &str) -> Result<(), Error> {
+    let index = saved(catalog, label)?;
+    let mut replacement = catalog.roots[index].clone();
+    replacement.label = "live".to_string();
+    replacement.generation = catalog.generation;
+    catalog.roots[0] = replacement;
+    Ok(())
+}
+
+pub fn remove(catalog: &mut Catalog, label: &str) -> Result<(), Error> {
+    let index = saved(catalog, label)?;
+    catalog.roots.remove(index);
+    Ok(())
+}
+
+pub fn list(catalog: &Catalog) -> Vec<u8> {
+    let mut text = String::new();
+    for root in &catalog.roots {
+        writeln!(text, "{} {} {} {}", root.label, root.generation,
+                 root.entries.len(), root.files.len()).unwrap();
+    }
+    text.into_bytes()
+}
+
+pub fn select<'a>(catalog: &'a Catalog, label: &str) -> Result<&'a Root, Error> {
+    let i = find(catalog, label)?;
+    Ok(&catalog.roots[i])
+}

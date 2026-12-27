@@ -1,0 +1,88 @@
+use crate::blocks::Store;
+use crate::error::{Error, error};
+use crate::inodes::{Catalog, Inode, LIMIT, BLOCK, HOLE, blocks};
+use crate::ownership::{Owners, collect};
+
+fn grow(file: &mut Inode, length: usize) {
+    while file.map.len() < blocks(length) {
+        file.map.push(HOLE);
+    }
+    file.length = length;
+}
+
+// Reserve against the complete root set. The original image stays read-only,
+// even if its physical number is reused by the next generation.
+fn reserve(owners: &mut Owners, old: u8) -> Result<usize, Error> {
+    if old != HOLE {
+        let index = old as usize;
+        if owners.counts[index] == 1 {
+            return Ok(index);
+        }
+        owners.counts[index] -= 1;
+    }
+    let slot = owners.free()?;
+    owners.counts[slot] = 1;
+    Ok(slot)
+}
+
+fn replace(file: &mut Inode, store: &mut Store, owners: &mut Owners,
+           page: usize, offset: usize, bytes: &[u8]) -> Result<(), Error> {
+    let old = file.map[page];
+    let mut data = store.block(old).to_vec();
+    data[offset..offset + bytes.len()].copy_from_slice(bytes);
+    let slot = reserve(owners, old)?;
+    store.stage.replacements[slot] = data;
+    file.map[page] = slot as u8;
+    Ok(())
+}
+
+pub fn write(catalog: &mut Catalog, store: &mut Store, path: &str,
+             start: usize, data: &[u8]) -> Result<(), Error> {
+    if start > LIMIT || data.len() > LIMIT - start {
+        return Err(error("range", start));
+    }
+    let index = catalog.roots[0].file_index(path)?;
+    let mut owners = collect(catalog)?;
+    let file = &mut catalog.roots[0].files[index];
+    if data.is_empty() {
+        return Ok(());
+    }
+    let end = start + data.len();
+    if end > file.length {
+        grow(file, end);
+    }
+    let mut at = start;
+    while at < end {
+        let offset = at % BLOCK;
+        let n = (BLOCK - offset).min(end - at);
+        let chunk = &data[at-start..at-start+n];
+        replace(file, store, &mut owners, at / BLOCK, offset, chunk)?;
+        at += n;
+    }
+    Ok(())
+}
+
+pub fn truncate(catalog: &mut Catalog, store: &mut Store,
+                path: &str, length: usize) -> Result<(), Error> {
+    if length > LIMIT {
+        return Err(error("range", length));
+    }
+    let index = catalog.roots[0].file_index(path)?;
+    let old = catalog.roots[0].files[index].length;
+    if length >= old {
+        grow(&mut catalog.roots[0].files[index], length);
+        return Ok(());
+    }
+    // Release entire pages before reserving space for a new partial tail.
+    catalog.roots[0].files[index].map.truncate(blocks(length));
+    let mut owners = collect(catalog)?;
+    let file = &mut catalog.roots[0].files[index];
+    file.length = length;
+    let tail = length % BLOCK;
+    let page = length / BLOCK;
+    if tail > 0 && file.map[page] != HOLE {
+        let zeros = vec![0u8; BLOCK - tail];
+        replace(file, store, &mut owners, page, tail, &zeros)?;
+    }
+    Ok(())
+}

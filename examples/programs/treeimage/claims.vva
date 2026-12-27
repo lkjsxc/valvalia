@@ -1,0 +1,109 @@
+// Slot claims from the independent disk walk. A shared page has one
+// logical identity and a nonempty set of roots, never two names as owners.
+use crate::error::{Error, error};
+use crate::inodes::{BLOCK, POOL, HOLE};
+use crate::repair::Plan;
+use std::fmt::Write;
+
+struct Claim {
+    id: usize,
+    page: usize,
+    mask: u8,
+}
+
+pub struct Claims {
+    slots: Vec<Claim>,
+    pub references: usize,
+    pub allocated: usize,
+}
+
+pub fn empty() -> Claims {
+    let mut slots = Vec::new();
+    for _ in 0..POOL {
+        slots.push(Claim { id: 0, page: 0, mask: 0 });
+    }
+    Claims { slots, references: 0, allocated: 0 }
+}
+
+pub struct Mapping {
+    pub at: usize,
+    pub id: usize,
+    pub root: usize,
+    pub length: usize,
+    pub slots: Vec<u8>,
+}
+
+fn check_zero(bytes: &[u8], start: usize, end: usize, code: &str) -> Result<(), Error> {
+    for i in start..end {
+        if bytes[i] != 0 {
+            return Err(error(code, i));
+        }
+    }
+    Ok(())
+}
+
+impl Claims {
+    fn add(&mut self, map: &Mapping, page: usize, index: usize) -> Result<(), Error> {
+        let position = map.at + page;
+        if index >= POOL {
+            return Err(error("pointer", position));
+        }
+        let bit = 1u8 << map.root;
+        let slot = &mut self.slots[index];
+        if slot.mask == 0 {
+            slot.id = map.id;
+            slot.page = page;
+            self.allocated += 1;
+        } else if (slot.mask & bit) != 0 || slot.id != map.id || slot.page != page {
+            return Err(error("alias", position));
+        }
+        slot.mask |= bit;
+        self.references += 1;
+        Ok(())
+    }
+
+    pub fn add_file(&mut self, map: &Mapping, bytes: &[u8],
+                    base: usize, text: &mut String) -> Result<(), Error> {
+        for page in 0..map.slots.len() {
+            let slot = map.slots[page];
+            let length = BLOCK.min(map.length - page * BLOCK);
+            let position = map.at + page;
+            if slot == HOLE {
+                writeln!(text, "hole {position} {page} {length}").unwrap();
+                continue;
+            }
+            self.add(map, page, slot as usize)?;
+            let offset = base + (slot as usize) * BLOCK;
+            check_zero(bytes, offset + length, offset + BLOCK, "tail")?;
+            writeln!(text, "page {position} {page} {slot} {offset} {length}").unwrap();
+        }
+        Ok(())
+    }
+
+    // Sweep physical addresses in order. A nonzero unclaimed slot could
+    // contain the only copy of lost data. Never silently clear it.
+    pub fn reconcile(&self, bytes: &[u8], base: usize, plan: &mut Plan,
+                     text: &mut String) -> Result<(), Error> {
+        for group in 0..16usize {
+            let offset = 32 + group;
+            let mut wanted = 0u8;
+            for bit in 0..8usize {
+                let slot = group * 8 + bit;
+                let claim = &self.slots[slot];
+                let at = base + slot * BLOCK;
+                if claim.mask == 0 {
+                    check_zero(bytes, at, at + BLOCK, "orphan-data")?;
+                } else {
+                    wanted |= 1u8 << bit;
+                    writeln!(text, "slot {at} {slot} {} {} {}",
+                             claim.id, claim.page, claim.mask).unwrap();
+                }
+            }
+            let stored = bytes[offset];
+            if stored != wanted {
+                plan.bitmap(offset, stored, wanted);
+            }
+        }
+        Ok(())
+    }
+}

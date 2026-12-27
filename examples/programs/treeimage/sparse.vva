@@ -1,0 +1,68 @@
+use crate::blocks::Store;
+use crate::error::{Error, error};
+use crate::inodes::{BLOCK, Root};
+
+pub struct Extent<'a> {
+    pub logical: usize,
+    pub physical: u8,
+    pub bytes: &'a [u8],
+}
+
+// The page numbers are a short, owned result of resolving the path. No
+// reference to the directory, its temporary path or the inode escapes.
+struct Pages<'a> {
+    store: &'a Store<'a>,
+    slots: Vec<u8>,
+    first: usize,
+    cursor: usize,
+    end: usize,
+}
+
+impl<'a> Iterator for Pages<'a> {
+    type Item = Extent<'a>;
+
+    fn next(&mut self) -> Option<Extent<'a>> {
+        if self.cursor == self.end {
+            return None;
+        }
+        let logical = self.cursor;
+        let offset = logical % BLOCK;
+        let physical = self.slots[logical / BLOCK - self.first];
+        let take = (BLOCK - offset).min(self.end - logical);
+        self.cursor += take;
+        let store = self.store;
+        let block = store.block(physical);
+        let bytes = &block[offset..offset + take];
+        Some(Extent { logical, physical, bytes })
+    }
+}
+
+// Batch up to eight spans at a time. Both nested collections and their
+// flattened consumer borrow the original pool, staged buffers or zero page.
+#[authority()]
+pub fn range<'a>(root: &Root, store: &'a Store<'a>, path: &str,
+                 start: usize, count: usize) -> Result<Vec<Vec<Extent<'a>>>, Error> {
+    let i = root.file_index(path)?;
+    let file = &root.files[i];
+    if start > file.length || count > file.length - start {
+        return Err(error("range", start));
+    }
+    let first = start / BLOCK;
+    let end = start + count;
+    let last = (end + BLOCK - 1) / BLOCK;
+    let slots = file.map[first..last].to_vec();
+    let pages = Pages { store, slots, first, cursor: start, end };
+    let mut groups: Vec<Vec<Extent<'a>>> = Vec::new();
+    let mut group: Vec<Extent<'a>> = Vec::new();
+    for extent in pages {
+        group.push(extent);
+        if group.len() == 8 {
+            groups.push(group);
+            group = Vec::new();
+        }
+    }
+    if !group.is_empty() {
+        groups.push(group);
+    }
+    Ok(groups)
+}
