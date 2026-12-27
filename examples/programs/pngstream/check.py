@@ -1887,6 +1887,39 @@ def common_budget(run):
         yield "peer"
 
 
+def adaptive_oracle(data, pitch, stride, boundary):
+    rows = bytearray()
+    previous = b""
+    weight = 0
+    for at in range(0, len(data), pitch):
+        if at == boundary*pitch:
+            previous, weight = b"", 0
+        row = data[at:at+pitch]
+        choices = [residuals(row, previous, stride, k) for k in range(3 if previous else 2)]
+        costs = [sum(min(v, 256-v) for v in c[1:]) for c in choices]
+        if previous:
+            costs[2] += weight // 8
+        rows.extend(choices[costs.index(min(costs))])
+        previous = row
+        weight = costs[0]
+    return bytes(rows)
+
+
+def adaptive_rows(run):
+    with stage_fixture(run) as (cmd, work):
+        for label, raw, kinds in [
+                ("reset", b"ab"*4, [1, 2, 1, 2]),
+                ("tie", bytes(8), [0]*4),
+                ("weight", bytes([80, 80, 55, 55]*2), [1, 1, 1, 1])]:
+            rows = adaptive_oracle(raw, 2, 1, 2)
+            assert list(rows[::3]) == kinds, rows
+            png = source(2, 4, 0, 8, force(raw, 2, 1, [0, 1, 2, 3]))
+            result = staged(cmd, [7, 80, 80, "adaptive", 0, 0, 2, 2, 0, 2, 2, 2], png)
+            assert result == SIGNATURE + header(2, 4, 0) + chunk(b"IDAT", stored(rows)) + chunk(b"IEND")
+            assert pillow(result, "L") == raw
+            yield label
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -1924,7 +1957,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (live_palette, 7),
           (two_crops, 9),
           (borrowed_samples, 3),
-          (common_budget, 4)]
+          (common_budget, 4),
+          (adaptive_rows, 3)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),

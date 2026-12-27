@@ -1,5 +1,6 @@
 //! Re-encode live input and verify staged bytes before publication.
 mod budget;
+mod adaptive;
 mod sink;
 mod region;
 mod checksum;
@@ -85,7 +86,7 @@ fn number(bytes: &[u8], i: usize) -> Result<usize, Error> {
 }
 
 fn prepare(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
-    if args.len() != 3 && !((args.len() == 8 || args.len() == 12) && args[3].as_slice() == b"crop") {
+    if args.len() != 3 && !((args.len() == 8 || args.len() == 12) && (args[3].as_slice() == b"crop" || args[3].as_slice() == b"adaptive")) {
         return Err(fail("arguments", args.len()));
     }
     let retained = number(&args[0], 0)?;
@@ -132,7 +133,11 @@ fn prepare(args: &[Vec<u8>], input: &mut Stdin) -> Result<Vec<u8>, Error> {
     inflate::read(&mut cursor, &mut output)?;
     cursor.finish()?;
     let pixels = output.pixels;
-    let rows = scanlines::plain(shape, &pixels);
+    let rows = if args.len() >= 8 && args[3].as_slice() == b"adaptive" {
+        adaptive::rows(shape, &pixels, area.height)
+    } else {
+        scanlines::plain(shape, &pixels)
+    };
     Ok(encode::file(shape, &rows, format))
 }
 

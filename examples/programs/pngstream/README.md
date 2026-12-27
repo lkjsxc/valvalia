@@ -407,3 +407,9 @@ The test archives its sources, LICENSE and NOTICE under target, verifies
 identical library bytes and runs [the second entry](mill_budget.vva)
 with only a stdout grant. Empty artifacts fit even at zero remaining room.
 A failed reservation changes neither used bytes nor accepted item count.
+
+Stage 31 accepts adaptive in place of crop. The stored cost closure
+penalizes Up by one eighth of the preceding raw row’s sum of absolute
+signed bytes, rounded down. Ties prefer None, Sub, then Up. The first
+row of each rectangle starts independently with None or Sub. The output
+size and staging limits are unchanged.
