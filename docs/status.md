@@ -2,6 +2,13 @@
 
 ## Compiler
 
+- [Tuple comparisons](../tests/conformance/tuple_comparison/) check every
+  field at any arity. The compiler also accepts [nested attributes, type
+  arguments and array lengths](../tests/conformance/source_depth/) beyond
+  the former depth of 64. Array `Default` still stops at 32 elements. A
+  general implementation must preserve the empty array case for elements
+  without `Default`.
+
 - In the entry of a function and in `rc_take`, the native backend owns each
   register as a [linear value](../src/native/held.vva), so the checker reads
   those two sequences when the compiler is built. The entry copy of 2df676a0, a

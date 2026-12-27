@@ -551,8 +551,9 @@ mode. A runtime arithmetic trap becomes a located compile-time error
 when the operation is needed for a dimension. Re-entering
 an active scalar call with the same arguments is a cycle. Each evaluation has
 a compiler work limit of 65,536 interpreter steps and 256 active calls.
-Compilation allows 32 nested dimension dependencies and 256 function
-instances per evaluation. Cycles, exhausted budgets and arithmetic traps
+The compiler follows [dimension dependencies](../tests/fixtures/const_dependencies.vva)
+until the chain ends or a function recurs in the same chain. Each evaluation
+allows 256 function instances. Cycles, exhausted budgets and arithmetic traps
 report `E_CONST_EVAL` at the application.
 Const bodies participate in the frontend layout fingerprint, so even a
 same-width edit to a transitive helper forces fresh elaboration.
@@ -563,7 +564,9 @@ same-width edit to a transitive helper forces fresh elaboration.
 A `usize` module or block constant works wherever a compile-time number does:
 as an array length, repeat count, const argument, or operand of a product or
 dimension call. Its initializer may use arithmetic, other constants in any
-order and const calls. The same places take arithmetic directly.
+order and const calls. The same places take arithmetic directly. The compiler
+follows the [nested operands](../tests/conformance/source_depth/) of array
+lengths and repeat counts without a separate nesting limit.
 
 ```rust
 const WIDTH: usize = 1 << 4;
@@ -754,8 +757,8 @@ Only structs have fields to visit. A loop can also name a concrete record, as in
 `Header.fields()`, and loops nest under distinct names. `break` and `continue`
 cannot leave a field loop, whose copies are not iterations, even by naming an
 outer label; `return` can leave the function. Methods cannot take compile-time types yet. One program is limited
-to 4,096 copied functions, 1,048,576 copied expressions and type arguments 64
-levels deep.
+to 4,096 copied functions and 1,048,576 copied expressions. The full type
+argument participates in the identity of each instance.
 
 The [worker protocol](../library/workers.vva) uses these operations to encode
 and decode little-endian fields without padding, and an
@@ -1096,9 +1099,9 @@ select zero or more attributes through the ordinary attribute parser and impleme
 attribute processing. Conditional outputs have stricter unknown-head admission than
 legacy ordinary bare metadata: selecting an unknown payload refuses rather than
 silently accepting it. A comma after the predicate is required; an empty payload and a trailing
-comma are accepted. Selected nested cfg_attr expands in authored order, with a
-located refusal beyond 64 selected nesting levels. An earlier cfg exclusion stops
-later cfg_attr predicate evaluation. Attribute admission and documentation producers
+comma are accepted. Selected nested cfg_attr expands in authored order at
+any nesting depth. An earlier cfg exclusion stops later cfg_attr predicate
+evaluation. Attribute admission and documentation producers
 wait until the complete owner is selected, so excluded owners perform no include
 reads or macro expansion. Inactive payloads still validate generic attribute syntax
 under a parser checkpoint; their nested token-tree inputs remain opaque. Value
@@ -3663,9 +3666,12 @@ strings terminate their byte sequence, sequences include their length, and
 Option includes its variant. Equal keys must hash equally. Custom `Borrow<Q>`
 implementations must preserve the key's equality and hashing meaning.
 
-Comparison and `Default` stop where they stop in Rust: tuples of at most twelve
-fields, and arrays of at most 32 elements for `Default`
-([case](../tests/conformance/std_values/trait_limits.vva)). Copies have no limit.
+[Tuples of any arity](../tests/conformance/tuple_comparison/) implement each
+of `PartialEq`, `Eq`, `PartialOrd` and `Ord` when all fields implement that trait.
+Ordering compares fields from left to right. `Default` covers tuples through
+twelve fields and arrays through 32 elements. Empty arrays need no element
+bound. Copies have no arity or length limit
+([cases](../tests/conformance/std_values/trait_limits.vva)).
 `#[derive(Hash)]` supports named, tuple and unit structs and enums through an
 ordinary generated implementation of the canonical `std::hash::Hash` trait.
 The method's `Hasher` bound must also resolve to the canonical library declaration.

@@ -7,11 +7,14 @@
 //! of one, is only passed on.
 //! Whatever is not understood here counts as an operation. A long list is a
 //! nuisance, a list that misses one is wrong.
-use super::{Env, Expansion, Field, Kind, Site, TYPE_DEPTH, problem};
+use super::{Env, Expansion, Field, Kind, Site, problem};
 use super::super::{Namespace, Result, last_name, module, module_scope, region, visible, within};
 use crate::ast::*;
 use crate::ast::macros::source_name;
 use std::collections::{BTreeMap, BTreeSet};
+
+// Bound alias search and conservative operation discovery for sealed types.
+const TYPE_DEPTH: usize = 64;
 
 /// Where a declaration stands and who can name it.
 type Gate = (ModuleId, Visibility);

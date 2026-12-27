@@ -1,0 +1,35 @@
+// expect: value 42
+const fn f0() -> usize { 42 }
+const fn f1() -> usize { let a: [u8; f0()] = [0u8; 42]; 42 }
+const fn f2() -> usize { let a: [u8; f1()] = [0u8; 42]; 42 }
+const fn f3() -> usize { let a: [u8; f2()] = [0u8; 42]; 42 }
+const fn f4() -> usize { let a: [u8; f3()] = [0u8; 42]; 42 }
+const fn f5() -> usize { let a: [u8; f4()] = [0u8; 42]; 42 }
+const fn f6() -> usize { let a: [u8; f5()] = [0u8; 42]; 42 }
+const fn f7() -> usize { let a: [u8; f6()] = [0u8; 42]; 42 }
+const fn f8() -> usize { let a: [u8; f7()] = [0u8; 42]; 42 }
+const fn f9() -> usize { let a: [u8; f8()] = [0u8; 42]; 42 }
+const fn f10() -> usize { let a: [u8; f9()] = [0u8; 42]; 42 }
+const fn f11() -> usize { let a: [u8; f10()] = [0u8; 42]; 42 }
+const fn f12() -> usize { let a: [u8; f11()] = [0u8; 42]; 42 }
+const fn f13() -> usize { let a: [u8; f12()] = [0u8; 42]; 42 }
+const fn f14() -> usize { let a: [u8; f13()] = [0u8; 42]; 42 }
+const fn f15() -> usize { let a: [u8; f14()] = [0u8; 42]; 42 }
+const fn f16() -> usize { let a: [u8; f15()] = [0u8; 42]; 42 }
+const fn f17() -> usize { let a: [u8; f16()] = [0u8; 42]; 42 }
+const fn f18() -> usize { let a: [u8; f17()] = [0u8; 42]; 42 }
+const fn f19() -> usize { let a: [u8; f18()] = [0u8; 42]; 42 }
+const fn f20() -> usize { let a: [u8; f19()] = [0u8; 42]; 42 }
+const fn f21() -> usize { let a: [u8; f20()] = [0u8; 42]; 42 }
+const fn f22() -> usize { let a: [u8; f21()] = [0u8; 42]; 42 }
+const fn f23() -> usize { let a: [u8; f22()] = [0u8; 42]; 42 }
+const fn f24() -> usize { let a: [u8; f23()] = [0u8; 42]; 42 }
+const fn f25() -> usize { let a: [u8; f24()] = [0u8; 42]; 42 }
+const fn f26() -> usize { let a: [u8; f25()] = [0u8; 42]; 42 }
+const fn f27() -> usize { let a: [u8; f26()] = [0u8; 42]; 42 }
+const fn f28() -> usize { let a: [u8; f27()] = [0u8; 42]; 42 }
+const fn f29() -> usize { let a: [u8; f28()] = [0u8; 42]; 42 }
+const fn f30() -> usize { let a: [u8; f29()] = [0u8; 42]; 42 }
+const fn f31() -> usize { let a: [u8; f30()] = [0u8; 42]; 42 }
+const fn f32() -> usize { let a: [u8; f31()] = [0u8; 42]; 42 }
+pub fn probe() -> usize { [0u8; f32()].len() }

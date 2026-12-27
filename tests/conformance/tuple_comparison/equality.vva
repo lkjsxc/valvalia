@@ -1,0 +1,2 @@
+// expect: value true
+pub fn probe() -> bool { let a = (1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8); a == a }

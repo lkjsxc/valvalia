@@ -1,4 +1,0 @@
-// expect: reject E_TRAIT
-// exact: $SOURCE:4:101: E_TRAIT eq requires the builtin PartialEq trait
-// Rust compares tuples of at most twelve parts.
-pub fn probe() -> bool { let a = (1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8); a == a }
