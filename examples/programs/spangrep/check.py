@@ -14,7 +14,7 @@ COMPILER = os.environ["VALVALIA_COMPILER"]
 
 
 def invoke(args, data=b"", codes=(0,)):
-    run = subprocess.run(args, input=data, capture_output=True, timeout=120,
+    run = subprocess.run(args, input=data, capture_output=True, timeout=300,
                          env=dict(os.environ, LC_ALL="C"))
     if run.returncode not in codes:
         raise AssertionError((args, run.returncode, run.stderr[:2500], run.stdout[-300:]))
@@ -317,18 +317,50 @@ def boundary_cases():
     full = b"a" * 4096
     yield frame(b"stats", b".", b"", 0, b"129\n"), b"E:cache:0\n"
     yield frame(b"find", b"^((a?)*)*$", full + b"\n", 4096), report(b"^((a?)*)*$", full + b"\n")
-    yield frame(b"find", b"a+$", full + b"a", 4096), b"E:line:4096\n"
-    yield frame(b"find", b"b", b"x\n" + full + b"a\n", 300), b"E:line:4098\n"
+    yield frame(b"find", b"a+$", full + b"a", 4096), report(b"a+$", full + b"a")
+    yield frame(b"find", b"b", b"x\n" + full + b"a\n", 300), b"C:0\n"
     yield frame(b"count", b"(a+)*b$", b"a" * 96, 12), b"0\n"
     yield frame(b"find", b"((a{16,16}){16,16}){16,16}", full), b"E:states:19\n"
     yield frame(b"find", b"(((a{16,16}){16,16}){16,16}){0,0}", b"a"), b"S:1\nC:1\n"
+
+
+def long_lines():
+    for n in (8192, 8193, 16384):
+        log = b"x" * (n - 6) + b"ababab"
+        yield frame(b"find", b"^x+(ab)+$", log, n - 1), report(b"^x+(ab)+$", log)
+    yield frame(b"find", b"a", b"z\n" + b"a" * 16385), b"E:line:16386\n"
+    # The largest frame is legal even when a bad pattern stops compilation.
+    yield frame(b"find", b"[", b"a" * 32768, 32768), b"E:bracket:0\n"
+    for n in (0, 16385):
+        yield frame(b"tune", b"a", b"", 0, b"0\n%d\n0\n" % n), b"E:chunk:0\n"
+
+
+def budgets(ir, engine):
+    pattern = b"a+b|a"
+    log = b"a" * 30
+    answer = report(pattern, log)
+    size = (len(log) + 1) * 8
+    cases = [(1, 0), (3, size - 1), (16, size), (16384, size + 1)]
+    requests = [frame(b"tune", pattern, log, 29, b"1\n%d\n%d\n" % pair) for pair in cases]
+    rows = iter(execute(ir, engine, b"frames\n" + b"".join(requests) + b"\n").splitlines())
+    for chunk, budget in cases:
+        wanted = b"".join(next(rows) + b"\n" for _ in range(answer.count(b"\n")))
+        compare(("budget", chunk, budget), wanted, answer)
+        stats = counters(next(rows), 1, 6, 1, 1)
+        assert stats[-1] == int(budget >= size)
+        if budget == 0:
+            slow = stats
+        if budget == size - 1:
+            assert stats == slow
+    assert next(rows, None) is None
+    print("reverse index 0/247 bytes off, 248/249 on, exact spans")
 
 
 def protocol_cases():
     yield b"cases\n4\na\nxx", b"E:short:2\n"
     yield b"frames\n3\n2\nfind\na\naa", b"E:short:2\n"
     yield b"frames\n3\n4\n", b"E:cut:4\n"
-    yield b"frames\n8193\n", b"E:frame:8192\n"
+    yield b"frames\n32769\n", b"E:frame:32768\n"
     yield b"cases\n1!\n", b"E:size:1\n"
     yield b"template\na\n" + b"x" * 257 + b"\n", b"E:field:256\n"
     yield b"find\na", b"E:header:1\n"
@@ -382,7 +414,7 @@ def directories():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 6))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -398,6 +430,9 @@ def main():
         total += len(errors) + len(paired) * 2 + len(cached) + len(boundaries)
     trees = list(directories()) if args.through >= 5 else []
     total += len(trees)
+    extended = list(long_lines()) if args.through >= 6 else []
+    if extended:
+        total += len(extended) + 4
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())
         if trees:
@@ -409,6 +444,13 @@ def main():
                     done += 1
             print(f"{len(trees)} tree cases complete")
         ir = emit(HERE, "main")
+        if extended:
+            budgets(ir, args.engine)
+            done += 4
+            for case in extended:
+                framed_check(ir, args.engine, [case])
+                done += 1
+            print("line and frame limits complete")
         data = b"cases\n"
         wanted = b""
         for p, log, answer in cases:

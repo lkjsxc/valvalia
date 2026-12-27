@@ -17,12 +17,16 @@ pub struct Request {
     mode: Vec<u8>,
     template: Vec<u8>,
     second: Vec<u8>,
+    chunk: usize,
+    budget: usize,
     limit: usize,
 }
 
 pub struct Single {
     pub machine: Machine,
     pub output: Output,
+    pub chunk: usize,
+    pub budget: usize,
     pub limit: usize,
 }
 
@@ -46,7 +50,8 @@ pub fn read<C: Cursor<u8>>(input: &mut C, mode: Vec<u8>) -> Result<Request, Faul
     } else {
         Vec::new()
     };
-    let limit = if batch || &mode[..] == b"stats" {
+    let tune = &mode[..] == b"tune";
+    let limit = if tune || batch || &mode[..] == b"stats" {
         let field = cursor::field(input, 10)?;
         cursor::decimal(&field)?
     } else {
@@ -57,7 +62,17 @@ pub fn read<C: Cursor<u8>>(input: &mut C, mode: Vec<u8>) -> Result<Request, Faul
     } else {
         Vec::new()
     };
-    Ok(Request { pattern, mode, template, second, limit })
+    let (chunk, budget) = if tune {
+        let chunk = cursor::decimal(&cursor::field(input, 10)?)?;
+        let budget = cursor::decimal(&cursor::field(input, 10)?)?;
+        if chunk == 0 || chunk > crate::lines::MAX_LINE {
+            return Err(fault("chunk", 0));
+        }
+        (chunk, budget)
+    } else {
+        (crate::lines::NORMAL, crate::future::NORMAL)
+    };
+    Ok(Request { chunk, budget, pattern, mode, template, second, limit })
 }
 
 impl Request {
@@ -83,13 +98,13 @@ impl Request {
             Output::Extract
         } else if mode == b"count" {
             Output::Count
-        } else if mode == b"stats" {
+        } else if mode == b"stats" || mode == b"tune" {
             Output::Stats
         } else if mode == b"template" || mode == b"literal" {
             Output::Replace(replacement::make(self.template, mode == b"template")?)
         } else {
             return Err(fault("mode", 0));
         };
-        Ok(Plan::One(Single { machine, output, limit: self.limit }))
+        Ok(Plan::One(Single { machine, output, chunk: self.chunk, budget: self.budget, limit: self.limit }))
     }
 }

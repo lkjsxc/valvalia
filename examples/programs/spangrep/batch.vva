@@ -111,8 +111,9 @@ pub fn paired<C: Cursor<u8>>(src: &mut C, out: &mut Stdout, plan: &Pair) -> Resu
 // Ordinary single-pattern pipes deliver each line immediately and keep
 // the cache across the entire log.
 pub fn single<C: Cursor<u8>>(src: &mut C, out: &mut Stdout, plan: &Single) -> Result<(), Fault> {
-    let mut lines = lines::begin();
+    let mut lines = lines::with_chunk(plan.chunk);
     let mut search = matching::begin(&plan.machine, plan.limit);
+    search.budget = plan.budget;
     let mut count = 0;
     while let Some(line) = lines.read(src)? {
         let hits = search.find(&line.text);

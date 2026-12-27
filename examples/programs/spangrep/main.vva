@@ -31,8 +31,8 @@ fn scan<C: Cursor<u8>>(src: &mut C, out: &mut Stdout, request: Request) -> Resul
 }
 
 fn frame(src: &mut Stream, out: &mut Stdout, size: usize) -> Result<(), Fault> {
-    if size > 8192 {
-        return Err(fault("frame", 8192));
+    if size > 32768 {
+        return Err(fault("frame", 32768));
     }
     let cut = decimal(&field(src, 10)?)?;
     if cut > size {

@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 5
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 6
 done
 ```
 
@@ -19,7 +19,7 @@ at 1 and half-open byte offsets start at 0 in the log, including earlier LF.
 
 The pattern accepts concatenated literal bytes, escaped metacharacters, dot,
 positive and negated brackets and ascending ranges. Limit patterns to 256 bytes
-and lines to 4096 bytes before LF. For multiple searches send `cases` LF,
+and lines to 16384 bytes before LF. For multiple searches send `cases` LF,
 then for each search the decimal byte length of the log and the pattern as
 two LF-terminated lines followed by exactly that many log bytes. End with an
 empty length line.
@@ -65,7 +65,7 @@ For deterministic split checks the `frames` driver takes an LF-terminated
 length and a decimal split offset on the next line, then an ordinary request
 including mode and exactly that many log bytes. It passes two borrowed
 pieces to the same line reader. End the sequence with an empty length line.
-This driver limits each log to 8192 bytes. Responses concatenate in request
+This driver limits each log to 32768 bytes. Responses concatenate in request
 order without separators. Ordinary streams have no overall log size field.
 
 ## Reuse and batch execution
@@ -169,3 +169,17 @@ one extra byte at the quota. An inaccessible or nonregular entry including
 a link stops the walk with its one-based sorted depth-first entry number.
 All file reads finish before scanning. Content errors may follow prior output.
 Stage 5 checks sibling order, framing, quotas, refusals and GNU grep per file.
+
+## Chunk and reverse budgets
+
+Stage 6 reads each record into a chain of 1024-byte chunks, freezing once
+at LF or EOF for contiguous borrowed slices. During this copy both stores
+can be live. The line limit is independent of the chunk width. A reverse
+index uses 8 × (length + 1) × ceil(states / 64) payload bytes. The default
+budget per search is 1048576. The incoming edges and work queues are
+bounded separately by the graph limit. An oversized table is skipped
+before allocation. Forward search alone can take quadratic time.
+
+The stdin operation "tune" takes the same fields as stats, followed by two
+decimal lines for chunk width (1 through 16384) and reverse byte budget
+(0 through 9999999999). Zero disables indexing. Its output follows stats.

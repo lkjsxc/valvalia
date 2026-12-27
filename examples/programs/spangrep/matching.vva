@@ -22,6 +22,7 @@ pub struct Search<'m> {
     current: Frontier,
     next: Frontier,
     steps: usize,
+    pub budget: usize,
 }
 
 impl<'m> Search<'m> {
@@ -73,10 +74,11 @@ impl<'m> Search<'m> {
         let mut start = 0;
         let mut guide = None;
         self.steps = 0;
+        let allowed = future::required(self.machine.facts.states, text.len()) <= self.budget;
         while start + self.machine.facts.minimum <= text.len() {
             // A little lookahead beyond a match is common. Build the
             // reverse index only after more than two line lengths of work.
-            if guide.is_none() && self.steps > text.len() * 2 {
+            if allowed && guide.is_none() && self.steps > text.len() * 2 {
                 guide = Some(future::build(self.machine, text));
                 self.cache.stats.guided += 1;
             }
@@ -102,5 +104,6 @@ pub fn begin<'m>(machine: &'m Machine, limit: usize) -> Search<'m> {
         current: states::empty(),
         next: states::empty(),
         steps: 0,
+        budget: future::NORMAL,
     }
 }
