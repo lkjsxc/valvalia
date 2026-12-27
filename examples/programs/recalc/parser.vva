@@ -74,6 +74,15 @@ impl<'t, 'a> Parser<'t, 'a> {
         self.expect(":")?;
         let b = self.take()?;
         self.expect(")")?;
+        if let Some(rect) = self.rectangle(a, b)? {
+            self.code.push(Op::Fold(kind, rect));
+        } else {
+            self.code.push(Op::Literal(Value::Reference));
+        }
+        Ok(())
+    }
+
+    fn rectangle(&self, a: Token<'a>, b: Token<'a>) -> Result<Option<crate::ranges::Rect>, ParseError> {
         let first = reference(self.labels, a.text, self.page);
         let page = match first {
             Some(addr) => crate::address::sheet(addr.id),
@@ -83,14 +92,10 @@ impl<'t, 'a> Parser<'t, 'a> {
         let last = reference(self.labels, b.text, page);
         if last.is_none() && b.text != "#REF!" { return Err(invalid(b.at)); }
         if first.is_none() || last.is_none() {
-            self.code.push(Op::Literal(Value::Reference));
-            return Ok(());
+            return Ok(None);
         }
-        let first = first.unwrap();
-        let last = last.unwrap();
-        let rect = between(first.id, last.id).ok_or(invalid(b.at))?;
-        self.code.push(Op::Fold(kind, rect));
-        Ok(())
+        let rect = between(first.unwrap().id, last.unwrap().id).ok_or(invalid(b.at))?;
+        Ok(Some(rect))
     }
 
     fn lookup(&mut self, depth: usize) -> Result<(), ParseError> {
@@ -109,13 +114,10 @@ impl<'t, 'a> Parser<'t, 'a> {
             _ => return Err(invalid(policy.at)),
         };
         self.expect(")")?;
-        if a.text == "#REF!" || b.text == "#REF!" {
+        let Some(rect) = self.rectangle(a, b)? else {
             self.code.push(Op::BrokenLookup);
             return Ok(());
-        }
-        let first = reference(self.labels, a.text, self.page).ok_or(invalid(a.at))?;
-        let last = reference(self.labels, b.text, crate::address::sheet(first.id)).ok_or(invalid(b.at))?;
-        let rect = between(first.id, last.id).ok_or(invalid(b.at))?;
+        };
         if rect.width != 2 || rect.height > 128 { return Err(invalid(b.at)); }
         self.code.push(Op::Lookup(rect, mode));
         Ok(())

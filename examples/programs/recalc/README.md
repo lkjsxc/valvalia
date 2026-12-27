@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" --grant threads=2 < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" --grant threads=2 < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 14
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 14
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 15
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 15
 ```
 
 ## Records and cells
@@ -256,6 +256,13 @@ missing key gives #MISSING. Blank keys are skipped, text keys give
 #TYPE, and error keys give #DEP. The matching right-hand cell uses
 ordinary numeric reference rules. All keys and possible result cells
 contribute to DEPS, USERS and PATH. The index lives for one evaluation.
+
+Use `MATCHES,3,A1:B128` to inspect candidates for the integer key 3.
+Each MATCH gives the key address, result address, type tag and displayed
+value before numeric coercion, in row order. MATCHES gives the count.
+FIRST and LAST use the corresponding rows. UNIQUE requires exactly one.
+Text or errors in the key column reject the query before any rows print.
+The trace leaves the full dependency set and revision unchanged.
 
 ## Independent recalculation
 

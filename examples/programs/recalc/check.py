@@ -1065,10 +1065,51 @@ def named_delivery():
     return data, expected
 
 
+def fifteenth():
+    # Keep the three policies on another sheet while inserting a duplicate.
+    data = "IMPORT,3\n3,8\n1,2\n3,9\nBATCH,0,3\n"
+    for col, policy in zip("ABC", ("FIRST", "LAST", "UNIQUE")):
+        data += line("PLAN!" + col + "1", f"=LOOKUP(3,STOCK!A1:B3,{policy})")
+    expected = "OK,0\nOK,1\n"
+    base = [(3, 8), (1, 2), (3, 9)]
+    gap = base[:1] + [(None, None)] + base[1:]
+    extra = base[:1] + [(3, 7)] + base[1:]
+    for i, (command, rows) in enumerate([
+            ("", base), ("INSERT,1,ROW,A2\n", gap),
+            ("BATCH,2,2\nA2,3\nB2,7\n", extra), ("UNDO,3\n", gap),
+            ("REDO,4\n", extra), ("DELETE,5,ROW,A2\n", base)], 1):
+        data += command + line("MATCHES", 3, f"A1:B{len(rows)}")
+        if command:
+            expected += line("OK", i)
+        values = []
+        for y, (key, value) in enumerate(rows, 1):
+            if key == 3:
+                expected += line("MATCH", f"A{y}", f"B{y}", "N", value)
+                values.append(value)
+        data += "CSV,PLAN!A1:C1\nUSERS,B2\nVERIFY\n"
+        expected += line("MATCHES", len(values)) + line(values[0], values[-1], "#DUP")
+        expected += "USERS,PLAN!A1,PLAN!B1,PLAN!C1\n" + line("OK", i)
+    yield data, expected
+    yield ('IMPORT,1\n1\nBATCH,0,5\nPLAN!A1,-1\nPLAN!A2,-1\nPLAN!B2,"box, blue"\n'
+           'PLAN!A3,-1\nPLAN!B3,=1/0\nMATCHES,-1,PLAN!A1:B3\nMATCHES,1,PLAN!A1:B3\n'
+           'SET,1,PLAN!A3,text\nMATCHES,-1,PLAN!A1:B3\nSET,2,PLAN!A3,=1/0\n'
+           'MATCHES,-1,PLAN!A1:B3\nMATCHES,bad,A1:B1\nMATCHES,1,A1:B129\nVERIFY\n',
+           'OK,0\nOK,1\nMATCH,PLAN!A1,PLAN!B1,B,\nMATCH,PLAN!A2,PLAN!B2,T,"box, blue"\n'
+           'MATCH,PLAN!A3,PLAN!B3,E,#DIV0\nMATCHES,3\nMATCHES,0\nOK,2\nERR,#TYPE\n'
+           'OK,3\nERR,#DEP\nERR,KEY\nERR,SHAPE\nOK,3\n')
+    data = 'IMPORT,1\n"=LOOKUP(1,#REF!:B2,FIRST)"\nCSV,A1\n'
+    expected = "OK,0\n#REF\n"
+    for endpoints in ("#REF!:BAD", "BAD:#REF!"):
+        expr = f"=LOOKUP(1,{endpoints},FIRST)"
+        data += line("SET", 0, "A1", expr) + "CSV,A1\nVERIFY\n"
+        expected += line("ERR", "PARSE", "A1", expr.index("BAD")) + "#REF\nOK,0\n"
+    yield data, expected
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 15), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 16), required=True)
     args = cli.parse_args()
     if not __debug__:
         cli.error("the checker requires Python assertions")
@@ -1086,7 +1127,7 @@ def main():
             cases.extend(extra)
             batches.append(extra)
         generators = [limits, fifth, sixth, seventh, eighth, ninth, tenth, eleventh,
-                      twelfth, thirteenth, fourteenth]
+                      twelfth, thirteenth, fourteenth, fifteenth]
         for generate in generators[:max(0, args.through - 3)]:
             for case in generate():
                 cases.append(case)
