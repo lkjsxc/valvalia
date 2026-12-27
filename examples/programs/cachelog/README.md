@@ -6,8 +6,8 @@ The [checks](check.py) need Python 3, Git, tar, and Cache Carry at
 client and its license under a temporary directory in target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 6
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 6
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 7
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 7
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -213,3 +213,15 @@ Tests allow 45 seconds per operation (override with `VALVALIA_CACHELOG_SECONDS`)
 For repeated native writer restarts the harness builds with
 `--grant store=env:VALVALIA_CACHELOG_ROOT` and supplies the private path
 at launch. Peer addresses remain exact numeric grants.
+
+## Automatic rotation
+
+Before appending a frame that would exceed 240 physical entries or
+1,000,000 bytes, [the writer](database.vva) checkpoints the previous
+committed state, including every high-water mark and exact receipt.
+An optional root file named [rotation](rotation.vva) supplies two
+big-endian u32 budgets, frames (1..256) and bytes (23..1,070,592).
+Equality fits. A single frame larger than the configured byte budget
+gets `record-size` before any checkpoint or append. Reopening with a
+smaller budget still checks the existing log against the physical bounds.
+Changing policy never excuses a malformed complete record.

@@ -359,9 +359,12 @@ def durable(suite):
     tail.write_bytes(full)
     with suite.server(root) as port, client(port) as c:
         c.get(b"n", b"256")
-        c.ask(b"-ERR full %d 0\r\n" % len(full), b"INCR", b"n")
-        c.get(b"n", b"256")
-    same(tail.read_bytes(), full)
+        same(tail.read_bytes(), full)
+        c.ask(b":257\r\n", b"INCR", b"n")
+        c.get(b"n", b"257")
+        status(c, 256, 257)
+    same(tail.read_bytes(), frame(257, 3, b"n"))
+    same((root / "snapshot").read_bytes(), snapshot({b"n": b"256"}, 256))
     tail.write_bytes(full + frame(257, 3, b"n"))
     suite.refused(root, "entries")
     suite.passed("bad complete frames, bounds, state and sequence")
@@ -745,7 +748,11 @@ def retries(suite):
     from receipts import retries as exercise
     exercise(suite)
 
-STAGES = [local, durable, checkpoints, catchup, traffic, retries]
+def rotations(suite):
+    from rotate import rotations as exercise
+    exercise(suite)
+
+STAGES = [local, durable, checkpoints, catchup, traffic, retries, rotations]
 
 
 def main():

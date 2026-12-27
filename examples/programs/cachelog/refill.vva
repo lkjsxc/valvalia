@@ -19,6 +19,7 @@ mod database;
 mod journal;
 mod peer;
 mod quota;
+mod rotation;
 
 use command::{Command, Visitor};
 use journal::Record;

@@ -4,6 +4,7 @@ use crate::journal::{Record, RECORD_LIMIT};
 use crate::sequence;
 
 pub struct Storage {
+    pub budget: crate::rotation::Budget,
     pub quota: crate::quota::Quota,
     pub root: Directory,
     pub log: File,
@@ -39,12 +40,13 @@ impl Storage {
     pub fn attach(mut root: Directory, replica: bool) -> Result<Storage, Failure> {
         let mut lock = io(root.open_append("lock"), "lock-open", 0)?;
         io(lock.lock_exclusive(), "lock", 0)?;
+        let budget = crate::rotation::load(&mut root)?;
         let quota = crate::quota::read(&mut root)?;
         let stream = crate::identity::configure(&mut root, replica)?;
         let log = io(root.open_append("tail"), "tail-open", 0)?;
         io(root.sync(), "directory-sync", 0)?;
         Ok(Storage {
-            stream, replica, quota, base: 0, snapshot: Vec::new(),
+            stream, replica, quota, budget, base: 0, snapshot: Vec::new(),
             root, log, lock, records: Vec::new(), last: 0, end: 0, uncertain: false,
         })
     }
