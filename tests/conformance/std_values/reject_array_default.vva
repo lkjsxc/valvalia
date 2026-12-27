@@ -1,3 +1,4 @@
 // expect: reject E_TRAIT
+// exact: $SOURCE:4:45: E_TRAIT fully qualified function requires its declared trait bound
 // Rust gives arrays of at most 32 elements a default.
 pub fn probe() -> usize { let a: [u8; 33] = Default::default(); a.len() }

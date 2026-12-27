@@ -1,4 +1,4 @@
-// expect: reject E_TRAIT
+// expect: reject E_TYPE
 // witness: {}
 use std::ops::Shl;
 fn unused<T: Shl<u8, Output = T>>(value: T) -> T { value << 1usize }
