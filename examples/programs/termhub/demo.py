@@ -33,8 +33,10 @@ def main():
             ('feed alpha', snapshot(5, frames[1])),
             ('feed alpha', snapshot(6, frames[2])),
             ('pull log',), ('pull log',), ('confirm log 1 2',), ('position log',), ('range alpha 1 2',),
+            ('member alpha',), ('resume log 1 2',), ('ackbytes log', struct.pack('<QQQ', 5, 1, 2)),
+            ('resume log 1 7',), ('atbyte log',),
             ('close alpha',), ('retire alpha',),
-            ('register beta peer4',), ('replay beta',), ('close beta',),
+            ('register beta peer4',), ('replay beta',), ('bytes beta 5 2 7',), ('close beta',),
         ])
     ir = compile_ir(HERE/'main.vva', 'hub')
     with program(args.engine, ir) as (client, _):

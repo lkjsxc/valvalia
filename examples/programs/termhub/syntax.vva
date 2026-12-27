@@ -100,6 +100,10 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         arity(c, 2, 2)?;
         return dimensions(c, 0);
     }
+    if v == "ackbytes" {
+        arity(c, 1, 1)?;
+        return group(c);
+    }
     if v == "feed" {
         arity(c, 1, 1)?;
         return name(c, 0);
@@ -125,8 +129,8 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         if c.data.is_empty() { return Ok(()); }
         return literal(c, start);
     }
-    if v == "range" || v == "chunk" {
-        let count = if v == "chunk" { 4 } else { 3 };
+    if v == "resume" || v == "frames" || v == "range" || v == "chunk" || v == "bytes" {
+        let count = if v == "chunk" || v == "bytes" { 4 } else { 3 };
         arity(c, count, count)?;
         if count == 4 { number(c, 3, usize::MAX)?; }
         name(c, 0)?;
@@ -147,7 +151,7 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         number(c, 2, usize::MAX)?;
         group(c)?;
         number(c, 1, usize::MAX)?;
-    } else if v == "position" || v == "pull" || v == "unfollow" {
+    } else if v == "hold" || v == "finish" || v == "atbyte" || v == "position" || v == "pull" || v == "unfollow" {
         arity(c, 1, 1)?;
         group(c)?;
     } else if v == "register" {
@@ -183,18 +187,18 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         || v == "mark" || v == "changes" || v == "advance" || v == "collect" {
         arity(c, 1, 1)?;
         group(c)?;
-    } else if v == "show" {
+    } else if v == "retireif" || v == "show" {
         arity(c, 2, 2)?;
         name(c, 0)?;
         number(c, 1, usize::MAX)?;
     } else if v == "buildonce" || v == "ack" || v == "prior" || v == "budget" || v == "token" || v == "cancel" || v == "excerpt" {
         arity(c, 1, 1)?;
         number(c, 0, usize::MAX)?;
-    } else if v == "wait" || v == "service" || v == "retire" || v == "replay" || v == "focus" || v == "inspect" || v == "writes"
+    } else if v == "member" || v == "wait" || v == "service" || v == "retire" || v == "replay" || v == "focus" || v == "inspect" || v == "writes"
         || v == "history" || v == "last" || v == "close" || v == "detach" {
         arity(c, 1, 1)?;
         name(c, 0)?;
-    } else if v == "flows" || v == "mill" || v == "epoch" || v == "poll" || v == "back" || v == "flush" || v == "hits"
+    } else if v == "memberspace" || v == "flows" || v == "mill" || v == "epoch" || v == "poll" || v == "back" || v == "flush" || v == "hits"
         || v == "next" || v == "prev" || v == "pending" {
         arity(c, 0, 0)?;
     } else {

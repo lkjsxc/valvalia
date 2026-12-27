@@ -18,11 +18,14 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 25
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 25
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 39
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 39
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 25.
+[The check](check.py) accepts either `--through N` for all stages up to N or
+`--stage N` for one stage (1 to 39). Both run three fixed cases first,
+`brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
+selection, including the refusal of an incomplete result set.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -120,6 +123,22 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 25
 
 25. Load three viewer sockets before the first read. Compare eligible
     batches, actual grants and the longest consecutive wait per slot.
+
+26. Verify the complete case inventory and reject a missing result.
+27. Replace a member at the same count. A deliberately unchecked cursor
+    reads the wrong member's bytes at offset two.
+28. Select across cold and hot frames of two labels at equal offsets.
+29. Page hub frames and Build Mill events through one generic window.
+30. Change one stored filter while another reader retains its offer.
+31. Pause a lazy transfer within one frame and resume across NUL.
+32. Distinguish malformed receipts from expired identities.
+33. Compare two parallel scans and refuse overlapping output slices.
+34. Reject a forged sealed range in the dispatcher.
+35. Check the remaining length at the end, beyond it and at offset one.
+36. Evict frames while a reader holds a reply.
+37. Interrupt retirement and registration at each publication barrier.
+38. Resume independent byte positions across restart and reader reuse.
+39. Issue the last member ID and check exhaustion across restart.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -294,7 +313,7 @@ protection as the terminal. Unregistered viewers and retired targets are
 excluded when restoring marks. Focus, watches and recurring group thresholds are local
 to one process.
 
-A [segment](segment.vva) starts with HUB8 and two u32 words for payload
+A [segment](segment.vva) starts with HUB9 and two u32 words for payload
 length and its bitwise complement. A final u32 Adler-32 covers the payload.
 All payload counts and integers use u64, strings use byte count and UTF-8.
 All fields are little endian. Three segments of at most 9 MiB each cover the eight slots. A file sync,
@@ -447,3 +466,82 @@ consecutive skips and maximum consecutive skips for that socket slot.
 A grant or absence from a batch ends the streak. Only scheduler batches
 count, excluding manual poll. These counters span connection changes and
 reset on hub restart. They measure eligibility, not elapsed time.
+
+## Member byte cursors
+
+Run checkpoint 27 for a restart and same-name replacement demo.
+`member NAME` returns `memberid NAME ID COUNT TOTAL` where TOTAL counts
+snapshot text bytes including markers since registration. Keep the ID
+and your own next offset. `bytes NAME ID OFFSET LIMIT` returns
+`bytes NAME ID NEXT LENGTH` and LENGTH bytes. Start at zero, allow
+1..131072 bytes per call and expect an empty reply at the end. An
+offset above TOTAL or a missing name gives reject. A replaced member
+gives `expired NAME ID`. A trimmed prefix gives `bytegap NAME OFFSET BASE`
+with BASE the first available byte. This is raw data, so a split UTF-8
+sequence or NUL can occur inside a reply.
+
+HUB9 adds a high-water mark and unique live member IDs to the name
+table and byte totals to the histories. Start a fresh private store.
+IDs are scoped to a single journal timeline (one process without store).
+Registration refuses counter exhaustion. Byte access stops at a saturated
+total. IDs grant no authority. The original range and chunk formats
+remain available for clients that already track membership.
+
+`frames NAME FIRST WIDTH` pages the THR1 sequence starting at FIRST
+with width 1..4 and the existing payload cap. Request one past the last
+frame for the empty end page (NEXT zero). Checkpoint 29 exports Build
+Mill at `dc77774c968d35aba175f7cec28a14cb5dccde5a` with LICENSE and NOTICE.
+[Its adapter](mill_pages.vva) pages real build events through an identical
+copy of [the library](window.vva). Run `--stage 29` to reproduce both.
+
+A reader registered by `follow` may persist a separate confirmed byte
+(initially zero). `atbyte READER` returns the reader label, member ID,
+reader epoch and confirmed byte. Send `ackbytes READER` with exactly
+three little-endian u64 words for ID, epoch and next byte. Trusted
+clients may advance up to TOTAL or repeat a receipt. A shorter or longer
+record gives `badlength N`, a changed ID or epoch gives `expired receipt`,
+and a missing reader, regression or excess gives reject. No such failure
+advances the stored position. The byte watermark is independent of
+sequence delivery and does not guarantee retention.
+
+## Two-reader index
+
+[scan.vva](scan.vva) scans frame lengths for two readers. Give it stdin
+with two zero-based starts followed by 1..65536 snapshot lengths
+(1..131072, zero for a gap), all u32 little endian. Each start may reach
+the end. Stdout contains little-endian u64 words for each reader in
+order, one cumulative sum for every sequence from the start to the end,
+then the first missing one-based sequence or zero. Invalid input gives
+empty output. Use `--grant input --grant out --grant threads=2`.
+Checkpoint 33 runs grants 1 and 2 and samples only its own native
+child's task directory on Linux. Thread width limits concurrency.
+
+`hold READER` saves one reply at the confirmed byte, up to 131072 bytes,
+or reports the current byte gap. `finish READER` takes the saved reply
+exactly once, even if newer frames have since replaced that segment.
+A second hold before finish or a finish without a pin gives reject.
+Pins are private in-memory copies, at most one for each of 16 readers.
+Retiring, unfollowing or restarting drops them. Neither operation confirms
+delivery. Checkpoint 36 interleaves a hold and finish with actual eviction.
+
+Use `retireif NAME ID` to retire an inactive member after an uncertain
+reply. A missing or replaced name gives reject, so retrying cannot
+remove a replacement. Inspect `member` before registering again.
+Checkpoint 37 interrupts the publisher during retirement and again during
+registration, each after header, file sync, rename and directory sync.
+Restart accepts only the old or new complete primary. Process death
+preserves a visible rename. The separate loss model discards pending data
+and rolls back a rename until directory sync. A failed pending-file
+creation leaves the old primary intact. These are local filesystem
+assumptions, with no physical power-loss claim.
+
+`resume READER EPOCH LIMIT` reads from the confirmed byte without
+advancing it. It uses the same bound, gap and data replies as `bytes`.
+Reusing a reader name with a new epoch invalidates an old request.
+Checkpoint 38 reopens two readers mid-transfer. The workspace demo
+acknowledges two bytes, resumes, then tries the prior ID on another label.
+
+`memberspace` reports how many new IDs remain in this store's u64
+counter. The number of vacant session slots separately limits registration.
+Issuing the final ID is allowed. After that, retiring a member frees a
+slot but registration still fails, including after restart.

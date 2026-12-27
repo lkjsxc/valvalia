@@ -1,19 +1,29 @@
 use super::frame::Snapshot;
 
-// Persist only the language of the filter. Rebuild the callable on load.
+// The reader owns the capture. Its saved watermark replaces the lower
+// bound on reopen, so neither reloading nor changing a filter rewinds it.
 pub struct Predicate {
     pub minimum: u32,
     pub literal: String,
-    pub matches: Box<dyn Fn(&Snapshot) -> bool>,
+    pub matches: Box<dyn Fn(usize, &Snapshot) -> bool>,
 }
 
-pub fn create(minimum: u32, literal: String) -> Predicate {
-    let needle = literal.clone();
-    Predicate {
-        minimum,
-        literal,
-        matches: Box::new(move |frame| {
-            frame.consumed >= minimum && frame.text.contains(needle.as_str())
-        }),
+fn accepts(frame: &Snapshot, minimum: u32, needle: &str) -> bool {
+    frame.consumed >= minimum && frame.text.contains(needle)
+}
+
+fn policy(after: usize, minimum: u32, needle: String) -> Box<dyn Fn(usize, &Snapshot) -> bool> {
+    Box::new(move |seq, frame| seq > after && accepts(frame, minimum, needle.as_str()))
+}
+
+pub fn create(after: usize, minimum: u32, literal: String) -> Predicate {
+    let matches = policy(after, minimum, literal.clone());
+    Predicate { minimum, literal, matches }
+}
+
+impl Predicate {
+    // Explicit preview ranges may include already confirmed rows.
+    pub fn preview(&self, frame: &Snapshot) -> bool {
+        accepts(frame, self.minimum, self.literal.as_str())
     }
 }

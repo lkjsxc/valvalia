@@ -21,6 +21,7 @@ TIMEOUT = 90
 def compile_ir(source, label):
     """Share only identical inputs between sequential engine runs."""
     key = hashlib.sha256(COMPILER.read_bytes())
+    key.update(str(source.resolve()).encode() + b'\0')
     for path in sorted(source.parent.rglob('*.vva')):
         key.update(str(path.relative_to(source.parent)).encode() + b'\0')
         key.update(hashlib.sha256(path.read_bytes()).digest())
@@ -71,7 +72,7 @@ class Client:
         e = self.buf.index(10)
         line = self.buf[:e].decode()
         del self.buf[:e+1]
-        if line.startswith(('tx ', 'frame ', 'excerpt ', 'range ', 'cast ')):
+        if line.startswith(('tx ', 'frame ', 'excerpt ', 'range ', 'bytes ', 'cast ')):
             head, size = line.rsplit(' ', 1)
             n = int(size)
             while len(self.buf) < n:
@@ -202,12 +203,16 @@ def replay(c):
     print(f'replay {len(sample)+1} short + {len(unicode_frame)+1} multi-packet Unicode splits, truncation, limits and exit', flush=True)
 
 
-def brand(engine):
+def brand_local(engine):
     source = HERE/'fixtures/brand.vva'
     ir = compile_ir(source, 'brand')
     result = sp.run([COMPILER, 'run', ir, '--engine', engine, '--grant', 'out'],
                     capture_output=True, timeout=15, check=True)
     assert result.stdout == b'42\n'
+
+
+def brand_foreign():
+    source = HERE/'fixtures/brand.vva'
     with tempfile.TemporaryDirectory(dir=TARGET) as d:
         foreign = Path(d)/'foreign.vva'
         text = source.read_text()
@@ -216,7 +221,7 @@ def brand(engine):
         probe = sp.run([COMPILER, 'check', foreign], capture_output=True, timeout=20)
         diagnostic = probe.stderr + probe.stdout
         assert probe.returncode and b':14:31: E_BRAND foreign arena handle' in diagnostic, diagnostic
-        print('arena 42, foreign rejected', diagnostic.splitlines()[0].decode(), flush=True)
+        print('foreign rejected', diagnostic.splitlines()[0].decode(), flush=True)
 
 
 def resize(rows, cols):
@@ -676,131 +681,247 @@ def borrowed(engine):
         print('subscriber 42 ready 7, foreign rejected', error.splitlines()[0].decode(), flush=True)
 
 
+SAMPLE = ('brand-local', 'viewer-boundary', 'brand-foreign')
+STAGES = (
+    'replay',  # 1
+    'workspace',  # 2
+    'live',  # 3
+    'history',  # 4
+    'borrowed',  # 5
+    'separate',  # 6
+    'fair',  # 7
+    'journal',  # 8
+    'restart',  # 9
+    'integration',  # 10
+    'cursors',  # 11
+    'ranges',  # 12
+    'paging',  # 13
+    'deliveries',  # 14
+    'epochs',  # 15
+    'gaps',  # 16
+    'filters',  # 17
+    'paired',  # 18
+    'contention',  # 19
+    'cuts',  # 20
+    'limits',  # 21
+    'recording',  # 22
+    'reattach',  # 23
+    'chunks',  # 24
+    'worst',  # 25
+    'inventory',  # 26
+    'identity',  # 27
+    'slices',  # 28
+    'windows',  # 29
+    'policies',  # 30
+    'paused',  # 31
+    'receipts',  # 32
+    'scans',  # 33
+    'sealed',  # 34
+    'obligations',  # 35
+    'compaction',  # 36
+    'retirement',  # 37
+    'resumed',  # 38
+    'exhaustion',  # 39
+)
+
+
+def account(expected, completed):
+    missing = set(expected) - set(completed)
+    extra = set(completed) - set(expected)
+    if missing or extra or len(completed) != len(expected):
+        raise AssertionError((missing, extra, completed))
+
+
+def scope(stage, through):
+    return SAMPLE + (STAGES[:through] if through else (STAGES[stage - 1],))
+
+
+def inventory():
+    assert len(set(SAMPLE + STAGES)) == 3 + len(STAGES)
+    full = scope(None, len(STAGES))
+    # Freeze the public checkpoint order independently of the selector.
+    assert full == tuple("""
+        brand-local viewer-boundary brand-foreign
+        replay workspace live history borrowed separate fair journal restart integration
+        cursors ranges paging deliveries epochs gaps filters paired contention cuts
+        limits recording reattach chunks worst inventory identity slices windows policies
+        paused receipts scans sealed obligations compaction retirement resumed exhaustion
+    """.split())
+    for n, name in enumerate(STAGES, 1):
+        assert scope(n, None) == SAMPLE + (name,)
+        assert scope(None, n) == SAMPLE + STAGES[:n]
+    try:
+        account(full, full[:-1])
+    except AssertionError as exc:
+        assert exc.args[0][:2] == ({STAGES[-1]}, set())
+    else:
+        raise AssertionError('missing case counted')
+
+
+def run_case(name, engine):
+    if name == 'brand-local':
+        brand_local(engine)
+    elif name == 'viewer-boundary':
+        fixtures()
+    elif name == 'brand-foreign':
+        brand_foreign()
+    elif name == 'replay':
+        ir = compile_ir(HERE/'main.vva', 'hub')
+        with program(engine, ir) as (c, root):
+            replay(c)
+        with program(engine, ir) as (c, root):
+            boundaries(c)
+    elif name == 'workspace':
+        ir = compile_ir(HERE/'main.vva', 'hub')
+        with program(engine, ir) as (c, root):
+            workspace(c)
+    elif name == 'live':
+        ir = compile_ir(HERE/'main.vva', 'hub')
+        with program(engine, ir) as (c, root):
+            live(c, root)
+        mutation(engine, ir)
+    elif name == 'history':
+        ir = compile_ir(HERE/'main.vva', 'hub')
+        from pty_check import ptys
+        with program(engine, ir) as (c, root):
+            history(c)
+        with program(engine, ir) as (c, root):
+            monitoring(c)
+        with program(engine, ir) as (c, root):
+            interrupted_write(c, root)
+        ptys(engine, ir)
+    elif name == 'borrowed':
+        ir = compile_ir(HERE/'main.vva', 'hub')
+        borrowed(engine)
+        registry(engine, ir)
+    elif name == 'separate':
+        from sink_check import separate
+        separate(engine)
+    elif name == 'fair':
+        ir = compile_ir(HERE/'main.vva', 'hub')
+        from fair_check import fair
+        fair(engine, ir)
+    elif name == 'journal':
+        from journal_check import journal
+        journal(engine)
+    elif name == 'restart':
+        from restart_check import restart
+        restart(engine)
+    elif name == 'integration':
+        ir = compile_ir(HERE/'main.vva', 'hub')
+        from mill_check import integration
+        integration(engine, ir)
+    elif name == 'cursors':
+        from journal_check import cursors
+        cursors(engine)
+    elif name == 'ranges':
+        from journal_check import ranges
+        ranges(engine)
+    elif name == 'paging':
+        from journal_check import paging
+        paging(engine)
+    elif name == 'deliveries':
+        from delivery_check import deliveries
+        deliveries(engine)
+    elif name == 'epochs':
+        from delivery_check import epochs
+        epochs(engine)
+    elif name == 'gaps':
+        from delivery_check import gaps
+        gaps(engine)
+    elif name == 'filters':
+        from delivery_check import filters
+        filters(engine)
+    elif name == 'paired':
+        from delivery_check import paired
+        paired(engine)
+    elif name == 'contention':
+        from recovery_check import contention
+        contention(engine)
+    elif name == 'cuts':
+        from recovery_check import cuts
+        cuts(engine)
+    elif name == 'limits':
+        from flow_check import limits
+        limits(engine)
+    elif name == 'recording':
+        from cast_check import recording
+        recording(engine)
+    elif name == 'reattach':
+        from mill_check import reattach
+        reattach(engine)
+    elif name == 'chunks':
+        from delivery_check import chunks
+        chunks(engine)
+    elif name == 'worst':
+        from fair_check import worst
+        worst(engine)
+    elif name == 'inventory':
+        inventory()
+    elif name == 'identity':
+        from byte_check import identity
+        identity(engine)
+    elif name == 'slices':
+        from byte_check import slices
+        slices(engine)
+    elif name == 'windows':
+        from window_check import windows
+        windows(engine)
+    elif name == 'policies':
+        from byte_check import policies
+        policies(engine)
+    elif name == 'paused':
+        from byte_check import paused
+        paused(engine)
+    elif name == 'receipts':
+        from byte_check import receipts
+        receipts(engine)
+    elif name == 'scans':
+        from scan_check import scans
+        scans(engine)
+    elif name == 'sealed':
+        from byte_check import sealed
+        sealed(engine)
+    elif name == 'obligations':
+        from byte_check import obligations
+        obligations(engine)
+    elif name == 'compaction':
+        from byte_check import compaction
+        compaction(engine)
+    elif name == 'retirement':
+        from retire_check import retirement
+        retirement(engine)
+    elif name == 'resumed':
+        from byte_check import resumed
+        resumed(engine)
+    elif name == 'exhaustion':
+        from byte_check import exhaustion
+        exhaustion(engine)
+    else:
+        raise AssertionError(name)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 26))
+    mode = parser.add_mutually_exclusive_group(required=True)
+    for flag in ('--stage', '--through'):
+        mode.add_argument(flag, type=int, choices=range(1, len(STAGES) + 1))
     args = parser.parse_args()
-    completed = 0
+    expected = scope(args.stage, args.through)
+    completed = []
     try:
         TARGET.mkdir(exist_ok=True)
-        ir = compile_ir(HERE/'main.vva', 'hub')
-        with program(args.engine, ir) as (c, root):
-            replay(c)
-        with program(args.engine, ir) as (c, root):
-            boundaries(c)
-        completed += 1
-        if args.through >= 2:
-            brand(args.engine)
-            with program(args.engine, ir) as (c, root):
-                workspace(c)
-            completed += 1
-        if args.through >= 3:
-            with program(args.engine, ir) as (c, root):
-                live(c, root)
-            mutation(args.engine, ir)
-            completed += 1
-        if args.through >= 4:
-            from pty_check import ptys
-            with program(args.engine, ir) as (c, root):
-                history(c)
-            with program(args.engine, ir) as (c, root):
-                monitoring(c)
-            with program(args.engine, ir) as (c, root):
-                interrupted_write(c, root)
-            ptys(args.engine, ir)
-            completed += 1
-        if args.through >= 5:
-            borrowed(args.engine)
-            registry(args.engine, ir)
-            completed += 1
-        if args.through >= 6:
-            from sink_check import separate
-            separate(args.engine)
-            completed += 1
-        if args.through >= 7:
-            from fair_check import fair
-            fair(args.engine, ir)
-            completed += 1
-        if args.through >= 8:
-            from journal_check import journal
-            journal(args.engine)
-            completed += 1
-        if args.through >= 9:
-            from restart_check import restart
-            restart(args.engine)
-            completed += 1
-        if args.through >= 10:
-            from mill_check import integration
-            integration(args.engine, ir)
-            completed += 1
-        if args.through >= 11:
-            from journal_check import cursors
-            cursors(args.engine)
-            completed += 1
-        if args.through >= 12:
-            from journal_check import ranges
-            ranges(args.engine)
-            completed += 1
-        if args.through >= 13:
-            from journal_check import paging
-            paging(args.engine)
-            completed += 1
-        if args.through >= 14:
-            from delivery_check import deliveries
-            deliveries(args.engine)
-            completed += 1
-        if args.through >= 15:
-            from delivery_check import epochs
-            epochs(args.engine)
-            completed += 1
-        if args.through >= 16:
-            from delivery_check import gaps
-            gaps(args.engine)
-            completed += 1
-        if args.through >= 17:
-            from delivery_check import filters
-            filters(args.engine)
-            completed += 1
-        if args.through >= 18:
-            from delivery_check import paired
-            paired(args.engine)
-            completed += 1
-        if args.through >= 19:
-            from recovery_check import contention
-            contention(args.engine)
-            completed += 1
-        if args.through >= 20:
-            from recovery_check import cuts
-            cuts(args.engine)
-            completed += 1
-        if args.through >= 21:
-            from flow_check import limits
-            limits(args.engine)
-            completed += 1
-        if args.through >= 22:
-            from cast_check import recording
-            recording(args.engine)
-            completed += 1
-        if args.through >= 23:
-            from mill_check import reattach
-            reattach(args.engine)
-            completed += 1
-        if args.through >= 24:
-            from delivery_check import chunks
-            chunks(args.engine)
-            completed += 1
-        if args.through >= 25:
-            from fair_check import worst
-            worst(args.engine)
-            completed += 1
+        for name in expected:
+            run_case(name, args.engine)
+            completed.append(name)
+        account(expected, completed)
     except Exception as exc:
-        print(args.engine, 'expected', args.through, 'completed', completed,
-              'results', completed, 'failed', str(exc)[:240], flush=True)
+        print(args.engine, 'expected', expected, 'completed', completed,
+              'results', len(completed), 'failed', repr(exc)[:240], flush=True)
         raise
-    assert completed == args.through
-    print(args.engine, 'expected', args.through, 'completed', completed,
-          'results', completed, 'complete')
+    print(args.engine, 'expected', expected, 'completed', completed,
+          'results', len(completed), 'complete')
 
 
 if __name__ == '__main__':

@@ -1,0 +1,116 @@
+use super::{membership::Book, history::History, sinks::Records, script::Command, wire};
+
+pub fn read(book: &Book, logs: &[History], c: &Command, out: &mut Records) -> Option<()> {
+    let label = c.args[0];
+    let slot = book.slot(label)?;
+    let member = book.lookup(book.key(slot))?;
+    let log = &logs[slot];
+    if log.bytes == usize::MAX { return None; }
+    if c.verb == "member" {
+        out.write(format!("memberid {} {} {} {}\n", label, member.identity, log.count, log.bytes).as_bytes());
+        return Some(());
+    }
+    let identity = c.args[1].parse::<usize>().ok()?;
+    let offset = c.args[2].parse::<usize>().ok()?;
+    let limit = c.args[3].parse::<usize>().ok()?;
+    match MemberRange::lookup(book, logs, label, identity, offset, limit) {
+        Ok(range) => {
+            if let Some(pin) = range.capture(label, out) { pin.emit(out); }
+            Some(())
+        }
+        Err(Invalid::Expired) => {
+            out.write(format!("expired {} {}\n", label, identity).as_bytes());
+            Some(())
+        }
+        Err(Invalid::Bounds) => None,
+    }
+}
+
+enum Invalid { Expired, Bounds }
+
+// Holding this loan prevents replacement or trimming while serializing.
+pub sealed struct MemberRange<'a> {
+    pub log: &'a History,
+    pub identity: usize,
+    pub offset: usize,
+    pub limit: usize,
+}
+
+impl<'a> MemberRange<'a> {
+    fn lookup(book: &Book, logs: &'a [History], label: &str, identity: usize,
+              offset: usize, limit: usize) -> Result<Self, Invalid> {
+        let slot = book.slot(label).ok_or(Invalid::Expired)?;
+        let member = book.lookup(book.key(slot)).ok_or(Invalid::Expired)?;
+        if identity != member.identity { return Err(Invalid::Expired); }
+        let log = &logs[slot];
+        if log.bytes == usize::MAX || offset > log.bytes || limit == 0 || limit > 131072 {
+            return Err(Invalid::Bounds);
+        }
+        let limit = limit.min(super::extent::remaining(log.bytes, offset));
+        Ok(Self { log, identity, offset, limit })
+    }
+
+    fn capture(&self, label: &str, out: &mut Records) -> Option<Pin> {
+        let (log, identity, offset, limit) = (self.log, self.identity, self.offset, self.limit);
+        let cold = &log.cold[..];
+        let hot = &log.entries[..];
+        let mut base = log.bytes;
+        for frame in cold.iter().map(|c| &c.frame).chain(hot.iter().map(|e| &e.frame)) {
+            base -= frame.text.len();
+        }
+        if offset < base {
+            out.write(format!("bytegap {} {} {}\n", label, offset, base).as_bytes());
+            return None;
+        }
+        let mut transfer = Transfer { source: stream(log, offset - base, limit), data: Vec::new() };
+        let prefix = limit.min(4);
+        transfer.fill(prefix);
+        transfer.fill(limit - prefix);
+        let data = transfer.data;
+        Some(Pin { header: format!("bytes {} {} {}", label, identity, offset + data.len()), data })
+    }
+}
+
+// The transfer holds a loan on the transcript throughout the fill calls.
+fn stream<'a>(log: &'a History, skip: usize, limit: usize) -> impl Iterator<Item = u8> + 'a {
+    let cold = &log.cold[..];
+    let hot = &log.entries[..];
+    cold.iter().map(|c| c.frame.text.as_bytes())
+        .chain(hot.iter().map(|e| e.frame.text.as_bytes()))
+        .filter(|part| !part.is_empty())
+        .flat_map(|part| part.iter().copied()).skip(skip).take(limit)
+}
+
+struct Transfer<I> {
+    source: I,
+    data: Vec<u8>,
+}
+
+impl<I: Iterator<Item = u8>> Transfer<I> {
+    fn fill(&mut self, count: usize) {
+        for _ in 0..count {
+            if let Some(byte) = self.source.next() { self.data.push(byte); }
+            else { break; }
+        }
+    }
+}
+
+// A bounded owned reply outlives the shared range loan, but never its reader.
+pub struct Pin {
+    header: String,
+    data: Vec<u8>,
+}
+
+impl Pin {
+    pub fn emit(self, out: &mut Records) { wire::blob(out, &self.header, &self.data); }
+}
+
+pub fn pin(book: &Book, logs: &[History], key: super::membership::Key, offset: usize, limit: usize,
+           out: &mut Records) -> Option<Option<Pin>> {
+    let member = book.lookup(key)?;
+    let range = match MemberRange::lookup(book, logs, &member.name, member.identity, offset, limit) {
+        Ok(range) => range,
+        Err(_) => return None,
+    };
+    Some(range.capture(&member.name, out))
+}

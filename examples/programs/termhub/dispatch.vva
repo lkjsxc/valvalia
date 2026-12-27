@@ -139,6 +139,18 @@ impl Hub {
             return super::cast::export(c.args[0].parse::<usize>().ok()?,
                 c.args[1].parse::<usize>().ok()?, c.data, out);
         }
+        if c.verb == "memberspace" {
+            out.write(format!("memberspace {}\n", self.book.space()).as_bytes());
+            return Some(());
+        }
+        if c.verb == "member" || c.verb == "bytes" {
+            return super::transcript::read(&self.book, &self.logs, c, out);
+        }
+        if c.verb == "frames" {
+            let i = self.book.slot(c.args[0])?;
+            return super::export::frames(c.args[0], &self.logs[i], c.args[1].parse::<usize>().ok()?,
+                c.args[2].parse::<usize>().ok()?, out);
+        }
         if c.verb == "range" || c.verb == "chunk" {
             let i = self.book.slot(c.args[0])?;
             let first = c.args[1].parse::<usize>().ok()?;
@@ -156,6 +168,16 @@ impl Hub {
         if c.verb == "confirm" {
             return self.readers.confirm(c.args[0], c.args[1].parse::<usize>().ok()?,
                 c.args[2].parse::<usize>().ok()?, &self.book, &self.logs);
+        }
+        if c.verb == "resume" {
+            return self.readers.resume(c.args[0], c.args[1].parse::<usize>().ok()?,
+                c.args[2].parse::<usize>().ok()?, &self.book, &self.logs, out);
+        }
+        if c.verb == "hold" || c.verb == "finish" {
+            return self.readers.pin(c.args[0], c.verb == "finish", &self.book, &self.logs, out);
+        }
+        if c.verb == "ackbytes" || c.verb == "atbyte" {
+            return self.readers.bytes(c.args[0], c.verb == "ackbytes", c.data, &self.book, &self.logs, out);
         }
         if c.verb == "position" { return self.readers.position(c.args[0], out); }
         if c.verb == "unfollow" { return self.readers.remove(c.args[0]); }
@@ -184,8 +206,11 @@ impl Hub {
             out.write(format!("registered {} {}\n", c.args[0], i).as_bytes());
             return Some(());
         }
-        if c.verb == "retire" {
+        if c.verb == "retire" || c.verb == "retireif" {
             let i = self.book.slot(c.args[0])?;
+            if c.verb == "retireif" {
+                self.book.resolve(self.book.key(i), c.args[1].parse::<usize>().ok()?).ok()?;
+            }
             if self.links[i].active || self.links[i].live { return None; }
             self.deferred.retire(&self.book, i, &mut self.outputs[i], out);
             self.readers.retire(self.book.key(i));

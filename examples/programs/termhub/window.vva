@@ -1,0 +1,22 @@
+// Read at most width consecutive records. The caller owns the next index.
+pub trait Source {
+    type Record;
+    fn get(&self, index: usize) -> Option<Self::Record>;
+}
+
+pub struct Window<T> {
+    pub rows: Vec<T>,
+    pub next: usize,
+}
+
+pub fn page<S: Source>(source: &S, first: usize, width: usize) -> Window<S::Record> {
+    let mut next = first;
+    let mut rows = Vec::new();
+    while rows.len() < width {
+        if let Some(item) = source.get(next) {
+            rows.push(item);
+            next += 1;
+        } else { break; }
+    }
+    Window { rows, next }
+}

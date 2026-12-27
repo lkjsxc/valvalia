@@ -63,3 +63,28 @@ pub fn range(name: &str, log: &History, first: usize, end: usize,
     p.emit(name, first, next, out);
     Some(())
 }
+
+use super::window;
+
+impl window::Source for History {
+    type Record = usize;
+    fn get(&self, seq: usize) -> Option<usize> {
+        self.retained(seq)?;
+        Some(seq)
+    }
+}
+
+pub fn frames(name: &str, log: &History, first: usize, width: usize,
+              out: &mut Records) -> Option<()> {
+    if first == 0 || first - 1 > log.count || width == 0 || width > 4 { return None; }
+    let omitted = log.count - log.cold.len() - log.entries.len();
+    let mut p = begin(first, omitted);
+    let rows = window::page(log, p.after.checked_add(1)?, width);
+    for &seq in &rows.rows {
+        let (generation, frame) = log.retained(seq)?;
+        if !p.try_row(seq, generation, frame) { break; }
+    }
+    let next = if rows.rows.is_empty() { 0 } else { p.after + 1 };
+    p.emit(name, first, next, out);
+    Some(())
+}

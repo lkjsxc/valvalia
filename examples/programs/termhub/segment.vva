@@ -1,7 +1,7 @@
 // Publish sealed first. A second durable name gets identical bytes
 // before success reaches the controller. Never recover pending.
 const MAX: usize = 9 * 1024 * 1024;
-const TAG: u32 = 0x38425548;
+const TAG: u32 = 0x39425548;
 
 fn sum(bytes: &[u8]) -> u32 {
     let mut a = 1u32;
@@ -170,4 +170,14 @@ impl Reader {
         if right != hot { return Err(Damage::Indexed); }
         Ok(())
     }
+}
+
+pub struct BadLength { pub actual: usize }
+
+// A receipt uses the segment word encoding, with exactly three words.
+pub fn receipt(bytes: &[u8]) -> Result<(usize, usize, usize), BadLength> {
+    let n = bytes.len();
+    if n != 24 { return Err(BadLength { actual: n }); }
+    let mut r = Reader { bytes: bytes.to_vec(), at: 0, end: n };
+    Ok((r.number().unwrap(), r.number().unwrap(), r.number().unwrap()))
 }
