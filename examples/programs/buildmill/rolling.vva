@@ -1,0 +1,57 @@
+mod retention;
+mod expansion;
+mod encoding;
+mod cache;
+mod record;
+mod explain;
+mod error;
+mod manifest;
+mod graph;
+mod source;
+mod recipe;
+mod local;
+mod publication;
+mod build;
+mod catalog;
+
+use error::{Fault, fault};
+
+// A single rolling publisher owns the work root. Readers use immutable
+// snapshot paths. The archive lock serializes offers and selector updates.
+fn offer(src: &mut ReadDirectory, work: &mut Directory, archive: &mut Directory,
+         input: &mut Stdin) -> Result<String, Fault> {
+    let writer = publication::lock(archive)?;
+    let batch = build::requests(input)?;
+    if batch.len() != 1 || batch[0].split_ascii_whitespace().next() != Some("build") {
+        return Err(fault("offer", 0));
+    }
+    let mut engine = local::Direct;
+    build::execute(src, work, batch[0].as_str(), &mut engine)?;
+    let id = publication::selected(work)?;
+    if id > 8 { return Err(fault("archive-limit", id)); }
+    let name = format!("snapshot{}", id);
+    let prior = match archive.open_regular("latest") {
+        Ok(mut file) => publication::marker(&mut file).ok_or(fault("latest", 0))?,
+        Err(2) => 0,
+        Err(_) => return Err(fault("latest", 0)),
+    };
+    if id == prior { return Ok(format!("unchanged {}\n", id)); }
+    if prior > id { return Err(fault("regression", id)); }
+    archive.create_directory(name.as_str()).map_err(|_| fault("snapshot", id))?;
+    let mut dir = archive.open_directory(name.as_str()).map_err(|_| fault("snapshot", id))?;
+    let mut runs = catalog::start();
+    runs.add(&mut dir, work, id, true)?;
+    runs.commit(&mut dir)?;
+    archive.sync().map_err(|_| fault("snapshot-sync", id))?;
+    publication::write(archive, "next", &publication::encoded(id))?;
+    archive.rename("next", "latest").map_err(|_| fault("offer", id))?;
+    archive.sync().map_err(|_| fault("offer-sync", id))?;
+    drop(writer);
+    Ok(format!("offered {}\n", id))
+}
+
+pub fn main(mut src: ReadDirectory, mut work: Directory, mut archive: Directory,
+            mut input: Stdin, mut out: Stdout) {
+    let result = offer(&mut src, &mut work, &mut archive, &mut input);
+    build::report(&mut out, result);
+}

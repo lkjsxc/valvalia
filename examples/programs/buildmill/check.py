@@ -579,6 +579,76 @@ class Suite:
         self.run(text, reasons=changed)
         assert (self.work / "current").read_bytes() == b"\x00\x01"
 
+    def rolling(self):
+        import peer
+        import json
+        self.reset()
+        folder = self.root / "rolling"
+        folder.mkdir()
+        archive = folder / "runs"
+        archive.mkdir()
+        routes, code = peer.load(folder)
+        server = emit(code / "main.vva", code)
+        entry = emit(HERE / "rolling.vva", folder)
+        pin = emit(HERE / "pin.vva", folder)
+        text = "build *\na first copy - leaf\nb second archive - @a leaf\n"
+        self.put("leaf", b"\0A")
+        def offer(request, expected):
+            log = command("run", entry, "--engine", self.engine, "--grant", f"src={self.src}",
+                          "--grant", f"work={self.work}", "--grant", f"archive={archive}",
+                          "--grant", "input", "--grant", "out", data=request.encode())
+            assert log == expected, log
+            self.count += 1
+
+        def selected():
+            id = (archive / "latest").read_bytes()
+            assert id in (b"\x01", b"\x02")
+            return archive / f"snapshot{id[0]}"
+
+        def verify(port, id, expected):
+            def get(path, status=200):
+                with routes.connect(port) as sock, sock.makefile("rb") as stream:
+                    sock.sendall(routes.request(path, "GET", True))
+                    line, _, data = routes.response(stream)
+                    assert int(line.split()[1]) == status, (line, path)
+                    return data
+            latest = json.loads(get("/runs/latest"))
+            assert latest["id"] == f"r{id}"
+            actual = {item["name"]: get(f"/runs/r{id}/artifacts/" + item["name"])
+                      for item in latest["artifacts"]}
+            assert actual == expected
+            get(f"/runs/r{3-id}/artifacts/first", 404)
+            self.count += 1
+
+        offer(text, b"offered 1\n")
+        first = clean(text, snapshot(self.src))[1]
+        with subprocess.Popen([COMPILER, "run", pin, "--engine", self.engine,
+                               "--grant", f"work={self.work}", "--grant", "input", "--grant", "out"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as reader:
+            try:
+                assert select.select([reader.stdout], [], [], TIMEOUT)[0]
+                assert reader.stdout.readline() == b"generation 1\n"
+                with routes.server(server, self.engine, selected()) as old:
+                    self.put("leaf", b"\0B")
+                    offer(text, b"offered 2\n")
+                    second = clean(text, snapshot(self.src))[1]
+                    before = snapshot(archive)
+                    offer(text, b"unchanged 2\n")
+                    offer(text.replace("copy - leaf", "copy - @b"), b"error cycle 0\n")
+                    assert snapshot(archive) == before
+                    with routes.server(server, self.engine, selected()) as new:
+                        verify(old, 1, first)
+                        verify(new, 2, second)
+                        assert snapshot(self.work / "files1") == first
+                        assert snapshot(self.work / "files2") == second
+                reader.communicate(b"\n", timeout=TIMEOUT)
+                assert reader.returncode == 0
+            finally:
+                if reader.poll() is None:
+                    reader.kill()
+                    reader.wait(timeout=TIMEOUT)
+        self.reset()
+
     def make(self):
         self.reset()
         program = emit(HERE / "makefile.vva", self.root)
@@ -1309,9 +1379,9 @@ fn barrier(work: &mut Directory, point: u8) {
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 23))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 24))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220, 19: 226, 20: 232, 21: 252, 22: 258}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155, 11: 164, 12: 172, 13: 178, 14: 182, 15: 197, 16: 204, 17: 213, 18: 220, 19: 226, 20: 232, 21: 252, 22: 258, 23: 264}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -1319,6 +1389,8 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 23:
+                suite.rolling()
             if args.through >= 22:
                 suite.make()
             if args.through >= 21:

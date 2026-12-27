@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 22
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 22
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 23
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 23
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -373,3 +373,19 @@ goal selects the complete closure with O_ prefixed output names. The
 checker executes only the fixed fixture using make -rR -j1, compares all
 bytes, restores a changed source timestamp and compares again after -B.
 An ordinary timestamp check can leave the stale bytes in place.
+
+## Rolling offers
+
+With one publisher owning fresh work and archive roots, run
+[rolling.vva](rolling.vva) with the archive entry's grants. Supply one
+build per invocation. Each successful changed generation through 8 creates
+a synced snapshotN directory containing only run rN. A one-byte latest
+file selects it by atomic rename. A repeated build keeps the selector.
+A rejected graph never updates it. Keep earlier directories for existing
+leases. Give each new Run Routes instance the selected directory at startup.
+This changes the offered archive, not the listener of a running instance.
+The checker holds the first pin while comparing complete HTTP artifact
+maps from overlapping old and new servers and requiring stale IDs to fail.
+A failed export may leave a private partial snapshot and an advanced build
+selector. Inspect both selectors and start a fresh pair of roots after an
+export failure. There is no cross-root transaction or archive collection.
