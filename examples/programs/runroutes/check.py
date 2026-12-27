@@ -749,6 +749,75 @@ def retained(ir, engine):
                 verify(response(stream), expected(old["r9"][3]["log"]))
 
 
+def event_frame(n, count, kind="build"):
+    return (f'id: {n}\nevent: {kind}\ndata: {{"generation":{n},"runs":{count}}}\n\n').encode()
+
+
+def read_event(stream, expected_frame):
+    # Bound every read independently of transport segmentation.
+    data = bytearray()
+    while not data.endswith(b"\n\n"):
+        part = stream.read(1)
+        assert part and len(data) < 256, data
+        data.extend(part)
+    verify(bytes(data), expected_frame)
+
+
+def subscribe(stack, port, since=None):
+    client = stack.enter_context(connect(port))
+    stream = stack.enter_context(client.makefile("rb"))
+    header = "" if since is None else f"Last-Event-ID: {since}\r\n"
+    wire = f"GET /events HTTP/1.1\r\nHost: localhost\r\n{header}\r\n".encode()
+    for start in range(0, len(wire), 5):
+        client.sendall(wire[start:start+5])
+    verify(stream.readline(128), b"HTTP/1.1 200 OK\r\n")
+    headers = {}
+    for _ in range(10):
+        line = stream.readline(256)
+        if line == b"\r\n":
+            break
+        name, value = line.rstrip().split(b": ", 1)
+        headers[name.lower()] = value
+    verify((headers[b"content-type"], headers[b"connection"], b"content-length" in headers),
+           (b"text/event-stream", b"close", False))
+    return stream
+
+
+def events(ir, engine):
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp, contextlib.ExitStack() as stack:
+        root = Path(tmp)
+        for n in [1, 2, 3, 4, 12]:
+            generation(root, n, {f"r{i}": ("core", i, "success", {}) for i in range(n)})
+        publish(root, 1)
+        with server(ir, engine, root, publishing=True) as port:
+            with contextlib.ExitStack() as first:
+                live = subscribe(first, port)
+                read_event(live, event_frame(1, 1))
+                publish(root, 2)
+                publish(root, 3)
+                fetch(port, "/refresh", {"generation": 3}, "POST")
+                read_event(live, event_frame(2, 2))
+            replay = subscribe(stack, port, 2)
+            read_event(replay, event_frame(3, 3))
+            current = subscribe(stack, port, 3)
+            read_event(current, b": current\n\n")
+            one_connection(port, [("HEAD", "/generation", {"generation": 3}),
+                                  ("GET", "/generation", {"generation": 3}),
+                                  ("HEAD", "/events", ("GET",))])
+            publish(root, 4)
+            fetch(port, "/prepare", {"generation": 4}, "POST")
+            fetch(port, "/commit", {"generation": 4}, "POST")
+            for stream in [replay, current]:
+                read_event(stream, event_frame(4, 4))
+            publish(root, 12)
+            fetch(port, "/refresh", {"generation": 12}, "POST")
+            stale = subscribe(stack, port, 1)
+            for stream in [replay, current, stale]:
+                read_event(stream, event_frame(12, 12, "reset"))
+        for stream in [replay, current, stale]:
+            verify(stream.read(1), b"")
+
+
 def run(engine, stage):
     WORK.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE)
@@ -783,12 +852,14 @@ def run(engine, stage):
     if stage >= 6:
         matcher_control(engine)
         retained(ir, engine)
+    if stage >= 7:
+        events(ir, engine)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

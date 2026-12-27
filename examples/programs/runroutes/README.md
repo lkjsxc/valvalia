@@ -21,13 +21,13 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 6 to run through snapshots, routing, comparison or
+stage number from 1 to 7 to run through snapshots, routing, comparison or
 sustained use. The runner uses a 20-second I/O timeout and a 55-second IR
 emission timeout. These are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 6
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 6
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 7
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 7
 ```
 
 ## Snapshot
@@ -166,7 +166,7 @@ Use trusted local publishers and clients only. There is no authentication.
 ## Consistent reading
 
 The current view and its predecessor each have a 256 KiB input budget
-(512 KiB published, plus a 256 KiB candidate, excluding allocation overhead
+(512 KiB published, plus up to two 256 KiB candidates, excluding allocation overhead
 and owned replies). The next publication evicts the older one. On live
 roots the `after` value is `generation.project.result.sequence.id` with
 an empty component for each absent filter. Repeat both filter selections
@@ -178,3 +178,19 @@ The original flat root uses `sequence.id`.
 Pin POST `/compare`, POST `/batch`, a run or an artifact with the single
 query parameter `generation=N`. Unpinned requests choose the current view
 when their complete body arrives. A response owns its bytes through delivery.
+
+## Build feed
+
+GET `/events` sends a close-delimited event stream. Without a cursor it
+reports the current build. Send `Last-Event-ID: N` to replay later builds.
+Each event has the generation as ID and JSON fields `generation` and
+`runs` (the count). A current cursor gets a comment. The server retains
+eight consecutive build summaries and sends a `reset` event with the latest
+summary if it cannot resume. On reset, read the archive again.
+
+A refresh spanning exactly two generation numbers also validates the
+intermediate directory and publishes both in order if complete. Publishers
+must reserve intervening directories for committed immutable builds.
+Missing or invalid intermediates and larger jumps break history. A single
+refresh can thus evict the old view. Summaries can outlive view data.
+Notification checks run every 25 ms. They do no filesystem polling.

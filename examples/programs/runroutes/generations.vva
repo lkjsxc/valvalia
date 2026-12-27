@@ -2,7 +2,7 @@
 //! directory for the lifetime of the archive, including across restarts.
 use crate::catalog::{self, Run};
 use crate::problem::{invalid, Problem};
-use crate::{names, snapshot};
+use crate::{feed, names, snapshot};
 
 pub struct View {
     pub number: usize,
@@ -13,7 +13,8 @@ pub struct Store {
     root: ReadDirectory,
     pub current: View,
     previous: Option<View>,
-    candidate: Option<View>,
+    pub feed: feed::Feed,
+    candidate: Option<Vec<View>>,
 }
 
 fn number(data: Vec<u8>) -> Option<usize> {
@@ -52,7 +53,8 @@ pub fn open(mut root: ReadDirectory) -> Result<Store, Problem> {
             view
         }
     };
-    Ok(Store { root, current, previous: None, candidate: None })
+    let feed = feed::start(current.number, current.runs.len());
+    Ok(Store { root, current, feed, previous: None, candidate: None })
 }
 
 impl Store {
@@ -74,17 +76,29 @@ impl Store {
         if id <= self.current.number {
             return Err(invalid(0usize, "order", "CURRENT"));
         }
-        self.candidate = Some(load(&mut self.root, id)?);
+        let mut views = Vec::<View>::new();
+        // Recover one intervening build. With a larger gap or missing
+        // history, publish only the selected view and reset the feed.
+        if id - self.current.number == 2usize {
+            if let Ok(middle) = load(&mut self.root, id - 1usize) {
+                views.push(middle);
+            }
+        }
+        views.push(load(&mut self.root, id)?);
+        self.candidate = Some(views);
         Ok(id)
     }
 
     pub fn commit(&mut self) -> Result<usize, Problem> {
-        let view = self.candidate.take().ok_or(invalid(0usize, "absent", "candidate"))?;
+        let views = self.candidate.take().ok_or(invalid(0usize, "absent", "candidate"))?;
         let id = selected(&mut self.root)?;
-        if view.number != id {
+        if views[views.len() - 1usize].number != id {
             return Err(invalid(0usize, "changed", "CURRENT"));
         }
-        self.previous = Some(std::mem::replace(&mut self.current, view));
+        for view in views {
+            self.feed.publish(view.number, view.runs.len());
+            self.previous = Some(std::mem::replace(&mut self.current, view));
+        }
         Ok(id)
     }
 }

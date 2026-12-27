@@ -64,6 +64,7 @@ impl Handler for Archive {
             Err(answer) => return Ok(self.reply(answer)),
         };
         let answer = match hit.route.id {
+            Action::Events => return Ok(self.store.feed.join(&request.last_event_id)),
             Action::Prepare => generation(self.store.prepare().ok()),
             Action::Commit => generation(self.store.commit().ok()),
             Action::Refresh => {
@@ -77,6 +78,18 @@ impl Handler for Archive {
             _ => dispatch::respond(&hit, &self.store, request, &body),
         };
         Ok(self.reply(answer))
+    }
+
+    fn event_interval(&self) -> usize { 25_000_000usize }
+
+    fn event_revision(&self) -> usize { self.store.feed.revision() }
+
+    fn event_refresh(&mut self, _now: i64) -> Result<bool, String> {
+        Ok(self.store.feed.changed())
+    }
+
+    fn event_after(&mut self, cursor: &str, _now: i64) -> Result<(String, String), String> {
+        Ok(self.store.feed.after(cursor))
     }
 
     fn finish(&mut self) -> Result<(), String> {

@@ -1,5 +1,6 @@
 //! The archive retains only a read grant for refresh and owns all published bytes.
 mod generations;
+mod feed;
 mod admission;
 mod batch;
 mod fields;

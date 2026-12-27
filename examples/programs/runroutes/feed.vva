@@ -1,0 +1,81 @@
+//! Build IDs are monotone. Only contiguous, fully validated generations
+//! enter the backlog. Missing predecessors require a client rescan.
+use crate::names;
+use std::http_server::{Reply, Body};
+
+const HISTORY: usize = 8usize;
+
+pub struct Build {
+    pub id: usize,
+    pub count: usize,
+}
+
+pub struct Feed {
+    builds: Vec<Build>,
+    notified: usize,
+}
+
+pub fn start(id: usize, count: usize) -> Feed {
+    Feed { builds: vec![Build { id, count }], notified: id }
+}
+
+fn frame(kind: &str, build: &Build) -> String {
+    format!("id: {}\nevent: {kind}\ndata: {{\"generation\":{},\"runs\":{}}}\n\n",
+        build.id, build.id, build.count)
+}
+
+impl Feed {
+    pub fn publish(&mut self, id: usize, count: usize) {
+        // Only called for strictly newer builds.
+        if id - self.revision() != 1usize {
+            self.builds.clear();
+        } else if self.builds.len() == HISTORY {
+            self.builds.remove(0usize);
+        }
+        self.builds.push(Build { id, count });
+    }
+
+    pub fn revision(&self) -> usize {
+        self.builds[self.builds.len() - 1usize].id
+    }
+
+    pub fn changed(&mut self) -> bool {
+        let current = self.revision();
+        if self.notified == current {
+            return false;
+        }
+        self.notified = current;
+        true
+    }
+
+    pub fn after(&self, cursor: &str) -> (String, String) {
+        let latest = &self.builds[self.builds.len() - 1usize];
+        let next = latest.id.to_string();
+        if cursor.is_empty() {
+            return (frame("build", latest), next);
+        }
+        if let Some(last) = names::number(cursor) {
+            if last == latest.id {
+                return (": current\n\n".to_string(), next);
+            }
+            if last >= self.builds[0usize].id && last < latest.id {
+                let mut backlog = String::new();
+                for build in &self.builds {
+                    if build.id > last {
+                        backlog.push_str(&frame("build", build));
+                    }
+                }
+                return (backlog, next);
+            }
+        }
+        (frame("reset", latest), next)
+    }
+
+    pub fn join(&self, cursor: &Option<String>) -> Reply {
+        let (text, next) = match cursor {
+            Some(id) => self.after(id),
+            None => self.after(""),
+        };
+        Reply::new(200u16, "text/event-stream", Body::Message(text)).events(next)
+    }
+}
