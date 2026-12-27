@@ -1,0 +1,27 @@
+// expect: value 42
+// witness: {}
+// A bound's equality settles the argument of a supertrait that has one itself.
+use std::ops::Add;
+trait Parent<T> { type Out; fn give(&self, input: T) -> Self::Out; }
+trait Child: Parent<Self::Item, Out = usize> { type Item; }
+trait Both: Parent<Self::Item, Out = Self::Output> { type Item; type Output; }
+trait Whose where Self: Parent<Self::Item, Out = usize> { type Item; }
+trait Open: Parent<Self::Item> { type Item; }
+struct A;
+impl Parent<usize> for A { type Out = usize; fn give(&self, input: usize) -> usize { input + 1 } }
+impl Child for A { type Item = usize; }
+impl Open for A { type Item = usize; }
+impl Both for A { type Item = usize; type Output = usize; }
+impl Whose for A { type Item = usize; }
+fn child<T: Child<Item = usize>>(value: &T) -> usize { value.give(4) }
+fn both<T: Both<Item = usize, Output = usize>>(value: &T) -> usize { value.give(10) }
+fn open<T: Open<Item = usize, Out = usize>>(value: &T) -> usize { value.give(0) }
+fn whose<T: Whose<Item = usize>>(value: &T) -> usize { value.give(19) }
+
+trait Package: Add<Self::Item, Output = String> + Sized { type Item; fn package(self, extra: Self::Item) -> String { self + extra } }
+struct Label(String);
+struct Piece(String);
+impl Add<Piece> for Label { type Output = String; fn add(mut self, piece: Piece) -> String { self.0.push_str(&piece.0); self.0 } }
+impl Package for Label { type Item = Piece; }
+fn print<T: Package<Item = Piece>>(value: T) -> usize { value.package(Piece("bcde".to_string())).len() }
+pub fn probe() -> i64 { (child(&A) + both(&A) + whose(&A) + open(&A) + print(Label("a".to_string()))) as i64 }

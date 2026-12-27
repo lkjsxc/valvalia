@@ -969,102 +969,132 @@ impl Compiler<'_> {
     ) -> Result<Vec<(Vec<a::WherePredicate>, BTreeMap<String, usize>)>> {
         let mut pending = vec![(first, substitutions.clone())];
         let mut seen = BTreeSet::<TraitIdentity>::new();
-        let mut bindings: Vec<(a::Path, BTreeMap<String, usize>)> = Vec::new();
+        let mut bindings: Vec<(a::TypeId, a::Path, BTreeMap<String, usize>)> = Vec::new();
         let mut predicates = Vec::new();
         // `trait C: A + B<Self::K>` names a member of another parent. Such a
         // parent waits until one more is established, in whichever order they
         // are written, and keeps its error if none is left to wait for.
         let mut waiting: Vec<(a::TypeId, BTreeMap<String, usize>)> = Vec::new();
-        while let Some((id, inherited_substitutions)) = pending.pop() {
-            if self.source.relaxed_bounds.contains(&id) { continue; }
-            let node = self.source.types[id].clone();
-            if let a::Type::Path(path) = &node.kind {
-                if self.assume_callable(ty, id, path, &inherited_substitutions, node.span)? {
-                    continue;
-                }
-            }
-            let path = match node.kind {
-                a::Type::Path(path) => path,
-                _ => {
-                    return Err(err(
-                        node.span,
-                        "E_UNSUPPORTED",
-                        "definition-site parameterized trait bounds are not implemented",
-                    ));
-                }
-            };
-            if path.name.starts_with('\'') {
-                self.assume_type_outlives(ty, &path.name);
-                continue;
-            }
-            let identity = match self.trait_identity(ty, &path, &inherited_substitutions, node.span) {
-                Ok(identity) => identity,
-                Err(problem) => {
-                    if pending.is_empty() { return Err(problem); }
-                    waiting.push((id, inherited_substitutions));
-                    continue;
-                }
-            };
-            if !seen.insert(identity.clone()) { continue; }
-            pending.extend_from_slice(&waiting);
-            waiting.clear();
-            let inserted = self
-                .contracts
-                .as_mut()
-                .unwrap()
-                .rigid
-                .get_mut(&ty)
-                .unwrap()
-                .insert(identity.clone());
-            if !inserted && !equalities {
-                continue;
-            }
-            let builtin = match &identity {
-                TraitIdentity::Builtin(name) => name.as_str(),
-                _ => "",
-            };
-            if !builtin.is_empty() {
-                self.assume_builtin(ty, builtin);
-            }
-            let trait_index = identity.declaration();
-            if let Some(trait_index) = trait_index {
-                let declaration = self.source.traits[trait_index].clone();
-                let environment = self.trait_environment(ty, &identity);
-                for bound in &declaration.bounds {
-                    pending.push((*bound, environment.clone()));
-                }
-                // Associated projections are introduced lazily. A valid bound
-                // such as A::Next: A must not eagerly create an infinite family.
-                {
-                    let traits = &mut self.contracts.as_mut().unwrap().traits;
-                    let key = (ty, identity.clone());
-                    if !traits.contains_key(&key) {
-                        traits.insert(key, BTreeMap::new());
+        let mut assumed = 0usize;
+        loop {
+            while let Some((id, inherited_substitutions)) = pending.pop() {
+                if self.source.relaxed_bounds.contains(&id) { continue; }
+                let node = self.source.types[id].clone();
+                if let a::Type::Path(path) = &node.kind {
+                    if self.assume_callable(ty, id, path, &inherited_substitutions, node.span)? {
+                        continue;
                     }
                 }
-                if equalities && !path.bindings.is_empty() { bindings.push((path.clone(), inherited_substitutions)); }
-                predicates.push((declaration.predicates.clone(), environment));
-            } else if !matches!(
-                builtin,
-                "Copy"
-                    | "Clone"
-                    | "Sized"
-                    | "Data"
-                    | "Send"
-                    | "Sync"
-                    | "Ord"
-                    | "Eq"
-                    | "PartialOrd"
-                    | "PartialEq"
-            ) {
-                return Err(err(
-                    node.span,
-                    "E_TRAIT",
-                    "unknown declared trait constraint",
-                ));
+                let path = match node.kind {
+                    a::Type::Path(path) => path,
+                    _ => {
+                        return Err(err(
+                            node.span,
+                            "E_UNSUPPORTED",
+                            "definition-site parameterized trait bounds are not implemented",
+                        ));
+                    }
+                };
+                if path.name.starts_with('\'') {
+                    self.assume_type_outlives(ty, &path.name);
+                    continue;
+                }
+                let identity = match self.trait_identity(ty, &path, &inherited_substitutions, node.span) {
+                    Ok(identity) => identity,
+                    Err(problem) => {
+                        if pending.is_empty() { return Err(problem); }
+                        waiting.push((id, inherited_substitutions));
+                        continue;
+                    }
+                };
+                if !seen.insert(identity.clone()) { continue; }
+                pending.extend_from_slice(&waiting);
+                waiting.clear();
+                let inserted = self
+                    .contracts
+                    .as_mut()
+                    .unwrap()
+                    .rigid
+                    .get_mut(&ty)
+                    .unwrap()
+                    .insert(identity.clone());
+                if !inserted && !equalities {
+                    continue;
+                }
+                let builtin = match &identity {
+                    TraitIdentity::Builtin(name) => name.as_str(),
+                    _ => "",
+                };
+                if !builtin.is_empty() {
+                    self.assume_builtin(ty, builtin);
+                }
+                let trait_index = identity.declaration();
+                if let Some(trait_index) = trait_index {
+                    let declaration = self.source.traits[trait_index].clone();
+                    let environment = self.trait_environment(ty, &identity);
+                    for bound in &declaration.bounds {
+                        pending.push((*bound, environment.clone()));
+                    }
+                    // Associated projections are introduced lazily. A valid bound
+                    // such as A::Next: A must not eagerly create an infinite family.
+                    {
+                        let traits = &mut self.contracts.as_mut().unwrap().traits;
+                        let key = (ty, identity.clone());
+                        if !traits.contains_key(&key) {
+                            traits.insert(key, BTreeMap::new());
+                        }
+                    }
+                    if equalities && !path.bindings.is_empty() { bindings.push((id, path.clone(), inherited_substitutions)); }
+                    predicates.push((declaration.predicates.clone(), environment));
+                } else if !matches!(
+                    builtin,
+                    "Copy"
+                        | "Clone"
+                        | "Sized"
+                        | "Data"
+                        | "Send"
+                        | "Sync"
+                        | "Ord"
+                        | "Eq"
+                        | "PartialOrd"
+                        | "PartialEq"
+                ) {
+                    return Err(err(
+                        node.span,
+                        "E_TRAIT",
+                        "unknown declared trait constraint",
+                    ));
+                }
             }
+            let next = bindings.get(assumed).cloned();
+            let Some((id, path, environment)) = next else { break; };
+            assumed += 1usize;
+            // An equality can settle an argument of a parent: `Item = usize`
+            // makes `Parent<Self::Item, Out = X>` the bound `Parent<usize, Out = X>`.
+            let span = self.source.types[id].span;
+            let settled = self.trait_identity(ty, &path, &environment, span)?;
+            if !seen.contains(&settled) { pending.push((id, environment)); continue; }
+            let declaration = self.source.traits[settled.declaration().unwrap()].clone();
+            let mut own = path.clone();
+            let mut inherited = path.clone();
+            own.bindings = Vec::new();
+            inherited.bindings = Vec::new();
+            for binding in &path.bindings {
+                if declaration.associated.iter().any(|member: &a::AssociatedType| member.name == binding.name) {
+                    own.bindings.push(binding.clone());
+                } else { inherited.bindings.push(binding.clone()); }
+            }
+            if own.bindings.is_empty() || inherited.bindings.is_empty() {
+                self.assume_associated_bindings(ty, &path, &environment)?;
+                continue;
+            }
+            // The members of the trait itself come first. They can settle the
+            // parent whose member the same bound fixes.
+            self.assume_associated_bindings(ty, &own, &environment)?;
+            let parents = self.trait_environment(ty, &settled);
+            for bound in &declaration.bounds { pending.push((*bound, parents.clone())); }
+            bindings.push((id, inherited, environment));
         }
-        for (path, environment) in bindings { self.assume_associated_bindings(ty, &path, &environment)?; }
         let mut applied = false;
         for identity in &seen { if matches!(identity, TraitIdentity::Applied(_, _, _)) { applied = true; break; } }
         if applied {
