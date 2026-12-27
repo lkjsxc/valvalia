@@ -1,0 +1,13 @@
+let m = map();
+put(m, "blue", 2);
+put(m, "sky", 3);
+put(m, "blue", 7);
+let words = keys(m);
+let append = push;
+append(words, "time=" + str(clock()));
+print len(m);
+print len(words);
+print words[0];
+print words[2];
+print len("雪");
+print str(nil);

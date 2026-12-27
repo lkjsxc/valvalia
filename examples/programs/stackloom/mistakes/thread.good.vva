@@ -1,0 +1,7 @@
+use std::cell::Cell;
+struct Heap { mark: i32 }
+fn inspect(heap: &Heap) -> i32 { heap.mark }
+fn main() {
+    let heap = Heap { mark: 1 };
+    par { inspect(&heap), inspect(&heap) };
+}

@@ -1,0 +1,13 @@
+fn start(initial) {
+    fn factory() {
+        fn add(n) { set initial = initial + n; return initial; }
+        return add;
+    }
+    return factory;
+}
+let build = start(7);
+let a = build();
+let b = build();
+print a(10);
+print b(-5);
+print a(4);

@@ -1,0 +1,11 @@
+use std::arena::Arena;
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Tag;
+fn main() {
+    let mut arena: Arena<i32, Tag> = Arena::new();
+    let h = arena.insert(7);
+    drop(arena);
+    let mut other: Arena<i32, Tag> = Arena::new();
+    let fresh = other.insert(9);
+    other.get(&h);
+}

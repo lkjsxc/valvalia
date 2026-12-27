@@ -1,0 +1,65 @@
+mod error;
+mod scan;
+mod code;
+mod compile;
+mod listing;
+mod machine;
+mod table;
+mod keys;
+mod memo;
+mod heap;
+mod items;
+mod native;
+mod collect;
+
+#[derive(Clone, Copy)]
+struct Options {
+    stress: bool,
+    fold: bool,
+    dump: bool,
+}
+
+fn run(source: &str, options: Options) -> Result<String, error::Fault> {
+    let program = compile::compile(source, options.fold)?;
+    if options.dump {
+        return Ok(listing::disassemble(&program));
+    }
+    machine::execute(&program, options.stress, native::registry(1729))
+}
+
+pub fn main(mut args: Arguments, mut files: ReadDirectory, mut out: Stdout) {
+    let mut options = Options { stress: false, fold: true, dump: false };
+    for arg in args.args() {
+        let path = match std::str::from_utf8(&arg) {
+            Ok(name) => name,
+            Err(_) => { out.write(b"1:1: invalid path\n"); continue; }
+        };
+        match path {
+            "--stress" => { options.stress = true; continue; }
+            "--dump" => { options.dump = true; continue; }
+            "--run" => { options.dump = false; continue; }
+            "--plain" => { options.fold = false; continue; }
+            "--fold" => { options.fold = true; continue; }
+            _ => (),
+        }
+        if path == "--audit" {
+            if heap::audit() { out.write(b"stale rejected\n"); }
+            continue;
+        }
+        let mut file = match files.open(path) {
+            Ok(f) => f,
+            Err(_) => { out.write(b"1:1: cannot open script\n"); continue; }
+        };
+        let bytes = match file.read_to_end() {
+            Ok(data) => data,
+            Err(_) => { out.write(b"1:1: cannot read script\n"); continue; }
+        };
+        match std::str::from_utf8(&bytes) {
+            Ok(source) => match run(source, options) {
+                Ok(text) => out.write(text.as_bytes()),
+                Err(e) => out.write(e.render().as_bytes()),
+            },
+            Err(_) => out.write(b"1:1: expected UTF-8\n"),
+        }
+    }
+}

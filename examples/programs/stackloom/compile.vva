@@ -1,0 +1,374 @@
+use crate::scan::{scanner, Kind, Scanner, Token};
+use crate::code::{Binary, Function, Instruction, Op, Program, Source, Value};
+use crate::error::{Fault, Site};
+
+struct Compiler<'a> {
+    input: Scanner<'a>,
+    current: Token<'a>,
+    program: Program,
+    depth: usize,
+    fold: bool,
+    scopes: Vec<usize>,
+}
+
+pub fn compile(source: &str, fold: bool) -> Result<Program, Fault> {
+    let mut input = scanner(source);
+    let current = input.next()?;
+    let mut c = Compiler {
+        input,
+        current,
+        scopes: Vec::new(),
+        program: Program { functions: Vec::new(), code: Vec::new(), names: Vec::new() },
+        depth: 0,
+        fold,
+    };
+    while c.current.kind != Kind::End {
+        c.statement()?;
+    }
+    Ok(c.program)
+}
+
+fn infix(s: &str) -> Option<(u8, Binary)> {
+    match s {
+        "==" => Some((1, Binary::Eq)),
+        "!=" => Some((1, Binary::Ne)),
+        "<" => Some((2, Binary::Lt)),
+        "<=" => Some((2, Binary::Le)),
+        ">" => Some((2, Binary::Gt)),
+        ">=" => Some((2, Binary::Ge)),
+        "+" => Some((3, Binary::Add)),
+        "-" => Some((3, Binary::Sub)),
+        "*" => Some((4, Binary::Mul)),
+        "/" => Some((4, Binary::Div)),
+        "%" => Some((4, Binary::Mod)),
+        _ => None,
+    }
+}
+
+impl<'a> Compiler<'a> {
+    fn take(&mut self) -> Result<Token<'a>, Fault> {
+        let t = self.current;
+        self.current = self.input.next()?;
+        Ok(t)
+    }
+
+    fn eat(&mut self, s: &str) -> Result<bool, Fault> {
+        if self.current.text == s {
+            self.take()?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn expect(&mut self, s: &str) -> Result<(), Fault> {
+        if !self.eat(s)? {
+            return Err(self.current.at.error(&format!("expected {s}")));
+        }
+        Ok(())
+    }
+
+    fn name(&mut self) -> Result<usize, Fault> {
+        if self.current.kind != Kind::Word {
+            return Err(self.current.at.error("expected name"));
+        }
+        let t = self.take()?;
+        Ok(self.program.symbol(t.text))
+    }
+
+    fn local(&self, name: usize) -> Option<usize> {
+        if let Some(&id) = self.scopes.last() {
+            let locals = &self.program.functions[id].locals;
+            for i in 0..locals.len() {
+                if locals[i] == name { return Some(i); }
+            }
+        }
+        None
+    }
+
+    // Forward an outer binding through each intermediate function. Two
+    // references in the same function use one index in its environment.
+    fn resolve(&mut self, level: usize, name: usize) -> Option<usize> {
+        if level == 0 {
+            return None;
+        }
+        let parent = self.scopes[level - 1];
+        let mut found = None;
+        for i in 0..self.program.functions[parent].locals.len() {
+            if self.program.functions[parent].locals[i] == name {
+                found = Some(i);
+                break;
+            }
+        }
+        let source = match found {
+            Some(slot) => Source::Parent(slot),
+            None => Source::Outer(self.resolve(level - 1, name)?),
+        };
+        let id = self.scopes[level];
+        let captures = &mut self.program.functions[id].captures;
+        for i in 0..captures.len() {
+            if captures[i] == source {
+                return Some(i);
+            }
+        }
+        captures.push(source);
+        Some(captures.len() - 1)
+    }
+
+    fn variable(&mut self, name: usize, define: bool, write: bool) -> Op {
+        if let Some(slot) = self.local(name) {
+            return if write { Op::Put(slot) } else { Op::Local(slot) };
+        }
+        if define {
+            if let Some(&id) = self.scopes.last() {
+                let locals = &mut self.program.functions[id].locals;
+                locals.push(name);
+                return Op::Put(locals.len() - 1);
+            }
+            return Op::Define(name);
+        }
+        let depth = self.scopes.len();
+        if depth > 1 {
+            if let Some(i) = self.resolve(depth - 1, name) {
+                return if write { Op::Assign(i) } else { Op::Capture(i) };
+            }
+        }
+        if write { Op::Store(name) } else { Op::Load(name) }
+    }
+
+    fn function(&mut self, at: Site) -> Result<(), Fault> {
+        let name = self.name()?;
+        let bind = self.variable(name, true, true);
+        let skip = self.emit(at, Op::Jump(0));
+        let mut params = Vec::new();
+        self.expect("(")?;
+        if !self.eat(")")? {
+            loop {
+                let param = self.name()?;
+                if params.contains(&param) {
+                    return Err(at.error("duplicate parameter"));
+                }
+                params.push(param);
+                if self.eat(")")? { break; }
+                self.expect(",")?;
+            }
+        }
+        let id = self.program.functions.len();
+        let entry = self.program.code.len();
+        self.program.functions.push(Function {
+            name, entry, memo: false, arity: params.len(), locals: params, captures: Vec::new(),
+        });
+        self.scopes.push(id);
+        self.block()?;
+        self.emit(at, Op::Literal(Value::Nil));
+        self.emit(at, Op::Return);
+        if self.program.functions[id].arity == 1 && self.scopes.len() == 1 {
+            let body = &self.program.code[entry..];
+            self.program.functions[id].memo = crate::memo::eligible(body, name);
+        }
+        self.scopes.pop();
+        self.patch(skip);
+        self.emit(at, Op::Closure(id));
+        self.emit(at, bind);
+        Ok(())
+    }
+
+    fn emit(&mut self, at: Site, op: Op) -> usize {
+        let pc = self.program.code.len();
+        self.program.code.push(Instruction { at, op });
+        pc
+    }
+
+    // An arithmetic instruction consumes the last two results. Their
+    // producers are adjacent literal instructions only for constant inputs.
+    // Keep exceptional operations in the stream, including in dead arms.
+    fn binary(&mut self, at: Site, op: Binary) {
+        let n = self.program.code.len();
+        if self.fold && n >= 2 {
+            let a = self.program.code[n - 2];
+            let b = self.program.code[n - 1];
+            if let (Op::Literal(x), Op::Literal(y)) = (a.op, b.op) {
+                if let Ok(result) = crate::machine::apply(op, x, y, at) {
+                    self.program.code.truncate(n - 2);
+                    self.emit(at, Op::Literal(result));
+                    return;
+                }
+            }
+        }
+        self.emit(at, Op::Apply(op));
+    }
+
+    fn patch(&mut self, pc: usize) {
+        let dest = self.program.code.len();
+        self.program.code[pc].op = match self.program.code[pc].op {
+            Op::Branch(_) => Op::Branch(dest),
+            _ => Op::Jump(dest),
+        };
+    }
+
+    fn enter(&mut self) -> Result<(), Fault> {
+        if self.depth >= 128 {
+            return Err(self.current.at.error("nesting limit"));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
+    fn arguments(&mut self, end: &str) -> Result<usize, Fault> {
+        let mut count = 0;
+        if !self.eat(end)? {
+            loop {
+                self.expression(1)?;
+                count += 1;
+                if self.eat(end)? { break; }
+                self.expect(",")?;
+            }
+        }
+        Ok(count)
+    }
+
+    fn expression(&mut self, min: u8) -> Result<(), Fault> {
+        self.enter()?;
+        let t = self.take()?;
+        let at = t.at;
+        match t.text {
+            "[" => {
+                let n = self.arguments("]")?;
+                self.emit(at, Op::List(n));
+            }
+            "map" => {
+                self.expect("(")?;
+                self.expect(")")?;
+                self.emit(at, Op::Map);
+            }
+            "put" => {
+                self.expect("(")?;
+                if self.arguments(")")? != 3 {
+                    return Err(at.error("put expects three arguments"));
+                }
+                self.emit(at, Op::Update);
+            }
+            "(" => {
+                self.expression(1)?;
+                self.expect(")")?;
+            }
+            "-" | "!" => {
+                self.expression(5)?;
+                self.emit(at, if t.text == "-" { Op::Neg } else { Op::Not });
+            }
+            "true" | "false" => {
+                self.emit(at, Op::Literal(Value::Bool(t.text == "true")));
+            }
+            "nil" => {
+                self.emit(at, Op::Literal(Value::Nil));
+            }
+            _ => match t.kind {
+                Kind::Quoted => {
+                    let id = self.program.symbol(&t.text[1..t.text.len() - 1]);
+                    self.emit(at, Op::String(id));
+                }
+                Kind::Number => {
+                    let n = match t.text.parse::<i64>() {
+                        Ok(n) => n,
+                        Err(_) => return Err(at.error("integer out of range")),
+                    };
+                    self.emit(at, Op::Literal(Value::Number(n)));
+                }
+                Kind::Word => {
+                    let id = self.program.symbol(t.text);
+                    let load = self.variable(id, false, false);
+                    self.emit(at, load);
+                }
+                _ => return Err(at.error("expected expression")),
+            },
+        }
+        while self.current.text == "(" || self.current.text == "[" {
+            let call = self.take()?;
+            if call.text == "[" {
+                self.expression(1)?;
+                self.expect("]")?;
+                self.emit(call.at, Op::Index);
+            } else {
+                let count = self.arguments(")")?;
+                self.emit(call.at, Op::Call(count));
+            }
+        }
+        while let Some((level, op)) = infix(self.current.text) {
+            if level < min {
+                break;
+            }
+            let token = self.take()?;
+            self.expression(level + 1)?;
+            self.binary(token.at, op);
+        }
+        self.depth -= 1;
+        Ok(())
+    }
+
+    fn block(&mut self) -> Result<(), Fault> {
+        self.enter()?;
+        self.expect("{")?;
+        while !self.eat("}")? {
+            if self.current.kind == Kind::End {
+                return Err(self.current.at.error("expected }"));
+            }
+            self.statement()?;
+        }
+        self.depth -= 1;
+        Ok(())
+    }
+
+    fn statement(&mut self) -> Result<(), Fault> {
+        let t = self.current;
+        let at = t.at;
+        match t.text {
+            "fn" => {
+                self.take()?;
+                return self.function(at);
+            }
+            "return" => {
+                if self.scopes.is_empty() {
+                    return Err(at.error("return outside function"));
+                }
+                self.take()?;
+                self.expression(1)?;
+                self.emit(at, Op::Return);
+            }
+            "while" | "if" => {
+                self.take()?;
+                let head = self.program.code.len();
+                self.expression(1)?;
+                let branch = self.emit(at, Op::Branch(0));
+                self.block()?;
+                if t.text == "while" {
+                    self.emit(at, Op::Jump(head));
+                } else if self.eat("else")? {
+                    let end = self.emit(at, Op::Jump(0));
+                    self.patch(branch);
+                    self.block()?;
+                    self.patch(end);
+                    return Ok(());
+                }
+                self.patch(branch);
+                return Ok(());
+            }
+            "let" | "set" => {
+                self.take()?;
+                let id = self.name()?;
+                self.expect("=")?;
+                self.expression(1)?;
+                let store = self.variable(id, t.text == "let", true);
+                self.emit(at, store);
+            }
+            "print" => {
+                self.take()?;
+                self.expression(1)?;
+                self.emit(at, Op::Print);
+            }
+            _ => {
+                self.expression(1)?;
+                self.emit(at, Op::Drop);
+            }
+        }
+        self.expect(";")
+    }
+}

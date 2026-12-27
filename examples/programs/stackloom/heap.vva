@@ -1,0 +1,136 @@
+use crate::code::Value;
+use crate::table::Table;
+use crate::error::{Fault, Site};
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Handle {
+    pub index: usize,
+    pub generation: usize,
+}
+
+pub enum Object {
+    Text(String),
+    List(Vec<Value>),
+    Map(Table<Handle, Value>),
+    Cell(Value),
+    Closure(usize, Vec<Handle>),
+}
+
+pub struct Slot {
+    pub generation: usize,
+    pub object: Option<Object>,
+}
+
+pub struct Heap {
+    pub slots: Vec<Slot>,
+    free: Vec<usize>,
+    interned: Table<String, Handle>,
+}
+
+pub fn empty() -> Heap {
+    Heap { slots: Vec::new(), free: Vec::new(), interned: Table::new() }
+}
+
+impl Heap {
+    // Interning is weak. A script map holds the canonical key strongly.
+    // Discard dead names after sweep, before a slot can be reused.
+    pub fn prune(&mut self) {
+        let mut dead = false;
+        for row in self.interned.rows() {
+            if !self.live(row.1) {
+                dead = true;
+                break;
+            }
+        }
+        if dead {
+            let old = std::mem::replace(&mut self.interned, Table::new());
+            for (text, h) in old.into_rows() {
+                if self.live(h) {
+                    self.interned.insert(text, h);
+                }
+            }
+        }
+    }
+
+    pub fn intern(&self, text: &String) -> Option<Handle> {
+        self.interned.get(text).copied()
+    }
+
+    pub fn register(&mut self, text: String, h: Handle) {
+        self.interned.insert(text, h);
+    }
+
+    pub fn occupied(&self) -> usize {
+        self.slots.len() - self.free.len()
+    }
+
+    pub fn allocate(&mut self, obj: Object) -> Handle {
+        let h = if let Some(index) = self.free.pop() {
+            let slot = &mut self.slots[index];
+            Handle { index, generation: slot.generation }
+        } else {
+            let index = self.slots.len();
+            self.slots.push(Slot { generation: 0, object: None });
+            Handle { index, generation: 0 }
+        };
+        self.slots[h.index].object = Some(obj);
+        h
+    }
+
+    pub fn release(&mut self, index: usize) {
+        let slot = &mut self.slots[index];
+        slot.object = None;
+        // A wrapped generation would make the oldest handle valid again.
+        if slot.generation < usize::MAX {
+            slot.generation += 1;
+            self.free.push(index);
+        }
+    }
+
+    pub fn live(&self, h: Handle) -> bool {
+        h.index < self.slots.len()
+            && self.slots[h.index].generation == h.generation
+            && self.slots[h.index].object.is_some()
+    }
+
+    pub fn get_mut(&mut self, h: Handle, at: Site) -> Result<&mut Object, Fault> {
+        if !self.live(h) { return Err(at.error("stale handle")); }
+        Ok(self.slots[h.index].object.as_mut().unwrap())
+    }
+
+    pub fn get(&self, h: Handle, at: Site) -> Result<&Object, Fault> {
+        if !self.live(h) {
+            return Err(at.error("stale handle"));
+        }
+        Ok(self.slots[h.index].object.as_ref().unwrap())
+    }
+
+    pub fn read(&self, h: Handle, at: Site) -> Result<Value, Fault> {
+        match self.get(h, at)? {
+            Object::Cell(v) => Ok(*v),
+            _ => Err(at.error("expected cell")),
+        }
+    }
+
+    pub fn write(&mut self, h: Handle, v: Value, at: Site) -> Result<(), Fault> {
+        self.read(h, at)?;
+        self.slots[h.index].object = Some(Object::Cell(v));
+        Ok(())
+    }
+
+    pub fn capture(&self, h: Handle, i: usize, at: Site) -> Result<Handle, Fault> {
+        match self.get(h, at)? {
+            Object::Closure(_, cells) => Ok(cells[i]),
+            _ => Err(at.error("expected closure")),
+        }
+    }
+}
+
+pub fn audit() -> bool {
+    let mut heap = empty();
+    let old = heap.allocate(Object::Cell(Value::Nil));
+    heap.release(old.index);
+    let fresh = heap.allocate(Object::Cell(Value::Bool(true)));
+    let at = Site { line: 1, col: 1 };
+    old.index == fresh.index && heap.get(old, at).is_err() && heap.get(fresh, at).is_ok()
+}

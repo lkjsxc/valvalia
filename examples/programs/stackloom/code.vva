@@ -1,0 +1,92 @@
+use crate::error::Site;
+use crate::heap::Handle;
+
+#[derive(Clone, Copy)]
+pub enum Value {
+    Number(i64),
+    Bool(bool),
+    Nil,
+    Ref(Handle),
+    Native(usize),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Binary {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+#[derive(Clone, Copy)]
+pub enum Op {
+    Literal(Value),
+    String(usize),
+    List(usize),
+    Map,
+    Index,
+    Update,
+    Load(usize),
+    Define(usize),
+    Store(usize),
+    Local(usize),
+    Put(usize),
+    Capture(usize),
+    Assign(usize),
+    Closure(usize),
+    Call(usize),
+    Return,
+    Neg,
+    Not,
+    Apply(Binary),
+    Jump(usize),
+    Branch(usize),
+    Print,
+    Drop,
+}
+
+#[derive(Clone, Copy)]
+pub struct Instruction {
+    pub op: Op,
+    pub at: Site,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Source {
+    Parent(usize),
+    Outer(usize),
+}
+
+pub struct Function {
+    pub memo: bool,
+    pub captures: Vec<Source>,
+    pub name: usize,
+    pub entry: usize,
+    pub arity: usize,
+    pub locals: Vec<usize>,
+}
+
+pub struct Program {
+    pub functions: Vec<Function>,
+    pub code: Vec<Instruction>,
+    pub names: Vec<String>,
+}
+
+impl Program {
+    pub fn symbol(&mut self, text: &str) -> usize {
+        for i in 0..self.names.len() {
+            if self.names[i].as_str() == text {
+                return i;
+            }
+        }
+        self.names.push(text.to_string());
+        self.names.len() - 1
+    }
+}

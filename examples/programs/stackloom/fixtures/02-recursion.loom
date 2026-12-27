@@ -1,0 +1,9 @@
+fn fact(n) {
+    if n <= 1 { return 1; }
+    return n * fact(n - 1);
+}
+fn twice(f, x) {
+    let y = f(x);
+    return y + f(x);
+}
+print twice(fact, 6);

@@ -1,0 +1,9 @@
+struct Native { read: Box<dyn Fn() -> i32> }
+fn clock() -> Native {
+    let epoch = 7i32;
+    Native { read: Box::new(move || epoch) }
+}
+fn main() {
+    let f = clock();
+    (f.read)();
+}

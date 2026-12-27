@@ -1,0 +1,107 @@
+use crate::error::{Fault, Site};
+
+pub struct BadByte {
+    at: Site,
+}
+
+impl From<BadByte> for Fault {
+    fn from(e: BadByte) -> Fault {
+        e.at.error("unexpected byte")
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Word,
+    Number,
+    Quoted,
+    Symbol,
+    End,
+}
+
+#[derive(Clone, Copy)]
+pub struct Token<'a> {
+    pub at: Site,
+    pub kind: Kind,
+    pub text: &'a str,
+}
+
+pub struct Scanner<'a> {
+    source: &'a str,
+    start: usize,
+    i: usize,
+    line: usize,
+}
+
+pub fn scanner<'a>(source: &'a str) -> Scanner<'a> {
+    Scanner { source, start: 0, i: 0, line: 1 }
+}
+
+fn digit(b: u8) -> bool {
+    b >= b'0' && b <= b'9'
+}
+
+fn letter(b: u8) -> bool {
+    (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || b == b'_'
+}
+
+impl<'a> Scanner<'a> {
+    pub fn next(&mut self) -> Result<Token<'a>, BadByte> {
+        let bytes = self.source.as_bytes();
+        while self.i < bytes.len() {
+            match bytes[self.i] {
+                b'\n' => {
+                    self.line += 1;
+                    self.start = self.i + 1;
+                }
+                b' ' | b'\t' | b'\r' => (),
+                b'#' => {
+                    while self.i < bytes.len() && bytes[self.i] != b'\n' {
+                        self.i += 1;
+                    }
+                    continue;
+                }
+                _ => break,
+            }
+            self.i += 1;
+        }
+        let at = Site { line: self.line, col: self.i - self.start + 1 };
+        let begin = self.i;
+        if begin == bytes.len() {
+            return Ok(Token { at, text: "", kind: Kind::End });
+        }
+        let b = bytes[begin];
+        self.i += 1;
+        let kind = if digit(b) {
+            while self.i < bytes.len() && digit(bytes[self.i]) {
+                self.i += 1;
+            }
+            Kind::Number
+        } else if letter(b) {
+            while self.i < bytes.len() && (letter(bytes[self.i]) || digit(bytes[self.i])) {
+                self.i += 1;
+            }
+            Kind::Word
+        } else if b == b'"' {
+            while self.i < bytes.len() && bytes[self.i] != b'"' {
+                if bytes[self.i] == b'\n' {
+                    return Err(BadByte { at });
+                }
+                self.i += 1;
+            }
+            if self.i == bytes.len() {
+                return Err(BadByte { at });
+            }
+            self.i += 1;
+            Kind::Quoted
+        } else if b"+-*/%(){}[];,=!<>".contains(&b) {
+            if b"=!<>".contains(&b) && self.i < bytes.len() && bytes[self.i] == b'=' {
+                self.i += 1;
+            }
+            Kind::Symbol
+        } else {
+            return Err(BadByte { at });
+        };
+        Ok(Token { at, kind, text: &self.source[begin..self.i] })
+    }
+}

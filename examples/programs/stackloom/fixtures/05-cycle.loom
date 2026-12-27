@@ -1,0 +1,11 @@
+let x = [nil];
+put(x, 0, x);
+let m = map();
+put(m, "cycle", x);
+set x = nil;
+["discard"];
+print m["cycle"][0] == m["cycle"];
+set m = nil;
+let i = 0;
+while i < 270 { [i]; set i = i + 1; }
+print i;
