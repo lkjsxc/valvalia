@@ -113,16 +113,15 @@ fn complete(item: Ready, node: &Node, result: Vec<u8>) -> Artifact {
 
 pub fn execute<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     text: &str, engine: &mut E) -> Result<String, Fault> {
-    run_plan(src, work, manifest::parse(text)?, engine, snapshot(), None)
+    run_plan(src, work, manifest::parse(text)?, engine, snapshot())
 }
 
 pub fn run_plan<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
-    manifest: manifest::Manifest, engine: &mut E, loaded: Snapshot,
-    rule: Option<&[u8]>) -> Result<String, Fault> {
+    manifest: manifest::Manifest, engine: &mut E, loaded: Snapshot) -> Result<String, Fault> {
     let graph = plan(&manifest)?;
     let writer = crate::publication::lock(work)?;
     let current = selected(work)?;
-    if rule.is_some() { crate::retention::recover_locked(work, current)?; }
+    if loaded.rule_count() > 0 { crate::retention::recover_locked(work, current)?; }
     let mut staged = Vec::new();
     let epoch = if manifest.guarded { crate::source::epoch(src)? } else { 0 };
     let mut sources = loaded;
@@ -133,6 +132,11 @@ pub fn run_plan<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     while index < graph.order.len() {
         let id = graph.order[index];
         let node = &graph.nodes[id];
+        // Both objects have settled. Reject a changed edge before linking.
+        if sources.rule_count() == 2 && index + 1 == graph.order.len() {
+            sources.check_rule(src, 0)?;
+            sources.check_rule(src, 1)?;
+        }
         let left = prepare(id, node, src, &mut sources, work, current, &staged, &mut trace)?;
         let first = job(node.spec, &left.parts);
         index += 1;
@@ -161,10 +165,8 @@ pub fn run_plan<E: Executor>(src: &mut ReadDirectory, work: &mut Directory,
     crate::source::validate(src, epoch)?;
     engine.finish()?;
     crate::source::validate(src, epoch)?;
-    if let Some(scanned) = rule {
+    if sources.rule_count() > 0 {
         sources.recheck(src)?;
-        let live = crate::source::load(src, "out.d", 0)?;
-        if live.as_slice() != scanned { return Err(fault("changed-rule", 0)); }
     }
     let generation = if manifest.dry || (!trace.changed && cache::exact_set(work, current, staged.len())) {
         current

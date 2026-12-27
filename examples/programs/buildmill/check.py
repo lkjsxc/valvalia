@@ -527,8 +527,8 @@ class Suite:
         main.write_text(driver.replace("text.as_str(), &mut engine", "text.as_str(), &mut engine, writer"))
         build = race / "build.vva"
         source = build.read_text().replace("text: &str, engine: &mut E)", "text: &str, engine: &mut E, writer: File)")
-        source = source.replace("engine, snapshot(), None)", "engine, snapshot(), None, writer)").replace(
-            "rule: Option<&[u8]>)", "rule: Option<&[u8]>, writer: File)")
+        source = source.replace("engine, snapshot())", "engine, snapshot(), writer)").replace(
+            "loaded: Snapshot)", "loaded: Snapshot, writer: File)")
         build.write_text(source.replace("    let writer = crate::publication::lock(work)?;", ""))
         program = emit(main, race)
         argv = [COMPILER, "run", program, "--engine", self.engine, "--grant", f"src={self.src}",
@@ -1269,22 +1269,22 @@ class Suite:
             for path in HERE.glob("*.vva"):
                 shutil.copy(path, dest)
             entry = dest / "generated.vva"
-            source = entry.read_text().replace("work: &mut Directory)", "work: &mut Directory, gate: &mut Stdin, log: &mut Stdout)")
+            source = entry.read_text().replace("pair: bool)", "gate: &mut Stdin, log: &mut Stdout, pair: bool)")
             source = source.replace("mut out: Stdout)", "mut out: Stdout, mut input: Stdin)")
-            source = source.replace("rebuild(&mut src, &mut work)", "rebuild(&mut src, &mut work, &mut input, &mut out)")
-            entry.write_text(source.replace("Some(&data))", "Some(&data), gate, log)"))
+            source = source.replace("rebuild(&mut src, &mut work, ", "rebuild(&mut src, &mut work, &mut input, &mut out, ")
+            entry.write_text(source.replace("loaded)", "loaded, gate, log)"))
             build = dest / "build.vva"
             body = build.read_text()
             body = body[:body.index("pub fn execute<")] + body[body.index("pub fn run_plan<"):]
-            body = body.replace("rule: Option<&[u8]>)", "rule: Option<&[u8]>, gate: &mut Stdin, log: &mut Stdout)")
+            body = body.replace("loaded: Snapshot)", "loaded: Snapshot, gate: &mut Stdin, log: &mut Stdout)")
             build.write_text(body.replace("        sources.recheck(src)?;", r"""
         log.write(b"scanned\n");
         let mut ack = [0u8; 1];
         assert_eq!(gate.read(&mut ack).unwrap(), 1);
         sources.recheck(src)?;"""))
             if mutant:
-                build = dest / "build.vva"
-                guard = "live.as_slice() != scanned"
+                build = dest / "source.vva"
+                guard = "live != rule.bytes"
                 assert build.read_text().count(guard) == 1
                 build.write_text(build.read_text().replace(guard, "false"))
             ir = emit(entry, dest)
@@ -1523,8 +1523,8 @@ fn barrier(work: &mut Directory, point: u8) {
         build = dest / "build.vva"
         source = build.read_text().replace("text: &str, engine: &mut E)",
             "text: &str, engine: &mut E, pause: &mut Stdin, log: &mut Stdout)")
-        source = source.replace("engine, snapshot(), None)", "engine, snapshot(), None, pause, log)").replace(
-            "rule: Option<&[u8]>)", "rule: Option<&[u8]>, pause: &mut Stdin, log: &mut Stdout)")
+        source = source.replace("engine, snapshot())", "engine, snapshot(), pause, log)").replace(
+            "loaded: Snapshot)", "loaded: Snapshot, pause: &mut Stdin, log: &mut Stdout)")
         gate = r'''
     log.write(b"pause\n");
     let mut ack = [0u8; 1];
@@ -2097,6 +2097,132 @@ fn barrier(work: &mut Directory, point: u8) {
             self.program = correct
 
 
+    def pair_source(self, edge):
+        self.put("next-rule", f"second: other.c shared.h {edge}\n".encode())
+        (self.src / "next-rule").replace(self.src / "other.d")
+
+    def pair_setup(self):
+        self.reset()
+        for path, value in {"root.c": b"L", "other.c": b"R", "shared.h": b"H",
+                            "a.h": b"A", "b.h": b"B", "c.h": b"C"}.items():
+            self.put(path, value)
+        self.put("out.d", b"object: root.c shared.h\n")
+        self.pair_source("b.h")
+
+    def pair_program(self, name, pause=None, mutant=False):
+        dest = self.root / name
+        dest.mkdir()
+        for path in HERE.glob("*.vva"):
+            shutil.copy(path, dest)
+        if pause:
+            module, anchor = pause
+            file = dest / module
+            source = file.read_text()
+            assert source.count(anchor) == 1
+            file.write_text(source.replace(anchor, """
+        let mut marker = work.open_append("writer").unwrap();
+        marker.write_all(b"!").unwrap();
+        let mut gate = work.open_regular("sealed1").unwrap();
+        gate.lock_wait().unwrap();
+""" + anchor))
+        if mutant:
+            file = dest / "source.vva"
+            source = file.read_text()
+            assert source.count("live != rule.bytes") == 1
+            file.write_text(source.replace("live != rule.bytes", "live.len() != rule.bytes.len()"))
+        ir = dest / "pair.vvair"
+        command("ir", dest / "generated.vva", "--entry", "pair", "--no-store", "-o", ir)
+        return ir
+
+    def pair_oracle(self, previous=None):
+        # Fixed local inputs only. No command or pattern supplied by a depfile.
+        rows = {}
+        for name in ("out.d", "other.d"):
+            target, inputs = (self.src / name).read_text().strip().split(": ")
+            rows[target] = inputs.split()
+        rows["bundle"] = ["object", "second"]
+        with tempfile.TemporaryDirectory(dir=self.root) as temp:
+            root = Path(temp)
+            makefile = []
+            for target, inputs in rows.items():
+                assert target in {"object", "second", "bundle"}
+                for path in inputs:
+                    if path not in rows:
+                        assert path in {"root.c", "other.c", "shared.h", "a.h", "b.h", "c.h"}
+                        shutil.copy(self.src / path, root)
+                makefile.append(f"{target}: {' '.join(inputs)}\n\tcat $+ > $@\n")
+            subprocess.run(["make", "-s", "-rR", "-j1", "-f", "-", "bundle"], cwd=root,
+                           input="".join(makefile).encode(), check=True, timeout=TIMEOUT)
+            outputs = {k: (root / k).read_bytes() for k in rows}
+        dirty = {k for k in rows if previous is None or rows[k] != previous[k]}
+        while True:
+            more = {k for k in rows if dirty.intersection(rows[k])}
+            if more <= dirty:
+                break
+            dirty.update(more)
+        jobs = {"second": "other", "object": "unit", "bundle": "link"}
+        return rows, outputs, {jobs[k] for k in dirty}
+
+    def pair_log(self, ir, want):
+        log = command(*self.generated_args(ir), "--entry", "pair")
+        assert log == want, (log, want)
+
+    def pair_start(self, ir, gate):
+        import fcntl
+        fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        (self.work / "writer").write_bytes(b"")
+        proc = subprocess.Popen([COMPILER, *self.generated_args(ir), "--entry", "pair"], stdout=subprocess.PIPE)
+        try:
+            deadline = time.monotonic() + TIMEOUT
+            while (self.work / "writer").read_bytes() != b"!":
+                assert proc.poll() is None and time.monotonic() < deadline
+                time.sleep(.01)
+        except BaseException:
+            proc.kill()
+            proc.wait(timeout=TIMEOUT)
+            raise
+        return proc
+
+    def paired(self):
+        import fcntl
+        cold = b"run other cold\nrun unit cold\nrun link cold\ngeneration 1\n"
+        warm = b"hit other exact\nhit unit exact\nhit link exact\ngeneration 1\n"
+        direct = self.pair_program("two")
+        for mutant in (False, True):
+            self.pair_setup()
+            self.pair_log(direct, cold)
+            old, outputs, dirty = self.pair_oracle()
+            assert dirty == {"other", "unit", "link"} and snapshot(self.active("files")) == outputs
+            self.passed()
+            paused = self.pair_program(f"pause-{mutant}", ("build.vva", "            sources.check_rule(src, 1)?;"), mutant)
+            for name in ("b.h", "c.h"):
+                with (self.work / "sealed1").open("rb") as gate, self.pair_start(paused, gate) as child:
+                    try:
+                        self.pair_source(name)
+                        fcntl.flock(gate, fcntl.LOCK_UN)
+                        log, _ = child.communicate(timeout=TIMEOUT)
+                        assert child.returncode == 0
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                _, wanted, dirty = self.pair_oracle(old)
+                actual = snapshot(self.active("files"))
+                assert actual == outputs and (self.work / "current").read_bytes() == b"\x01"
+                if name == "b.h":
+                    assert not dirty and log == warm and actual == wanted
+                else:
+                    assert dirty == {"other", "link"}
+                    if mutant:
+                        assert log == warm and actual["bundle"] == b"LHRHB" and wanted["bundle"] == b"LHRHC"
+                        print("length-only rule hit LHRHB for LHRHC", flush=True)
+                    else:
+                        assert log == b"error changed-rule 0\n" and not (self.work / "claim2").exists()
+                        self.pair_log(direct, b"run other inputs\nhit unit exact\nrun link inputs\ngeneration 2\n")
+                        assert snapshot(self.active("files")) == wanted
+                self.passed()
+        self.reset()
+
+
 # Group and ordinal identify legacy requests in their original local order.
 LEGACY = {
     1: dict(bundles=16), 2: dict(history=12, mutation=6), 3: dict(fragments=15),
@@ -2119,6 +2245,7 @@ LEGACY = {
     37: dict(regenerate=6),
     38: dict(interrupted_graph=6),
     39: dict(obligations=3),
+    40: dict(paired=6),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

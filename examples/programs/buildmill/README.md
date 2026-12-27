@@ -587,3 +587,34 @@ payload must be consumed on every normal return, including the path
 that discards a stale result. The fixture skips settlement on just that
 path in scratch and requires E_OBLIGATION. The seal still protects the
 revision, and credit still checks the batch totals.
+
+### Two generated rules (40)
+
+Use the generated builder's pair entry for out.d and other.d. The first
+must name object and start with root.c. The second must name second and
+start with other.c. Both use the same snapshot and the same input limits.
+The two ordered joins feed bundle, object first. Each cache record binds
+the decoded edge names and their bytes to its result. Whitespace in a rule
+can change between builds without invalidating those edges. During a build
+both raw rules must still match before linking and at final validation.
+On changed-rule or changed-source, start a fresh request.
+
+From the repository root with b and VALVALIA_COMPILER as above, try this
+with a fresh private work directory.
+
+~~~sh
+demo=$(mktemp -d "$PWD/target/mill-pair.XXXXXXXX")
+mkdir "$demo/src" "$demo/work"
+printf L > "$demo/src/root.c"
+printf R > "$demo/src/other.c"
+printf H > "$demo/src/shared.h"
+printf 'object: root.c shared.h\n' > "$demo/src/out.d"
+printf 'second: other.c shared.h\n' > "$demo/src/other.d"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/generated.vva" --entry pair --engine interpreter --no-store \
+  --grant src="$demo/src" --grant work="$demo/work" --grant out
+cat "$demo/work/files1/bundle"
+~~~
+
+The result is LHRH. Stage 40 switches an extra edge in other.d while
+bundle waits. GNU Make checks all outputs in a fresh tree. A length-only
+comparison incorrectly reports three hits after the swap.

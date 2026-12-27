@@ -7,12 +7,13 @@ struct Source {
 
 pub struct Snapshot {
     files: Vec<Source>,
+    rules: Vec<Source>,
     size: usize,
     limit: usize,
 }
 
 pub fn snapshot() -> Snapshot {
-    Snapshot { files: Vec::new(), size: 0, limit: 64 }
+    Snapshot { rules: Vec::new(), files: Vec::new(), size: 0, limit: 64 }
 }
 
 pub fn load(src: &mut ReadDirectory, path: &str, line: usize) -> Result<Vec<u8>, Fault> {
@@ -59,10 +60,24 @@ pub fn validate(src: &mut ReadDirectory, start: usize) -> Result<(), Fault> {
 }
 
 impl Snapshot {
+    pub fn add_rule(&mut self, path: &str, bytes: Vec<u8>) {
+        self.rules.push(Source { path: path.to_string(), bytes });
+    }
+
+    pub fn rule_count(&self) -> usize { self.rules.len() }
+
+    pub fn check_rule(&self, src: &mut ReadDirectory, index: usize) -> Result<(), Fault> {
+        let rule = &self.rules[index];
+        let live = load(src, rule.path.as_str(), 0)?;
+        if live != rule.bytes { return Err(fault("changed-rule", 0)); }
+        Ok(())
+    }
+
     pub fn recheck(&self, src: &mut ReadDirectory) -> Result<(), Fault> {
         for file in &self.files {
             if load(src, file.path.as_str(), 0)? != file.bytes { return Err(fault("changed-source", 0)); }
         }
+        for i in 0..self.rules.len() { self.check_rule(src, i)?; }
         Ok(())
     }
 
