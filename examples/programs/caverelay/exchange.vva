@@ -1,0 +1,79 @@
+use crate::archive::{self, Member};
+use crate::fields::{arity, bad, number, Problem};
+use crate::{challenge, objectives, playback, scenario, storage, tracks};
+
+fn member(seed: usize, a: &str, b: &str) -> Member {
+    Member {
+        name: format!("s{}.txt", seed),
+        body: format!("seed {}\n{}\nR {} {}\n", seed, challenge::candidate(seed), a, b),
+    }
+}
+
+fn witness(seed: usize) -> Member {
+    let distance = seed % 3 + 2;
+    let mut left = String::from("5");
+    let mut right = String::from("00");
+    for _ in 0..distance {
+        left.push(if seed / 3 % 2 == 1 { '4' } else { '2' });
+        right.push('0');
+    }
+    left.push('6');
+    member(seed, &left, &right)
+}
+
+fn validate(item: &Member) -> Result<usize, Problem> {
+    let lines: Vec<&str> = item.body.lines().collect();
+    if lines.len() != 3 {
+        return Err(bad("zip", 0, "lines"));
+    }
+    let tag: Vec<&str> = lines[0].split_whitespace().collect();
+    let replay: Vec<&str> = lines[2].split_whitespace().collect();
+    if tag.len() != 2 || replay.len() != 3 {
+        return Err(bad("zip", 0, "fields"));
+    }
+    let seed = number(&tag, 1, 35)?;
+    let expected = member(seed, replay[1], replay[2]);
+    if item.name != expected.name || item.body != expected.body {
+        return Err(bad("zip", 0, "identity"));
+    }
+    let fields: Vec<&str> = lines[1].split_whitespace().collect();
+    let m = scenario::parse(&fields)?;
+    let pairs = tracks::parse(&replay, 1)?;
+    let game = playback::replay(&m, &pairs, "zip", 2)?;
+    if game.state.status != objectives::WON {
+        return Err(bad("zip", 2, "witness"));
+    }
+    Ok(seed)
+}
+
+pub fn command(store: &mut Directory, row: &[&str]) -> Result<String, Problem> {
+    if row[0] == "bundle" {
+        if row.len() < 2 || row.len() > 9 {
+            return Err(bad("bundle", 0, "count"));
+        }
+        let mut items: Vec<Member> = Vec::new();
+        for i in 1..row.len() {
+            let item = witness(number(row, i, 35)?);
+            if items.iter().any(|m| m.name == item.name) {
+                return Err(bad("zip", 0, "duplicate"));
+            }
+            validate(&item)?;
+            items.push(item);
+        }
+        storage::replace_bytes(store, "relay.zip", &archive::encode(&items))?;
+        return Ok(format!("bundle {}", items.len()));
+    }
+    arity(row, 1)?;
+    let bytes = storage::read_bytes(store, "relay.zip", 8192)?;
+    let items = archive::decode(&bytes)?;
+    let mut pack = String::from("relay1\n");
+    let mut answer = format!("admit {}", items.len());
+    for item in &items {
+        let seed = validate(item)?;
+        pack.push_str(&format!("{} Seed{} 0 1 - {}\n", seed + 1, seed, challenge::candidate(seed)));
+        let lines: Vec<&str> = item.body.lines().collect();
+        answer.push_str(&format!("\nplay {} {}", seed + 1, &lines[2][2..]));
+    }
+    storage::replace(store, "challenges", &pack)?;
+    Ok(answer)
+}

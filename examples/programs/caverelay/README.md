@@ -484,3 +484,19 @@ boundaries from before cleanup through successful directory sync.
 A second model discards unsynced bytes and name changes, starting
 from a durable old file. These two outcomes do not cover media damage,
 filesystem bugs or physical power-loss testing.
+
+### Challenge exchange
+
+Season `bundle 6 10 35` writes `relay.zip` with one generated mission
+and verified R per seed. Give 1–8 distinct feasible seeds. `admit` checks
+the entire archive before publishing `challenges` and returning the play
+commands. Use a copy of challenges as the pack in a fresh levels directory.
+A failed validation leaves an earlier admission intact.
+
+Only canonical ZIP_STORED is accepted (8192 bytes total). Each
+`sN.txt` holds `seed N`, M and R with LF, at most 512 bytes. Use ZIP
+version 20, Unix creator, date 1980-01-01 at midnight, external attributes
+0600 shifted left 16, no extras, comments or flags. Both header sets and
+the end record must match a fresh encoding. Names never become paths.
+CRC-32 checks accidental damage. Stage 21 uses Python zipfile both ways
+and tests truncation, duplicate names, damage and a late losing witness.

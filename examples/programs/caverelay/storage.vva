@@ -8,6 +8,14 @@ pub fn io<T>(result: Result<T, i64>, name: &str) -> Result<T, Problem> {
 }
 
 pub fn read(root: &mut Directory, name: &str, cap: usize) -> Result<String, Problem> {
+    let bytes = read_bytes(root, name, cap)?;
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(_) => Err(bad("disk", 0, "encoding")),
+    }
+}
+
+pub fn read_bytes(root: &mut Directory, name: &str, cap: usize) -> Result<Vec<u8>, Problem> {
     let mut file = io(root.open_regular(name), "open")?;
     let mut bytes = Vec::new();
     let mut buf = [0u8; 4096];
@@ -21,10 +29,7 @@ pub fn read(root: &mut Directory, name: &str, cap: usize) -> Result<String, Prob
         }
         bytes.extend_from_slice(&buf[..n]);
     }
-    match String::from_utf8(bytes) {
-        Ok(text) => Ok(text),
-        Err(_) => Err(bad("disk", 0, "encoding")),
-    }
+    Ok(bytes)
 }
 
 // The caller holds the directory's writer lock.
@@ -37,9 +42,13 @@ pub fn discard(root: &mut Directory) -> Result<(), Problem> {
 }
 
 pub fn replace(root: &mut Directory, name: &str, text: &str) -> Result<(), Problem> {
+    replace_bytes(root, name, text.as_bytes())
+}
+
+pub fn replace_bytes(root: &mut Directory, name: &str, bytes: &[u8]) -> Result<(), Problem> {
     discard(root)?;
     let mut file = io(root.create_private("pending"), "stage")?;
-    io(file.write_all(text.as_bytes()), "write")?;
+    io(file.write_all(bytes), "write")?;
     io(file.sync(), "sync")?;
     drop(file);
     io(root.rename("pending", name), "rename")?;
