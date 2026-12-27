@@ -29,7 +29,7 @@ impl Pending {
     }
 }
 
-fn acquire(dest: &mut Directory) -> Result<File, Error> {
+pub fn acquire(dest: &mut Directory) -> Result<File, Error> {
     let mut lock = match dest.create_private(LOCK) {
         Ok(file) => file,
         Err(17) => io(dest.open_regular(LOCK), "lock-file")?,

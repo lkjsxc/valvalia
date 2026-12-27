@@ -151,7 +151,7 @@ impl Reply {
 }
 
 // Intersect every owner's valid tail, including versions outside the query.
-fn tails(catalog: &Catalog) -> Vec<usize> {
+pub fn tails(catalog: &Catalog) -> Vec<usize> {
     let mut lengths = vec![0usize; catalog.slots()];
     for root in &catalog.roots {
         for file in &root.files {

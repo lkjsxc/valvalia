@@ -1031,10 +1031,57 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 11
 
 
+    def stage12(self):
+        src, model = self.pack({"a": b"abc"}, 2)
+        store, image = self.compact(src, model, 8, [])
+        wire = Wire((store / IMAGE).read_bytes(), image)
+        cursor = store / "scrub.pos"
+
+        def do(op, expected):
+            with self.writer(src, store) as p:
+                answer, _ = p.communicate((op + "\n").encode(), timeout=120)
+                assert p.returncode == 0 and answer == expected, answer
+                self.results += 1
+
+        do("scrub 0", b"error scrub-limit 0 0\n")
+        do("scrub 321", b"error scrub-limit 321 0\n")
+        do("scrub 1", b"partial 2 0 1 8\n")
+        raw = cursor.read_bytes()
+        fields = struct.unpack("<8I", raw)
+        assert fields[:3] == (1, 2, digest(wire.raw[:wire.base]))
+        assert fields[3] + (fields[4] << 32) == (store / IMAGE).stat().st_mtime_ns
+        assert fields[5:] == (1, digest(wire.raw[wire.base:wire.base+256]), digest(raw[:28]))
+        cursor.write_bytes(raw[:20] + bytes(4) + raw[24:])
+        do("scrub 2", b"error cursor 28 0\n")
+        cursor.write_bytes(raw)
+        orig = self.ir
+        self.ir = self.pause_ir("scrub", ['io(dest.rename(NEXT, CURSOR)'])
+        try:
+            self.interrupt(src, store, "scrub 2", 0)
+        finally:
+            self.ir = orig
+        assert cursor.read_bytes() == raw
+        do("scrub 2", b"partial 2 1 3 8\n")
+        do("scrub 320", b"complete 2 3 8 8\n")
+        assert not cursor.exists()
+        do("scrub 4", b"partial 2 0 4 8\n")
+        do("update 2\nwrite a 1 44", b"ok 3\n")
+        do("scrub 4", b"error stale-scrub 2 0\n")
+        do("scrub reset", b"reset\n")
+        do("scrub 8", b"complete 3 0 8 8\n")
+        store = self.damage(wire, wire.base, b"!", False)
+        do("scrub 6", b"partial 2 0 6 8\n")
+        do("scrub 2", b"error payload 28 0\n")
+        store = self.damage(wire, wire.base + 7*256, b"!", True)
+        do("scrub 7", b"partial 2 0 7 8\n")
+        do("scrub 1", b"error padding 7 0\n")
+        self.completed = 12
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

@@ -28,17 +28,18 @@ The source grant is a ReadDirectory. The destination is a Directory.
 Use `pack` for v1 or `pack2` for v2. Both read names in ASCII order,
 depth first, allocating one inode per regular file. Empty directories survive.
 The maximum is four components, 32 files, 96 entries including directories,
-and 32,768 bytes per v1 file or 81,920 per v2 file. Each component is 1–63 printable ASCII bytes
-excluding spaces, slash and the names `.` and `..`. File contents are arbitrary.
+and 32,768 bytes per v1 file or 81,920 per v2 file. Each component is 1–63
+printable ASCII bytes excluding spaces, slash and the names `.` and `..`. File contents are arbitrary.
 The directory listing primitive materializes each directory before the
 entry cap can be checked. Use small source directories. Import discards host
 metadata and hard-link identity. Descendant symlinks and special files refuse.
 
-Queries and edits read `tree.img` from source. Stdin holds one UTF-8 request
+Queries and exclusive edits read `tree.img` from source. Stdin holds one UTF-8 request
 of up to 131,072 bytes. Stdout is the entire response. `check` validates,
 `list` returns directories and files with inode, length and link count.
 `get PATH [START COUNT]` writes raw bytes and `extents PATH [START COUNT]`
-reports logical byte offset, physical slot (holes are 255 in v1 and 65535 in v2), and byte count.
+reports logical byte offset, physical slot and byte count. Holes are
+255 in v1 and 65535 in v2.
 Requests past EOF fail. Errors are `error CODE POSITION LINE` on the same
 stream. A successful binary extract can look like an error. Check the image
 and path first. There is no exit-status grant. Positions are byte offsets
@@ -186,20 +187,6 @@ logical page. Physical slots start at zero. Unused pool bytes are zero.
 In v1 above, entry a starts at 68, its inode starts at 98
 and map byte 114 selects slot 0. Pool byte 115 is the first byte of abc.
 
-## Check
-
-The [driver](check.py) compares decoded records and the entire physical pool
-with a separate model of paths, file bytes and saved roots. It caches freshly
-emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
-Ordinary commands have a 90-second test deadline. Writer and peer tests allow 120 seconds. Run one
-engine at a time. Use `--through N` to stop at any checkpoint from 1 to 11.
-
-```sh
-for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 11
-done
-```
-
 ## Version 2
 
 Use `pack2` for a new 320-slot pool or `upgrade` on a checked v1 source
@@ -228,6 +215,11 @@ count covers pool input buffers only. The test changes the data predicate
 for physical slot 255 in a scratch reader and requires 00 instead of 5a
 at offset 65,280 with unchanged slot 254 and hole responses.
 
+The [borrow fixture](fixtures/borrow.vva) isolates the generic iterator used
+for sparse files. The test runs it with both a helper and local construction.
+The ranges remain usable after the iterator is dropped. Mutation follows
+the final use of the borrowed data.
+
 ## Ustar
 
 `untar` reads `tree.tar` under source and writes a fresh v2 image to dest.
@@ -246,7 +238,6 @@ zero records at EOF. The sum treats its field as spaces. Ownership, modes
 and timestamps are ignored. Export uses mode 0755 for directories, 0644
 for files, uid, gid and timestamp zero. No paths are extracted on the host.
 
-
 ## Private generation updates
 
 `update EXPECTED` followed by the same operations as `edit` works entirely
@@ -260,19 +251,21 @@ The writer locks before checking the current image and expected generation.
 Stale or invalid operations leave leftovers alone. A successful preparation
 discards only a regular reserved temporary file. It writes a new one,
 compares its disk bytes, reopens the format, syncs the file, replaces the
-image and syncs the directory before success. An error `uncertain ERRNO`
+image and syncs the directory before success. An `error uncertain ERRNO 0` reply
 after rename or a lost reply requires reopening before deciding to retry.
 A linear generation must be published or cancelled on normal exits.
+The [decision fixture](fixtures/decision.vva) checks explicit cancellation
+on an ordinary early return. Removing that call must give E_OBLIGATION at
+10:9.
 
 The checks insert lock waits in a scratch build to kill processes at seven
-boundaries, verify the visible image with both readers, then race ordinary
-writers. This tests interruption under a live kernel. Power loss and lying
+boundaries, check the visible image with the Python parser and Tree Image,
+then race ordinary writers. This tests interruption under a live kernel. Power loss and lying
 storage are outside the evidence.
 
 A scratch directory sync returns errno 5 after a real rename. The reply
 must report uncertainty. Reopening must show the new generation and a retry
 with the original expected generation must fail as stale.
-
 
 ## Compaction
 
@@ -288,7 +281,6 @@ All invocations now take an explicit Threads grant, e.g. `--grant workers=2`.
 The two host-free calls enumerate the occupied halves of the old pool.
 Width 1 and 2 checks compare the complete output. The grant permits
 scheduling, without evidence of actual overlap.
-
 
 ## Patch Stack
 
@@ -326,3 +318,59 @@ bytes and NEW result bytes. Additions (`add`) require absence, removals
 (`remove`) require zero new bytes and replacements (`edit`) require a change.
 All preimages are checked byte for byte. The 147,456-byte input cap includes
 headers. The checksums detect accidental damage only.
+
+## Resuming a scrub
+
+`scrub N` holds the writer lock on dest, verifies metadata, then seeks to
+the next unexamined page and reads at most N pool pages through a single
+regular descriptor. Choose 1–320 pages. Replies give partial or complete,
+generation, start slot, exclusive end and slot count. A partial result
+makes no claim about the whole pool. Completion requires the full rolling
+pool checksum and all tail and free-page checks. `scrub reset` discards
+private progress. Use it after a stale or damaged cursor.
+
+Reserve `scrub.next` and `scrub.pos`. A step syncs a new file before
+replacing the cursor and syncing the directory. Each cursor stores eight
+little-endian u32 words. They hold format 1, generation, checksum of the
+exact header and metadata, modification time in nanoseconds (low then high
+word), next slot, running FNV-1a and checksum of the first seven words.
+Resume requires matching generation, metadata and modification time. Use
+only cooperative writers and private storage. Earlier checked pages are
+not reread, so damage there that leaves those identifiers unchanged may
+escape a resumed pass.
+
+## Keeping and exchanging revisions
+
+These commands continue the example with two small canonical archives.
+The [demo](demo.sh) also exercises upgrade, ustar, locked edits and a
+comparison of the reconstructed bytes.
+
+```sh
+mkdir "$work/revisions" "$work/history" "$work/packed"
+printf 'tree 1\na 3\nabc' > "$work/revisions/rev0"
+printf 'tree 1\na 3\naXY' > "$work/revisions/rev1"
+echo history 2 | treeimage "$work/revisions" "$work/history"
+echo compact 8 rev0 | treeimage "$work/history" "$work/packed"
+echo tar rev0 | treeimage "$work/packed" "$work/out" > "$work/saved.tar"
+echo changes rev0 live | treeimage "$work/packed" "$work/out" > "$work/delta"
+cp "$work/delta" "$work/packed/changes"
+echo apply rev0 | treeimage "$work/packed" "$work/out" > "$work/replayed"
+cmp "$work/revisions/rev1" "$work/replayed"
+echo scrub 2 | treeimage "$work/src" "$work/packed"
+echo scrub 6 | treeimage "$work/src" "$work/packed"
+```
+
+## Check
+
+Use Python with tarfile extraction filters, Git with the pinned peer object
+and a host with flock. The [driver](check.py) compares decoded records and the entire physical pool
+with a separate model of paths, file bytes and saved roots. It caches freshly
+emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
+Ordinary commands have a 90-second test deadline. Writer and peer tests
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 12.
+
+```sh
+for engine in interpreter native; do
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 12
+done
+```
