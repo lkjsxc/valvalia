@@ -1,0 +1,15 @@
+linear struct Pending { generation: Box<usize> }
+impl Pending {
+    fn new(n: usize) -> Self { Self { generation: Box::new(n) } }
+    fn number(&self) -> usize { *self.generation }
+    fn cancel(self) { let Pending { generation } = self; drop(generation); }
+}
+fn check<T: PartialEq>(p: Pending, actual: T, expected: T) -> bool {
+    if actual != expected {
+        p.cancel();
+        return false;
+    }
+    p.cancel();
+    true
+}
+fn main() { assert!(!check(Pending::new(2), 2, 1)); assert!(check(Pending::new(2), 2, 2)); }

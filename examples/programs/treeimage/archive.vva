@@ -1,6 +1,6 @@
 // Strict ustar interchange. All fields and offsets are bytes.
 use crate::error::{Error, error};
-use crate::inodes::{Catalog, Root, LIMIT, ENTRIES};
+use crate::inodes::{Catalog, Root, ENTRIES};
 use crate::blocks::Store;
 use crate::{directory, pages, sparse, ownership, snapshots};
 
@@ -74,12 +74,19 @@ fn member(h: &[u8], at: usize) -> Result<Member, Error> {
         return Err(error("tar-type", at + 156));
     }
     let size = octal(&h[124..136], at + 124)?;
-    if size > LIMIT || (kind != b'0' && size != 0) {
+    if size > crate::inodes::limit(2) || (kind != b'0' && size != 0) {
         return Err(error("tar-size", at + 124));
     }
     let mut name = string(&h[..100], at)?;
     let link = string(&h[157..257], at + 157)?;
-    zero(&h[345..], at + 345)?;
+    let prefix = string(&h[345..500], at + 345)?;
+    zero(&h[500..], at + 500)?;
+    if !prefix.is_empty() {
+        if name.is_empty() || name.starts_with('/') || prefix.ends_with('/') {
+            return Err(error("tar-name", at));
+        }
+        name = format!("{prefix}/{name}");
+    }
     if kind == b'5' && name.ends_with('/') {
         name.pop();
     }
@@ -137,9 +144,25 @@ fn digits(field: &mut [u8], mut value: usize) {
     assert!(value == 0);
 }
 
-fn header(name: &str, kind: u8, target: &str, size: usize) -> Vec<u8> {
+fn header(name: &str, kind: u8, target: &str, size: usize) -> Result<Vec<u8>, Error> {
     let mut h = vec![0u8; RECORD];
-    h[..name.len()].copy_from_slice(name.as_bytes());
+    let mut start = 0usize;
+    if name.len() > 100 {
+        for i in 1..name.len() {
+            if name.as_bytes()[i] == b'/' && i <= 155 && name.len() - i - 1 <= 100 {
+                start = i + 1;
+                break;
+            }
+        }
+        if start == 0 {
+            return Err(error("tar-path", name.len()));
+        }
+        h[345..345+start-1].copy_from_slice(&name.as_bytes()[..start-1]);
+    }
+    if target.len() > 100 {
+        return Err(error("tar-link", target.len()));
+    }
+    h[..name.len()-start].copy_from_slice(&name.as_bytes()[start..]);
     digits(&mut h[100..108], if kind == b'5' { 493 } else { 420 });
     digits(&mut h[108..116], 0);
     digits(&mut h[116..124], 0);
@@ -151,7 +174,7 @@ fn header(name: &str, kind: u8, target: &str, size: usize) -> Vec<u8> {
     h[257..265].copy_from_slice(b"ustar\x0000");
     let check = sum(&h);
     digits(&mut h[148..155], check);
-    h
+    Ok(h)
 }
 
 // Sorting puts each explicit parent before its children, even if the
@@ -181,22 +204,19 @@ pub fn pack(catalog: &Catalog, store: &Store, label: &str) -> Result<Vec<u8>, Er
     for name in paths(root)? {
         let number = root.lookup(&name)?;
         let id = root.entries[number - 1].inode;
-        if name.len() > 100 {
-            return Err(error("tar-path", number));
-        }
         if id == 0 {
-            out.extend_from_slice(&header(&name, b'5', "", 0));
+            out.extend_from_slice(&header(&name, b'5', "", 0)?);
         } else {
             let i = root.find(id)?;
             if !first[i].is_empty() {
-                out.extend_from_slice(&header(&name, b'1', &first[i], 0));
+                out.extend_from_slice(&header(&name, b'1', &first[i], 0)?);
             } else {
                 let n = root.files[i].length;
                 let padded = (n + RECORD - 1) / RECORD * RECORD;
                 if out.len() + padded + 3 * RECORD > MAX {
                     return Err(error("tar-limit", MAX));
                 }
-                out.extend_from_slice(&header(&name, b'0', "", n));
+                out.extend_from_slice(&header(&name, b'0', "", n)?);
                 contents(root, store, &name, n, &mut out)?;
                 let end = out.len() + padded - n;
                 out.resize(end, 0u8);

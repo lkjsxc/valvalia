@@ -80,4 +80,19 @@ echo apply rev0 | treeimage "$work/packed" "$work/out" > "$work/result"
 cmp "$work/revisions/rev1" "$work/result"
 test "$(echo scrub 2 | treeimage "$work/src" "$work/packed")" = "partial 3 0 2 8"
 test "$(echo scrub 6 | treeimage "$work/src" "$work/packed")" = "complete 3 2 8 8"
+mkdir "$work/offline"
+test "$( { printf 'offline\n'; cat "$work/packed/tree.img"; } | treeimage "$work/src" "$work/offline")" = "ok 3"
+cmp "$work/packed/tree.img" "$work/offline/tree.img"
+mkdir "$work/larger"
+test "$(echo pack3 | treeimage "$work/src" "$work/larger")" = "ok 1"
+test "$(printf 'update 1\nwrite a 98303 21\n' | treeimage "$work/src" "$work/larger")" = "ok 2"
+test "$(echo get a 98303 1 | treeimage "$work/larger" "$work/out")" = "!"
+mkdir "$work/rescue"
+cp "$work/packed/tree.img" "$work/rescue/tree.img"
+# Damage byte zero of the first occupied page in the compacted copy.
+offset=$(od -An -tu4 -j12 -N4 "$work/rescue/tree.img")
+printf '!' | dd of="$work/rescue/tree.img" bs=1 seek=$((32 + offset)) conv=notrunc status=none
+test "$(echo mend 3 0 | treeimage "$work/packed" "$work/rescue")" = "ok 4"
+test "$(echo at rev0 get a | treeimage "$work/rescue" "$work/out")" = abc
+test "$(echo get a | treeimage "$work/rescue" "$work/out")" = aXY
 printf "%s\n" "$work"

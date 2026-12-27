@@ -57,7 +57,7 @@ class Root:
 class Model:
     def __init__(self, tree, version=1):
         self.version = version
-        self.capacity = 128 if version == 1 else 320
+        self.capacity = {1: 128, 2: 320, 3: 384}[version]
         self.next_id = 1
         self.roots = {"live": Root()}
         self.generation = 1
@@ -168,7 +168,9 @@ class Wire:
         assert digest(raw[:24] + bytes(4) + raw[28:self.base]) == meta
         assert digest(raw[self.base:]) == data
         self.at = 32
-        if version == 2:
+        if version == 3:
+            assert self.word() == int.from_bytes(b"MAP3", "little")
+        if version >= 2:
             assert self.word() == model.capacity
         end = self.at + model.capacity // 8
         assert int.from_bytes(raw[self.at:end], "little") == sum(1 << n for n in model.owners())
@@ -212,7 +214,11 @@ class Wire:
                     slots = [HOLE if b == 255 else b for b in raw[self.at:self.at+n]]
                 else:
                     slots = list(struct.unpack_from(f"<{n}H", raw, self.at))
-                self.at += n * version
+                self.at += n * min(version, 2)
+                if version == 3:
+                    unused = (-2*n) % BLOCK
+                    assert raw[self.at:self.at+unused] == b"\xff" * unused
+                    self.at += unused
                 assert slots == root.pages[inode], (slots, root.pages[inode])
                 for j, slot in enumerate(slots):
                     chunk = root.data[inode][256*j:256*j+256].ljust(256, b"\0")
@@ -293,7 +299,7 @@ class Suite:
             else:
                 (src / name).write_bytes(data)
         model = Model(tree, version)
-        dest = self.invoke(src, "pack" if version == 1 else "pack2", b"ok 1\n", True)
+        dest = self.invoke(src, "pack" if version == 1 else f"pack{version}", b"ok 1\n", True)
         Wire((dest / IMAGE).read_bytes(), model)
         return dest, model
 
@@ -849,7 +855,7 @@ fn pause(dest: &mut Directory, name: &str) {
 
         boundaries = ['let mut file = io(dest.create_private(NEXT)',
                       'io(file.write_all(bytes)', 'let staged = load(dest, NEXT)',
-                      'io(file.sync()', 'io(dest.rename(NEXT, IMAGE)', 'io(dest.sync()',
+                      'io(file.sync()', 'io(dest.rename(NEXT, IMAGE)', 'io(dest.sync(), "uncertain")',
                       'Ok(format!("ok {}']
         original = self.ir
         instrumented = self.pause_ir("update", boundaries)
@@ -896,7 +902,7 @@ fn pause(dest: &mut Directory, name: &str) {
 
     def compact(self, src, model, capacity, labels):
         target = deepcopy(model)
-        target.version, target.capacity = 2, capacity
+        target.version, target.capacity = max(model.version, 2), capacity
         target.generation += 1
         target.live.generation = target.generation
         target.roots = {label: target.roots[label] for label in ["live", *labels]}
@@ -935,7 +941,7 @@ fn pause(dest: &mut Directory, name: &str) {
         live, only = self.compact(big, large, 16, [])
         assert len(only.owners()) == 9
         before = self.ir
-        self.ir = self.pause_ir("update", ['io(dest.rename(NEXT, IMAGE)', 'io(dest.sync()'])
+        self.ir = self.pause_ir("update", ['io(dest.rename(NEXT, IMAGE)', 'io(dest.sync(), "uncertain")'])
         try:
             for i in range(2):
                 folder = self.folder()
@@ -1003,6 +1009,7 @@ fn pause(dest: &mut Directory, name: &str) {
             (exports / "rev3").write_bytes(raw)
             self.invoke(exports, "history 4", f"error {reason} 0\n".encode())
         self.invoke(exports, "history 5", b"error revision-count 5 0\n")
+        self.peer_history = (folder, model, archives, exports)
         self.completed = 10
 
 
@@ -1078,10 +1085,535 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 12
 
 
+    def request(self, src, dest, op, expected):
+        with self.writer(src, dest) as p:
+            reply, _ = p.communicate((op + "\n").encode(), timeout=120)
+            assert p.returncode == 0 and reply == expected, (op, reply[:100], expected)
+            self.results += 1
+
+    def stage13(self):
+        src, model = self.pack({"a": b"abc", "b": b"\xff"}, 2)
+        src, model = self.edit(src, model, "snapshot old", "truncate b 520", "write b 519 41")
+        src, model = self.compact(src, model, 8, ["old"])
+        raw = (src / IMAGE).read_bytes()
+        wire = Wire(raw, model)
+
+        def restore(data, reply):
+            dest = self.folder()
+            # An anonymous shmem file on a distinct device. Only the
+            # descriptor crosses into the reader. No shared path needed.
+            with os.fdopen(os.memfd_create("offline"), "w+b") as transport:
+                assert os.fstat(transport.fileno()).st_dev != src.stat().st_dev
+                transport.write(b"offline\n" + data)
+                transport.seek(0)
+                result = subprocess.run(self.command(src, dest), stdin=transport,
+                                        env=dict(os.environ, TREE_SOURCE=str(src), TREE_DEST=str(dest)),
+                                        capture_output=True, check=True, timeout=90)
+                assert result.stdout == reply, (result.stdout, result.stderr)
+            if reply.startswith(b"error"):
+                assert not list(dest.iterdir())
+            self.results += 1
+            return dest
+
+        dest = restore(raw, b"ok 3\n")
+        assert (dest / IMAGE).read_bytes() == raw
+        self.request(src, dest, "scrub 1", b"partial 3 0 1 8\n")
+        self.request(src, dest, "scrub 7", b"complete 3 1 8 8\n")
+        self.verify_roots(dest, model)
+        restore(raw[:-1], b"error size 12 0\n")
+        restore(raw[:wire.base] + b"!" + raw[wire.base+1:], b"error payload 28 0\n")
+        self.completed = 13
+
+
+    def mutant(self, module, before, after):
+        scratch = self.folder()
+        for path in HERE.glob("*.vva"):
+            shutil.copyfile(path, scratch / path.name)
+        file = scratch / (module + ".vva")
+        text = file.read_text()
+        assert text.count(before) == 1
+        file.write_text(text.replace(before, after))
+        return checked_ir(scratch / "main.vva")
+
+    def stage14(self):
+        source = HERE / "fixtures/settle.vva"
+        subprocess.run([COMPILER, "run", checked_ir(source), "--engine", self.engine],
+                       check=True, timeout=90)
+        bad = self.folder() / "unsettled.vva"
+        bad.write_text(source.read_text().replace("        p.cancel();", "        // abandoned"))
+        trial = subprocess.run([COMPILER, "check", bad], capture_output=True, timeout=90)
+        diagnostic = trial.stdout + trial.stderr
+        assert trial.returncode and b":10:9: E_OBLIGATION cannot drop p" in diagnostic, diagnostic
+        print(self.engine, diagnostic.splitlines()[0].decode(), flush=True)
+        self.results += 2
+
+        src, model = self.pack({"a": b"first", "b": b"share"})
+        src, model = self.edit(src, model, "snapshot old", "create c", "write c 0 70726976")
+        src, model = self.compact(src, model, 8, ["old"])
+        wire = Wire((src / IMAGE).read_bytes(), model)
+
+        def damaged(slot):
+            dest = self.folder()
+            data = bytearray(wire.raw)
+            data[wire.base + BLOCK * slot] = ord("!")
+            (dest / IMAGE).write_bytes(data)
+            return dest
+
+        dest = damaged(1)
+        original = (dest / IMAGE).read_bytes()
+        other, _ = self.edit(src, model, "write b 0 4b")
+        self.request(other, dest, "mend 3 1", b"error sibling 1 0\n")
+        self.request(self.folder(), dest, "mend 3 1", b"error witness 2 0\n")
+        self.request(src, dest, "mend 2 1", b"error stale 3 0\n")
+        self.request(src, dest, "scrub 2", b"partial 3 0 2 8\n")
+        self.request(src, dest, "mend 3 1", b"error scrub-prefix 2 0\n")
+        assert (dest / IMAGE).read_bytes() == original
+        first = self.mutant("mend", "if *number as usize == slot {",
+                            "if *number as usize == slot && changed == 0 {")
+        for slot, path, labels in [(2, "c", ["live"]), (1, "b", ["live", "old"])]:
+            expected = deepcopy(model)
+            expected.edit([])
+            for root in expected.roots.values():
+                for pages in root.pages.values():
+                    pages[:] = [3 if p == slot else p for p in pages]
+            oracle = [model.roots[label].data[slot+1] for label in labels]
+            for version in (self.ir, first):
+                dest = damaged(slot)
+                self.request(src, dest, "scrub 1", b"partial 3 0 1 8\n")
+                previous = self.ir
+                self.ir = version
+                try:
+                    self.request(src, dest, f"mend 3 {slot}", b"ok 4\n")
+                finally:
+                    self.ir = previous
+                reads = [self.invoke(dest, f"at {label} get {path}", None) for label in labels]
+                if version == first and slot == 1:
+                    assert reads != oracle and reads == [b"share", b"!hare"], reads
+                    print(self.engine, "first-only repair", reads, "expected", oracle, flush=True)
+                else:
+                    assert reads == oracle
+                    Wire((dest / IMAGE).read_bytes(), expected)
+                self.results += len(reads)
+                self.request(src, dest, "scrub 8", b"error stale-scrub 3 0\n")
+                self.request(src, dest, "scrub reset", b"reset\n")
+                self.request(src, dest, "scrub 8", b"complete 4 0 8 8\n")
+        self.completed = 14
+
+
+    def stage15(self):
+        subprocess.run([COMPILER, "run", checked_ir(HERE / "fixtures/family.vva"),
+                        "--engine", self.engine], check=True, timeout=90)
+        self.results += 1
+        src, base = self.pack({"a": b"abc"})
+        src, base = self.compact(src, base, 8, [])
+        src, model = self.edit(src, base, "truncate a 2310", "snapshot old",
+                               "write a 256 00", "write a 2309 41")
+        self.invoke(src, "compare old live a 0 0", b"")
+        self.invoke(src, "compare old live a 2309 2", b"error range 2309 0\n")
+        rows = ["1 255 data data same", "256 256 hole data same"]
+        rows += [f"{i*256} 256 hole hole same" for i in range(2, 9)]
+        rows += ["2304 6 hole data different"]
+        self.invoke(src, "compare old live a 1 2309", ("\n".join(rows) + "\n").encode())
+        (src / "reference").write_bytes(model.live.data[1])
+        self.invoke(src, "dense live a", b"equal 2310 7\n")
+        self.invoke(src, "dense old a", b"error dense-page 9 0\n")
+        (src / "reference").write_bytes(b"")
+        self.invoke(src, "dense live a", b"error dense-length 2310 0\n")
+        self.verify_roots(src, model)
+        self.completed = 15
+
+
+    def stage16(self):
+        raw = bytes(range(256)) * 4
+        src, model = self.pack({"a": raw})
+        src, model = self.compact(src, model, 8, [])
+        new, after = self.edit(src, model, "write a 255 0102", "truncate a 768",
+                               "snapshot keep", "write a 600 42")
+        base = (src / IMAGE).read_bytes()
+        target = (new / IMAGE).read_bytes()
+        (src / "next.img").write_bytes(target)
+        wire = Wire(target, after)
+        prefix, pool = target[:wire.base], target[wire.base:]
+        head = struct.pack("<4sIII", b"RUN1", len(base), len(prefix), 2) + base + prefix
+        first = struct.pack("<II", 0, 2) + pool[:512]
+        last = struct.pack("<II", 3, 4) + pool[768:1024]
+        stream = head + first + last
+        self.invoke(src, "delta", stream)
+        runs = src / "runs"
+        runs.write_bytes(stream)
+        result = self.invoke(src, "replay", b"ok 3\n", True)
+        assert (result / IMAGE).read_bytes() == target
+        self.verify_roots(result, after)
+        other, other_model = self.pack({"a": b"!" + raw[1:]})
+        wrong, _ = self.compact(other, other_model, 8, [])
+        shutil.copyfile(runs, wrong / "runs")
+        self.invoke(wrong, "replay", b"error delta-base 4 0\n")
+        for data, error in [(head + first + first, "delta-run 1"),
+                            (stream[:-1], f"short-field {len(stream)-256}"),
+                            (stream+b"x", f"delta-trailing {len(stream)}")]:
+            runs.write_bytes(data)
+            self.invoke(src, "replay", f"error {error} 0\n".encode())
+        self.completed = 16
+
+
+    def stage17(self):
+        import fcntl
+        import time
+        begin, model = self.pack({"a": b"A", "b": b"A"})
+        src, model = self.edit(begin, model, "snapshot pin", "write a 0 42")
+        src, model = self.edit(src, model, "snapshot discard", "write a 0 43")
+        src, model = self.edit(src, model, "snapshot recent", "write a 0 44")
+        self.invoke(src, "relocate 0 pin", b"0 0 1\n1 1 3\n3 2 1\n4 3 1\n")
+        self.invoke(src, "relocate 0 pin pin", b"error pin 1 0\n")
+        self.invoke(src, "relocate 0 unknown", b"error unknown-root 0 0\n")
+        reference, selected = self.compact(src, model, 8, ["pin", "recent"])
+        # Hold a real product reader after opening the old inode and
+        # before reading any bytes. Its saved root will be dropped.
+        original = self.ir
+        self.ir = self.pause_ir("main", ['if words[0] == "batch" {'])
+        gate = self.folder()
+        with (gate / "gate0").open("wb") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            with self.writer(src, gate) as reader:
+                self.ir = original
+                reader.stdin.write(b"at discard get a\n")
+                reader.stdin.close()
+                deadline = time.monotonic() + 120
+                while not (gate / "reached").exists():
+                    assert time.monotonic() < deadline and reader.poll() is None
+                    time.sleep(.02)
+                self.request(begin, src, "update 4 retain 8 0 pin", b"ok 5\n")
+                fcntl.flock(handle, fcntl.LOCK_UN)
+                assert reader.wait(timeout=120) == 0 and reader.stdout.read() == b"B"
+                self.results += 1
+        assert (src / IMAGE).read_bytes() == (reference / IMAGE).read_bytes()
+        self.verify_roots(src, selected)
+        self.invoke(src, "at discard get a", b"error unknown-root 0 0\n")
+        self.completed = 17
+
+
+    def stage18(self):
+        src, model = self.pack({"a": b"same", "b": b"other"})
+        src, model = self.edit(src, model, "snapshot keep", "write b 0 4f")
+        src, model = self.compact(src, model, 8, ["keep"])
+        wire = Wire((src / IMAGE).read_bytes(), model)
+        table = "".join(f"{i} {inode} 0 {refs} {digest(payload.ljust(256, bytes(1)))}\n"
+                        for i, inode, refs, payload in [(0, 1, 2, b"same"),
+                                                        (1, 2, 1, b"other"),
+                                                        (2, 2, 1, b"Other")]).encode()
+        # Conflict crosses the partition. Slot 2 belongs to live/b.
+        alias = self.damage(wire, wire.inodes["keep", 1] + 16, struct.pack("<H", 2))
+        last = self.damage(wire, len(wire.raw)-1, b"!")
+        offset = wire.inodes["keep", 1] + 16
+        for folder, expected in [(src, table), (alias, f"error alias {offset} 0\n".encode()),
+                                 (last, b"error padding 7 0\n")]:
+            self.invoke(folder, "audit serial", expected)
+            for width in (1, 2):
+                self.width = width
+                self.invoke(folder, "audit pair", expected)
+        self.completed = 18
+
+
+    def stage19(self):
+        sparse, initial = self.pack({"a": b"a"}, 3)
+        sparse, model = self.edit(sparse, initial, "write a 81920 42", "truncate a 98303",
+                                  "snapshot first", "write a 98303 43")
+        self.verify_roots(sparse, model)
+        self.invoke(sparse, "edit\ntruncate a 98305", b"error range 98305 2\n")
+        self.invoke(sparse, "scan", b"scan 2 2 2 2 5 3\n")
+        small, short = self.compact(sparse, model, 8, ["first"])
+        self.verify_roots(small, short)
+        self.invoke(sparse, "compact 385", b"error capacity 385 0\n")
+        self.invoke(sparse, "compact 383", b"error capacity 383 0\n")
+        # Each individual file fits v2. Together they require 383 pages.
+        base, state = self.pack({"a": bytes(320*256), "b": bytes(63*256)}, 3)
+        wire = Wire((base / IMAGE).read_bytes(), state)
+        pad = wire.inodes["live", 2] + 16 + 63*2
+        for at, value, reason in [(pad, b"\xff\0", f"map-padding {pad}"),
+                                  (36, 392, "pool 32"), (12, 131073, "size 12")]:
+            bad = self.damage(wire, at, value)
+            for op in ("check", "scan"):
+                self.invoke(bad, op, f"error {reason} 0\n".encode())
+        full, total = self.edit(base, state, "write b 16128 ff")
+        assert len(total.owners()) == 384
+        self.invoke(full, "edit\ncreate c\nwrite c 0 aa", b"error space 384 3\n")
+        self.invoke(full, "get b 16128 1", b"\xff")
+        self.invoke(full, "scan", b"scan 2 1 2 2 384 384\n")
+        self.completed = 19
+
+
+    def stage20(self):
+        initial, before = self.pack({"a": b"a", "b": b"b"})
+        base, state = self.compact(initial, before, 8, [])
+        requests = ["write a 0 41", "write b 0 42"]
+        store = self.folder()
+        shutil.copyfile(base / IMAGE, store / IMAGE)
+        with self.writer(base, store) as first, self.writer(base, store) as second:
+            for p, edit in zip((first, second), requests):
+                p.stdin.write(f"guarded 2\n{edit}\n".encode())
+                p.stdin.close()
+            for p in (first, second):
+                assert p.wait(timeout=120) == 0
+            replies = [first.stdout.read(), second.stdout.read()]
+        assert sorted(replies) == [b"error refresh 3 0\n", b"ok 3\n"]
+        self.results += 2
+        winner = replies.index(b"ok 3\n")
+        state.edit([requests[winner]])
+        self.verify_roots(store, state)
+        inode = (store / "tree.lock").stat().st_ino
+        fresh = self.folder()
+        shutil.copyfile(store / IMAGE, fresh / IMAGE)
+        loser = requests[1 - winner]
+        self.request(base, store, "guarded 2\n" + loser, b"error refresh 3 0\n")
+        self.request(base, store, "guarded 3\n" + loser, b"error base-generation 2 0\n")
+        alternative = self.folder()
+        shutil.copyfile(base / IMAGE, alternative / IMAGE)
+        self.request(base, alternative, "guarded 2\n" + loser, b"ok 3\n")
+        self.request(alternative, store, "guarded 3\n" + loser, b"error refresh 3 0\n")
+        original = self.ir
+        self.ir = self.pause_ir("update", ['io(dest.rename(NEXT, IMAGE)'])
+        try:
+            self.interrupt(fresh, store, "guarded 3\n" + loser, 0)
+        finally:
+            self.ir = original
+        assert (store / IMAGE).read_bytes() == (fresh / IMAGE).read_bytes()
+        self.verify_roots(store, state)
+        self.request(fresh, store, "guarded 3\n" + loser, b"ok 4\n")
+        state.edit([loser])
+        assert (store / "tree.lock").stat().st_ino == inode
+        self.verify_roots(store, state)
+        self.completed = 20
+
+
+    def stage21(self):
+        src, initial = self.pack({"a": b"old", "b": b"common"})
+        src, initial = self.edit(src, initial, "snapshot old")
+        old, prior = self.compact(src, initial, 8, ["old"])
+        new, after = self.edit(old, prior, "write a 0 6e6577")
+        previous = (old / IMAGE).read_bytes()
+        current = (new / IMAGE).read_bytes()
+        wire = Wire(current, after)
+        # The starting name is durable. Unsynced writes can leave separate
+        # metadata and page subsets. A synced file still needs a durable name.
+        def states():
+            # Each phase emits a set of (visible name, optional staged
+            # name) pairs. Deduplicate states reached at multiple barriers.
+            stable = {(previous, None)}
+            pending = {current[:cut] for cut in (0, 17, wire.base, wire.base+257)}
+            # Model independent persistence of the header/roots and pool.
+            pending.add(bytes(wire.base) + current[wire.base:])
+            pending.add(current[:wire.base] + bytes(len(current)-wire.base))
+            pending.update((current[:-1], current))
+            dirty = stable | {(previous, data) for data in pending}
+            # File sync orders every page and root, though the temporary
+            # directory entry itself can still disappear.
+            synced = stable | {(previous, current)}
+            published = {(current, None)}
+            renamed = synced | published
+            phases = [stable, dirty, synced, renamed, published]
+            assert all(body in (None, current) for _, body in synced)
+            assert {image for image, _ in renamed} == {previous, current}
+            assert phases[-1] == {(current, None)}
+            seen = set()
+            for phase in phases:
+                for state in sorted(phase, key=lambda s: (s[0], s[1] is not None, s[1])):
+                    if state not in seen:
+                        seen.add(state)
+                        yield state
+
+        for visible, temporary in states():
+            store = self.folder()
+            (store / IMAGE).write_bytes(visible)
+            if temporary is not None:
+                (store / "tree.next").write_bytes(temporary)
+            expected = prior if visible == previous else after
+            self.request(src, store, "recover", f"current {expected.generation}\n".encode())
+            assert (store / IMAGE).read_bytes() == visible and not (store / "tree.next").exists()
+            self.verify_roots(store, expected)
+
+        # Inject a short write into the actual writer. No rename is allowed.
+        original = self.ir
+        self.ir = self.mutant("update", 'io(file.write_all(bytes), "write")?;',
+                               'io(file.write_all(&bytes[..17]), "write")?;')
+        try:
+            self.request(src, old, "update 3\nwrite a 0 6e6577", b"error staged-bytes 0 0\n")
+        finally:
+            self.ir = original
+        assert (old / "tree.next").read_bytes() == current[:17]
+        self.request(src, old, "recover", b"current 3\n")
+        self.verify_roots(old, prior)
+        # Even a complete staged image cannot replace a missing or bad parent.
+        store = self.folder()
+        (store / "tree.next").write_bytes(current)
+        self.request(src, store, "recover", b"error open-image 2 0\n")
+        (store / IMAGE).write_bytes(previous[:-1])
+        self.request(src, store, "recover", b"error size 12 0\n")
+        assert (store / "tree.next").read_bytes() == current
+        self.completed = 21
+
+
+    def stage22(self):
+        import io
+        import tarfile
+        parent = "p" * 63
+        leaf = "f" * 60
+        path = parent + "/" + leaf
+        body = b"payload\0"
+        src, state = self.pack({parent: None, path: body}, 2)
+        blob = self.invoke(src, "tar live", None)
+        assert blob[512+345:512+408] == parent.encode()
+        with tarfile.open(fileobj=io.BytesIO(blob)) as tar:
+            assert tar.getnames() == [parent, path]
+            assert tar.extractfile(path).read() == body
+        listing = subprocess.run(["tar", "-tf", "-"], input=blob, capture_output=True,
+                                 timeout=10, check=True).stdout.decode().splitlines()
+        assert [p.rstrip("/") for p in listing] == [parent, path]
+        self.results += 2
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            directory = tarfile.TarInfo(parent)
+            directory.type = tarfile.DIRTYPE
+            tar.addfile(directory)
+            member = tarfile.TarInfo(path)
+            member.size = len(body)
+            tar.addfile(member, io.BytesIO(body))
+        source = self.folder()
+        archive = source / "tree.tar"
+        archive.write_bytes(data.getvalue())
+        result = self.invoke(source, "untar", b"ok 1\n", True)
+        self.verify_roots(result, state)
+        archive.write_bytes(blob[:1026])
+        self.invoke(source, "untar", b"error tar-short 1024 0\n")
+        bad = bytearray(blob)
+        bad[857:860] = b"../"
+        bad[660:668] = b" " * 8
+        bad[660:668] = f"{sum(bad[512:1024]):06o}\0 ".encode()
+        archive.write_bytes(bad)
+        self.invoke(source, "untar", b"error path 1 0\n")
+        self.completed = 22
+
+
+    def stage23(self):
+        # Reuse this very run's four real exports, never regenerated bytes.
+        all_roots, model, archives, exports = self.peer_history
+        for i, label in enumerate(("rev0", "rev1", "rev2", "live")):
+            (exports / f"rev{i}").write_bytes(archives[label])
+        early = self.invoke(exports, "history 3", b"ok 3\n", True)
+        prior = deepcopy(model)
+        prior.generation = 3
+        prior.roots["live"] = prior.roots.pop("rev2")
+        parent, base = self.compact(early, prior, 8, ["rev0", "rev1"])
+        target, final = self.compact(all_roots, model, 8, ["rev0", "rev1", "rev2"])
+        shutil.copyfile(target / IMAGE, parent / "next.img")
+        stream = self.invoke(parent, "delta", None)
+        assert stream.startswith(b"RUN1")
+        (parent / "runs").write_bytes(stream)
+        store = self.folder()
+        shutil.copyfile(parent / IMAGE, store / IMAGE)
+        self.request(parent, store, "fetch 113", f"partial 113 {len(stream)}\n".encode())
+        cursor = store / "transfer.pos"
+        assert cursor.read_bytes() == stream[:113]
+        original = self.ir
+        self.ir = self.pause_ir("transfer", ["io(dest.rename(NEXT, CURSOR)"])
+        try:
+            self.interrupt(parent, store, "fetch 331", 0)
+        finally:
+            self.ir = original
+        assert cursor.read_bytes() == stream[:113]
+        self.verify_roots(store, base)
+        cursor.write_bytes(b"!" + stream[1:113])
+        self.request(parent, store, "fetch 331", b"error transfer-prefix 0 0\n")
+        cursor.write_bytes(stream[:113])
+        self.request(parent, store, "fetch 331", f"partial 444 {len(stream)}\n".encode())
+        self.request(parent, store, "fetch 65536", b"ok 5\n")
+        assert (store / IMAGE).read_bytes() == (target / IMAGE).read_bytes()
+        assert not cursor.exists()
+        self.verify_roots(store, final)
+        for label, archive in archives.items():
+            self.invoke(store, f"tree {label}", archive)
+            missing = "d/y" if label in ("rev0", "rev1") else "d/x"
+            self.invoke(store, f"at {label} get {missing}", b"error missing 2 0\n")
+        self.request(parent, store, "fetch 1", b"error delta-base 4 0\n")
+        self.completed = 23
+
+
+    def stage24(self):
+        src, start = self.pack({"a": b"same", "b": b"same"})
+        src, start = self.compact(src, start, 16, [])
+        store, prior = self.edit(src, start, "snapshot pin", "write b 0 42",
+                                 "snapshot drop", "truncate a 821")
+        target, final = self.compact(store, prior, 8, ["pin"])
+        self.request(src, store, "shrink 1 16 pin", b"error shrink 16 0\n")
+        self.request(src, store, "shrink 1 8 pin", b"partial 1 8\n")
+        pos = store / "transfer.pos"
+        raw = (store / IMAGE).read_bytes()
+        output = (target / IMAGE).read_bytes()
+        wire = Wire(output, final)
+        first = b"SHR1" + raw + output[:wire.base+256]
+        assert pos.read_bytes() == first
+        self.request(src, store, "shrink 1 8 drop", b"error transfer-prefix 4096 0\n")
+        original = self.ir
+        self.ir = self.pause_ir("transfer", ["io(dest.rename(NEXT, CURSOR)"])
+        try:
+            self.interrupt(src, store, "shrink 3 8 pin", 0)
+        finally:
+            self.ir = original
+        assert pos.read_bytes() == first
+        self.verify_roots(store, prior)
+        self.request(src, store, "shrink 3 8 pin", b"partial 4 8\n")
+        self.request(src, store, "shrink 4 8 pin", b"ok 4\n")
+        assert not pos.exists() and (store / IMAGE).read_bytes() == output
+        self.verify_roots(store, final)
+        self.completed = 24
+
+
+    def stage25(self):
+        src, model = self.pack({"a": b"a", "b": b"b"})
+        src, model = self.compact(src, model, 8, [])
+        previous = []
+        for i in range(6):
+            path = "ab"[i % 2]
+            edits = ["snapshot pin", f"write {path} 0 {65+i:02x}"]
+            if i:
+                edits.insert(0, "drop pin")
+            src, model = self.edit(src, model, *edits)
+            self.verify_roots(src, model)
+            free = sorted(set(range(8)) - model.owners().keys())
+            self.invoke(src, "available 5", struct.pack("<5H", *free))
+            self.invoke(src, "available 6", b"error space 8 0\n")
+            previous.append(model.live.pages[model.live.paths[path]][0])
+        assert previous == [2, 0, 1, 2, 0, 1], previous
+        self.invoke(src, "available 9", b"error slot-count 9 0\n")
+        self.completed = 25
+
+
+    def stage26(self):
+        body = b"".join(bytes([i+1]) * BLOCK for i in range(8))
+        src, model = self.pack({"a": body})
+        src, model = self.edit(src, model, "snapshot saved")
+        sibling, model = self.compact(src, model, 8, ["saved"])
+        wire = Wire((sibling / IMAGE).read_bytes(), model)
+        store = self.damage(wire, len(wire.raw)-1, b"!", False)
+        original = (store / IMAGE).read_bytes()
+        wrong = self.damage(wire, wire.base, b"?")
+        self.request(wrong, store, "mend 3 7", b"error sibling 7 0\n")
+        broken = self.damage(wire, wire.base, b"?", False)
+        self.request(broken, store, "mend 3 7", b"error payload 28 0\n")
+        self.request(sibling, store, "scrub 7", b"partial 3 0 7 8\n")
+        with (store / IMAGE).open("rb") as pinned:
+            self.request(sibling, store, "mend 3 7", b"ok 4\n")
+            assert pinned.read() == original
+        model.edit([])
+        self.verify_roots(store, model)
+        self.invoke(store, "compare live saved a 1792 256", b"1792 256 data data same\n")
+        self.invoke(store, "available 1", b"error space 8 0\n")
+        self.completed = 26
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 13), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 27), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

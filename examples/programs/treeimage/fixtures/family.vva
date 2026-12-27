@@ -1,0 +1,12 @@
+trait Family { type Extent; fn extent(&self) -> Self::Extent; }
+struct Dense<'a> { bytes: &'a [u8] }
+impl<'a> Family for Dense<'a> {
+    type Extent = &'a [u8];
+    fn extent(&self) -> &'a [u8] { self.bytes }
+}
+fn project<F: Family>(f: &F) -> Vec<F::Extent> { (0..1usize).map(|_| f.extent()).collect() }
+fn test(bytes: &[u8]) {
+    let family = Dense { bytes }; let pages = project(&family);
+    assert_eq!(pages[0][0], 97u8);
+}
+fn main() { test(b"abc"); }
