@@ -17,8 +17,8 @@ transfers the suffix, materializes an offline tree and audits the copy.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 16
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 16
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 17
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 17
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -103,8 +103,13 @@ exercise widths 1 and 2 without measuring actual overlap.
 
 ### Two parents
 
-`merge DEST TIP ID SOURCE TIP` chooses the highest numbered shared ancestor
-following both parent edges of earlier merges. It accepts equal changes,
+`merge DEST TIP ID SOURCE TIP` requires one best common ancestor
+following both parent edges of earlier merges. Use `bases A B` with two
+revision numbers for `bases COUNT` and all best revision IDs in increasing
+order, one per line. [Ancestry](ancestry.vva) excludes every common
+ancestor reachable from another common ancestor. A criss-cross with
+more than one best base gives `error ambiguous COUNT` before any merge
+or resolution, including replay of an older arbitrary tie break. It accepts equal changes,
 one-sided changes and nonoverlapping line regions. The bounded diff fallback
 can conservatively report an overlap. Structural path collisions fail validation.
 A clean merge creates a revision even if its first-parent patch is empty.
@@ -333,7 +338,7 @@ a functioning filesystem. They make no prediction about power loss.
   history only after comparing metadata and every referenced body under
   lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–16 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–17 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte

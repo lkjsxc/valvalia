@@ -1322,10 +1322,50 @@ class Test:
         assert walk(self.store) == model.storage()
 
 
+    def stage17(self):
+        from git_fixture import git
+        repo = self.root / "dag"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        empty = git(repo, "mktree").strip().decode()
+        parents = [(), (0,), (0,), (1, 2), (2, 1), (3,)]
+        commits = []
+        closure = []
+        for i, edges in enumerate(parents):
+            args = [arg for parent in edges for arg in ("-p", commits[parent])]
+            oid = git(repo, "-c", "user.name=fixture", "-c", "user.email=test@example.invalid",
+                      "commit-tree", empty, *args, "-m", str(i)).decode().strip()
+            commits.append(oid)
+            closure.append({i}.union(*(closure[p] for p in edges)))
+
+        model = Oracle(self, {})
+        model.fork("f", "side")
+        model.change("a", "main", {"a": b""}, record("create", "a"))
+        model.change("b", "side", {"b": b""}, record("create", "b"))
+        model.fork("pin", "saved")
+        both = {"a": b"", "b": b""}
+        model.derived("l", "main", b"merge main 1 l side 2\n", both, record("create", "b"), 2)
+        model.derived("r", "side", b"merge side 2 r saved 1\n", both, record("create", "a"), 1)
+        model.change("more", "main", both | {"c": b""}, record("create", "c"))
+        model.reopened()
+        for a in range(len(parents)):
+            for b in range(a + 1):
+                shared = closure[a] & closure[b]
+                best = sorted(x for x in shared if not any(x in closure[y] for y in shared - {x}))
+                answer = git(repo, "merge-base", "--all", commits[a], commits[b]).decode()
+                assert best == sorted(commits.index(oid) for oid in answer.splitlines())
+                result = f"bases {len(best)}\n" + "".join(f"{i}\n" for i in best)
+                self.expect(f"bases {a} {b}\n".encode(), result.encode())
+        before = walk(self.store)
+        self.expect(b"merge main 5 ambiguous side 4\n", b"error ambiguous 2\n")
+        self.expect(b"begin side 4 choose main 5\n", b"error ambiguous 2\n")
+        assert before == walk(self.store)
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 17), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 18), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")

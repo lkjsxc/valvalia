@@ -69,3 +69,5 @@ printf 'indexed 3\n' | run_stack imported | cmp - "$work/picked"
 
 printf 'audit topic 6 note\n' | run_stack imported > "$work/one"
 grep -qx 'missing note 4' "$work/one"
+printf 'bases 5 1\n' | run_stack imported > "$work/bases"
+printf 'bases 1\n1\n' | cmp - "$work/bases"
