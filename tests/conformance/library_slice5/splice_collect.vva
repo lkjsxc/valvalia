@@ -1,0 +1,23 @@
+// expect: value 42
+// witness: {}
+// A collection that drops its input early sees what the replacement of the splice did.
+use std::cell::Cell;
+use std::rc::Rc;
+struct Early(usize);
+impl FromIterator<Rc<Cell<usize>>> for Early {
+    fn from_iter<I: IntoIterator<Item = Rc<Cell<usize>>>>(rows: I) -> Self {
+        let mut rows = rows.into_iter();
+        let first = rows.next().unwrap();
+        drop(rows);
+        Early(first.get())
+    }
+}
+pub fn probe() -> usize {
+    let signal = Rc::new(Cell::new(0usize));
+    let mut row = vec![Rc::clone(&signal)];
+    let early: Early = row.splice(.., std::iter::once_with(|| { signal.set(7); Rc::clone(&signal) })).collect();
+    // A stored replacement lends nothing to the removed views.
+    let text = String::from("ab");
+    let removed: Vec<&str> = { let mut words = vec!["x", text.as_str()]; words.splice(1.., ["q"]).collect() };
+    early.0 * 5 + signal.get() * row.len() + removed[0].len() - 2 * removed.len()
+}

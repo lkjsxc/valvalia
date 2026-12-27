@@ -1,0 +1,44 @@
+// expect: value 42
+// witness: {}
+// nth_back past the end still asks an own source as often as Rust does, and a source
+// that goes on after None gives the same items.
+struct Empty { asked: usize }
+impl Iterator for Empty {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> { self.asked += 1; None }
+    fn size_hint(&self) -> (usize, Option<usize>) { (0, Some(0)) }
+}
+impl DoubleEndedIterator for Empty { fn next_back(&mut self) -> Option<usize> { self.asked += 1; None } }
+impl ExactSizeIterator for Empty { fn len(&self) -> usize { 0 } }
+struct Pages { page: usize, low: usize, high: usize }
+impl Pages {
+    fn pull(&mut self, back: bool) -> Option<usize> {
+        if self.low == self.high {
+            if self.page < 3 { self.page += 1; self.low = 0; self.high = if self.page == 2 { 1 } else { 2 }; }
+            return None;
+        }
+        let place = if back { self.high -= 1; self.high } else { self.low += 1; self.low - 1 };
+        Some(self.page * 2 + place + 1)
+    }
+}
+impl Iterator for Pages {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> { self.pull(false) }
+    fn size_hint(&self) -> (usize, Option<usize>) { (self.high - self.low, Some(self.high - self.low)) }
+}
+impl DoubleEndedIterator for Pages { fn next_back(&mut self) -> Option<usize> { self.pull(true) } }
+impl ExactSizeIterator for Pages { fn len(&self) -> usize { self.high - self.low } }
+pub fn probe() -> usize {
+    let mut empty = Empty { asked: 0 };
+    let _ = empty.by_ref().step_by(2).nth_back(1);
+    let _ = empty.by_ref().take(3).nth_back(1);
+    let _ = empty.by_ref().skip(1).nth_back(1);
+    let asked = empty.asked;
+    let mut pages = Pages { page: 0, low: 0, high: 0 }.step_by(2);
+    let first = pages.nth_back(1).unwrap_or(0);
+    let second = pages.next_back().unwrap_or(0);
+    let third = pages.next().unwrap_or(0);
+    let fourth = pages.next_back().unwrap_or(0);
+    // 2 calls, and the items 0, 3, 0, 0
+    if asked == 2 && first * 1000 + second * 100 + third * 10 + fourth == 300 { 42 } else { asked }
+}
