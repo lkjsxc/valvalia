@@ -1,0 +1,17 @@
+// expect: value 422403
+// References exchange their fields in a loop, or are made in either order in each turn.
+struct P { l: i64, r: i64, m: i64 }
+fn loop_swap(p:&mut P,f:bool)->i64{ let (mut s,mut t)=if f {(&mut p.l,&mut p.r)} else {(&mut p.r,&mut p.l)}; let mut i=0; while i<5 { *s+=*t; *t+=1; let u=s; s=t; t=u; i+=1; } *s-=*t; *t }
+fn in_loop(p:&mut P,f:bool)->i64{ let mut i=0; let mut z=0; while i<4 { let (s,t)=if f==(i%2==0) {(&mut p.l,&mut p.r)} else {(&mut p.r,&mut p.l)}; *t+=*s; *s+=1; z+=*t; i+=1; } z }
+fn run<F: Fn(&mut P, bool) -> i64>(go: F) -> i64 {
+    let mut p = P { l: 1, r: 20, m: 300 };
+    let x = go(&mut p, true);
+    let y = go(&mut p, false);
+    x * 7 + y * 3 + p.l + p.r * 10 + p.m * 100
+}
+pub fn probe() -> i64 {
+    let mut z = 0i64;
+    z = (z * 31 + run(loop_swap)) % 1000003;
+    z = (z * 31 + run(in_loop)) % 1000003;
+    z
+}

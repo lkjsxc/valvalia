@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// The caller uses a field while a returned reference lives.
+struct P{l:i64,r:i64,m:i64}
+struct T{v:Vec<i64>,n:i64}
+struct G{a:T,b:T,k:i64}
+fn both(p:&mut P,f:bool)->(&mut i64,&mut i64){ if f {(&mut p.r,&mut p.l)} else {(&mut p.l,&mut p.r)} }
+pub fn probe()->i64{ let mut p=P{l:1,r:2,m:3}; let (a,b)=both(&mut p,true); *a+=6; p.l+=1; *b+=80; p.l }

@@ -1,0 +1,8 @@
+// expect: value 15019
+// The exchanged fields are structs with a Vec; methods and iteration run through both references.
+struct P{l:i64,r:i64,m:i64}
+struct T{v:Vec<i64>,n:i64}
+struct G{a:T,b:T,k:i64}
+impl T{fn take(&mut self)->i64{ self.n-=1; self.v.pop().unwrap_or(0) }}
+fn go(g:&mut G,f:bool)->i64{ let (s,t)=if f {(&mut g.a,&mut g.b)} else {(&mut g.b,&mut g.a)}; let x=s.take(); t.v.push(x); t.n+=1; for y in t.v.iter_mut() { *y+=s.n; } g.k+=x; s.v.len() as i64*10+t.v[0] }
+pub fn probe()->i64{ let mut g=G{a:T{v:vec![1,2,3],n:3},b:T{v:vec![7],n:1},k:0}; let a=go(&mut g,true); let b=go(&mut g,false); let c=go(&mut g,true); a*31+b*7+c+g.k*1000+g.a.v.iter().sum::<i64>() }

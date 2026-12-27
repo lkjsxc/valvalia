@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// rustc accepts this: a field in one arm and the struct around it in the other are not divided.
+struct P{l:i64,r:i64,m:i64}
+struct T{v:Vec<i64>,n:i64}
+struct G{a:T,b:T,k:i64}
+struct Q{a:P,b:P}
+fn go(g:&mut Q,f:bool)->i64{ let (s,t)=if f {(&mut g.a.l,&mut g.b)} else {(&mut g.b.l,&mut g.a)}; *s+=t.r; t.l+=1; t.r+=*s; *s }
+pub fn probe()->i64{ let mut g=Q{a:P{l:1,r:2,m:3},b:P{l:10,r:20,m:30}}; go(&mut g,true)*100+go(&mut g,false) }

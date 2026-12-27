@@ -1,0 +1,7 @@
+// expect: reject E_BORROW
+// A variable behind a stored reference is written while the exchanged holders live.
+struct P{l:i64,r:i64,m:i64}
+struct T{v:Vec<i64>,n:i64}
+struct G{a:T,b:T,k:i64}
+struct S<'a>{v:&'a mut i64,n:i64}
+pub fn probe()->i64{ let mut x=5; let mut y=6; let f=x>2; let mut c=S{v:&mut x,n:1}; let mut d=S{v:&mut y,n:2}; let (a,b)=if f{(&mut c,&mut d)}else{(&mut d,&mut c)}; a.n+=b.n; x+=1; *a.v+=1; *b.v+=1; x*1000+y }

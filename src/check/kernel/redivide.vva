@@ -10,6 +10,10 @@
 //! holder that lent them. A name that stays differs from a new one first in the
 //! site, or is the bound itself, so the two overlap.
 //!
+//! A whole place is divided in the same way where two holders exchanged it: after
+//! `if f { (&mut p.l, &mut p.r) } else { (&mut p.r, &mut p.l) }` each reference
+//! has one side of `p.l` and one of `p.r`, and no state has both sides of either.
+//!
 //! This runs only where the join would make two holders overlap that neither
 //! state lets overlap, and only if it makes no other pair overlap.
 use super::*;
@@ -83,6 +87,36 @@ fn divided_roots(roots: &mut BTreeSet<Root>, loan: &Loan) {
         if !name.partitions.is_empty() { roots.insert(name.origin.root.clone()); }
     }
 }
+/// The roots of places that one holder has in `left` and another one in `right`. A
+/// holder with the same sources in both states already meets there what it would
+/// meet after the join.
+fn exchanged(left: &State, right: &State) -> BTreeSet<Root> {
+    let mut before: BTreeMap<Origin, Vec<(Place, bool)>> = BTreeMap::new();
+    let mut roots: BTreeSet<Root> = BTreeSet::new();
+    for loan in left.loans.values.values() {
+        if unchanged(loan, right) { continue; }
+        for source in &loan.sources {
+            get_or_default(&mut before, source.origin.clone()).push((loan.holder.clone(), loan.mutable));
+        }
+    }
+    if before.is_empty() { return roots; }
+    for loan in right.loans.values.values() {
+        if unchanged(loan, left) { continue; }
+        for source in &loan.sources {
+            let Some(holders) = before.get(&source.origin) else { continue; };
+            if holders.iter().any(|(holder, mutable)| holder != &loan.holder && (*mutable || loan.mutable)) {
+                roots.insert(source.origin.root.clone());
+            }
+        }
+    }
+    roots
+}
+fn unchanged(loan: &Loan, other: &State) -> bool {
+    match other.loans.get(&loan.holder) {
+        Some(peer) => peer.sources == loan.sources && loan_active(other, peer),
+        None => false,
+    }
+}
 /// The retained loans of a state as members. They have no holder and no links.
 fn retained(state: &State) -> Vec<(scoped::EffectId, Loan)> {
     let mut result = Vec::new();
@@ -93,8 +127,8 @@ fn retained(state: &State) -> Vec<(scoped::EffectId, Loan)> {
     }
     result
 }
-fn members(left: &State, right: &State) -> Vec<Member> {
-    let mut roots: BTreeSet<Root> = BTreeSet::new();
+fn members(left: &State, right: &State, exchanged: &BTreeSet<Root>) -> Vec<Member> {
+    let mut roots: BTreeSet<Root> = exchanged.clone();
     let mut result: Vec<Member> = Vec::new();
     let contents = slots::pairs(left, right);
     let effects = [retained(left), retained(right)];
@@ -362,7 +396,12 @@ fn named(name: &SourceBound, site: usize) -> bool {
 }
 fn rename(sources: &mut Vec<SourceBound>, bound: &Bound, part: &SourceBound) {
     for index in 0..sources.len() {
-        if bound.above(&sources[index]) { sources[index] = part.clone(); }
+        if bound.above(&sources[index]) {
+            // An exact place stays one: what is stored in it is found by its path.
+            let exact = sources[index].exact;
+            sources[index] = part.clone();
+            sources[index].exact = exact;
+        }
     }
     normalize_sources(sources);
 }
@@ -415,10 +454,12 @@ fn apply(state: &mut State, all: &[Member], group: &[Option<usize>], bound: &Bou
 pub(super) fn join(left: &mut State, right: &mut State, site: usize) -> (Vec<SourceBound>, bool) {
     let mut minted: Vec<SourceBound> = Vec::new();
     let mut changed = false;
-    if !left.reachable || !right.reachable || !any_divided(left) && !any_divided(right) { return (minted, changed); }
+    if !left.reachable || !right.reachable { return (minted, changed); }
+    let swapped = exchanged(left, right);
+    if swapped.is_empty() && !any_divided(left) && !any_divided(right) { return (minted, changed); }
     let mut tried: Vec<(Key, Key, Origin, usize)> = Vec::new();
     loop {
-        let all = members(left, right);
+        let all = members(left, right, &swapped);
         let mut found: Option<(usize, usize, Bound)> = None;
         for second in 0..all.len() {
             for first in 0..second {
