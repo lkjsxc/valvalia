@@ -13,8 +13,8 @@ it, transfers the history and compares both results after reopening.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 5
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 5
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 6
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 6
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -172,6 +172,16 @@ remove or replace the lock. A single nonblocking attempt returns
 `error busy 0` on contention. Retry the same request after the writer exits.
 Even rejected initialization can leave the empty lock file.
 
+[Recovery checks](recovery.py) instrument only a scratch copy. A marker
+signals the parent before the fixture writer waits on a second locked
+file. Kill that process group after creation, write, file sync, rename,
+directory sync or just before returning. Reopen with the ordinary binary,
+check the entire old or new bundle and retry the ID twice. Only `history`
+is authoritative. A directory named `next` forces a real pre-rename failure.
+A separate injected sync failure after rename returns `error uncertain 5`
+even though the edit is visible. These cuts test process interruption on
+a functioning filesystem. They make no prediction about power loss.
+
 ## Bounds and evidence
 
 - At most 32 files and 65,536 file bytes per tree, including duplicate
@@ -186,9 +196,10 @@ Even rejected initialization can leave the empty lock file.
   inverse frames allow 200,000 bytes apiece.
 - At most 64 revisions including init, eight branches including main and
   70 actions. The file limit is 32 MiB and the input limit adds 512 bytes.
-  Reopening replays the whole history. Heap needs include temporary
+  Cold opens replay the whole history. Stream reads can reuse a checked
+  history only after comparing the entire file under lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–5 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–6 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte

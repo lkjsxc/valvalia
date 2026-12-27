@@ -74,7 +74,24 @@ fn update(guard: &lock::Held, store: &mut Directory, history: &mut revision::His
     Ok(history.actions.last().unwrap().reply.clone())
 }
 
-fn serve(source: &mut ReadDirectory, store: &mut Directory, request: &[u8])
+// Cache only a successful read. Match the entire committed image while
+// holding the lock before using it, and forget it before any update.
+struct Cache {
+    bytes: Vec<u8>,
+    history: revision::History,
+}
+
+fn reopen(store: &mut Directory, bytes: &[u8], cache: &mut Option<Cache>)
+    -> Result<revision::History, Fault> {
+    if let Some(saved) = cache.take() {
+        if saved.bytes.as_slice() == bytes {
+            return Ok(saved.history);
+        }
+    }
+    replay::decode(bytes)
+}
+
+fn serve(cache: &mut Option<Cache>, source: &mut ReadDirectory, store: &mut Directory, request: &[u8])
     -> Result<Vec<u8>, Fault> {
     let mut pos = 0usize;
     let words = wire::fields(request, &mut pos)?;
@@ -90,7 +107,7 @@ fn serve(source: &mut ReadDirectory, store: &mut Directory, request: &[u8])
         Some(data) => data,
         None => return Err(at("missing", 0)),
     };
-    let mut history = replay::decode(&bytes)?;
+    let mut history = reopen(store, &bytes, cache)?;
     if words.len() == 1 && words[0] == "preview" {
         return update(&guard, store, &mut history, &request[pos..], true);
     }
@@ -100,12 +117,15 @@ fn serve(source: &mut ReadDirectory, store: &mut Directory, request: &[u8])
     if pos != request.len() {
         return Err(at("tail", pos));
     }
-    query::answer(&history, &words)
+    let reply = query::answer(&history, &words)?;
+    *cache = Some(Cache { bytes, history });
+    Ok(reply)
 }
 
 pub fn main(mut source: ReadDirectory, mut store: Directory, mut input: Stdin, mut out: Stdout) {
+    let mut cache = None;
     let reply = match read(&mut input) {
-        Ok(request) => serve(&mut source, &mut store, &request),
+        Ok(request) => serve(&mut cache, &mut source, &mut store, &request),
         Err(e) => Err(e),
     };
     match reply {
@@ -115,7 +135,7 @@ pub fn main(mut source: ReadDirectory, mut store: Directory, mut input: Stdin, m
 }
 
 // An optional framed stream amortizes process startup. Each frame reacquires
-// the lock and reopens history. No cache or session state crosses requests.
+// the lock and reopens history. Only exact images can reuse a prior replay.
 fn frame(input: &mut Stdin) -> Result<Option<Vec<u8>>, Fault> {
     let mut header = [0u8; 4];
     let mut used = 0usize;
@@ -144,6 +164,7 @@ fn frame(input: &mut Stdin) -> Result<Option<Vec<u8>>, Fault> {
 }
 
 pub fn stream(mut source: ReadDirectory, mut store: Directory, mut input: Stdin, mut out: Stdout) {
+    let mut cache = None;
     loop {
         let request = match frame(&mut input) {
             Ok(Some(bytes)) => bytes,
@@ -155,7 +176,7 @@ pub fn stream(mut source: ReadDirectory, mut store: Directory, mut input: Stdin,
                 return;
             }
         };
-        let reply = match serve(&mut source, &mut store, &request) {
+        let reply = match serve(&mut cache, &mut source, &mut store, &request) {
             Ok(data) => data,
             Err(e) => format!("error {} {}\n", e.operation, e.position).into_bytes(),
         };

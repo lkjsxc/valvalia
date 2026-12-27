@@ -642,10 +642,52 @@ class Test:
         assert before == walk(self.store) and inode == lock.stat().st_ino
 
 
+    def stage6(self):
+        import recovery
+        original = self.ir
+        probe = recovery.instrument(HERE, self.root / "cuts", emit)
+        patch = record("splice", "a", b"bc", b"Q", 1)
+        request = b"commit main 0 once\n" + patch
+        for name in [*recovery.BARRIERS, "failure"]:
+            model = Oracle(self)
+            old = model.bundle()
+            model.actions["once"] = request, b"written 1\n"
+            model.trees.append(model.trees[0] | {"a": b"aQde"})
+            model.parents.append(0)
+            model.descriptions.append(b"1 0 commit 0\n")
+            model.branches["main"] = 1
+            self.ir = probe
+            if name == "failure":
+                marker = self.store / name
+                marker.touch()
+                assert self.once(request) == b"error uncertain 5\n"
+                marker.unlink()
+            else:
+                recovery.interrupt(self, name, request)
+            self.ir = original
+            early = name in ("created", "written", "synced")
+            self.expect(b"bundle\n", old if early else model.bundle())
+            self.expect(request, b"written 1\n")
+            before = walk(self.store)
+            assert "next" not in before
+            self.expect(request, b"written 1\n")
+            self.expect(b"inverse 1\n", record("splice", "a", b"Q", b"bc", 1))
+            self.expect(b"bundle\n", model.bundle())
+            self.expect(b"snapshots\n", model.snapshots())
+            assert before == walk(self.store)
+        # A real error before rename leaves no receipt.
+        self.fixture()
+        (self.store / "next").mkdir()
+        before = walk(self.store)
+        self.expect(request, b"error cleanup 21\n")
+        assert before == walk(self.store) and (self.store / "next").is_dir()
+        self.expect(b"receipt once\n", b"error action 0\n")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 6), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 7), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")
