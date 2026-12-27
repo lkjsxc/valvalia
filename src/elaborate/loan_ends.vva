@@ -871,6 +871,7 @@ impl Builder<'_, '_> {
             // can only matter after the program gives it another value or moves
             // it to another name, which one arm of an `if` can do alone.
             if self.capture_locals.contains(&local) || !assigned.at(local) { continue; }
+            if crate::resolve::iteration::listed_view(&self.function.locals[local].name) { continue; }
             let ty = self.ty(local);
             let seen = known.get(&ty).copied();
             let kind = match seen {

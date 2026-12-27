@@ -36,6 +36,14 @@ impl Helpers {
     }
 }
 
+const VIEW: &str = "view";
+/// Whether a local holds one element of a loop over a written list of `&mut`.
+/// In Rust an array iterator holds them all, and its drop on every way out of
+/// the loop is a use. So such a local lasts until its scope drops it.
+pub fn listed_view(name: &str) -> bool {
+    name.starts_with("$for:") && name.contains(&format!(":{VIEW}"))
+}
+
 /// The authored parts of a collection loop after expansion.
 pub struct CollectionLoop {
     pub iterable: ExprId,
@@ -205,6 +213,45 @@ impl Expansion<'_> {
             },
         ])
     }
+    /// `for PATTERN in [&mut a, &mut b]`: one local per element, in order, then a
+    /// counted loop that lends each round one of them again. No array holds the
+    /// references, so the ordinary borrow rules keep the elements apart.
+    fn listed(&mut self, id: ExprId, pattern: PatternId, elements: Vec<ExprId>, body: BlockId,
+        label: Option<String>) -> Expr {
+        let mut statements: Vec<Stmt> = Vec::new();
+        let span = self.span;
+        for index in 0usize..elements.len() {
+            let binding = self.binding(&format!("$for:{id}:{VIEW}{index}"), false);
+            statements.push(Stmt::Let { pattern: binding, ty: None, value: Some(elements[index]), span });
+        }
+        let round_name = format!("$for:{id}:round");
+        let mut arms: Vec<Arm> = Vec::new();
+        for index in 0usize..elements.len() {
+            let pattern = if index + 1usize == elements.len() { self.pattern(Pattern::Wild) } else {
+                let number = self.expression(Expr::Int(index.to_string()));
+                self.pattern(Pattern::Literal(number))
+            };
+            let view = self.local(&format!("$for:{id}:{VIEW}{index}"));
+            let place = self.expression(Expr::Unary { op: "*".to_string(), value: view });
+            let value = self.expression(Expr::Borrow { mutable: true, value: place });
+            arms.push(Arm { pattern, guard: None, value, span });
+        }
+        let round = self.local(&round_name);
+        let item = self.expression(Expr::Match { value: round, arms });
+        let item_name = format!("$for:{id}:item");
+        let binding = self.binding(&item_name, true);
+        let inner = self.item_body(&item_name, pattern, body);
+        self.program.blocks[inner].statements.insert(0usize,
+            Stmt::Let { pattern: binding, ty: None, value: Some(item), span });
+        let start = self.expression(Expr::Int("0".to_string()));
+        let end = self.expression(Expr::Int(elements.len().to_string()));
+        let iterator = self.expression(Expr::Range { start: Some(start), end: Some(end), inclusive: false });
+        let pattern = self.binding(&round_name, false);
+        let mut repeated = self.expression(Expr::For { pattern, iterator, body: inner });
+        if let Some(label) = label { repeated = self.expression(Expr::Labeled { label, value: repeated }); }
+        statements.push(Stmt::Expr { value: repeated, semicolon: true });
+        Expr::Block(self.block(statements))
+    }
     fn collection(
         &mut self,
         id: ExprId,
@@ -281,6 +328,14 @@ impl Expansion<'_> {
     }
 }
 
+/// The elements of an array literal that writes `&mut` before one of them.
+fn mutable_views(program: &Program, iterable: ExprId) -> Option<Vec<ExprId>> {
+    let Expr::Array(elements) = &program.exprs[iterable].kind else { return None; };
+    if elements.iter().any(|element| matches!(program.exprs[*element].kind, Expr::Borrow { mutable: true, .. })) {
+        Some(elements.clone())
+    } else { None }
+}
+
 /// `for x in IntoIterator::into_iter(value)` is `for x in value`: the loop itself
 /// converts its operand by that method, and converting an iterator again gives
 /// the same iterator. A map lends its entries only to a loop that sees the map.
@@ -327,7 +382,7 @@ pub(super) fn expand(program: &mut Program, resolver: &Resolver<'_>) -> Result<(
     for id in 0usize..program.exprs.len() {
         if let Expr::Labeled { value, .. } = &program.exprs[id].kind { labels.insert(*value, id); }
     }
-    // Appended source nodes contain no collection-for. Original ids and spans
+    // Appended source nodes contain no collection-for, only counted ones. Original ids and spans
     // remain stable for diagnostics, imports, and definition evidence.
     for id in 0..program.exprs.len() {
         let node = program.exprs[id].clone();
@@ -342,6 +397,7 @@ pub(super) fn expand(program: &mut Program, resolver: &Resolver<'_>) -> Result<(
         let iterator = converted(program, resolver, iterator)?;
         program.for_patterns.insert(body, pattern);
         let range = matches!(program.exprs[iterator].kind, Expr::Range { .. });
+        let listed = mutable_views(program, iterator);
         let mut expansion = Expansion {
             program,
             scope: node.scope,
@@ -359,7 +415,7 @@ pub(super) fn expand(program: &mut Program, resolver: &Resolver<'_>) -> Result<(
                 body,
             }
         } else {
-            if helpers.is_none() {
+            if listed.is_none() && helpers.is_none() {
                 helpers = Some(Helpers::new(resolver, node.span)?);
             }
             let mut label = None;
@@ -371,7 +427,10 @@ pub(super) fn expand(program: &mut Program, resolver: &Resolver<'_>) -> Result<(
                 expansion.program.blocks[whole].tail = Some(id);
                 expansion.program.exprs[owner].kind = Expr::Block(whole);
             }
-            expansion.collection(id, pattern, iterator, body, label, helpers.as_ref().unwrap())
+            match listed {
+                Some(elements) => expansion.listed(id, pattern, elements, body, label),
+                None => expansion.collection(id, pattern, iterator, body, label, helpers.as_ref().unwrap()),
+            }
         };
         expansion.program.exprs[id].kind = kind;
     }

@@ -1,0 +1,16 @@
+// expect: value 42
+// witness: {}
+// Every element is made before the first round. A temporary lives until the loop ends.
+use std::cell::RefCell;
+struct Noted<'a> { name: usize, log: &'a RefCell<Vec<usize>> }
+impl Drop for Noted<'_> { fn drop(&mut self) { self.log.borrow_mut().push(self.name); } }
+fn made<'a>(name: usize, log: &'a RefCell<Vec<usize>>) -> Noted<'a> { log.borrow_mut().push(name); Noted { name, log } }
+pub fn probe() -> usize {
+    let log = RefCell::new(vec![]);
+    for noted in [&mut made(1, &log), &mut made(2, &log)] { log.borrow_mut().push(9); noted.name += 2; }
+    log.borrow_mut().push(8);
+    let mut seen = 0;
+    for name in log.borrow().iter() { seen = seen * 10 + name; }
+    assert!(seen == 1299438);
+    42
+}

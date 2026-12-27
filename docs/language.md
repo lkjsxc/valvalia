@@ -3896,6 +3896,19 @@ gives
 ([case](../tests/conformance/mutable_iteration/generic_bound.vva)). A nominal type's own implementation for `&mut Type`
 is used as written. [Mutable iteration cases](../tests/conformance/mutable_iteration/).
 
+`for x in [&mut a, &mut b]` lends the written places [in turn](../tests/conformance/listed_views/fields.vva).
+An array literal directly in the loop, with `&mut` before at least one element, makes no
+array: each element gets a hidden variable, in order, and a counted loop reborrows one of
+them per round. The ordinary borrow rules therefore refuse
+[one place twice](../tests/conformance/listed_views/reject_same_twice.vva) and any
+[use of a listed place](../tests/conformance/listed_views/reject_write_before_break.vva) in
+the body, also just before it leaves the loop, as in Rust. An element may leave through
+`return` or `break`, and the last one [can be used after the loop](../tests/conformance/listed_views/last.vva).
+A variable that holds one while the next round lends its own is refused (E_BORROW), which Rust
+accepts. A reference variable in the list is moved, where Rust reborrows it after the first element.
+Arrays, Vecs and Boxes of `&mut` as values, and lists of tuples that hold one, are still
+refused (E_BORROW).
+
 `iter_mut()` on a Vec, slice or array gives an `Iterator` with `Item = &'a mut T`.
 Its items can live side by side, and adapters such as `enumerate` pass them on.
 It also has `next_back` and `len`. A `for` directly over it lowers to the same

@@ -1,0 +1,43 @@
+// expect: value 42
+// witness: {}
+// A loop over a written list of `&mut` lends its elements in turn. The other fields stay free.
+struct Pan { dish: usize, left: usize }
+struct Stove { left: Pan, right: Pan, served: Vec<usize>, ticks: usize }
+impl Pan { fn take(&mut self) -> Option<usize> { if self.left == 0 { None } else { self.left -= 1; Some(self.dish) } } }
+impl Stove {
+    fn serve(&mut self) {
+        for pan in [&mut self.left, &mut self.right] {
+            self.ticks += 1;
+            if let Some(dish) = pan.take() { self.served.push(dish); }
+        }
+    }
+}
+fn find(stove: &mut Stove, dish: usize) -> Option<&mut Pan> {
+    for pan in [&mut stove.left, &mut stove.right] { if pan.dish == dish { return Some(pan); } }
+    None
+}
+fn labelled(stove: &mut Stove) -> usize {
+    let mut rounds = 0;
+    'pans: for pan in [&mut stove.left, &mut stove.right] {
+        for count in [&mut pan.dish, &mut pan.left] {
+            rounds += 1;
+            if *count == 0 { continue 'pans; }
+            *count += 1;
+        }
+    }
+    rounds
+}
+pub fn probe() -> usize {
+    let mut stove = Stove { left: Pan { dish: 1, left: 1 }, right: Pan { dish: 2, left: 2 }, served: vec![], ticks: 0 };
+    stove.serve();
+    stove.serve();
+    assert!(stove.served.len() == 3 && stove.served[0] == 1 && stove.served[1] == 2 && stove.served[2] == 2);
+    if let Some(pan) = find(&mut stove, 2) { pan.left = 7; }
+    assert!(find(&mut stove, 9).is_none());
+    assert!(labelled(&mut stove) == 4);
+    assert!(stove.left.dish == 2 && stove.left.left == 0 && stove.right.dish == 3 && stove.right.left == 8);
+    let (mut a, mut b) = (10usize, 20usize);
+    for value in [&mut a, &mut b] { if *value > 15 { break; } *value += 5; }
+    assert!(a == 15 && b == 20);
+    a + b + stove.ticks + stove.served.len()
+}
