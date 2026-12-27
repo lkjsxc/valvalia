@@ -2674,6 +2674,8 @@ fn prepare_program(
         symbols.push((p.directory_open_directory, "$platform::directory_open_directory".to_string()));
         if storage {
             symbols.push((p.file_open_regular, "$platform::file_open_regular".to_string()));
+            symbols.push((p.read_file_len, "$platform::read_file_len".to_string()));
+            symbols.push((p.read_file_read_at, "$platform::read_file_read_at".to_string()));
             symbols.push((p.file_seek, "$platform::file_seek".to_string()));
             symbols.push((p.file_modified_nanoseconds, "$platform::file_modified_nanoseconds".to_string()));
         }

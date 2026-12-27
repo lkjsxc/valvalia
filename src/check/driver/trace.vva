@@ -339,6 +339,14 @@ impl Host for Traced<'_, '_, '_> {
         event!(self, "seek_file", args().word(handle as usize).word(offset as usize).word(whence as usize),
             host, host.seek_file(handle, offset, whence)).unwrap_or(Err(5))
     }
+    fn read_file_len(&mut self, handle: u64) -> Result<usize, i64> {
+        event!(self, "read_file_len", args().word(handle as usize),
+            host, host.read_file_len(handle)).unwrap_or(Err(5))
+    }
+    fn read_file_at(&mut self, handle: u64, bytes: &mut [u8], offset: usize) -> Result<usize, i64> {
+        event!(self, "read_file_at", args().word(handle as usize).word(bytes.len()).word(offset),
+            host, host.read_file_at(handle, bytes, offset), bytes).unwrap_or(Err(5))
+    }
     fn modified_file(&mut self, handle: u64) -> Result<usize, i64> {
         event!(self, "modified_file", args().word(handle as usize),
             host, host.modified_file(handle)).unwrap_or(Err(5))

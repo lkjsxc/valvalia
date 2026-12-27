@@ -160,6 +160,7 @@ fn read_files(a: &mut Assembler, p: Platform) {
     a.immediate(A, (-22i64) as u64);
     a.jump(stat_done);
     a.bind(regular);
+    a.load(R8, BP, -96); // st_size at byte 48.
     a.load(D, BP, -56); // st_mtim.tv_sec at byte 88.
     a.load(SI, BP, -48); // st_mtim.tv_nsec at byte 96.
     a.immediate(A, 0);
@@ -204,6 +205,31 @@ fn read_files(a: &mut Assembler, p: Platform) {
     a.call(p.handle_close);
     a.load(A, BP, -16);
     a.bind(closed);
+    epilogue(a);
+
+    a.bind(p.read_file_len);
+    helper_frame(a, p, 0);
+    a.call(stat);
+    let size_done = a.label();
+    a.test(A, true);
+    a.condition(8, size_done);
+    a.mov(D, R8);
+    a.test(D, true);
+    a.condition(9, size_done);
+    a.immediate(A, (-75i64) as u64);
+    a.bind(size_done);
+    epilogue(a);
+
+    a.bind(p.read_file_read_at);
+    helper_frame(a, p, 0);
+    reject_closed(a);
+    let at_done = a.label();
+    a.immediate(A, (-75i64) as u64);
+    a.test(R10, true); // Reject offsets outside signed off_t.
+    a.condition(8, at_done);
+    syscall(a, 17); // pread64(fd, bytes, count, offset).
+    a.mov(D, A);
+    a.bind(at_done);
     epilogue(a);
 
     a.bind(p.file_seek);

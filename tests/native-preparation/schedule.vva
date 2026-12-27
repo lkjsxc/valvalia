@@ -61,6 +61,7 @@ fn features() {
     for op in [IntrinsicOp::DirectoryCreateNew, IntrinsicOp::DirectoryCreatePrivate,
                IntrinsicOp::DirectoryOpenAppend, IntrinsicOp::DirectorySync, IntrinsicOp::FileSync,
                IntrinsicOp::FileTruncate, IntrinsicOp::FileLockExclusive, IntrinsicOp::ReadDirectoryOpen,
+               IntrinsicOp::ReadFileLen, IntrinsicOp::ReadFileReadAt,
                IntrinsicOp::DirectoryOpenRegular, IntrinsicOp::FileSeek, IntrinsicOp::FileModifiedNanoseconds] {
         intrinsic(op, 8192);
     }

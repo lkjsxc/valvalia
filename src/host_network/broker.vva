@@ -9,6 +9,8 @@ use super::foreign_session;
 use super::workers::{self, WorkerCode};
 use super::unix::{self, UnixCode};
 
+pub(super) const READ_FILE_LEN: u64 = 86;
+pub(super) const READ_FILE_AT: u64 = 87;
 pub(super) const REQUEST: i64 = -128;
 const RESPONSE: i64 = -224;
 pub(super) const LAST_OPERATION: i64 = -232;
@@ -347,6 +349,12 @@ pub(super) fn image(local: &[u8], address: &[u8], nonce: &[u8]) -> Result<Vec<u8
     a.immediate(C, 51);
     a.compare(A, C);
     a.condition(4, file_modified);
+    a.immediate(C, READ_FILE_LEN);
+    a.compare(A, C);
+    a.condition(4, file_modified); // Same regular-file fstat as mtime.
+    a.immediate(C, READ_FILE_AT);
+    a.compare(A, C);
+    a.condition(4, operations[4]); // Same output mapping as read.
     a.immediate(C, 48);
     a.compare(A, C);
     a.condition(4, storage[0]);
@@ -622,7 +630,24 @@ fn emit_files(a: &mut Assembler, ops: &[Label], reply: Label, bad: Label) {
     a.load(DI, BP, REQUEST + 8);
     a.mov(SI, R14);
     a.mov(D, R15);
+    let sequential = a.label();
+    let completed = a.label();
+    a.load(A, BP, REQUEST);
+    a.immediate(C, READ_FILE_AT);
+    a.compare(A, C);
+    a.condition(5, sequential);
+    a.load(R10, BP, REQUEST + 24);
+    let valid_offset = a.label();
+    a.test(R10, true);
+    a.condition(9, valid_offset);
+    a.immediate(A, (-75i64) as u64);
+    empty(a, reply);
+    a.bind(valid_offset);
+    syscall(a, 17); // pread64, without changing the descriptor position.
+    a.jump(completed);
+    a.bind(sequential);
     syscall(a, 0);
+    a.bind(completed);
     let read_ok = a.label();
     a.test(A, true);
     a.condition(9, read_ok);
@@ -1135,6 +1160,19 @@ fn emit_file_observation(a: &mut Assembler, seek: Label, modified: Label,
     a.immediate(C, 0x8000);
     a.compare(A, C);
     a.condition(5, invalid);
+    let mtime = a.label();
+    a.load(A, BP, REQUEST);
+    a.immediate(C, READ_FILE_LEN);
+    a.compare(A, C);
+    a.condition(5, mtime);
+    a.load(A, BP, SCRATCH + 48); // st_size, independent of timestamp validity.
+    let nonnegative = a.label();
+    a.test(A, true);
+    a.condition(9, nonnegative);
+    a.immediate(A, (-75i64) as u64);
+    a.bind(nonnegative);
+    empty(a, reply);
+    a.bind(mtime);
     a.immediate(A, 0);
     a.lea(R8, BP, SCRATCH + 88);
     a.immediate(R9, 16);

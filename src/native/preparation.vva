@@ -79,6 +79,7 @@ pub(super) fn census(program: &Program) -> Features {
                     IntrinsicOp::DirectoryCreateNew | IntrinsicOp::DirectoryCreatePrivate | IntrinsicOp::DirectoryOpenAppend
                         | IntrinsicOp::DirectorySync | IntrinsicOp::FileSync | IntrinsicOp::FileTruncate
                         | IntrinsicOp::FileLockExclusive | IntrinsicOp::ReadDirectoryOpen | IntrinsicOp::DirectoryOpenRegular
+                        | IntrinsicOp::ReadFileLen | IntrinsicOp::ReadFileReadAt
                         | IntrinsicOp::FileSeek | IntrinsicOp::FileModifiedNanoseconds => STORAGE,
                     IntrinsicOp::ListenerAcceptNoDelay => NODELAY,
                     IntrinsicOp::ConnectorConnectDeadline => CONNECT_DEADLINE,

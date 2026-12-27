@@ -266,6 +266,15 @@ pub(super) fn signature(
         }
         IntrinsicOp::ForeignExchange => { args.len() == 4 && authority(types, args[0], &TypeKind::ForeignSession) && bytes(types, args[1], false) && bytes(types, args[2], true) && args[3] == U64 && result == I64 }
         IntrinsicOp::ForeignFinish => { args.len() == 2 && authority(types, args[0], &TypeKind::ForeignSession) && args[1] == U64 && result == I64 }
+        IntrinsicOp::ReadFileLen => {
+            args.len() == 1 && authority(types, args[0], &TypeKind::ReadFile)
+                && scalar_result(types, result, &TypeKind::Int { bits: 64, signed: false })
+        }
+        IntrinsicOp::ReadFileReadAt => {
+            args.len() == 3 && authority(types, args[0], &TypeKind::ReadFile)
+                && bytes(types, args[1], true) && args[2] == U64
+                && scalar_result(types, result, &TypeKind::Int { bits: 64, signed: false })
+        }
         IntrinsicOp::FileSeek => {
             args.len() == 3 && authority(types, args[0], &TypeKind::File)
                 && args[1] == I64 && args[2] == U8

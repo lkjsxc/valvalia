@@ -212,7 +212,13 @@ impl Network {
         Ok(())
     }
     pub fn read_remote(&mut self, file: u64, bytes: &mut [u8]) -> Result<usize, i64> {
-        let (count, body) = self.request(5, &[file, bytes.len() as u64], b"")?;
+        self.read_into(5, file, bytes, 0)
+    }
+    pub fn read_file_at(&mut self, file: u64, bytes: &mut [u8], offset: usize) -> Result<usize, i64> {
+        self.read_into(broker::READ_FILE_AT, file, bytes, offset)
+    }
+    fn read_into(&mut self, operation: u64, file: u64, bytes: &mut [u8], offset: usize) -> Result<usize, i64> {
+        let (count, body) = self.request(operation, &[file, bytes.len() as u64, offset as u64], b"")?;
         if count as usize != body.len() || body.len() > bytes.len() { return Err(5); }
         bytes[..body.len()].copy_from_slice(&body);
         Ok(body.len())
@@ -414,6 +420,11 @@ impl Network {
         if whence > 2u8 { return Err(22); }
         let (position, _) = self.request(50, &[file, offset as u64, whence as u64], b"")?;
         Ok(position as usize)
+    }
+    pub fn read_file_len(&mut self, file: u64) -> Result<usize, i64> {
+        let (size, body) = self.request(broker::READ_FILE_LEN, &[file], b"")?;
+        if !body.is_empty() { return Err(5); }
+        Ok(size as usize)
     }
     pub fn modified_remote(&mut self, file: u64) -> Result<usize, i64> {
         let (_, bytes) = self.request(51, &[file], b"")?;
