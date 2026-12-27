@@ -1,0 +1,40 @@
+use super::{membership::Book, history::History, sinks::Records, script::Command, wire};
+
+pub fn read(book: &Book, logs: &[History], c: &Command, out: &mut Records) -> Option<()> {
+    let label = c.args[0];
+    let slot = book.slot(label)?;
+    let member = book.session(book.key(slot));
+    let log = &logs[slot];
+    if log.bytes == usize::MAX { return None; }
+    if c.verb == "member" {
+        out.write(format!("memberid {} {} {} {}\n", label, member.identity, log.count, log.bytes).as_bytes());
+        return Some(());
+    }
+    let identity = c.args[1].parse::<usize>().ok()?;
+    let offset = c.args[2].parse::<usize>().ok()?;
+    let limit = c.args[3].parse::<usize>().ok()?;
+    if identity != member.identity {
+        out.write(format!("expired {} {}\n", label, identity).as_bytes());
+        return Some(());
+    }
+    if offset > log.bytes || limit == 0 || limit > 131072 { return None; }
+    let first = log.count - log.cold.len() - log.entries.len();
+    let mut base = log.bytes;
+    for i in first..log.count {
+        base -= log.retained(i + 1)?.1.text.len();
+    }
+    if offset < base {
+        out.write(format!("bytegap {} {} {}\n", label, offset, base).as_bytes());
+        return Some(());
+    }
+    let mut data = Vec::new();
+    for i in first..log.count {
+        let bytes = log.retained(i + 1)?.1.text.as_bytes();
+        let start = offset.saturating_sub(base).min(bytes.len());
+        let n = (limit - data.len()).min(bytes.len() - start);
+        data.extend_from_slice(&bytes[start..start + n]);
+        base += bytes.len();
+    }
+    wire::blob(out, &format!("bytes {} {} {}", label, identity, offset + data.len()), &data);
+    Some(())
+}

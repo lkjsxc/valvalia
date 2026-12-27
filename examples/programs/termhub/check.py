@@ -72,7 +72,7 @@ class Client:
         e = self.buf.index(10)
         line = self.buf[:e].decode()
         del self.buf[:e+1]
-        if line.startswith(('tx ', 'frame ', 'excerpt ', 'range ', 'cast ')):
+        if line.startswith(('tx ', 'frame ', 'excerpt ', 'range ', 'bytes ', 'cast ')):
             head, size = line.rsplit(' ', 1)
             n = int(size)
             while len(self.buf) < n:
@@ -709,6 +709,7 @@ STAGES = (
     'chunks',  # 24
     'worst',  # 25
     'inventory',  # 26
+    'identity',  # 27
 )
 
 
@@ -838,6 +839,9 @@ def run_case(name, engine):
         worst(engine)
     elif name == 'inventory':
         inventory()
+    elif name == 'identity':
+        from byte_check import identity
+        identity(engine)
     else:
         raise AssertionError(name)
 

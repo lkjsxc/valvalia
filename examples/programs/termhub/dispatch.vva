@@ -139,6 +139,9 @@ impl Hub {
             return super::cast::export(c.args[0].parse::<usize>().ok()?,
                 c.args[1].parse::<usize>().ok()?, c.data, out);
         }
+        if c.verb == "member" || c.verb == "bytes" {
+            return super::transcript::read(&self.book, &self.logs, c, out);
+        }
         if c.verb == "range" || c.verb == "chunk" {
             let i = self.book.slot(c.args[0])?;
             let first = c.args[1].parse::<usize>().ok()?;

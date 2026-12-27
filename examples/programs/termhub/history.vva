@@ -26,11 +26,12 @@ pub struct History {
     pub exits: progress::Exits,
     pub entries: Vec<Entry>,
     pub count: usize,
+    pub bytes: usize,
     pub total: u64,
 }
 
 pub fn empty() -> History {
-    History { archive: false, cold: Vec::new(), disk_start: 0, disk_count: 0, disk_split: 0, disk_end: 0, exits: progress::exits(), entries: Vec::new(), count: 0, total: 0 }
+    History { archive: false, cold: Vec::new(), disk_start: 0, disk_count: 0, disk_split: 0, disk_end: 0, exits: progress::exits(), entries: Vec::new(), count: 0, bytes: 0, total: 0 }
 }
 
 pub fn emit(name: &str, generation: usize, seq: usize, frame: &Snapshot, out: &mut Records) {
@@ -54,6 +55,7 @@ impl History {
             }
         }
         self.count += 1;
+        self.bytes = self.bytes.saturating_add(frame.text.len());
         self.total += frame.consumed as u64;
         let cells = decode::index(&frame.text);
         self.entries.push(Entry { seq: self.count, generation, frame, cells });
@@ -136,6 +138,7 @@ impl History {
 
     pub fn save(&mut self, w: &mut super::segment::Writer) {
         w.number(self.count);
+        w.number(self.bytes);
         w.number(self.total as usize);
         w.number(self.cold.len() + self.entries.len());
         self.disk_start = w.position();
@@ -158,6 +161,7 @@ impl History {
 
     pub fn load(&mut self, r: &mut super::segment::Reader, high: usize) -> Option<()> {
         let count = r.number()?;
+        let bytes = r.number()?;
         let total = r.number()? as u64;
         let n = r.limited(8)?;
         if n != count.min(8) { return None; }
@@ -175,6 +179,8 @@ impl History {
         let end = r.position();
         r.verify(first, split, end).ok()?;
         if total < self.total { return None; }
+        if bytes < self.bytes || (count == n && bytes != self.bytes) { return None; }
+        self.bytes = bytes;
         self.total = total;
         self.exits.load(r)
     }

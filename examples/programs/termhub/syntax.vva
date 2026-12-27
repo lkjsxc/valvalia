@@ -125,8 +125,8 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
         if c.data.is_empty() { return Ok(()); }
         return literal(c, start);
     }
-    if v == "range" || v == "chunk" {
-        let count = if v == "chunk" { 4 } else { 3 };
+    if v == "range" || v == "chunk" || v == "bytes" {
+        let count = if v != "range" { 4 } else { 3 };
         arity(c, count, count)?;
         if count == 4 { number(c, 3, usize::MAX)?; }
         name(c, 0)?;
@@ -190,7 +190,7 @@ pub fn validate(c: &Command, start: usize) -> Result<(), Error> {
     } else if v == "buildonce" || v == "ack" || v == "prior" || v == "budget" || v == "token" || v == "cancel" || v == "excerpt" {
         arity(c, 1, 1)?;
         number(c, 0, usize::MAX)?;
-    } else if v == "wait" || v == "service" || v == "retire" || v == "replay" || v == "focus" || v == "inspect" || v == "writes"
+    } else if v == "member" || v == "wait" || v == "service" || v == "retire" || v == "replay" || v == "focus" || v == "inspect" || v == "writes"
         || v == "history" || v == "last" || v == "close" || v == "detach" {
         arity(c, 1, 1)?;
         name(c, 0)?;

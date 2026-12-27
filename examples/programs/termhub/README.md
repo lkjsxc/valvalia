@@ -18,12 +18,12 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 26
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 26
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 27
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 27
 ```
 
 [The check](check.py) accepts either `--through N` for all stages up to N or
-`--stage N` for one stage (1 to 26). Both run three fixed cases first,
+`--stage N` for one stage (1 to 27). Both run three fixed cases first,
 `brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
 selection, including the refusal of an incomplete result set.
 
@@ -297,7 +297,7 @@ protection as the terminal. Unregistered viewers and retired targets are
 excluded when restoring marks. Focus, watches and recurring group thresholds are local
 to one process.
 
-A [segment](segment.vva) starts with HUB8 and two u32 words for payload
+A [segment](segment.vva) starts with HUB9 and two u32 words for payload
 length and its bitwise complement. A final u32 Adler-32 covers the payload.
 All payload counts and integers use u64, strings use byte count and UTF-8.
 All fields are little endian. Three segments of at most 9 MiB each cover the eight slots. A file sync,
@@ -450,3 +450,23 @@ consecutive skips and maximum consecutive skips for that socket slot.
 A grant or absence from a batch ends the streak. Only scheduler batches
 count, excluding manual poll. These counters span connection changes and
 reset on hub restart. They measure eligibility, not elapsed time.
+
+## Member byte cursors
+
+Run checkpoint 27 for a restart and same-name replacement demo.
+`member NAME` returns `memberid NAME ID COUNT TOTAL` where TOTAL counts
+snapshot text bytes including markers since registration. Keep the ID
+and your own next offset. `bytes NAME ID OFFSET LIMIT` returns
+`bytes NAME ID NEXT LENGTH` and LENGTH bytes. Start at zero, allow
+1..131072 bytes per call and expect an empty reply at the end. An
+offset above TOTAL or a missing name gives reject. A replaced member
+gives `expired NAME ID`. A trimmed prefix gives `bytegap NAME OFFSET BASE`
+with BASE the first available byte. This is raw data, so a split UTF-8
+sequence or NUL can occur inside a reply.
+
+HUB9 adds a high-water mark and unique live member IDs to the name
+table and byte totals to the histories. Start a fresh private store.
+IDs are scoped to a single journal timeline (one process without store).
+Registration refuses counter exhaustion. Byte access stops at a saturated
+total. IDs grant no authority. The original range and chunk formats
+remain available for clients that already track membership.
