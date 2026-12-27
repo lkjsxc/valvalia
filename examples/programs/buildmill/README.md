@@ -497,3 +497,15 @@ snapshot errors into `input REASON OFFSET PATH`. Syntax offsets count
 bytes consumed. File offsets give bytes successfully read before failure
 or the 2048-byte ceiling. Paths may include spaces. Build errors retain
 the normal format.
+
+## Readiness
+
+Run [readiness.vva](readiness.vva) with input, out and threads=1 or
+threads=2. The first line contains a scan count (1–256) followed by
+completed target names. A manifest follows, 65536 bytes total. This
+diagnostic scans every declared target, including cycles. Blocked rows
+name missing prerequisites in declaration order. The final ready row
+lists the next runnable targets by name. Both arms read the same edge and
+completion tables and write disjoint halves before output. Checkpoint 34
+also samples the native child's Linux task directory during a bounded
+128-node run. Task presence alone gives no timing or speedup guarantee.

@@ -949,6 +949,73 @@ class Suite:
         assert (self.active("files") / "bundle").read_bytes() == b"C" + b"H" * 2048
         self.reset()
 
+    def shared(self):
+        program = emit(HERE / "readiness.vva", self.root)
+        def sample(edges, done, rounds=1):
+            data = f"{rounds} {' '.join(done)}\nbuild *\n"
+            missing, ready = [], []
+            for name, deps in edges.items():
+                fields = " ".join("@" + dep for dep in deps) or "source"
+                data += f"{name} {name} join - {fields}\n"
+                if name not in done:
+                    blockers = [d for d in edges if d in deps and d not in done]
+                    if blockers:
+                        missing.append(" ".join([name, *blockers]))
+                    else:
+                        ready.append(name)
+            missing.append(" ".join(["ready", *sorted(ready)]))
+            return data.encode(), ("\n".join(missing) + "\n").encode()
+
+        diamond = {"top": ["a", "b"], "b": ["leaf"], "a": ["leaf", "leaf"], "leaf": []}
+        cycle = dict(diamond, leaf=["top"])
+        for width in (1, 2):
+            grants = ["--grant", "input", "--grant", "out", "--grant", f"threads={width}"]
+            for graph, done in [(diamond, []), (diamond, ["leaf"]), (diamond, ["b", "leaf"]), (cycle, [])]:
+                data, want = sample(graph, done)
+                actual = command("run", program, "--engine", self.engine, *grants, data=data)
+                assert actual == want, (width, actual, want)
+                self.passed()
+            if self.engine == "native":
+                # Observe the executable itself. Compilation has already finished.
+                exe = executables[("run", program, "--engine", self.engine, *grants)]
+                graph = {f"n{i}": ["n0"] if i else [] for i in range(128)}
+                data, want = sample(graph, ["n0"], 256)
+                peak = 0
+                with subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+                    try:
+                        tasks = Path(f"/proc/{child.pid}/task")
+                        child.stdin.write(data)
+                        child.stdin.close()
+                        until = time.monotonic() + TIMEOUT
+                        while child.poll() is None:
+                            assert time.monotonic() < until
+                            try:
+                                peak = max(peak, len(os.listdir(tasks)))
+                            except FileNotFoundError:
+                                break
+                            time.sleep(.0001)
+                        assert child.wait(timeout=TIMEOUT) == 0 and child.stdout.read() == want
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                            child.wait(timeout=TIMEOUT)
+                print(f"native threads={width} observed peak tasks={peak}", flush=True)
+                assert peak >= width
+        dest = self.root / "overlap"
+        dest.mkdir()
+        for path in HERE.glob("*.vva"):
+            shutil.copy(path, dest)
+        entry = dest / "readiness.vva"
+        source = entry.read_text()
+        site = "scan(edges, completed, mid, right)"
+        assert source.count(site) == 1
+        entry.write_text(source.replace(site, "scan(edges, completed, mid, left)"))
+        bad = subprocess.run([COMPILER, "check", entry, "--no-store"], timeout=TIMEOUT, capture_output=True)
+        message = bad.stderr.decode()
+        print(message.splitlines()[:1])
+        assert bad.returncode and "E_BORROW" in message and "left" in message, message
+        self.passed()
+
     def generated_args(self, program):
         return ["run", program, "--engine", self.engine, "--grant", f"src={self.src}",
                 "--grant", f"work={self.work}", "--grant", "out"]
@@ -1814,6 +1881,7 @@ LEGACY = {
     31: dict(retry=4),
     32: dict(walk=4),
     33: dict(errors=5),
+    34: dict(shared=9),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

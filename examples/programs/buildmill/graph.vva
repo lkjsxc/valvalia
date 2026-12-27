@@ -9,7 +9,7 @@ pub struct Edge<'a> {
 pub struct Node<'a> {
     pub spec: &'a Target,
     pub inputs: Vec<Edge<'a>>,
-    needs: u128,
+    pub needs: u128,
 }
 
 pub struct Plan<'a> {
@@ -23,7 +23,7 @@ fn find(m: &Manifest, name: &str) -> Option<usize> {
 
 fn bit(id: usize) -> u128 { 1u128 << id }
 
-fn index(m: &Manifest) -> Result<Vec<Node<'_>>, Fault> {
+pub fn index(m: &Manifest) -> Result<Vec<Node<'_>>, Fault> {
     let mut nodes = Vec::new();
     for spec in &m.targets {
         let mut needs = 0u128;
