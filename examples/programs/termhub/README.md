@@ -18,11 +18,11 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 12
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 12
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 13
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 13
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 12.
+[The check](check.py) accepts a cumulative stage from 1 to 13.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -79,6 +79,10 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 12
 
 12. Decode [range exports](export.vva) independently, including a page
     spanning connections, a gap-only result and a continuation.
+
+13. Roll two sessions through partial and complete replacement of cold
+    frames. Corrupt a cold record while the hub is idle and check that
+    the next export detects the damage without overwriting it.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -263,7 +267,12 @@ stop startup with `store read 22`. No authentication, power-loss or concurrent
 writer claim. The synchronous checkpoint can delay the event loop.
 
 `archive GROUP [SKIP]` takes the same literal as find. Four indexed frames
-stay hot, four older raw frames are indexed on demand. Gaps precede the
+stay hot. Up to four older frames live in the sealed file between turns.
+Search loads and indexes them on demand. Range exports and filtered
+pulls access the same raw bytes. A request that encounters a damaged
+checkpoint stops with `store page 22`. To replace a checkpoint the hub
+reads the old segment when it still needs frames from it. Both the old
+and new segments can be held transiently during this synchronous work. Gaps precede the
 match count. The returned spans cover all eight. Later hit navigation
 resolves only hot frames.
 

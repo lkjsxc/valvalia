@@ -12,7 +12,7 @@ fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
         let next = service.deadline(now, ready, out);
         if let Some(ref mut dir) = *store {
             if out.pending() {
-                if let Err(e) = super::journal::seal(dir, &service.hub) {
+                if let Err(e) = super::journal::seal(dir, &mut service.hub) {
                     let _ = out.take();
                     out.write(format!("store write {}\n", e).as_bytes());
                     return;
@@ -55,6 +55,15 @@ fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
             Ok(Some(record)) => {
                 match script::parse(&record) {
                     Ok(c) => {
+                        if c.verb == "archive" || c.verb == "pull" || c.verb == "range" {
+                            if let Some(ref mut dir) = *store {
+                                if let Err(e) = super::journal::fetch(dir, &mut service.hub) {
+                                    let _ = out.take();
+                                    out.write(format!("store page {}\n", e).as_bytes());
+                                    return;
+                                }
+                            }
+                        }
                         if c.verb == "open" || c.verb == "reconnect" {
                             if let Some(ref mut dir) = *store {
                                 if let Some(i) = service.hub.book.slot(c.args[0]) {
@@ -63,7 +72,7 @@ fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
                                     if !link.active && high < (usize::MAX - 8) / 8 {
                                         link.reserved = high + 1;
                                         service.hub.recovery.high[i] = high + 1;
-                                        if let Err(e) = super::journal::seal(dir, &service.hub) {
+                                        if let Err(e) = super::journal::seal(dir, &mut service.hub) {
                                             out.write(format!("store reserve {}\n", e).as_bytes());
                                             return;
                                         }

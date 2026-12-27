@@ -20,6 +20,8 @@ pub struct Writer {
 pub fn writer() -> Writer { Writer { bytes: Vec::new() } }
 
 impl Writer {
+    pub fn position(&self) -> usize { self.bytes.len() + 12 }
+
     pub fn number(&mut self, n: usize) {
         self.bytes.extend_from_slice(&(n as u64).to_le_bytes());
     }
@@ -51,6 +53,12 @@ pub struct Reader {
 }
 
 impl Reader {
+    pub fn seek_payload(&mut self, offset: usize) -> Option<()> {
+        if offset < 12 || offset > self.end { return None; }
+        self.at = offset;
+        Some(())
+    }
+
     pub fn finished(&self) -> bool { self.at == self.end }
 
     pub fn number(&mut self) -> Option<usize> {

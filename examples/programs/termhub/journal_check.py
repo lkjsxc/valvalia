@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 import zlib
 
-from check import HERE, TARGET, compile_ir, exit_packet, fixtures, snapshot
+from check import HERE, TARGET, compile_ir, exit_packet, fixtures, record, snapshot
 from sink_check import channels
 
 
@@ -147,3 +147,35 @@ def ranges(engine):
                 assert header == f'range lint {lo} {next_seq}'
                 assert decode_range(data) == expected
     print('5 independently decoded ranges, 2 generations, gap-only, mixed, continuation, 3 refusals', flush=True)
+
+
+def paging(engine):
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    with tempfile.TemporaryDirectory(dir=TARGET) as directory:
+        grant = ['--grant', f'store={directory}']
+        path = Path(directory)/'sealed'
+        with channels(engine, ir, grant) as (c, _, _):
+            for name in ('build', 'test'):
+                c.expect('replay '+name, [f'open {name} 1'])
+                for start, end in ((1, 8), (8, 10), (10, 15)):
+                    expected = []
+                    stream = bytearray()
+                    for seq in range(start, end):
+                        text = f'{name}_{seq}\n.\n'.encode()
+                        expected.append((f'frame {name} 1 {seq} {seq}', text))
+                        stream += snapshot(seq, text)
+                    c.expect('feed '+name, expected, stream)
+                c.expect('close '+name, [f'closed {name} 1'])
+            for name in ('build', 'test'):
+                [(head, data)] = c.run('range '+name+' 1 10')
+                assert head == f'range {name} 1 0'
+                assert decode_range(data) == [
+                    ('gap', 1, 6),
+                    *(('frame', i, 1, i, f'{name}_{i}\n.\n'.encode()) for i in range(7, 11))]
+            damaged = bytearray(validate(path))
+            damaged[damaged.index(b'test_7')] ^= 1
+            path.write_bytes(damaged)
+            c.channel.sendall(record('range test 7 7'))
+            assert c.get() == 'store page 22'
+        assert path.read_bytes() == damaged
+    print('disk paging, 2 sessions, 28 frames, two mixed ranges, live checksum fault', flush=True)
