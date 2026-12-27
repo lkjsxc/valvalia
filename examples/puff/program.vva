@@ -1,0 +1,4 @@
+const SOURCE: &str = "main.vva";
+const ENTRY: &str = "main";
+const GRANTS: &[&str] = &["args", "input", "out", "errors", "status"];
+const CASES: &[&str] = &["cases.vva"];

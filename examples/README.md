@@ -44,6 +44,16 @@ target/valvalia run examples/antivalue.vva
 target/valvalia run examples/antivalue.vva --engine interpreter
 ```
 
+## DEFLATE and gzip
+
+[puff](puff/README.md) expands raw DEFLATE streams and single gzip members.
+Its external check compares both engines with Mark Adler's C inflater on
+eight gzip files, upstream coverage inputs and damaged data.
+
+```sh
+target/valvalia test examples/puff --jobs 1
+```
+
 ## Reviewed surface
 
 [`surface.vva`](surface.vva) prints the operations of a sealed `Ticket`, and its test

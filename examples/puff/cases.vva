@@ -1,0 +1,60 @@
+mod puff;
+use puff::puff;
+
+#[test]
+fn overlap() {
+    let data = b"\x73\x1c\x05\x00";
+    let result = puff(data, Some(259));
+    assert!(result.code == 0 && result.consumed == 4 && result.produced == 259);
+    assert!(result.bytes.as_slice() == &[65u8; 259]);
+    let short = puff(data, Some(258));
+    assert!(short.code == 1 && short.produced == 258 && short.bytes.as_slice() == b"A");
+    let scan = puff(data, None);
+    assert!(scan.code == 0 && scan.produced == 259 && scan.bytes.is_empty());
+}
+
+#[test]
+fn stored_block() {
+    let data = b"\x01\x03\0\xfc\xffabcxyz";
+    let result = puff(data, Some(3));
+    assert!(result.code == 0 && result.consumed == 8 && result.bytes.as_slice() == b"abc");
+    let truncated = puff(&data[..7], Some(2));
+    assert!(truncated.code == 2 && truncated.consumed == 7 && truncated.produced == 2);
+    let bad = puff(b"\x01\x03\0\xff\xff", None);
+    assert!(bad.code == -2 && bad.consumed == 4);
+    let bad_high = puff(b"\x01\x03\0\xfc\xfe", None);
+    assert!(bad_high.code == -2 && bad_high.consumed == 5);
+}
+
+#[test]
+fn across_blocks() {
+    // One A in a nonfinal stored block, followed by a fixed match.
+    let data = b"\0\x01\0\xfe\xffA\x1b\x05\0";
+    let result = puff(data, Some(259));
+    assert!(result.code == 0 && result.bytes.as_slice() == &[65u8; 259]);
+    assert!(puff(&data[6..], None).code == -11);
+}
+
+#[test]
+fn malformed_trees() {
+    // From contrib/puff's coverage inputs.
+    assert!(puff(b"\xfc\0\0", None).code == -3);
+    assert!(puff(b"\x04\0\xfe\xff", None).code == -4);
+    assert!(puff(b"\x04\0\x24\x49", None).code == -5);
+    assert!(puff(b"\x04\0\x24\xe9\xff\xff", None).code == -6);
+    assert!(puff(b"\x04\0\x24\xe9\xff\x6d", None).code == -9);
+}
+
+mod gzip;
+
+#[test]
+fn member_checks() {
+    let mut data = *b"\x1f\x8b\x08\0\0\0\0\0\x02\x03\x73\x04\0\x8b\x9e\xd9\xd3\x01\0\0\0";
+    assert!(gzip::member(&data, 1).unwrap().as_slice() == b"A");
+    assert!(gzip::member(&data, 0).unwrap_err() == 1);
+    data[13] ^= 1;
+    assert!(gzip::member(&data, 1).unwrap_err() == -12);
+    data[13] ^= 1;
+    data[17] ^= 1;
+    assert!(gzip::member(&data, 1).unwrap_err() == -12);
+}
