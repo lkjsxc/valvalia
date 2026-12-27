@@ -1854,10 +1854,77 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 34
 
 
+    def stage35(self):
+        import time
+        src, model = self.pack({"a": bytes(range(256)) * 3}, 3)
+        src, model = self.edit(src, model, "snapshot old", "write a 300 aa",
+                               "snapshot later", "truncate a 512")
+        wire = Wire((src / IMAGE).read_bytes(), model)
+        (src / "mirror").write_bytes(wire.raw)
+        counts = model.owners()
+        entry = HERE / "parallel.vva"
+        program = checked_ir(entry)
+        overlap = self.folder()
+        for module in HERE.glob("*.vva"):
+            shutil.copyfile(module, overlap / module.name)
+        bad = overlap / entry.name
+        change = "scan(table, pool, witness, 1, right)"
+        assert bad.read_text().count(change) == 1
+        bad.write_text(bad.read_text().replace(change, change.replace("right", "left")))
+        reject = subprocess.run([COMPILER, "check", bad], capture_output=True, timeout=90)
+        diagnostic = reject.stdout + reject.stderr
+        print(self.engine, diagnostic[:450], flush=True)
+        line = bad.read_text().split("scan(table, pool, witness, 1, left)")[0].count("\n") + 1
+        assert reject.returncode and f"parallel.vva:{line}:39: E_BORROW".encode() in diagnostic
+        assert b"left.* conflicts with exclusive borrow" in diagnostic
+        assert f"created at {line-1}:39".encode() in diagnostic
+        self.results += 1
+        for width in (1, 2):
+            grants = ["--grant", "out", "--grant", f"source={src}", "--grant", f"threads={width}"]
+            if self.engine == "native":
+                binary = self.work / f"scan-{width}"
+                subprocess.run([COMPILER, "build", program, "-o", binary, *grants],
+                               check=True, timeout=90)
+                command = [binary]
+            else:
+                command = [COMPILER, "run", program, "--engine", "interpreter", *grants]
+            peak = 1
+            for damage in ([], [2, 1, 378]):
+                data = bytearray(wire.raw)
+                for slot in damage:
+                    data[wire.base + slot * BLOCK + 10] ^= 1
+                (src / IMAGE).write_bytes(data)
+                first = min(damage, default=model.capacity)
+                rows = "".join(f"{i} {counts[i]}\n" for i in range(model.capacity))
+                expected = f"first {first}\n".encode() + rows.encode()
+                with subprocess.Popen(command, stdout=subprocess.PIPE) as child:
+                    try:
+                        if self.engine == "native":
+                            deadline = time.monotonic() + 90
+                            tasks = Path(f"/proc/{child.pid}/task")
+                            while child.poll() is None:
+                                assert time.monotonic() < deadline
+                                try:
+                                    peak = max(peak, len(os.listdir(tasks)))
+                                except FileNotFoundError:
+                                    break
+                        answer, _ = child.communicate(timeout=90)
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                            child.wait(timeout=10)
+                    assert child.returncode == 0 and answer == expected, answer[:100]
+                self.results += 1
+            if self.engine == "native":
+                print(f"threads={width} peak={peak}", flush=True)
+                assert peak == width
+        self.completed = 35
+
+
 # Each legacy ID is its checkpoint and original result ordinal. A batch
 # contributes one result per query. Freeze the three cross-stage probes.
 COUNTS = (0, 14, 13, 20, 60, 33, 23, 38, 34, 57, 40, 20, 20, 18, 43,
-          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10, 17)
+          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10, 17, 7)
 LAST = len(COUNTS) - 1
 SAMPLE = {1: "1.pack", 9: "1.get-z-255-2", 10: "1.range-256"}
 

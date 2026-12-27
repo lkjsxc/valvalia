@@ -597,6 +597,27 @@ generation reports `witness-generation`. A full pool reports `no-spare`.
 Both refusals preserve the selected inode and bytes. Use `mend` when
 keeping the slot number in a new image is acceptable.
 
+## Parallel mirror comparison
+
+[parallel.vva](parallel.vva) reads `tree.img` and a verified `mirror`
+with identical metadata. It compares the pool including free slots,
+prints the first differing slot (capacity when equal) and all reference
+counts. Both workers see the same table and pool. Even and odd roots
+write separate count slices. Only the join formats output.
+
+```sh
+mkdir -p "$work/mirror-check"
+cp "$work/v1/tree.img" "$work/mirror-check/tree.img"
+cp "$work/v1/tree.img" "$work/mirror-check/mirror"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/treeimage/parallel.vva \
+    --engine interpreter --grant "source=$work/mirror-check" --grant out --grant threads=2
+```
+
+Prepare both files in the source directory first. Use `--stage 35` for
+both widths, damaged and clean copies and a refused overlapping write.
+The checker samples Linux task IDs on its own native child. A missed
+short-lived thread or serial fallback can fail this observation.
+
 ## Check
 
 Use Linux with flock and memfd on a different device from the checkout,
@@ -606,13 +627,13 @@ and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 34.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 35.
 Use `--stage N` for one checkpoint plus three fixed stage 1 probes
 (`1.pack`, `1.get-z-255-2`, `1.range-256`). Stage 27 checks the complete
 inventory and deliberately omits a refusal to test accounting.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 34
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 35
 done
 ```
