@@ -1629,6 +1629,12 @@ after bootstrap.
 
 ## Inference, generics and traits
 
+**Where a type comes from.** The type of a local or a closure parameter can come from any place in the
+body, also from one after its first use. Rust wants it known before a method, field or index needs it, and refuses
+[a closure that only its call gives a type](../tests/conformance/closure_values/typed_by_later_call.vva) or
+[a loop over a vector whose first `push` follows](../tests/conformance/pass/element_typed_by_later_push.vva).
+A type that no place fixes is an error here as well.
+
 **Default type arguments.** Named structs, enums, type aliases, and traits may give
 trailing type parameters defaults, including earlier parameter references:
 `struct Pair<T = i64, U = T> { left: T, right: U }`. Omitted arguments expand in
