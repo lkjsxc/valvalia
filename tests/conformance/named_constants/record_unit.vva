@@ -1,0 +1,16 @@
+// expect: value 60
+// witness: {}
+// A unit value in a constant's record or tuple, also through an alias.
+type Nothing = ();
+struct Tagged { mark: (), count: usize, rest: (Nothing, u8) }
+const fn record() -> ((), usize) { ((), 47) }
+const fn tagged() -> Tagged { Tagged { mark: (), count: 9, rest: ((), 4) } }
+const fn nothing() {}
+const PAIR: ((), usize) = record();
+const TAGGED: Tagged = tagged();
+const NOTHING: () = nothing();
+pub fn probe() -> usize {
+    NOTHING;
+    assert!(PAIR.0 == () && TAGGED.mark == TAGGED.rest.0);
+    PAIR.1 + TAGGED.count + TAGGED.rest.1 as usize
+}
