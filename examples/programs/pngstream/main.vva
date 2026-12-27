@@ -1,4 +1,5 @@
 //! PNG Stream. The entry alone owns the process streams.
+mod archive;
 mod fixed;
 mod codes;
 mod candidates;

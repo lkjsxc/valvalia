@@ -7,6 +7,7 @@ pub enum Command {
     Encode(Layout),
     Repack(usize),
     Compress(bool),
+    Archive,
 }
 
 fn number(bytes: &[u8], index: usize) -> Result<usize, Error> {
@@ -21,6 +22,9 @@ fn number(bytes: &[u8], index: usize) -> Result<usize, Error> {
 
 pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
     if args.len() == 1 {
+        if args[0].as_slice() == b"archive" {
+            return Ok(Command::Archive);
+        }
         if args[0].as_slice() == b"compress" {
             return Ok(Command::Compress(false));
         }
@@ -70,6 +74,7 @@ pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
 #[authority()]
 pub fn execute(task: Command, bytes: &[u8]) -> Result<Vec<u8>, Error> {
     match task {
+        Command::Archive => crate::archive::decode(bytes),
         Command::Compress(stats) => crate::repack::compress(bytes, stats),
         Command::Repack(split) => crate::repack::file(bytes, split),
         Command::Read(width, listing) => {

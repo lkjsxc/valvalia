@@ -591,6 +591,13 @@ def verify_samples(png, w, h, channels, depth, raw, plain=False):
 
 
 def precision(run):
+    # The inherited 128-square RGBA8 test remains active. Check the
+    # largest new raw size and the first byte beyond that exact frame.
+    maximum = bytes(range(256)) * 512
+    png = run(maximum, "encode", "rgba16", 128, 128)
+    verify_samples(png, 128, 128, 4, 16, maximum, True)
+    run(maximum + b"!", "encode", "rgba16", 128, 128, error="raw.size 131073")
+    yield "RGBA16 131072 bytes, three blocks and first excess byte"
     for depth in (8, 16):
         size = depth // 8
         white = (1 << depth) - 1
@@ -905,8 +912,90 @@ def compression(run):
         yield f"{name} tokens {stats} file bytes {len(packed)}"
 
 
+MILL = "760d8633fa37e709013dcda71631b80b958cdd6f"
+
+
+def mill_members(blob):
+    result = []
+    at = 0
+    while at < len(blob):
+        n, = struct.unpack_from("<H", blob, at)
+        at += 2
+        assert 0 < n <= 2048 and at+n <= len(blob)
+        result.append(blob[at:at+n])
+        at += n
+    assert at == len(blob) <= 16384
+    return result
+
+
+def archive(run):
+    # Input identities deliberately differ from lexical order.
+    cases = [
+        (3, 3, 6, 8, indexed_fixture()[0], indexed_fixture()[1]),
+        (4, 1, 2, 8, source(4, 1, 0, 2, b"\0\x1b"), bytes([0]*3+[85]*3+[170]*3+[255]*3)),
+    ]
+    for v in (1, 2):
+        raw = struct.pack(">4H", 0xfe00+v, 0x30ab, 0x12ef, 0)
+        cases.append((1, 1, 6, 16, source(1, 1, 6, 16, b"\0"+raw), raw))
+    packed = []
+    decoded = []
+    for w, h, kind, depth, png, raw in cases:
+        member = run(png, "repack", 13)
+        verify_samples(member, w, h, 3 if kind == 2 else 4, depth, raw)
+        assert len(member) < 2048
+        packed.append(member)
+        decoded.append(struct.pack("<IHHBB", 6+len(raw), w, h, kind, depth) + raw)
+    assert len(set(packed)) == len(cases)
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp).resolve()
+        export = subprocess.run(["git", "archive", MILL, "examples/programs/buildmill",
+                                 "LICENSE", "NOTICE"], capture_output=True, check=True, timeout=30)
+        subprocess.run(["tar", "-x", "-C", root], input=export.stdout, check=True, timeout=30)
+        peer = root / "examples/programs/buildmill/main.vva"
+        src = root / "src"
+        work = root / "work"
+        src.mkdir()
+        work.mkdir()
+        manifest = b"build png\npng bundle archive - z.png a.png last.png\n"
+        cmd = [run.compiler, "run", peer, "--engine", run.engine,
+               "--grant", f"src={src}", "--grant", f"work={work}", "--grant", "input", "--grant", "out"]
+        (src / "z.png").write_bytes(packed[0])
+        (src / "a.png").write_bytes(packed[1])
+        for generation, reason in [(1, "cold"), (2, "inputs")]:
+            last = generation + 1
+            (src / "last.png").write_bytes(packed[last])
+            result = subprocess.run(cmd, input=manifest, capture_output=True, timeout=100)
+            log = f"run png {reason}\ngeneration {generation}\n".encode()
+            assert (result.returncode, result.stdout, result.stderr) == (0, log, b""), result
+            assert (work / "current").read_bytes() == bytes([generation])
+            blob = (work / f"files{generation}/bundle").read_bytes()
+            members = mill_members(blob)
+            assert members == [packed[0], packed[1], packed[last]]
+            assert run(blob, "archive") == decoded[0]+decoded[1]+decoded[last]
+            if generation == 1:
+                files = HERE / "fixtures"
+                assert blob == (files / "bundle.bin").read_bytes()
+                assert b"".join(decoded[:3]) == (files / "records.bin").read_bytes()
+            if generation == 2:
+                assert (work / "files1/bundle").read_bytes() == old
+                start = len(blob)-len(members[-1])
+                assert blob[:start] == old[:start] and blob != old
+            old = blob
+            yield f"Build Mill {reason} slot {generation} {list(map(len, members))}"
+        run(blob[:-1], "archive", error=f"archive.payload {start}")
+        yield "archive short final member"
+        run(blob[:-1]+bytes([blob[-1]^1]), "archive", error=f"chunk.crc {len(members[-1])-4}")
+        yield "late PNG failure in full member"
+    for blob, error in [(b"", "archive.size 0"), (b"a", "archive.length 0"),
+                        (bytes(2), "archive.member 0"), (b"\1\x08", "archive.member 0"),
+                        (bytes(16385), "archive.size 16385")]:
+        run(blob, "archive", error=error)
+        yield error
+
+
 STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
-          (precision, 23), (adam, 11), (live, 21), (compression, 4)]
+          (precision, 24), (adam, 11), (live, 21), (compression, 4),
+          (archive, 9)]
 
 
 def main():

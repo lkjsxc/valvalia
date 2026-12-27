@@ -157,6 +157,35 @@ pngstream decode < target/small.png > target/small.rgba
 cmp target/small.rgba "$p/fixtures/samples.rgba"
 ```
 
+## Build Mill archive
+
+`archive` consumes 1..64 PNG members in Build Mill order. Each member
+starts with a little-endian u16 payload length (1..2048), followed by a
+complete PNG. The whole archive must fit in 16 KiB. The [decoder](archive.vva)
+writes a little-endian u32 length before each decoded record. This length
+covers width and height (little-endian u16 each), PNG color type (2 or 6),
+depth (8 or 16) and expanded pixels in the same order as `decode`. The
+private response is limited to 512 KiB. A member PNG error uses the
+member's own offsets. Framing errors use archive offsets.
+
+The [cold archive](fixtures/bundle.bin) contains the expanded indexed
+fixture, a four-level row and a 16-bit transparent sample. Compare the
+complete [decoded records](fixtures/records.bin).
+
+```sh
+pngstream archive < "$p/fixtures/bundle.bin" > target/records.bin
+cmp target/records.bin "$p/fixtures/records.bin"
+```
+
+Stage 10 requires Git and tar with commit
+`760d8633fa37e709013dcda71631b80b958cdd6f` in the object database.
+The check exports Build Mill, LICENSE and NOTICE with `git archive`
+under a temporary target directory. It runs the unmodified direct
+`main.vva` on the selected engine with `--grant src=PATH --grant work=PATH
+--grant input --grant out` and the recipe
+`png bundle archive - z.png a.png last.png`. It verifies both generations
+after changing only the last input.
+
 ## Failure positions
 
 All positions start at zero. Container errors give file offsets, usually
@@ -175,12 +204,12 @@ From the root, set `VALVALIA_COMPILER` as above. The harness needs Python
 the grants above, repeating small repacks with `threads=2`.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 9 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 9 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 10 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 10 --controls
 ```
 
 `--through` selects encoding (1), reading (2), palettes and failures (3)
-deterministic repacking (4), packed rows (5), sample precision (6), Adam7 (7), live input (8) or compression (9), cumulatively.
+deterministic repacking (4), packed rows (5), sample precision (6), Adam7 (7), live input (8), compression (9) or Build Mill (10), cumulatively.
 The native harness builds once per source and thread width in each run.
 `--controls` checks that reversing depth-2 samples reverses 0x1b levels
 while 0x55 is unchanged. Filling another draft must produce `E_BRAND`,
