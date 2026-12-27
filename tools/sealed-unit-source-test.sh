@@ -111,10 +111,10 @@ impl Total {
 VVA
 cat > "$work/object/app.vva" <<'VVA'
 use crate::owner::Total;
-pub fn main() -> u64 { Total::make().value() }
+pub fn main(mut out: Stdout) { out.write(format!("{}\n", Total::make().value()).as_bytes()); }
 VVA
 "$compiler" build-units units.vva --source-dir "$work/object" --library-dir library \
-    "${derive_store[@]}" -o "$work/object-image"
+    "${derive_store[@]}" --grant out -o "$work/object-image"
 [[ $("$work/object-image") == 42 ]]
 
 cat > "$work/src/units.vva" <<'VVA'
