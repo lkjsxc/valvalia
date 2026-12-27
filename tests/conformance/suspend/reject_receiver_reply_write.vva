@@ -1,0 +1,18 @@
+// expect: reject E_BORROW
+// After the reply the outer push still reserves the receiver.
+trait Ask { fn ask(&mut self, n: usize) -> usize; }
+fn fill<A: Ask>(ops: &mut A, v: &mut Vec<usize>) -> usize {
+    v.push({
+        let reply = ops.ask(1);
+        v.push(reply);
+        reply
+    });
+    v.len()
+}
+fn main() -> usize {
+    let mut v = Vec::new();
+    match suspend fill(_, &mut v) {
+        Ask::ask(n, k) => { k.resume(n); 0 }
+        Done(value) => value,
+    }
+}

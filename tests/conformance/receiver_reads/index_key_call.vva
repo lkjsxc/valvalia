@@ -1,0 +1,14 @@
+// expect: value 17
+// witness: {}
+// A call can redirect the holder even without an assignment at the index site.
+fn key<'a>(slot: &mut &'a Vec<i64>, other: &'a Vec<i64>) -> usize {
+    *slot = other;
+    0
+}
+pub fn probe() -> i64 {
+    let a = vec![1i64];
+    let b = vec![7i64];
+    let mut p = &a;
+    let x = p[key(&mut p, &b)];
+    x * 10 + p[0]
+}

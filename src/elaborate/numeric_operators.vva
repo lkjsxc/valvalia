@@ -113,6 +113,19 @@ pub(super) fn declaration(source: &a::Program, names: &crate::resolve::Resolver<
     Ok((declaration, owner))
 }
 
+pub(super) struct RegionalIndex {
+    owner: usize, receiver: usize, instance: super::Instance,
+    region: crate::generics::trait_regions::Argument,
+}
+impl RegionalIndex {
+    pub(super) fn call(self, b: &mut Builder<'_, '_>, place: &ir::Place, index: a::ExprId, span: a::Span) -> Result<usize> {
+        // The source method borrows its receiver before evaluating the key.
+        let value = b.source_method(place, self.receiver, self.instance, &[0usize; 0], &[index], span, Some(self.region.clone()))?;
+        b.record_trait_input_region(self.owner, Some(&self.region), Operator::Index.method_name());
+        Ok(value.0)
+    }
+}
+
 impl Builder<'_, '_> {
     fn operator_arguments_have_regions(&self, arguments: &[usize]) -> bool {
         let mut pending = arguments.to_vec();
@@ -163,17 +176,17 @@ impl Builder<'_, '_> {
         Ok(identity)
     }
 
-    /// The view that `value[key]` calls for where only a contract for certain
-    /// lifetimes of the key applies: a bound such as `T: Index<&'k K>`, or an
-    /// implementation for `&'static K`. None leaves the ordinary shared call.
-    pub(super) fn regional_index(&mut self, expression: a::ExprId, place: &ir::Place, receiver: usize,
-        index: a::ExprId, span: a::Span) -> Result<Option<(usize, usize)>> {
+    /// Select a bound such as `T: Index<&'k K>` or an implementation for
+    /// `&'static K` without evaluating the key. None leaves the ordinary shared call.
+    pub(super) fn regional_index(&mut self, expression: a::ExprId, receiver: usize,
+        index: a::ExprId, span: a::Span) -> Result<Option<RegionalIndex>> {
         let key = self.inferred.expressions.get(&index).copied();
         let Some(key) = key else { return Ok(None); };
         if !matches!(self.compiler.types[key].kind, ir::TypeKind::Ref { .. }) { return Ok(None); }
         let (_, owner) = declaration(self.compiler.source, &self.compiler.names, Operator::Index, span)?;
         let identity = self.operator_identity(owner, Operator::Index, receiver, key, span)?;
-        if identity.region().is_none() || !self.compiler.satisfies_identity(receiver, &identity) { return Ok(None); }
+        let Some(region) = identity.region().cloned() else { return Ok(None); };
+        if !self.compiler.satisfies_identity(receiver, &identity) { return Ok(None); }
         self.compiler.check_regional_arguments(&identity.arguments(), identity.region(), span)?;
         // The path to the receiver is saved under this expression for every
         // instance. Naming the method must not replace it.
@@ -181,9 +194,7 @@ impl Builder<'_, '_> {
         let instance = self.compiler.declared_associated_method(receiver, &identity, Operator::Index.method_name(),
             expression, span, span, &self.sub);
         if let Some(saved) = saved { self.compiler.method_selections.insert(expression, saved); }
-        let value = self.source_method(place, receiver, instance?, &[0usize; 0], &[index], span, identity.region().cloned())?;
-        self.record_trait_input_region(owner, identity.region(), Operator::Index.method_name());
-        Ok(Some(value))
+        Ok(Some(RegionalIndex { owner, receiver, instance: instance?, region }))
     }
 
     pub(super) fn numeric_scalar(&self, ty: usize) -> bool {

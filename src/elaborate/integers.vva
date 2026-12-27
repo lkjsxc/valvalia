@@ -198,15 +198,39 @@ impl Builder<'_, '_> {
         inferred.is_some_and(|ty| self.primitive_value_type(ty) != ty)
     }
 
+    fn primitive_input(
+        &mut self,
+        expression: usize,
+        expected: Option<usize>,
+    ) -> Result<(usize, usize)> {
+        let borrowed = self.borrowed_operand(expression);
+        self.expr(expression, if borrowed { None } else { expected })
+    }
+
     pub(super) fn primitive_operand(
         &mut self,
         expression: usize,
         expected: Option<usize>,
         span: a::Span,
     ) -> Result<(usize, usize)> {
-        let borrowed = self.borrowed_operand(expression);
-        let value = self.expr(expression, if borrowed { None } else { expected })?;
+        let value = self.primitive_input(expression, expected)?;
         self.primitive_value(value, span)
+    }
+
+    /// Both operands reach the operation together. Copy a scalar on
+    /// evaluation, but keep a shared reference live across the other operand.
+    pub(super) fn primitive_pair(
+        &mut self,
+        left: usize,
+        right: usize,
+        expected: Option<usize>,
+        shift: bool,
+        span: a::Span,
+    ) -> Result<((usize, usize), (usize, usize))> {
+        let left = self.primitive_input(left, expected)?;
+        let right_type = if shift { None } else { Some(self.primitive_value_type(left.1)) };
+        let right = self.primitive_input(right, right_type)?;
+        Ok((self.primitive_value(left, span)?, self.primitive_value(right, span)?))
     }
 
     /// Reads a number through the shared reference that may hold it.
@@ -308,14 +332,13 @@ impl Builder<'_, '_> {
             .hint(left)
             .or(expected)
             .map(|ty| self.primitive_value_type(ty));
-        let (left, ty) = self.primitive_operand(left, expected, span)?;
-        let (mut right, rt) = self.primitive_operand(right, None, span)?;
+        let ((left, ty), (right, rt)) = self.primitive_pair(left, right, expected, true, span)?;
         if !matches!(self.compiler.types[ty].kind, ir::TypeKind::Int { .. })
             || !matches!(self.compiler.types[rt].kind, ir::TypeKind::Int { .. })
         {
             return Err(err(span, "E_TYPE", "shift operands must be integers"));
         }
-        right = self.shift_amount(ty, right, rt, span)?;
+        let right = self.shift_amount(ty, right, rt, span)?;
         let dst = self.temp(ty);
         self.emit(
             ir::Op::Binary {

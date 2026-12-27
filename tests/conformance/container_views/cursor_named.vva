@@ -1,0 +1,15 @@
+// expect: value 42
+// witness: {}
+// Advancing a cursor through a local key preserves its external origin.
+struct Tree { v: i64, kids: Vec<Tree> }
+struct Walk<'a> { cur: &'a Tree }
+impl<'a> Walk<'a> { fn down(&mut self, k: usize) { self.cur = &self.cur.kids[k]; } }
+pub fn probe() -> i64 {
+    let root = Tree { v: 7, kids: vec![
+        Tree { v: 13, kids: Vec::new() },
+        Tree { v: 42, kids: Vec::new() },
+    ] };
+    let mut w = Walk { cur: &root };
+    w.down(1);
+    w.cur.v
+}
