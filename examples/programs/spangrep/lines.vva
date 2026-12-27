@@ -1,46 +1,55 @@
 use crate::cursor::Cursor;
 use crate::diagnostics::{Fault, fault};
 
-pub struct Lines {
-    pub remaining: Option<usize>,
-    pub offset: usize,
+pub struct Line {
+    pub text: Vec<u8>,
     pub number: usize,
+    pub base: usize,
+    pub terminated: bool,
+}
+
+pub struct Lines {
+    offset: usize,
+    number: usize,
+    eof: bool,
+}
+
+pub fn begin() -> Lines {
+    Lines { offset: 0, number: 0, eof: false }
 }
 
 impl Lines {
-    pub fn read<C: Cursor<u8>>(&mut self, src: &mut C) -> Result<Option<Vec<u8>>, Fault> {
-        let mut line = Vec::new();
-        while self.remaining != Some(0) {
-            if let Some(n) = self.remaining {
-                self.remaining = Some(n - 1);
-            }
+    pub fn read<C: Cursor<u8>>(&mut self, src: &mut C) -> Result<Option<Line>, Fault> {
+        if self.eof {
+            return Ok(None);
+        }
+        let mut text = Vec::new();
+        let base = self.offset;
+        loop {
             let b = match src.next_byte()? {
                 Some(b) => b,
                 None => {
-                    if self.remaining.is_some() {
-                        return Err(fault("short", self.offset));
+                    self.eof = true;
+                    if text.is_empty() {
+                        return Ok(None);
                     }
                     break;
                 }
             };
             if b == b'\n' {
-                self.number += 1;
                 self.offset += 1;
-                return Ok(Some(line));
+                break;
             }
-            if line.len() == 4096 {
+            if text.len() == 4096 {
                 return Err(fault("line", self.offset));
             }
             if b > 127 {
                 return Err(fault("ascii", self.offset));
             }
             self.offset += 1;
-            line.push(b);
-        }
-        if line.is_empty() {
-            return Ok(None);
+            text.push(b);
         }
         self.number += 1;
-        Ok(Some(line))
+        Ok(Some(Line { text, base, number: self.number, terminated: !self.eof }))
     }
 }

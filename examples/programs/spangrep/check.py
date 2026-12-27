@@ -152,14 +152,70 @@ def brands(engine):
     print("same builder PASS, foreign rejected", refusal.splitlines()[0].decode())
 
 
+def splice(log, spans, replacement):
+    result = []
+    cursor = 0
+    for _, start, end, data in spans:
+        result.extend((log[cursor:start], replacement(data)))
+        cursor = end
+    result.append(log[cursor:])
+    return b"".join(result)
+
+
+def frame(mode, pattern, log, cut=0, extra=b""):
+    return b"%d\n%d\n%s\n%s\n%s%s" % (len(log), cut, mode, pattern, extra, log)
+
+
+def fragments():
+    log = b"\naaab\n:aab\r\naaa"
+    pattern = b"a+|ab"
+    spans, selected = grep(pattern, log)
+    expected = report(pattern, log)
+    plain = splice(log, spans, lambda data: b"&:")
+    wrapped = splice(log, spans, lambda data: b"<" + data + data + b">&")
+    for cut in range(len(log) + 1):
+        yield frame(b"find", pattern, log, cut), expected
+        yield frame(b"literal", pattern, log, cut, b"&:\n"), plain
+        yield frame(b"template", pattern, log, cut, b"<&&>\\&\n"), wrapped
+    yield frame(b"extract", pattern, log), b"".join(x[3] + b"\n" for x in spans)
+    yield frame(b"count", pattern, log), b"%d\n" % len(selected)
+    for log in [b"", b"\n", b"\n\n", b"\r\n", b"a\na\n", b"baba", b"b\x00c\n"]:
+        spans, selected = grep(b"a*", log)
+        yield frame(b"literal", b"a*", log, 0, b"\n"), splice(log, spans, lambda _: b"")
+        yield frame(b"template", b"a*", log, 0, b"&\n"), log
+        yield frame(b"count", b"a*", log), b"%d\n" % len(selected)
+    yield frame(b"template", b"a", b"a", 1, b"a\\x\n"), b"E:template:1\n"
+    yield frame(b"find", b"a", b"z\n\xff"), b"E:ascii:2\n"
+    yield frame(b"find", b"a" * 400, b"unused"), b"E:pattern:256\n"
+
+
+def framed_check(ir, engine, fixtures, width=1):
+    data = b"frames\n" + b"".join(x for x, _ in fixtures) + b"\n"
+    wanted = b"".join(y for _, y in fixtures)
+    compare(("frames", width), execute(ir, engine, data, width), wanted)
+
+
+def pipe_check(ir, engine):
+    # The three-byte match crosses a 1024-byte input-buffer boundary even
+    # when the first read fills the buffer exactly.
+    header = b"template\nabc\n[&]\n"
+    log = b"x" * (1023 - len(header)) + b"abc\n\nabc"
+    spans, _ = grep(b"abc", log)
+    compare("pipe", execute(ir, engine, header + log),
+            splice(log, spans, lambda data: b"[" + data + b"]"))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 3))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 4))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
     total, done = len(cases) + 1 + (4 if args.through >= 2 else 0), 0
+    parts = list(fragments()) if args.through >= 3 else []
+    if parts:
+        total += len(parts) + 1
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())
         ir = emit(HERE, "main")
@@ -178,6 +234,11 @@ def main():
             done += 2
             brands(args.engine)
             done += 2
+        if parts:
+            framed_check(ir, args.engine, parts)
+            done += len(parts)
+            pipe_check(ir, args.engine)
+            done += 1
     finally:
         status = "complete" if done == total else "failed (see exception)"
         print(f"{args.engine} stage={args.through} expected={total} completed={done} "

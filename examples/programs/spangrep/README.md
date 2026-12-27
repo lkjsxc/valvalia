@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 2
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 3
 done
 ```
 
@@ -46,3 +46,24 @@ accept. The postorder syntax tree gives a capped expansion count and minimum
 length before any graph is built. Arena handles join fragment exits to
 entries. An append-only builder freezes into owned transition arrays. A
 worklist marks each reachable state once per closure, even for nullable loops.
+
+## Streaming output
+
+Use another first line to select the operation. `count` prints only a decimal
+selected-line count and LF. `extract` prints each nonempty match and LF.
+`literal` and `template` take an extra LF-terminated field of up to 256 bytes
+after the pattern. The former substitutes that field verbatim. In the latter
+each `&` inserts the whole match, `\&` inserts an ampersand and `\\` a
+backslash. Other escapes fail. Both write just the rewritten log with its
+original LF bytes. Earlier output may already have been written on error.
+
+```sh
+printf 'template\na|aa\n<&>\naaa\n\naa' | "$VALVALIA_COMPILER" run examples/programs/spangrep/main.vva --engine interpreter --grant input --grant out --grant threads=1
+```
+
+For deterministic split checks the `frames` driver takes an LF-terminated
+length and a decimal split offset on the next line, then an ordinary request
+including mode and exactly that many log bytes. It passes two borrowed
+pieces to the same line reader. End the sequence with an empty length line.
+This driver limits each log to 8192 bytes. Responses concatenate in request
+order without separators. Ordinary streams have no overall log size field.

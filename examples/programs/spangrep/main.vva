@@ -1,84 +1,87 @@
 mod analysis;
-mod graph;
-mod linker;
-mod states;
-mod syntax;
 mod classes;
 mod cursor;
 mod diagnostics;
 mod grammar;
+mod graph;
 mod lines;
+mod linker;
 mod matching;
+mod output;
+mod replacement;
+mod request;
+mod slices;
+mod states;
 mod stream;
+mod syntax;
 
-use cursor::{Cursor, field};
+use cursor::{Cursor, decimal, field};
 use diagnostics::{Fault, fault};
-use lines::Lines;
-use stream::Stream;
+use request::Request;
+use stream::{Stream, Window};
 
-fn scan(src: &mut Stream, out: &mut Stdout, lines: &mut Lines, p: &[u8]) -> Result<(), Fault> {
-    let path = graph::compile(p)?;
+fn scan<C: Cursor<u8>>(src: &mut C, out: &mut Stdout, request: Request) -> Result<(), Fault> {
+    let plan = request.compile()?;
+    let mut lines = lines::begin();
     let mut count = 0;
-    loop {
-        let base = lines.offset;
-        let text = match lines.read(src)? {
-            Some(line) => line,
-            None => break,
-        };
-        let hits = matching::find(&path, &text);
+    while let Some(line) = lines.read(src)? {
+        let hits = matching::find(&plan.machine, &line.text);
         if hits.selected {
             count += 1;
-            out.write(format!("S:{}\n", lines.number).as_bytes());
         }
-        for span in hits.spans {
-            let at = base + span.start;
-            out.write(format!("M:{}:{}:{}:", lines.number, at, at + span.bytes.len()).as_bytes());
-            out.write(span.bytes);
-            out.write(b"\n");
+        output::emit(out, &plan.output, &line, &hits);
+    }
+    output::finish(out, &plan.output, count);
+    Ok(())
+}
+
+fn frame(src: &mut Stream, out: &mut Stdout, size: usize) -> Result<(), Fault> {
+    if size > 8192 {
+        return Err(fault("frame", 8192));
+    }
+    let cut = decimal(&field(src, 10)?)?;
+    if cut > size {
+        return Err(fault("cut", cut));
+    }
+    let mode = field(src, 16)?;
+    let request = request::read(src, mode)?;
+    let mut bytes = Vec::new();
+    for i in 0..size {
+        match src.next_byte()? {
+            Some(b) => bytes.push(b),
+            None => return Err(fault("short", i)),
         }
     }
-    out.write(format!("C:{}\n", count).as_bytes());
+    let mut parts = slices::split(&bytes, cut);
+    if let Err(err) = scan(&mut parts, out, request) {
+        diagnostics::write(out, err);
+    }
     Ok(())
 }
 
 fn run(src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
-    let first = field(src, 16)?;
-    let cases = &first[..] == b"cases";
+    let mode = field(src, 16)?;
+    if &mode[..] != b"cases" && &mode[..] != b"frames" {
+        let request = request::read(src, mode)?;
+        return scan(src, out, request);
+    }
     loop {
-        let mut size = None;
-        if cases {
-            let header = field(src, 10)?;
-            if header.is_empty() {
-                break;
-            }
-            let mut n = 0usize;
-            for b in header {
-                if !b.is_ascii_digit() {
-                    return Err(fault("size", 0));
-                }
-                n = n * 10 + (b - b'0') as usize;
-            }
-            size = Some(n);
-        } else if &first[..] != b"find" {
-            return Err(fault("mode", 0));
+        let header = field(src, 10)?;
+        if header.is_empty() {
+            return Ok(());
         }
-        let pattern = field(src, 257)?;
-        let mut lines = Lines { remaining: size, number: 0, offset: 0 };
-        if let Err(err) = scan(src, out, &mut lines, &pattern) {
-            diagnostics::write(out, err);
-            if let Some(left) = lines.remaining {
-                for i in 0..left {
-                    if src.next_byte()?.is_none() {
-                        return Err(fault("short", i));
-                    }
-                }
+        let size = decimal(&header)?;
+        if &mode[..] == b"frames" {
+            frame(src, out, size)?;
+        } else {
+            let request = request::read(src, b"find".to_vec())?;
+            let mut log = Window { src, left: size, taken: 0 };
+            if let Err(err) = scan(&mut log, out, request) {
+                diagnostics::write(out, err);
+                log.drain()?;
             }
-        }
-        if !cases {
-            break;
         }
     }
-    Ok(())
 }
 
 pub fn main(input: Stdin, mut out: Stdout, threads: Threads) {

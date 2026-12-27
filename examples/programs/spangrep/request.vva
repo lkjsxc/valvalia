@@ -1,0 +1,51 @@
+use crate::cursor::{self, Cursor};
+use crate::diagnostics::{Fault, fault};
+use crate::graph::{self, Machine};
+use crate::replacement::{self, Filter};
+
+pub enum Output {
+    Find,
+    Count,
+    Extract,
+    Replace(Filter),
+}
+
+pub struct Request {
+    pub pattern: Vec<u8>,
+    pub mode: Vec<u8>,
+    pub template: Vec<u8>,
+}
+
+pub struct Plan {
+    pub machine: Machine,
+    pub output: Output,
+}
+
+pub fn read<C: Cursor<u8>>(input: &mut C, mode: Vec<u8>) -> Result<Request, Fault> {
+    let pattern = cursor::pattern(input)?;
+    let template = if &mode[..] == b"template" || &mode[..] == b"literal" {
+        cursor::field(input, 256)?
+    } else {
+        Vec::new()
+    };
+    Ok(Request { pattern, mode, template })
+}
+
+impl Request {
+    pub fn compile(self) -> Result<Plan, Fault> {
+        let machine = graph::compile(&self.pattern)?;
+        let mode = &self.mode[..];
+        let output = if mode == b"find" {
+            Output::Find
+        } else if mode == b"extract" {
+            Output::Extract
+        } else if mode == b"count" {
+            Output::Count
+        } else if mode == b"template" || mode == b"literal" {
+            Output::Replace(replacement::make(self.template, mode == b"template")?)
+        } else {
+            return Err(fault("mode", 0));
+        };
+        Ok(Plan { machine, output })
+    }
+}

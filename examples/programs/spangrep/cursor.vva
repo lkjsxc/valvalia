@@ -17,3 +17,32 @@ pub fn field<C: Cursor<u8>>(src: &mut C, limit: usize) -> Result<Vec<u8>, Fault>
     }
     Err(crate::diagnostics::fault("header", bytes.len()))
 }
+
+// Consume the entire field before reporting pattern overflow, so a rejected
+// search cannot leak the remainder of its pattern into the next frame.
+pub fn pattern<C: Cursor<u8>>(src: &mut C) -> Result<Vec<u8>, Fault> {
+    let mut bytes = Vec::new();
+    while let Some(b) = src.next_byte()? {
+        if b == b'\n' {
+            return Ok(bytes);
+        }
+        if bytes.len() <= 256 {
+            bytes.push(b);
+        }
+    }
+    Err(crate::diagnostics::fault("header", bytes.len()))
+}
+
+pub fn decimal(bytes: &[u8]) -> Result<usize, Fault> {
+    if bytes.is_empty() || bytes.len() > 10 {
+        return Err(crate::diagnostics::fault("size", 0));
+    }
+    let mut result = 0usize;
+    for i in 0..bytes.len() {
+        if !bytes[i].is_ascii_digit() {
+            return Err(crate::diagnostics::fault("size", i));
+        }
+        result = result * 10 + (bytes[i] - b'0') as usize;
+    }
+    Ok(result)
+}
