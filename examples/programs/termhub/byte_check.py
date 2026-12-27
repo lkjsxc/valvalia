@@ -243,3 +243,36 @@ def obligations(engine):
             c.expect('bytes docs 4 8 1', [('bytes docs 4 8', b'')])
             c.expect('bytes docs 4 9 1', ['reject'])
     print('8/8 and 1/8 passed, precondition 9/8 and wrong return 8 at 1/8 refused')
+
+
+def compaction(engine):
+    from delivery_check import ledger
+    ir = compile_ir(HERE/'stored.vva', 'stored')
+    frames = [f'{i:02}\0tail\n.\n'.encode() for i in range(10)]
+    data = b''.join(frames)
+    trim = sum(map(len, frames[:2]))
+    with tempfile.TemporaryDirectory(dir=TARGET) as d:
+        path = Path(d)/'sealed'
+        grant = ['--grant', f'store={d}']
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('replay docs', ['open docs 1'])
+            feed(c, 'docs', 1, frames[:8])
+            c.expect('follow held docs 0 0', [])
+            c.expect('ackbytes held', [], receipt(4, 1, 2))
+            c.expect('hold held', [])
+            c.expect('hold held', ['reject'])
+            assert frames[0] in validate(path)
+            feed(c, 'docs', 1, frames[8:], 9)
+            assert frames[0] not in validate(path)
+            c.expect('follow fresh docs 0 0', [])
+            c.expect('hold fresh', [f'bytegap docs 0 {trim}'])
+            c.expect('finish fresh', ['reject'])
+            c.expect('finish held', reply('docs', 4, b''.join(frames[:8]), 2, 131072))
+            c.expect('finish held', ['reject'])
+            c.expect('bytes docs 4 2 100', [f'bytegap docs 2 {trim}'])
+            c.expect(f'bytes docs 4 {trim} 100', reply('docs', 4, data, trim, 100))
+            ledger(validate(path), 2, (1, 'held', 3, 0, 0, 0, 0, b''),
+                   (2, 'fresh', 3, 0, 0, 0, 0, b''), offsets={'held': 2})
+        with channels(engine, ir, grant) as (c, _, _):
+            c.expect('hold held', [f'bytegap docs 2 {trim}'])
+    print('pinned prefix finished after trim, live and reopened reads reported byte gap', trim)

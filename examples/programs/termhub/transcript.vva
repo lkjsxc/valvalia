@@ -14,7 +14,10 @@ pub fn read(book: &Book, logs: &[History], c: &Command, out: &mut Records) -> Op
     let offset = c.args[2].parse::<usize>().ok()?;
     let limit = c.args[3].parse::<usize>().ok()?;
     match MemberRange::lookup(book, logs, label, identity, offset, limit) {
-        Ok(range) => range.emit(label, out),
+        Ok(range) => {
+            if let Some(pin) = range.capture(label, out) { pin.emit(out); }
+            Some(())
+        }
         Err(Invalid::Expired) => {
             out.write(format!("expired {} {}\n", label, identity).as_bytes());
             Some(())
@@ -47,7 +50,7 @@ impl<'a> MemberRange<'a> {
         Ok(Self { log, identity, offset, limit })
     }
 
-    fn emit(&self, label: &str, out: &mut Records) -> Option<()> {
+    fn capture(&self, label: &str, out: &mut Records) -> Option<Pin> {
         let (log, identity, offset, limit) = (self.log, self.identity, self.offset, self.limit);
         let cold = &log.cold[..];
         let hot = &log.entries[..];
@@ -57,15 +60,14 @@ impl<'a> MemberRange<'a> {
         }
         if offset < base {
             out.write(format!("bytegap {} {} {}\n", label, offset, base).as_bytes());
-            return Some(());
+            return None;
         }
         let mut transfer = Transfer { source: stream(log, offset - base, limit), data: Vec::new() };
         let prefix = limit.min(4);
         transfer.fill(prefix);
         transfer.fill(limit - prefix);
         let data = transfer.data;
-        wire::blob(out, &format!("bytes {} {} {}", label, identity, offset + data.len()), &data);
-        Some(())
+        Some(Pin { header: format!("bytes {} {} {}", label, identity, offset + data.len()), data })
     }
 }
 
@@ -91,4 +93,24 @@ impl<I: Iterator<Item = u8>> Transfer<I> {
             else { break; }
         }
     }
+}
+
+// A bounded owned reply outlives the shared range loan, but never its reader.
+pub struct Pin {
+    header: String,
+    data: Vec<u8>,
+}
+
+impl Pin {
+    pub fn emit(self, out: &mut Records) { wire::blob(out, &self.header, &self.data); }
+}
+
+pub fn pin(book: &Book, logs: &[History], key: super::membership::Key, offset: usize,
+           out: &mut Records) -> Option<Option<Pin>> {
+    let member = book.lookup(key)?;
+    let range = match MemberRange::lookup(book, logs, &member.name, member.identity, offset, 131072) {
+        Ok(range) => range,
+        Err(_) => return None,
+    };
+    Some(range.capture(&member.name, out))
 }

@@ -13,6 +13,7 @@ struct Cursor {
     pending: usize,
     confirmed: usize,
     byte: usize,
+    held: Option<super::transcript::Pin>,
     predicate: super::predicate::Predicate,
 }
 
@@ -43,7 +44,7 @@ impl Readers {
             if cursor.label.as_str() == label { return None; }
         }
         self.high = self.high.checked_add(1)?;
-        self.cursors.push(Cursor { epoch: self.high, label: label.to_string(), key, after, pending: 0, confirmed: after, byte: 0,
+        self.cursors.push(Cursor { epoch: self.high, label: label.to_string(), key, after, pending: 0, confirmed: after, byte: 0, held: None,
             predicate: super::predicate::create(after, minimum, String::new()) });
         Some(())
     }
@@ -233,6 +234,23 @@ impl Readers {
             } else {
                 out.write(format!("atbyte {} {} {} {}\n", label, book.session(c.key).identity,
                                   c.epoch, c.byte).as_bytes());
+            }
+            return Some(());
+        }
+        None
+    }
+}
+
+impl Readers {
+    pub fn pin(&mut self, label: &str, finish: bool, book: &Book, logs: &[History],
+               out: &mut Records) -> Option<()> {
+        for c in &mut self.cursors {
+            if c.label.as_str() != label { continue; }
+            if finish {
+                c.held.take()?.emit(out);
+            } else {
+                if c.held.is_some() { return None; }
+                c.held = super::transcript::pin(book, logs, c.key, c.byte, out)?;
             }
             return Some(());
         }

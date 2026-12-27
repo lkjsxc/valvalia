@@ -18,12 +18,12 @@ Add --workspace for a filtered reader, binary export and slot reuse.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 35
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 35
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 36
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 36
 ```
 
 [The check](check.py) accepts either `--through N` for all stages up to N or
-`--stage N` for one stage (1 to 35). Both run three fixed cases first,
+`--stage N` for one stage (1 to 36). Both run three fixed cases first,
 `brand-local`, `viewer-boundary` and `brand-foreign`. Stage 26 checks
 selection, including the refusal of an incomplete result set.
 
@@ -499,3 +499,11 @@ then the first missing one-based sequence or zero. Invalid input gives
 empty output. Use `--grant input --grant out --grant threads=2`.
 Checkpoint 33 runs grants 1 and 2 and samples only its own native
 child's task directory on Linux. Thread width limits concurrency.
+
+`hold READER` saves one reply at the confirmed byte, up to 131072 bytes,
+or reports the current byte gap. `finish READER` takes the saved reply
+exactly once, even if newer frames have since replaced that segment.
+A second hold before finish or a finish without a pin gives reject.
+Pins are private in-memory copies, at most one for each of 16 readers.
+Retiring, unfollowing or restarting drops them. Neither operation confirms
+delivery. Checkpoint 36 interleaves a hold and finish with actual eviction.
