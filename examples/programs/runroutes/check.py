@@ -827,6 +827,87 @@ def events(ir, engine):
             verify(stream.read(1), b"")
 
 
+def delta(before, after, filters):
+    def selected(rows):
+        return {k: v for k, v in rows.items()
+                if ("project" not in filters or v[0] == filters["project"])
+                and ("result" not in filters or v[2] == filters["result"])}
+    a, b = selected(before), selected(after)
+    rows = []
+    for key in sorted(a.keys() | b.keys()):
+        if a.get(key) != b.get(key):
+            kind = "added" if key not in a else "removed" if key not in b else "modified"
+            rows.append(dict(id=key, change=kind))
+    return rows
+
+
+def exports(ir, engine):
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        root = Path(tmp)
+        old = dict(RUNS)
+        new = dict(old, a=("core", 5, "success", {}), z=("tools", 8, "failure", {}),
+                   r7=("core", 7, "success", dict(old["r7"][3], log=b"abcX!")),
+                   r6=("tools", 7, "failure", old["r6"][3]))
+        del new["r1"]
+        generation(root, 1, old)
+        generation(root, 2, new)
+        long_project = "x"*32
+        third = dict(old, b=(long_project, 1, "success", {}), c=(long_project, 1, "success", {}))
+        generation(root, 3, third)
+        publish(root, 1)
+        with server(ir, engine, root, publishing=True) as port:
+            publish(root, 2)
+            fetch(port, "/refresh", {"generation": 2}, "POST")
+            base = "/changes?from=1&to=2"
+            for filters in [{}, {"project": "tools"}, {"result": "success"}, {"project": "none"}]:
+                rows = delta(old, new, filters)
+                prefix = "1.2.{}.{}.".format(filters.get("project", ""), filters.get("result", ""))
+                url = base + "".join(f"&{k}={v}" for k, v in filters.items())
+                cursor = ""
+                remaining = rows[:]
+                while True:
+                    path = url + ("&after="+cursor if cursor else "")
+                    size = 76
+                    fits = []
+                    for n in range(1, len(remaining)+1):
+                        next_id = prefix+remaining[n-1]["id"] if n < len(remaining) else None
+                        value = dict(changes=remaining[:n], next=next_id)
+                        if len(expected(value)[2]) <= size:
+                            fits.append(value)
+                    answer = fits[-1] if remaining else dict(changes=[], next=None)
+                    fetch(port, f"{path}&budget={size}", answer)
+                    remaining = remaining[len(answer["changes"]):]
+                    cursor = answer["next"]
+                    if not cursor:
+                        assert not remaining
+                        break
+            rows = delta(old, new, {})
+            first = dict(changes=rows[:1], next="1.2...a")
+            limit = len(expected(first)[2])
+            fetch(port, f"{base}&budget={limit}", first)
+            fetch(port, f"{base}&budget={limit-1}", 400)
+            fetch(port, base+"&budget=4096", dict(changes=rows, next=None), "HEAD")
+            for suffix in ["", "&budget=0", "&budget=4097", "&budget=80&after=2.1...a",
+                           "&budget=80&project=core&after=1.2...a", "&budget=80&after=1.2...r8"]:
+                fetch(port, base+suffix, 400)
+            fetch(port, base+"&budget=1", 400)
+            fetch(port, "/changes?from=2&to=1&budget=4096",
+                  dict(changes=delta(new, old, {}), next=None))
+            fetch(port, base+"&budget=4096&after=1.2...a", dict(changes=rows[1:], next=None))
+            publish(root, 3)
+            fetch(port, "/refresh", {"generation": 3}, "POST")
+            fetch(port, base+"&budget=76&after=1.2...a", 404)
+            # The final page fits even when a single change plus its cursor does not.
+            filters = {"project": long_project, "result": "success"}
+            both = dict(changes=delta(new, third, filters), next=None)
+            limit = len(expected(both)[2])
+            one = dict(changes=both["changes"][:1], next=f"2.3.{long_project}.success.b")
+            assert len(expected(one)[2]) > limit
+            url = f"/changes?from=2&to=3&project={long_project}&result=success"
+            fetch(port, f"{url}&budget={limit}", both)
+            fetch(port, f"{url}&budget={limit-1}", 400)
+
+
 def run(engine, stage):
     WORK.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE)
@@ -874,12 +955,14 @@ def run(engine, stage):
         check_cache.check(c, engine, archive, peer)
     if stage >= 10:
         check_cache.resilience(c, engine, archive, peer)
+    if stage >= 11:
+        exports(ir, engine)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 11))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 12))
     args = parser.parse_args()
     try:
         run(args.engine, args.through)

@@ -9,7 +9,7 @@ pub struct Page<'a> {
     pub next: Option<Cursor>,
 }
 
-struct Group<'a> {
+pub struct Group<'a> {
     sequence: usize,
     rows: Vec<&'a Run>,
 }
@@ -81,4 +81,19 @@ pub fn select<'a>(runs: &'a [Run], query: &Query) -> Option<Page<'a>> {
 
 fn last_row<'a>(rows: &[&'a Run]) -> &'a Run {
     rows[rows.len() - 1usize]
+}
+
+pub fn paired<'a, 'b, M: Matcher>(left: &'a [Run], right: &'b [Run], filter: &M)
+    -> (Vec<Group<'a>>, Vec<Group<'b>>) {
+    (groups(left, filter), groups(right, filter))
+}
+
+pub fn flatten<'a>(groups: Vec<Group<'a>>) -> Vec<&'a Run> {
+    let mut rows = Vec::<&Run>::new();
+    for group in groups {
+        for run in group.rows {
+            rows.push(run);
+        }
+    }
+    rows
 }

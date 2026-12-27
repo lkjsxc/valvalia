@@ -22,13 +22,13 @@ nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$D/main.vva" --engine native \
 Use the printed port for HTTP/1.1 GET or HEAD on `/runs` and `/runs/r7`.
 Send SIGTERM to the printed stop-target to drain the service.
 The cumulative checks start and stop private instances themselves. Use a
-stage number from 1 to 10 for snapshots, routing, comparison, publication,
+stage number from 1 to 11 for snapshots, routing, comparison, publication,
 events and cache checks. The runner uses a 20-second I/O timeout and a 120-second IR
 emission timeout. These are local test limits.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 10
-nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 10
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" interpreter --through 11
+nice -n 19 ionice -c 3 python3 -B "$D/check.py" native --through 11
 ```
 
 ## Snapshot
@@ -267,3 +267,15 @@ The unchanged Connector points to the relay throughout. Checks cover
 the pending cap, bypasses, old replies, readiness of another HTTP
 connection, preflight, HEAD followed by GET, binary data, exact key and
 value limits, and shutdown with an outstanding read.
+
+## Change exports
+
+GET or HEAD `/changes?from=1&to=2&budget=256` compares two retained views
+in ascending ID order. Optional project and result filters apply independently
+to each side. Removing or adding a match yields `removed` or `added`.
+A change in sequence, result, project, file set or any file byte yields
+`modified`. Each page includes the longest prefix that fits the required
+1–4096 byte JSON budget including its continuation or a final null.
+A budget too small for progress gives 400. Repeat the request with
+`&after=FROM.TO.PROJECT.RESULT.ID` from `next`. The budget may change.
+The named ID must be a changed row and both views must still be retained.
