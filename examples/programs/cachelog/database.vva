@@ -1,4 +1,4 @@
-use crate::{journal, sequence};
+use crate::{checkpoint, inspect, journal, sequence};
 use crate::storage::Storage;
 use crate::command::{Command, Visitor};
 use crate::keyspace::Table;
@@ -7,7 +7,14 @@ pub struct Database {
     pub table: Table,
     pub store: Storage,
 }
-
+fn reply(result: Result<(), crate::failure::Failure>, out: &mut Vec<u8>) {
+    match result {
+        Ok(()) => out.extend_from_slice(b"+OK\r\n"),
+        Err(error) => out.extend_from_slice(
+            format!("-ERR {} {} {}\r\n", error.op, error.at, error.errno).as_bytes()
+        ),
+    }
+}
 
 impl Visitor for Database {
     fn visit(&mut self, command: Command, out: &mut Vec<u8>) -> bool {
@@ -17,6 +24,10 @@ impl Visitor for Database {
                 out.extend_from_slice(b"+OK\r\n");
                 return true;
             }
+            Command::Checkpoint => reply(checkpoint::save(&mut self.store, &self.table), out),
+            Command::Import => reply(checkpoint::bootstrap(&mut self.store, &mut self.table), out),
+            Command::Status => inspect::status(&self.store, out),
+            Command::Changes(n) => inspect::changes(&self.store, n, out),
             Command::Get(key) => self.table.get(key, out),
             Command::Write(change) => match self.table.prepare(&change) {
                 Ok(plan) => {

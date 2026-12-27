@@ -6,8 +6,8 @@ The [checks](check.py) need Python 3, Git, tar, and Cache Carry at
 client and its license under a temporary directory in target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 2
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 2
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 3
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 3
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -56,3 +56,30 @@ A refusal prints `REFUSED operation byte-offset errno` instead of a port.
 The [length control](hole.vva) must reject a normal return with the hole
 still open. [Queue reuse](refill.vva) commits a retained encoded record
 after the original key and value slices have been released and overwritten.
+
+## Checkpoints and import
+
+* STATUS returns a bulk string of three space-separated decimal numbers.
+  They give the snapshot ID (zero initially), count of subsequent records
+  and last committed ID.
+* CHANGES takes a decimal ID between checkpoint and last inclusive. It
+  returns a bulk string of complete journal frames strictly after that ID.
+  The [selection](inspect.vva) stores an owned closure capturing the cursor.
+* CHECKPOINT writes and syncs `.next`, renames it to `snapshot`, syncs the
+  directory, then truncates and syncs `tail`. The snapshot starts with
+  `43 4c 53 01`, big-endian u64 stream and last ID, then the Cache Carry
+  count and records without CCM magic. Count can be zero. All values must
+  be present. FNV-1a-32 covers all preceding bytes. Limit 133,273 bytes.
+  [Recovery](recovery.vva) checks the physical sequence even under overlap,
+  skips through the snapshot ID and finishes a pending rotation when the
+  old log ends there. A mixed old prefix and newer suffix consume physical
+  slots together until the next checkpoint.
+* IMPORT reads `import.ccm` in a fresh root with no commits. The entire
+  [manifest](manifest.vva) must validate before publication as checkpoint 1.
+  This initial transaction includes present entries only. Cache Carry v1
+  starts with `43 43 4d 01`, u8 count 1..32 and strictly byte-sorted rows.
+  Each row stores u8 key length, u8 presence, big-endian u16 value length,
+  UTF-8 key and raw value. Absent (0) requires length zero. Present (1)
+  permits zero. The file must end exactly and fit in 133,253 bytes.
+  A later IMPORT refuses an occupied instance. The pinned client can also
+  restore named keys over RESP.

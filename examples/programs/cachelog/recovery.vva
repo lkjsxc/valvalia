@@ -1,30 +1,47 @@
-//! Restore a complete validated prefix before accepting clients.
+//! The first physical record may precede a published snapshot, but the
+//! physical journal must be contiguous and the effective suffix starts at
+//! checkpoint + 1. Never apply old increments twice.
+use crate::checkpoint;
 use crate::database::Database;
 use crate::failure::{Failure, invalid, io};
 use crate::journal::{self, Slice, Record, MAX_LOG, RECORD_LIMIT};
-use crate::keyspace::Table;
 use crate::storage::{Storage, read};
 use crate::sequence;
 
 pub fn reopen(root: Directory) -> Result<Database, Failure> {
     let mut store = Storage::open(root)?;
-    let mut table = Table::empty();
+    let mut table = checkpoint::load(&mut store)?;
     let bytes = read(&mut store.log, MAX_LOG)?;
     let source = Slice { data: &bytes };
+    let mut physical = 0u64;
     while store.end < bytes.len() {
         let at = store.end;
         if store.records.len() == RECORD_LIMIT { return Err(invalid("entries", at)); }
         let frame = match journal::decode(&source, at)? {
             Some(frame) => frame,
-            None => {
-                io(store.log.truncate(at), "repair", at)?;
-                break;
-            }
+            None => break,
         };
-        sequence::consecutive(store.last, frame.id, at)?;
-        let plan = table.prepare(&frame.change).map_err(|_| invalid("replay", at))?;
-        table.apply(&frame.change, plan, &mut Vec::new());
+        if physical != 0 {
+            sequence::consecutive(physical, frame.id, at)?;
+        }
+        physical = frame.id;
+        if frame.id > store.base {
+            sequence::consecutive(store.last, frame.id, at)?;
+            let plan = table.prepare(&frame.change).map_err(|_| invalid("replay", at))?;
+            table.apply(&frame.change, plan, &mut Vec::new());
+        }
         store.remember(Record { id: frame.id, bytes: bytes[at..frame.end].to_vec() });
+    }
+    if physical != 0 && physical < store.base {
+        return Err(invalid("overlap", store.end));
+    }
+    // Finish an interrupted rotation once every complete frame was checked.
+    if physical != 0 && physical == store.base {
+        store.end = 0;
+        store.records.clear();
+    }
+    if store.end != bytes.len() {
+        io(store.log.truncate(store.end), "repair", store.end)?;
     }
     io(store.log.sync(), "recovery-sync", store.end)?;
     Ok(Database { table, store })

@@ -348,7 +348,103 @@ def durable(suite):
     suite.passed("injected sync failure freezes writes, reopen resolves bytes")
 
 
-STAGES = [local, durable]
+def snapshot(rows, seq, stream=0):
+    return seal(b"CLS\x01" + struct.pack(">QQ", stream, seq) + manifest(rows)[4:])
+
+
+def status(c, base, last):
+    c.ask(bulk(b"%d %d %d" % (base, last - base, last)), b"STATUS")
+
+
+def inspect_rows(c, rows):
+    for key, value in rows.items():
+        c.get(key, value)
+
+
+def checkpoints(suite):
+    root = suite.fresh()
+    image = root / "snapshot"
+    tail = root / "tail"
+    rows = {b"n": b"8", b"e": b"", b"z": b"\xff\0\r\n"}
+    with suite.server(root) as port, client(port) as c:
+        c.ask(OK, b"SET", b"n", b"7")
+        c.ask(OK, b"SET", b"z", rows[b"z"])
+        c.ask(OK, b"SET", b"e", b"")
+        c.ask(b":8\r\n", b"INCR", b"n")
+        old = tail.read_bytes()
+        same(parse_log(old)[4], rows)
+        c.ask(bulk(frame(4, 3, b"n")), b"CHANGES", b"3")
+        status(c, 0, 4)
+        c.ask(OK, b"CHECKPOINT")
+        same(image.read_bytes(), snapshot(rows, 4))
+        same(tail.read_bytes(), b"")
+        status(c, 4, 4)
+        c.ask(b"-ERR cursor\r\n", b"CHANGES", b"3")
+    with suite.server(root) as port, client(port) as c:
+        inspect_rows(c, rows)
+        status(c, 4, 4)
+        c.ask(OK, b"CHECKPOINT")
+    tail.write_bytes(old)
+    with suite.server(root) as port, client(port) as c:
+        status(c, 4, 4)
+        inspect_rows(c, rows)
+        same(tail.read_bytes(), b"")
+        c.ask(b":9\r\n", b"INCR", b"n")
+        same(tail.read_bytes(), frame(5, 3, b"n"))
+    tail.write_bytes(old + frame(5, 3, b"n"))
+    with suite.server(root) as port, client(port) as c:
+        status(c, 4, 5)
+        c.get(b"n", b"9")
+        c.ask(bulk(frame(5, 3, b"n")), b"CHANGES", b"4")
+        c.ask(b":10\r\n", b"INCR", b"n")
+        status(c, 4, 6)
+    suite.passed("published snapshot, empty and overlapping journals, stored predicate")
+    tail.write_bytes(frame(4, 3, b"n") + frame(6, 3, b"n"))
+    suite.refused(root, "gap")
+    tail.write_bytes(frame(2, 3, b"n"))
+    suite.refused(root, "overlap")
+    tail.write_bytes(b"")
+    image.write_bytes(image.read_bytes()[:-1] + b"xx")
+    suite.refused(root, "snapshot-checksum")
+    image.write_bytes(snapshot({}, (1 << 64) - 1))
+    with suite.server(root) as port, client(port) as c:
+        c.ask(b"-ERR exhausted 0 0\r\n", b"INCR", b"n")
+        c.get(b"n", None)
+    suite.passed("bad overlaps, corrupt snapshot and exhausted sequence")
+    root = suite.fresh()
+    path = root / "import.ccm"
+    rows = {b"a": None, b"b": b"", b"c": b"\0\r\n\xff", b"\xc3\xa9": b"42"}
+    data = manifest(rows)
+    with suite.server(root) as port, client(port) as c:
+        for raw, reason in [
+            (data[:4] + b"\0", b"count 4"),
+            (data[:-1], b"truncated %d" % (len(data) - 2)),
+            (data + b"?", b"trailing %d" % len(data)),
+            (data[:6] + b"\x02" + data[7:], b"presence 6"),
+            (data[:14] + b"a" + data[15:], b"order 14"),
+        ]:
+            path.write_bytes(raw)
+            c.ask(b"-ERR " + reason + b" 0\r\n", b"IMPORT")
+            status(c, 0, 0)
+            c.get(b"b", None)
+        path.write_bytes(data)
+        c.ask(OK, b"IMPORT")
+        status(c, 1, 1)
+        inspect_rows(c, rows)
+        c.ask(OK, b"SET", b"other", b"not in manifest")
+        c.ask(b"-ERR occupied 0 0\r\n", b"IMPORT")
+        c.get(b"other", b"not in manifest")
+    same((root / "snapshot").read_bytes(),
+         snapshot({k: v for k, v in rows.items() if v is not None}, 1))
+    with suite.server(root) as port, client(port) as c:
+        inspect_rows(c, rows)
+        c.get(b"other", b"not in manifest")
+        status(c, 1, 2)
+        same(suite.invoke(port, "capture", "a", "b", "c", "é"), data)
+    suite.passed("atomic CCM import, order, missing, empty, raw bytes, pinned recapture")
+
+
+STAGES = [local, durable, checkpoints]
 
 
 def main():

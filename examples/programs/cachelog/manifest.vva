@@ -1,0 +1,56 @@
+//! Cache Carry v1 import and the shared sorted row encoding for snapshots.
+use crate::command::valid_key;
+use crate::failure::{Failure, invalid};
+use crate::keyspace::{Entry, Table};
+use crate::source::span;
+
+pub const MAX_MANIFEST: usize = 133253;
+
+pub fn write_rows(table: &Table, dst: &mut Vec<u8>) {
+    dst.push(table.rows.len() as u8);
+    for row in &table.rows {
+        dst.push(row.key.len() as u8);
+        dst.push(1);
+        dst.extend_from_slice(&(row.value.len() as u16).to_be_bytes());
+        dst.extend_from_slice(&row.key);
+        dst.extend_from_slice(&row.value);
+    }
+}
+
+#[authority()]
+pub fn read_rows(bytes: &[u8], start: usize, manifest: bool) -> Result<Table, Failure> {
+    let mut at = start;
+    let count = span(bytes, &mut at, 1)?[0] as usize;
+    if count > 32 || (manifest && count == 0) {
+        return Err(invalid("count", start));
+    }
+    let mut table = Table::empty();
+    let mut previous: &[u8] = b"";
+    for _ in 0..count {
+        let head = span(bytes, &mut at, 4)?;
+        let size = u16::from_be_bytes([head[2], head[3]]) as usize;
+        if size > 4096 { return Err(invalid("size", at - 2)); }
+        let tag = head[1];
+        if tag != 1 && !(manifest && tag == 0 && size == 0) {
+            return Err(invalid("presence", at - 3));
+        }
+        let key = span(bytes, &mut at, head[0] as usize)?;
+        if !valid_key(key) || key <= previous {
+            return Err(invalid("order", at - key.len()));
+        }
+        previous = key;
+        if tag == 1 {
+            let value = span(bytes, &mut at, size)?;
+            table.rows.push(Entry { key: key.to_vec(), value: value.to_vec() });
+        }
+    }
+    if at != bytes.len() { return Err(invalid("trailing", at)); }
+    Ok(table)
+}
+
+pub fn import(bytes: &[u8]) -> Result<Table, Failure> {
+    if bytes.len() < 5 || &bytes[..4] != b"CCM\x01" {
+        return Err(invalid("manifest", 0));
+    }
+    read_rows(bytes, 4, true)
+}

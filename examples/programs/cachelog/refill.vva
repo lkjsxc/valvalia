@@ -1,4 +1,8 @@
 //! Hold the first owned change beyond the borrow and commit only after refill.
+mod checkpoint;
+mod manifest;
+mod files;
+mod inspect;
 mod source;
 mod failure;
 mod binary;
