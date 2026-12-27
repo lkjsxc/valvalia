@@ -1,7 +1,7 @@
-use crate::{load, value, parameter, prepare, execute, order};
+use crate::{load, value, parameter, cache, execute, order};
 use crate::error::{Error, fail};
 
-fn request<S: order::Sorter>(sorter: &mut S, root: &mut ReadDirectory, line: &str, cache: &mut Option<prepare::Prepared>) -> Result<String, Error> {
+fn request<S: order::Sorter>(sorter: &mut S, root: &mut ReadDirectory, line: &str, cache: &mut cache::Cache) -> Result<String, Error> {
     if line.contains('\r') { return Err(fail("frame", 0)); }
     let mut parts = line.split('\t');
     let Some(dataset) = parts.next() else { return Err(fail("frame", 0)); };
@@ -12,16 +12,29 @@ fn request<S: order::Sorter>(sorter: &mut S, root: &mut ReadDirectory, line: &st
         let value = parameter::decode(field, params.len())?;
         params.push(value);
     }
-    let tables = load::dataset(root, dataset, mode.starts_with("large-"))?;
+    let (name, sql) = cache::statement(sql)?;
+    let large = mode.starts_with("large-");
+    let mut generation = String::new();
+    let tables = if let Some(catalog) = dataset.strip_prefix('@') {
+        let (id, mut dir) = load::pin(root, catalog)?;
+        generation = id;
+        load::contents(&mut dir, large)?
+    } else {
+        load::dataset(root, dataset, large)?
+    };
     let mode = mode.strip_prefix("large-").unwrap_or(mode);
     let reused = sql == "=";
-    if !reused {
-        let fresh = prepare::prepare(sql, mode, &tables, &params)?;
-        *cache = Some(fresh);
-    }
-    let Some(query) = cache.as_ref() else { return Err(fail("unprepared", 0)); };
+    if !reused { cache.install(name, sql, mode, &tables, &params)?; }
+    let query = cache.get(name)?;
     query.validate(&tables, mode, &params)?;
-    execute::execute(sorter, query, &tables, &params, reused)
+    let mut result = execute::execute(sorter, query, &tables, &params, reused)?;
+    if !generation.is_empty() || !name.is_empty() {
+        result.pop();
+        if !generation.is_empty() { result.push_str(&format!("\tgeneration={}", generation)); }
+        if !name.is_empty() { result.push_str(&format!("\tstatement={}", name)); }
+        result.push('\n');
+    }
+    Ok(result)
 }
 
 fn batch(input: &mut Stdin) -> Result<String, Error> {
@@ -51,7 +64,7 @@ pub fn run<S: order::Sorter>(sorter: &mut S, mut tables: ReadDirectory, mut inpu
         Ok(s) => s,
         Err(err) => { report(&mut out, err); return; }
     };
-    let mut cache = None;
+    let mut cache = cache::empty();
     for line in commands.lines() {
         match request(sorter, &mut tables, line, &mut cache) {
             Ok(s) => { out.write(s.as_bytes()); }

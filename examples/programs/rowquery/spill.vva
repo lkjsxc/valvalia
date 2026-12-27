@@ -22,6 +22,7 @@ mod prepare;
 mod explain;
 
 mod session;
+mod cache;
 mod runs;
 
 pub fn main(tables: ReadDirectory, input: Stdin, mut out: Stdout, threads: Threads, scratch: TemporaryFiles, mut options: Arguments) {

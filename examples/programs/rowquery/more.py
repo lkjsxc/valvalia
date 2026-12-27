@@ -201,3 +201,81 @@ def ceiling(command, here, root, engine):
     err = command("check", bad, reject=True)
     assert "trace.vva:3:5: E_AUTHORITY" in err and " -> trace -> stdout_write" in err, err
     print("pure 2, E_AUTHORITY 3:5 accept -> trace -> stdout_write")
+
+
+def generations(s):
+    import shutil
+    for i, label in enumerate(["red", "blue", "other"]):
+        base = 10 * (i + 1)
+        s.dataset(label,
+                  L=("id:i64 k:i64", [(base, base+1), (base+5, None)]),
+                  R=("k:i64 z:i64", [(base+1, base+2)] * (1 + i)),
+                  V=("z:i64 n:" + ("text" if i == 2 else "i64"),
+                     [(base+2, "str" if i == 2 else base+3)]))
+        directory = s.root / ("catalog" + label)
+        directory.mkdir()
+        (directory / "CURRENT").write_text(label + "\n")
+        shutil.copytree(s.root / label, directory / label)
+    cat = s.root / "catalog"
+    cat.mkdir()
+    for label in ["red", "blue"]:
+        shutil.copytree(s.root / label, cat / label)
+    (cat / "CURRENT").write_text("red\n")
+    mode = "hash+hash"
+    sql = ("select L.id,count(distinct V.n),count(R.z),sum(V.n) from L left join R on L.k=R.k "
+           "left join V on V.z=R.z where L.id>=? group by L.id order by L.id")
+
+    def named(label, name, reuse, value=0):
+        s.query(label, sql, mode, True, (value,))
+        case = s.cases[-1]
+        identity = "catalog" + label
+        statement = ":" + name + ("" if reuse else " " + sql)
+        case.line = f"@{identity}\t{mode}\t{statement}\ti{value}"
+        case.meta = dict(generation=identity + "/" + label, statement=name, reuse=str(int(reuse)),
+                         first=str(2 if label == "red" else 3), joined=str(2 if label == "red" else 3),
+                         third="1", unmatched="1", unmatched2="1")
+    named("red", "a", False)
+    named("blue", "b", False)
+    named("blue", "a", True)
+    named("red", "b", True, 12)
+    s.refuse("@catalogother", ":a\ti1", "schema_change", mode)
+    s.refuse("@catalogblue", ":a\tt1", "parameter_type", mode)
+    s.refuse("@catalogred", ":a select missing from L", "column", "scan")
+    named("red", "a", True)
+    named("blue", "c", False)
+    named("blue", "d", False)
+    s.refuse("@catalogred", ":a\ti0", "unprepared", mode)
+    named("red", "b", True)
+    s.refuse("red", ":bad-name", "statement")
+    (s.root / "red" / "CURRENT").write_text("../blue\n")
+    s.refuse("@red", "select id from L", "generation")
+
+
+def switch(here, root, engine):
+    import os
+    import signal
+    import selectors
+    import subprocess
+    path = root / "catalog" / "CURRENT"
+    before = snapshot(root)
+    with subprocess.Popen([os.environ["VALVALIA_COMPILER"], "run", here / "pin.vva",
+                           "--engine", engine, "--grant", f"tables={root}", "--grant", "input",
+                           "--grant", "out"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, start_new_session=True) as p:
+        try:
+            with selectors.DefaultSelector() as poll:
+                poll.register(p.stdout, selectors.EVENT_READ)
+                assert poll.select(180), "pin deadline"
+                assert p.stdout.readline() == b"catalog/red\n", "pin handshake"
+            tmp = path.with_suffix(".next")
+            tmp.write_text("blue\n")
+            tmp.replace(path)
+            data, err = p.communicate(b"x", timeout=60)
+            assert p.returncode == 0 and data == b"10 20\n11 21\n12 22\ncatalog/blue\n", (data, err)
+        finally:
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.communicate()
+            path.write_text("red\n")
+    assert before == snapshot(root)
+    print("complete selector switch, all three sources pinned, next load changed")

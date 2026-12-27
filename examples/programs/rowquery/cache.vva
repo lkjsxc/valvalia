@@ -1,0 +1,58 @@
+//! The unnamed plan has its own slot. Three named entries use FIFO.
+//! A successful replacement is a new insertion. Hits do not move entries.
+use crate::error::{Error, fail};
+use crate::prepare::{self, Prepared};
+use crate::table::Table;
+use crate::value::Cell;
+use crate::load;
+
+struct Entry {
+    name: String,
+    query: Prepared,
+}
+
+pub struct Cache {
+    last: Option<Prepared>,
+    named: Vec<Entry>,
+}
+
+pub fn empty() -> Cache {
+    Cache { last: None, named: Vec::new() }
+}
+
+pub fn statement(text: &str) -> Result<(&str, &str), Error> {
+    let Some(named) = text.strip_prefix(':') else { return Ok(("", text)); };
+    let (name, sql) = named.split_once(' ').unwrap_or((named, "="));
+    if !load::identifier(name) { return Err(fail("statement", 0)); }
+    Ok((name, sql))
+}
+
+impl Cache {
+    fn find(&self, name: &str) -> Option<usize> {
+        for i in 0..self.named.len() {
+            if self.named[i].name == name { return Some(i); }
+        }
+        None
+    }
+
+    pub fn install(&mut self, name: &str, sql: &str, mode: &str, tables: &[Table], params: &[Cell]) -> Result<(), Error> {
+        let query = prepare::prepare(sql, mode, tables, params)?;
+        if name.is_empty() {
+            self.last = Some(query);
+        } else {
+            if let Some(i) = self.find(name) { self.named.remove(i); }
+            if self.named.len() == 3 { self.named.remove(0); }
+            self.named.push(Entry { name: String::from(name), query });
+        }
+        Ok(())
+    }
+
+    pub fn get(&self, name: &str) -> Result<&Prepared, Error> {
+        if name.is_empty() {
+            if let Some(query) = &self.last { return Ok(query); }
+        } else if let Some(i) = self.find(name) {
+            return Ok(&self.named[i].query);
+        }
+        Err(fail("unprepared", 0))
+    }
+}

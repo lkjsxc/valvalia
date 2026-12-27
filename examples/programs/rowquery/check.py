@@ -70,6 +70,7 @@ class Case:
     error: str = ""
     explanation: dict | None = None
     offset: int | None = None
+    meta: dict | None = None
 
 
 class Suite:
@@ -126,11 +127,17 @@ def check_frame(case, lines):
         rows, expected = Counter(rows), Counter(expected)
     assert rows == expected, (case.line, rows, expected)
     counters = dict(field.split("=", 1) for field in record[1:])
+    if case.meta:
+        assert case.meta.items() <= counters.items(), (case.line, counters, case.meta)
     keys = set("scan join reduce order reuse left right unmatched extra joined kept groups visible emitted".split())
     if "+" in counters["join"]:
         keys.update(("first", "third", "unmatched2", "extra2"))
     if "runs" in counters:
         keys.update(("runs", "bytes"))
+    if case.line.startswith("@"):
+        keys.add("generation")
+    if case.line.split("\t")[2].startswith(":"):
+        keys.add("statement")
     assert set(counters) == keys and len(record) == len(keys) + 1, (case.line, counters)
     assert int(counters["emitted"]) == len(case.rows), counters
     mode = case.line.split("\t")[1].removeprefix("large-")
@@ -427,7 +434,7 @@ def emit(source, dest):
 def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 9), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 10), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -455,6 +462,9 @@ def main(progress):
             small.extend(counts)
         if opt.through >= 8:
             pages = more.pages(suite)
+        if opt.through >= 9:
+            more.generations(suite)
+            more.switch(HERE, root, opt.engine)
         progress["expected"] = len(suite.cases) + len(small)
         print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames, "
               f"{len(small)} threads=2 frames, authority pair, mutant={opt.through >= 2}, "

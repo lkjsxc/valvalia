@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 8
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 8
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 9
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 9
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -52,7 +52,7 @@ fields in this order.
 3. A single SQL statement, or `=` for the last successfully prepared plan.
 4. Zero or more positional bindings, one field per `?` from left to right.
 
-Each new preparation replaces the one batch-local plan after binding and
+Each new preparation replaces the unnamed plan after binding and
 type checks succeed. Reuse requires the same mode and exactly the same
 ordered table and column names and types. Row counts and contents can
 change. Each execution rebuilds scans, hash buckets and group state.
@@ -129,7 +129,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–8. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–9. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -198,3 +198,20 @@ merged order. A page holds at most 4,096 indices. The file closes on
 return, including early termination and errors. The explanation includes
 `runs` and `bytes` when the sort writes a file. The regular entry has
 no temporary storage grant.
+
+## Generation selection and plan names
+
+Use `@catalog` as the dataset to read one identifier with optional final
+LF from `catalog/CURRENT` and open that immutable child directory.
+Publish completed children before atomically replacing CURRENT. Keep
+old generations intact during readers' lifetimes. The explanation gives
+`generation=catalog/id`. This protocol relies on the publisher preserving
+child contents. A bare dataset still reads a stable export.
+
+Use `:name SELECT ...` in the SQL field to install and execute a named
+plan, then `:name` to execute it with fresh bindings. Names are case
+sensitive identifiers. Three named slots are separate from the unnamed
+plan. Successful installation replaces the same name or evicts the oldest
+installation when full. Hits leave insertion order unchanged. Named frames
+include `statement=name`. Every use checks schema and mode, then parameter
+types. All table views, group states and indexes expire after one frame.

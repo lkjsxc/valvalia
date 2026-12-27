@@ -1,0 +1,21 @@
+//! Host handshake lets the independent checker switch CURRENT after pin.
+mod error;
+mod source;
+mod table;
+mod csv;
+mod value;
+mod load;
+
+pub fn main(mut tables: ReadDirectory, mut input: Stdin, mut out: Stdout) {
+    let (id, mut dir) = load::pin(&mut tables, "catalog").ok().unwrap();
+    out.write(format!("{}\n", id).as_bytes());
+    let mut signal = [0u8; 1];
+    assert!(input.read(&mut signal).ok().unwrap() == 1);
+    let old = load::contents(&mut dir, false).ok().unwrap();
+    let (next, mut fresh) = load::pin(&mut tables, "catalog").ok().unwrap();
+    let new = load::contents(&mut fresh, false).ok().unwrap();
+    for i in 0..3 {
+        out.write(format!("{} {}\n", old[i].rows[0][0].number, new[i].rows[0][0].number).as_bytes());
+    }
+    out.write(format!("{}\n", next).as_bytes());
+}

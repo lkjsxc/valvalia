@@ -22,6 +22,7 @@ mod prepare;
 mod explain;
 
 mod session;
+mod cache;
 
 pub fn main(tables: ReadDirectory, input: Stdin, out: Stdout, threads: Threads) {
     session::run(&mut order::Memory {}, tables, input, out);
