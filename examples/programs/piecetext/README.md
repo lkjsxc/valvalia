@@ -687,3 +687,9 @@ Checkpoint 50 adds a clock grant in the profiling fixture. On the
 lookup, piece slicing and assembly separately. Data generation, index
 construction, answer serialization and checking are outside those
 intervals. Clock calls and normal host scheduling affect the samples.
+
+Coordinate lookup was slowest in the initial native run. A boundary
+check and prefix calculation both find the piece at the same offset.
+Checkpoint 51 isolates the within-block walk in [reduce.vva](probes/reduce.vva).
+It compares an extra search with reusing its answer on the 159 nonzero
+offsets. Both versions check the sum of all piece indices on every pass.

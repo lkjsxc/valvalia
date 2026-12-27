@@ -111,3 +111,17 @@ def profile(suite, name, source, n=160):
 
 def phases(suite, tree):
     profile(suite, "phases", (FIXTURES/"fragment.vva").read_text())
+
+
+def reduction(suite, tree):
+    original = (FIXTURES/"reduce.vva").read_text()
+    other = original.replace("else { find(&widths, offset) }", "else { prefix }")
+    assert other != original
+    for name, source in [("original", original), ("variant", other)]:
+        root = suite.root/name
+        command = build(root, suite.engine, ["clock", "out"], source, product=False)
+        reply, elapsed, rss = measured(root, command)
+        values = [int(x)/1e9 for x in reply.splitlines()]
+        assert len(values) == 6
+        print(name, "process", elapsed, rss)
+        times(name, values[1:])

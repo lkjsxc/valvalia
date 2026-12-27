@@ -705,6 +705,7 @@ CASES = [
     "joined.parallel",
     "timing.scale",
     "timing.phases",
+    "timing.reduction",
 ]
 SAMPLE = ("read.mixed", "read.empty", "read.bad")
 
