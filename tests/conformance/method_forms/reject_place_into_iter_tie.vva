@@ -1,0 +1,6 @@
+// expect: reject E_TRAIT
+// witness: {"rustAccept":false}
+// The slice's own conversion takes the borrow in the same form.
+trait Walk { fn into_iter(self) -> usize; }
+impl<T> Walk for T { fn into_iter(self) -> usize { 7 } }
+pub fn probe() -> usize { let words = [1u8, 2]; words[1..].into_iter() }

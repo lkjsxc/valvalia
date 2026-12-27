@@ -1,0 +1,18 @@
+// expect: value 23
+// witness: {}
+// A borrow of a slice is no Iterator, so a method of the program keeps the name of an
+// adapter. The slice's own `last` comes before the ones of two blanket traits.
+trait Taken { fn take(&mut self) -> usize; }
+impl Taken for [u32] { fn take(&mut self) -> usize { 7 } }
+trait Summed { fn sum(self) -> usize; }
+impl Summed for &[u32] { fn sum(self) -> usize { 5 } }
+trait Mapped { fn map(&mut self, more: usize) -> usize; }
+impl<T> Mapped for [T] { fn map(&mut self, more: usize) -> usize { self.len() + more } }
+trait Last { fn last(self) -> usize; }
+impl<T: Copy> Last for T { fn last(self) -> usize { 100 } }
+trait End: Iterator + Sized { fn last(self) -> usize { 200 } }
+impl<I: Iterator> End for I {}
+pub fn probe() -> usize {
+    let mut words = vec![1u32, 2, 4];
+    words[1..].take() + words[1..].sum() + words[1..].map(5) + words[1..].last().map_or(0, |word| *word as usize)
+}

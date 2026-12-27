@@ -2293,6 +2293,13 @@ pub(crate) fn value_operator(source: &Program, bound: TypeId) -> bool {
         | "$std::ops::Shl" | "$std::ops::Shr" | "$std::ops::Neg" | "$std::ops::Not")
 }
 
+/// Whether this blanket implementation leaves out str and slices, which it then
+/// reaches only through a borrow: `words[0..1].try_into()`.
+pub(crate) fn blanket_requires_sized(source: &Program, implementation: &Impl) -> bool {
+    blanket_parameter(source, implementation)
+        .is_some_and(|parameter| parameter_requires_sized(source, &implementation.generics[parameter]))
+}
+
 /// A method declared with plain `self`.
 pub(crate) fn takes_self(source: &Program, method: usize) -> bool {
     source.functions[method].params.first().is_some_and(|parameter|

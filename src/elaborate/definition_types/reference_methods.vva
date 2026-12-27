@@ -413,8 +413,9 @@ impl Infer<'_, '_, '_> {
     pub(super) fn reference_method_header(&mut self, receiver: Variable, name: &str, before: Option<usize>, types: &[a::TypeId],
         arguments: &[Variable], result: Variable, location: (usize, a::ExprId, a::ModuleId, a::Span)) -> Result<Option<bool>> {
         let referenced = matches!(self.shape(receiver), Some(Shape::Ref(..)));
-        let blanket = referenced && self.implementations.blanket_method(name);
-        let covering = referenced && self.implementations.covering_method(name);
+        // Text or a slice as a place is borrowed for a method that takes its self by value.
+        let blanket = (referenced || self.unsized_place(receiver)) && self.implementations.blanket_method(name);
+        let covering = (referenced || self.unsized_place(receiver)) && self.implementations.covering_method(name);
         let (id, expression, scope, span) = location;
         let mut owners = vec![receiver];
         let mut references = Vec::new();
@@ -483,8 +484,10 @@ impl Infer<'_, '_, '_> {
         let mut selected_fallback = false;
         let mut shared = false;
         let mut uncertain = false;
+        let mut tied = false;
         for (owner, depth, autoref) in variants {
             let direct = depth == references.len() && autoref.is_none();
+            let lent = blanket && autoref.is_some() && self.unsized_place(owners[depth]);
             let considered = if direct { implementations.clone() } else { candidates(self.source, self.implementations, None, name) };
             for candidate in considered {
                 if super::super::methods::own_member(self.source, candidate, name)
@@ -492,7 +495,10 @@ impl Infer<'_, '_, '_> {
                     || before.is_some() && builtin_trait(self.source, candidate) { continue; }
                 let covers = covering && crate::generics::covers_references(self.source, &self.source.impls[candidate]);
                 if covers && !self.reference_covered(candidate, owner)? { continue; }
-                if !contested && !covers && !authored(self.source, candidate) && !(blanket && autoref.is_none()
+                let lent = lent && crate::generics::blanket_requires_sized(self.source, &self.source.impls[candidate])
+                    && (universal_by_value(self.source, candidate, name)
+                        || blanket_by_value(self.source, candidate, name) && self.header_applies(candidate, owner)? != Some(false));
+                if !contested && !covers && !lent && !authored(self.source, candidate) && !(blanket && autoref.is_none()
                     && depth < references.len() && (universal_by_value(self.source, candidate, name)
                         || references[depth] && blanket_by_value(self.source, candidate, name)
                             && self.blanket_covers_reference(candidate, owner, owners[depth + 1])?)) { continue; }
@@ -538,7 +544,7 @@ impl Infer<'_, '_, '_> {
                         // The implementations of one trait for one type are one candidate.
                         if provider.is_some() && provider == implemented_trait(self.source, *other)
                             && self.same_projection_receiver(*first.get(&"Self".to_string()).unwrap(), owner) { shared = true; }
-                        else { uncertain |= !own.is_some_and(|own| own <= rank); }
+                        else { tied |= !own.is_some_and(|own| own <= rank); }
                     }
                     _ => {
                         shared = false;
@@ -583,6 +589,8 @@ impl Infer<'_, '_, '_> {
         for form in found {
             if adapted_rank(&references, references.len(), None, form).is_some_and(|earlier| earlier <= rank) { return Ok(None); }
         }
+        // Two traits in one form, and no method of the referent comes before them.
+        if tied { self.watch_shape(receiver, id); return Ok(Some(false)); }
         if shared {
             let Some(declaration) = self.implemented_declaration(candidate) else { return Ok(Some(false)); };
             let owner = *environment.get(&"Self".to_string()).unwrap();
@@ -659,6 +667,15 @@ impl Infer<'_, '_, '_> {
         };
         if same { self.unify(left, right, span)?; }
         Ok(())
+    }
+
+    /// Text or a slice, which no method can take by value.
+    fn unsized_place(&self, value: Variable) -> bool {
+        match self.shape(value) {
+            Some(Shape::Atom(name)) => name == "str",
+            Some(Shape::Slice(_)) => true,
+            _ => false,
+        }
     }
 
     pub(super) fn visible_trait(&self, implementation: usize, scope: a::ModuleId, span: a::Span) -> bool {

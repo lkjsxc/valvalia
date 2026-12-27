@@ -2276,6 +2276,8 @@ A method of a blanket implementation such as `impl<T: Clone> Own for T` applies 
 [gives the `&str`](../tests/conformance/nested_references/owned_inner.vva), not a String.
 A method that takes `self` by value [takes the reference itself](../tests/conformance/nested_references/blanket_value.vva),
 not [a copy of its target](../tests/conformance/nested_references/reject_blanket_value_bound.vva).
+For text or a slice as a place, such as `words[1..]`, it [takes the borrow of the place](../tests/conformance/method_forms/blanket_place.vva).
+A blanket method with `&self` [does not reach the slice](../tests/conformance/method_forms/reject_blanket_place_by_reference.vva) unless its parameter is `?Sized`.
 Direct Box/array/Vec clone_from is unsupported pending forwarding/reuse/truncation/order contracts; general source trait-default execution is unfinished.
 
 Executables remain monomorphic. Generic definition evidence is not a complete independently replayable generic/witness IR contract and does not fully model arbitrary hidden reference content or external mutation effects.

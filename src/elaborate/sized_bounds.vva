@@ -28,6 +28,11 @@ impl Compiler<'_> {
         true
     }
 
+    /// Text or a slice, which no method can take by value.
+    pub(super) fn unsized_place(&self, ty: usize) -> bool {
+        matches!(self.types[ty].kind, ir::TypeKind::Str | ir::TypeKind::Slice { .. })
+    }
+
     pub(super) fn require_source_sized(&self, ty: usize, span: a::Span) -> Result<()> {
         if self.source_sized(ty) { return Ok(()); }
         if matches!(self.types[ty].kind, ir::TypeKind::Dyn { .. }) {
