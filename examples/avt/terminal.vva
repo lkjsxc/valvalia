@@ -1,7 +1,7 @@
 // Translated from asciinema avt src/{lib,engine,charset,tabs}.rs (Apache-2.0, see LICENSE).
-use crate::ansi::{Parser, Consumer, Op, Mode, Display, Line, Tab, Clear, Charset};
-use crate::buffer::{Buffer, Cell, Pos, Pen, home, plain};
-use crate::width::double;
+use super::ansi::{Parser, Consumer, Op, Mode, Display, Line, Tab, Clear, Charset};
+use super::buffer::{Buffer, Cell, Pos, Pen, home, plain};
+use super::width::double;
 use Op::*;
 
 pub struct Terminal {

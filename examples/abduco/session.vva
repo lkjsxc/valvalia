@@ -29,7 +29,27 @@ fn word(b: &[u8]) -> u32 {
     u32::from_le_bytes([b[0], b[1], b[2], b[3]])
 }
 
-struct Session {
+// The output consumer lives for the whole session, including detached reads.
+// A viewer returns complete snapshots. The ordinary server forwards raw bytes.
+pub trait View {
+    fn feed(&mut self, bytes: &[u8]);
+    fn finish(&mut self) -> bool;
+    fn resize(&mut self, cols: usize, rows: usize);
+    fn snapshot(&self) -> Option<String>;
+    fn tracking(&self) -> bool;
+}
+
+struct Raw {}
+impl View for Raw {
+    fn feed(&mut self, bytes: &[u8]) {}
+    fn finish(&mut self) -> bool { false }
+    fn resize(&mut self, cols: usize, rows: usize) {}
+    fn snapshot(&self) -> Option<String> { None }
+    fn tracking(&self) -> bool { false }
+}
+
+struct Session<V: View> {
+    view: V,
     host: File,
     master: File,
     child: Option<Child>,
@@ -38,7 +58,7 @@ struct Session {
 
 // The private host lends a PTY pair and applies TIOCSWINSZ on request.
 // The session starts the selected executable and owns the only Child.
-fn start(world: &mut World, args: &[Vec<u8>], deadline: usize) -> Session {
+fn start<V: View>(view: V, world: &mut World, args: &[Vec<u8>], deadline: usize) -> Session<V> {
     let mut host = world.unix_connect(std::str::from_utf8(&args[0]).unwrap()).unwrap();
     let mut tag = [0u8; 1];
     let (n, mut files) = host.receive_message(&mut tag, 2usize, deadline).unwrap();
@@ -52,10 +72,10 @@ fn start(world: &mut World, args: &[Vec<u8>], deadline: usize) -> Session {
     let sink = world.temporary_file().unwrap();
     let mut process = world.process();
     let child = process.spawn_file(&program, &args[4..], &slave, &slave, &slave, &sink).unwrap();
-    Session { host, master, child: Some(child), status: None }
+    Session { view, host, master, child: Some(child), status: None }
 }
 
-fn output(session: &mut Session, bytes: &mut [u8]) -> usize {
+fn output<V: View>(session: &mut Session<V>, bytes: &mut [u8]) -> usize {
     match session.master.read(bytes) {
         Ok(0) | Err(5) => {
             // Linux also reports a closed slave as EIO. Drain before waiting.
@@ -66,14 +86,17 @@ fn output(session: &mut Session, bytes: &mut [u8]) -> usize {
             session.host.write_all(&[b'E', code as u8]).unwrap();
             0
         }
-        Ok(n) => n,
+        Ok(n) => {
+            session.view.feed(&bytes[..n]);
+            n
+        }
         Err(_) => panic!("PTY read"),
     }
 }
 
 // The first -c client sees startup output. A -n session and a session
-// between clients continue draining the PTY without retaining a transcript.
-fn next_client(session: &mut Session, listener: &mut Listener, ready: &mut Readiness,
+// between clients continue draining the PTY into the same consumer.
+fn next_client<V: View>(session: &mut Session<V>, listener: &mut Listener, ready: &mut Readiness,
                clock: &mut Clock, deadline: usize, drain: bool) -> File {
     ready.watch_listener(listener, 1usize).unwrap();
     if drain && session.child.is_some() {
@@ -92,8 +115,14 @@ fn next_client(session: &mut Session, listener: &mut Listener, ready: &mut Readi
             client.set_nonblocking(false).unwrap();
             return client;
         }
-        if output(session, &mut bytes) == 0 {
+        let n = output(session, &mut bytes);
+        if n == 0 {
+            session.view.finish();
             ready.unwatch_file(&mut session.master).unwrap();
+        } else if session.view.tracking() {
+            // Let the private host synchronize a reattach after detached output.
+            session.host.write_all(b"V").unwrap();
+            session.host.write_all(&(n as u32).to_le_bytes()).unwrap();
         }
     }
 }
@@ -110,16 +139,34 @@ fn receive(client: &mut File, bytes: &mut [u8]) -> (u32, usize) {
     (word(&header), len)
 }
 
-fn resize(session: &mut Session, body: &[u8]) {
+fn resize<V: View>(session: &mut Session<V>, body: &[u8]) {
     let mut ack = [0u8; 1];
     session.host.write_all(b"R").unwrap();
     session.host.write_all(body).unwrap();
     assert!(read_all(&mut session.host, &mut ack));
     assert_eq!(ack[0], b'R');
+    let rows = u16::from_le_bytes([body[0], body[1]]);
+    let cols = u16::from_le_bytes([body[2], body[3]]);
+    session.view.resize(cols as usize, rows as usize);
+}
+
+// A snapshot can span several abduco packets. Its first packet also
+// records how many PTY bytes were consumed since the last update.
+fn deliver<V: View>(view: &V, client: &mut File, raw: &[u8]) -> bool {
+    let Some(frame) = view.snapshot() else {
+        return raw.is_empty() || send(client, CONTENT, raw);
+    };
+    let mut body = (raw.len() as u32).to_le_bytes().to_vec();
+    body.extend_from_slice(&(frame.len() as u64).to_le_bytes());
+    body.extend_from_slice(frame.as_bytes());
+    for part in body.chunks(MAX) {
+        if !send(client, CONTENT, part) { return false; }
+    }
+    true
 }
 
 // Return true only after a client acknowledges the exit status.
-fn attached(session: &mut Session, mut client: File, ready: &mut Readiness,
+fn attached<V: View>(session: &mut Session<V>, mut client: File, ready: &mut Readiness,
             clock: &mut Clock, deadline: usize) -> bool {
     let mut bytes = [0u8; MAX];
     if receive(&mut client, &mut bytes) != (ATTACH, 4usize) || word(&bytes) != 0 {
@@ -129,6 +176,7 @@ fn attached(session: &mut Session, mut client: File, ready: &mut Readiness,
         return false;
     }
     resize(session, &bytes[..4]);
+    if !deliver(&session.view, &mut client, &[]) { return false; }
     ready.watch_file(&mut client, 1usize, 1u8).unwrap();
     if session.status.is_none() {
         ready.watch_file(&mut session.master, 2usize, 1u8).unwrap();
@@ -140,14 +188,21 @@ fn attached(session: &mut Session, mut client: File, ready: &mut Readiness,
             let (kind, len) = receive(&mut client, &mut bytes);
             match kind {
                 CONTENT => session.master.write_all(&bytes[..len]).unwrap(),
-                RESIZE if len == 4 => resize(session, &bytes[..len]),
+                RESIZE if len == 4 => {
+                    resize(session, &bytes[..len]);
+                    if !deliver(&session.view, &mut client, &[]) { break; }
+                }
                 _ => break,
             }
         } else {
             let n = output(session, &mut bytes);
             if n == 0 {
                 ready.unwatch_file(&mut session.master).unwrap();
-            } else if !send(&mut client, CONTENT, &bytes[..n]) {
+                if session.view.finish() && !deliver(&session.view, &mut client, &[]) {
+                    ready.unwatch_file(&mut client).unwrap();
+                    return false;
+                }
+            } else if !deliver(&session.view, &mut client, &bytes[..n]) {
                 break;
             }
         }
@@ -162,13 +217,17 @@ fn attached(session: &mut Session, mut client: File, ready: &mut Readiness,
     false
 }
 
-pub fn main(mut world: World) {
+pub fn main(world: World) {
+    serve(world, Raw {});
+}
+
+pub fn serve<V: View>(mut world: World, view: V) {
     let args = world.args();
     let mut clock = world.clock();
     let deadline = clock.nanoseconds().unwrap() + 30000000000usize;
     let mut listener = world.unix_listen(std::str::from_utf8(&args[1]).unwrap()).unwrap();
     let mut ready = world.readiness().unwrap();
-    let mut session = start(&mut world, &args, deadline);
+    let mut session = start(view, &mut world, &args, deadline);
     let mut drain = args[2].as_slice() == b"-n";
     loop {
         let client = next_client(&mut session, &mut listener, &mut ready, &mut clock, deadline, drain);

@@ -1,0 +1,67 @@
+// The single-client abduco loop with a persistent avt terminal.
+mod abduco {
+    pub mod session;
+}
+mod avt {
+    pub mod ansi;
+    pub mod buffer;
+    pub mod width;
+    pub mod terminal;
+    pub mod snapshot;
+}
+
+use abduco::session::{self, View};
+use avt::terminal::Terminal;
+
+struct Viewer {
+    term: Terminal,
+    suffix: Vec<u8>,
+}
+
+impl View for Viewer {
+    fn tracking(&self) -> bool { true }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        // Only incomplete scalars cross a read. Malformed sequences consume
+        // error_len bytes and emit one replacement, as in from_utf8_lossy.
+        self.suffix.extend_from_slice(bytes);
+        let mut text = String::new();
+        let mut at = 0;
+        while at < self.suffix.len() {
+            let rest = &self.suffix[at..];
+            match std::str::from_utf8(rest) {
+                Ok(s) => {
+                    text.push_str(s);
+                    at = self.suffix.len();
+                }
+                Err(e) => {
+                    let n = e.valid_up_to();
+                    text.push_str(std::str::from_utf8(&rest[..n]).unwrap());
+                    at += n;
+                    let Some(len) = e.error_len() else { break; };
+                    text.push('\u{fffd}');
+                    at += len;
+                }
+            }
+        }
+        self.suffix = self.suffix.split_off(at);
+        assert!(self.suffix.len() <= 3);
+        self.term.feed(&text);
+    }
+
+    fn finish(&mut self) -> bool {
+        if self.suffix.is_empty() { return false; }
+        self.suffix.clear();
+        self.term.feed("\u{fffd}");
+        true
+    }
+
+    fn resize(&mut self, cols: usize, rows: usize) { self.term.resize(cols, rows); }
+
+    fn snapshot(&self) -> Option<String> { Some(avt::snapshot::snapshot(&self.term)) }
+}
+
+pub fn main(world: World) {
+    let view = Viewer { term: Terminal::new(8, 3, 4), suffix: Vec::new() };
+    session::serve(world, view);
+}

@@ -51,3 +51,44 @@ the slave open until exit. Packet I/O and child wait can block. The test
 host limits individual waits to 15 seconds and removes the sockets.
 There is no daemon setup, session listing, PID announcement, concurrent
 client arbitration, read-only mode or general child-terminal capability.
+
+## Keep a screen across clients
+
+[The session viewer](../session_viewer.vva) uses the same child and server
+loop with an [avt terminal](../avt/README.md). The terminal starts at 8×3
+with four history rows. Every PTY read updates it, including reads between
+clients. The decoder carries up to three incomplete UTF-8 bytes across
+reads, resizes and connections. Each malformed sequence yields U+FFFD.
+A partial character at EOF yields one final U+FFFD.
+
+Run [the viewer check](check_viewer.py) on the same Linux host with
+Python 3.12 and [the Rust screen check's inputs](../avt/README.md#check-terminal-snapshots).
+
+```sh
+python3 -B examples/abduco/check_viewer.py target/valvalia /path/to/avt /path/to/unicode-width-0.2.2.crate
+```
+
+Three clients share [one child](viewer_child.py). The child starts a red
+color command before detach, finishes it while detached and starts an
+underline command. It finishes that command after reattach, then splits
+a four-byte character across the second detach and reattach. The last
+client resizes to 80×26 and asks the child for its size. The check replays
+the PTY read boundaries, decoded text and resizes in Rust. Both engines
+must match each attached frame, keep the same PID across detaches and reap
+once with status 37. Resetting the terminal at each resize must give a
+fresh screen on the first reattach and fail the comparison. A separate
+session ends with an incomplete character before any client connects.
+The first client must see the final replacement and the stored exit code.
+
+The viewer needs a dedicated client. After the initial attach and resize
+pair, each live resize and each PTY read, the server sends a complete
+[snapshot](../avt/snapshot.vva) in one or more content packets. A final
+replacement at EOF also emits a frame. Concatenate packet bodies to read
+a little-endian u32 PTY byte count (zero for resize and EOF), a little-endian
+u64 snapshot byte length and that many UTF-8 bytes. Client input and the
+exit acknowledgement keep the original format. While detached, the private
+host receives V followed by a little-endian u32 count for each read so it
+can wait for consumption before reconnecting. The ordinary server keeps
+its original byte stream. Full snapshots require memory and bandwidth
+proportional to the retained screen. This example supplies screen data
+only and depends on the private PTY host above.

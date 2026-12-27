@@ -1,5 +1,5 @@
 // Translated from asciinema avt src/{buffer,row,cell,pen}.rs (Apache-2.0, see LICENSE).
-use crate::ansi::{Color, Style};
+use super::ansi::{Color, Style};
 use Style::*;
 
 #[derive(Clone, Copy, PartialEq)]

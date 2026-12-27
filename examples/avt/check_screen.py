@@ -122,7 +122,7 @@ def check(compiler, repo, archive, tmp):
     print("input", hashlib.sha256(data).hexdigest())
     print("Rust ", hashlib.sha256(answer).hexdigest(), flush=True)
 
-    for name in ["screen.vva", "ansi.vva", "buffer.vva", "width.vva"]:
+    for name in ["screen.vva", "ansi.vva", "buffer.vva", "width.vva", "snapshot.vva"]:
         shutil.copy(HERE / name, tmp)
     changed(tmp, "terminal.vva", "terminal.vva",
             "self.cursor.pos = pos;", "self.cursor.pos.y = pos.y;")

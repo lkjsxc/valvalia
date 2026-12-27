@@ -107,3 +107,6 @@ engine module so it can also compare private modes, pens and saved cursors.
 Both engines must match 8,311 frames from the parser inputs, focused screen
 cases and seeded edits. The check runs an edited resize that leaves the old
 column in place. Only the cursor column may differ from Rust in that example.
+
+[The abduco session viewer](../abduco/README.md#keep-a-screen-across-clients)
+uses the same [snapshot writer](snapshot.vva) for a child running on a PTY.
