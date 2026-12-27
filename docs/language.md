@@ -1298,10 +1298,13 @@ not document that count or order; it matches
 [rustc 1.97](../tests/conformance/library_slice2/vec_dedup_key_calls.vva).
 `drain(range)` and
 `splice(range, items)` accept any usize `RangeBounds`, panic on an invalid range
-before changing the vector, and are eager: the vector has its final contents
-when they return, and the returned iterator owns the removed elements. Rust's
-lazy forms borrow the vector until dropped, so the visible difference is only
-that `splice` consumes its replacement before returning. A bound with exactly
+before changing the vector, and yield the removed elements in order.
+`drain` is eager. `splice` borrows the vector until the returned iterator drops.
+It drops any unread elements before polling a replacement callback, even when
+the removed range is empty or exhausted ([case](../tests/conformance/library_slice5/splice_drop.vva)).
+Items already stored in a Vec, array or shared slice can move at construction.
+A destructor cannot store new borrowed origins in the vector, so a deferred
+replacement producing borrowed elements can be refused. A bound with exactly
 one structurally matching implementation fixes unresolved integer literals in
 that implementation's trait arguments before numeric defaults, so `drain(..2)`
 reads `2` as usize. Slices, Vec and arrays share

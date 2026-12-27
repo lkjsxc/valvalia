@@ -1,0 +1,42 @@
+// expect: value 0
+// witness: {}
+use std::cell::Cell;
+use std::rc::Rc;
+
+struct Mark { id: usize, log: Rc<Cell<usize>> }
+impl Drop for Mark {
+    fn drop(&mut self) { self.log.set(self.log.get() * 10 + self.id); }
+}
+
+pub fn probe() -> i32 {
+    let state = Cell::new(1usize);
+    let mut values = vec![2usize, 3, 4];
+    let mut removed = values.splice(1..2, (0usize..2).map(|i| state.get() + i));
+    if removed.next() != Some(3) || removed.next() != None { return 1; }
+    state.set(8);
+    drop(removed);
+    if values != vec![2, 8, 9, 4] { return 2; }
+
+    let log = Rc::new(Cell::new(0usize));
+    let mut marks = Vec::new();
+    for id in 1usize..6 { marks.push(Mark { id, log: log.clone() }); }
+    {
+        let mut splice = marks.splice(1..4, (6usize..7).map(|id| {
+            log.set(log.get() * 10 + 9);
+            Mark { id, log: log.clone() }
+        }));
+        if splice.len() != 3 || splice.size_hint() != (3, Some(3)) { return 3; }
+        drop(splice.next_back());
+        if log.get() != 4 { return 4; }
+    }
+    if log.get() != 4239 { return 5; }
+    if marks.len() != 3 || marks[0].id != 1 || marks[1].id != 6 || marks[2].id != 5 { return 6; }
+    drop(marks);
+    if log.get() != 4239165 { return 7; }
+
+    let data = [3usize, 4];
+    let mut borrowed = vec![&data[0]];
+    let gone: Vec<&usize> = borrowed.splice(.., &data).collect();
+    if gone != vec![&data[0]] || borrowed != vec![&data[0], &data[1]] { return 8; }
+    0
+}

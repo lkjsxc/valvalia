@@ -1280,10 +1280,6 @@ pub(crate) fn reserve_hint(length: usize, additional: usize) {
 }
 
 /// Length changes and bulk moves transfer each affine owner exactly once.
-/// `drain` and `splice` are eager: the vector already has its final contents
-/// when they return, and the returned iterator owns the removed elements.
-/// Rust's lazy versions borrow the vector until dropped, so the only visible
-/// difference is that `splice` consumes its replacement before returning.
 pub trait VecReshape<T> {
     fn reserve(&mut self, additional: usize);
     fn reserve_exact(&mut self, additional: usize);
@@ -1300,8 +1296,8 @@ pub trait VecReshape<T> {
     fn dedup_by_key<K: PartialEq, F: FnMut(&mut T) -> K>(&mut self, key: F);
     fn dedup_by<F: FnMut(&mut T, &mut T) -> bool>(&mut self, same_bucket: F);
     fn drain<R: crate::range::RangeBounds<usize>>(&mut self, range: R) -> crate::iter::IntoIter<T>;
-    fn splice<R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator<Item = T>>(&mut self, range: R, replace_with: I)
-        -> crate::iter::IntoIter<T>;
+    fn splice<'a, R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator<Item = T>>(&'a mut self, range: R, replace_with: I)
+        -> Splice<'a, T, I::IntoIter>;
 }
 /// Moves the elements from `at` on into a new vector, last one first.
 fn take_tail<T>(source: &mut Vec<T>, at: usize) -> Vec<T> {
@@ -1433,18 +1429,62 @@ impl<T> VecReshape<T> for Vec<T> {
         let kept = self.len() - count;
         crate::iter::owned_tail(self, kept)
     }
-    fn splice<R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator<Item = T>>(&mut self, range: R, replace_with: I)
-        -> crate::iter::IntoIter<T>
+    fn splice<'a, R: crate::range::RangeBounds<usize>, I: crate::iter::IntoIterator<Item = T>>(&'a mut self, range: R, replace_with: I)
+        -> Splice<'a, T, I::IntoIter>
     {
         let (start, end) = checked_range(&range, self.len());
-        let mut rest = take_tail(self, end);
+        let mut tail = take_tail(self, end);
         let removed = crate::iter::owned_tail(self, start);
         let mut incoming = replace_with.into_iter();
-        while let Option::Some(value) = crate::iter::__valvalia_next(&mut incoming) {
-            self.push(value);
-        }
-        give_back(self, &mut rest);
-        removed
+        if incoming.__valvalia_materialized() { install(self, &mut incoming, &mut tail); }
+        Splice { target: self, removed, incoming, tail }
+    }
+}
+
+/// Reading removed elements never polls a replacement callback. Drop the
+/// unread elements before asking for replacements, even after partial use.
+pub struct Splice<'a, T, I: crate::iter::Iterator<Item = T>> {
+    target: &'a mut Vec<T>,
+    removed: crate::iter::IntoIter<T>,
+    incoming: I,
+    tail: Vec<T>,
+}
+impl<'a, T, I: crate::iter::Iterator<Item = T>> crate::iter::Iterator for Splice<'a, T, I> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> { crate::iter::__valvalia_next(&mut self.removed) }
+    fn size_hint(&self) -> (usize, Option<usize>) { self.removed.size_hint() }
+}
+impl<'a, T, I: crate::iter::Iterator<Item = T>> crate::iter::DoubleEndedIterator for Splice<'a, T, I> {
+    fn next_back(&mut self) -> Option<T> { self.removed.next_back() }
+}
+impl<'a, T, I: crate::iter::Iterator<Item = T>> crate::iter::ExactSizeIterator for Splice<'a, T, I> {
+    fn len(&self) -> usize { self.removed.len() }
+}
+impl<'a, T, I: crate::iter::Iterator<Item = T>> crate::iter::FusedIterator for Splice<'a, T, I> {}
+impl<'a, T, I: crate::iter::Iterator<Item = T>> Drop for Splice<'a, T, I> {
+    fn drop(&mut self) {
+        while let Option::Some(value) = crate::iter::__valvalia_next(&mut self.removed) { drop(value); }
+        I::__valvalia_finish_splice(self);
+    }
+}
+
+// A destructor cannot introduce new view origins into the caller's vector.
+// For a materialized source the destructor has no installation to perform.
+pub trait FinishSplice { fn __valvalia_install(&mut self); }
+impl<'a, T, I: crate::iter::Iterator<Item = T>> FinishSplice for Splice<'a, T, I> {
+    fn __valvalia_install(&mut self) { install(self.target, &mut self.incoming, &mut self.tail); }
+}
+fn install<T, I: crate::iter::Iterator<Item = T>>(target: &mut Vec<T>, incoming: &mut I, tail: &mut Vec<T>) {
+    while let Option::Some(value) = crate::iter::__valvalia_next(incoming) { target.push(value); }
+    give_back(target, tail);
+}
+
+impl<'a, T, I: crate::iter::Iterator<Item = T>> Splice<'a, T, I> {
+    // Only the removed items can supply views to the result. Keep the
+    // exclusive target borrow out of the collection's input.
+    pub fn collect<B: crate::iter::FromIterator<T>>(mut self) -> B {
+        let removed = std::mem::replace(&mut self.removed, crate::iter::owned(Vec::new()));
+        <B as crate::iter::FromIterator<T>>::from_iter(removed)
     }
 }
 

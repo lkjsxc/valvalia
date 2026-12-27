@@ -8,6 +8,10 @@ pub trait Iterator {
     fn next(&mut self) -> Option<Self::Item>;
     /// Bounds on the number of remaining items. None is no known upper bound.
     fn size_hint(&self) -> (usize, Option<usize>) { (0, None) }
+    // A splice normally pulls its replacement on drop. Already stored items
+    // can move at construction, where the caller sees any borrowed origins.
+    fn __valvalia_materialized(&self) -> bool { false }
+    fn __valvalia_finish_splice<S: crate::sequence::FinishSplice>(splice: &mut S) { splice.__valvalia_install(); }
     // Rust zips two indexed sources over the common prefix. An exact
     // size hint alone does not opt in: even an empty iterator can run code.
     fn __valvalia_indexed() -> bool { false }
@@ -96,6 +100,8 @@ pub fn shared<'a, T>(items: &'a [T]) -> Iter<'a, T> {
 }
 
 impl<'a, T> Iterator for Iter<'a, T> {
+    fn __valvalia_materialized(&self) -> bool { true }
+    fn __valvalia_finish_splice<S: crate::sequence::FinishSplice>(_splice: &mut S) {}
     type Item = &'a T;
     fn __valvalia_indexed() -> bool { true }
     fn next(&mut self) -> Option<&'a T> {
@@ -1323,6 +1329,8 @@ impl<T: Clone> Clone for IntoIter<T> {
     }
 }
 impl<T> Iterator for IntoIter<T> {
+    fn __valvalia_materialized(&self) -> bool { true }
+    fn __valvalia_finish_splice<S: crate::sequence::FinishSplice>(_splice: &mut S) {}
     type Item = T;
     fn next(&mut self) -> Option<T> {
         if self.front == self.back {
@@ -1344,6 +1352,8 @@ impl<T, const N: usize> IntoIterator for [T; N] {
 #[derive(Clone)]
 pub struct ArrayIntoIter<T, const N: usize> { items: IntoIter<T> }
 impl<T, const N: usize> Iterator for ArrayIntoIter<T, N> {
+    fn __valvalia_materialized(&self) -> bool { true }
+    fn __valvalia_finish_splice<S: crate::sequence::FinishSplice>(_splice: &mut S) {}
     type Item = T;
     fn next(&mut self) -> Option<T> { self.items.next() }
     fn size_hint(&self) -> (usize, Option<usize>) { self.items.size_hint() }
