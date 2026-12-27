@@ -1,0 +1,33 @@
+// Check the borrowed parallel results against a serial sort of indices.
+// Also supply the score and backtrace for each match, in input order.
+mod scoring;
+mod choices;
+
+pub fn main(mut args: Arguments, mut input: Stdin, mut out: Stdout, threads: Threads) {
+    let args = args.args();
+    let query = args[0].as_slice();
+    let bytes = input.read_to_end().unwrap();
+    let lines = choices::split(&bytes, 0);
+    let mut indices: Vec<(usize, f64)> = Vec::new();
+    for i in 0..lines.len() {
+        if scoring::has_match(query, lines[i]) {
+            let mut positions = Vec::new();
+            let score = scoring::score(query, lines[i], Some(&mut positions));
+            indices.push((i, score));
+            out.write(format!("{:.6}", score).as_bytes());
+            for pos in positions { out.write(format!(" {pos}").as_bytes()); }
+            out.write(b"\n");
+        }
+    }
+    indices.sort_by(|a, b| {
+        if a.1 == b.1 { a.0.cmp(&b.0) } else { b.1.total_cmp(&a.1) }
+    });
+    let hits = choices::rank(query, &lines, 0, 1);
+    assert_eq!(indices.len(), hits.len());
+    for i in 0..hits.len() {
+        let (ordinal, score) = indices[i];
+        assert_eq!(hits[i].ordinal, ordinal);
+        assert_eq!(hits[i].score, score);
+        assert!(hits[i].text == lines[ordinal]);
+    }
+}
