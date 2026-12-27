@@ -1,0 +1,76 @@
+//! Translation of micrograd/nn.py. See LICENSE.
+use crate::engine::{Tape, Value};
+
+struct Neuron {
+    weights: Vec<Value>,
+    bias: Value,
+    nonlin: bool,
+}
+
+impl Neuron {
+    fn forward(&self, t: &mut Tape, inputs: &[Value]) -> Value {
+        let mut act = self.bias;
+        for i in 0usize..self.weights.len().min(inputs.len()) {
+            let product = t.mul(self.weights[i], inputs[i]);
+            act = t.add(act, product);
+        }
+        if self.nonlin { t.relu(act) } else { act }
+    }
+}
+
+struct Layer { neurons: Vec<Neuron> }
+
+impl Layer {
+    fn forward(&self, t: &mut Tape, inputs: &[Value]) -> Vec<Value> {
+        let mut out = Vec::new();
+        for neuron in &self.neurons {
+            out.push(neuron.forward(t, inputs));
+        }
+        out
+    }
+}
+
+pub struct Mlp { layers: Vec<Layer>, parameters: Vec<Value> }
+
+impl Mlp {
+    // Inject parameters in upstream order, weights then bias for each neuron.
+    pub fn new(t: &mut Tape, nin: usize, widths: &[usize], init: &[f64]) -> Mlp {
+        let mut layers = Vec::new();
+        let mut parameters = Vec::new();
+        let mut n = nin;
+        for i in 0usize..widths.len() {
+            let mut neurons = Vec::new();
+            let nonlin = i + 1usize < widths.len();
+            for _ in 0usize..widths[i] {
+                let mut weights = Vec::new();
+                for _ in 0usize..n {
+                    let w = t.value(init[parameters.len()]);
+                    parameters.push(w);
+                    weights.push(w);
+                }
+                let bias = t.value(init[parameters.len()]);
+                parameters.push(bias);
+                neurons.push(Neuron { weights, bias, nonlin });
+            }
+            n = widths[i];
+            layers.push(Layer { neurons });
+        }
+        assert_eq!(parameters.len(), init.len());
+        Mlp { layers, parameters }
+    }
+
+    pub fn forward(&self, t: &mut Tape, mut x: Vec<Value>) -> Vec<Value> {
+        for layer in &self.layers {
+            x = layer.forward(t, &x);
+        }
+        x
+    }
+
+    pub fn parameters(&self) -> &[Value] { &self.parameters }
+
+    pub fn zero_grad(&self, t: &mut Tape) {
+        for &p in &self.parameters {
+            t.zero_grad(p);
+        }
+    }
+}
