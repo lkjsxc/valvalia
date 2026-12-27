@@ -455,6 +455,7 @@ FRAMES = {1: 41, 2: 50, 3: 31, 4: 56, 5: 11, 6: 22, 7: 27, 8: 18, 9: 14,
           10: 14, 11: 22, 12: 4, 14: 8, 15: 4, 16: 7, 19: 8}
 WIDE = {4: range(1, 21), 6: [17], 7: range(1, 5)}
 CONTROLS = {
+    38: "counting",
     37: "retirement",
     36: "ties",
     35: "contracts",
@@ -472,7 +473,7 @@ CONTROLS = {
     22: "audit", 23: "ranked", 24: "retired examples", 25: "inventory", 26: "ack", 27: "bounded",
 }
 SAMPLE = {"1.1", "1.17", "1.22"}
-LAST = 37
+LAST = 38
 
 
 def inventory(stages):
@@ -493,6 +494,7 @@ def selection_test():
     old = inventory(range(1, 25))
     assert sum("." in name for name in old) == 362 and len(old) == 385
     all_ids = inventory(range(1, LAST+1))
+    assert all_ids == old | set("inventory ack bounded compact common captured lazy late parallel sealed contracts ties retirement counting".split())
     assert all_ids == set.union(*(inventory([n]) for n in range(1, LAST+1)))
     assert inventory([25]) == SAMPLE | {"inventory"}
     try:
@@ -627,7 +629,7 @@ def exercise(s, engine, stages, progress):
         import audit
         if 10 not in stages:
             import peer
-            peer.workbook(s, engine, command, more.snapshot)
+            peer.workbook(s, engine, command, more.snapshot, audit_only=True)
         check("audit", audit.compare, s, engine, command, check_frame, wire)
     if 23 in stages:
         check("ranked", advanced.ranked, s, engine, command, wire)
@@ -675,6 +677,9 @@ def exercise(s, engine, stages, progress):
     if 37 in stages:
         import continuation
         check("retirement", continuation.retirement, HERE, s, engine, command, emit, wire)
+    if 38 in stages:
+        import continuation
+        check("counting", continuation.counting, HERE, s, engine, command, emit, wire)
 
 
 def main():

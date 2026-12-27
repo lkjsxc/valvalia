@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 25
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 25
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 38
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 38
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -133,7 +133,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–24. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–38. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -336,9 +336,9 @@ pairs remain in memory. Sort budgets are independent of the join file.
 ## Running totals
 
 Use one named [window](window.vva) after WHERE and before the outer
-ORDER BY. Select ROW_NUMBER() OVER w or SUM(integer_column) OVER w,
-or both. Specify one partition column, at least one sort column and
-the exact ROWS frame shown here.
+ORDER BY. Apply OVER w to ROW_NUMBER(), RANK(), COUNT(*), COUNT(column)
+or SUM(integer_column). Specify one partition column, at least one sort
+column and a ROWS frame with an unbounded or numeric preceding bound.
 
 ```sql
 select project,seconds,row_number() over w as rn,sum(seconds) over w as elapsed
@@ -349,8 +349,9 @@ rows between unbounded preceding and current row) order by project,rn
 Ties use input ordinal. SUM is NULL until a non-NULL value appears.
 Overflow rejects the whole result before LIMIT. GROUP BY, HAVING and
 ordinary aggregates cannot share this SELECT. The spill entry reports
-`window_runs` and `window_bytes` for initial writes. The sequence of
-ordinals and one result cell per row per distinct measure stay resident.
+`window_runs` and `window_bytes` for initial writes. The memory entry
+sorts ordinals in memory. Spill streams the final window merge. Both keep
+one result cell per row per distinct measure.
 
 ## Cooperating publishers
 
@@ -445,7 +446,8 @@ fixed single-table cases. IDs 1.1, 1.17 and 1.22 check ordered data,
 LIMIT 0 and an unknown column. Checkpoint 25 verifies the case inventory
 and proves dropping 1.17 fails accounting. An ID counts one checked
 frame, a width-two repeat or one named control batch. The cumulative
-check through 24 includes 362 frame IDs and 23 control batches.
+check through 24 includes 362 frame IDs and 23 control batches. Through
+38 adds 14 control batches for a total of 399 IDs.
 
 For explicit delivery, use `build fetch-0 fetch-0 ack-0 fetch-2 ack-2`
 in the material example. Fetch commits a pending marker with the same
@@ -532,3 +534,20 @@ export in another process and unlinks the old run before allowing the
 read. New opens at the same offset require the new binding. This assumes
 Unix open-file lifetime and a cooperative private store with immutable
 runs, distinct generation names and local locking.
+
+## Count a moving frame
+
+[The bounded example](bounded.tsv) counts rows and sums seconds over
+the current row and one predecessor. Project 1 yields counts 1, 2, 2
+and totals 5, 11, 18. Project 2 starts with count 1 and total 8.
+COUNT(column) skips NULL, including after eviction. COUNT(*) counts
+every row. Checkpoint 38 compares both with SQLite, including zero
+preceding, empty text and a partition with a NULL key.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/spill.vva" --engine native \
+  --grant tables="$p/fixtures" --grant input --grant out --grant threads=1 \
+  --grant scratch --grant options -- 2 < "$p/bounded.tsv"
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --stage 38
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --stage 38
+```

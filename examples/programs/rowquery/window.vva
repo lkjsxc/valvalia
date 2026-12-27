@@ -1,11 +1,11 @@
 //! One named ROWS frame. Compute ordered states before LIMIT, then
 //! address the results by original ordinal for the outer ORDER BY.
-use crate::aggregate::{apply, Sum};
+use crate::aggregate::{apply, Count, Sum};
 use crate::value::{self, Cell};
 use crate::scan::Rows;
 use crate::plan::Plan;
 use crate::error::Error;
-use crate::parse::NUMBER;
+use crate::parse::{NUMBER, RANK, WINDOW_ALL, WINDOW_COUNT};
 
 pub struct Values {
     cells: Vec<Vec<Cell>>,
@@ -27,7 +27,7 @@ impl Ordered for Position {
 pub struct Stream {
     first: usize,
     pub values: Values,
-    sums: Vec<Option<i64>>,
+    totals: Vec<Option<i64>>,
     frame: Frame<Position>,
     number: usize,
     rank: usize,
@@ -39,7 +39,7 @@ pub fn start(plan: &Plan, rows: &Rows) -> Stream {
     for i in 0..rows.len() { cells.push(Vec::new()); }
     Stream {
         values: Values { cells, selected: vec![true; rows.len()] },
-        sums: vec![None; plan.reduction.measures.len()],
+        totals: vec![None; plan.reduction.measures.len()],
         first: 0, frame: Frame { items: Vec::new() }, number: 0, rank: 0, prev: 0,
     }
 }
@@ -50,7 +50,7 @@ impl Stream {
         if self.number == 0 || !(plan.same)(row, &rows[self.prev]) {
             self.number = 0;
             self.first = id;
-            for slot in &mut self.sums { *slot = None; }
+            for slot in &mut self.totals { *slot = None; }
         }
         if let Some(width) = plan.preceding {
             // Never reset this tail at a run or page cut.
@@ -64,10 +64,22 @@ impl Stream {
         self.values.selected[id] = plan.top == 0 || self.rank <= plan.top;
         for i in 0..plan.reduction.measures.len() {
             let m = &plan.reduction.measures[i];
-            if m.function == crate::parse::RANK {
+            if m.function == RANK {
                 self.values.cells[id].push(value::integer(self.rank as i64));
             } else if m.function == NUMBER {
                 self.values.cells[id].push(value::integer(self.number as i64));
+            } else if m.function == WINDOW_COUNT || m.function == WINDOW_ALL {
+                let mut count = Count { all: m.function == WINDOW_ALL };
+                let mut n = 0i64;
+                if plan.preceding.is_some() {
+                    for pos in &self.frame.items {
+                        n = apply(&mut count, n, rows[pos.id][m.column])?;
+                    }
+                } else {
+                    n = apply(&mut count, self.totals[i].unwrap_or(0), row[m.column])?;
+                }
+                self.totals[i] = Some(n);
+                self.values.cells[id].push(value::integer(n));
             } else {
                 let mut sum = Sum { at: m.at };
                 if plan.preceding.is_some() {
@@ -76,11 +88,11 @@ impl Stream {
                     for pos in &self.frame.items {
                         total = apply(&mut sum, total, rows[pos.id][m.column])?;
                     }
-                    self.sums[i] = total;
+                    self.totals[i] = total;
                 } else {
-                    self.sums[i] = apply(&mut sum, self.sums[i], row[m.column])?;
+                    self.totals[i] = apply(&mut sum, self.totals[i], row[m.column])?;
                 }
-                let cell = match self.sums[i] {
+                let cell = match self.totals[i] {
                     Some(n) => value::integer(n),
                     None => value::null(),
                 };

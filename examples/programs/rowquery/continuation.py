@@ -26,7 +26,7 @@ def bounded(here, s, engine, command, emit, wire):
     assert code.count(mark) == 1
     path.write_text(code.replace(mark, "if self.number == plan.offset { self.frame.items.clear(); }"))
     for wrong, src in [(False, here), (True, scratch)]:
-        program = emit(src / "spill.vva", s.root / ("reset.vvair" if wrong else "spill.vvair"))
+        program = emit(src / "spill.vva", s.root / ("reset.vvair" if wrong else "bounded.vvair"))
         actual = frames(invoke(command, program, engine, s.root, batch))
         assert len(actual) == 2
         mismatches = []
@@ -393,3 +393,26 @@ def retirement(here, s, engine, command, emit, wire):
                 os.killpg(child.pid, signal.SIGKILL)
                 child.communicate()
     print("complete 4/4 old and new pages, old binding stale at the same offset")
+
+
+def counting(here, s, engine, command, emit, wire):
+    s.dataset("tally", T=("id:i64 k:i64 v:text", [
+        (0, None, None), (1, None, ""), (2, None, None), (3, None, None),
+        (4, 1, "x"), (5, 1, "x"), (6, 1, None)]))
+    sql = ("select id,count(*) over w as n,count(v) over w as present from T "
+           "window w as (partition by k order by id rows between {} preceding and current row) "
+           "order by id")
+    queries = [sql.format(n) for n in [0, 1, "unbounded"]]
+    expected = [[tuple(map(wire, r)) for r in s.db["tally"].execute(q)] for q in queries]
+    batch = ["tally\tscan\t"+q for q in queries]
+    program = emit(here / "spill.vva", s.root / "tally.vvair")
+    for size in [1, 8]:
+        actual = frames(invoke(command, program, engine, s.root, batch, size))
+        assert [rows for _, rows, _ in actual] == expected, actual
+        assert [m["frame_peak"] for _, _, m in actual[:2]] == ["1", "2"]
+    demo = (here / "bounded.tsv").read_text().splitlines()
+    [(names, rows, meta)] = frames(invoke(command, program, engine, here / "fixtures", demo, 2))
+    assert names == ["project", "seconds", "n", "elapsed"] and meta["frame_peak"] == "2"
+    assert rows == [tuple(map(wire, row)) for row in
+                    [(1, 5, 1, 5), (1, 6, 2, 11), (1, 12, 2, 18), (2, 8, 1, 8)]]
+    print("complete 6/6 count windows, zero preceding, NULL eviction and bounded demo")

@@ -3,6 +3,8 @@
 use crate::tokens::{self, Token, Tokens};
 use crate::error::{Error, fail};
 
+pub const WINDOW_ALL: u8 = 12;
+pub const WINDOW_COUNT: u8 = 11;
 pub const RANK: u8 = 10;
 pub const NUMBER: u8 = 8;
 pub const RUNNING: u8 = 9;
@@ -148,8 +150,15 @@ fn expression(t: &mut Tokens, sql: &str) -> Result<Item, Error> {
     let mut end = t.at() + 1;
     t.expect(")")?;
     if t.eat("over") {
-        if function == SUM { function = RUNNING; }
-        if function != NUMBER && function != RANK && function != RUNNING { return Err(fail("window", name.at)); }
+        if function == SUM {
+            function = RUNNING;
+        } else if function == COUNT {
+            function = WINDOW_COUNT;
+        } else if function == COUNT_ALL {
+            function = WINDOW_ALL;
+        } else if function != NUMBER && function != RANK {
+            return Err(fail("window", name.at));
+        }
         end = t.at() + 1;
         t.expect("w")?;
     } else if function == NUMBER || function == RANK {
