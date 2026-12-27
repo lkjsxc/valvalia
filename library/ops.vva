@@ -2157,3 +2157,38 @@ impl ShrAssign<i16> for isize { fn shr_assign(&mut self, rhs: i16) { *self = *se
 impl ShrAssign<i32> for isize { fn shr_assign(&mut self, rhs: i32) { *self = *self >> rhs; } }
 impl ShrAssign<i64> for isize { fn shr_assign(&mut self, rhs: i64) { *self = *self >> rhs; } }
 impl ShrAssign<i128> for isize { fn shr_assign(&mut self, rhs: i128) { *self = *self >> rhs; } }
+
+// What builtin indexing gives, as the trait that a bound can ask for.
+impl<T> Index<usize> for Vec<T> { type Output = T; fn index(&self, index: usize) -> &T { &self[index] } }
+impl<T> Index<Range<usize>> for Vec<T> { type Output = [T]; fn index(&self, index: Range<usize>) -> &[T] { &self[index.start..index.end] } }
+impl<T> Index<RangeFrom<usize>> for Vec<T> { type Output = [T]; fn index(&self, index: RangeFrom<usize>) -> &[T] { &self[index.start..] } }
+impl<T> Index<RangeTo<usize>> for Vec<T> { type Output = [T]; fn index(&self, index: RangeTo<usize>) -> &[T] { &self[..index.end] } }
+impl<T> Index<RangeToInclusive<usize>> for Vec<T> { type Output = [T]; fn index(&self, index: RangeToInclusive<usize>) -> &[T] { &self[..=index.end] } }
+impl<T> Index<RangeInclusive<usize>> for Vec<T> { type Output = [T]; fn index(&self, index: RangeInclusive<usize>) -> &[T] { &self[index.__valvalia_start()..index.__valvalia_past()] } }
+impl<T> Index<RangeFull> for Vec<T> { type Output = [T]; fn index(&self, _index: RangeFull) -> &[T] { &self[..] } }
+impl<T, const N: usize> Index<usize> for [T; N] { type Output = T; fn index(&self, index: usize) -> &T { &self[index] } }
+impl<T, const N: usize> Index<Range<usize>> for [T; N] { type Output = [T]; fn index(&self, index: Range<usize>) -> &[T] { &self[index.start..index.end] } }
+impl<T, const N: usize> Index<RangeFrom<usize>> for [T; N] { type Output = [T]; fn index(&self, index: RangeFrom<usize>) -> &[T] { &self[index.start..] } }
+impl<T, const N: usize> Index<RangeTo<usize>> for [T; N] { type Output = [T]; fn index(&self, index: RangeTo<usize>) -> &[T] { &self[..index.end] } }
+impl<T, const N: usize> Index<RangeToInclusive<usize>> for [T; N] { type Output = [T]; fn index(&self, index: RangeToInclusive<usize>) -> &[T] { &self[..=index.end] } }
+impl<T, const N: usize> Index<RangeInclusive<usize>> for [T; N] { type Output = [T]; fn index(&self, index: RangeInclusive<usize>) -> &[T] { &self[index.__valvalia_start()..index.__valvalia_past()] } }
+impl<T, const N: usize> Index<RangeFull> for [T; N] { type Output = [T]; fn index(&self, _index: RangeFull) -> &[T] { &self[..] } }
+impl<T> Index<usize> for [T] { type Output = T; fn index(&self, index: usize) -> &T { &self[index] } }
+impl<T> Index<Range<usize>> for [T] { type Output = [T]; fn index(&self, index: Range<usize>) -> &[T] { &self[index.start..index.end] } }
+impl<T> Index<RangeFrom<usize>> for [T] { type Output = [T]; fn index(&self, index: RangeFrom<usize>) -> &[T] { &self[index.start..] } }
+impl<T> Index<RangeTo<usize>> for [T] { type Output = [T]; fn index(&self, index: RangeTo<usize>) -> &[T] { &self[..index.end] } }
+impl<T> Index<RangeToInclusive<usize>> for [T] { type Output = [T]; fn index(&self, index: RangeToInclusive<usize>) -> &[T] { &self[..=index.end] } }
+impl<T> Index<RangeInclusive<usize>> for [T] { type Output = [T]; fn index(&self, index: RangeInclusive<usize>) -> &[T] { &self[index.__valvalia_start()..index.__valvalia_past()] } }
+impl<T> Index<RangeFull> for [T] { type Output = [T]; fn index(&self, _index: RangeFull) -> &[T] { &self[..] } }
+impl Index<Range<usize>> for str { type Output = str; fn index(&self, index: Range<usize>) -> &str { &self[index.start..index.end] } }
+impl Index<RangeFrom<usize>> for str { type Output = str; fn index(&self, index: RangeFrom<usize>) -> &str { &self[index.start..] } }
+impl Index<RangeTo<usize>> for str { type Output = str; fn index(&self, index: RangeTo<usize>) -> &str { &self[..index.end] } }
+impl Index<RangeToInclusive<usize>> for str { type Output = str; fn index(&self, index: RangeToInclusive<usize>) -> &str { &self[..=index.end] } }
+impl Index<RangeInclusive<usize>> for str { type Output = str; fn index(&self, index: RangeInclusive<usize>) -> &str { &self[index.__valvalia_start()..index.__valvalia_past()] } }
+impl Index<RangeFull> for str { type Output = str; fn index(&self, _index: RangeFull) -> &str { &self[..] } }
+impl Index<Range<usize>> for crate::String { type Output = str; fn index(&self, index: Range<usize>) -> &str { &self[index.start..index.end] } }
+impl Index<RangeFrom<usize>> for crate::String { type Output = str; fn index(&self, index: RangeFrom<usize>) -> &str { &self[index.start..] } }
+impl Index<RangeTo<usize>> for crate::String { type Output = str; fn index(&self, index: RangeTo<usize>) -> &str { &self[..index.end] } }
+impl Index<RangeToInclusive<usize>> for crate::String { type Output = str; fn index(&self, index: RangeToInclusive<usize>) -> &str { &self[..=index.end] } }
+impl Index<RangeInclusive<usize>> for crate::String { type Output = str; fn index(&self, index: RangeInclusive<usize>) -> &str { &self[index.__valvalia_start()..index.__valvalia_past()] } }
+impl Index<RangeFull> for crate::String { type Output = str; fn index(&self, _index: RangeFull) -> &str { &self[..] } }

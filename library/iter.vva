@@ -2140,3 +2140,6 @@ impl<A, E, V: FromIterator<A>> FromIterator<Result<A, E>> for Result<V, E> {
         Result::Ok(<V as FromIterator<A>>::from_iter(Items(owned(items))))
     }
 }
+// The unit collection counts nothing and keeps nothing.
+impl Extend<()> for () { fn extend<I: IntoIterator<Item = ()>>(&mut self, values: I) { for _ in values {} } }
+impl FromIterator<()> for () { fn from_iter<I: IntoIterator<Item = ()>>(values: I) { for _ in values {} } }

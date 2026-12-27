@@ -1,17 +1,17 @@
 //! Ordinary range values. Integer iteration uses checked arithmetic.
 use crate::iter::{DoubleEndedIterator, Iterator};
 use crate::Option;
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bound<T> { Included(T), Excluded(T), Unbounded }
-#[derive(Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default, Hash)]
 pub struct Range<T> { pub start: T, pub end: T }
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct RangeFrom<T> { pub start: T }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RangeTo<T> { pub end: T }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RangeToInclusive<T> { pub end: T }
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub struct RangeFull;
 #[derive(Clone, PartialEq, Eq)]
 pub struct RangeInclusive<T> { start: T, end: T, exhausted: bool }
@@ -19,6 +19,11 @@ impl<T> RangeInclusive<T> {
     pub fn new(start: T, end: T) -> Self { Self { start, end, exhausted: false } }
     pub fn start(&self) -> &T { &self.start }
     pub fn end(&self) -> &T { &self.end }
+}
+// The cut of a slice that a range names. A used up range names an empty one at its end.
+impl RangeInclusive<usize> {
+    pub fn __valvalia_start(&self) -> usize { if self.exhausted { self.end + 1 } else { self.start } }
+    pub fn __valvalia_past(&self) -> usize { self.end + 1 }
 }
 impl<T: PartialOrd> RangeInclusive<T> {
     pub fn contains(&self, item: &T) -> bool {
@@ -261,3 +266,31 @@ impl<T: IntegerRangeStep> Iterator for RangeFrom<T> {
     }
     fn size_hint(&self) -> (usize, Option<usize>) { (usize::MAX, Option::None) }
 }
+
+// Debug shows the operator. RangeInclusive has neither Debug nor Hash yet: once it
+// is used up, Rust's holds other ends (`3..=2` after `1..=2`) than this one does.
+impl<T: crate::fmt::Debug> crate::fmt::Debug for Range<T> {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result { self.start.fmt(&mut *formatter)?; formatter.write_str("..")?; self.end.fmt(formatter) }
+}
+impl<T: crate::fmt::Debug> crate::fmt::Debug for RangeFrom<T> {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result { self.start.fmt(&mut *formatter)?; formatter.write_str("..") }
+}
+impl<T: crate::fmt::Debug> crate::fmt::Debug for RangeTo<T> {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result { formatter.write_str("..")?; self.end.fmt(formatter) }
+}
+impl<T: crate::fmt::Debug> crate::fmt::Debug for RangeToInclusive<T> {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result { formatter.write_str("..=")?; self.end.fmt(formatter) }
+}
+impl crate::fmt::Debug for RangeFull {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result { formatter.write_str("..") }
+}
+// Between two chars lie no surrogates.
+impl IntegerRangeStep for char {
+    fn __range_advance(self) -> char { if self == '\u{D7FF}' { '\u{E000}' } else { __char(self as u32 + 1) } }
+    fn __range_retreat(self) -> char { if self == '\u{E000}' { '\u{D7FF}' } else { __char(self as u32 - 1) } }
+    fn __range_distance(self, end: char) -> Option<usize> {
+        let gap = if self <= '\u{D7FF}' && end >= '\u{E000}' { 2048u32 } else { 0u32 };
+        Option::Some((end as u32 - self as u32 - gap) as usize)
+    }
+}
+fn __char(code: u32) -> char { char::from_u32(code).unwrap() }

@@ -2032,7 +2032,9 @@ references, an implementation for `&T` whose bound `T` fails
 implementations that match a receiver, [the bounds on its parts](../tests/conformance/method_forms/bounds_choose.vva)
 can leave one. An implementation with an argument that nothing tells
 [still counts](../tests/conformance/method_forms/reject_open_argument.vva), also
-[beside another trait's](../tests/conformance/method_forms/reject_open_other_trait.vva): the call is refused. A trait's method
+[beside another trait's](../tests/conformance/method_forms/reject_open_other_trait.vva): the call is refused. The library
+has [many of the implementations](../tests/conformance/method_forms/library_bounds_met.vva) that Rust gives its types. A
+bound that only this library fails to meet still leaves the call to another trait's method. A trait's method
 named as one that Rust gives `Vec` and the library lacks, such as `capacity`,
 [is refused](../tests/conformance/trait_paths/reject_missing_vector_member.vva), unless its receiver form
 [comes earlier](../tests/conformance/method_forms/vector_trait_forms.vva). The same holds

@@ -163,3 +163,7 @@ impl<'a, T: ?Sized> Borrow<T> for &'a T {
 impl<T, const N: usize> Borrow<[T]> for [T; N] {
     fn borrow(&self) -> &[T] { self.as_slice() }
 }
+impl<T> Borrow<T> for Box<T> { fn borrow(&self) -> &T { &**self } }
+impl<T> BorrowMut<T> for Box<T> { fn borrow_mut(&mut self) -> &mut T { &mut **self } }
+impl<T: ?Sized> Borrow<T> for crate::rc::Rc<T> { fn borrow(&self) -> &T { &**self } }
+impl<T, const N: usize> BorrowMut<[T]> for [T; N] { fn borrow_mut(&mut self) -> &mut [T] { self.as_mut_slice() } }

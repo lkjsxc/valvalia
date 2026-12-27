@@ -1,0 +1,27 @@
+// expect: value 0
+// What each value writes, as Rust does it: a length before the items, a variant as isize.
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::hash::{Hash, Hasher};
+use std::ops::Bound;
+struct Log(String);
+impl Hasher for Log {
+    fn finish(&self) -> u64 { 0 }
+    fn write(&mut self, bytes: &[u8]) { for byte in bytes { self.0.push_str(&format!("b{} ", byte)); } }
+    fn write_u8(&mut self, value: u8) { self.0.push_str(&format!("u8:{} ", value)); }
+    fn write_usize(&mut self, value: usize) { self.0.push_str(&format!("us:{} ", value)); }
+    fn write_i8(&mut self, value: i8) { self.0.push_str(&format!("i8:{} ", value)); }
+    fn write_i32(&mut self, value: i32) { self.0.push_str(&format!("i32:{} ", value)); }
+    fn write_isize(&mut self, value: isize) { self.0.push_str(&format!("is:{} ", value)); }
+}
+fn log<T: Hash>(value: T) -> String { let mut state = Log(String::new()); value.hash(&mut state); state.0 }
+pub fn probe() -> i32 {
+    if log(std::cmp::Ordering::Less) != "i8:-1 " { return 1; }
+    if log(BTreeMap::from([(1i32, 2u8), (3, 4)])) != "us:2 i32:1 u8:2 i32:3 u8:4 " { return 2; }
+    if log(BTreeSet::from([1i32, 2])) != "us:2 i32:1 i32:2 " || log(VecDeque::from([1i32, 2])) != "us:2 i32:1 i32:2 " { return 3; }
+    if log(Ok::<i32, u8>(1)) != "is:0 i32:1 " || log(Err::<i32, u8>(1)) != "is:1 u8:1 " { return 4; }
+    if log(Some(1i32)) != "is:1 i32:1 " || log(None::<i32>) != "is:0 " { return 5; }
+    if log(Bound::Included(1i32)) != "is:0 i32:1 " || log(Bound::Excluded(1i32)) != "is:1 i32:1 " || log(Bound::<i32>::Unbounded) != "is:2 " { return 6; }
+    if log(1i32..3) != "i32:1 i32:3 " || log(1i32..) != "i32:1 " || log(..3i32) != "i32:3 " || log(..=3i32) != "i32:3 " || log(..) != "" { return 7; }
+    if log(std::marker::PhantomData::<i32>) != "" || log(std::fmt::Error) != "" { return 8; }
+    0
+}

@@ -301,3 +301,35 @@ impl crate::fmt::Display for Escape {
         crate::Result::Ok(())
     }
 }
+
+/// A number that is no char, and a char that does not fit a number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CharTryFromError(());
+impl crate::fmt::Display for CharTryFromError {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result { formatter.pad("converted integer out of range for `char`") }
+}
+impl crate::error::Error for CharTryFromError {}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TryFromCharError(());
+impl crate::fmt::Display for TryFromCharError {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter) -> crate::fmt::Result { formatter.pad("unicode code point out of range") }
+}
+impl crate::error::Error for TryFromCharError {}
+impl crate::convert::TryFrom<u32> for char {
+    type Error = CharTryFromError;
+    fn try_from(value: u32) -> crate::Result<char, CharTryFromError> {
+        match char::from_u32(value) { crate::Option::Some(scalar) => crate::Result::Ok(scalar), crate::Option::None => crate::Result::Err(CharTryFromError(())) }
+    }
+}
+impl crate::convert::TryFrom<char> for u8 {
+    type Error = TryFromCharError;
+    fn try_from(value: char) -> crate::Result<u8, TryFromCharError> {
+        if value as u32 <= 255u32 { crate::Result::Ok(value as u32 as u8) } else { crate::Result::Err(TryFromCharError(())) }
+    }
+}
+impl crate::convert::TryFrom<char> for u16 {
+    type Error = TryFromCharError;
+    fn try_from(value: char) -> crate::Result<u16, TryFromCharError> {
+        if value as u32 <= 65535u32 { crate::Result::Ok(value as u32 as u16) } else { crate::Result::Err(TryFromCharError(())) }
+    }
+}

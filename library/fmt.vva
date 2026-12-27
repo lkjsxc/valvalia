@@ -1,6 +1,7 @@
 //! Formatting is source code over String appends. Macros select these declared
 //! trait contracts and never implement numeric or character encoding themselves.
 use crate::{Option, String};
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Error;
 pub type Result = crate::Result<(), Error>;
 // The compiler gives this exact private implementation type an unsized pure
@@ -1467,5 +1468,12 @@ impl Display for f64 {
 impl Debug for f64 {
     fn fmt(&self, formatter: &mut Formatter) -> Result {
         formatter.float(self.to_bits(), crate::float_text::BINARY64, true)
+    }
+}
+impl<T: Debug> Debug for crate::binary_heap::BinaryHeap<T> {
+    fn fmt(&self, formatter: &mut Formatter) -> Result {
+        let mut list = formatter.debug_list();
+        for value in self { list.entry(value); }
+        list.finish()
     }
 }

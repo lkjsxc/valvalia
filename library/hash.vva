@@ -177,8 +177,8 @@ impl<T: Hash> Hash for Vec<T> { fn hash<H: Hasher>(&self, state: &mut H) { self.
 impl<T: Hash> Hash for crate::Option<T> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         match self {
-            crate::Option::None => state.write_usize(0),
-            crate::Option::Some(value) => { state.write_usize(1); value.hash(&mut *state); }
+            crate::Option::None => state.write_isize(0),
+            crate::Option::Some(value) => { state.write_isize(1); value.hash(&mut *state); }
         }
     }
 }
@@ -230,4 +230,34 @@ impl<T0: Hash, T1: Hash, T2: Hash, T3: Hash, T4: Hash, T5: Hash, T6: Hash, T7: H
 }
 impl<T0: Hash, T1: Hash, T2: Hash, T3: Hash, T4: Hash, T5: Hash, T6: Hash, T7: Hash, T8: Hash, T9: Hash, T10: Hash, T11: Hash> Hash for (T0, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11) {
     fn hash<H: Hasher>(&self, state: &mut H) { self.0.hash(&mut *state); self.1.hash(&mut *state); self.2.hash(&mut *state); self.3.hash(&mut *state); self.4.hash(&mut *state); self.5.hash(&mut *state); self.6.hash(&mut *state); self.7.hash(&mut *state); self.8.hash(&mut *state); self.9.hash(&mut *state); self.10.hash(&mut *state); self.11.hash(&mut *state); }
+}
+// Rust writes the variant of an enum as isize, that of Ordering as i8.
+impl Hash for crate::cmp::Ordering {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_i8(match self { crate::cmp::Ordering::Less => -1i8, crate::cmp::Ordering::Equal => 0i8, crate::cmp::Ordering::Greater => 1i8 });
+    }
+}
+impl<T: Hash, E: Hash> Hash for crate::Result<T, E> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            crate::Result::Ok(value) => { state.write_isize(0); value.hash(&mut *state); }
+            crate::Result::Err(error) => { state.write_isize(1); error.hash(&mut *state); }
+        }
+    }
+}
+impl<T: Hash> Hash for crate::ops::Bound<T> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            crate::ops::Bound::Included(value) => { state.write_isize(0); value.hash(&mut *state); }
+            crate::ops::Bound::Excluded(value) => { state.write_isize(1); value.hash(&mut *state); }
+            crate::ops::Bound::Unbounded => state.write_isize(2),
+        }
+    }
+}
+impl<T: ?Sized> Hash for crate::marker::PhantomData<T> { fn hash<H: Hasher>(&self, _state: &mut H) {} }
+impl<K: Hash, V: Hash> Hash for crate::BTreeMap<K, V> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_usize(self.len());
+        for (key, value) in self { key.hash(&mut *state); value.hash(&mut *state); }
+    }
 }

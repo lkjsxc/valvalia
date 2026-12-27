@@ -216,3 +216,5 @@ impl crate::fmt::Display for BorrowMutError {
         formatter.pad("RefCell already borrowed")
     }
 }
+impl<T> crate::convert::From<T> for Cell<T> { fn from(value: T) -> Cell<T> { Cell::new(value) } }
+impl<T> crate::convert::From<T> for RefCell<T> { fn from(value: T) -> RefCell<T> { RefCell::new(value) } }

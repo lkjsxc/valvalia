@@ -870,6 +870,12 @@ impl<IR: Ord, V: PartialEq> PartialEq for BTreeMap<IR, V> {
     }
 }
 impl<IR: Ord, V: Eq> Eq for BTreeMap<IR, V> {}
+impl<IR: Ord, V: PartialOrd> PartialOrd for BTreeMap<IR, V> {
+    fn partial_cmp(&self, other: &Self) -> Option<crate::cmp::Ordering> { self.iter().partial_cmp(other.iter()) }
+}
+impl<IR: Ord, V: Ord> Ord for BTreeMap<IR, V> {
+    fn cmp(&self, other: &Self) -> crate::cmp::Ordering { self.iter().cmp(other.iter()) }
+}
 
 /// Owned iteration takes entries in key order without rebalancing the tree.
 pub struct IntoIter<IR, V> {

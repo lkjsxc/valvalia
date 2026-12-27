@@ -657,6 +657,7 @@ impl<T> Default for Vec<T> {
         Vec::new()
     }
 }
+impl<T: Default> Default for Box<T> { fn default() -> Box<T> { Box::new(T::default()) } }
 impl<T> Default for Option<T> {
     fn default() -> Option<T> {
         Option::None
