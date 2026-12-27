@@ -17,8 +17,8 @@ transfers the suffix, materializes an offline tree and audits the copy.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 23
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 23
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 24
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 24
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -341,7 +341,7 @@ a functioning filesystem. They make no prediction about power loss.
   history only after comparing metadata and every referenced body under
   lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–23 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–24 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
@@ -497,3 +497,14 @@ content. Mode alone represents an empty file. Up to 64 distinct sections,
 128 hunks each, 199888 bytes on export and 200000 including the action
 header on import. A duplicate path, binary patch, mode change or bad
 preimage refuses the entire action. The regular tree budgets still apply.
+
+### Stored reviews (24)
+
+The materialize entry also accepts "reviewed BRANCH TIP" followed by LF
+and the exact 32 bytes returned after the lease header. It checks the head
+and token under lock, then releases the lock and exports that snapshot.
+It cannot promise the branch stays there. The same empty destination and
+Tree Image page and name restrictions apply. Stage 24 uses the pinned peer
+to save a snapshot, change live data, restore, reopen and extract it. After
+a one-byte working copy change, the inverse from audit restores the archive
+as a new revision. The original read grant receives no writes.

@@ -1717,11 +1717,62 @@ class Test:
         model.change("binary", "main", target | {"same": b"\0\xff"}, record("splice", "same", b"\0", b"\0\xff"))
         self.expect(b"patchset 1 2\n", b"error binary 0\n")
 
+    def stage24(self):
+        import peer
+        program = peer.extract(self.root / "review-peer")
+        peer_ir = emit(program)
+        base = {"a": b"abc", "empty": b"", "d/b": b"\xff\0"}
+        files = base | {"a": b"aQc"}
+        model = Oracle(self, base)
+        model.fork("f", "review")
+        model.change("one", "review", files, record("splice", "a", b"b", b"Q", 1))
+        token = hashlib.sha256(b"lease review 1\n" + archive(files)).digest()
+        self.expect(b"lease review\n", b"lease 1\n" + token)
+        self.close()
+        before = walk(self.store)
+        dest = self.root / "reviewed"
+        dest.mkdir()
+        command = [COMPILER, "run", self.ir, "--entry", "materialize", "--engine", self.engine,
+                   "--grant", f"store={self.store}", "--grant", f"dest={dest}",
+                   "--grant", "input", "--grant", "out", "--grant", "threads=1"]
+        for request, expected in [
+                (b"reviewed review 0\n" + token, b"error stale 1\n"),
+                (b"reviewed review 1\n" + bytes(32), b"error review-token 1\n"),
+                (b"reviewed review 1\n" + token, b"tree 3\n")]:
+            assert not list(dest.iterdir())
+            actual = subprocess.run(command, input=request, timeout=120, check=True,
+                                    stdout=subprocess.PIPE).stdout
+            assert actual == expected, actual
+            self.count += 1
+        assert walk(dest / "tree") == files
+        comparison = peer.restore(self, COMPILER, peer_ir, dest / "tree", files)
+        assert walk(comparison) == files and walk(self.store) == before
+        self.source = comparison
+        self.expect(b"audit 1\n", b"audit 1 3 0 0 0\npatch 0\ninverse 0\n")
+        self.close()
+        (comparison / "a").write_bytes(b"aRc")
+        forward = record("splice", "a", b"aQc", b"aRc")
+        undo = record("splice", "a", b"aRc", b"aQc")
+        report = self.run(b"audit 1\n")
+        assert report == (b"audit 1 2 0 0 1\nchanged a 3 3 1\n" +
+                          f"patch {len(forward)}\n".encode() + forward +
+                          f"inverse {len(undo)}\n".encode() + undo), report
+        self.count += 1
+        assert walk(self.store) == before and walk(comparison) == files | {"a": b"aRc"}
+        # Extract the actual reported inverse. Apply it as a normal commit
+        # on top of the changed copy, without writing through its grant.
+        model.change("changed", "review", walk(comparison), forward)
+        model.change("restore", "review", files, report[-len(undo):])
+        model.reopened()
+        self.expect(b"export 3\n", archive(walk(dest / "tree")))
+        self.close()
+        self.source = self.root / "source"
+
 
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 24), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 25), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")
