@@ -1006,10 +1006,35 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 10
 
 
+    def stage11(self):
+        src, base = self.pack({"a": b"a\0", "b": b"hi", "z": b"unchanged"})
+        after, model = self.edit(src, base, "snapshot old", "unlink a", "write b 0 58",
+                                 "create c", "create q", "write q 0 0aff")
+        before = b"tree 3\na 2\na\0b 2\nhiz 9\nunchanged"
+        target = b"tree 4\nb 2\nXic 0\nq 2\n\n\xffz 9\nunchanged"
+        head = f"changes 1 2 {digest(before)} {digest(target)}\n".encode()
+        delta = (head + b"remove a 2 0\na\0edit b 2 2\nhiXiadd c 0 0\nadd q 0 2\n\n\xff")
+        self.invoke(after, "changes old live", delta)
+        self.invoke(after, "changes live live",
+                    f"changes 1 2 {digest(target)} {digest(target)}\n".encode())
+        small, _ = self.compact(after, model, 8, ["old"])
+        self.invoke(small, "changes old live", delta)
+        (small / "changes").write_bytes(delta)
+        self.invoke(small, "apply old", target)
+        self.invoke(small, "apply live", b"error change-base 0 0\n")
+        for data, reason in [(delta[:-1], f"short-change {delta.index(b'add q')}"),
+                             (delta.replace(b"a\0", b"xx"), f"preimage {len(head)}"),
+                             (delta[:-1] + b"!", "change-target 0"),
+                             (delta + b"add b 0 0\n", f"change-order {len(delta)}")]:
+            (small / "changes").write_bytes(data)
+            self.invoke(small, "apply old", f"error {reason} 0\n".encode())
+        self.completed = 11
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 12), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

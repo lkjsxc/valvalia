@@ -8,12 +8,12 @@ use crate::{directory, snapshots, ownership, archive, import, export};
 const TOTAL: usize = 65536;
 const MAX: usize = 73728;
 
-struct Row<'a> {
-    path: &'a str,
-    body: &'a [u8],
+pub struct Row<'a> {
+    pub path: &'a str,
+    pub body: &'a [u8],
 }
 
-fn number(word: &str) -> Result<usize, Error> {
+pub fn number(word: &str) -> Result<usize, Error> {
     if word.is_empty() || (word.len() > 1 && word.starts_with('0')) {
         return Err(error("decimal", 0));
     }
@@ -25,7 +25,7 @@ fn number(word: &str) -> Result<usize, Error> {
     export::number(word)
 }
 
-fn path_ok(path: &str) -> bool {
+pub fn path_ok(path: &str) -> bool {
     let mut depth = 0usize;
     for part in path.split('/') {
         depth += 1;
@@ -41,7 +41,7 @@ fn path_ok(path: &str) -> bool {
     depth > 0
 }
 
-fn line(bytes: &[u8], start: usize) -> Result<&str, Error> {
+pub fn line(bytes: &[u8], start: usize) -> Result<&str, Error> {
     let mut end = start;
     while end < bytes.len() && bytes[end] != 10 {
         end += 1;
@@ -58,7 +58,7 @@ fn line(bytes: &[u8], start: usize) -> Result<&str, Error> {
     }
 }
 
-fn parse(bytes: &[u8]) -> Result<Vec<Row<'_>>, Error> {
+pub fn parse(bytes: &[u8]) -> Result<Vec<Row<'_>>, Error> {
     let header = line(bytes, 0)?;
     let fields: Vec<&str> = header.split(' ').collect();
     if fields.len() != 2 || fields[0] != "tree" {

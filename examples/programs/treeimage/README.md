@@ -192,11 +192,11 @@ The [driver](check.py) compares decoded records and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests allow 120 seconds. Run one
-engine at a time. Use `--through N` to stop at any checkpoint from 1 to 10.
+engine at a time. Use `--through N` to stop at any checkpoint from 1 to 11.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 10
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 11
 done
 ```
 
@@ -314,3 +314,15 @@ Stage 10 needs Git object `be886a527a8ae32853fd2597d39cd47e48259ec5` locally.
 It exports Patch Stack, LICENSE and NOTICE to a temporary directory and runs
 that peer unchanged with source, store, input and out grants on the selected
 engine. It compares all four peer exports before and after compaction.
+
+## File changes
+
+`changes FROM TO` writes a change stream over the canonical tree projection.
+`apply FROM` reads `changes` beside the image, verifies FROM and writes the
+reconstructed tree archive. Both operate on checked images. The first line
+is `changes 1 SOURCE_GENERATION SOURCE_SUM TARGET_SUM`. Sums cover the exact
+canonical archives. Sorted records have `OP PATH OLD NEW` then OLD preimage
+bytes and NEW result bytes. Additions (`add`) require absence, removals
+(`remove`) require zero new bytes and replacements (`edit`) require a change.
+All preimages are checked byte for byte. The 147,456-byte input cap includes
+headers. The checksums detect accidental damage only.

@@ -1,3 +1,4 @@
+mod change;
 mod revision;
 mod compact;
 mod update;
@@ -111,6 +112,14 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     }
     validation::check(&image.catalog, &store)?;
     validation::free_slots(&image.catalog, &store)?;
+    if words[0] == "changes" && words.len() == 3 {
+        return change::send(&image.catalog, &store, words[1], words[2]);
+    }
+    if words[0] == "apply" && words.len() == 2 {
+        let mut file = io(source.open("changes"), "open-changes")?;
+        let data = import::read_file(&mut file, change::MAX)?;
+        return change::receive(&image.catalog, &store, words[1], &data);
+    }
     if words[0] == "tree" && words.len() == 2 {
         return revision::tree(&image.catalog, &store, words[1]);
     }
