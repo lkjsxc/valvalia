@@ -1690,10 +1690,51 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 28
 
 
+    def stage29(self):
+        # Eight shared pages and eight private pages fill the parent.
+        body = b"".join(bytes([i+1]) * BLOCK for i in range(8))
+        src, base = self.pack({"a": b"x" * 2048})
+        src, base = self.edit(src, base, "snapshot retire", "write a 0 " + body.hex(), "snapshot pin")
+        sibling, model = self.compact(src, base, 16, ["pin", "retire"])
+        assert len(model.owners()) == 16 and model.owners()[15] == 2
+        store = self.folder()
+        clean = (sibling / IMAGE).read_bytes()
+        (store / IMAGE).write_bytes(clean)
+        self.request(src, store, "shrink 1 8 pin", b"partial 1 8\n")
+        prefix = (store / "transfer.pos").read_bytes()
+        original = self.ir
+        self.ir = self.pause_ir("transfer", ["io(dest.rename(NEXT, CURSOR)"])
+        try:
+            self.interrupt(src, store, "shrink 7 8 pin", 0)
+        finally:
+            self.ir = original
+        assert (store / "transfer.pos").read_bytes() == prefix
+        wire = Wire(clean, model)
+        damaged = self.damage(wire, wire.base + 16 * BLOCK - 1, b"!", False)
+        # Replace the pathname, leaving the reader on a clean inode.
+        with (store / IMAGE).open("rb") as reader:
+            (damaged / IMAGE).replace(store / IMAGE)
+            before = (store / IMAGE).read_bytes()
+            self.request(store, store, "mend 3 15", b"error payload 28 0\n")
+            assert (store / IMAGE).read_bytes() == before
+            self.request(sibling, store, "mend 3 15", b"ok 4\n")
+            model.edit([])
+            self.request(src, store, "shrink 7 8 pin", b"error transfer-prefix 0 0\n")
+            self.verify_roots(store, model)
+            self.request(src, store, "fetch reset", b"reset\n")
+            target, final = self.compact(store, model, 8, ["pin"])
+            self.request(src, store, "shrink 8 8 pin", b"ok 5\n")
+            assert reader.read() == clean
+        assert (store / IMAGE).read_bytes() == (target / IMAGE).read_bytes()
+        self.verify_roots(store, final)
+        self.invoke(store, "available 1", b"error space 8 0\n")
+        self.completed = 29
+
+
 # Each legacy ID is its checkpoint and original result ordinal. A batch
 # contributes one result per query. Freeze the three cross-stage probes.
 COUNTS = (0, 14, 13, 20, 60, 33, 23, 38, 34, 57, 40, 20, 20, 18, 43,
-          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22)
+          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26)
 LAST = len(COUNTS) - 1
 SAMPLE = {1: "1.pack", 9: "1.get-z-255-2", 10: "1.range-256"}
 

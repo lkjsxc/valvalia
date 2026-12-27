@@ -544,6 +544,15 @@ atomically. This final validation and installation still need whole
 buffers. After a lost reply check the visible generation before removing
 a stale prefix with `receive reset`. Never swap inputs mid-transfer.
 
+## Repair during shrink
+
+An interrupted shrink may leave a prefix for an older generation.
+Keep the old reader open and use a verified sibling for `mend`. A
+damaged sibling fails before replacement. Checkpoint 29 repairs slot
+15 shared by live and pin, rejects the stale shrink prefix, then uses
+`fetch reset` and restarts at page zero. The retired root remains
+readable through its old descriptor after shrinking from 16 to 8 slots.
+
 ## Check
 
 Use Linux with flock and memfd on a different device from the checkout,
@@ -553,13 +562,13 @@ and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 28.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 29.
 Use `--stage N` for one checkpoint plus three fixed stage 1 probes
 (`1.pack`, `1.get-z-255-2`, `1.range-256`). Stage 27 checks the complete
 inventory and deliberately omits a refusal to test accounting.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 28
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 29
 done
 ```
