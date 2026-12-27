@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 5
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 5
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 6
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 6
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -105,9 +105,9 @@ trees and deletes the private test material on exit.
 ```
 
 The child is native even for an interpreted parent. Only the parent opens
-files and expands includes. A single attached worker receives a Channel
-and no handles in subsequent messages. It reuses a 17000-byte receive
-buffer for one request at a time. Job numbers start at 1 and count misses.
+files and expands includes. Two attached workers each receive a Channel
+and no handles in subsequent messages. Each reuses a 17000-byte receive
+buffer for one request at a time. Job numbers start at 1 on each channel and count requests.
 The entire session uses a 60-second absolute monotonic deadline. The harness allows 90 seconds
 per compiler invocation, including interpretation of the full source limit.
 Set VALVALIA_MILL_TEST_SECONDS to adjust that harness limit.
@@ -138,3 +138,20 @@ The parser converts Syntax to Fault with From and the question-mark operator.
 The [authority twin](fixtures/authority.vva) passes until a scratch edit adds
 a transitive stdout write. A Rust or C function signature alone does not
 declare a transitive operation ceiling.
+
+## Scheduling
+
+The parent considers the first two targets in the deterministic plan together
+when both are ready. It submits both misses before receiving the second reply
+then the first, and commits the pair in plan order. A dependent waits for its
+predecessor. This bounded policy can leave capacity idle. Two outstanding
+requests demonstrate concurrency in the protocol. There is no speedup claim.
+
+A job and its result (including overflow) now wrap the recipe or answer with
+a length-prefixed identity. The identity contains an attempt byte (1 or 2),
+u32 declaration line and output basename field. The parent checks the entire
+echo together with the per-channel sequence before accepting an answer.
+On receive loss it reaps the lost session and retries once on the remaining
+worker after draining its own job. Invalid replies, a second loss, shutdown
+errors and deadline expiry fail the build. Scratch children return a stale
+attempt after reassignment and change the output identity independently.

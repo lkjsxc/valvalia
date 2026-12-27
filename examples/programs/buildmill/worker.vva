@@ -13,10 +13,11 @@ fn reply(channel: &mut Channel, tag: u8, id: usize, payload: &[u8]) -> bool {
 }
 
 fn handle(channel: &mut Channel, id: usize, payload: &[u8]) -> bool {
+    let Some((identity, payload)) = frame::unpack(payload) else { return false; };
     let Some(job) = packet::decode(payload) else { return false; };
     match recipe::evaluate(&job, id) {
-        Ok(bytes) => reply(channel, frame::RESULT, id, &bytes),
-        Err(_) => reply(channel, frame::TOO_LARGE, id, b""),
+        Ok(bytes) => reply(channel, frame::RESULT, id, &frame::bind(identity, &bytes)),
+        Err(_) => reply(channel, frame::TOO_LARGE, id, &frame::bind(identity, b"")),
     }
 }
 

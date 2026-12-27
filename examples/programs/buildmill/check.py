@@ -414,6 +414,8 @@ class Suite:
         self.put("full", b"x" * 2048)
         self.run("build *\nx x archive - " + "full " * 8 + "\n", error="output-size 1")
         self.run("build *\nx x join - " + "full " * 8 + "\n", reasons={"x": "absent"})
+        if self.stage >= 6:
+            self.batch()
         self.faults(child, key)
 
     def faults(self, child, key):
@@ -436,15 +438,32 @@ class Suite:
             self.put("test", mode)
             self.run(one, error=error)
         self.put("test", b"D")
-        self.run(one + "b b copy - test\n", error="frame-id 2")
+        self.run(one + "b b copy - @a\n", error="frame-id 2")
+        if self.stage >= 6:
+            self.reset()
+            pair = one + "b b copy - other\nc c archive - @a @b\n"
+            self.put("test", b"Q")
+            self.put("other", b"ok")
+            self.run(pair)
+            self.put("test", b"normal")
+            self.put("other", b"Q")
+            self.run(pair, reasons=dict.fromkeys("abc", "inputs"))
+            self.put("test", b"Z")
+            self.put("other", b"ok")
+            self.run(pair, error="identity 2")
+            self.put("test", b"E")
+            self.run(pair, error="early-exit 2")
+            self.put("test", b"O")
+            self.run(pair, error="identity 1")
+            self.put("test", b"ok")
         # Move only the post-receive deadline to the present. Even a completely
         # valid response must be refused once its absolute deadline has passed.
         remote = scratch / "remote.vva"
         source = remote.read_text()
-        anchor = "        self.timely(sequence)?;\n        Ok(n)"
+        anchor = "        self.timely(clock, sequence)?;\n        Ok(n)"
         assert source.count(anchor) == 1
         remote.write_text(source.replace(anchor,
-            "        self.deadline = now(&mut self.clock)?;\n" + anchor))
+            "        self.deadline = now(clock)?;\n" + anchor))
         self.program = emit(scratch / "parent.vva", scratch)
         self.extra[3] = f"image={child}"
         self.run(one, error="deadline 1")
@@ -480,15 +499,25 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 6))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 7))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
         root = Path(tmp).resolve()
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
+            suite.stage = args.through
+            if args.through >= 6:
+                pool = root / "pool"
+                pool.mkdir()
+                workers = Suite(pool, args.engine, suite.program)
+                workers.stage = args.through
+                try:
+                    workers.isolated()
+                finally:
+                    suite.count += workers.count
             suite.bundles()
             if args.through >= 2:
                 suite.history()
@@ -501,7 +530,8 @@ def main():
                 suite.ceiling()
                 if args.through >= 5:
                     suite.sequences()
-                suite.isolated()
+                if args.through < 6:
+                    suite.isolated()
             assert suite.count == expected
         except Exception as error:
             count = suite.count if suite else 0

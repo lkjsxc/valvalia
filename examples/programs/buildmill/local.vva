@@ -16,6 +16,9 @@ impl<'a> Inputs<'a> for Local<'a> {
 
 pub trait Executor {
     fn run(&mut self, job: &Local) -> Result<Vec<u8>, Fault>;
+    fn pair(&mut self, first: &Local, second: &Local) -> Result<(Vec<u8>, Vec<u8>), Fault> {
+        Ok((self.run(first)?, self.run(second)?))
+    }
     fn finish(&mut self) -> Result<(), Fault>;
 }
 
