@@ -1,0 +1,19 @@
+mod error;
+mod encoding;
+mod packet;
+mod recipe;
+mod verify;
+
+pub fn main() {
+    let mut bytes = vec![2u8];
+    encoding::field(&mut bytes, b",");
+    encoding::number(&mut bytes, 3);
+    encoding::field(&mut bytes, b"");
+    encoding::field(&mut bytes, b"x y");
+    encoding::field(&mut bytes, b"z");
+    let packet = packet::decode(&bytes).unwrap();
+    assert_eq!(recipe::evaluate(&packet, 1).unwrap().as_slice(), b",x y,z");
+    assert!(verify::check(&packet, b",x y,z").is_ok());
+    assert!(verify::check(&packet, b",x y,q").is_err());
+    assert!(packet::decode(&bytes[..bytes.len()-1]).is_none());
+}

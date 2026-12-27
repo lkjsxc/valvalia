@@ -10,8 +10,11 @@ pub struct Local<'a> {
 impl<'a> Inputs<'a> for Local<'a> {
     fn kind(&self) -> u8 { self.spec.kind }
     fn separator(&self) -> &'a [u8] { self.spec.separator.as_slice() }
-    fn count(&self) -> usize { self.parts.len() }
-    fn part(&self, i: usize) -> &'a [u8] { self.parts[i].as_slice() }
+    fn next_part(&self, offset: &mut usize) -> Option<&'a [u8]> {
+        let part = self.parts.get(*offset)?;
+        *offset += 1;
+        Some(part.as_slice())
+    }
 }
 
 pub trait Executor {

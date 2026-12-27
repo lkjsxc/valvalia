@@ -455,3 +455,8 @@ root.c to stamp. It rereads all inputs and then out.d before publication.
 Retry changed-source or changed-rule with a fresh process. Atomic file
 replacement and stable bytes during the final check are assumed. This
 cannot detect a change reversed between reads or promise later freshness.
+
+Packet decoding validates all lengths once and retains a borrowed field
+stream. Evaluation and reply verification each advance their own offset
+through the same bytes. Prerequisite queries chain borrowed names directly
+for sizing and again for emission. Neither path needs a vector of views.

@@ -781,6 +781,30 @@ class Suite:
             ready.unlink()
             self.passed()
 
+    def streams(self):
+        dst = self.root / "streams"
+        dst.mkdir()
+        for path in HERE.glob("*.vva"):
+            shutil.copy(path, dst)
+        for name in ("abstract", "stream"):
+            shutil.copy(HERE / "fixtures" / (name + ".vva"), dst)
+        job = dst / "abstract.vva"
+        bad = subprocess.run([COMPILER, "check", job, "--no-store"], timeout=TIMEOUT, capture_output=True)
+        assert bad.returncode and b":4:1: E_AUTHORITY function evaluate" in bad.stderr
+        assert b"abstract callee without an authority contract" in bad.stderr
+        self.passed()
+        twin = dst / "promised.vva"
+        twin.write_text(job.read_text().replace("trait Job { fn", "trait Job { #[authority()] fn"))
+        assert command("run", emit(twin, dst), "--engine", self.engine) == b""
+        self.passed()
+        assert command("run", emit(dst / "stream.vva", dst), "--engine", self.engine) == b""
+        self.passed()
+        query = emit(HERE / "depscan.vva", dst)
+        answer = command("run", query, "--engine", self.engine, "--grant", "input", "--grant", "out",
+                         data=b"a: b b\\ c\n%%\nb: x\\ y\n")
+        assert answer == b"2,1 3 23\tb\tb c\tx y\n", answer
+        self.passed()
+
     def generated_args(self, program):
         return ["run", program, "--engine", self.engine, "--grant", f"src={self.src}",
                 "--grant", f"work={self.work}", "--grant", "out"]
@@ -1641,7 +1665,7 @@ LEGACY = {
     18: dict(wide=7), 19: dict(isolated=6), 20: dict(epochs=6),
     21: dict(cuts=20), 22: dict(make=6), 23: dict(rolling=6),
     24: dict(checkpoint=7), 25: dict(audit=4, crossing=2),
-    27: dict(interrupted=8), 28: dict(generated=6),
+    27: dict(interrupted=8), 28: dict(generated=6), 29: dict(streams=4),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}

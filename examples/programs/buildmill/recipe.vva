@@ -8,9 +8,7 @@ pub trait Inputs<'a> {
     #[authority()]
     fn separator(&self) -> &'a [u8];
     #[authority()]
-    fn count(&self) -> usize;
-    #[authority()]
-    fn part(&self, i: usize) -> &'a [u8];
+    fn next_part(&self, offset: &mut usize) -> Option<&'a [u8]>;
 }
 
 struct Policy {
@@ -29,17 +27,19 @@ pub fn evaluate<'a, T: Inputs<'a>>(job: &T, line: usize) -> Result<Vec<u8>, Faul
     let sep = job.separator();
     let rules = policy(kind, sep.len());
     let mut out = Vec::new();
-    for i in 0..job.count() {
-        let part = job.part(i);
-        let required = if i == 0 && kind == 2 { part.len() } else { (rules.size)(part.len()) };
+    let mut offset = 0usize;
+    let mut first = true;
+    while let Some(part) = job.next_part(&mut offset) {
+        let required = if first && kind == 2 { part.len() } else { (rules.size)(part.len()) };
         if required > LIMIT - out.len() { return Err(fault("output-size", line)); }
         if kind == 3 {
             out.push((part.len() % 256) as u8);
             out.push((part.len() / 256) as u8);
-        } else if i > 0 {
+        } else if !first {
             out.extend_from_slice(sep);
         }
         out.extend_from_slice(part);
+        first = false;
     }
     Ok(out)
 }
