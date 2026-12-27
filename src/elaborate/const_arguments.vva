@@ -363,7 +363,7 @@ impl Compiler<'_> {
             while let Some(ty) = pending.pop() {
                 if !seen.insert(ty) { continue; }
                 match &c.types[ty].kind {
-                    ir::TypeKind::Int { .. } | ir::TypeKind::Bool | ir::TypeKind::Char => {}
+                    ir::TypeKind::Unit | ir::TypeKind::Int { .. } | ir::TypeKind::Bool | ir::TypeKind::Char => {}
                     ir::TypeKind::Struct { sealed: false, must_consume: false, fields, .. } => {
                         for field in fields { pending.push(field.ty); }
                     }
@@ -443,6 +443,7 @@ fn unsupported_result(span: a::Span) -> a::Diagnostic {
 fn scalar_expression(value: crate::interpreter::Scalar, span: a::Span) -> Result<a::Expr> {
     use crate::interpreter::Scalar;
     match value {
+        Scalar::Unit => Ok(a::Expr::Tuple(Vec::new())),
         Scalar::Bool(value) => Ok(a::Expr::Bool(value)),
         Scalar::Char(value) => Ok(a::Expr::Char(value)),
         Scalar::Int { value, signed: true, .. } => Ok(a::Expr::Int(format!("{}", value as i64))),
@@ -473,13 +474,18 @@ fn constant_expression(program: &mut a::Program, index: usize, mut parts: Vec<cr
             },
             _ => None,
         };
+        // The unit value is a scalar of its own, not a tuple without fields.
+        let tuple = match &kind {
+            a::Type::Tuple(types) if !types.is_empty() => Some(types.clone()),
+            _ => None,
+        };
         let fields = if let Some(owner) = record {
             let definition = &program.structs[owner];
             if !definition.generics.is_empty() { return Err(unsupported_result(span)); }
             let mut types = Vec::new();
             for field in &definition.fields { types.push(field.ty); }
             types
-        } else if let a::Type::Tuple(types) = &kind { types.clone() } else {
+        } else if let Some(types) = tuple { types } else {
             let value = scalar_expression(parts.pop().ok_or_else(|| unsupported_result(span))?, span)?;
             let value = match value {
                 a::Expr::Int(text) if text.starts_with('-') => {
