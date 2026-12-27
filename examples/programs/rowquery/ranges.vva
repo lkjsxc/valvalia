@@ -7,6 +7,7 @@ mod csv;
 mod value;
 mod load;
 mod workbook;
+mod span;
 
 use table::Table;
 use value::{INT, NULL};
@@ -45,7 +46,8 @@ fn fill(t: &Table, ix: &Index, base: usize, out: &mut [Answer]) -> usize {
         let i = base + j;
         let first = ix.start[i].max(i.saturating_sub(63));
         let mut sum: Option<i64> = None;
-        for p in first..i+1 {
+        let width = span::count(first, i+1);
+        for p in first..first+width {
             let v = &t.rows[p][2];
             if v.kind != NULL {
                 let Some(n) = sum.unwrap_or(0).checked_add(v.number) else { return i; };

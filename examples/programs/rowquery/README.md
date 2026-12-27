@@ -510,3 +510,8 @@ both widths against SQLite and observes the native child via Linux procfs.
 binding. Checkpoint 34 tries to overwrite and construct it from the
 session exporter. Replacing CURRENT makes even a well-formed old token
 stale. Sealing protects checked callers. Wire tokens remain unauthenticated.
+
+The [frame width](span.vva) operation requires ordered endpoints and
+ensures the length excludes the end. Checkpoint 35 exercises an empty
+span, reversed endpoints and an inclusive-end implementation. Unsorted
+input returns an ordinary order error before the parallel call.

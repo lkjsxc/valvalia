@@ -200,7 +200,7 @@ def parallel(here, s, engine, command, emit, wire):
     assert code.count("ix, cut, right") == 1
     path.write_text(code.replace("ix, cut, right", "ix, cut, left"))
     refusal = command("check", path, reject=True)
-    assert "ranges.vva:63:63: E_BORROW left.* conflicts with exclusive borrow" in refusal, refusal
+    assert "ranges.vva:65:63: E_BORROW left.* conflicts with exclusive borrow" in refusal, refusal
     program = emit(here / "ranges.vva", s.root / "ranges.vvair")
     for name, size in [("cross", 81), ("overflows", 10), ("observe", 512)]:
         if name == "observe" and engine != "native":
@@ -262,5 +262,47 @@ def sealed(here, s, engine, command, emit, wire):
         path.write_text(code.replace(site, "        "+mistake+"\n"+site))
         diagnostic = command("check", scratch / "main.vva", reject=True)
         print(name, diagnostic.splitlines()[0], flush=True)
-        assert "E_SEAL" in diagnostic and "declared member of cursor::Page" in diagnostic, diagnostic
+        column = 9 if name == "overwrite" else 20
+        assert f"session.vva:48:{column}: E_SEAL" in diagnostic and "declared member of cursor::Page" in diagnostic, diagnostic
     print("complete 2/2 seal refusals, valid resume and retired snapshot")
+
+
+def contracts(here, s, engine, command, emit, wire):
+    work = s.root / "contracts"
+    work.mkdir()
+    span = work / "span.vva"
+    shutil.copy(here / "span.vva", span)
+    static = work / "static.vva"
+    static.write_text("mod span;\npub fn main() -> usize { span::count(2, 3) }\n")
+    assert command("run", static, "--engine", engine) == "1\n"
+    static.write_text(static.read_text().replace("2, 3", "3, 2"))
+    msg = command("check", static, reject=True)
+    assert "static.vva:2:26: E_CONTRACT cannot prove precondition of `span::count`: arg0 <= arg1" in msg
+    assert "span.vva:1:1)" in msg
+    dynamic = work / "dynamic.vva"
+    dynamic.write_text("""mod span;
+pub fn main(mut args: Arguments) -> usize {
+    let words = args.args();
+    if words.len() != 1 { return 0; }
+    let n = words[0].len();
+    span::count(2, n)
+}
+""")
+    def run(word, reject=False):
+        return command("run", dynamic, "--engine", engine, "--grant", "args", "--", word, reject=reject)
+    assert run("aa") == "0\n" and run("aaa") == "1\n"
+    pre = run("a", True)
+    print("pre", pre, flush=True)
+    assert "span.vva:1: R0009 precondition failed" in pre, pre
+    span.write_text(span.read_text().replace("{ end - start }", "{ end - start + 1 }"))
+    post = run("aaa", True)
+    print("post", post, flush=True)
+    assert "span.vva:2: R0010 postcondition failed" in post, post
+    print("complete 1/1 static refusal, 2/2 dynamic traps, positive and empty spans")
+    program = emit(here / "ranges.vva", s.root / "spans.vvair")
+    for name, data, expected in [("spanok", [(0, 0, 2), (0, 1, 3)], "1 2\n2 5\n"),
+                                 ("unordered", [(0, 1, 2), (0, 0, 3)], "!order\n")]:
+        s.dataset(name, T=("k:i64 score:i64 v:i64", data))
+        result = command("run", program, "--engine", engine, "--grant", f"tables={s.root/name}",
+                         "--grant", "out", "--grant", "threads=1")
+        assert result == expected
