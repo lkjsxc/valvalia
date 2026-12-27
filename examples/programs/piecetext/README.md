@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 40
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 40
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 53
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 53
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -609,3 +609,114 @@ the old workspace, runs `accept review.json moved.txt 1 2 1 2 2 1` and
 interrupts the next checkpoint at each barrier in a private directory.
 Both retries reopen, compare names, versions, history and bytes, then
 check that each document can undo its edit.
+
+## Two reviewed renames
+
+Use `moveoffer2 FILE NEW1 NEW2 ID1 VERSION1 HEAD1 ID2 VERSION2 HEAD2`
+and `accept2` with the same arguments. Both keys refer to the workspace
+before either move. Use distinct documents and distinct new names.
+A target may be the other source. Chains free the occupied name first.
+A swap reserves the first unused logical basename of the form
+`.pt-move-N` starting at zero, then emits three RenameFile operations
+before either text edit. This checks only names in the open workspace.
+External clients must check their own filesystem before applying the JSON.
+
+The existing name, 64-hunk and JSON limits apply. Acceptance also checks
+the live byte budget across every open document before publishing names
+or edits. Run the following demo from the repository root. It uses
+private read and destination directories, stdin, stdout and one thread.
+
+```sh
+p=examples/programs/piecetext
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --stage 41
+```
+
+Checkpoint 42 interrupts a private process on both sides of generation
+rename. It reopens and accepts only from the old generation. The same
+proposal on the new generation is stale. Undo changes each text separately
+and keeps the swapped names, even after a third checkpoint and reopen.
+The process barriers and separate loss model use the assumptions under
+Checked generations.
+
+Checkpoint 43 projects two rows across original UTF-8 pieces, drops
+the plan and reads every borrowed slice. The outer loop and inferred
+collection run on both engines. The driver also checks the current
+nested-map and named-region refusals and an actual early owner drop.
+
+Checkpoint 44 passes a selected prefix across a module boundary.
+It compares the concrete callable with a stored erased callable and
+an explicit match with converting a sealed result using ok and ?.
+Independent attempts to forge or inspect the sealed representation
+must fail, while selecting zero bytes succeeds.
+
+Checkpoint 45 reuses the first buffer on the third row using the same parsing loop. It compares a
+direct exit, a conditional exit and a scoped borrow. A write before the
+final use of the borrowed row must fail.
+
+Checkpoint 46 requires Git with Span Grep revision
+5f74bb467d58dc67ff8830954b8a50287a64a848 available locally.
+[joined.py](joined.py) extracts the sources, LICENSE and NOTICE with
+git archive and checks the staged selection module against that commit.
+The [adapter](probes/proposals.vva) preserves priority within equal
+starts. A winning insertion occupies its start. The independent model
+checks every winner and skipped item for proposals and point marks.
+
+Checkpoint 47 keeps a borrowed iterator over the winners between
+batch reads. A failed read consumes the offending row. The next row
+remains available. A separate compile check changes only the required
+associated span type.
+
+Checkpoint 48 shares a frozen pool of text pieces across three documents.
+Two host-free calls resolve edits into disjoint output slices. The driver
+checks all four cuts with thread grants 1 and 2, including empty halves,
+a tie at the first piece boundary and stable document order. It samples
+the native child via Linux procfs and checks an overlapping write separately.
+
+Checkpoint 49 builds [an edit workload](probes/fragment.vva) using the
+product store, index and UTF-16 lookup. Seed 17 generates 16 or 160
+eight-byte pieces. Alternate zero-width insertions and replacements
+across seams. The driver checks every offset and output byte with an
+independent Python model. It builds IR and native code separately and
+measures elapsed time with wait4 on Linux. A separate checked run via
+GNU time reports peak resident KiB without the Python launch footprint. Each
+size has one warmup and three measured processes, including startup,
+input, index construction and output. Use a quiet host for comparisons.
+
+Checkpoint 50 adds a clock grant in the profiling fixture. On the
+160-piece input, five samples after one warmup time ordering, coordinate
+lookup, piece slicing and assembly separately. Data generation, index
+construction, answer serialization and checking are outside those
+intervals. Clock calls and normal host scheduling affect the samples.
+
+Coordinate lookup was slowest in the initial native run. A boundary
+check and prefix calculation both find the piece at the same offset.
+Checkpoint 51 isolates the within-block walk in [reduce.vva](probes/reduce.vva).
+It compares an extra search with reusing its answer on the 159 nonzero
+offsets. Both versions check the sum of all piece indices on every pass.
+
+Checkpoint 52 compares a [single walk](probes/fused.vva) with the
+existing lookup, first on the original 160 pieces, then on alternating
+6- and 10-byte pieces with identical concatenated bytes and proposals.
+Both give all offsets and the full edited text to the same checker.
+The original input also runs without phase clocks before and after the
+change. This fixture covers ASCII text. It leaves production lookup and
+its UTF-8 and CRLF checks in place.
+
+To repeat a measurement, use the command below with a checkpoint
+from 49 through 53. The harness gives the workload input and out,
+adds clock for phase measurements and uses only clock and out for the
+small reduction. Each measured child has a 210-second deadline.
+Times vary with the host and carry no pass threshold.
+
+```sh
+p=examples/programs/piecetext
+stage=52
+for engine in interpreter native; do
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --stage "$stage"
+done
+```
+
+Checkpoint 53 alternates the two lookups in a single process for each
+160-piece layout. Eight measured pairs after one warmup pair give
+each lookup four chances to run first. The driver checks every column
+and reports how often the single walk was faster within a pair.

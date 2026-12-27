@@ -1,0 +1,29 @@
+use crate::views::{Span, Reader};
+use crate::chunks::Store;
+
+fn project<'a>(store: &'a Store, plan: &[Vec<Span>]) -> Vec<Vec<&'a [u8]>> {
+    let mut result = Vec::new();
+    for row in plan {
+        let parts: Vec<&'a [u8]> = row.iter().map(|s| store.lend(*s)).collect();
+        result.push(parts);
+    }
+    result
+}
+
+pub fn main() {
+    let store = chunks::original(vec!["xα".as_bytes().to_vec(), "😀y".as_bytes().to_vec()]);
+    let plan = vec![
+        vec![Span { source: 0, start: 1, end: 3 }, Span { source: 1, start: 0, end: 4 }],
+        vec![Span { source: 1, start: 4, end: 5 }, Span { source: 0, start: 0, end: 1 }],
+    ];
+    let rows = project(&store, &plan);
+    let reference = views::select(&store, &plan);
+    drop(plan);
+    assert_eq!(rows.len(), 2usize);
+    for i in 0..2 {
+        assert_eq!(rows[i].len(), 2usize);
+        for j in 0..2 { assert!(rows[i][j] == reference[i][j]); }
+    }
+    assert!(rows[0][0] == "α".as_bytes() && rows[0][1] == "😀".as_bytes());
+    assert!(rows[1][0] == b"y" && rows[1][1] == b"x");
+}

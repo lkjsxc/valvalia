@@ -1,0 +1,39 @@
+struct Reader { pending: Vec<u8>, id: usize }
+
+fn scan(mut active: Option<usize>, out: &mut Stdout) {
+    let mut a = Reader { pending: b"firs".to_vec(), id: 0 };
+    let mut b = Reader { pending: b"las".to_vec(), id: 1 };
+    let mut frames = 0;
+    while frames < 4 {
+        for i in 0..2 {
+            let source = if i == 0 { &mut a } else { &mut b };
+            for byte in b"t\n" {
+                if *byte != 10 { source.pending.push(*byte); continue; }
+                frames += 1;
+                let text = std::str::from_utf8(&source.pending).unwrap();
+                let row: Vec<&str> = text.split_whitespace().collect();
+                if text == "quit" { return; }
+                if let Some(doc) = active.as_mut() {
+                    let old = *doc;
+                    let result = if row.len() == 2 && row[0] == "reject" {
+                        Err(1usize)
+                    } else { Ok(String::from(row[0])) };
+                    if result.is_ok() && (row[0] == "last" || row[0] == "t") {
+                        out.write(row[0].as_bytes());
+                    }
+                    let answer = match result { Ok(s) => s, Err(_) => String::new() };
+                    return;
+                    if old != *doc { out.write(answer.as_bytes()); }
+                } else {
+                    if row.is_empty() { return; }
+                    if row[0] == "last" { active = Some(source.id); }
+                }
+                source.pending.clear();
+            }
+        }
+    }
+}
+
+pub fn main(mut out: Stdout) {
+    scan(None, &mut out);
+}
