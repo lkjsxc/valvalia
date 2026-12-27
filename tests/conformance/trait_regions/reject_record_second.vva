@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false}
+struct Change<'a> { key: &'a [u8], value: &'a [u8] }
+trait Visitor<T> { fn visit(&mut self, command: T); }
+fn send<'a, 'b, V: Visitor<Change<'a>>>(v: &mut V, key: &'a [u8], value: &'b [u8]) {
+    v.visit(Change { key, value });
+}
+pub fn probe() -> usize { 1 }

@@ -1,4 +1,4 @@
-//! Source-only evidence for direct positional reference arguments.
+//! Source-only evidence for positional trait arguments that carry lifetimes.
 use super::{Term, equivalent};
 use crate::resolve::trait_regions::{trait_argument_regions, uses_parameter};
 use crate::ast::*;
@@ -39,13 +39,21 @@ pub(super) fn matches(source: &Program, pattern: Option<&Argument>, actual: Opti
     }
 }
 
-// A type parameter unused everywhere else in the impl header can be chosen
-// independently for each fresh input. Predicates involving that parameter
-// would instead need to prove obligations about its regional substitution.
+// An implementation can supply a fixed argument either by accepting the
+// record for every lifetime or by accepting any type at this position.
 pub(super) fn independent_type_argument(source: &Program, implementation: &Impl, path: &Path,
     position: usize) -> bool {
     let Some(argument) = path.args.get(position) else { return false; };
+    // The resolver checked that this implementation holds for every
+    // lifetime of the argument, independently of Self and its premises.
+    // The ordinary type match still has to prove the same nominal type.
     let Type::Path(parameter) = &source.types[*argument].kind else { return false; };
+    if source.types[*argument].trait_region == Some(TraitRegion::Every) {
+        return parameter.declaration.is_some_and(|index|
+            matches!(source.declarations[index].item, Item::Struct(_) | Item::Enum(_)));
+    }
+    // A type parameter unused everywhere else in the header can be chosen
+    // independently for each input. Its predicates could ask for more.
     if parameter.declaration.is_some() || parameter.qualification.is_some()
         || !parameter.args.is_empty() || !parameter.bindings.is_empty()
         || !implementation.generics.iter().any(|generic: &GenericParam| {
