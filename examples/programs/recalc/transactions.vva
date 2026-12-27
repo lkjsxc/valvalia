@@ -14,7 +14,7 @@ pub struct Edit {
 
 pub fn prepare(book: &Book, id: usize, raw: String) -> Result<Edit, String> {
     if raw.len() > 1024 { return Err(format!("SIZE,{}", name(&book.labels, id))); }
-    match parser::compile(&book.labels, &raw, sheet(id)) {
+    match parser::compile(&book.names, &book.labels, &raw, sheet(id)) {
         Ok(expr) => Ok(Edit { id, raw, expr }),
         Err(e) => Err(format!("{},{},{}", e.phase, name(&book.labels, id), e.at)),
     }

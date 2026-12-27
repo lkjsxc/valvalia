@@ -100,6 +100,31 @@ pub fn apply(book: &mut Book, args: &[String]) -> Result<(), String> {
             }
         }
     }
+    if !book.names.keys.is_empty() {
+        let mut next = crate::book::new();
+        next.labels = book.labels.clone();
+        next.pages.clear();
+        for _ in &next.labels { next.pages.push(Vec::new()); }
+        for key in &book.names.keys {
+            let item = crate::names::lookup(&book.names.store, *key);
+            let owner = if item.scope == 8 { "*" } else { next.labels[item.scope].as_str() };
+            let target = if item.target.starts_with('@') || item.target == "#REF!" {
+                item.target.clone()
+            } else {
+                let raw = format!("={}", item.target);
+                let moved = axis.formula(&book.labels, 0, &raw)?;
+                if moved.contains("#REF!") { String::from("#REF!") } else { moved[1..].to_string() }
+            };
+            next.names.add(&next.labels, owner, &item.word, &target)?;
+        }
+        for (id, field) in &fields {
+            let edit = transactions::prepare(&next, *id, field.clone())?;
+            next.insert(*id, edit.raw, edit.expr);
+        }
+        next.calculate();
+        crate::history::replace(book, next);
+        return Ok(());
+    }
     let mut edits = Vec::new();
     for page in &book.pages {
         for cell in page {

@@ -707,10 +707,66 @@ def seventh():
            "OK,0\n0,3,3,#DIV0,9\nDEPS\nDEPS\nCYCLES,0\n")
 
 
+def named_brand(engine):
+    root = scratch("named-brand")
+    main = root / "main.vva"
+    preamble = main.read_text().split("pub fn main(")[0]
+    probe = """
+pub fn main(mut out: Stdout) {
+    let mut one = book::new();
+    let mut two = book::new();
+    let own = one.names.store.insert(names::Definition {
+        scope: 0, word: String::from("QTY"), target: String::from("A1"),
+    });
+    let other = two.names.store.insert(names::Definition {
+        scope: 0, word: String::from("QTY"), target: String::from("A2"),
+    });
+    let name = names::lookup(&one.names.store, own);
+    out.write(name.target.as_bytes());
+    let rect = ranges::parse(&one.labels, "A1:B1").unwrap();
+    one.insert(0, String::from("7"), expression::literal(expression::Value::Number(7)));
+    one.insert(address::AREA, String::from("9"), expression::literal(expression::Value::Number(9)));
+    {
+        let (stock, plan) = one.pages.split_at_mut(1);
+        let borrowed = views::rows(&stock[0], &one.labels[0], rect);
+        plan[0][0].raw.push_str("5");
+        assert!(plan[0][0].raw == "95");
+        out.write(borrowed[0].label.as_bytes());
+        out.write(borrowed[0].fields[0].as_bytes());
+    }
+    one.pages[0].clear();
+}
+"""
+    main.write_text(preamble + probe)
+    assert invoke("run", emit(root, "named-twin"), "--engine", engine,
+                  "--grant", "out") == "A1STOCK7"
+    main.write_text(preamble + probe.replace("one.names.store, own", "one.names.store, other"))
+    invoke("check", main, reject=True)
+
+
+def eighth():
+    yield ("IMPORT,2\n2,3\n3,2\nNAME,0,*,QTY,STOCK!A1:A2\nNAME,1,*,TOTAL,@QTY\n"
+           "SET,2,C1,=SUM(@TOTAL)\nCOPY,3,C1,PLAN!C1\nNAME,4,PLAN,QTY,STOCK!B1:B2\n"
+           "ROWS,PLAN,TOTAL\nCSV,C1\nCSV,PLAN!C1\nUSERS,A1\nUSERS,B1\nPATH,PLAN!C1,B2\n"
+           "NAME,5,*,QTY,STOCK!B1:B2\nVISITS\nDEPS,C1\nUSERS,A1\nUSERS,B1\n"
+           "SET,6,B1,7\nVISITS\nCSV,C1\nCSV,PLAN!C1\nNAME,7,*,QTY,@TOTAL\n"
+           "UNNAME,7,PLAN,QTY\nRENAME,8,STOCK,WAREHOUSE\nNAMES\nROWS,PLAN,TOTAL\n"
+           "UNNAME,9,*,QTY\nCSV,C1\nUSERS,B2\nUNDO,10\nCSV,C1\nREDO,11\nCSV,C1\nVERIFY\n",
+           "OK,0\nOK,1\nOK,2\nOK,3\nOK,4\nOK,5\nSTOCK,3\nSTOCK,2\n5\n5\n"
+           "USERS,C1\nUSERS,PLAN!C1\nPATH,PLAN!C1,B2\nOK,6\nVISITS,A1,B1,C1,A2,B2,PLAN!C1\n"
+           "DEPS,B1,B2\nUSERS\nUSERS,C1,PLAN!C1\nOK,7\nVISITS,B1,C1,PLAN!C1\n9\n9\n"
+           "ERR,NAME_CYCLE\nOK,8\nOK,9\nBIND,*,TOTAL,@QTY\nBIND,*,QTY,WAREHOUSE!B1:B2\n"
+           "WAREHOUSE,7\nWAREHOUSE,2\nOK,10\n#REF\nUSERS\nOK,11\n9\nOK,12\n#REF\nOK,12\n")
+    yield ("IMPORT,1\n7\nSET,0,PLAN!A1,=STOCK!A1\nRENAME,1,STOCK,BASE\n"
+           "RENAME,2,PLAN,ORDERS\nSET,3,BASE!A1,8\nCSV,ORDERS!A1\nUSERS,A1\n"
+           "RENAME,4,BASE,ORDERS\nVERIFY\n",
+           "OK,0\nOK,1\nOK,2\nOK,3\nOK,4\n8\nUSERS,ORDERS!A1\nERR,SHEET\nOK,4\n")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 8), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 9), required=True)
     args = cli.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE, "recalc")
@@ -741,6 +797,11 @@ def main():
             cases.append(case)
     if args.through >= 7:
         for case in seventh():
+            count += compare(ir, args.engine, [case])
+            cases.append(case)
+    if args.through >= 8:
+        named_brand(args.engine)
+        for case in eighth():
             count += compare(ir, args.engine, [case])
             cases.append(case)
     brand(args.engine)

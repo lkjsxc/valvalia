@@ -1,5 +1,7 @@
 //! One input stream holds a sequence of framed requests.
 mod address;
+mod names;
+mod views;
 mod reshape;
 mod stream;
 mod book;
@@ -44,7 +46,7 @@ fn import(lines: &[&str]) -> Result<Book, String> {
             if next.length() == book::CAPACITY { return Err(String::from("FULL")); }
             let id = y * WIDTH + x;
             if text.len() > 1024 { return Err(format!("SIZE,{}", address::name(&next.labels, id))); }
-            let expr = match parser::compile(&next.labels, &text, 0) {
+            let expr = match parser::compile(&next.names, &next.labels, &text, 0) {
                 Ok(expr) => expr,
                 Err(e) => return Err(format!("{},{},{}", e.phase, address::name(&next.labels, id), e.at)),
             };
@@ -76,6 +78,8 @@ fn command(book: &mut Book, args: &[String], out: &mut String) {
     let op = args[0].as_str();
     let result = match op {
         "INSERT" | "DELETE" if args.len() == 4 => reshape::apply(book, args),
+        "RENAME" | "UNNAME" if args.len() == 4 => names::edit(book, args),
+        "NAME" if args.len() == 5 => names::edit(book, args),
         "COPY" if args.len() == 4 => copying::copy(book, args),
         "SET" if args.len() == 4 => transactions::set(book, args),
         "UNDO" if args.len() == 2 => history::undo(book, &args[1]),
@@ -93,6 +97,8 @@ fn query(book: &Book, args: &[String], out: &mut String) {
     let op = args[0].as_str();
     match op {
         "STATS" if args.len() == 1 => workbook::stats(book, out),
+        "ROWS" if args.len() == 3 => views::inspect(book, &args[1], &args[2], out),
+        "NAMES" if args.len() == 1 => book.names.write(&book.labels, out),
         "SAVE" if args.len() == 1 => workbook::save(book, out),
         "USERS" if args.len() == 2 => explain::users(book, &args[1], out),
         "PATH" if args.len() == 3 => explain::path(book, &args[1], &args[2], out),

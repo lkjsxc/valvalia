@@ -15,8 +15,8 @@ The program uses only `input` (Stdin) and `out` (Stdout).
 p=examples/programs/recalc
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 7
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 7
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 8
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 8
 ```
 
 ## Records and cells
@@ -174,3 +174,20 @@ Quote CSV fields containing commas. Test inputs and only selected branch
 inputs contribute edges. The scheduler repeats over the dirty region when
 selection changes, including in cyclic groups. An active cycle still
 takes precedence over its members' local arithmetic and fallback.
+
+## Names
+
+`NAME,v,*,QTY,STOCK!B2:B4` defines or rebinds a workbook name. Replace
+`*` with a sheet label for a local override. In `=SUM(@QTY)`,
+`=MIN(@QTY)` and `=MAX(@QTY)`, a local definition shadows the global
+one on the formula's sheet, including after COPY. A target may be another
+name such as `@OTHER`, resolved with the same precedence at every hop.
+Use up to 32 bindings and uppercase words of 1–16 letters. Dangling names
+give #REF. Cycles refuse the edit. Unqualified rectangles use sheet zero.
+
+`UNNAME,v,*,QTY` deletes a definition. `RENAME,v,PLAN,ORDERS` preserves
+sheet identity and rewrites explicit references. `NAMES` emits BIND records
+in definition order, also stored after SHEETS in version 3. `ROWS,PLAN,QTY`
+returns source labels and raw field spellings. PATH and USERS operate on
+expanded cells. Changing the namespace or moving rows or columns with
+names rebuilds the book, so VISITS lists every occupied cell.

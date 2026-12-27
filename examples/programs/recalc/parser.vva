@@ -37,6 +37,7 @@ fn power(text: &str) -> usize {
 }
 
 struct Parser<'t, 'a> {
+    names: &'t crate::names::Names,
     labels: &'t [String],
     input: &'t [Token<'a>],
     pos: usize,
@@ -61,6 +62,15 @@ impl<'t, 'a> Parser<'t, 'a> {
     fn fold(&mut self, kind: Aggregate) -> Result<(), ParseError> {
         self.expect("(")?;
         let a = self.take()?;
+        if let Some(word) = a.text.strip_prefix('@') {
+            self.expect(")")?;
+            if !crate::names::valid(word) { return Err(invalid(a.at)); }
+            match self.names.resolve(self.labels, self.page, word).map_err(|_| invalid(a.at))? {
+                Some(rect) => self.code.push(Op::Fold(kind, rect)),
+                None => self.code.push(Op::Literal(Value::Reference)),
+            }
+            return Ok(());
+        }
         self.expect(":")?;
         let b = self.take()?;
         self.expect(")")?;
@@ -157,7 +167,7 @@ impl<'t, 'a> Parser<'t, 'a> {
     }
 }
 
-pub fn compile(labels: &[String], text: &str, page: usize) -> Result<Expression, ParseError> {
+pub fn compile(names: &crate::names::Names, labels: &[String], text: &str, page: usize) -> Result<Expression, ParseError> {
     if text.is_empty() { return Ok(literal(Value::Empty)); }
     if !text.starts_with('=') {
         let digits = text.strip_prefix('-').unwrap_or(text);
@@ -167,7 +177,7 @@ pub fn compile(labels: &[String], text: &str, page: usize) -> Result<Expression,
         return Ok(literal(Value::Text));
     }
     let input = scan(text)?;
-    let mut parser = Parser { labels, input: &input, pos: 0, page, code: Vec::new() };
+    let mut parser = Parser { names, labels, input: &input, pos: 0, page, code: Vec::new() };
     parser.expr(1, 0)?;
     let end = input[parser.pos];
     if !end.text.is_empty() { return Err(invalid(end.at)); }
