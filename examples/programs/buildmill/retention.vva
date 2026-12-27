@@ -24,7 +24,7 @@ pub fn pin(work: &mut Directory) -> Result<(usize, File), Fault> {
     Ok((id, file))
 }
 
-fn clear(work: &mut Directory, name: &str) -> Result<(), Fault> {
+pub fn clear(work: &mut Directory, name: &str) -> Result<(), Fault> {
     let mut dir = match work.open_directory(name) {
         Ok(dir) => dir,
         Err(2) => return Ok(()),

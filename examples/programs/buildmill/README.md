@@ -409,8 +409,11 @@ This changes the offered archive, not the listener of a running instance.
 The checker holds the first pin while comparing complete HTTP artifact
 maps from overlapping old and new servers and requiring stale IDs to fail.
 A failed export may leave a private partial snapshot and an advanced build
-selector. Inspect both selectors and start a fresh pair of roots after an
-export failure. There is no cross-root transaction or archive collection.
+selector. Retry the same build to replace an unfinished, never offered directory
+and its pending selector under the archive lock. A later changed build can
+skip it and leave an unreachable directory. Do not edit either root or roll
+back latest. Tests kill the exporter before catalog commit and after writing
+next while an older server is live. There is no cross-root transaction or archive collection.
 
 ## Partial discovery
 

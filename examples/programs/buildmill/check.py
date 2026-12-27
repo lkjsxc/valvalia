@@ -662,11 +662,14 @@ class Suite:
         assert (self.work / "result").read_bytes() == expected
         self.reset()
 
-    def rolling(self):
+    def interrupted(self):
+        self.rolling(True)
+
+    def rolling(self, interrupt=False):
         import peer
         import json
         self.reset()
-        folder = self.root / "rolling"
+        folder = self.root / ("interrupted" if interrupt else "rolling")
         folder.mkdir()
         archive = folder / "runs"
         archive.mkdir()
@@ -713,6 +716,8 @@ class Suite:
                 assert reader.stdout.readline() == b"generation 1\n"
                 with routes.server(server, self.engine, selected()) as old:
                     self.put("leaf", b"\0B")
+                    if interrupt:
+                        self.stop_offers(folder, archive, text)
                     offer(text, b"offered 2\n")
                     second = clean(text, snapshot(self.src))[1]
                     before = snapshot(archive)
@@ -731,6 +736,48 @@ class Suite:
                     reader.kill()
                     reader.wait(timeout=TIMEOUT)
         self.reset()
+
+    def stop_offers(self, folder, archive, text):
+        import fcntl
+        original = snapshot(archive / "snapshot1")
+        gate = archive / "gate"
+        gate.touch()
+        for i, anchor in enumerate(('    runs.commit(', '    archive.rename("next"')):
+            dest = folder / str(i)
+            dest.mkdir()
+            for path in HERE.glob("*.vva"):
+                shutil.copy(path, dest)
+            entry = dest / "rolling.vva"
+            source = entry.read_text()
+            assert source.count(anchor) == 1
+            entry.write_text(source.replace(anchor, """
+    let mut wait = archive.open_regular("gate").unwrap();
+    archive.open_append("paused").unwrap().write_all(b"!").unwrap();
+    wait.lock_wait().unwrap();
+""" + anchor))
+            ir = emit(entry, dest)
+            ready = archive / "paused"
+            with gate.open("rb") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with subprocess.Popen([COMPILER, "run", ir, "--engine", self.engine,
+                        "--grant", f"src={self.src}", "--grant", f"work={self.work}",
+                        "--grant", f"archive={archive}", "--grant", "input", "--grant", "out"],
+                        stdin=subprocess.PIPE) as child:
+                    try:
+                        child.stdin.write(text.encode())
+                        child.stdin.close()
+                        until = time.monotonic() + TIMEOUT
+                        while not ready.exists() or ready.stat().st_size == 0:
+                            assert child.poll() is None and time.monotonic() < until
+                            time.sleep(.02)
+                        assert (archive / "latest").read_bytes() == b"\x01"
+                        assert (archive / "next").exists() == bool(i)
+                        assert snapshot(archive / "snapshot1") == original
+                    finally:
+                        child.kill()
+                        child.wait(timeout=TIMEOUT)
+            ready.unlink()
+            self.passed()
 
     def make(self):
         self.reset()
@@ -1503,6 +1550,7 @@ LEGACY = {
     18: dict(wide=7), 19: dict(isolated=6), 20: dict(epochs=6),
     21: dict(cuts=20), 22: dict(make=6), 23: dict(rolling=6),
     24: dict(checkpoint=7), 25: dict(audit=4, crossing=2),
+    27: dict(interrupted=8),
 }
 SAMPLE = {"dep.sample", "dep.max", "dep.parent"}
 CASES = {n: {f"{n}.{name}.{i}" for name, size in groups.items() for i in range(1, size + 1)}
