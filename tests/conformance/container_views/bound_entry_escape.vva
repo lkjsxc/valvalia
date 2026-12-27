@@ -1,0 +1,13 @@
+// expect: reject E_BORROW
+struct Store<'a> { bytes: &'a [u8] }
+struct Page<'a> { store: &'a Store<'a> }
+fn lookup<'a>(store: &'a Store<'a>) -> Page<'a> { Page { store } }
+fn read<'a>(store: &'a Store<'a>) -> &'a [u8] {
+    let page = lookup(store);
+    page.store.bytes
+}
+fn escape<'a>(input: &'a [u8]) -> &'a [u8] {
+    let local = Store { bytes: input };
+    read(&local)
+}
+pub fn probe() -> usize { escape(b"a")[0] as usize }

@@ -961,6 +961,15 @@ Whole-owner moves rebase the holder, and whole-owner destruction ends the
 record after cleanup. Classes may be empty. A class result selector allows
 only a bounded or static origin.
 
+A call can select both a shared record parameter and the referent of one
+of its shared fields. A complete search for a copied view can account for
+a bound with no matching class if it is exactly the inexact entry referent
+of a field the search found, including its cut and partitions. The path
+from the parameter traverses only fields of nonrecursive records. The
+referent must contain no views, including hidden ones. The copy keeps that
+bound inexact and joins all other matches and declared stores as usual.
+See the [iterator case](../tests/conformance/container_views/bound_entry.vva).
+
 Direct calls can declare writes behind exclusive parameters. A vector setter
 with destination parameter zero and source parameter one uses
 

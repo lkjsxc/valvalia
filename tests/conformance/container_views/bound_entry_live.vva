@@ -1,0 +1,19 @@
+// expect: reject E_BORROW 17
+struct Store<'a> { bytes: &'a [u8] }
+struct Page<'a> { store: &'a Store<'a> }
+fn lookup<'a>(store: &'a Store<'a>) -> Page<'a> { Page { store } }
+fn read<'a>(store: &'a Store<'a>) -> &'a [u8] {
+    let page = lookup(store);
+    page.store.bytes
+}
+fn choose<'a>(left: &'a Store<'a>, right: &'a Store<'a>, first: bool) -> &'a [u8] {
+    if first { read(left) } else { read(right) }
+}
+pub fn probe() -> usize {
+    let mut bytes = [97u8];
+    let left = Store { bytes: b"b" };
+    let right = Store { bytes: &bytes };
+    let saved = choose(&left, &right, false);
+    bytes[0] = 99u8;
+    saved[0] as usize
+}
