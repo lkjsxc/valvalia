@@ -137,6 +137,26 @@ The test compares the linked unit executable, whole native executable and
 whole interpreter against a hand-checked expected report, then verifies an
 observable core-only edit, its certificate, and rejection of widened authority.
 
+## clox
+
+[Run Lox from *Crafting Interpreters*](clox/README.md) with a bytecode
+compiler and a garbage collector written in valvalia. This counter prints
+`1` and then `2`. The captured variable survives the return from `counter`
+even with collection on every Lox object allocation.
+
+```sh
+target/valvalia run examples/clox -- --stress-gc <<'LOX'
+fun counter() {
+  var n = 0;
+  fun next() { n = n + 1; print n; }
+  return next;
+}
+var count = counter();
+count();
+count();
+LOX
+```
+
 ## micrograd
 
 [Differentiate a shared expression and update a small neural network](micrograd/README.md).
