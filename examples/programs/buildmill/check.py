@@ -327,6 +327,33 @@ class Suite:
         self.run(volumes, reasons={f"v{i}": "absent" for i in range(4)})
         self.run(volumes + "z excess copy - letter\n", error="source-total 5")
 
+    def archive(self):
+        import peer
+        self.reset()
+        archive = self.root / "runs"
+        archive.mkdir(mode=0o700)
+        files = {"prefix": b"\x00\xff", "old": b"B", "new": b"C", "empty": b""}
+        for key, value in files.items():
+            self.put(key, value)
+        batch = (HERE / "fixtures/archive").read_text()
+        expected = [clean(text, files)[1] for text in batch.split("%%\n")[:2]] + [{}]
+        entry = emit(HERE / "archive.vva", self.root)
+        log = command("run", entry, "--engine", self.engine,
+                      "--grant", f"src={self.src}", "--grant", f"work={self.work}",
+                      "--grant", f"archive={archive}", "--grant", "input", "--grant", "out",
+                      data=batch.encode())
+        assert log.endswith(b"generation 2\nerror open 1\ncatalog 3\n"), log
+        assert (self.work / "current").read_bytes() == b"\x02"
+        self.count += 1
+        for i, artifacts in enumerate(expected, 1):
+            assert snapshot(archive / f"r{i}") == artifacts
+            if i < 3:
+                assert snapshot(self.work / f"files{i}") == artifacts
+        self.count += 1
+        peer.verify(self.root, self.engine, archive, expected, emit)
+        self.count += 8
+        self.reset()
+
     def retention(self):
         self.reset()
         one = "build *\nx out copy - item\n"
@@ -709,9 +736,9 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["native", "interpreter"])
-    parser.add_argument("--through", required=True, type=int, choices=range(1, 10))
+    parser.add_argument("--through", required=True, type=int, choices=range(1, 11))
     args = parser.parse_args()
-    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145}[args.through]
+    expected = {1: 16, 2: 34, 3: 49, 4: 88, 5: 99, 6: 106, 7: 120, 8: 130, 9: 145, 10: 155}[args.through]
     Path("target").mkdir(exist_ok=True)
     suite = None
     with tempfile.TemporaryDirectory(dir="target") as tmp:
@@ -719,6 +746,8 @@ def main():
         try:
             suite = Suite(root, args.engine, emit(HERE / "main.vva", root))
             suite.stage = args.through
+            if args.through >= 10:
+                suite.archive()
             if args.through >= 8:
                 suite.generations()
                 if args.through >= 9:

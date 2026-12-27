@@ -2,7 +2,7 @@ use crate::record::{Key, MAX_RECORD, compare};
 use crate::manifest::Target;
 use crate::recipe::LIMIT;
 
-fn read(dir: &mut Directory, leaf: &str, limit: usize) -> Option<Vec<u8>> {
+pub fn read(dir: &mut Directory, leaf: &str, limit: usize) -> Option<Vec<u8>> {
     let mut file = dir.open_regular(leaf).ok()?;
     let mut bytes = Vec::new();
     let mut block = [0u8; 4096];

@@ -8,8 +8,8 @@ mkdir -p target
 work=$(mktemp -d "$PWD/target/mill.XXXXXXXX")
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$b/main.vva" --engine interpreter \
   --grant src="$PWD/$b/fixtures/src" --grant work="$work" --grant input --grant out < "$b/fixtures/demo"
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 9
-nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 9
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" interpreter --through 10
+nice -n 19 ionice -c 3 python3 -B "$b/check.py" native --through 10
 ```
 
 The [demo](fixtures/demo) builds a diamond. Stdin is UTF-8, at most 65536 bytes.
@@ -207,3 +207,26 @@ interrupted reservation or unknown name cannot authorize deletion.
 Collection unlinks the seal first, so interruption during cleanup can
 strand space. Manual recovery requires stopping all clients and identifying
 the owner of each incomplete directory. The selector always remains protected.
+
+## Run Routes archive
+
+[archive.vva](archive.vva) takes the direct builder's grants and one extra
+Directory named `archive`. Give it a fresh private archive and work root,
+one owner and a batch of build commands. Each command produces a numbered
+run (r1, r2, …) for project mill. Failed builds produce an empty directory
+and failure row. A successful run copies its pinned files. Catalog creation
+is last, so discard the private root on any export error.
+
+The file `catalog.tsv` contains LF-terminated rows of tab-separated ID,
+project, decimal sequence, result and zero or more `basename:size` entries.
+The export has at most eight runs, 16 artifacts each and 256 KiB including
+the manifest. A dry request does not publish and gets a failure row.
+
+The stage 10 check exercises the [archive batch](fixtures/archive) and
+exports Run Routes from Git commit
+`2dc2691fa6bdb336d4bcff0d06c314d5a1592292` with its LICENSE and NOTICE
+into a temporary directory. The checkout must contain that object.
+The [peer driver](peer.py) starts the unchanged server on the selected
+engine with output, root (read-only archive), listener=127.0.0.1:0,
+clock, ready, stop and scratch. It checks the list, latest successful run,
+empty and binary GET and HEAD, comparison and graceful drain.
