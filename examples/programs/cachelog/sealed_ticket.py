@@ -1,5 +1,5 @@
 import subprocess
-from check import HERE, OK, TIMEOUT, bulk, replicated, request, run, same, seal, u64
+from check import HERE, OK, STREAM, TIMEOUT, bulk, replicated, request, run, same, seal, u64
 from compare import cas, stamped
 from overlap import reject
 from preflight import durable
@@ -9,6 +9,7 @@ from stalled import directory
 
 def sealed_ticket(suite):
     root = replicated(suite)
+    (root / "identity").write_bytes(seal(b"CLD\1\1" + u64(STREAM)))
     (root / "lock").touch()
     raw = request(*cas(1, (0, b"SET", b"x", b"v")))
     reply = b"*1\r\n" + OK

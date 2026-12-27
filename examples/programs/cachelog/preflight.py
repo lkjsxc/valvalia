@@ -1,5 +1,5 @@
 import subprocess
-from check import HERE, STREAM, TIMEOUT, bulk, replicated, same, seal, snapshot
+from check import HERE, STREAM, TIMEOUT, bulk, replicated, same, seal, snapshot, u64
 from stalled import directory
 
 
@@ -10,6 +10,7 @@ def durable(image):
 def preflight(suite):
     root = replicated(suite)
     (root / "replica").write_bytes(durable(snapshot({b"a": b"old"}, 7, STREAM)))
+    (root / "identity").write_bytes(seal(b"CLD\1\1" + u64(STREAM)))
     before = directory(root)
     ir = suite.emit(HERE / "candidate.vva", "candidate")
     cmd = [*suite.command(ir), "--grant", "input", "--grant", "out", "--grant", "status",

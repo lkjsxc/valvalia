@@ -2,6 +2,30 @@
 use crate::failure::{Failure, invalid, io};
 use crate::{files, replica, storage};
 
+// Promotion leaves the previous replica bytes intact. They no longer
+// identify the current head even if both checksums still match.
+pub struct Follower { stream: u64 }
+
+impl TryFrom<Vec<u8>> for Follower {
+    type Error = Failure;
+    fn try_from(bytes: Vec<u8>) -> Result<Follower, Failure> {
+        let mut at = 5usize;
+        if bytes.len() != 17 { return Err(invalid("identity", 0)); }
+        let stream = crate::binary::wide(&bytes, &mut at)?;
+        if stream == 0 || bytes != crate::identity::binding(stream, true) {
+            return Err(invalid("identity", 0));
+        }
+        Ok(Follower { stream })
+    }
+}
+
+impl Follower {
+    pub fn require(&self, stream: u64) -> Result<(), Failure> {
+        if self.stream != stream { return Err(invalid("identity-stream", 5)); }
+        Ok(())
+    }
+}
+
 pub sealed struct Durable {
     pub cursor: u64,
     pub packet: Vec<u8>,
@@ -15,6 +39,8 @@ impl Durable {
         let mut at = 0usize;
         let stream = crate::binary::wide(&bytes, &mut at)?;
         if stream == 0 { return Err(invalid("stream", 0)); }
+        let role = files::load(root, "identity", 17)?.ok_or(invalid("identity", 0))?;
+        Follower::try_from(role)?.require(stream)?;
         let mut file = io(root.open("replica"), "open", 0)?;
         let data = storage::read(&mut file, replica::LIMIT)?;
         let state = replica::parse(&data, stream)?;

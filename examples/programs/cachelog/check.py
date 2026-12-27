@@ -937,6 +937,11 @@ def promotion(suite):
     exercise(suite)
 
 
+def authority(suite):
+    from authority import authority as exercise
+    exercise(suite)
+
+
 SAMPLE = {"2.length", "2.unsettled", "6.packet"}
 CASES = [
     "carry pipeline capacity framing",  # 1
@@ -978,6 +983,7 @@ CASES = [
     "pre post",  # 37
     "rotation",  # 38
     "interrupt model",  # 39
+    "role",  # 40
 ]
 
 
@@ -994,6 +1000,9 @@ def inventory(suite):
     same(len(STAGES), len(CASES))
     old = set().union(*(expected(i) for i in range(1, 27)))
     same(len(old), 56)
+    full = set().union(*(expected(i) for i in range(1, len(STAGES) + 1)))
+    same(len(full), sum(len(names.split()) for names in CASES))
+    same(len(full), 76)
     same(SAMPLE <= old, True)
     try:
         account(SAMPLE, SAMPLE - {"6.packet"})
@@ -1042,6 +1051,7 @@ STAGES = [
     contracts,
     retained,
     promotion,
+    authority,
 ]
 
 

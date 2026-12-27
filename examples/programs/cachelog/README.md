@@ -1,15 +1,19 @@
 # Cache Log
 
 Run from the repository root with `VALVALIA_COMPILER` set to a built valvalia.
-The [checks](check.py) need Python 3, Git, tar and two commits in local history.
+The [checks](check.py) need Python 3, Git, tar and three commits in local history.
 They export Build Mill at
-`760d8633fa37e709013dcda71631b80b958cdd6f` and Cache Carry at
+`760d8633fa37e709013dcda71631b80b958cdd6f`, Cache Carry at
 `ef4307932d5a22375814a7a417f6896d7e43825e`,
-including both licenses, into a temporary directory under target.
+and Run Routes at `3b27145fa6e2cdf5f88cdc4d235726071d56b156`,
+including LICENSE and NOTICE, into temporary directories under target.
+The default subprocess timeout is 45 seconds. For a shared host set it
+to 120 as below. The native thread check uses Linux /proc.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 26
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 26
+export VALVALIA_CACHELOG_SECONDS=120
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 40
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 40
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -591,7 +595,7 @@ The total input must fit MAX_SNAPSHOT and at most 256 unique consecutive
 positions. It writes each original frame once in order, or fails on a
 gap, changed bytes or malformed frame before emitting any frames.
 
-Run `check.py native --stage 31` or substitute interpreter. [shared.py](shared.py)
+Use `--stage 31` with the check command above. [shared.py](shared.py)
 exports Run Routes at `3b27145fa6e2cdf5f88cdc4d235726071d56b156` with
 LICENSE and NOTICE. A [second entry](routes_adapter.vva) calls its HTTP
 history handler on an archive with one evicted view and one live view.
@@ -616,7 +620,7 @@ or replay the operations. Trailing data or truncation fails before output.
 ## Check a proposed replacement
 
 [candidate.vva](candidate.vva) requires a read-only follower root with
-stable stream binding, input, out and status. Send one RESP bulk holding
+stable stream and identity files, input, out and status. Send one RESP bulk holding
 a CLS image (whole wire input bounded by MAX_SNAPSHOT). It prints the
 durable and proposed IDs or the old ID and a refusal. Truncation, malformed
 RESP, incompatible stream, bad checksum and regression remain distinct.
@@ -690,3 +694,11 @@ rename. The separate name-loss model permits any synced prefix of the four
 replacements. Until the role changes the saved replica governs, afterwards
 the writer snapshot and tail govern. This assumes atomic rename and effective
 file and directory syncs on one local filesystem. No power loss was induced.
+
+## Avoid stale evidence after promotion
+
+The offline preview and locked confirmation both require an intact follower
+identity for the selected stream. [Checkpoint 40](authority.py) leaves the
+former replica file in place and changes only the identity. Read-only
+preview requires an operator-stable role during inspection. Stop it before
+promoting. A promoted root must serve fresh receipts through its writer.

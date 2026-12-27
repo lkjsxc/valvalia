@@ -57,6 +57,8 @@ fn compare(data: &[u8], stream: u64, old: &mut replica::Replica) -> Result<u64, 
 
 fn inspect(root: &mut ReadDirectory, input: &mut Stdin, out: &mut Stdout) -> Result<(), Failure> {
     let stream = offline::stream(root)?;
+    let role = offline::read(root, "identity", 17)?;
+    durable::Follower::try_from(role)?.require(stream)?;
     let bytes = offline::read(root, "replica", replica::LIMIT)?;
     let mut old = replica::parse(&bytes, stream)?;
     let prior = old.cursor;
