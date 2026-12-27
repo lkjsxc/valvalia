@@ -3,6 +3,8 @@
 use crate::tokens::{self, Token, Tokens};
 use crate::error::{Error, fail};
 
+pub const NUMBER: u8 = 8;
+pub const RUNNING: u8 = 9;
 pub const UNIQUE: u8 = 7;
 pub const PARAM: u8 = 6;
 pub const FIELD: u8 = 0;
@@ -63,6 +65,7 @@ pub struct Query {
     pub from: Relation,
     pub joins: Vec<Join>,
     pub tests: Vec<Predicate>,
+    pub window: Vec<Sort>,
     pub sorts: Vec<Sort>,
     pub offset: usize,
     pub limit: usize,
@@ -85,7 +88,7 @@ fn relation(t: &mut Tokens) -> Result<Relation, Error> {
     } else if t.peek().kind == tokens::WORD {
         let next = t.peek().text.to_ascii_lowercase();
         match next.as_str() {
-            "where" | "order" | "group" | "limit" | "join" | "inner" | "left" | "on" | "having" | "union" => {}
+            "window" | "where" | "order" | "group" | "limit" | "join" | "inner" | "left" | "on" | "having" | "union" => {}
             _ => { alias = t.name()?.text; }
         }
     }
@@ -122,6 +125,7 @@ fn expression(t: &mut Tokens, sql: &str) -> Result<Item, Error> {
         });
     }
     let mut function = match name.text.to_ascii_lowercase().as_str() {
+        "row_number" => NUMBER,
         "count" => COUNT,
         "sum" => SUM,
         "min" => MIN,
@@ -129,14 +133,24 @@ fn expression(t: &mut Tokens, sql: &str) -> Result<Item, Error> {
         _ => return Err(fail("function", name.at)),
     };
     if function == COUNT && t.eat("distinct") { function = UNIQUE; }
-    let arg = if function == COUNT && t.eat("*") {
+    let arg = if function == NUMBER {
+        name.clone()
+    } else if function == COUNT && t.eat("*") {
         function = COUNT_ALL;
         name.clone()
     } else {
         column(t)?
     };
-    let end = t.at() + 1;
+    let mut end = t.at() + 1;
     t.expect(")")?;
+    if t.eat("over") {
+        if function == SUM { function = RUNNING; }
+        if function != NUMBER && function != RUNNING { return Err(fail("window", name.at)); }
+        end = t.at() + 1;
+        t.expect("w")?;
+    } else if function == NUMBER {
+        return Err(fail("window", name.at));
+    }
     Ok(Item {
         column: arg, function, alias: String::new(),
         spelling: String::from(&sql[name.at..end]),
@@ -261,6 +275,35 @@ fn arm(t: &mut Tokens, sql: &str, compound: bool) -> Result<Query, Error> {
         let test = comparison(t, item.column.clone())?;
         having = Some(Having { item, test });
     }
+    let mut window: Vec<Sort> = Vec::new();
+    if t.eat("window") {
+        t.expect("w")?;
+        t.expect("as")?;
+        t.expect("(")?;
+        t.expect("partition")?;
+        t.expect("by")?;
+        window.push(Sort { key: column(t)?, desc: false });
+        let keys = ordering(t)?;
+        if keys.is_empty() { return Err(fail("window", t.at())); }
+        for key in keys { window.push(key); }
+        for word in ["rows", "between", "unbounded", "preceding", "and", "current", "row", ")"] {
+            t.expect(word)?;
+        }
+    }
+    if let Some(h) = &having {
+        if h.item.function >= NUMBER { return Err(fail("window", h.item.column.at)); }
+    }
+    if !window.is_empty() && (!groups.is_empty() || having.is_some()) { return Err(fail("window", t.at())); }
+    let mut used = false;
+    for item in &items {
+        if item.function >= NUMBER {
+            if window.is_empty() { return Err(fail("window", item.column.at)); }
+            used = true;
+        } else if !window.is_empty() && item.function != PARAM && item.function != FIELD {
+            return Err(fail("window", item.column.at));
+        }
+    }
+    if !window.is_empty() && !used { return Err(fail("window", t.at())); }
     if compound && (t.peek().text.eq_ignore_ascii_case("order") || t.peek().text.eq_ignore_ascii_case("limit")) {
         return Err(fail("compound_order", t.at()));
     }
@@ -283,7 +326,7 @@ fn arm(t: &mut Tokens, sql: &str, compound: bool) -> Result<Query, Error> {
             };
         }
     }
-    Ok(Query { distinct, items, from, joins, tests, groups, having, sorts, limit, offset })
+    Ok(Query { window, distinct, items, from, joins, tests, groups, having, sorts, limit, offset })
 }
 
 pub fn parse(sql: &str) -> Result<(Query, Option<Query>), Error> {

@@ -141,10 +141,10 @@ fn measure(scope: &Scope, item: &Item, r: &mut Reduction) -> Result<usize, Error
     let at = item.column.at;
     let mut slot = 0usize;
     let mut kind = value::INT;
-    if function != parse::COUNT_ALL {
+    if function != parse::COUNT_ALL && function != parse::NUMBER {
         slot = column(scope, &item.column)?;
         let input = scope.columns[slot].kind;
-        if function == parse::SUM && input != value::INT {
+        if (function == parse::SUM || function == parse::RUNNING) && input != value::INT {
             return Err(fail("type", at));
         }
         if function == parse::MIN || function == parse::MAX {
@@ -163,6 +163,7 @@ fn measure(scope: &Scope, item: &Item, r: &mut Reduction) -> Result<usize, Error
 }
 
 fn require_group(r: &Reduction, slot: usize, at: usize) -> Result<(), Error> {
+    if !r.measures.is_empty() && r.measures[0].function >= parse::NUMBER { return Ok(()); }
     if r.active() && slot < r.width && !r.groups.contains(&slot) {
         return Err(fail("ungrouped", at));
     }
@@ -273,5 +274,9 @@ pub fn bind(query: &Query, tables: &[Table], mode: &str, values: &[Cell]) -> Res
         kinds.push(kind);
     }
     let layout = crate::project::layout(&slots, tables[index].columns.len(), third, reduction.width);
-    Ok(Plan { distinct: query.distinct, slots, table: index, params, reduction, joins, names, kinds, layout, filter, keys, limit: query.limit, offset: query.offset })
+    let mut window: Vec<SortKey> = Vec::new();
+    for sort in &query.window {
+        window.push(SortKey { slot: column(table, &sort.key)?, desc: sort.desc });
+    }
+    Ok(Plan { window, distinct: query.distinct, slots, table: index, params, reduction, joins, names, kinds, layout, filter, keys, limit: query.limit, offset: query.offset })
 }

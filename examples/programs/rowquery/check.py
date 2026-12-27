@@ -132,7 +132,9 @@ def check_frame(case, lines):
     keys = set("scan join reduce order reuse left right unmatched extra joined kept groups visible emitted".split())
     if "+" in counters["join"]:
         keys.update(("first", "third", "unmatched2", "extra2"))
-    if "runs" in counters or "group_runs" in counters:
+    if "window_runs" in counters:
+        keys.update(("window_runs", "window_bytes"))
+    if "runs" in counters or "group_runs" in counters or "window_runs" in counters:
         keys.add("merge_bytes")
     if "runs" in counters:
         keys.update(("runs", "bytes"))
@@ -440,7 +442,7 @@ def emit(source, dest):
 def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 19), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 20), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -486,6 +488,8 @@ def main(progress):
             borrowed = advanced.borrowed(suite)
         if opt.through >= 16:
             advanced.predicates(suite, wire)
+        if opt.through >= 19:
+            windows = advanced.windows(suite)
         progress["expected"] = len(suite.cases) + len(small)
         print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames, "
               f"{len(small)} threads=2 frames, authority pair, mutant={opt.through >= 2}, "
@@ -519,6 +523,8 @@ def main(progress):
             advanced.pairwise(suite, opt.engine, command)
         if opt.through >= 18:
             advanced.partitioned(suite, opt.engine, command, wire)
+        if opt.through >= 19:
+            advanced.window_check(suite, opt.engine, command, check_frame, windows)
         print(f"complete {progress['frames']}/{progress['expected']} frames, "
               f"{len(small)} with threads=2, authority pair, mutant={opt.through >= 2}, "
               f"views={bool(small)}")

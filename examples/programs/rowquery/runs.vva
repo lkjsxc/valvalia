@@ -189,6 +189,14 @@ fn fold<'a>(file: &mut File, cursors: &mut Vec<Cursor>, rows: &Rows<'a>, keys: &
 }
 
 impl Sorter for External {
+    fn sequence(&mut self, rows: &Rows, keys: &[SortKey], counts: &mut Counts) -> Result<Vec<usize>, Error> {
+        if rows.len() <= self.size { return Ok(order::range(rows, keys, 0, rows.len())); }
+        let (mut file, mut cursors) = self.sorted(rows, keys, counts)?;
+        counts.window_runs = (rows.len() + self.size - 1) / self.size;
+        counts.window_bytes = 2 * rows.len();
+        merge(&mut file, &mut cursors, rows, keys, 0, rows.len())
+    }
+
     fn input<'a>(&mut self, plan: &Plan, tables: &'a [crate::table::Table], split: bool, counts: &mut Counts) -> Result<Rows<'a>, Error> {
         if self.pairs == 0 { return crate::join::execute(plan, tables, split, counts); }
         let mut file = self.temporary()?;

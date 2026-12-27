@@ -9,6 +9,8 @@ pub struct Counts {
     pub skip: usize,
     pub last: Option<usize>,
     pub merge_bytes: usize,
+    pub window_runs: usize,
+    pub window_bytes: usize,
     pub partitions: usize,
     pub join_bytes: usize,
     pub union_rows: usize,
@@ -57,7 +59,9 @@ pub fn footer(query: &Prepared, c: &Counts, reused: bool) -> String {
     let plan = &query.plan;
     let scan = if query.split { "split" } else { "serial" };
     let join = join_name(query);
-    let reduction = if !plan.reduction.groups.is_empty() {
+    let reduction = if !plan.window.is_empty() {
+        "window"
+    } else if !plan.reduction.groups.is_empty() {
         "group"
     } else if plan.reduction.active() {
         "aggregate"
@@ -86,7 +90,10 @@ pub fn footer(query: &Prepared, c: &Counts, reused: bool) -> String {
     if c.runs != 0 {
         s.push_str(&format!("\truns={}\tbytes={}", c.runs, c.spilled));
     }
-    if c.runs > 0 || c.group_runs > 0 {
+    if c.window_runs != 0 {
+        s.push_str(&format!("\twindow_runs={}\twindow_bytes={}", c.window_runs, c.window_bytes));
+    }
+    if c.runs > 0 || c.group_runs > 0 || c.window_runs > 0 {
         s.push_str(&format!("\tmerge_bytes={}", c.merge_bytes));
     }
     let emitted = c.visible.saturating_sub(plan.offset + c.skip).min(plan.limit);

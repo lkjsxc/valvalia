@@ -237,3 +237,33 @@ def partitioned(s, engine, command, wire):
     assert rows == [tuple(map(wire, row)) for row in truth if row[0] >= 63]
     assert int(meta["kept"]) == 68
     print("complete 6/6 partitioned joins, 4100 pairs, two unmatched, exact and one-short budgets")
+
+
+def windows(s):
+    start = len(s.cases)
+    rows = [(1, "a", 2, -4), (2, "a", 1, None), (3, "b", 0, 7), (4, "a", 1, 9),
+            (5, None, 1, None), (6, "a", 1, -2), (7, None, 1, 3), (8, "a", None, None)]
+    s.dataset("running", T=("id:i64 k:text t:i64 v:i64", rows))
+    sql = ("select k,id,row_number() over w as rn,sum(v) over w as acc from T "
+           "window w as (partition by k order by t,id rows between unbounded preceding and current row) "
+           "order by k,rn")
+    for suffix in ["", " limit 3 offset 4", " limit 0"]:
+        s.query("running", sql + suffix, "split-scan", True)
+    s.query("running", sql.replace("t,id rows", "t rows"), "scan", True)
+    assert s.cases[start].rows == s.cases[-1].rows
+    assert [row[-1] for row in s.cases[-1].rows] == ["n", "i3", "n", "n", "i9", "i7", "i3", "i7"]
+    s.refuse("running", sql.replace("rows between", "range between"), "syntax")
+    s.refuse("running", sql.replace("sum(v)", "sum(k)"), "type")
+    s.refuse("running", sql.replace("sum(v) over w", "count(*)"), "window")
+    s.dataset("overflowing", T=("id:i64 k:text t:i64 v:i64", [(1, "z", 1, 2**63-1), (2, "z", 2, 1)]))
+    s.refuse("overflowing", sql + " limit 1", "overflow")
+    return s.cases[start:]
+
+
+def window_check(s, engine, command, check_frame, cases):
+    raw = invoke(command, s.root / "spill.vvair", engine, s.root, [c.line for c in cases], 3, 2)
+    lines = iter(raw.splitlines())
+    for case in cases:
+        check_frame(case, lines)
+    assert next(lines, None) is None and raw.count("window_runs=3\twindow_bytes=16") == 4
+    print("complete 8/8 external ROWS frames with stable ties and late overflow")

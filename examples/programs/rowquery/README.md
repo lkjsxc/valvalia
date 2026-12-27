@@ -13,8 +13,8 @@ export VALVALIA_COMPILER="$(command -v valvalia)"
 p=examples/programs/rowquery
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native \
   --grant tables="$p/fixtures" --grant input --grant out --grant threads=2 < "$p/demo.tsv"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 18
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 18
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 19
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 19
 ```
 
 The [demo](demo.tsv) queries [projects, runs and releases](fixtures/demo/schema).
@@ -130,7 +130,7 @@ and encoded row output each have a 1 MiB guard. The latter is checked
 after encoding each field, before appending the explanation. Host heap,
 stack and I/O limits still apply.
 
-[check.py](check.py) accepts cumulative stages 1–18. It generates CSV and
+[check.py](check.py) accepts cumulative stages 1–19. It generates CSV and
 SQLite tables separately from typed fixtures, checks typed sequences
 for total orders and multisets otherwise, and tests stable ties against
 original ordinals. It computes selected explanations with Python loops
@@ -327,3 +327,22 @@ and restores left order from segment offsets. The largest partition may
 hold every right row. One segment holds at most 512 right ordinals.
 The file closes before grouping and sorting. Inputs, offsets and restored
 pairs remain in memory. Sort budgets are independent of the join file.
+
+## Running totals
+
+Use one named [window](window.vva) after WHERE and before the outer
+ORDER BY. Select ROW_NUMBER() OVER w or SUM(integer_column) OVER w,
+or both. Specify one partition column, at least one sort column and
+the exact ROWS frame shown here.
+
+```sql
+select project,seconds,row_number() over w as rn,sum(seconds) over w as elapsed
+from runs window w as (partition by project order by seconds,status
+rows between unbounded preceding and current row) order by project,rn
+```
+
+Ties use input ordinal. SUM is NULL until a non-NULL value appears.
+Overflow rejects the whole result before LIMIT. GROUP BY, HAVING and
+ordinary aggregates cannot share this SELECT. The spill entry reports
+`window_runs` and `window_bytes` for initial writes. The sequence of
+ordinals and one result cell per row per distinct measure stay resident.

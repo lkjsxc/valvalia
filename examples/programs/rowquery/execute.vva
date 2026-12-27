@@ -44,6 +44,12 @@ fn finish<S: order::Sorter>(sorter: &mut S, plan: &Plan, params: &[Cell], rows: 
 fn arm<S: order::Sorter>(sorter: &mut S, plan: &Plan, split: bool, tables: &[Table], params: &[Cell], counts: &mut Counts, body: &mut String, remaining: usize) -> Result<(), Error> {
     let mut rows = scan(sorter, plan, split, tables, params, counts)?;
     let r = &plan.reduction;
+    if !plan.window.is_empty() {
+        let ids = sorter.sequence(&rows, &plan.window, counts)?;
+        let totals = crate::window::calculate(plan, &rows, &ids)?;
+        let mut extended = crate::window::attach(&rows, &totals);
+        return finish(sorter, plan, params, &mut extended, counts, body, remaining);
+    }
     if r.active() {
         let missing = &tables[plan.table].missing;
         let groups = sorter.reduce(r, &rows, missing, split, counts)?;
@@ -64,6 +70,8 @@ pub fn execute<S: order::Sorter>(sorter: &mut S, query: &Prepared, tables: &[Tab
     if let Some(other) = &query.union {
         let mut second = Counts::default();
         arm(sorter, other, query.split, tables, &params[cut..], &mut second, &mut result, budget - counts.visible)?;
+        counts.window_runs += second.window_runs;
+        counts.window_bytes += second.window_bytes;
         counts.join_bytes += second.join_bytes;
         counts.partitions += second.partitions;
         counts.merge_bytes += second.merge_bytes;
