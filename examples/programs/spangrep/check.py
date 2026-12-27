@@ -990,10 +990,27 @@ def window_checks(ir, engine):
         compare("chunk limit", forest(ir, engine, root, b"windows\n16385\n"), b"E:chunk:16385\n")
 
 
+def merged_context(ir, engine):
+    files = {"a": b"X\n1\n2\nX\n4\n5\n6\nX\nX\n9\n10\n11\n12\nX",
+             "b": b"X\n\nX\n\n\x00\n", "empty": b"", "z/one": b"none"}
+    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+        populate(Path(work), files)
+        for before, after, pattern in [(1, 1, b"X"), (2, 0, b"^X"), (0, 3, b"X"),
+                                       (0, 0, b"X"), (1024, 1, b"^$"), (1, 2, b".*")]:
+            rows = []
+            for path, data in sorted(files.items()):
+                rows.append(b"F:%d:%s\n" % (len(path), path.encode()))
+                rows.append(invoke(["grep", "-aEn", "-B", str(before), "-A", str(after),
+                                    "-e", pattern], data, (0, 1)).stdout)
+            request = b"context\n%d\n%d\n%s\n" % (before, after, pattern)
+            compare("line context", forest(ir, engine, work, request), b"".join(rows))
+        compare("context bound", forest(ir, engine, work, b"context\n0\n1025\n"), b"E:context:1025\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 17))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 18))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -1032,6 +1049,8 @@ def main():
         additions.append(slices_of_work)
     if args.through >= 16:
         additions.append(window_checks)
+    if args.through >= 17:
+        additions.append(merged_context)
     total += len(additions)
     try:
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())
