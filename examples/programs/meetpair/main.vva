@@ -1,0 +1,51 @@
+// The ninth byte must be LF. Stop on an early LF even if the peer stays open.
+fn read_slots(peer: &mut File) -> Option<u8> {
+    let mut bytes = [0u8; 10];
+    let mut used = 0usize;
+    while used < 9 {
+        let count = peer.read(&mut bytes[used..]).ok()?;
+        if count == 0 { return None; }
+        used += count;
+        if bytes[..used].contains(&b'\n') { break; }
+    }
+    if used != 9 || bytes[8] != b'\n' { return None; }
+
+    let mut mask = 0u8;
+    for i in 0usize..8 {
+        match bytes[i] {
+            b'1' => mask |= 1u8 << i,
+            b'0' => (),
+            _ => return None,
+        }
+    }
+    Some(mask)
+}
+
+#[authority()]
+fn first_hour(left: u8, right: u8) -> Option<usize> {
+    let common = left & right;
+    for start in 0usize..7 {
+        if (common >> start) & 3 == 3 { return Some(start); }
+    }
+    None
+}
+
+pub fn main(mut listener: Listener, mut out: Stdout) {
+    let port = listener.port().unwrap();
+    out.write(format!("{port}\n").as_bytes());
+    let mut left = listener.accept().unwrap();
+    let mut right = listener.accept().unwrap();
+    drop(listener);
+
+    let a = read_slots(&mut left);
+    let b = read_slots(&mut right);
+    let reply = match (a, b) {
+        (Some(x), Some(y)) => match first_hour(x, y) {
+            Some(start) => format!("{start}\n"),
+            None => "none\n".to_string(),
+        },
+        _ => "bad\n".to_string(),
+    };
+    let _ = left.write_all(reply.as_bytes());
+    let _ = right.write_all(reply.as_bytes());
+}
