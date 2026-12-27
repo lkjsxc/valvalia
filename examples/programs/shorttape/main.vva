@@ -1,0 +1,97 @@
+trait Tape {
+    fn next_byte(&mut self) -> Option<u8>;
+}
+
+enum Command { Step, Jump, Reset }
+
+struct Motion {
+    commands: String,
+    position: u32,
+}
+
+impl Motion {
+    fn record(&mut self, command: Command) {
+        let (name, position) = match command {
+            Command::Step => ("a", self.position + 1),
+            Command::Jump => ("ab", self.position + 10),
+            Command::Reset => ("bc", 0),
+        };
+        if !self.commands.is_empty() { self.commands.push(','); }
+        self.commands.push_str(name);
+        self.position = position;
+    }
+}
+
+fn decode<T: Tape>(tape: &mut T) -> Option<Motion> {
+    let mut motion = Motion { commands: String::new(), position: 0 };
+    let mut next = tape.next_byte();
+    while let Some(first) = next {
+        if first == b'b' {
+            if tape.next_byte() != Some(b'c') { return None; }
+            motion.record(Command::Reset);
+            next = tape.next_byte();
+            continue;
+        }
+        if first != b'a' { return None; }
+
+        next = tape.next_byte();
+        if next != Some(b'b') {
+            motion.record(Command::Step);
+            continue;
+        }
+
+        // Only c can force a split inside ab. Otherwise keep the lookahead.
+        next = tape.next_byte();
+        if next == Some(b'c') {
+            motion.record(Command::Step);
+            motion.record(Command::Reset);
+            next = tape.next_byte();
+        } else {
+            motion.record(Command::Jump);
+        }
+    }
+    Some(motion)
+}
+
+fn answer(turn: suspend decode, byte: Option<u8>) -> suspend decode {
+    match turn {
+        Tape::next_byte(k) => k.resume(byte),
+        Done(result) => Done(result),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    loop {
+        let mut turn = suspend decode(_);
+        let mut length = 0;
+        let mut empty_chunk = true;
+        let mut invalid = false;
+        loop {
+            let mut buf = [0u8; 1];
+            let eof = input.read(&mut buf).unwrap() == 0;
+            let byte = buf[0];
+            if eof && length == 0 && !invalid { return; }
+            if eof || byte == b'\n' { break; }
+            if invalid { continue; }
+            if byte == b'|' {
+                invalid = empty_chunk;
+                empty_chunk = true;
+                continue;
+            }
+            if length == 24 {
+                invalid = true;
+                continue;
+            }
+            length += 1;
+            empty_chunk = false;
+            turn = answer(turn, Some(byte));
+        }
+        if !invalid && (length == 0 || !empty_chunk) {
+            if let Done(Some(motion)) = answer(turn, None) {
+                out.write(format!("[{}] {}\n", motion.commands, motion.position).as_bytes());
+                continue;
+            }
+        }
+        out.write(b"error\n");
+    }
+}
