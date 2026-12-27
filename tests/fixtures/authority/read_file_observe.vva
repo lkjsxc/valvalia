@@ -1,0 +1,15 @@
+// The two operations together suffice for a suffix. Only the last two bytes
+// are recorded, even when the selected file is sparse.
+#[authority(read_file_len, read_file_read_at)]
+fn suffix(file: &mut ReadFile, bytes: &mut [u8]) -> Result<usize, i64> {
+    let size = file.len()?;
+    let offset = size.saturating_sub(bytes.len());
+    file.read_at(bytes, offset)
+}
+
+pub fn main(mut root: ReadDirectory, mut output: Stdout) {
+    let mut file = root.open("sparse").unwrap();
+    let mut bytes = [0u8; 2];
+    assert_eq!(suffix(&mut file, &mut bytes).unwrap(), 2usize);
+    output.write(&bytes);
+}

@@ -45,6 +45,8 @@ stage=file-seek-build
 stage=authority
 "$compiler" authority tests/fixtures/authority/read_root.vva --library-dir library >"$work/authority"
 grep -q 'root: ReadDirectory' "$work/authority"
+grep -qx '    read_file_len' "$work/authority"
+grep -qx '    read_file_read_at' "$work/authority"
 if grep -Eq '(^| )file_(write|set_private|executable|truncate|lock)' "$work/authority"; then
     printf 'read-root authority contains mutation\n' >&2; exit 1
 fi
@@ -101,6 +103,60 @@ for engine in standalone native interpreter; do
     printf 'protected\n' >"$work/expected"
     cmp "$work/expected" "$work/root/protected"
     rm -rf -- "$work/root"
+done
+# A suffix starting at 4 GiB must survive replay without reopening the
+# name. A different offset must not reuse the recorded bytes.
+stage=read-file-suffix engine=none
+observe=tests/fixtures/authority/read_file_observe.vva
+mkdir "$work/large"
+printf 'XY' | dd of="$work/large/sparse" bs=1 seek=4294967296 status=none
+printf XY >"$work/want"
+for engine in native interpreter; do
+    record=()
+    if [[ "$engine" == interpreter ]]; then record=(--record "$work/trace"); fi
+    "$compiler" run "$observe" --library-dir library --no-store --engine "$engine" \
+        --grant "root=$work/large" --grant output "${record[@]}" >"$work/output" 2>"$work/error"
+    cmp "$work/want" "$work/output"
+done
+rm "$work/large/sparse"
+replay=(--library-dir library --no-store --engine interpreter --replay "$work/trace")
+"$compiler" run "$observe" "${replay[@]}" >"$work/output" 2>"$work/error"
+cmp "$work/want" "$work/output"
+sed 's/file.read_at(bytes, offset)/file.read_at(bytes, offset - 1usize)/' "$observe" >"$work/earlier.vva"
+if "$compiler" run "$work/earlier.vva" "${replay[@]}" >"$work/output" 2>"$work/error"; then
+    printf 'replayed a positioned read from a different offset\n' >&2; exit 1
+fi
+grep -q 'E_TRACE.*read_file_at arguments differ' "$work/error"
+
+stage=read-file-ceilings engine=none
+for omitted in read_file_len read_file_read_at; do
+    keep=read_file_len
+    if [[ "$omitted" == read_file_len ]]; then keep=read_file_read_at; fi
+    sed "s/authority(read_file_len, read_file_read_at)/authority($keep)/" "$observe" >"$work/limited.vva"
+    if "$compiler" check "$work/limited.vva" --library-dir library --no-store >"$work/output" 2>"$work/error"; then
+        printf 'accepted a ceiling omitting %s\n' "$omitted" >&2; exit 1
+    fi
+    grep -q "E_AUTHORITY.*$omitted" "$work/error"
+done
+
+# Keep the call and local types well formed while changing one signature fact.
+# In particular, the broader File type can designate a socket.
+stage=read-file-checked-ir
+control=tests/fixtures/authority/read_file_observe.vvair
+"$compiler" check "$control" --no-library --no-store >"$work/output" 2>"$work/error"
+for edit in \
+    's/"length_owner" 8/"length_owner" 13/' 's/"length_owner" 8/"length_owner" 14/' \
+    's/"read_owner" 8/"read_owner" 13/' 's/"read_owner" 8/"read_owner" 14/' \
+    's/"bytes" 10/"bytes" 15/' 's/"offset" 4/"offset" 3/' \
+    's/"length" 1 11/"length" 1 3/;s/"size" 11/"size" 3/' \
+    's/"positioned" 3 11/"positioned" 3 3/;s/"count" 11/"count" 3/' \
+    's/"read_file_len" 0$/"read_file_len"/' 's/"read_file_read_at" 0 1 2$/"read_file_read_at" 0 1/'; do
+    sed "$edit" "$control" >"$work/bad-read.vvair"
+    if cmp -s "$control" "$work/bad-read.vvair"; then printf 'edit missed: %s\n' "$edit" >&2; exit 1; fi
+    if "$compiler" check "$work/bad-read.vvair" --no-library --no-store >"$work/output" 2>"$work/error"; then
+        printf 'accepted invalid read signature: %s\n' "$edit" >&2; exit 1
+    fi
+    grep -q 'E_TYPE invalid intrinsic or signature' "$work/error"
 done
 # A root grant refuses synthetic symlinks at both final and intermediate components.
 stage=in-root-link-refusal engine=none
@@ -277,7 +333,7 @@ if "$compiler" check "$work/mutant.vvair" --no-library --no-store >"$work/output
 fi
 grep -q 'E_AUTHORITY.*world_open_executable' "$work/error"
 elapsed=$(($(date +%s%N)-started))
-printf 'ok read-root regular files, containment, in-root link refusal, inode replacement, mtime, O_APPEND seek/no-follow, World.open_executable host links and checked-IR signature'
+printf 'ok read-root regular files, containment, in-root link refusal, inode replacement, mtime, length, positioned reads, replay, ceilings, O_APPEND seek/no-follow, World.open_executable host links and checked-IR signature'
 if ((confinement)); then printf ', ENOSYS anchored fallback and lexical refusals'; fi
 printf '; seconds='
 awk -v ns="$elapsed" 'BEGIN {printf "%.3f", ns/1000000000}'
