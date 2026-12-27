@@ -1,3 +1,4 @@
+use crate::heap::Order;
 use crate::dimacs::var;
 
 pub struct Trail {
@@ -37,11 +38,12 @@ impl Trail {
         self.assign(lit, None);
     }
 
-    pub fn undo(&mut self, level: usize) {
+    pub fn undo(&mut self, level: usize, order: &mut Order) {
         let start = self.limits[level];
         while self.order.len() > start {
             let lit = self.order.pop().unwrap();
             self.values[var(lit)] = 0;
+            order.restore(var(lit), lit);
         }
         self.limits.truncate(level);
         self.head = start;

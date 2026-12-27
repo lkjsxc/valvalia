@@ -1,3 +1,4 @@
+use crate::heap::Order;
 use crate::analysis::analyze;
 use crate::arena::Arena;
 use crate::dimacs::Formula;
@@ -17,23 +18,26 @@ impl Stats {
 
 pub fn solve(f: &Formula, stats: &mut Stats) -> Option<Vec<i32>> {
     let mut t = Trail::new(f.vars);
+    let mut order = Order::new(f.vars);
     let mut arena = Arena::new(f, &mut t)?;
     loop {
         if let Some(id) = arena.propagate(&mut t) {
             stats.conflicts += 1;
             if t.limits.is_empty() { return None; }
-            let cut = analyze(&arena, &t, id);
+            let cut = analyze(&arena, &t, id, &mut order);
+            order.decay();
             stats.skipped += t.limits.len() - cut.jump - 1;
-            t.undo(cut.jump);
+            t.undo(cut.jump, &mut order);
             let unit = cut.clause[0];
             let reason = arena.add(cut.clause);
             assert!(t.assign(unit, Some(reason)));
         } else {
-            let mut next = 1;
-            while next <= f.vars && t.values[next] != 0 { next += 1; }
-            if next > f.vars { return Some(t.values); }
-            stats.decisions += 1;
-            t.decide(next as i32);
+            if let Some(lit) = order.choose(&t.values) {
+                stats.decisions += 1;
+                t.decide(lit);
+            } else {
+                return Some(t.values);
+            }
         }
     }
 }
