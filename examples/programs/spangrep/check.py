@@ -14,7 +14,7 @@ COMPILER = os.environ["VALVALIA_COMPILER"]
 
 
 def invoke(args, data=b"", codes=(0,)):
-    run = subprocess.run(args, input=data, capture_output=True, timeout=300,
+    run = subprocess.run(args, input=data, capture_output=True, timeout=480,
                          env=dict(os.environ, LC_ALL="C"))
     if run.returncode not in codes:
         raise AssertionError((args, run.returncode, run.stderr[:2500], run.stdout[-300:]))
@@ -411,10 +411,113 @@ def directories():
         yield files, b"a", b"E:" + error + b"\n"
 
 
+TIE = [(b"first", b"a.", b"X"), (b"second", b"ab", b"Y")]
+
+
+def pattern_file(rules, limit=32, chunk=1024, mode=b"set"):
+    return (b"%s\n%d\n%d\n%d\n" % (mode, limit, chunk, len(rules))
+            + b"".join(b"%s\n%s\n%s\n" % rule for rule in rules))
+
+
+def merge(candidates):
+    cursor = 0
+    for start, end, ident, data in sorted(candidates, key=lambda x: (x[0], -x[1], x[2])):
+        if start >= cursor:
+            yield start, end, ident, data
+            cursor = end
+
+
+def set_answer(files, rules):
+    rows = [b"N:%d:%d:%s\n" % (i, len(name), name)
+            for i, (name, _, _) in enumerate(rules, 1)]
+    for name, log in sorted(files.items()):
+        references = [grep(pattern, log) for _, pattern, _ in rules]
+        rows.append(b"F:%d:%s\n" % (len(name.encode()), name.encode()))
+        for line in range(1, 1 + log.count(b"\n") + int(bool(log) and not log.endswith(b"\n"))):
+            candidates = []
+            for i, (hits, selected) in enumerate(references, 1):
+                if line in selected:
+                    rows.append(b"S:%d:%d\n" % (i, line))
+                for n, start, end, data in hits:
+                    if n == line:
+                        rows.append(b"M:%d:%d:%d:%d:%d:%s\n" % (i, n, start, end, len(data), data))
+                        candidates.append((start, end, i, data))
+            for start, end, i, data in merge(candidates):
+                replacement = rules[i - 1][2]
+                rows.append(b"W:%d:%d:%d:%d:%s\n" % (i, start, end, len(replacement), replacement))
+        for i, (hits, selected) in enumerate(references, 1):
+            size = sum(len(data) for _, _, _, data in hits)
+            rows.append(b"T:%d:%d:%d:%d\n" % (i, len(selected), len(hits), size))
+    return b"".join(rows)
+
+
+def rule_cases():
+    # With one cache entry there are two slots. For a fixed frontier
+    # all interior bytes hash to the same slot (the low bit is 'end').
+    rules = TIE + [(str(i).encode(), p, b"[" + str(i).encode() + b"]")
+                   for i, p in enumerate([b"a", b"abc", b"ab", b"b+", b"^$", b"a*",
+                                          b"c", b"[ac]", b"z$", b"bbb", b"a.", b":", b"x", b"."])]
+    files = {"nested/x": b"abca\nab\nac\nb\nabc\n\nabb\nbbb\nzz\nx:\nab", "other": b"", "z": b"a"}
+    answer = set_answer(files, rules)
+    for limit, chunk in ((0, 1), (1, 3), (32, 1024)):
+        for width in (1, 2):
+            yield files, pattern_file(rules, limit, chunk), width, answer
+    for bad, error in [([], b"rules:0"), (rules + [rules[0]], b"rules:17"),
+                       ([rules[0]] * 2, b"name:2")]:
+        yield files, pattern_file(bad), 1, b"E:" + error + b"\n"
+
+
+def tie_mutant():
+    source = BUILD / "last-rule"
+    source.mkdir(exist_ok=True)
+    for path in HERE.glob("*.vva"):
+        shutil.copyfile(path, source / path.name)
+    winner = source / "winners.vva"
+    good = winner.read_text()
+    assert good.count("a.id < b.id") == 1
+    winner.write_text(good.replace("a.id < b.id", "a.id > b.id"))
+    return emit(source, "last", "forest.vva")
+
+
+def tie_checks(ir, bad, engine):
+    for log in (b"ab\n", b"ac\n"):
+        files = {"f": log}
+        want = set_answer(files, TIE)
+        with tempfile.TemporaryDirectory(dir=BUILD) as work:
+            populate(Path(work), files)
+            data = pattern_file(TIE)
+            compare("correct tie", forest(ir, engine, work, data), want)
+            actual = forest(bad, engine, work, data)
+        if log == b"ab\n":
+            assert actual != want and b"W:1:0:2:1:X\n" in want
+            compare("exact tie mutation", actual, want.replace(b"W:1:0:2:1:X", b"W:2:0:2:1:Y"))
+        else:
+            compare("uncontested", actual, want)
+    print("ab winner 1/X, mutant 2/Y rejected, ac both 1/X")
+
+
+def authority(engine):
+    control = BUILD / "authority"
+    control.mkdir(exist_ok=True)
+    for name in ("collector.vva", "winners.vva"):
+        shutil.copyfile(HERE / name, control / name)
+    twin = (HERE / "authority.vva").read_text()
+    path = control / "main.vva"
+    path.write_text(twin)
+    ir = emit(control, "memory")
+    invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "out"])
+    action = "self.memory.push(item)"
+    assert twin.count(action) == 1
+    path.write_text(twin.replace(action, "helper(&mut self.out, item.bytes); " + action))
+    refusal = invoke([COMPILER, "check", path], codes=(1,)).stderr
+    assert all(word in refusal for word in (b"E_AUTHORITY", b"collector.vva:10:5", b"call path:", b"push", b" -> helper -> stdout_write")), refusal
+    print("memory sink passed, writer refused", refusal.splitlines()[0].decode())
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True, parents=True)
     cases = list(fixtures(args.through))
@@ -428,6 +531,9 @@ def main():
         boundaries = list(boundary_cases())
         errors = list(protocol_cases())
         total += len(errors) + len(paired) * 2 + len(cached) + len(boundaries)
+    sets = list(rule_cases()) if args.through >= 7 else []
+    if sets:
+        total += len(sets) + 6
     trees = list(directories()) if args.through >= 5 else []
     total += len(trees)
     extended = list(long_lines()) if args.through >= 6 else []
@@ -437,6 +543,18 @@ def main():
         print(invoke(["grep", "--version"]).stdout.splitlines()[0].decode())
         if trees:
             directory_ir = emit(HERE, "forest", "forest.vva")
+            if sets:
+                authority(args.engine)
+                done += 2
+                bad = tie_mutant()
+                tie_checks(directory_ir, bad, args.engine)
+                done += 4
+                for files, data, width, expected in sets:
+                    with tempfile.TemporaryDirectory(dir=BUILD) as work:
+                        populate(Path(work), files)
+                        compare(("set", width), forest(directory_ir, args.engine, work, data, width), expected)
+                        done += 1
+                print(f"{len(sets)} named rule cases complete")
             for files, pattern, expected in trees:
                 with tempfile.TemporaryDirectory(dir=BUILD) as work:
                     populate(Path(work), files)

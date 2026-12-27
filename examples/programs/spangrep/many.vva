@@ -1,0 +1,104 @@
+use crate::collector::{self, Record};
+use crate::diagnostics::Fault;
+use crate::lines::{self, Line};
+use crate::matching::{self, Hits};
+use crate::rules::{Plan, Rule};
+use crate::slices;
+use crate::snapshot::Source;
+use crate::winners::{self, Memory};
+
+struct Column<'a> {
+    rows: Vec<Hits<'a>>,
+}
+
+struct Total {
+    selected: usize,
+    matches: usize,
+    bytes: usize,
+}
+
+#[authority()]
+fn scan<'a>(rules: &[Rule], block: &'a [Line], limit: usize) -> Vec<Column<'a>> {
+    let mut columns = Vec::new();
+    for rule in rules {
+        let mut search = matching::begin(&rule.machine, limit);
+        let mut rows = Vec::new();
+        for line in block {
+            rows.push(search.find(&line.text));
+        }
+        columns.push(Column { rows });
+    }
+    columns
+}
+
+fn explain(out: &mut Stdout, line: &Line, id: usize, hits: &Hits, total: &mut Total) -> Memory {
+    if hits.selected {
+        total.selected += 1;
+        out.write(format!("S:{}:{}\n", id, line.number).as_bytes());
+    }
+    total.matches += hits.spans.len();
+    // Accumulate only bytes actually delivered to the sink.
+    let mut records = Vec::new();
+    for hit in &hits.spans {
+        let at = line.base + hit.start;
+        let n = hit.bytes.len();
+        out.write(format!("M:{}:{}:{}:{}:{}:", id, line.number, at, at + n, n).as_bytes());
+        out.write(hit.bytes);
+        out.write(b"\n");
+        records.push(Record { id, start: at, bytes: hit.bytes });
+    }
+    let mut memory = Memory { spans: Vec::new() };
+    total.bytes += collector::collect(&records, &mut memory);
+    memory
+}
+
+fn join(out: &mut Stdout, plan: &Plan, block: &[Line], totals: &mut [Total]) {
+    let rules = &plan.rules;
+    let split = (rules.len() + 1) / 2;
+    let (left, right) = par {
+        scan(&rules[..split], block, plan.limit),
+        scan(&rules[split..], block, plan.limit)
+    };
+    for i in 0..block.len() {
+        let mut lists = Vec::new();
+        let mut id = 1;
+        for column in left.iter().chain(right.iter()) {
+            lists.push(explain(out, &block[i], id, &column.rows[i], &mut totals[id - 1]));
+            id += 1;
+        }
+        for hit in winners::choose(&lists) {
+            let bytes = &rules[hit.id - 1].replacement;
+            out.write(format!("W:{}:{}:{}:{}:", hit.id, hit.start, hit.end, bytes.len()).as_bytes());
+            out.write(bytes);
+            out.write(b"\n");
+        }
+    }
+}
+
+pub fn search(out: &mut Stdout, plan: &Plan, file: &Source) -> Result<(), Fault> {
+    let mut totals = Vec::new();
+    for _ in &plan.rules {
+        totals.push(Total { selected: 0, matches: 0, bytes: 0 });
+    }
+    let mut input = slices::cursor(&file.bytes);
+    let mut lines = lines::with_chunk(plan.chunk);
+    let mut block = Vec::new();
+    loop {
+        while block.len() < 8 {
+            match lines.read(&mut input)? {
+                Some(line) => block.push(line),
+                None => break,
+            }
+        }
+        if block.is_empty() {
+            break;
+        }
+        join(out, plan, &block, &mut totals);
+        block.clear();
+    }
+    for i in 0..totals.len() {
+        let t = &totals[i];
+        out.write(format!("T:{}:{}:{}:{}\n", i + 1, t.selected, t.matches, t.bytes).as_bytes());
+    }
+    Ok(())
+}

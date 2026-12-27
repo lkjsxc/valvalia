@@ -2,6 +2,10 @@ mod analysis;
 mod cache;
 mod classes;
 mod cursor;
+mod collector;
+mod rules;
+mod many;
+mod winners;
 mod diagnostics;
 mod future;
 mod grammar;
@@ -18,14 +22,17 @@ mod syntax;
 use diagnostics::{Fault, fault};
 use stream::Stream;
 
+fn header(out: &mut Stdout, file: &snapshot::Source) {
+    out.write(format!("F:{}:", file.name.len()).as_bytes());
+    out.write(&file.name);
+    out.write(b"\n");
+}
+
 fn search(out: &mut Stdout, file: &snapshot::Source, machine: &graph::Machine) -> Result<(), Fault> {
     let mut input = slices::cursor(&file.bytes);
     let mut lines = lines::begin();
     let mut search = matching::begin(machine, cache::NORMAL);
     let mut count = 0;
-    out.write(format!("F:{}:", file.name.len()).as_bytes());
-    out.write(&file.name);
-    out.write(b"\n");
     while let Some(line) = lines.read(&mut input)? {
         let hits = search.find(&line.text);
         if hits.selected {
@@ -46,12 +53,23 @@ fn search(out: &mut Stdout, file: &snapshot::Source, machine: &graph::Machine) -
 
 fn run(root: &mut ReadDirectory, src: &mut Stream, out: &mut Stdout) -> Result<(), Fault> {
     let mode = cursor::field(src, 16)?;
+    if &mode[..] == b"set" {
+        let plan = rules::read(src)?;
+        let held = snapshot::hold(root)?;
+        rules::names(out, &plan);
+        for file in &held.files {
+            header(out, file);
+            many::search(out, &plan, file)?;
+        }
+        return Ok(());
+    }
     if &mode[..] != b"tree" {
         return Err(fault("mode", 0));
     }
     let machine = graph::compile(&cursor::pattern(src)?)?;
     let held = snapshot::hold(root)?;
     for file in &held.files {
+        header(out, file);
         search(out, file, &machine)?;
     }
     Ok(())

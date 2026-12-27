@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 6
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 7
 done
 ```
 
@@ -183,3 +183,33 @@ before allocation. Forward search alone can take quadratic time.
 The stdin operation "tune" takes the same fields as stats, followed by two
 decimal lines for chunk width (1 through 16384) and reverse byte budget
 (0 through 9999999999). Zero disables indexing. Its output follows stats.
+
+## Ordered pattern files
+
+Run the [sample declarations](rules.txt) over the example tree.
+
+```sh
+p=examples/programs/spangrep
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/forest.vva" --engine native --grant root="$p/sample" --grant input --grant out --grant threads=2 <"$p/rules.txt"
+```
+
+Use an LF-terminated field for each item. Send `set`, cache size per
+expression (0–128), chunk width, expression count (1–16), then triples
+of unique name (1–32 bytes), pattern and literal replacement (0–256 bytes).
+All declarations compile before any output. A repeated pattern with another
+name has its own cache. IDs start at 1 in declaration order.
+
+- `N:id:length:name` precedes the files. Each F record starts a file.
+- In line then ID order, `S:id:line` signals selection. Every nonempty hit
+  follows as `M:id:line:start:end:length:bytes`.
+- Each line ends with zero or more `W:id:start:end:length:replacement`
+  records in snapshot order. Merge the independent nonoverlapping grep
+  streams by earliest start, greatest end, then lowest ID. Discard hits
+  overlapping a winner. No zero-width edit is produced.
+- `T:id:selected-lines:matches:matched-bytes` ends each file for each ID.
+
+Two concrete calls divide the expressions over a frozen eight-line block.
+The generic [collector](collector.vva) sends borrowed records to an
+in-memory sink after the join. Stage 7 also checks the [writer twin](authority.vva)
+and reverses only the ID tie in scratch. Widths 1 and 2 test deterministic
+results. A Threads grant permits scheduling and gives no evidence of overlap.
