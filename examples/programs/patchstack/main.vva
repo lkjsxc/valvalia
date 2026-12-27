@@ -153,7 +153,7 @@ fn serve(cache: &mut Option<Cache>, source: &mut ReadDirectory, store: &mut Dire
     if parts::command(&words[0]) {
         return parts::run(&guard, store, &mut history, &words, &request[pos..]);
     }
-    if words[0] == "stage" {
+    if words[0] == "stage" || words[0] == "stage-git" {
         return groups::stage(&history, source, &words, &request[pos..]);
     }
     if words.len() == 1 && words[0] == "receive" {

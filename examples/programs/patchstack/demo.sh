@@ -81,3 +81,6 @@ run_stack imported < "$work/step" | grep -qx 'written 8'
 printf 'series review 1 selected 2 6\n' | run_stack imported | grep -qx 'complete 2 8'
 printf 'export 8\n' | run_stack imported > "$work/reviewed"
 printf 'export 6\n' | run_stack imported | cmp - "$work/reviewed"
+printf 'stage-git 6 1 directory\na\n' | run_stack imported > "$work/one.diff"
+printf 'unified 6 0 a\n' | run_stack imported | cmp - "$work/one.diff"
+grep -qx 'diff --git a/a b/a' "$work/one.diff"

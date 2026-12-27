@@ -18,8 +18,8 @@ checks the index and replays an ordered series onto a fresh branch.
 
 ```sh
 nice -n 19 ionice -c 3 sh examples/programs/patchstack/demo.sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 26
-nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 26
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py interpreter --through 27
+nice -n 19 ionice -c 3 python3 -B examples/programs/patchstack/check.py native --through 27
 ```
 
 The demo uses the native engine by default. Set `ENGINE=interpreter` for
@@ -342,7 +342,7 @@ a functioning filesystem. They make no prediction about power loss.
   history only after comparing metadata and every referenced body under
   lock. Mutations evict it. Heap needs include temporary
   copies, decoded changes and output. A smaller host budget can trap.
-- [check.py](check.py) runs cumulative stages 1–26 by reopening per frame and racing separate processes using
+- [check.py](check.py) runs cumulative stages 1–27 by reopening per frame and racing separate processes using
   IR cached under `target/` by compiler and source contents. It checks
   Python snapshots, receipts, inverse coordinates, exact archives, bad
   bundles and simulated interrupted publication. It changes the old-byte
@@ -534,3 +534,14 @@ complete tree archives. Declared renames precede ordinary differences on
 the remaining paths. This read-only operation checks the entire forward
 and reverse results. Use ordinary remove and create records for a move
 that also changes content.
+
+### Export a selection without a commit (27)
+
+Use "stage-git REV COUNT directory" or "stage-git REV COUNT bundle OTHER"
+with the same path list and source data as stage. The result is one
+raw Git patch. The usual selection checks still cover the entire
+remainder. Only selected changes must fit the text subset. The program
+reparses the patch against REV and compares the result to the staged
+tree before returning it. No action is recorded. The
+[fixture](fixtures/selected.diff) omits a binary edit and an unrelated
+text edit while removing a tracked empty file.

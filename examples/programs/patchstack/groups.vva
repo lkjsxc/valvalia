@@ -18,7 +18,7 @@ fn frame(out: &mut Vec<u8>, tag: &str, edits: &[Edit]) {
     out.extend_from_slice(&bytes);
 }
 
-fn preview<S: ChangeSource<Edit = Edit>>(base: &Table, source: &S, paths: &[String])
+fn preview<S: ChangeSource<Edit = Edit>>(base: &Table, source: &S, paths: &[String], git: bool)
     -> Result<Vec<u8>, Fault> {
     let old = base.rows();
     let target = source.rows();
@@ -38,6 +38,13 @@ fn preview<S: ChangeSource<Edit = Edit>>(base: &Table, source: &S, paths: &[Stri
     let undo = inverse::checked(old, &staged, &selected)?;
     let finished = validate::apply(&staged.files, &rest)?;
     if !objects::same(&finished.files, target) { return Err(at("remainder", 0)); }
+    if git {
+        let bytes = crate::patchset::render(old, &staged.files)?;
+        let parsed = crate::patchset::parse(old, &bytes)?;
+        let applied = validate::apply(old, &parsed)?;
+        if !objects::same(&applied.files, &staged.files) { return Err(at("patchset", 0)); }
+        return Ok(bytes);
+    }
     let mut out = Vec::new();
     frame(&mut out, "patch", &selected);
     frame(&mut out, "inverse", &undo);
@@ -49,6 +56,7 @@ fn preview<S: ChangeSource<Edit = Edit>>(base: &Table, source: &S, paths: &[Stri
 pub fn stage(history: &History, directory: &mut ReadDirectory, head: &[String], body: &[u8])
     -> Result<Vec<u8>, Fault> {
     if head.len() != 4 && head.len() != 5 { return Err(at("stage", 0)); }
+    let git = head[0] == "stage-git";
     let id = wire::number(&head[1], history.revisions.len() - 1, 0)?;
     let base = Table { files: &history.revisions[id].files };
     let count = wire::number(&head[2], 64, 0)?;
@@ -64,13 +72,13 @@ pub fn stage(history: &History, directory: &mut ReadDirectory, head: &[String], 
     }
     if head[3] == "directory" && head.len() == 4 {
         if pos != body.len() { return Err(at("tail", pos)); }
-        return preview(&base, &scan::scan(directory)?, &paths);
+        return preview(&base, &scan::scan(directory)?, &paths, git);
     }
     if head[3] == "bundle" && head.len() == 5 {
         let remote = exchange::accept(&body[pos..])?;
         let rev = wire::number(&head[4], remote.revisions.len() - 1, 0)?;
         let source = Table { files: &remote.revisions[rev].files };
-        return preview(&base, &source, &paths);
+        return preview(&base, &source, &paths, git);
     }
     Err(at("stage", 0))
 }

@@ -1850,11 +1850,48 @@ class Test:
         self.expect(b"export 2\n", archive(new))
         self.expect(b"export 3\n", archive(old))
 
+    def stage27(self):
+        from git_fixture import git
+        base = {"a": b"old\n", "gone": b"", "raw": b"\0", "other": b"local"}
+        selected = {"a": b"new", "d/n": b"text\n", "raw": b"\0", "other": b"local"}
+        work = selected | {"raw": b"\0\x01", "other": b"remote"}
+        bundle = Oracle(self, work).bundle()
+        model = Oracle(self, base)
+        (self.source / "gone").unlink()
+        for name, body in work.items():
+            path = self.source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body)
+        before = walk(self.store)
+        diff = (HERE / "fixtures" / "selected.diff").read_bytes()
+        self.expect(b"stage-git 0 3 directory\nd/n\na\ngone\n", diff)
+        self.expect(b"stage-git 0 3 bundle 0\ngone\na\nd/n\n" + bundle, diff)
+        self.expect(b"stage-git 0 2 directory\na\nraw\n", b"error binary 0\n")
+        self.expect(b"stage-git 0 2 bundle 0\nraw\na\n" + bundle, b"error binary 0\n")
+        assert walk(self.store) == before and walk(self.source) == work
+        repo = self.root / "selection"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        for name, body in base.items():
+            (repo / name).write_bytes(body)
+        git(repo, "add", "-A")
+        git(repo, "apply", "--cached", "--check", "-", data=diff)
+        git(repo, "apply", "--cached", "-", data=diff)
+        names = git(repo, "ls-files", "-z").decode().split("\0")[:-1]
+        assert {p: git(repo, "show", ":" + p) for p in names} == selected
+        self.count += 1
+        edits = (record("splice", "a", b"old\n", b"new") + record("remove", "gone") +
+                 record("create", "d/n", new=b"text\n"))
+        model.derived("selected", "main", b"apply-set main 0 selected\n" + diff, selected, edits)
+        self.expect(b"export 1\n", archive(selected))
+        model.reopened()
+        assert walk(self.source) == work
+
 
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=["interpreter", "native"])
-    cli.add_argument("--through", type=int, choices=range(1, 27), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 28), required=True)
     args = cli.parse_args()
     def deadline(*_):
         raise TimeoutError("request deadline exceeded")
