@@ -10,7 +10,7 @@ pub enum Node {
     Pair(usize, usize),
     Either(usize, usize),
     Group(usize, usize),
-    Repeat(usize, usize, Option<usize>),
+    Repeat(usize, usize, Option<usize>, bool),
 }
 
 pub struct Class {

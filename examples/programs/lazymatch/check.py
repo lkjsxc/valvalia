@@ -60,6 +60,18 @@ def cases(stage):
             yield ["long", p, t], span(longest(p, t))
 
 
+    if stage >= 3:
+        for p, t in SPANS + [
+            ("(a+?)(a*)", "baaaa"), ("(a{1,3}?)(a)", "aaaa"),
+            ("((ab)+)(c)?", "zabab"), ("(a??)(a)", "aa"),
+            ("(x)|(ab)", "cab"), ("(.*?)(x)", "yyxzzx"),
+            ("(a)?(b*)", ""), ("((a)|(b))+", "ba"),
+        ]:
+            m = re.search(p, t)
+            groups = [m[0], *m.groups()] if m else []
+            yield ["groups", p, t], span(m) + "".join("|" + ("~" if x is None else x) for x in groups)
+
+
 def run(engine, stage):
     rows = list(cases(stage))
     cmd = [os.environ["VALVALIA_COMPILER"], "run", str(HERE / "main.vva"),

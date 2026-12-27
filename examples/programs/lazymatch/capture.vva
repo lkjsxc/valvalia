@@ -1,0 +1,77 @@
+//! An ordered frontier. Branches fork registers, never the input.
+use crate::nfa::{Program, Op};
+
+struct Thread {
+    pc: usize,
+    slots: Vec<usize>,
+}
+
+pub struct Groups<'t> {
+    pub start: usize,
+    pub end: usize,
+    pub fields: Vec<Option<&'t [u8]>>,
+}
+
+fn views<'t>(text: &'t [u8], slots: &[usize]) -> Groups<'t> {
+    let mut fields = Vec::new();
+    for pair in slots.chunks_exact(2) {
+        fields.push(if pair[1] > text.len() {
+            None
+        } else {
+            Some(&text[pair[0]..pair[1]])
+        });
+    }
+    Groups { start: slots[0], end: slots[1], fields }
+}
+
+pub fn captures<'t>(p: &Program, text: &'t [u8], from: usize) -> Option<Groups<'t>> {
+    let mut seeds: Vec<Thread> = Vec::new();
+    let mut stack: Vec<Thread> = Vec::new();
+    let mut seen = vec![0; p.ops.len()];
+    let mut best = None;
+    for pos in from..=text.len() {
+        if best.is_none() {
+            let mut slots = vec![text.len() + 1; 2 * (p.tree.groups + 1)];
+            slots[0] = pos;
+            stack.push(Thread { pc: p.start, slots });
+        }
+        while let Some(seed) = seeds.pop() { stack.push(seed); }
+        while let Some(mut path) = stack.pop() {
+            let pc = path.pc;
+            if seen[pc] == pos + 1 { continue; }
+            seen[pc] = pos + 1;
+            match p.ops[pc] {
+                Op::Accept => {
+                    path.slots[1] = pos;
+                    best = Some(views(text, &path.slots));
+                    stack.clear();
+                    break;
+                }
+                Op::Assert(start, dest) => {
+                    if if start { pos == 0 } else { pos == text.len() } {
+                        path.pc = dest;
+                        stack.push(path);
+                    }
+                }
+                Op::Byte(node, dest) => {
+                    if pos < text.len() && p.accepts(node, text[pos]) {
+                        path.pc = dest;
+                        seeds.push(path);
+                    }
+                }
+                Op::Split(a, b) => {
+                    stack.push(Thread { pc: b, slots: path.slots.clone() });
+                    path.pc = a;
+                    stack.push(path);
+                }
+                Op::Save(slot, dest) => {
+                    path.slots[slot] = pos;
+                    path.pc = dest;
+                    stack.push(path);
+                }
+            }
+        }
+        if seeds.is_empty() && best.is_some() { break; }
+    }
+    best
+}

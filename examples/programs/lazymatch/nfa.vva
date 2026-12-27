@@ -51,17 +51,17 @@ impl Program {
                 let inner = self.emit(body, end);
                 self.push(Op::Save(2 * i, inner))
             }
-            Node::Repeat(body, lo, hi) => {
+            Node::Repeat(body, lo, hi, lazy) => {
                 let mut tail = next;
                 if let Some(limit) = hi {
                     for _ in lo..limit {
                         let inner = self.emit(body, tail);
-                        tail = self.push(Op::Split(inner, tail));
+                        tail = self.push(branch(inner, tail, lazy));
                     }
                 } else {
                     let loop_id = self.push(Op::Accept);
                     let inner = self.emit(body, loop_id);
-                    self.ops[loop_id] = Op::Split(inner, next);
+                    self.ops[loop_id] = branch(inner, next, lazy);
                     tail = loop_id;
                 }
                 for _ in 0..lo { tail = self.emit(body, tail); }
@@ -79,4 +79,8 @@ impl Program {
             _ => false,
         }
     }
+}
+
+fn branch(body: usize, exit: usize, lazy: bool) -> Op {
+    if lazy { Op::Split(exit, body) } else { Op::Split(body, exit) }
 }

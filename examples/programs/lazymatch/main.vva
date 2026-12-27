@@ -1,3 +1,4 @@
+mod capture;
 mod syntax;
 mod parser;
 mod nfa;
@@ -9,6 +10,21 @@ fn execute(mode: &[u8], pattern: &[u8], text: &[u8]) -> String {
         Err(e) => return format!("error {} {}", e.at, e.reason),
     };
     let program = nfa::compile(tree);
+    if mode == b"groups" {
+        if let Some(g) = capture::captures(&program, text, 0) {
+            let mut result = format!("{}-{}", g.start, g.end);
+            for field in &g.fields {
+                result.push('|');
+                if let Some(bytes) = field {
+                    result.push_str(std::str::from_utf8(bytes).unwrap());
+                } else {
+                    result.push('~');
+                }
+            }
+            return result;
+        }
+        return "-".to_string();
+    }
     if mode == b"span" || mode == b"long" {
         return match simulation::search(&program, text, 0, mode == b"long") {
             Some((a, b)) => format!("{}-{}", a, b),
