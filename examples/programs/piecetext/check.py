@@ -656,7 +656,7 @@ class Suite:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, required=True, choices=range(1, 7))
+    parser.add_argument("--through", type=int, required=True, choices=range(1, 8))
     args = parser.parse_args()
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK) as temp:
@@ -692,6 +692,8 @@ def main():
             assert "main.vva:12:16: E_BRAND foreign arena handle" in diagnostic, diagnostic
             print(args.engine, diagnostic.splitlines()[0])
             family.documents(suite, Tree)
+        if args.through >= 7:
+            family.notifications(suite, Tree)
         print(f"PASS {args.engine} through {args.through}: {suite.runs} sessions, {suite.rows} replies, complete 1..{args.through}")
 
 

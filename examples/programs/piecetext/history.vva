@@ -49,7 +49,7 @@ impl History {
         &self.roots[self.node().root]
     }
 
-    fn commit(&mut self, root: usize, marks: Vec<Selection>) {
+    pub fn commit(&mut self, root: usize, marks: Vec<Selection>) {
         let parent = self.current;
         self.current = self.nodes.len();
         let handle = self.arena.insert(Node { parent, root, marks });

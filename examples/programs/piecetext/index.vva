@@ -120,7 +120,17 @@ impl Builder {
 
     pub fn append(&mut self, store: &Store, span: Span) {
         if span.start == span.end { return; }
-        let metrics = breaks::scan(store.lend(span));
+        // Repeated replacement strings and identical neighboring file
+        // chunks have the same relative score. Confirm all bytes first.
+        let bytes = store.lend(span);
+        if bytes.len() >= 64 && !self.tail.is_empty() {
+            let last = self.tail[self.tail.len() - 1];
+            if last.metrics.bytes == bytes.len() && store.lend(last.span) == bytes {
+                self.push(Piece { span, metrics: last.metrics });
+                return;
+            }
+        }
+        let metrics = breaks::scan(bytes);
         self.push(Piece { span, metrics });
     }
 

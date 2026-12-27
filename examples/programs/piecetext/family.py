@@ -103,3 +103,115 @@ def documents(suite, tree):
         (root / "d").write_bytes(b"y")
         suite.run(root, dest, b"workspace 1\nopen a\nopen b\nopen c\nopen d\ndo 2 0 edit 0 0 x61\ndo 2 0 pos 65536\n",
                   ["ok 1", "ok 2", "ok 3", "err open aggregate 196609", "err do aggregate 65537", "ok 0 65536"])
+
+
+def ranged(a, b, text, line=0):
+    return {"range": {"start": {"line": line, "character": a},
+                      "end": {"line": line, "character": b}}, "text": text}
+
+
+def frame(version, changes, name="a", ascii_only=True):
+    import json
+    doc = {"uri": "file:///" + name, "version": version}
+    obj = {"jsonrpc": "2.0", "method": "textDocument/didChange",
+           "params": {"textDocument": doc, "contentChanges": changes}}
+    body = json.dumps(obj, ensure_ascii=ascii_only, separators=(",", ":")).encode()
+    return f"Content-Length: {len(body)}\r\n\r\n".encode() + body
+
+
+def notify(f, version, changes, split=1, name=None, plain=False):
+    from check import positions
+    data = frame(version, changes, ascii_only=not plain)
+    if name:
+        f.files[name] = data.decode()
+        command = f"receive {f.key(1)} {name}"
+    else:
+        command = f"notify {f.key(1)} x{data[:split].hex()} x{data[split:].hex()}"
+    d = f.docs[1]
+    parent = d.current
+    for item in changes:
+        start, end = 0, len(d.text.encode())
+        if "range" in item:
+            inverse = {pos: off for off, pos in positions(d.text).items()}
+
+            def lookup(field):
+                point = item["range"][field]
+                return inverse[point["line"], point["character"]]
+
+            start, end = lookup("start"), lookup("end")
+        d.batch([(start, end, item["text"])])
+        d.nodes.pop()
+        d.current = parent
+    d.commit()
+    f.version[1] = version
+    f.check(command, len(d.text.encode()))
+
+
+def notifications(suite, tree):
+    import shutil
+    from check import HERE, emit
+    f = Family(tree, {"a": "abc"})
+    f.open("a")
+    d = f.docs[1]
+    d.mark("point", 0, "L", 2, "R")
+    f.update(1)
+    notify(f, 5, [{"text": '😀"\r\n\\\t\0é'}, ranged(1, 2, "界", 1)], name="wire")
+    bad = frame(6, [ranged(0, 0, "X"), ranged(2, 3, "Y")])
+    f.check("notify 1 5 x" + bad.hex(), "notify position 2", True)
+    f.check("do 1 5 storage", "15 0 3 2 3")
+    f.check("receive 1 5 wire", "receive version 5", True)
+    f.check("notify 1 4 x00", "notify version 4", True)
+    short = len(bad.split(b"\r\n\r\n")[1]) - 1
+    f.check("notify 1 5 x" + bad[:-1].hex(), f"notify frame {short}", True)
+    f.check("notify 1 5 x" + frame(6, [{"text": ""}], name="b").hex(), "notify uri 1", True)
+    f.check("notify 1 5 x" + b"Content-Length: 2\r\n\r\n{}".hex(), "notify json 1", True)
+    f.check("notify 1 5 x" + b"Content-Length: 65537\r\n\r\n".hex(), "notify frame 25", True)
+    d.travel()
+    f.update(1)
+    d.travel(2)
+    f.update(1)
+    # Every short header split, plus a split inside the raw UTF-8 scalar.
+    body = [{"text": "a😀"}]
+    for split in range(frame(10, body).index(b"\r\n\r\n") + 5):
+        notify(f, 10 + split, body, split=split)
+    split = frame(100, body, ascii_only=False).index("😀".encode()) + 2
+    notify(f, 100, body, split=split, plain=True)
+    # Force every boundary of a short frame with one-byte fragments.
+    wire = frame(101, body, ascii_only=False)
+    notify(f, 101, body, plain=True)
+    f.commands[-2] = "notify 1 100 " + " ".join(f"x{b:02x}" for b in wire)
+    f.run(suite)
+
+    folder = suite.root / "frozen"
+    folder.mkdir()
+    for file in HERE.glob("*.vva"):
+        shutil.copy(file, folder)
+    path = folder / "change.vva"
+    text = path.read_text()
+    original = "apply(doc, event.changes)?;"
+    assert text.count(original) == 1
+    path.write_text(text.replace(original, """let mut frozen = Vec::new();
+        for change in event.changes {
+            frozen.push(resolve(doc.history.text(), &doc.store, change)?);
+        }
+        doc.history.transaction(&mut doc.store, frozen)?;"""))
+    mutant = emit(folder)
+    for control in [True, False]:
+        f = Family(tree, {"a": "abc"})
+        f.open("a")
+        changes = [ranged(1, 2, "Y")]
+        if not control:
+            changes.insert(0, ranged(0, 0, "X"))
+        notify(f, 1, changes)
+        assert f.docs[1].text == ("aYc" if control else "XYbc")
+        f.run(suite)
+        if control:
+            f.run(suite, ir=mutant)
+        else:
+            try:
+                f.run(suite, ir=mutant)
+            except AssertionError as exc:
+                assert exc.args == ((3, b"family", "ok 1 1 1 0,0 - x58596263", "ok 1 1 1 0,0 - x58615963"),), exc
+                print(suite.engine, "single aYc both, successive XYbc, frozen XaYc", exc)
+            else:
+                raise AssertionError("frozen ranges survived")

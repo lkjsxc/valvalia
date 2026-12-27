@@ -164,3 +164,23 @@ document ID and exact version. IDs increase from 1 even after close.
   two ranges into a third document. Use three distinct documents. The two
   copies are host-free parallel arms. The width permits scheduling and
   makes no promise of overlap. Stage 6 tests both widths and arena brands.
+
+## Editor notifications
+
+`receive KEY basename` reads a complete LSP frame under the source grant.
+`notify KEY xHEX [xHEX ...]` feeds the identical decoder arbitrary byte fragments.
+Send a single `Content-Length: N` header ending with CRLF CRLF (64 header bytes,
+65536 body bytes maximum). Count UTF-8 bytes. No trailing bytes are allowed.
+
+This JSON subset uses the following field order, standard escapes including
+surrogate pairs, JSON whitespace and unsigned decimal numbers up to 2147483647.
+
+```json
+{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///a","version":1},"contentChanges":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"text":"X"},{"text":"full replacement"}]}}
+```
+
+Use the literal file URI prefix above followed by the open basename. Version
+must increase. Supply 1–64 changes. A missing range replaces the entire buffer.
+Each UTF-16 range sees all earlier replacements in this notification. Publication
+creates one undo step. Invalid changes roll back text, selections and insertions.
+Stage 7 checks fragmented frames, rollback and a frozen-range mutant.

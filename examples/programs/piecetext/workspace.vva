@@ -163,6 +163,8 @@ impl Space {
                 self.docs.remove(i);
                 Ok(w[1].to_string())
             }
+            "notify" if n >= 4 => crate::change::notify(&mut self.docs[i], w),
+            "receive" if n == 4 => crate::change::receive(&mut self.docs[i], source, w[3]),
             "snap" if n == 3 => self.docs[i].snapshot(),
             "do" if n >= 4 => self.docs[i].run(dest, &w[3..]),
             "copy" if n == 9 => self.copy(i, w),
