@@ -1,0 +1,8 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0502"}
+pub fn probe() -> usize {
+    let mut text = String::from("word");
+    let rows: Result<Vec<&str>, u8> = [Ok(text.as_str())].into_iter().collect();
+    text.push('!');
+    rows.unwrap()[0].len()
+}

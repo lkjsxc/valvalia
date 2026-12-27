@@ -2207,11 +2207,12 @@ impl<A: NumericInput<f64>> Product<A> for f64 {
 }
 
 // The first None or Err ends the items, and the source is not read past it.
-// What came before it has been added by then, so an overflow there still traps.
+// Sum, Product and FromIterator each pull as many values as they need.
+// Self::Item also identifies the origin of a view through a borrowed iterator.
 struct Present<'a, I> { values: I, ended: &'a mut bool }
 impl<'a, A, I: Iterator<Item = Option<A>>> Iterator for Present<'a, I> {
     type Item = A;
-    fn next(&mut self) -> Option<A> {
+    fn next(&mut self) -> Option<Self::Item> {
         if *self.ended { return Option::None; }
         match self.values.next() {
             Option::Some(Option::Some(value)) => Option::Some(value),
@@ -2219,17 +2220,23 @@ impl<'a, A, I: Iterator<Item = Option<A>>> Iterator for Present<'a, I> {
             Option::None => Option::None,
         }
     }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if *self.ended { exact(0) } else { at_most(&self.values) }
+    }
 }
 struct Successful<'a, I, E> { values: I, error: &'a mut Option<E> }
 impl<'a, A, E, I: Iterator<Item = Result<A, E>>> Iterator for Successful<'a, I, E> {
     type Item = A;
-    fn next(&mut self) -> Option<A> {
+    fn next(&mut self) -> Option<Self::Item> {
         if self.error.is_some() { return Option::None; }
         match self.values.next() {
             Option::Some(Result::Ok(value)) => Option::Some(value),
             Option::Some(Result::Err(error)) => { *self.error = Option::Some(error); Option::None }
             Option::None => Option::None,
         }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if self.error.is_some() { exact(0) } else { at_most(&self.values) }
     }
 }
 impl<A, V: Sum<A>> Sum<Option<A>> for Option<V> {
@@ -2338,31 +2345,42 @@ impl<T: TextPiece> Extend<T> for String {
     }
 }
 
-// The first None or Err is the result, and the source is not read past it.
-// The result may hold views from the items, so they are read before it is built.
+// Let the destination pull its own prefix. An error in the unread tail
+// belongs to the caller when collecting through by_ref().
 impl<A, V: FromIterator<A>> FromIterator<Option<A>> for Option<V> {
     fn from_iter<I: IntoIterator<Item = Option<A>>>(values: I) -> Self {
-        let mut items: Vec<A> = Vec::new();
-        for value in values {
-            match value {
-                Option::Some(value) => items.push(value),
-                Option::None => return Option::None,
-            }
-        }
-        Option::Some(<V as FromIterator<A>>::from_iter(Items(owned(items))))
+        let mut ended = false;
+        let items = Present { values: values.into_iter(), ended: &mut ended };
+        let value = <V as FromIterator<A>>::from_iter(Items(items));
+        if ended { Option::None } else { Option::Some(value) }
     }
 }
 impl<A, E, V: FromIterator<A>> FromIterator<Result<A, E>> for Result<V, E> {
     fn from_iter<I: IntoIterator<Item = Result<A, E>>>(values: I) -> Self {
-        let mut items: Vec<A> = Vec::new();
-        for value in values {
-            match value {
-                Result::Ok(value) => items.push(value),
-                Result::Err(error) => return Result::Err(error),
-            }
-        }
-        Result::Ok(<V as FromIterator<A>>::from_iter(Items(owned(items))))
+        __valvalia_collect_result::<A, E, V, I>(values)
     }
+}
+fn __valvalia_collect_result<A, E, V: FromIterator<A>, I: IntoIterator<Item = Result<A, E>>>(
+    values: I,
+) -> Result<V, E> {
+    let mut error: Option<E> = Option::None;
+    let items = Successful { values: values.into_iter(), error: &mut error };
+    let value = <V as FromIterator<A>>::from_iter(Items(items));
+    match error { Option::Some(error) => Result::Err(error), Option::None => Result::Ok(value) }
+}
+// When E holds views, a write through Successful can tie the error to
+// unrelated items. Keep those origins separate by returning Err directly.
+fn __valvalia_collect_view_error<A, E, V: FromIterator<A>, I: IntoIterator<Item = Result<A, E>>>(
+    values: I,
+) -> Result<V, E> {
+    let mut items: Vec<A> = Vec::new();
+    for value in values {
+        match value {
+            Result::Ok(value) => items.push(value),
+            Result::Err(error) => return Result::Err(error),
+        }
+    }
+    Result::Ok(<V as FromIterator<A>>::from_iter(Items(owned(items))))
 }
 // The unit collection counts nothing and keeps nothing.
 impl Extend<()> for () { fn extend<I: IntoIterator<Item = ()>>(&mut self, values: I) { for _ in values {} } }

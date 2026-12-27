@@ -1,0 +1,62 @@
+// expect: value 0
+// witness: {}
+use std::iter::FromIterator;
+
+struct Bump;
+impl<'a> FromIterator<&'a mut usize> for Bump {
+    fn from_iter<I: IntoIterator<Item = &'a mut usize>>(items: I) -> Self {
+        let mut values = items.into_iter();
+        if let Some(first) = values.next() { *first += 10; }
+        Bump
+    }
+}
+fn success(n: &mut usize) -> Result<&mut usize, u8> { Ok(n) }
+fn present(n: &mut usize) -> Option<&mut usize> { Some(n) }
+
+fn borrowed() -> usize {
+    let mut data = [1usize, 2, 3];
+    {
+        let mut source = data.iter_mut().map(success);
+        let value: Result<Bump, u8> = source.by_ref().collect();
+        if value.is_err() { return 1; }
+        *source.next().unwrap().unwrap() += 100;
+    }
+    if data != [11usize, 102, 3] { return 2; }
+    {
+        let mut source = data.iter_mut().map(present);
+        let value: Option<Bump> = source.by_ref().collect();
+        if value.is_none() { return 3; }
+        *source.next().unwrap().unwrap() += 100;
+    }
+    if data != [21usize, 202, 3] { return 4; }
+    0
+}
+
+// A source returning None can yield again. Only a failed item ends the adapter.
+struct Again(usize);
+impl FromIterator<usize> for Again {
+    fn from_iter<I: IntoIterator<Item = usize>>(items: I) -> Self {
+        let mut it = items.into_iter();
+        let first = it.next().unwrap();
+        assert!(it.next().is_none());
+        Again(first * 10 + it.next().unwrap())
+    }
+}
+struct Intermittent(usize);
+impl Iterator for Intermittent {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        self.0 += 1;
+        if self.0 == 2 || self.0 > 4 { None } else { Some(self.0) }
+    }
+}
+pub fn probe() -> usize {
+    assert_eq!(borrowed(), 0);
+    let mut results = Intermittent(0).map(|v| Ok::<usize, u8>(v));
+    let value: Result<Again, u8> = results.by_ref().collect();
+    if value.unwrap().0 != 13 || results.next() != Some(Ok(4)) { return 1; }
+    let mut options = Intermittent(0).map(|v| Some(v));
+    let other: Option<Again> = options.by_ref().collect();
+    if other.unwrap().0 != 13 || options.next() != Some(Some(4)) { return 2; }
+    0
+}

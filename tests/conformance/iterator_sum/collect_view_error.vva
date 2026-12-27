@@ -1,0 +1,24 @@
+// expect: value 0
+// A view in E still needs a direct return. This case differs from Rust.
+use std::iter::FromIterator;
+
+struct First(usize);
+impl FromIterator<usize> for First {
+    fn from_iter<I: IntoIterator<Item = usize>>(items: I) -> Self {
+        First(items.into_iter().next().unwrap())
+    }
+}
+
+// A user function with the same name keeps its own body.
+fn __valvalia_collect_result<E>(value: E) -> E { value }
+
+pub fn probe() -> usize {
+    let text = String::from("error");
+    let error = __valvalia_collect_result(text.as_str());
+    let mut rows = [Ok(5usize), Err(error), Ok(7usize)].into_iter();
+    let result: Result<First, &str> = rows.by_ref().collect();
+    if result.err() != Some("error") || rows.next() != Some(Ok(7)) { return 1; }
+    let good: Result<First, &str> = [Ok(9usize)].into_iter().collect();
+    if good.unwrap().0 != 9 { return 2; }
+    0
+}

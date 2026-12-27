@@ -1696,6 +1696,14 @@ impl Compiler<'_> {
     }
 
     fn instantiate(&mut self, index: usize, mut sub: BTreeMap<String, usize>) -> Result<usize> {
+        // A view in the error needs a direct return. Storing it through
+        // an iterator can tie it to the successes or the iterator borrow.
+        let helper = &self.source.functions[index];
+        let index = if self.contracts.is_none() && helper.name == "__valvalia_collect_result"
+            && self.names.library_function("iter", &helper.name, helper.span).ok() == Some(index)
+            && matches!(sub.get(&"E".to_string()), Some(ty) if self.has_view(*ty)) {
+            self.names.library_function("iter", "__valvalia_collect_view_error", helper.span)?
+        } else { index };
         let declaration = &self.source.functions[index];
         if self.source.staged(index)
             && self.contracts.is_none() && self.evaluating.last() != Some(&index) {

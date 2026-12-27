@@ -4078,8 +4078,23 @@ String accepts `char`, [`&char`](../tests/conformance/library_slice5/string_from
 items. `Option<C>` and `Result<C, E>` collect
 [optional](../tests/conformance/library_slice3/collect_option.vva) and
 [fallible](../tests/conformance/library_slice3/collect_result.vva) items into
-any destination `C`. The first `None` or `Err` is the result, and the source
-is not read past it. [BTreeSet and HashSet](../tests/conformance/pass/iterator_collect_set.vva)
+any destination `C`. The [destination decides how far to read](../tests/conformance/iterator_sum/collect_prefix.vva).
+The first `None` or `Err` it encounters ends collection and becomes the result.
+If it stops earlier, collection succeeds. With `by_ref()`, the caller keeps the
+[unread items](../tests/conformance/iterator_sum/collect_prefix_drop.vva),
+including any later failure. This also works for
+[borrowed items](../tests/conformance/iterator_sum/collect_prefix_views.vva)
+and [mutable items](../tests/conformance/iterator_sum/collect_poll.vva).
+If the source itself yields no item, a destination that polls it again can
+still see later items.
+
+When [the error type `E` contains a view](../tests/conformance/iterator_sum/collect_view_error.vva),
+valvalia still buffers successes until the first error or the end of the input
+to keep the error's origin separate. It returns that error directly or calls
+`C::from_iter` with the buffered items. This differs from Rust for destinations
+that stop early.
+
+[BTreeSet and HashSet](../tests/conformance/pass/iterator_collect_set.vva)
 discard duplicates. `BTreeSet::from_iter` also infers the set element type
 from its input. HashMap and [BTreeMap](../tests/conformance/pass/collect_ordered_map.vva)
 accept key-value pairs and keep the last value for a repeated key. Each destination implements `FromIterator<Item>` for
