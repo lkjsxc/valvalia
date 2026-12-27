@@ -207,6 +207,14 @@ impl Hub {
                 return Some(());
             }
         }
+        if c.verb == "mill" {
+            // A terminal command is a request for the fixed binary join,
+            // never a path, executable or caller-selected shell string.
+            let key = self.book.current?;
+            if self.book.session(key).slot != 0 { return None; }
+            let manifest = b"build all\nall joined join 00ff left right\n";
+            return self.deferred.accept(&self.book, &self.links, packet::CONTENT, manifest, out);
+        }
         if c.verb == "send" && n == 0 {
             return self.deferred.accept(&self.book, &self.links, packet::CONTENT, c.data, out);
         }

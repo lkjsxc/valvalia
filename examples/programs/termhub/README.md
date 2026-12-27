@@ -17,11 +17,11 @@ two recorded streams. It prints JSON lines with binary fields in hex.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 9
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 9
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 10
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 10
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 9.
+[The check](check.py) accepts a cumulative stage from 1 to 10.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -63,6 +63,15 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 9
 9. Kill a detached hub with pending input and start its replacement.
    Check fresh tokens, recovered history, explicit receipt states and a
    post-restart marker from the same child PID before one reap.
+
+10. Run [Build Mill](mill_check.py) from Git object
+    `760d8633fa37e709013dcda71631b80b958cdd6f`. The test exports
+    examples/programs/buildmill, LICENSE and NOTICE under target.
+    Its [child](fixtures/mill_child.py) forwards exactly the fixed two-line
+    manifest from the hub to the direct entry on the same engine. Only
+    `--grant "src=$src" --grant "work=$work" --grant input --grant out`
+    are supplied. Compare the current selector, binary joined output
+    and exact cache decision after a detached edit and a no-change build.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -108,6 +117,7 @@ hyphens. Up to 16 groups persist for the lifetime of the hub.
 | `feed NAME` | Supply a raw fragment to a scripted stream. |
 | `focus NAME`, `back` | Select a logical session or swap with the previous focus. |
 | `join GROUP NAME`, `leave GROUP NAME`, `members GROUP` | Edit or list the group in insertion order. |
+| `mill` | With slot zero focused, enqueue Build Mill's fixed join of left and right with separator 00ff. Use flush to dispatch. |
 | `send`, `resize ROWS COLS` | Queue 1..4088 raw input bytes or a size for the current focus. |
 | `cancel ID`, `flush`, `writes NAME` | Withdraw a deferred command, dispatch all pending commands, or inspect outstanding writes and the last 64 dispositions. |
 | `detach NAME`, `close NAME` | Queue detach behind dispatched writes and wait for peer EOF, or drain currently readable input and abandon pending writes. |
