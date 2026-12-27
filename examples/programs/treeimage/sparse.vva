@@ -1,4 +1,3 @@
-use crate::reader::Reader;
 use crate::blocks::Store;
 use crate::error::{Error, error};
 use crate::inodes::{BLOCK, Root};
@@ -11,15 +10,15 @@ pub struct Extent<'a> {
 
 // The page numbers are a short, owned result of resolving the path. No
 // reference to the directory, its temporary path or the inode escapes.
-struct Pages<'a, R> {
-    store: &'a R,
+struct Pages<'a> {
+    store: &'a Store<'a>,
     slots: Vec<u16>,
     first: usize,
     cursor: usize,
     end: usize,
 }
 
-impl<'a, R: Reader<usize>> Iterator for Pages<'a, R> {
+impl<'a> Iterator for Pages<'a> {
     type Item = Extent<'a>;
 
     fn next(&mut self) -> Option<Extent<'a>> {
@@ -32,16 +31,12 @@ impl<'a, R: Reader<usize>> Iterator for Pages<'a, R> {
         let take = (BLOCK - offset).min(self.end - logical);
         self.cursor += take;
         let store = self.store;
-        let block = store.get_block(physical as usize);
+        let block = store.block(physical);
         let bytes = &block[offset..offset + take];
         Some(Extent { logical, physical, bytes })
     }
 }
 
-fn lookup<'a, R: Reader<usize>>(store: &'a R, slots: Vec<u16>, first: usize,
-                                start: usize, end: usize) -> Pages<'a, R> {
-    Pages { store, slots, first, cursor: start, end }
-}
 
 // Batch up to eight spans at a time. Both nested collections and their
 // flattened consumer borrow the original pool, staged buffers or zero page.
@@ -57,7 +52,7 @@ pub fn range<'a>(root: &Root, store: &'a Store<'a>, path: &str,
     let end = start + count;
     let last = (end + BLOCK - 1) / BLOCK;
     let slots = file.map[first..last].to_vec();
-    let pages = lookup(store, slots, first, start, end);
+    let pages = Pages { store, slots, first, cursor: start, end };
     let mut groups: Vec<Vec<Extent<'a>>> = Vec::new();
     let mut group: Vec<Extent<'a>> = Vec::new();
     for extent in pages {

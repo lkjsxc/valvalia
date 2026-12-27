@@ -553,6 +553,13 @@ damaged sibling fails before replacement. Checkpoint 29 repairs slot
 `fetch reset` and restarts at page zero. The retired root remains
 readable through its old descriptor after shrinking from 16 to 8 slots.
 
+## Sparse page boundaries
+
+`compare` and `dense` traverse concrete page iterators. The iterator
+is built where the borrow starts. The dense projection keeps a named
+source through the last comparison. Checkpoint 30 crosses a zero hole
+and compares all three bytes of a short final page.
+
 ## Check
 
 Use Linux with flock and memfd on a different device from the checkout,
@@ -562,13 +569,13 @@ and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 29.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 30.
 Use `--stage N` for one checkpoint plus three fixed stage 1 probes
 (`1.pack`, `1.get-z-255-2`, `1.range-256`). Stage 27 checks the complete
 inventory and deliberately omits a refusal to test accounting.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 29
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 30
 done
 ```

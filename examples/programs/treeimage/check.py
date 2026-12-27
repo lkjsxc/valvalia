@@ -1731,10 +1731,23 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 29
 
 
+    def stage30(self):
+        src, model = self.pack({"a": b"header"})
+        src, model = self.edit(src, model, "truncate a 515", "write a 514 58")
+        (src / "reference").write_bytes(model.live.data[1])
+        self.invoke(src, "dense live a", b"equal 515 1\n")
+        self.invoke(src, "compare live live a 255 260",
+                    b"255 1 data data same\n256 256 hole hole same\n512 3 data data same\n")
+        (src / "reference").write_bytes(model.live.data[1][:-1] + b"Y")
+        self.invoke(src, "dense live a", b"error dense-page 2 0\n")
+        self.invoke(src, "get a 511 4", b"\0\0\0X")
+        self.completed = 30
+
+
 # Each legacy ID is its checkpoint and original result ordinal. A batch
 # contributes one result per query. Freeze the three cross-stage probes.
 COUNTS = (0, 14, 13, 20, 60, 33, 23, 38, 34, 57, 40, 20, 20, 18, 43,
-          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26)
+          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6)
 LAST = len(COUNTS) - 1
 SAMPLE = {1: "1.pack", 9: "1.get-z-255-2", 10: "1.range-256"}
 
