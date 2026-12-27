@@ -537,3 +537,10 @@ It checks the complete admission order and every skipped count.
 Stage 48 resumes the lazy ticket adapter across four calls for each batch
 width. The error at the second ticket is converted with From and ?.
 The following item still arrives. A Band ticket cannot fill a Vec of usize.
+
+Stage 49 scores None, Sub and Up in two host-free arms under threads.run.
+The seam probe uses args, out and threads=1 or threads=2. It splits only
+the output. Width two also runs a repeated native child for task sampling.
+The mutation omits the preceding row only when writing an Up residual at
+the split. Pillow must reconstruct 181,5,161,7,141 there instead of
+91,3,81,4,71. The tied all-zero row still selects None and decodes exactly.

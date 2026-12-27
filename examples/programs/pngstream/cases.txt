@@ -429,3 +429,7 @@ row_loans conflict
 scheduled stable
 batches partial
 batches mismatch
+seams 1
+seams 2
+seam_controls up
+seam_controls overlap

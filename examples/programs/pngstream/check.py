@@ -2432,6 +2432,54 @@ def batches(run):
         yield "mismatch"
 
 
+def seam_answer():
+    data = [bytes(row) for row in [(1, 2, 3, 4, 5), (90, 2, 80, 3, 70),
+                                  (91, 3, 81, 4, 71), (0,)*5, (0,)*5]]
+    result = bytearray()
+    for y, row in enumerate(data):
+        prev = data[y-1] if y else bytes(5)
+        choices = [residuals(row, prev, 1, k) for k in range(3)]
+        result.extend(min(choices, key=lambda r: sum(min(v, 256-v) for v in r[1:])))
+    assert result[12] == 2 and result[24] == 0
+    return bytes(result), b"".join(data)
+
+
+def seam_pixels(rows):
+    return pillow(source(5, 5, 0, 8, rows), "L")
+
+
+def seams(run):
+    expected, pixels = seam_answer()
+    for width in (1, 2):
+        grants = ["out", "args", f"threads={width}"]
+        data = probe(run, "seam.vva", grants=grants)
+        assert data == expected*4
+        for offset in range(0, len(data), 30):
+            assert seam_pixels(data[offset:offset+30]) == pixels
+        if run.engine == "native" and width == 2:
+            with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+                exe = Path(tmp)/"bands"
+                subprocess.run([run.compiler, "build", PROBES/"seam.vva", "--no-store", "-o", exe,
+                                *[v for g in grants for v in ("--grant", g)]], check=True, timeout=60)
+                observe_tasks([exe], ["repeat"], b"", expected*4)
+        yield str(width)
+
+
+def seam_controls(run):
+    name = "seam.vva"
+    grants = ["out", "args", "threads=2"]
+    expected, pixels = seam_answer()
+    mutant = probe(run, name, [(name, "choice == 2 && y != 0", "choice == 2 && local != 0")],
+                   grants=grants)
+    wrong = seam_pixels(mutant[:30])
+    assert wrong[:10] == pixels[:10] and wrong[15:] == pixels[15:]
+    assert wrong[10:15] == bytes((181, 5, 161, 7, 141)) != pixels[10:15]
+    assert mutant[30:] == expected*3 and seam_pixels(mutant[-30:]) == pixels
+    yield "up"
+    probe(run, name, [(name, "cut, bottom", "cut, top")], "E_BORROW", grants=grants)
+    yield "overlap"
+
+
 def inventory(run):
     full = selection(len(STAGES), False, True)
     assert sum(map(len, full.values())) == 332 + sum(n for _, n in STAGES[25:]) + sum(
@@ -2487,7 +2535,8 @@ STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow
           (sealed_rows, 5),
           (row_loans, 4),
           (scheduled, 1),
-          (batches, 2)]
+          (batches, 2),
+          (seams, 2)]
 
 
 CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
@@ -2497,7 +2546,7 @@ CONTROLS = [(1, controls, 2), (5, order_control, 1), (5, draft_control, 2),
             (34, overlap_control, 1),
             (35, seal_control, 1),
             (36, clauses, 3),
-            (39, forged_slot, 1)]
+            (39, forged_slot, 1), (49, seam_controls, 2)]
 
 
 def selection(number, focused, controls_enabled):
