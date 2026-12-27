@@ -262,5 +262,5 @@ pub fn bind(query: &Query, tables: &[Table], mode: &str, values: &[Cell]) -> Res
         if slot < parameter::FIRST { keys.push(SortKey { slot, desc: sort.desc }); }
     }
     let layout = crate::project::layout(&slots, tables[index].columns.len(), third, reduction.width);
-    Ok(Plan { table: index, params, reduction, joins, names, layout, filter, keys, limit: query.limit })
+    Ok(Plan { distinct: query.distinct, slots, table: index, params, reduction, joins, names, layout, filter, keys, limit: query.limit })
 }

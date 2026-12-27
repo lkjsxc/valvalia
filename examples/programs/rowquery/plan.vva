@@ -35,6 +35,8 @@ impl Reduction {
 }
 
 pub struct Plan {
+    pub distinct: bool,
+    pub slots: Vec<usize>,
     pub params: Vec<crate::parameter::Parameter>,
     pub reduction: Reduction,
     pub joins: Vec<Join>,

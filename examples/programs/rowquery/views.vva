@@ -54,7 +54,7 @@ fn sample<'a>(tables: &'a [Table], mode: &str) -> Vec<Retained<'a, 'a>> {
     let mut counts = explain::Counts::default();
     let rows = execute::filtered(&prepared, tables, &params, &mut counts).ok().unwrap();
     let r = &prepared.plan.reduction;
-    let groups = group::summarize(r, &rows, &tables[0].missing).ok().unwrap();
+    let groups = group::summarize(r, &rows, &tables[0].missing, prepared.split).ok().unwrap();
     let reduced = group::visible(r, &groups, &params);
     let layout = &prepared.plan.layout;
     let mut result: Vec<Retained> = Vec::new();

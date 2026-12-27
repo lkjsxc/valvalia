@@ -83,6 +83,59 @@ def chains(s):
         s.refuse("chain", sql, reason, "hash+hash")
 
 
+def distinct(s):
+    data = [("repeated", ["x", "y", "x", None]), ("disjoint", ["x", "y", "z", None])]
+    witnesses = []
+    for name, values in data:
+        s.dataset(name, D=("g:i64 v:text", [(1, v) for v in values]))
+        for mode in ("scan", "split-scan"):
+            s.query(name, "select count(distinct v),count(v) from D group by g", mode, True)
+            witnesses.append(s.cases[-1])
+    for mode in ("scan", "split-scan"):
+        for sql in [
+            "select distinct k,t from X order by k,t",
+            "select distinct t from X order by t desc",
+            "select k,count(distinct t) as n,count(distinct v) from X group by k order by n desc,k",
+            "select k from X group by k having count(distinct t)=1 order by k",
+            "select count(distinct v), count(v), sum(v) from X",
+        ]:
+            s.query("groups", sql, mode, True)
+        for sql in ["select distinct id from T", "select count(distinct label) from T",
+                    "select id,count(distinct score) from T group by id"]:
+            s.query("empty", sql, mode)
+        s.query("j11", "select distinct k from L order by k", mode, True)
+        s.query("j11", "select count(distinct v) from R where k is null", mode)
+    for mode in ("hash+hash", "split-nested+hash"):
+        s.query("chain", "select A.id,count(distinct B.tag),count(distinct C.n),count(C.n) from A "
+                "left join B on A.k=B.k left join C on C.tag=B.tag group by A.id order by A.id", mode, True)
+    s.refuse("empty", "select count(distinct *) from T", "syntax")
+    return witnesses
+
+
+def wrong_counts(here, root, engine, witnesses, emit, run):
+    import shutil
+    scratch = root / "wrong_counts"
+    scratch.mkdir()
+    for source in here.glob("*.vva"):
+        shutil.copyfile(source, scratch / source.name)
+    path = scratch / "group.vva"
+    source = path.read_text()
+    union = """for value in &b.sets[i] { a.sets[i].insert(*value); }
+            a.totals[i].number = a.sets[i].len() as i64;"""
+    assert source.count(union) == 1
+    path.write_text(source.replace(union, "a.totals[i].number += b.totals[i].number;"))
+    program = emit(scratch / "main.vva", root / "wrong_counts.vvair")
+    run(program, engine, root, [witnesses[0], *witnesses[2:]])
+    bad = witnesses[1]
+    try:
+        run(program, engine, root, [bad])
+    except AssertionError as failure:
+        assert failure.args == ((bad.line, [("i3", "i3")], [("i2", "i3")]),), failure
+    else:
+        raise AssertionError("count mutation escaped")
+    print("split x,y,x,NULL caught (3,3) vs (2,3), serial (2,3), both disjoint (3,3)")
+
+
 def ceiling(command, here, root, engine):
     pure = here / "ceiling.vva"
     assert command("run", pure, "--engine", engine, "--grant", "out") == "2\n"

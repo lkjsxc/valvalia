@@ -3,6 +3,7 @@
 use crate::tokens::{self, Token, Tokens};
 use crate::error::{Error, fail};
 
+pub const UNIQUE: u8 = 7;
 pub const PARAM: u8 = 6;
 pub const FIELD: u8 = 0;
 pub const COUNT_ALL: u8 = 1;
@@ -55,6 +56,7 @@ pub struct Having {
 }
 
 pub struct Query {
+    pub distinct: bool,
     pub groups: Vec<Token>,
     pub having: Option<Having>,
     pub items: Vec<Item>,
@@ -125,6 +127,7 @@ fn expression(t: &mut Tokens, sql: &str) -> Result<Item, Error> {
         "max" => MAX,
         _ => return Err(fail("function", name.at)),
     };
+    if function == COUNT && t.eat("distinct") { function = UNIQUE; }
     let arg = if function == COUNT && t.eat("*") {
         function = COUNT_ALL;
         name.clone()
@@ -235,6 +238,7 @@ fn ordering(t: &mut Tokens) -> Result<Vec<Sort>, Error> {
 pub fn parse(sql: &str) -> Result<Query, Error> {
     let mut t = tokens::lex(sql)?;
     t.expect("select")?;
+    let distinct = t.eat("distinct");
     let items = selection(&mut t, sql)?;
     t.expect("from")?;
     let from = relation(&mut t)?;
@@ -269,5 +273,5 @@ pub fn parse(sql: &str) -> Result<Query, Error> {
     }
     t.eat(";");
     if t.peek().kind != tokens::END { return Err(fail("syntax", t.at())); }
-    Ok(Query { items, from, joins, tests, groups, having, sorts, limit })
+    Ok(Query { distinct, items, from, joins, tests, groups, having, sorts, limit })
 }

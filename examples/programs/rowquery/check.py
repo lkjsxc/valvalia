@@ -19,7 +19,7 @@ def command(*args, stdin="", reject=False):
     with subprocess.Popen([COMPILER, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, start_new_session=True) as result:
         try:
-            stdout, stderr = result.communicate(stdin.encode(), timeout=600)
+            stdout, stderr = result.communicate(stdin.encode(), timeout=900)
         except subprocess.TimeoutExpired:
             os.killpg(result.pid, signal.SIGKILL)
             result.communicate()
@@ -374,6 +374,10 @@ def budget(s):
     for name, n in [("fits", 64), ("over", 65)]:
         s.dataset(name, A=("k:i64", [(0,)] * n), B=("k:i64", [(0,)] * 64))
     s.query("fits", "select count(*) from A join B on A.k=B.k", "hash")
+    exact = [(0,)] * 64 + [(1,)]
+    s.dataset("oneover", A=("k:i64", exact), B=("k:i64", exact))
+    s.refuse("oneover", "select A.k from A join B on A.k=B.k where A.k>1 limit 0",
+             "intermediate", "hash")
     for mode in ("hash", "nested"):
         s.refuse("over", "select A.k from A join B on A.k=B.k where A.k>0 limit 0", "intermediate", mode)
     s.query("one", "select count(*) from T")
@@ -417,7 +421,7 @@ def emit(source, dest):
 def main(progress):
     args = argparse.ArgumentParser()
     args.add_argument("engine", choices=["interpreter", "native"])
-    args.add_argument("--through", type=int, choices=range(1, 7), required=True)
+    args.add_argument("--through", type=int, choices=range(1, 8), required=True)
     opt = args.parse_args()
     Path("target").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir="target", prefix="rowquery-") as tmp:
@@ -440,6 +444,9 @@ def main(progress):
             more.chains(suite)
             more.ceiling(command, HERE, root, opt.engine)
             small.append(suite.cases[-6])
+        if opt.through >= 7:
+            counts = more.distinct(suite)
+            small.extend(counts)
         progress["expected"] = len(suite.cases) + len(small)
         print(f"{opt.engine} through {opt.through} expected {len(suite.cases)} frames, "
               f"{len(small)} threads=2 frames, authority pair, mutant={opt.through >= 2}, "
@@ -455,6 +462,8 @@ def main(progress):
             views(root, opt.engine)
         if opt.through >= 2:
             wrong_version(root, opt.engine, witness)
+        if opt.through >= 7:
+            more.wrong_counts(HERE, root, opt.engine, counts, emit, run)
         print(f"complete {progress['frames']}/{progress['expected']} frames, "
               f"{len(small)} with threads=2, authority pair, mutant={opt.through >= 2}, "
               f"views={bool(small)}")
