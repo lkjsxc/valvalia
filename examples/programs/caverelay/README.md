@@ -434,3 +434,14 @@ both acceptance bits set. Lowest rank wins, then lowest action. Success
 emits `fallback T ...` on server stdout and persists the turn for
 a hosted game. Otherwise timeout leaves the pending order alone.
 Stage 16 checks a human arriving one nanosecond early and at expiry.
+
+### Paired search
+
+Use the season `plan` fields with `duet` or `serial`. Alternate the
+first available pairs between two independent breadth-first searches,
+each with the full supplied limits. A cutoff on either side yields
+`cut`. Two exhausted sides give `none`. Otherwise choose the shortest
+win and break ties by numeric (A, B) order at the first differing turn.
+Each arm returns one bounded result at the join. No work passes between
+arms. Stage 17 compares serial execution and both permitted widths with
+the joint-action oracle.

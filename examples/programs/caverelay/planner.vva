@@ -84,7 +84,7 @@ fn arm(m: &Mission, s: &State, rows: &[Vec<rules::Pair<'_>>]) -> Vec<Child> {
 }
 
 // Keep the tile witnesses alive through both halves of the expansion.
-fn expand(m: &Mission, s: &State, req: &Request, depth: usize) -> Vec<Child> {
+pub fn expand(m: &Mission, s: &State, req: &Request, depth: usize) -> Vec<Child> {
     let left = rules::generate::<First>(m, s);
     let right = rules::generate::<Second>(m, s);
     let mut rows = Vec::new();
