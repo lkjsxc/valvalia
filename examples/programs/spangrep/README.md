@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 51
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 52
 done
 ```
 
@@ -191,6 +191,7 @@ Stage 27 checks exact case IDs and rejects a missing boundary case.
 | 49 | Share automata across record partitions and merge absolute hits |
 | 50 | Measure exact union answers at four and forty records |
 | 51 | Separate stepping, merging, reverse paging and capture times |
+| 52 | Isolate failed-prefix retries in a single-operation timing pair |
 
 Changing the accepting update to return immediately in a scratch copy
 must produce spans [0,1) and [1,2) for `a|aa` on `aa` LF. The unchanged
@@ -837,3 +838,6 @@ replay (all nanoseconds summed over records), then forward transitions.
 Input parsing, pattern construction, output and answer checks are
 outside the phase timers. All four passes check every hit and group.
 Discard the first pass when comparing medians.
+
+Check 52 compares one-byte restart with skipping the failed run in a
+specialized a+b search. The latter only applies to this pattern.

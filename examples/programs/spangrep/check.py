@@ -2307,6 +2307,24 @@ def phase_profile(_, engine):
     phases(cmd, workload(1), "late")
 
 
+def restart_cost(_, engine):
+    root = specimen("restart-cost", "restart.vva")
+    file = root/"restart.vva"
+    source = file.read_text()
+    assert source.count("start = start+1;") == 1 and len(source.splitlines()) <= 30
+    for label, expression in [("retry", "start+1"), ("skip", "at+1")]:
+        file.write_text(source.replace("start = start+1;", f"start = {expression};"))
+        cmd = timed_entry(root, label, file.name, engine, ["out", "clock"])
+        result, wall, rss = measured(cmd, b"")
+        rows = result.splitlines()
+        assert len(rows) == 4
+        print("reducer", label, wall, rss, flush=True)
+        for i, row in enumerate(rows):
+            total, ns = map(int, row.split())
+            assert total == 32*re.search(b"a+b", b"a"*32+b"xaaab").start()
+            print("cost", label, i, total, ns, flush=True)
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -2387,8 +2405,9 @@ EXTRA = {
     49: threaded_records,
     50: scale_records,
     51: phase_profile,
+    52: restart_cost,
 }
-STANDALONE = {51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 
