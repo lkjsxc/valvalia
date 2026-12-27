@@ -1,0 +1,31 @@
+Workers search 8000 |
+Workers search 8000 | | | | |
+Mode run 0 | |
+Budget search 0 | |
+Budget search 8001 | |
+Budget search 18446744073709551616 | |
+Schedule replay 2 | |
+Schedule replay 0a | |
+Schedule replay 000000000000000000000000000000000 | |
+Channels search 10 x 0 1 | |
+Channels search 10 a 0 1 1 b 0 1 1 c 0 1 1 d 0 1 1 e 0 1 1 | |
+Name search 10 a 0 1 1 a 1 0 1 | |
+Name search 10 x! 0 1 1 | |
+Name search 10 abcdefghijklmnopq 0 1 1 | |
+Name search 10 | close x |
+Endpoint search 10 x 0 2 1 | |
+Capacity search 10 x 0 1 0 | |
+Capacity search 10 x 0 1 4 | |
+Instruction search 10 x 0 1 1 | close |
+Instruction search 10 x 0 1 1 | send x |
+Instruction search 10 x 0 1 1 | drop x |
+Byte search 10 x 0 1 1 | send x 256 close x |
+Byte search 10 x 0 1 1 | send x eof close x |
+Byte search 10 x 0 1 1 | close x | recv x -1
+Direction search 10 x 0 1 1 | recv x eof close x |
+Direction search 10 x 0 1 1 | close x | close x
+Direction search 10 x 0 1 1 | close x | send x 7
+Closed search 10 x 0 1 1 | close x send x 1 |
+Closed search 10 x 0 1 1 | close x close x |
+MissingClose search 10 x 0 1 1 | send x 3 |
+Length search 10 x 0 1 1 | close x | recv x eof recv x eof recv x eof recv x eof recv x eof recv x eof recv x eof recv x eof recv x eof

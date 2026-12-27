@@ -1,0 +1,84 @@
+//! Offline finite FIFO schedule exploration.
+mod parser;
+mod worker;
+mod fifo;
+mod search;
+mod replay;
+mod repair;
+
+use parser::{InputError, Mode, Pipeline};
+use search::{Failure, Verdict};
+
+fn schedule(ids: &[usize]) -> String {
+    if ids.is_empty() { return "-".to_string(); }
+    let mut text = String::new();
+    for id in ids { text += &id.to_string(); }
+    text
+}
+
+fn diagnose(spec: &Pipeline, limit: usize) -> String {
+    let base = spec.capacities();
+    match search::explore(&spec.programs, &base, limit) {
+        Err(e) => format!("search unknown {}\nrepair unknown\n", e.states),
+        Ok(Verdict::Complete) => format!("search complete\nrepair {base:?}\n"),
+        Ok(Verdict::Failed(failure, ids)) => {
+            let kind = match failure {
+                Failure::Stuck => "stuck",
+                Failure::Mismatch => "mismatch",
+            };
+            let mut text = format!("search {kind} {}\n", schedule(&ids));
+            // Check the reconstructed path with direct calls before publishing it.
+            let witness = replay::replay(spec, &ids);
+            assert!(witness.end == replay::End::Failed(failure));
+            text += &witness.trace;
+            match repair::minimum(&spec.programs, &base, limit) {
+                Ok(Some(caps)) => text += &format!("repair {caps:?}\n"),
+                Ok(None) => text += "repair none\n",
+                Err(_) => text += "repair unknown\n",
+            }
+            text
+        }
+    }
+}
+
+fn process(line: &str) -> String {
+    let spec = match parser::parse(line) {
+        Ok(spec) => spec,
+        Err(error) => return format!("error {error:?}\n"),
+    };
+    match &spec.mode {
+        Mode::Search(limit) => diagnose(&spec, *limit),
+        Mode::Replay(ids) => replay::replay(&spec, ids).trace,
+    }
+}
+
+fn batch(input: &mut Stdin) -> Result<String, InputError> {
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        let n = match input.read(&mut chunk) {
+            Ok(n) => n,
+            Err(_) => return Err(InputError::Read),
+        };
+        if n == 0 { break; }
+        if bytes.len() + n > 65536 { return Err(InputError::TooLarge); }
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(_) => Err(InputError::Encoding),
+    }
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout) {
+    match batch(&mut input) {
+        Ok(text) => {
+            for line in text.lines() {
+                if line.trim().is_empty() { continue; }
+                out.write(process(line).as_bytes());
+                out.write(b".\n");
+            }
+        }
+        Err(e) => out.write(format!("error {e:?}\n.\n").as_bytes()),
+    }
+}
