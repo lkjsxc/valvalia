@@ -1,0 +1,3 @@
+// expect: reject E_UNSUPPORTED
+// Only bytes have is_ascii.
+pub fn main() -> usize { let row = [65u32, 66]; if row.is_ascii() { 1 } else { 0 } }
