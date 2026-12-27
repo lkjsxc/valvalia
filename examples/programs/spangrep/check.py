@@ -2062,6 +2062,47 @@ def path_exit(_, engine):
     refused(path, b"E_BORROW", b"shared borrow")
 
 
+ORDER_PIN = "5a1af8888694843e57774fca76be1e18064cd9ab"
+
+
+def joined_root(*fixtures):
+    root = specimen("order-join", *fixtures)
+    archive = root/"archive"
+    archive.mkdir()
+    program = "examples/programs/piecetext"
+    exported = invoke(["git", "archive", ORDER_PIN, program, "LICENSE", "NOTICE"]).stdout
+    invoke(["tar", "-xf", "-", "-C", archive], exported)
+    for name in ["LICENSE", "NOTICE", program+"/ordered.vva"]:
+        source = archive/name
+        dest = root/source.name
+        shutil.copyfile(source, dest)
+        compare(name, dest.read_bytes(), invoke(["git", "show", ORDER_PIN+":"+name]).stdout)
+    for name in ("collector.vva", "winners.vva"):
+        shutil.copyfile(HERE/name, root/name)
+    return root
+
+
+def order_model(tag, changes):
+    end = 0
+    answer = b""
+    for ident, a, b in sorted(changes, key=lambda item: item[1:]):
+        if a < end or b < a:
+            return b"E:%d\n" % a
+        answer += tag+b":%d:%d:%d\n" % (ident, a, b)
+        end = b
+    return answer
+
+
+def peer_order(_, engine):
+    root = joined_root("order.vva")
+    ir = emit(root, "order", "order.vva")
+    expected = order_model(b"R", [(3,2,5), (9,2,2), (7,5,5), (1,2,2), (6,0,2)])
+    expected += order_model(b"I", [(5,3,3), (9,1,1), (3,1,1)])
+    expected += order_model(b"R", [(6,4,6), (3,2,5), (8,3,3), (9,2,2)])
+    compare("stable seams", invoke([COMPILER, "run", ir, "--engine", engine, "--grant", "out"]).stdout,
+            expected)
+
+
 # Freeze the original 322 case identities independently of fixture generation.
 GROUPS = {
     1: dict(expr=22, find=1),
@@ -2137,8 +2178,9 @@ EXTRA = {
     44: borrowed_captures,
     45: borrowed_results,
     46: path_exit,
+    47: peer_order,
 }
-STANDALONE = {46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
+STANDALONE = {47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 22, 27}
 for number, test in EXTRA.items():
     GROUPS[number] = {test.__name__: 1}
 

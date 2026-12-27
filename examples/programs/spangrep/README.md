@@ -6,7 +6,7 @@ From the repository root, set `VALVALIA_COMPILER` to a built valvalia binary.
 p=examples/programs/spangrep
 { printf 'find\naa\n'; cat "$p/demo.log"; } | nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant threads=1
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 46
+    nice -n 19 ionice -c 3 python3 -B "$p/check.py" "$engine" --through 47
 done
 ```
 
@@ -186,6 +186,7 @@ Stage 27 checks exact case IDs and rejects a missing boundary case.
 | 44 | Borrow capture slices after dropping per-expression hit lists |
 | 45 | Check callable selection and sealed result transfer across modules |
 | 46 | Exercise path-specific exits and reuse the record buffer |
+| 47 | Order replacements and insertions with Piece Text Located keys |
 
 Changing the accepting update to return immediately in a scratch copy
 must produce spans [0,1) and [1,2) for `a|aa` on `aa` LF. The unchanged
@@ -791,3 +792,19 @@ for engine in interpreter native; do
     nice -n 19 ionice -c 3 python3 -B examples/programs/spangrep/check.py "$engine" --stage 43
 done
 ~~~
+
+## Selection checks
+
+Use --stage 44 through --stage 46 individually to exercise borrowed
+captures, sealed results and loop exits. The loop keeps the inner map,
+infers the collection region and reads retained data after dropping the
+index. Concrete selection and explicit matching transfer the result.
+Dropping the data first, opening the sealed representation or clearing
+the buffer before the last read must fail.
+
+Run --stage 47 with Piece Text commit
+5a1af8888694843e57774fca76be1e18064cd9ab available in Git. The checker
+exports the peer program, LICENSE and NOTICE into private scratch, verifies
+the staged files byte for byte and calls ordered.vva from controls/order.vva
+with stdout only. Pattern priority decides the winner before editing.
+Equal insertions keep their submission order at a shared seam.
