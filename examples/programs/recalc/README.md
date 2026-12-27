@@ -553,3 +553,9 @@ unrepresentable or unmatched blank values block.
 then resumes the same borrowed iterator for the declaration.
 Each page shows the cell address and its current numeric value or blank.
 The borrow ends before the next edit.
+
+`BALANCES,deliveries.csv,PLAN!B4:B5` compares an entire imported
+quantity column with a live numeric range. It reports the revision
+and both sums. A ledger error includes the one-based STOCK record
+(zero before parsing), a formula error the failing address.
+Neither operation edits the workbook.

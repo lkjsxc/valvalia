@@ -1884,6 +1884,17 @@ def resume_cells(ir, engine):
             + request + "BATCH,1,2\nB1,9\nB1,10\n" + request + "VERIFY\n")
     return compare(ir, engine, [(data, "OK,0\nOK,1\n" + page + "ERR,BATCH,2,DUP,B1\n" + page + "OK,1\n")])
 
+def close_errors(ir, engine):
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        root = Path(folder)
+        (root/"bad").write_text("A,3,\nB,no,\n")
+        (root/"ok").write_text("A,3,\nB,-1,\n")
+        data = ("IMPORT,1\nA,7\nBATCH,0,2\nPLAN!B4,3\nPLAN!B5,=1/0\n"
+                "BALANCES,bad,PLAN!B4:B5\nBALANCES,ok,PLAN!B4:B5\nCSV,B1\nVERIFY\n"
+                "SET,1,PLAN!B5,-1\nBALANCES,ok,PLAN!B4:B5\n")
+        return assert_equal("OK,0\nOK,1\nERR,STOCK,2,LEDGER,5,NUMBER\nERR,FORMULA,PLAN!B5,#DIV0\n"
+                            "7\nOK,1\nOK,2\nBALANCES,2,2,2\n", execute(ir, engine, data, root))
+
 # Case IDs are the original generator name and one-based yield number.
 # Freeze the old population independently of the generators' current lengths.
 GENERATORS = [
@@ -1944,8 +1955,9 @@ CONTROLS = [
     (33, shared_groups),
     (34, period_rules),
     (35, resume_cells),
+    (36, close_errors),
 ]
-LAST = 35
+LAST = 36
 
 
 def batches(stages, focused):

@@ -270,6 +270,12 @@ fn session(root: &mut Directory, input: &mut Stdin, output: &mut Stdout) -> Resu
                     Err(reason) => format!("ERR,{}\n", reason),
                 };
             }
+            "BALANCES" if args.len() == 3 => {
+                out = match period::compare_file(root, &book, &args) {
+                    Ok(data) => data,
+                    Err(error) => format!("ERR,{}\n", error.detail),
+                };
+            }
             "RULE" | "RULES" | "EXCEPTIONS" => {
                 out = match exceptions::run(&book, &mut rules, &args) {
                     Ok(data) => data,

@@ -99,3 +99,28 @@ pub fn restore(root: &mut Directory, args: &[String]) -> Result<Vec<crate::feed:
     }
     Ok(months)
 }
+
+pub struct CloseError { pub detail: String }
+
+impl From<crate::ledger::ImportError> for CloseError {
+    fn from(error: crate::ledger::ImportError) -> CloseError {
+        CloseError { detail: format!("STOCK,{},{}", error.row, error.reason) }
+    }
+}
+
+impl From<crate::subtotal::FormulaError> for CloseError {
+    fn from(error: crate::subtotal::FormulaError) -> CloseError {
+        CloseError { detail: format!("FORMULA,{},{}", error.address, error.reason) }
+    }
+}
+
+pub fn compare_file(root: &mut Directory, book: &Book, args: &[String]) -> Result<String, CloseError> {
+    let file = crate::ledger::located(root, &args[1])?;
+    let range = crate::ranges::parse(&book.labels, &args[2])
+        .ok_or(CloseError { detail: String::from("RECT") })?;
+    let actual = crate::subtotal::checked(&file.book, crate::ranges::Rect {
+        first: 1, width: 1, height: file.rows,
+    })?;
+    let expected = crate::subtotal::checked(book, range)?;
+    Ok(format!("BALANCES,{},{},{}\n", book.version, actual, expected))
+}

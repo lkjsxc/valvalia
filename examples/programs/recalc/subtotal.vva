@@ -98,3 +98,28 @@ pub fn variance(book: &Book, args: &[String]) -> Result<i64, String> {
     let sum = total(book, &book.labels, rect)?;
     crate::exceptions::distance(sum.value, expected).ok_or(String::from("OVERFLOW"))
 }
+
+pub struct FormulaError {
+    pub address: String,
+    pub reason: String,
+}
+
+pub fn checked(book: &Book, rect: Rect) -> Result<i64, FormulaError> {
+    let mut sum = 0i64;
+    for n in 0..rect.len() {
+        let id = rect.member(n);
+        let value = book.at(id);
+        let address = address::name(&book.labels, id);
+        match value {
+            Value::Empty => {}
+            Value::Number(qty) => {
+                let Some(next) = sum.checked_add(qty) else {
+                    return Err(FormulaError { address, reason: String::from("OVERFLOW") });
+                };
+                sum = next;
+            }
+            _ => return Err(FormulaError { address, reason: if matches!(value, Value::Text) { String::from("TYPE") } else { crate::export::displayed(book, id, value) } }),
+        }
+    }
+    Ok(sum)
+}
