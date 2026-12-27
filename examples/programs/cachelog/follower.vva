@@ -17,6 +17,7 @@ mod command;
 mod receipt;
 mod packet;
 mod keyspace;
+mod groups;
 mod revision;
 mod database;
 mod peer;

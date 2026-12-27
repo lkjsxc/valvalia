@@ -8,8 +8,8 @@ They export Build Mill at
 including both licenses, into a temporary directory under target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 15
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 15
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 16
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 16
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -381,3 +381,13 @@ CLS version 3 adds the [version table](revision.vva) between receipts and
 rows. A u8 count precedes entries in enrollment order, each with u8 key
 length, key and big-endian u64 counter. [Checks](compare.py) compare local
 and replicated application, a failed final condition and checkpoint bytes.
+
+## Two-buffer groups
+
+`ONCE client sequence JOIN first second` takes two nonempty RESP pipelines
+as bulks, together 2..4 mutations in BATCH order. [Preflight](groups.vva)
+chains borrowed fields, then retains validated mutations and the exact outer
+request for replay. It never concatenates the two inputs. Network reads
+still accumulate in a bounded contiguous queue. [Refill](refill.vva)
+checks every short prefix of two small buffers and overwrites both owners.
+[Socket tests](fragments.py) interleave single-byte writes. TCP may coalesce them.

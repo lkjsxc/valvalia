@@ -796,12 +796,18 @@ def compare(suite):
     exercise(suite)
 
 
+def fragments(suite):
+    from fragments import fragments as exercise
+    exercise(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
     restore,
     resume,
     compare,
+    fragments,
 ]
 
 
