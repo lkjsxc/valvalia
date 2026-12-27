@@ -65,6 +65,7 @@ pub struct Query {
     pub from: Relation,
     pub joins: Vec<Join>,
     pub tests: Vec<Predicate>,
+    pub preceding: Option<usize>,
     pub top: usize,
     pub window: Vec<Sort>,
     pub sorts: Vec<Sort>,
@@ -276,6 +277,7 @@ fn arm(t: &mut Tokens, sql: &str, compound: bool) -> Result<Query, Error> {
         let test = comparison(t, item.column.clone())?;
         having = Some(Having { item, test });
     }
+    let mut preceding = None;
     let mut window: Vec<Sort> = Vec::new();
     if t.eat("window") {
         t.expect("w")?;
@@ -287,7 +289,16 @@ fn arm(t: &mut Tokens, sql: &str, compound: bool) -> Result<Query, Error> {
         let keys = ordering(t)?;
         if keys.is_empty() { return Err(fail("window", t.at())); }
         for key in keys { window.push(key); }
-        for word in ["rows", "between", "unbounded", "preceding", "and", "current", "row", ")"] {
+        t.expect("rows")?;
+        t.expect("between")?;
+        if !t.eat("unbounded") {
+            let n = t.take();
+            if n.kind != tokens::NUMBER { return Err(fail("preceding", n.at)); }
+            let width = n.text.parse::<usize>().unwrap_or(4097);
+            if width > 4096 { return Err(fail("preceding", n.at)); }
+            preceding = Some(width);
+        }
+        for word in ["preceding", "and", "current", "row", ")"] {
             t.expect(word)?;
         }
     }
@@ -336,7 +347,7 @@ fn arm(t: &mut Tokens, sql: &str, compound: bool) -> Result<Query, Error> {
             };
         }
     }
-    Ok(Query { top, window, distinct, items, from, joins, tests, groups, having, sorts, limit, offset })
+    Ok(Query { preceding, top, window, distinct, items, from, joins, tests, groups, having, sorts, limit, offset })
 }
 
 pub fn parse(sql: &str) -> Result<(Query, Option<Query>), Error> {

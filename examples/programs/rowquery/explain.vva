@@ -9,6 +9,7 @@ pub struct Counts {
     pub skip: usize,
     pub last: Option<usize>,
     pub merge_bytes: usize,
+    pub frame_peak: usize,
     pub window_runs: usize,
     pub window_bytes: usize,
     pub partitions: usize,
@@ -89,6 +90,9 @@ pub fn footer(query: &Prepared, c: &Counts, reused: bool) -> String {
     }
     if c.runs != 0 {
         s.push_str(&format!("\truns={}\tbytes={}", c.runs, c.spilled));
+    }
+    if plan.preceding.is_some() {
+        s.push_str(&format!("\tframe_peak={}", c.frame_peak));
     }
     if c.window_runs != 0 {
         s.push_str(&format!("\twindow_runs={}\twindow_bytes={}", c.window_runs, c.window_bytes));

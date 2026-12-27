@@ -133,6 +133,8 @@ def check_frame(case, lines):
     keys = set("scan join reduce order reuse left right unmatched extra joined kept groups visible emitted".split())
     if "+" in counters["join"]:
         keys.update(("first", "third", "unmatched2", "extra2"))
+    if "frame_peak" in counters:
+        keys.add("frame_peak")
     if "window_runs" in counters:
         keys.update(("window_runs", "window_bytes"))
     if "runs" in counters or "group_runs" in counters or "window_runs" in counters:
@@ -457,10 +459,10 @@ CONTROLS = {
     7: "wrong-counts", 8: "spills", 9: "switch", 10: "workbook",
     12: "external reconcile", 13: "continuation", 14: "aggregate", 15: "borrowed",
     17: "pairwise", 18: "partitioned", 19: "windows", 20: "race", 21: "recovery",
-    22: "audit", 23: "ranked", 24: "retired examples", 25: "inventory", 26: "ack",
+    22: "audit", 23: "ranked", 24: "retired examples", 25: "inventory", 26: "ack", 27: "bounded",
 }
 SAMPLE = {"1.1", "1.17", "1.22"}
-LAST = 26
+LAST = 27
 
 
 def inventory(stages):
@@ -630,6 +632,9 @@ def exercise(s, engine, stages, progress):
         if 21 not in stages:
             emit(HERE / "material.vva", root / "material.vvair")
         check("ack", recovery.ack, HERE, root, engine, command)
+    if 27 in stages:
+        import continuation
+        check("bounded", continuation.bounded, HERE, s, engine, command, emit, wire)
 
 
 def main():

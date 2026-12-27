@@ -456,3 +456,13 @@ unissued acknowledgement or ordinary next while pending fails. Empty
 fetches need no acknowledgement. One cooperating consumer owns a store
 until replacement. A build discards pending delivery. Checkpoint 26 kills
 the acknowledging process before rename and after directory sync.
+
+## Bounded windows
+
+Replace `unbounded` by 0–4096 in the running totals query. The spill
+entry feeds final merge ordinals directly to the window. It reports
+`frame_peak` for the active frame including the current row. Input rows,
+output cells for arbitrary outer ordering and sort buffers remain resident.
+Bounded SUM replays at most width + 1 values in stable order with checked
+i64 arithmetic. A larger width returns `preceding`. Checkpoint 27 compares
+a page cut with a partition change on singleton runs.

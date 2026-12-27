@@ -45,8 +45,7 @@ fn arm<S: order::Sorter>(sorter: &mut S, plan: &Plan, split: bool, tables: &[Tab
     let mut rows = scan(sorter, plan, split, tables, params, counts)?;
     let r = &plan.reduction;
     if !plan.window.is_empty() {
-        let ids = sorter.sequence(&rows, &plan.window, counts)?;
-        let totals = crate::window::calculate(plan, &rows, &ids)?;
+        let totals = sorter.window(&rows, plan, counts)?;
         let mut extended = crate::window::attach(&rows, &totals);
         return finish(sorter, plan, params, &mut extended, counts, body, remaining);
     }
