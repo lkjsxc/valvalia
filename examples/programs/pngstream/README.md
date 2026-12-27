@@ -28,7 +28,7 @@ cmp target/pair.rgb target/decoded.rgb
 
 ## Formats
 
-- `encode rgb WIDTH HEIGHT` or `encode rgba WIDTH HEIGHT` reads exactly
+- `encode MODE WIDTH HEIGHT` (rgb, rgba, rgb16 or rgba16) reads exactly
   width × height packed pixels, top to bottom, in the specified channel order.
   It emits filter zero and stored DEFLATE blocks of at most 65,535 bytes.
 - `decode [FRAGMENT]` emits packed RGB or straight RGBA. No row padding,
@@ -39,7 +39,10 @@ cmp target/pair.rgb target/decoded.rgb
   field's file offset, type and payload length. `sizes` gives total IDAT bytes,
   inflated bytes and packed source bytes. Each `row` gives the zero-based row
   index, filter-byte offset in the inflated stream, packed offset and filter
-  number. `filters` counts rows using filters 0 through 4 in that order.
+  number. For Adam7, `pass` precedes the rows of each nonempty pass
+  with its one-based number, width, height and filtered offset. Row and
+  packed offsets count across passes, including row padding. `filters`
+  counts rows using filters 0 through 4 in that order.
 - `repack [SPLIT]` emits a canonical RGB or RGBA PNG. Indexed samples
   become RGBA. SPLIT (1..262144, default 32768) limits each IDAT payload.
   All IDATs belong to one zlib stream. A split that would exceed the
@@ -48,11 +51,20 @@ cmp target/pair.rgb target/decoded.rgb
   the reader must traverse separately, including across lengths and CRCs.
   Omit it for a contiguous borrow. Both modes buffer the bounded input.
 
-Input is limited to 256 KiB, each dimension to 1..128, depth to 8, interlace
-to none, compression and filter methods to zero. The largest filtered stream
-is 65,664 bytes. The zlib window must be 32 KiB with no preset dictionary.
+The buffered commands accept up to 256 KiB. Each dimension is 1..128.
+Both ordinary and Adam7 images are accepted. All five PNG color types
+accept depth 8. Depth 16 excludes indexed images.
+Depths 1, 2 and 4 require grayscale or indexed color. The compression and
+filter methods must be zero. Ordinary rows use up to 131,200 filtered
+bytes. Adam7 adds at most 7 × 128 filter bytes to 131,072 sample bytes.
+Empty passes have no filter bytes. The zlib window must be 32 KiB with
+no preset dictionary.
 Stored, fixed and dynamic DEFLATE blocks are accepted. Text chunks (tEXt,
 iTXt, zTXt) are CRC-checked and discarded without interpreting the payload.
+For grayscale (type 0) below depth 8, values scale to 0..255. Each
+packed row begins with its most significant sample. Filters apply to bytes
+including the final padding bits, which are discarded after reconstruction.
+Indexed PLTE size cannot exceed 2^depth.
 Color types 2 (RGB) and 6 (RGBA) may carry a suggested PLTE. Type 3
 (indexed) requires PLTE with 1..256 entries. It may have one tRNS with
 1..entry-count bytes, after PLTE and before the first IDAT. Remaining
@@ -68,12 +80,47 @@ pngstream decode 1 < "$p/fixtures/indices.png" > target/indices.rgba
 cmp target/indices.rgba "$p/fixtures/samples.rgba"
 ```
 
+## Live input
+
+[stream.vva](stream.vva) decodes straight RGB and RGBA, depths 8 and 16,
+noninterlaced, without tRNS. The only optional argument is the maximum
+stdin read size (1..4096, default 4096). Input may span 270,336 bytes,
+width 1..256, height 1..128. There is no thread grant on this entry.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/stream.vva" --engine native \
+    --grant args --grant input --grant out --grant errors --grant status \
+    -- 1 < target/pair.png > target/live.rgb
+cmp target/pair.rgb target/live.rgb
+```
+
+A [cursor](wire.vva) checks CRCs across reads, joining consecutive IDAT
+payloads on demand. The [inflater](inflate.vva) decodes stored, fixed
+and dynamic blocks into a 32 KiB ring. The [row writer](window.vva)
+uses at most 2,049 bytes for the current filtered row and 262,144 private
+pixel bytes including the previous restored row. It publishes after
+Adler, chunk order, IEND CRC and EOF all pass. Errors reached earlier in
+the live stream may precede a later chunk error.
+
+## Sample precision
+
+Raw output uses one byte per channel at depths through 8. Depth 16 uses
+two bytes per channel, most significant byte first. The output has three
+channels (RGB) for grayscale or truecolor without a key, four (RGBA) otherwise.
+Grayscale with alpha (type 4) repeats the gray channel three times and
+copies the alpha channel. For types 0 and 2, tRNS contains one or three
+big-endian 16-bit values within the source depth. The exact unscaled
+sample tuple must match the key for alpha zero. Alpha otherwise takes
+the maximum channel value. An explicit alpha channel excludes tRNS.
+Repacking preserves every expanded byte even at alpha zero. Use the
+IHDR depth and color type and the presence of tRNS to interpret raw output.
+
 ## Determinism
 
 [The workers](candidates.vva) write five sets of residuals per row at
-constant strides 3 and 4. They read original samples on both sides of the
+constant strides 3, 4, 6 and 8. They read original samples on both sides of the
 join. Each returns borrowed candidates from its own part of a buffer of
-at most 327,680 bytes. [The scoring rule](costs.vva) captures a table of
+at most 655,360 bytes. [The scoring rule](costs.vva) captures a table of
 256 weights in an owned closure. It runs after the join and sums absolute
 signed byte values widened before taking the magnitude. The lowest filter
 number wins ties. The resulting rows go through the same stored-block
@@ -91,32 +138,120 @@ pngstream repack 13 < target/canonical.png > target/again.png
 cmp target/canonical.png target/again.png
 ```
 
+## Fixed compression
+
+`compress` uses the repack filters and one final fixed-Huffman DEFLATE
+block if that zlib stream is strictly smaller than the stored version.
+Otherwise it emits stored blocks. Both split IDAT at 32,768 bytes.
+The [matcher](fixed.vva) searches up to 16 recent candidates per triple,
+preferring the nearest equal-length match. It uses 4,096 bucket heads
+and up to 32,768 links. Overlapping copies have lengths 3..258 and
+distances 1..32768. A literal costs at most nine bits, and any match costs
+at most 31 bits. Filtered input is bounded to 131,200 bytes.
+
+`tokens` reports six decimal integers for that same search, in order of
+literal count, match count, longest match, greatest distance, fixed zlib
+bytes and stored zlib bytes. Counts describe the fixed candidate even
+on fallback. The independent checks rebuild codes and inflate each chosen
+stream with Python zlib.
+
+```sh
+pngstream tokens < target/canonical.png
+pngstream compress < target/canonical.png > target/small.png
+pngstream decode < target/small.png > target/small.rgba
+cmp target/small.rgba "$p/fixtures/samples.rgba"
+```
+
+## Build Mill archive
+
+`archive` consumes 1..64 PNG members in Build Mill order. Each member
+starts with a little-endian u16 payload length (1..2048), followed by a
+complete PNG. The whole archive must fit in 16 KiB. The [decoder](archive.vva)
+writes a little-endian u32 length before each decoded record. This length
+covers width and height (little-endian u16 each), PNG color type (2 or 6),
+depth (8 or 16) and expanded pixels in the same order as `decode`. The
+private response is limited to 512 KiB. A member PNG error uses the
+member's own offsets. Framing errors use archive offsets.
+
+The [cold archive](fixtures/bundle.bin) contains the expanded indexed
+fixture, a four-level row and a 16-bit transparent sample. Compare the
+complete [decoded records](fixtures/records.bin).
+
+```sh
+pngstream archive < "$p/fixtures/bundle.bin" > target/records.bin
+cmp target/records.bin "$p/fixtures/records.bin"
+```
+
+Stage 10 requires Git and tar with commit
+`760d8633fa37e709013dcda71631b80b958cdd6f` in the object database.
+The check exports Build Mill, LICENSE and NOTICE with `git archive`
+under a temporary target directory. It runs the unmodified direct
+`main.vva` on the selected engine with `--grant src=PATH --grant work=PATH
+--grant input --grant out` and the recipe
+`png bundle archive - z.png a.png last.png`. It verifies both generations
+after changing only the last input.
+
+## Exact palette
+
+`indexed` maps expanded 8-bit pixels to the first occurrence of each
+RGBA tuple. RGB gets opaque alpha. Hidden colors and alpha differences
+remain distinct. The [writer](indexed.vva) emits the smallest legal
+1/2/4/8-bit depth, zero padding and filter zero. It omits trailing opaque
+alpha bytes and chooses fixed or stored compression. A 257th distinct
+color reports its zero-based pixel index. Depth 16 is refused to avoid
+silently changing precision.
+
+## Cropping
+
+`crop X Y WIDTH HEIGHT` uses a zero-based top-left origin and positive
+extents. It validates all rows before selecting the rectangle. Each
+[cropped row](crop.vva) borrows the decoded store. The two groups copy
+their slices to disjoint destinations, then use the same filter selection
+and compression as `compress`. Output precision matches `decode`.
+
+```sh
+pngstream indexed < target/canonical.png > target/indexed.png
+pngstream crop 1 0 2 2 < target/indexed.png > target/crop.png
+pngstream inspect < target/crop.png
+```
+
 ## Failure positions
 
 All positions start at zero. Container errors give file offsets, usually
 the start of the offending field or chunk. Zlib and DEFLATE positions count
 bytes in the joined IDAT payload, with decoder failures giving the consumed
 prefix length. Row errors refer to the filtered stream. A bad palette index
-names a packed pixel position. Size and dimension errors give the observed
-value or the first excess byte. Argument errors give the argument index or
-argument count. No partial pixel buffer or listing escapes on a parse error.
+names the pixel in row-major order after pass reconstruction. Crop errors
+name the invalid origin or extent on the indicated axis. Size and dimension
+errors give the observed value or the first excess byte. Argument errors
+give the argument index or argument count. No partial pixel buffer or
+listing escapes on a parse error.
 
 ## Verification
 
 From the root, set `VALVALIA_COMPILER` as above. The harness needs Python
 3 and Pillow. Run sequentially. It caches emitted valvalia IR in
-`target/pngstream` by compiler and source contents. All program calls use
-the grants above, repeating small repacks with `threads=2`.
+`target/pngstream` by compiler and source contents. Each entry uses its
+documented grants. Repeated small repacks also use `threads=2`. This
+permits concurrency, and the checks compare results across widths. They
+do not measure overlap.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 4 --controls
-nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 4 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py interpreter --through 12 --controls
+nice -n 19 ionice -c 3 python3 -B examples/programs/pngstream/check.py native --through 12 --controls
 ```
 
-`--through` selects encoding (1), reading (2), palettes and failures (3)
-or deterministic repacking (4), cumulatively. `--controls` makes two scratch
-edits. The wrong RGB Sub stride must reconstruct 10,30,60,61,63,66 where
-the valid decoder gives 10,20,30,11,22,33. Skipping a length on early
+`--through` selects cumulative stages. Stages 1–4 cover encoding,
+reading, palettes with failures and deterministic repacking. Stages 5–8
+add packed rows, sample precision, Adam7 and live input. Stages 9–12 add
+compression, Build Mill, exact palettes and cropping.
+The native harness builds once per source and thread width in each run.
+Stage 12 requires a 64-bit target for the maximum unsigned crop extent.
+`--controls` checks that reversing depth-2 samples reverses 0x1b levels
+while 0x55 is unchanged. Filling another draft must produce `E_BRAND`,
+then a helper fills the correct draft. The wrong RGB Sub stride must
+reconstruct 10,30,60,61,63,66 where the valid decoder gives
+10,20,30,11,22,33. Skipping a length on early
 return must produce `E_OBLIGATION`. The checks use numeric fixtures,
 independent Python chunk and filter calculations, zlib and Pillow.
 
@@ -127,3 +262,7 @@ independent Python chunk and filter calculations, zlib and Pillow.
 translates Mark Adler's puff.c from zlib 1.4 and retains its copyright notice.
 The wrapper passes the exact filtered size as the output limit and checks
 the returned code, consumed bytes, produced bytes and Adler-32.
+
+[Pass reconstruction](scanlines.vva) returns two disjoint bands after
+dropping its row reader. The generic sink scatters both before reusing
+scratch. A scratch edit writes early and must fail the borrow check.

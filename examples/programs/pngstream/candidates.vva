@@ -4,7 +4,7 @@ use crate::predictors::{average, paeth};
 use crate::raw::Layout;
 
 pub const FILTERS: usize = 5;
-const MAX_CANDIDATES: usize = 327680;
+const MAX_CANDIDATES: usize = 655360;
 
 /// A row's residuals are stored in filter order, without the selector bytes.
 /// Views escape the workers but never outlive the caller's workspace.
@@ -21,7 +21,7 @@ impl<'a> Candidates<'a> {
 }
 
 pub fn workspace(layout: Layout) -> Vec<u8> {
-    // A validated layout has at most 65536 samples. Keep even the
+    // A validated layout has at most 131072 bytes. Keep even the
     // five-way expansion independent of the number of IDAT chunks.
     let bytes = layout.samples * FILTERS;
     assert!(bytes <= MAX_CANDIDATES);
@@ -91,6 +91,18 @@ pub fn parallel<'a>(layout: Layout, pixels: &[u8], workspace: &'a mut [u8]) -> G
         let (top, bottom) = par {
             group::<3>(pixels, layout.row, 0, lo),
             group::<3>(pixels, layout.row, half, hi)
+        };
+        Groups { top, bottom }
+    } else if layout.stride == 6 {
+        let (top, bottom) = par {
+            group::<6>(pixels, layout.row, 0, lo),
+            group::<6>(pixels, layout.row, half, hi)
+        };
+        Groups { top, bottom }
+    } else if layout.stride == 8 {
+        let (top, bottom) = par {
+            group::<8>(pixels, layout.row, 0, lo),
+            group::<8>(pixels, layout.row, half, hi)
         };
         Groups { top, bottom }
     } else {

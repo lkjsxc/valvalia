@@ -8,7 +8,7 @@ fn header(layout: Layout) -> [u8; 13] {
     let mut payload = [0u8; 13];
     payload[..4].copy_from_slice(&(layout.width as u32).to_be_bytes());
     payload[4..8].copy_from_slice(&(layout.height as u32).to_be_bytes());
-    payload[8] = 8;
+    payload[8] = layout.depth as u8;
     payload[9] = layout.color();
     payload
 }
@@ -39,10 +39,13 @@ pub fn plan(layout: Layout, split: usize) -> Result<Plan, Error> {
     if split == 0 || split > MAX_INPUT {
         return Err(fail("idat.split", split));
     }
-    let stream = zlib::stored_size(layout.filtered);
+    sized(zlib::stored_size(layout.filtered), split)
+}
+
+pub fn sized(stream: usize, split: usize) -> Result<Plan, Error> {
     let count = 1 + (stream - 1) / split;
     // 8-byte signature, 25-byte IHDR and 12-byte IEND. There are at most
-    // 65680 IDATs, so 12 * count fits before the size comparison.
+    // 131221 IDATs, so 12 * count fits before the size comparison.
     let total = 45 + stream + 12 * count;
     if total > MAX_INPUT {
         return Err(fail("output.limit", total));
@@ -51,14 +54,41 @@ pub fn plan(layout: Layout, split: usize) -> Result<Plan, Error> {
 }
 
 pub fn file(layout: Layout, rows: &[u8], plan: Plan) -> Vec<u8> {
+    container(layout, &zlib::wrap(rows), plan)
+}
+
+pub fn container(layout: Layout, stream: &[u8], plan: Plan) -> Vec<u8> {
+    emit(layout, stream, plan, b"", b"")
+}
+
+pub fn indexed(layout: Layout, stream: &[u8], rgb: &[u8], alpha: &[u8])
+    -> Result<Vec<u8>, Error>
+{
+    let mut plan = sized(stream.len(), 32768)?;
+    plan.total += 12 + rgb.len();
+    if !alpha.is_empty() {
+        plan.total += 12 + alpha.len();
+    }
+    if plan.total > MAX_INPUT {
+        return Err(fail("output.limit", plan.total));
+    }
+    Ok(emit(layout, stream, plan, rgb, alpha))
+}
+
+fn emit(layout: Layout, stream: &[u8], plan: Plan, rgb: &[u8], alpha: &[u8]) -> Vec<u8> {
     let crc = Crc::new();
-    let stream = zlib::wrap(rows);
     assert!(stream.len() == plan.stream);
     let mut out = Draft::after(Vec::with_capacity(plan.total));
     let mut holes: Vec<Hole<Be<u32>>> = Vec::new();
     let mut sizes = Vec::new();
     out.write(b"\x89PNG\r\n\x1a\n");
     chunk(&mut out, &crc, &mut holes, &mut sizes, b"IHDR", &header(layout));
+    if !rgb.is_empty() {
+        chunk(&mut out, &crc, &mut holes, &mut sizes, b"PLTE", rgb);
+    }
+    if !alpha.is_empty() {
+        chunk(&mut out, &crc, &mut holes, &mut sizes, b"tRNS", alpha);
+    }
     let mut at = 0;
     while at < stream.len() {
         let end = (at + plan.split).min(stream.len());

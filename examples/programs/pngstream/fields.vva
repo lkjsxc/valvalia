@@ -66,23 +66,42 @@ pub fn header(data: &[u8]) -> Result<Layout, Error> {
     }
     let width = be32(data, 0) as usize;
     let height = be32(data, 4) as usize;
-    if data[8] != 8 {
-        return Err(fail("ihdr.depth", 24));
-    }
-    let stride = match data[9] {
-        2 => 3,
-        3 => 1,
-        6 => 4,
-        _ => return Err(fail("ihdr.color", 25)),
-    };
     if data[10] != 0 {
         return Err(fail("ihdr.compression", 26));
     }
     if data[11] != 0 {
         return Err(fail("ihdr.filter", 27));
     }
+    if data[12] > 1 {
+        return Err(fail("ihdr.interlace", 28));
+    }
+    Layout::source(width, height, data[9], data[8] as usize)
+}
+
+/// The live path stages only the final pixels and accepts a wider row.
+/// Exclude conversions that would require a palette or a second scatter.
+pub fn live_header(data: &[u8]) -> Result<Layout, Error> {
+    let width = be32(data, 0) as usize;
+    let height = be32(data, 4) as usize;
+    if width == 0 || width > 256 {
+        return Err(fail("width", width));
+    }
+    if data[9] != 2 && data[9] != 6 {
+        return Err(fail("ihdr.color", 25));
+    }
     if data[12] != 0 {
         return Err(fail("ihdr.interlace", 28));
     }
-    Layout::new(width, height, stride)
+    if data[10] != 0 {
+        return Err(fail("ihdr.compression", 26));
+    }
+    if data[11] != 0 {
+        return Err(fail("ihdr.filter", 27));
+    }
+    let unit = Layout::source(1, height, data[9], data[8] as usize)?;
+    let row = unit.stride * width;
+    Ok(Layout {
+        width, height, kind: unit.kind, depth: unit.depth, stride: unit.stride,
+        row, samples: row * height, filtered: (row + 1) * height,
+    })
 }

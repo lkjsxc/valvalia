@@ -1,0 +1,21 @@
+//! PNG filters operate on whole bytes. Ignore the unused low bits of the
+//! final reconstructed byte of each row, even when they are nonzero.
+use crate::raw::Layout;
+
+fn row<const BITS: usize>(packed: &[u8], out: &mut [u8]) {
+    let mask = (1u8 << BITS) - 1;
+    for x in 0..out.len() {
+        let bit = x * BITS;
+        let shift = 8 - BITS - bit % 8;
+        out[x] = (packed[bit / 8] >> shift) & mask;
+    }
+}
+
+pub fn unpack(layout: Layout, line: &[u8], dest: &mut [u8]) {
+    match layout.depth {
+        1 => row::<1>(line, dest),
+        2 => row::<2>(line, dest),
+        4 => row::<4>(line, dest),
+        _ => dest.copy_from_slice(line),
+    }
+}

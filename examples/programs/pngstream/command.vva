@@ -6,6 +6,10 @@ pub enum Command {
     Read(usize, bool),
     Encode(Layout),
     Repack(usize),
+    Compress(bool),
+    Archive,
+    Indexed,
+    Crop(crate::crop::Rect),
 }
 
 fn number(bytes: &[u8], index: usize) -> Result<usize, Error> {
@@ -19,6 +23,28 @@ fn number(bytes: &[u8], index: usize) -> Result<usize, Error> {
 }
 
 pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
+    if args.len() == 5 && args[0].as_slice() == b"crop" {
+        return Ok(Command::Crop(crate::crop::Rect {
+            x: number(&args[1], 1)?,
+            y: number(&args[2], 2)?,
+            width: number(&args[3], 3)?,
+            height: number(&args[4], 4)?,
+        }));
+    }
+    if args.len() == 1 {
+        if args[0].as_slice() == b"indexed" {
+            return Ok(Command::Indexed);
+        }
+        if args[0].as_slice() == b"archive" {
+            return Ok(Command::Archive);
+        }
+        if args[0].as_slice() == b"compress" {
+            return Ok(Command::Compress(false));
+        }
+        if args[0].as_slice() == b"tokens" {
+            return Ok(Command::Compress(true));
+        }
+    }
     if args.len() == 1 || args.len() == 2 {
         if args[0].as_slice() == b"repack" {
             let split = if args.len() == 2 { number(&args[1], 1)? } else { 32768 };
@@ -44,6 +70,10 @@ pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
             3
         } else if args[1].as_slice() == b"rgba" {
             4
+        } else if args[1].as_slice() == b"rgb16" {
+            6
+        } else if args[1].as_slice() == b"rgba16" {
+            8
         } else {
             return Err(fail("argument.mode", 1));
         };
@@ -57,6 +87,10 @@ pub fn parse(args: &[Vec<u8>]) -> Result<Command, Error> {
 #[authority()]
 pub fn execute(task: Command, bytes: &[u8]) -> Result<Vec<u8>, Error> {
     match task {
+        Command::Crop(area) => crate::crop::file(bytes, area),
+        Command::Indexed => crate::indexed::file(bytes),
+        Command::Archive => crate::archive::decode(bytes),
+        Command::Compress(stats) => crate::repack::compress(bytes, stats),
         Command::Repack(split) => crate::repack::file(bytes, split),
         Command::Read(width, listing) => {
             let image = crate::decode::read(bytes, width, listing)?;

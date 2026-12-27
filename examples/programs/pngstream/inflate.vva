@@ -1,0 +1,233 @@
+//! Pull one compressed byte only when the bit reservoir is too small.
+//! The source may cross multiple empty IDATs while answering one call.
+use crate::codes::{LENGTH, DISTANCE, length_bits, distance_bits};
+use crate::error::{Error, fail};
+use crate::window::Output;
+
+pub trait Input {
+    fn next_byte(&mut self) -> Result<Option<u8>, Error>;
+}
+
+struct Reader<'a, I> {
+    input: &'a mut I,
+    at: usize,
+    bits: usize,
+    available: usize,
+}
+
+/// Canonical codes of one length occupy one interval. Store a sorted
+/// alphabet so a successful lookup needs no per-symbol search.
+struct Book {
+    first: [usize; 16],
+    count: [usize; 16],
+    base: [usize; 16],
+    symbols: Vec<usize>,
+    longest: usize,
+}
+
+fn book(widths: &[usize], at: usize, complete: bool) -> Result<Book, Error> {
+    let mut count = [0usize; 16];
+    let mut first = [0usize; 16];
+    let mut base = [0usize; 16];
+    let mut longest = 0;
+    for width in widths {
+        if *width != 0 {
+            count[*width] += 1;
+            longest = longest.max(*width);
+        }
+    }
+    let mut symbols = Vec::new();
+    for n in 1..longest + 1 {
+        first[n] = (first[n - 1] + count[n - 1]) * 2;
+        if first[n] + count[n] > 1usize << n {
+            return Err(fail("deflate.tree", at));
+        }
+        base[n] = symbols.len();
+        for i in 0..widths.len() {
+            if widths[i] == n {
+                symbols.push(i);
+            }
+        }
+    }
+    // A single one-bit code may be incomplete. An empty distance book
+    // is valid only when the block never asks for a distance.
+    if (complete || longest > 1) && first[longest] + count[longest] != 1usize << longest {
+        return Err(fail("deflate.tree", at));
+    }
+    Ok(Book { first, count, base, symbols, longest })
+}
+
+impl<'a, I: Input> Reader<'a, I> {
+    fn byte(&mut self) -> Result<usize, Error> {
+        let Some(byte) = self.input.next_byte()? else {
+            return Err(fail("deflate.short", self.at));
+        };
+        self.at += 1;
+        Ok(byte as usize)
+    }
+
+    fn take(&mut self, count: usize) -> Result<usize, Error> {
+        while self.available < count {
+            let next = self.byte()?;
+            self.bits |= next << self.available;
+            self.available += 8;
+        }
+        let value = self.bits & ((1usize << count) - 1);
+        self.bits >>= count;
+        self.available -= count;
+        Ok(value)
+    }
+
+    fn align(&mut self) {
+        self.bits = 0;
+        self.available = 0;
+    }
+
+    fn symbol(&mut self, table: &Book) -> Result<usize, Error> {
+        let mut code = 0;
+        for n in 1..table.longest + 1 {
+            code = (code << 1) | self.take(1)?;
+            let start = table.first[n];
+            if code >= start && code - start < table.count[n] {
+                return Ok(table.symbols[table.base[n] + (code - start)]);
+            }
+        }
+        Err(fail("deflate.code", self.at))
+    }
+
+    fn compressed(&mut self, out: &mut Output, lit: &Book, dist: &Book) -> Result<(), Error> {
+        loop {
+            let value = self.symbol(lit)?;
+            if value < 256 {
+                out.put(value as u8)?;
+            } else if value == 256 {
+                return Ok(());
+            } else {
+                let l = value - 257;
+                if l >= LENGTH.len() {
+                    return Err(fail("deflate.length", self.at));
+                }
+                let count = LENGTH[l] + self.take(length_bits(l))?;
+                let d = self.symbol(dist)?;
+                if d >= DISTANCE.len() {
+                    return Err(fail("deflate.distance", self.at));
+                }
+                let distance = DISTANCE[d] + self.take(distance_bits(d))?;
+                out.repeat(distance, count, self.at)?;
+            }
+        }
+    }
+
+    fn fixed(&mut self, out: &mut Output) -> Result<(), Error> {
+        let mut widths = Vec::with_capacity(288);
+        for n in 0..288 {
+            let bits = if n < 144 { 8 } else if n < 256 { 9 } else if n < 280 { 7 } else { 8 };
+            widths.push(bits);
+        }
+        let lit = book(&widths, self.at, true)?;
+        let dist = book(&[5usize; 32], self.at, true)?;
+        self.compressed(out, &lit, &dist)
+    }
+
+    fn dynamic(&mut self, out: &mut Output) -> Result<(), Error> {
+        let literals = 257 + self.take(5)?;
+        let distances = 1 + self.take(5)?;
+        let encoded = 4 + self.take(4)?;
+        if literals > 286 || distances > 30 {
+            return Err(fail("deflate.alphabet", self.at));
+        }
+        let order = [16usize, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+        let mut sizes = [0usize; 19];
+        for i in 0..encoded {
+            sizes[order[i]] = self.take(3)?;
+        }
+        let meta = book(&sizes, self.at, true)?;
+        let total = literals + distances;
+        let mut widths = Vec::with_capacity(total);
+        while widths.len() < total {
+            let n = self.symbol(&meta)?;
+            let mut value = 0;
+            let repeat = match n {
+                16 => {
+                    if widths.is_empty() {
+                        return Err(fail("deflate.repeat", self.at));
+                    }
+                    value = widths[widths.len() - 1];
+                    3 + self.take(2)?
+                }
+                17 => 3 + self.take(3)?,
+                18 => 11 + self.take(7)?,
+                _ => {
+                    value = n;
+                    1
+                }
+            };
+            if repeat > total - widths.len() {
+                return Err(fail("deflate.repeat", self.at));
+            }
+            for _ in 0..repeat {
+                widths.push(value);
+            }
+        }
+        if widths[256] == 0 {
+            return Err(fail("deflate.end", self.at));
+        }
+        let lit = book(&widths[..literals], self.at, false)?;
+        let dist = book(&widths[literals..], self.at, false)?;
+        self.compressed(out, &lit, &dist)
+    }
+
+    fn stored(&mut self, out: &mut Output) -> Result<(), Error> {
+        self.align();
+        let len = self.take(16)?;
+        if self.take(16)? != 65535 - len {
+            return Err(fail("deflate.stored", self.at));
+        }
+        for _ in 0..len {
+            out.put(self.byte()? as u8)?;
+        }
+        Ok(())
+    }
+
+    fn blocks(&mut self, out: &mut Output) -> Result<(), Error> {
+        loop {
+            let last = self.take(1)?;
+            match self.take(2)? {
+                0 => self.stored(out)?,
+                1 => self.fixed(out)?,
+                2 => self.dynamic(out)?,
+                _ => return Err(fail("deflate.block", self.at)),
+            }
+            if last == 1 {
+                self.align();
+                return Ok(());
+            }
+        }
+    }
+}
+
+pub fn read<I: Input>(input: &mut I, out: &mut Output) -> Result<(), Error> {
+    let mut source = Reader { input, at: 0, bits: 0, available: 0 };
+    let cmf = source.byte()?;
+    let flags = source.byte()?;
+    if cmf != 120 {
+        return Err(fail("zlib.header", 0));
+    }
+    if (cmf * 256 + flags) % 31 != 0 {
+        return Err(fail("zlib.check", 1));
+    }
+    if flags & 32 != 0 {
+        return Err(fail("zlib.dictionary", 1));
+    }
+    source.blocks(out)?;
+    let trailer = source.at;
+    let mut adler = 0u32;
+    for _ in 0..4 {
+        adler = (adler << 8) | source.byte()? as u32;
+    }
+    out.validate(adler, trailer)?;
+    if source.input.next_byte()?.is_some() {
+        return Err(fail("zlib.trailing", source.at));
+    }
+    Ok(())
+}

@@ -58,6 +58,14 @@ def pillow(png, mode):
         return image.tobytes()
 
 
+def inflate_exact(body):
+    reader = zlib.decompressobj()
+    data = reader.decompress(body) + reader.flush()
+    assert reader.eof and reader.unused_data == reader.unconsumed_tail == b""
+    assert body[-4:] == struct.pack(">I", zlib.adler32(data))
+    return data
+
+
 def verify(png, w, h, mode, samples, filtered, split=262144):
     stream = stored(filtered)
     pieces = [stream[i:i + split] for i in range(0, len(stream), split)]
@@ -67,13 +75,14 @@ def verify(png, w, h, mode, samples, filtered, split=262144):
     chunks = list(unpack(png))
     assert [t for _, t, _ in chunks] == [b"IHDR"] + [b"IDAT"] * len(pieces) + [b"IEND"]
     body = b"".join(p for _, _, p in chunks[1:-1])
-    assert zlib.decompress(body) == filtered
+    assert inflate_exact(body) == filtered
     assert pillow(png, mode) == samples
 
 
-def compile_ir(compiler, root):
+def compile_ir(compiler, root, entry):
     # Reuse the same emission across engines only for identical inputs.
     key = hashlib.sha256(Path(compiler).read_bytes())
+    key.update(entry.encode() + b"\0")
     for path in sorted(root.glob("*.vva")):
         key.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
     BUILD.mkdir(parents=True, exist_ok=True)
@@ -81,24 +90,37 @@ def compile_ir(compiler, root):
     if not dest.exists():
         with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
             ir = Path(tmp) / "main.vvair"
-            subprocess.run([compiler, "ir", root / "main.vva", "-o", ir],
+            subprocess.run([compiler, "ir", root / entry, "-o", ir],
                            check=True, timeout=55)
             ir.replace(dest)
     return dest
 
 
 class Runner:
-    def __init__(self, engine, root=HERE):
+    def __init__(self, engine, root=HERE, entry='main.vva'):
         self.compiler = os.environ["VALVALIA_COMPILER"]
-        self.ir = compile_ir(self.compiler, root)
+        self.ir = compile_ir(self.compiler, root, entry)
+        self.parallel = entry == 'main.vva'
         self.engine = engine
+        self.built = {}
 
     def __call__(self, data, *args, threads=1, error=None):
         cmd = [self.compiler, "run", self.ir, "--engine", self.engine]
-        for grant in GRANTS + [f"threads={threads}"]:
+        for grant in GRANTS + ([f"threads={threads}"] if self.parallel else []):
             cmd.extend(["--grant", grant])
-        cmd += ["--", *map(str, args)]
-        p = subprocess.run(cmd, input=data, capture_output=True, timeout=100)
+        if self.engine == "native":
+            # Emit once per IR and grant set in this run. Every case still
+            # receives fresh streams, arguments, exit status and heap.
+            if threads not in self.built:
+                dest = self.ir.with_suffix(f".{threads}.elf")
+                subprocess.run([self.compiler, "build", self.ir, "--no-store",
+                                "-o", dest, *cmd[5:]], check=True, timeout=100)
+                self.built[threads] = dest
+            cmd = [self.built[threads]]
+        else:
+            cmd.append("--")
+        cmd.extend(map(str, args))
+        p = subprocess.run(cmd, input=data, capture_output=True, timeout=300)
         if error is None:
             assert (p.returncode, p.stderr) == (0, b""), (args, p.returncode, p.stderr[:600])
         else:
@@ -305,8 +327,8 @@ def malformed():
     yield base + text + body + end, f"idat.order {len(base + text)}"
     yield first + body[:-1] + bytes([body[-1] ^ 1]) + end, f"chunk.crc {len(base) - 4}"
     yield first + body[:4] + b"tEXt" + body[8:] + end, f"chunk.crc {len(base) - 4}"
-    for i, v, error in [(8, 16, "depth"), (9, 0, "color"), (10, 1, "compression"),
-                        (11, 1, "filter"), (12, 1, "interlace")]:
+    for i, v, error in [(8, 12, "depth"), (9, 1, "color"), (10, 1, "compression"),
+                        (11, 1, "filter"), (12, 2, "interlace")]:
         payload = bytearray(rgb[8:-4])
         payload[i] = v
         yield SIGNATURE + chunk(b"IHDR", payload) + body + end, f"ihdr.{error} {16+i}"
@@ -337,7 +359,7 @@ def malformed():
     yield fixture(1, 1, 3, [indexed], plte + alpha * 2), "trns.duplicate 61"
     for n in [0, 2]:
         yield fixture(1, 1, 3, [indexed], plte + chunk(b"tRNS", bytes(n))), "trns.size 48"
-    yield fixture(1, 1, 2, [stream], plte + alpha), "trns.color 48"
+    yield fixture(1, 1, 2, [stream], plte + alpha), "trns.size 48"
     yield fixture(1, 1, 2, [stream], after=plte), f"plte.order {len(base)}"
     yield fixture(1, 1, 3, [indexed], plte, alpha), f"trns.order {60 + len(indexed)}"
     yield fixture(2, 1, 3, [zlib.compress(b"\0\0\1")], plte), "palette.index 1"
@@ -449,7 +471,643 @@ def repacks(run):
     yield "invalid input produces no repacked output"
 
 
-STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11)]
+def source(w, h, color, depth, rows, before=b"", interlace=0, cuts=False):
+    ihdr = struct.pack(">IIBBBBB", w, h, depth, color, 0, 0, interlace)
+    stream = zlib.compress(rows)
+    size = (1 if len(stream) < 64 else 17) if cuts else len(stream)
+    parts = [chunk(b"IDAT", stream[i:i+size]) for i in range(0, len(stream), size)]
+    return SIGNATURE + chunk(b"IHDR", ihdr) + before + b"".join(parts) + chunk(b"IEND")
+
+
+def pack_row(values, depth):
+    bits = "".join(f"{v:0{depth}b}" for v in values)
+    # Poison padding to check both masking and filter history.
+    bits += "1" * (-len(bits) % 8)
+    return int(bits, 2).to_bytes(len(bits) // 8, "big")
+
+
+def bit_order(run, byte, levels):
+    png = source(4, 1, 0, 2, bytes([0, byte]))
+    raw = bytes(c for v in levels for c in [85 * v] * 3)
+    assert Image.open(io.BytesIO(png)).convert("RGB").tobytes() == raw
+    actual = run(png, "decode")
+    assert actual == raw, (actual, raw)
+
+
+def narrow(run):
+    bit_order(run, 0x1b, range(4))
+    bit_order(run, 0x55, [1] * 4)
+    yield "high bits first, nonuniform and uniform rows"
+    for depth in (1, 2, 4):
+        n = 1 << depth
+        palette = bytes(range(3 * n))
+        for w in range(8 // depth - 1, 8 // depth + 2):
+            values = [[(x + 3*y) % n for x in range(w)] for y in range(5)]
+            for color in (0, 3):
+                raw = b"".join(palette[v*3:v*3+3] + b"\xff" if color else
+                               bytes([v * 255 // (n - 1)]) * 3 for row in values for v in row)
+                packed = b"".join(pack_row(row, depth) for row in values)
+                filtered = force(packed, len(packed)//5, 1, range(5))
+                png = source(w, 5, color, depth, filtered, chunk(b"PLTE", palette) if color else b"")
+                mode = "RGBA" if color else "RGB"
+                assert Image.open(io.BytesIO(png)).convert(mode).tobytes() == raw
+                assert run(png, "decode", 1) == raw
+                if w == 8 // depth + 1:
+                    verify(run(png, "repack"), w, 5, mode, raw, choose(raw, w, mode)[0])
+                yield f"packed {color=} {depth=} {w=}"
+    for color, palette, error in [(3, bytes(15), "plte.depth 33"),
+                                  (3, bytes(9), "palette.index 3"),
+                                  (0, bytes(3), "plte.color 33")]:
+        run(source(4, 1, color, 2, b"\0\x1b", chunk(b"PLTE", palette)), "decode", error=error)
+        yield error
+
+
+def order_control(run):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp)
+        for path in HERE.glob("*.vva"):
+            (root / path.name).write_bytes(path.read_bytes())
+        path = root / "packed.vva"
+        text = path.read_text()
+        line = "let shift = 8 - BITS - bit % 8;"
+        assert text.count(line) == 1
+        path.write_text(text.replace(line, "let shift = if BITS == 2 { bit % 8 } else { 8 - BITS - bit % 8 };"))
+        mutant = Runner(run.engine, root)
+        bit_order(mutant, 0x55, [1] * 4)
+        try:
+            bit_order(mutant, 0x1b, range(4))
+        except AssertionError as exc:
+            good = bytes([0, 85, 170, 255])
+            assert exc.args == ((bytes(c for v in good[::-1] for c in [v]*3),
+                                 bytes(c for v in good for c in [v]*3)),), exc
+            yield "depth 2 reversed 255,170,85,0 caught, 0x55 unchanged"
+        else:
+            raise AssertionError("missed reversed bit order")
+
+
+def draft_control(run):
+    twin = """use std::antivalue::{Be, Draft, Hole};
+fn settle(out: &mut Draft, hole: Hole<Be<u32>>) {
+    hole.fill(out, Be(3u32));
+}
+pub fn probe() -> u32 {
+    let mut out = Draft::new();
+    let mut other = Draft::new();
+    let (len, hole) = out.later::<Be<u32>>();
+    out.place(len);
+    out.write(b"abc");
+    settle(&mut out, hole);
+    let packet = out.finish().unwrap();
+    assert!(packet.as_slice() == b"\\x00\\x00\\x00\\x03abc");
+    packet.len() as u32
+}
+"""
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        path = Path(tmp) / "length.vva"
+        path.write_text(twin.replace("settle(&mut out, hole);", "hole.fill(&mut other, Be(3u32));"))
+        p = subprocess.run([run.compiler, "check", path], capture_output=True, text=True, timeout=55)
+        assert p.returncode and "E_BRAND" in p.stderr, p.stderr
+        yield p.stderr.splitlines()[0]
+        path.write_text(twin)
+        p = subprocess.run([run.compiler, "run", path, "--engine", run.engine],
+                           capture_output=True, timeout=55)
+        assert (p.returncode, p.stdout, p.stderr) == (0, b"7\n", b""), p
+        yield "helper fills original draft"
+
+
+def stream_bytes(png):
+    pieces = list(unpack(png))
+    assert pieces[0][1] == b"IHDR" and pieces[-1][1:] == (b"IEND", b"")
+    assert all(t == b"IDAT" for _, t, _ in pieces[1:-1])
+    body = b"".join(p for _, _, p in pieces[1:-1])
+    data = inflate_exact(body)
+    return pieces[0][2], body, data
+
+
+def verify_samples(png, w, h, channels, depth, raw, plain=False):
+    ihdr, body, rows = stream_bytes(png)
+    color = 2 if channels == 3 else 6
+    assert ihdr == struct.pack(">IIBBBBB", w, h, depth, color, 0, 0, 0)
+    n = channels * depth // 8
+    want = force(raw, w*n, n, [0]*h) if plain else choose(raw, w, "x"*n)[0]
+    assert rows == want and body == stored(want)
+    if depth == 8:
+        assert pillow(png, "RGB" if channels == 3 else "RGBA") == raw
+
+
+def precision(run):
+    # The inherited 128-square RGBA8 test remains active. Check the
+    # largest new raw size and the first byte beyond that exact frame.
+    maximum = bytes(range(256)) * 512
+    png = run(maximum, "encode", "rgba16", 128, 128)
+    verify_samples(png, 128, 128, 4, 16, maximum, True)
+    run(maximum + b"!", "encode", "rgba16", 128, 128, error="raw.size 131073")
+    yield "RGBA16 131072 bytes, three blocks and first excess byte"
+    for depth in (8, 16):
+        size = depth // 8
+        white = (1 << depth) - 1
+        base = 0xab31 if depth == 16 else 0x31
+        for kind, count in [(0, 1), (2, 3), (4, 2), (6, 4)]:
+            for keyed in ([False, True] if kind in (0, 2) else [False]):
+                values = [[base + c + (i % 3 if c == 0 else 0) for c in range(count)]
+                          for i in range(6)]
+                if kind >= 4:
+                    for i, p in enumerate(values):
+                        p[-1] = [0, white, base][i % 3]
+                key = values[0] if keyed else None
+                out = []
+                for pixel in values:
+                    rgb = pixel[:1]*3 if kind in (0, 4) else pixel[:3]
+                    if keyed:
+                        rgb.append(0 if pixel == key else white)
+                    if kind >= 4:
+                        rgb.append(pixel[-1])
+                    out.append(rgb)
+                channels = len(out[0])
+                def serialize(pixels):
+                    return b"".join(v.to_bytes(size, "big") for pixel in pixels for v in pixel)
+                raw = serialize(out)
+                before = chunk(b"tRNS", struct.pack(">" + "H"*count, *key)) if keyed else b""
+                rows = force(serialize(values), 3*count*size, count*size, [1, 4])
+                png = source(3, 2, kind, depth, rows, before)
+                assert run(png, "decode") == raw
+                if depth == 8:
+                    mode = "RGBA" if channels == 4 else "RGB"
+                    assert Image.open(io.BytesIO(png)).convert(mode).tobytes() == raw
+                repacked = run(png, "repack", 5, threads=2)
+                verify_samples(repacked, 3, 2, channels, depth, raw)
+                assert run(repacked, "decode") == raw
+                if depth == 16 and kind in (2, 6) and not keyed:
+                    assert run(png, "repack", 5) == repacked
+                    encoded = run(raw, "encode", "rgb16" if channels == 3 else "rgba16", 3, 2)
+                    verify_samples(encoded, 3, 2, channels, depth, raw, True)
+                    assert run(encoded, "decode") == raw
+                yield f"exact {kind=} {depth=} {keyed=}"
+    for depth in (1, 2, 4):
+        samples = [0, 1, 0, (1 << depth)-1]
+        raw = b"".join(bytes([v * 255 // ((1 << depth)-1)]*3 + [0 if v == 1 else 255])
+                       for v in samples)
+        png = source(4, 1, 0, depth, b"\0"+pack_row(samples, depth), chunk(b"tRNS", b"\0\1"))
+        assert run(png, "decode") == raw
+        verify_samples(run(png, "repack"), 4, 1, 4, 8, raw)
+        yield f"key before expansion {depth=}"
+    for kind, depth, payload, error in [
+        (0, 1, b"\0\2", "trns.range 41"), (0, 16, b"\0", "trns.size 33"),
+        (2, 8, bytes(4)+b"\1\0", "trns.range 45"), (2, 16, bytes(7), "trns.size 33"),
+        (4, 8, bytes(2), "trns.color 33"), (6, 16, bytes(6), "trns.color 33"),
+        (3, 16, None, "ihdr.depth 24"), (4, 4, None, "ihdr.depth 24")]:
+        png = source(1, 1, kind, depth, bytes(9), chunk(b"tRNS", payload) if payload else b"")
+        run(png, "decode", error=error)
+        yield error
+
+
+# Classify original coordinates by an 8x8 periodic pass map. This does
+# not use the decoder's origin, step or extent arithmetic.
+TILE = ("16462646", "77777777", "56565656", "77777777",
+        "36463646", "77777777", "56565656", "77777777")
+
+
+def adam_rows(w, h, depth, count, pixels):
+    by_pass = {}
+    for y in range(h):
+        for x in range(w):
+            number = int(TILE[y % 8][x % 8])
+            by_pass.setdefault(number, {}).setdefault(y, []).append(pixels[y*w+x])
+    data = bytearray()
+    passes = []
+    for number, lines in sorted(by_pass.items()):
+        prev = b""
+        passes.append((number, len(next(iter(lines.values()))), len(lines), len(data)))
+        for i, line in enumerate(lines.values()):
+            if depth < 8:
+                packed = pack_row([p[0] for p in line], depth)
+            else:
+                packed = b"".join(line)
+            data.extend(residuals(packed, prev, max(1, count*depth//8), (2+i) % 5))
+            prev = packed
+    return bytes(data), passes
+
+
+def adam(run):
+    for w, h, depth, color, count in [(1, 1, 1, 0, 1), (1, 11, 4, 0, 1),
+            (13, 1, 2, 3, 1), (5, 5, 2, 0, 1), (9, 7, 16, 6, 4),
+            (8, 8, 8, 2, 3), (11, 13, 8, 6, 4)]:
+        before = b""
+        if depth < 8:
+            n = 1 << depth
+            pixels = [bytes([(i * 17 + i//3) % n]) for i in range(w*h)]
+            if color == 3:
+                palette = bytes(range(3*n))
+                before = chunk(b"PLTE", palette)
+                raw = b"".join(palette[p[0]*3:p[0]*3+3] + b"\xff" for p in pixels)
+            else:
+                raw = b"".join(bytes([p[0]*255//(n-1)]) * 3 for p in pixels)
+        else:
+            size = count * depth // 8
+            raw = bytes((i * 73 + i//13) % 256 for i in range(w*h*size))
+            pixels = [raw[i:i+size] for i in range(0, len(raw), size)]
+        channels = 4 if color in (3, 6) else 3
+        rows, passes = adam_rows(w, h, depth, count, pixels)
+        png = source(w, h, color, depth, rows, before, 1, True)
+        if depth <= 8:
+            mode = "RGBA" if channels == 4 else "RGB"
+            assert Image.open(io.BytesIO(png)).convert(mode).tobytes() == raw
+        assert run(png, "decode", 3) == raw
+        details = run(png, "inspect").splitlines()
+        assert [line for line in details if line.startswith(b"pass ")] == [
+            ("pass %d %d %d %d" % p).encode() for p in passes]
+        verify_samples(run(png, "repack"), w, h, channels, max(depth, 8), raw)
+        yield f"Adam7 {w}x{h} depth {depth} type {color} {len(passes)} passes"
+    assert len(passes) == 7
+    last = passes[-1][3]
+    for cut in (passes[2][3], last+1, len(rows)-1):
+        run(source(w, h, color, depth, rows[:cut], interlace=1), "decode", error=f"rows.short {cut}")
+        yield f"short pass {cut}"
+    bad = rows[:last] + b"\5" + rows[last+1:]
+    run(source(w, h, color, depth, bad, interlace=1), "inspect", error=f"row.filter {last}")
+    yield "last pass bad filter"
+
+
+def reuse_control(run):
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp)
+        for path in HERE.glob("*.vva"):
+            (root / path.name).write_bytes(path.read_bytes())
+        path = root / "scanlines.vva"
+        text = path.read_text()
+        line = "sink.scatter(*pass, bands);"
+        assert text.count(line) == 1
+        path.write_text(text.replace(line, "scratch[0] = 42;\n        " + line))
+        p = subprocess.run([run.compiler, "check", root / "main.vva"],
+                           capture_output=True, text=True, timeout=55)
+        assert p.returncode != 0 and "E_BORROW" in p.stderr, p.stderr
+        yield p.stderr.splitlines()[0]
+
+
+def window_crossing():
+    # Flush a compressed prefix, then append two fixed matches. The first wraps the dictionary
+    # while copying overlapping bytes. The second reads distance 32768.
+    prefix = bytes(0 if i % 514 == 0 else (19*i+7) % 251 for i in range(32760))
+    rows = prefix + prefix[-8:]*2 + prefix[8:128]
+    assert len(rows) == 514*64
+    # Length codes from 257 to 279 have seven bits starting at zero
+    # for symbol 256. Huffman codes are MSB-first, extra bits LSB-first.
+    def extra(v, n):
+        return format(v, f"0{n}b")[::-1]
+    bits = ("110" + format(267-256, "07b") + "1" + "00101" + "1" +
+            "11000000" + extra(120-115, 4) +
+            "11101" + extra(32768-24577, 13) + "0000000")
+    bits += "0" * (-len(bits) % 8)
+    block = bytes(int(bits[i:i+8][::-1], 2) for i in range(0, len(bits), 8))
+    encoder = zlib.compressobj()
+    start = encoder.compress(prefix) + encoder.flush(zlib.Z_SYNC_FLUSH)
+    stream = start + block + struct.pack(">I", zlib.adler32(rows))
+    assert inflate_exact(stream) == rows
+    raw = b"".join(rows[i+1:i+514] for i in range(0, len(rows), 514))
+    return fixture(171, 64, 2, [stream[:-8], b"", stream[-8:-3], stream[-3:]]), raw
+
+
+def live(run):
+    read = Runner(run.engine, entry="stream.vva")
+    raw = bytes([17, 63, 155, 10, 20, 30]) * 5
+    rows = force(raw, 6, 3, [0, 1, 2, 3, 4])
+    for encoded in [stored(rows), zlib.compress(rows)]:
+        png = fixture(2, 5, 2, [bytes([v]) for v in encoded], after=chunk(b"tEXt", b"x\0y"))
+        assert read(png, 1) == run(png, "decode") == raw
+        yield "one-byte reads across IDAT, Adler, filters and CRC"
+    for width in [128, 129, 256]:
+        raw = bytes(i % 11 for i in range(width * 8 * 3))
+        png = source(width, 3, 6, 16, force(raw, width*8, 8, [0]*3))
+        assert (stream_bytes(png)[1][2] >> 1) & 3 == 2
+        assert read(png, 2) == raw
+        yield f"dynamic RGBA16 {width=}"
+    read(source(257, 1, 6, 8, b""), error="width 257")
+    yield "first excess live width"
+    png, raw = window_crossing()
+    assert read(png, 37) == raw
+    yield "dictionary wrap and distance 32768"
+    raw = b"abc"
+    base = source(1, 1, 2, 8, b"\0"+raw)
+    limit = 270336
+    text = chunk(b"tEXt", b"k\0" + b"x"*(limit-len(base)-14))
+    full = base[:-12] + text + base[-12:]
+    assert len(full) == limit and read(full) == raw
+    yield "last live byte after 256 KiB"
+    read(full+b"!", error=f"input.limit {limit}")
+    yield "first excess live byte"
+    for size in [0, 4097]:
+        read(base, size, error=f"read.size {size}")
+        yield f"read size {size}"
+    assert read(base, 4096) == raw
+    yield "maximum requested read size"
+    good = zlib.compress(b"\0abc")
+    for data, error in [
+        (base[:-1], f"chunk.crc.short {len(base)-4}"),
+        (base[:-1] + bytes([base[-1]^1]), f"chunk.crc {len(base)-4}"),
+        (base+b"!", f"iend.trailing {len(base)}"),
+        (base[:-12], f"iend.missing {len(base)-12}"),
+        (fixture(1, 1, 2, [good+b"!"]), f"zlib.trailing {len(good)}"),
+        (fixture(1, 1, 2, [good[:-1]]), f"deflate.short {len(good)-1}"),
+        (fixture(1, 1, 2, [good[:-1]+bytes([good[-1]^1])]), f"zlib.adler {len(good)-4}"),
+        (fixture(1, 1, 2, [b"\x78\x20"+good[2:]]), "zlib.dictionary 1"),
+        (fixture(1, 1, 2, [b"\x78\x01\x07"]), "deflate.block 3"),
+        # Stored LEN/NLEN disagree, then an impossible dynamic alphabet,
+        # an empty dynamic code-length tree, and a match before any output.
+        (fixture(1, 1, 2, [b"\x78\x01\x01\x01\0\0\0"]), "deflate.stored 7"),
+        (fixture(1, 1, 2, [b"\x78\x01\xfd\0\0"]), "deflate.alphabet 5"),
+        (fixture(1, 1, 2, [b"\x78\x01\x05\0\0\0"]), "deflate.tree 6"),
+        (fixture(1, 1, 2, [b"\x78\x01\x03\x02"]), "deflate.distance 4"),
+        (source(1, 2, 2, 8, b"\0abc\5xyz"), "row.filter 4"),
+        (source(1, 1, 2, 8, b"\0ab"), "rows.short 3"),
+        (source(1, 1, 2, 8, b"\0abcd"), "rows.excess 4")]:
+        read(data, 1, error=error)
+        yield error
+
+
+def fixed_oracle(rows):
+    # Generate canonical alphabets and expanded extra-value ranges
+    # independently of the encoder's interval tables.
+    widths = [8]*144 + [9]*112 + [7]*24 + [8]*8
+    codes = {}
+    code = 0
+    for width in range(1, 10):
+        code *= 2
+        for i, size in enumerate(widths):
+            if size == width:
+                codes[i] = f"{code:0{size}b}"
+                code += 1
+
+    def alphabet(start, extras):
+        table = {}
+        for i, width in enumerate(extras):
+            for n in range(1 << width):
+                table[start] = i, (f"{n:0{width}b}"[::-1] if width else "")
+                start += 1
+        return table
+
+    lengths = alphabet(3, [0]*8 + [b for b in range(1, 6) for _ in range(4)])
+    lengths[258] = 28, ""
+    distances = alphabet(1, [0]*4 + [b for b in range(1, 14) for _ in range(2)])
+    bits = ["110"]
+    chains = {}
+    literals = 0
+    matches = []
+
+    def key(i):
+        a, b, c = rows[i:i+3]
+        return (251*a + 31*b + c) & 4095
+
+    at = 0
+    while at < len(rows):
+        best = 2
+        dist = 0
+        if at + 3 <= len(rows):
+            for j in chains.get(key(at), [])[-16:][::-1]:
+                if at-j > 32768:
+                    continue
+                n = 0
+                while n < min(258, len(rows)-at) and rows[j+n] == rows[at+n]:
+                    n += 1
+                if n > best:
+                    best, dist = n, at-j
+        if dist:
+            matches.append((best, dist))
+            l, extra_l = lengths[best]
+            d, extra_d = distances[dist]
+            bits.extend([codes[257+l], extra_l, f"{d:05b}", extra_d])
+        else:
+            literals += 1
+            bits.append(codes[rows[at]])
+            best = 1
+        for i in range(at, min(at+best, len(rows)-2)):
+            chains.setdefault(key(i), []).append(i)
+        at += best
+    bits = "".join(bits) + codes[256]
+    bits += "0" * (-len(bits) % 8)
+    block = bytes(int(bits[i:i+8][::-1], 2) for i in range(0, len(bits), 8))
+    result = b"\x78\x01" + block + struct.pack(">I", zlib.adler32(rows))
+    assert inflate_exact(result) == rows
+    metrics = (literals, len(matches), max((a for a, _ in matches), default=0),
+               max((b for _, b in matches), default=0), len(result), len(stored(rows)))
+    return result, metrics, matches
+
+
+def compression(run):
+    import random
+    far = bytearray(128 * 65 * 4)
+    far[:3] = far[32768-63:32768-60] = b"\x0b\x16\x21"
+    for name, w, h, data in [
+            ("constant", 32, 12, bytes(32*12*4)),
+            ("three", 6, 1, b"abcdefghabcXdefYyz234567"),
+            ("random", 17, 6, random.Random(17).randbytes(17*6*4)),
+            ("window", 128, 65, bytes(far))]:
+        assert len(data) == w*h*4
+        rows, _ = choose(data, w, "RGBA")
+        candidate, metrics, matches = fixed_oracle(rows)
+        expected = min([stored(rows), candidate], key=len)
+        png = source(w, h, 6, 8, force(data, 4*w, 4, [0]*h))
+        if name == "constant":
+            assert (258, 1) in matches
+        if name == "three":
+            assert min(n for n, _ in matches) == 3
+        if name == "random":
+            assert len(candidate) > len(expected)
+        if name == "window":
+            assert metrics[3] == 32768
+        stats = tuple(map(int, run(png, "tokens").split()))
+        assert metrics == stats, (metrics, stats)
+        packed = run(png, "compress")
+        assert run(png, "compress", threads=2) == packed
+        ihdr, body, actual = stream_bytes(packed)
+        assert ihdr == struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+        assert body == expected and actual == rows
+        assert pillow(packed, "RGBA") == data
+        if name == "constant":
+            assert len(packed) < len(run(png, "repack"))
+            assert run(packed, "decode") == data
+        yield f"{name} tokens {stats} file bytes {len(packed)}"
+
+
+MILL = "760d8633fa37e709013dcda71631b80b958cdd6f"
+
+
+def mill_members(blob):
+    result = []
+    at = 0
+    while at < len(blob):
+        n, = struct.unpack_from("<H", blob, at)
+        at += 2
+        assert 0 < n <= 2048 and at+n <= len(blob)
+        result.append(blob[at:at+n])
+        at += n
+    assert at == len(blob) <= 16384
+    return result
+
+
+def archive(run):
+    # Input identities deliberately differ from lexical order.
+    cases = [
+        (3, 3, 6, 8, indexed_fixture()[0], indexed_fixture()[1]),
+        (4, 1, 2, 8, source(4, 1, 0, 2, b"\0\x1b"), bytes([0]*3+[85]*3+[170]*3+[255]*3)),
+    ]
+    for v in (1, 2):
+        raw = struct.pack(">4H", 0xfe00+v, 0x30ab, 0x12ef, 0)
+        cases.append((1, 1, 6, 16, source(1, 1, 6, 16, b"\0"+raw), raw))
+    packed = []
+    decoded = []
+    for w, h, kind, depth, png, raw in cases:
+        member = run(png, "repack", 13)
+        verify_samples(member, w, h, 3 if kind == 2 else 4, depth, raw)
+        assert len(member) < 2048
+        packed.append(member)
+        decoded.append(struct.pack("<IHHBB", 6+len(raw), w, h, kind, depth) + raw)
+    assert len(set(packed)) == len(cases)
+    with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        root = Path(tmp).resolve()
+        export = subprocess.run(["git", "archive", MILL, "examples/programs/buildmill",
+                                 "LICENSE", "NOTICE"], capture_output=True, check=True, timeout=30)
+        subprocess.run(["tar", "-x", "-C", root], input=export.stdout, check=True, timeout=30)
+        peer = root / "examples/programs/buildmill/main.vva"
+        src = root / "src"
+        work = root / "work"
+        src.mkdir()
+        work.mkdir()
+        manifest = b"build png\npng bundle archive - z.png a.png last.png\n"
+        cmd = [run.compiler, "run", peer, "--engine", run.engine,
+               "--grant", f"src={src}", "--grant", f"work={work}", "--grant", "input", "--grant", "out"]
+        (src / "z.png").write_bytes(packed[0])
+        (src / "a.png").write_bytes(packed[1])
+        for generation, reason in [(1, "cold"), (2, "inputs")]:
+            last = generation + 1
+            (src / "last.png").write_bytes(packed[last])
+            result = subprocess.run(cmd, input=manifest, capture_output=True, timeout=100)
+            log = f"run png {reason}\ngeneration {generation}\n".encode()
+            assert (result.returncode, result.stdout, result.stderr) == (0, log, b""), result
+            assert (work / "current").read_bytes() == bytes([generation])
+            blob = (work / f"files{generation}/bundle").read_bytes()
+            members = mill_members(blob)
+            assert members == [packed[0], packed[1], packed[last]]
+            assert run(blob, "archive") == decoded[0]+decoded[1]+decoded[last]
+            if generation == 1:
+                files = HERE / "fixtures"
+                assert blob == (files / "bundle.bin").read_bytes()
+                assert b"".join(decoded[:3]) == (files / "records.bin").read_bytes()
+            if generation == 2:
+                assert (work / "files1/bundle").read_bytes() == old
+                start = len(blob)-len(members[-1])
+                assert blob[:start] == old[:start] and blob != old
+            old = blob
+            yield f"Build Mill {reason} slot {generation} {list(map(len, members))}"
+        run(blob[:-1], "archive", error=f"archive.payload {start}")
+        yield "archive short final member"
+        run(blob[:-1]+bytes([blob[-1]^1]), "archive", error=f"chunk.crc {len(members[-1])-4}")
+        yield "late PNG failure in full member"
+    for blob, error in [(b"", "archive.size 0"), (b"a", "archive.length 0"),
+                        (bytes(2), "archive.member 0"), (b"\1\x08", "archive.member 0"),
+                        (bytes(16385), "archive.size 16385")]:
+        run(blob, "archive", error=error)
+        yield error
+
+    one = struct.pack("<H", len(packed[1])) + packed[1]
+    assert run(one * 64, "archive") == decoded[1] * 64
+    yield "64 members"
+    run(one * 65, "archive", error=f"archive.count {len(one)*64}")
+    yield "65th member"
+
+    def padded(size):
+        base = packed[1]
+        text = chunk(b"tEXt", b"k\0" + b"x" * (size - len(base) - 14))
+        return struct.pack("<H", size) + base[:-12] + text + base[-12:]
+
+    # Seven 2050-byte records and one 2034-byte record exactly fill 16 KiB.
+    full = padded(2048) * 7 + padded(2032)
+    assert len(full) == 16384 and run(full, "archive") == decoded[1] * 8
+    yield "last archive and member bytes"
+
+
+def indexed(run):
+    for n in (1, 2, 3, 4, 5, 16, 17, 256):
+        w, h = (128, 2) if n == 256 else (n + 2, 2)
+        palette = [bytes([i, i//3, i ^ 0xaa, 255]) for i in range(n)]
+        if n >= 3:
+            palette[0] = palette[0][:3] + b"\0"
+            palette[1] = palette[1][:3] + b"\0"
+            palette[2] = palette[0][:3] + b"\x80"
+        indices = [i % n for i in range(w*h)]
+        raw = b"".join(palette[i] for i in indices)
+        png = source(w, h, 6, 8, force(raw, w*4, 4, [1, 4]))
+        result = run(png, "indexed")
+        depth = next(bits for bits in [1, 2, 4, 8] if 2**bits >= n)
+        header = struct.pack(">IIBBBBB", w, h, depth, 3, 0, 0, 0)
+        triples = b"".join(p[:3] for p in palette)
+        alpha = bytes(p[3] for p in palette).rstrip(b"\xff")
+        before = chunk(b"IHDR", header) + chunk(b"PLTE", triples)
+        if alpha:
+            before += chunk(b"tRNS", alpha)
+        rows = bytearray()
+        for y in range(h):
+            bits = "".join(format(i, f"0{depth}b") for i in indices[y*w:y*w+w])
+            rows.append(0)
+            bits += "0" * (-len(bits) % 8)
+            rows += int(bits, 2).to_bytes(len(bits)//8, "big")
+        body = min([stored(rows), fixed_oracle(rows)[0]], key=len)
+        assert result == SIGNATURE+before+chunk(b"IDAT", body)+chunk(b"IEND")
+        assert inflate_exact(body) == rows
+        assert pillow(result, "RGBA") == run(result, "decode") == raw
+        assert run(result, "indexed") == result
+        yield f"exact palette {n} entries depth {depth}"
+    rgb = b"".join(i.to_bytes(3, "big") for i in range(257)) + bytes(3)
+    run(source(86, 3, 2, 8, force(rgb, 258, 3, [0]*3)), "indexed", error="indexed.colors 256")
+    yield "257th distinct color"
+    run(source(1, 1, 0, 16, b"\0\1\2"), "indexed", error="indexed.depth 16")
+    yield "no silent 16-bit palette loss"
+
+
+def crops(run):
+    for w, h, depth, channels in [(7, 5, 8, 3), (9, 7, 16, 4)]:
+        n = depth//8*channels
+        raw = bytes((17*i + i//5) % 256 for i in range(w*h*n))
+        color = 2 if channels == 3 else 6
+        pixels = [raw[i:i+n] for i in range(0, len(raw), n)]
+        rows, _ = adam_rows(w, h, depth, channels, pixels)
+        png = source(w, h, color, depth, rows, interlace=1)
+        original = run(png, "decode")
+        assert original == raw
+        for x, y, width, height in [(0, 0, w, h), (w-1, h-1, 1, 1), (1, 1, w-3, h-2)]:
+            want = b"".join(original[(j*w+x)*n:(j*w+x+width)*n] for j in range(y, y+height))
+            args = ["crop", x, y, width, height]
+            result = run(png, *args)
+            assert run(png, *args, threads=2) == result
+            ihdr, _, filtered = stream_bytes(result)
+            assert ihdr == struct.pack(">IIBBBBB", width, height, depth, color, 0, 0, 0)
+            assert filtered == choose(want, width, "x"*n)[0]
+            assert run(result, "decode") == want
+            yield f"crop {depth=} {args}"
+    png, raw, _ = indexed_fixture()
+    sub = run(png, "crop", 1, 0, 2, 2)
+    assert pillow(sub, "RGBA") == run(sub, "decode") == raw[4:12]+raw[16:24]
+    yield "expanded palette crop"
+    levels = [0, 1, 2, 3, 1, 2, 3, 1, 0, 2]
+    rgba = b"".join(bytes([v*85]*3 + [0 if v == 1 else 255]) for v in levels)
+    packed = pack_row(levels[:5], 2) + pack_row(levels[5:], 2)
+    gray = source(5, 2, 0, 2, force(packed, 2, 1, [1, 4]), chunk(b"tRNS", b"\0\1"))
+    assert run(gray, "decode") == rgba
+    result = run(gray, "crop", 3, 0, 2, 2)
+    assert pillow(result, "RGBA") == run(result, "decode") == rgba[12:20] + rgba[32:]
+    yield "packed keyed crop across byte boundary"
+    for args, error in [((3, 0, 1, 1), "crop.x 3"), ((0, 0, 0, 1), "crop.x 0"),
+                        ((0, 2, 3, 2), "crop.y 2"), ((0, 3, 1, 1), "crop.y 3"),
+                        ((0, 0, 1, 0), "crop.y 0"), ((1, 0, 2**64-1, 1), f"crop.x {2**64-1}")]:
+        run(png, "crop", *args, error=error)
+        yield error
+    png = source(1, 2, 2, 8, b"\0abc\5def")
+    run(png, "crop", 0, 0, 1, 1, error="row.filter 4")
+    yield "validate excluded row"
+
+
+STAGES = [(encodes, 5), (decodes, 10), (stage_three, 68), (repacks, 11), (narrow, 22),
+          (precision, 24), (adam, 11), (live, 28), (compression, 4),
+          (archive, 12), (indexed, 10), (crops, 15)]
 
 
 def main():
@@ -461,6 +1119,10 @@ def main():
     stages = STAGES[:options.through]
     if options.controls:
         stages.append((controls, 2))
+        if options.through >= 5:
+            stages.extend([(order_control, 1), (draft_control, 2)])
+        if options.through >= 7:
+            stages.append((reuse_control, 1))
     scope = f"{options.engine} through {options.through}"
     expected = sum(n for _, n in stages)
     completed = 0

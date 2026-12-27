@@ -19,3 +19,23 @@ pub fn file(input: &[u8], split: usize) -> Result<Vec<u8>, Error> {
     let filtered = choose(&frame);
     Ok(encode::file(frame.layout, &filtered, plan))
 }
+
+pub fn compress(input: &[u8], stats: bool) -> Result<Vec<u8>, Error> {
+    let image = decode::read(input, 0, false)?;
+    let frame = image.frame;
+    if !stats {
+        return compressed_frame(&frame);
+    }
+    let filtered = choose(&frame);
+    let result = crate::fixed::compress(&filtered);
+    let text = format!("{} {} {} {} {} {}\n", result.literals, result.matches,
+                       result.longest, result.farthest, result.fixed, result.stored);
+    Ok(text.into_bytes())
+}
+
+pub fn compressed_frame(frame: &Frame) -> Result<Vec<u8>, Error> {
+    let filtered = choose(frame);
+    let result = crate::fixed::compress(&filtered);
+    let plan = encode::sized(result.stream.len(), 32768)?;
+    Ok(encode::container(frame.layout, &result.stream, plan))
+}

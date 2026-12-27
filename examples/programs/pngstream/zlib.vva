@@ -14,7 +14,7 @@ fn stored(out: &mut Vec<u8>, data: &[u8], last: bool) {
 
 pub fn wrap(rows: &[u8]) -> Vec<u8> {
     // Even an empty stream would need a final block. Valid layouts have rows.
-    let mut stream = Vec::with_capacity(rows.len() + 16);
+    let mut stream = Vec::with_capacity(stored_size(rows.len()));
     stream.extend_from_slice(&[0x78u8, 0x01u8]);
     let mut at = 0;
     while rows.len() - at > BLOCK {
@@ -81,9 +81,9 @@ pub fn expand(stream: &[u8], expected: usize) -> Result<Vec<u8>, Error> {
     Ok(report.bytes)
 }
 
-/// A nonempty stream has a two-byte header, five bytes per block and a
-/// four-byte trailer. The final full block needs no empty successor.
+/// Two header bytes, five bytes per block and a four-byte trailer.
+/// The final full block needs no empty successor.
 pub fn stored_size(length: usize) -> usize {
-    let blocks = 1 + (length - 1) / BLOCK;
+    let blocks = if length == 0 { 1 } else { 1 + (length - 1) / BLOCK };
     2 + 5 * blocks + length + 4
 }

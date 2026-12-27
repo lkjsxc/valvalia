@@ -8,7 +8,7 @@ pub struct Rule {
 }
 
 /// Interpret residuals as signed bytes, then widen before taking magnitude.
-/// In particular 0x80 contributes 128. One row costs at most 512 * 128.
+/// In particular 0x80 contributes 128. One row costs at most 1024 * 128.
 pub fn signed() -> Rule {
     let mut weights = Vec::with_capacity(256);
     for code in 0usize..256 {
