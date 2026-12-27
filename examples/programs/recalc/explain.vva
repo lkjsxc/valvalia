@@ -1,0 +1,27 @@
+use crate::address::{name, reference};
+use crate::book::Book;
+
+pub fn list(out: &mut String, label: &str, ids: &[usize]) {
+    out.push_str(label);
+    for id in ids {
+        out.push(',');
+        out.push_str(&name(*id));
+    }
+    out.push('\n');
+}
+
+pub fn cycles(book: &Book, out: &mut String) {
+    out.push_str(&format!("CYCLES,{}\n", book.cycles.len()));
+    for members in &book.cycles { list(out, "GROUP", members); }
+}
+
+pub fn dependencies(book: &Book, text: &str, out: &mut String) {
+    let Some(addr) = reference(text, 0) else {
+        out.push_str("ERR,ADDRESS\n");
+        return;
+    };
+    match book.cell(addr.id) {
+        Some(cell) => list(out, "DEPS", &cell.deps),
+        None => out.push_str("DEPS\n"),
+    }
+}

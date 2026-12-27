@@ -268,6 +268,108 @@ def first():
     yield sheet(generated, 6, 5)
 
 
+EDITS = 24
+
+
+def reverse_edges(graph):
+    reverse = {}
+    for user, inputs in graph.items():
+        for key in inputs:
+            reverse.setdefault(key, set()).add(user)
+    return reverse
+
+
+def audit(book, width, height, roots):
+    commands, expected = snapshot(book, width, height)
+    graph, _ = fresh(book)
+    reverse = reverse_edges(graph)
+    visited = reach(reverse, roots)
+    commands += "VISITS\nCYCLES\n"
+    expected += line("VISITS", *sorted(visited, key=pos))
+    groups = set()
+    for cell in graph:
+        inputs = reach(graph, graph[cell])
+        if cell in inputs:
+            groups.add(tuple(sorted(inputs & reach(reverse, [cell]), key=pos)))
+    expected += line("CYCLES", len(groups))
+    for group in sorted(groups, key=lambda g: pos(g[0])):
+        expected += line("GROUP", *group)
+    for cell in members("A1", address(width - 1, height - 1)):
+        commands += line("DEPS", cell)
+        expected += line("DEPS", *sorted(graph.get(cell, ()), key=pos))
+    return commands, expected
+
+
+def revisions(book, width, height, edits):
+    data, expected = sheet(book, width, height)
+    query, answer = audit(book, width, height, set(book))
+    data += query
+    expected += answer
+    for version, (key, value) in enumerate(edits):
+        data += line("SET", version, key, raw(value))
+        expected += line("OK", version + 1)
+        if value == "":
+            book.pop(key, None)
+        else:
+            book[key] = value
+        query, answer = audit(book, width, height, [key])
+        data += query
+        expected += answer
+    return data, expected
+
+
+def second():
+    diamond = {"A1": 3, "B1": ("+", ref("A1"), ref("A1")),
+               "C1": ("*", ref("A1"), 2), "D1": ("SUM", "B1", "C1"),
+               "E1": ("/", 1, 0), "A2": ref("D1"), "B2": ref("C2"), "C2": ref("B2")}
+    edits = [("A1", 7), ("A1", ref("D1")), ("B1", ref("B1")),
+             ("A1", 7), ("B1", 4), ("B2", 4), ("A1", ""), ("A1", 1)]
+    yield revisions(diamond, 5, 2, edits)
+    yield ("SET,7,A1,3\nSET,8,A1,=1+\nSET,8,A1,=1@\nCSV,A1\n",
+           "ERR,VERSION,8\nERR,PARSE,A1,3\nERR,TOKEN,A1,2\n1\n")
+    rng = random.Random(SEED)
+    keys = members("A1", "D2")
+    generated = {key: tree(rng, keys, 2) for key in keys}
+    changes = [(rng.choice(keys), tree(rng, keys, 3)) for _ in range(EDITS)]
+    assert len(changes) == 24
+    yield revisions(generated, 4, 2, changes)
+
+
+def last_cell(ir, engine):
+    data = (HERE / "fixtures/last.txt").read_text()
+    expected = "OK,0\n5,10,3\nOK,1\n9,18,7\n"
+    observed = execute(ir, engine, data)
+    print(f"{engine} final member {observed!r}")
+    assert observed == expected, (expected, observed)
+
+
+def mutation(good, engine):
+    last_cell(good, engine)
+    root = scratch("missing-final")
+    deps = root / "dependencies.vva"
+    book = root / "book.vva"
+    # Only corrupt construction of reverse edges. Preserve the forward graph
+    # for scheduling and the full rectangle in the postfix evaluator.
+    body = deps.read_text()
+    start = body.index("pub fn precedents(")
+    stop = body.index("use std::collections")
+    variant = body[start:stop].replace("precedents(", "incomplete(")
+    assert variant.count("let end = rect.len();") == 1
+    variant = variant.replace("let end = rect.len();", "let end = rect.len() - 1;")
+    deps.write_text(body + "\n" + variant)
+    original = book.read_text()
+    assert original.count("id, &deps);") == 1
+    book.write_text(original.replace("id, &deps);", "id, &dependencies::incomplete(&expr));"))
+    try:
+        last_cell(emit(root, "wrong"), engine)
+    except AssertionError as mismatch:
+        expected, observed = mismatch.args[0]
+        assert observed == "OK,0\n5,10,3\nOK,1\n5,10,7\n", (expected, observed)
+        print("rejected missing range edge, direct control 7")
+    else:
+        raise AssertionError("oracle accepted omitted range edge")
+
+
 def compare(ir, engine, cases):
     data = "".join(pair[0] for pair in cases)
     expected = "".join(pair[1] for pair in cases)
@@ -283,11 +385,14 @@ def compare(ir, engine, cases):
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 2), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 3), required=True)
     args = cli.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE, "recalc")
     cases = list(first())
+    if args.through >= 2:
+        cases.extend(second())
+        mutation(ir, args.engine)
     count = compare(ir, args.engine, cases)
     brand(args.engine)
     print(f"PASS {args.engine} through {args.through}, {len(cases)} cases, {count} records, brand pair")

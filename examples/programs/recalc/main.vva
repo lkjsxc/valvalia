@@ -10,6 +10,11 @@ mod parser;
 mod ranges;
 mod reader;
 mod tokens;
+mod dirty;
+mod marks;
+mod schedule;
+mod transactions;
+mod explain;
 
 use address::{HEIGHT, WIDTH};
 use book::Book;
@@ -74,6 +79,17 @@ fn session(text: &str) -> String {
                 Err(reason) => out.push_str(&format!("ERR,{}\n", reason)),
             }
             at += count;
+        } else if command == "SET" && args.len() == 4 {
+            match transactions::set(&mut book, &args) {
+                Ok(()) => out.push_str(&format!("OK,{}\n", book.version)),
+                Err(reason) => out.push_str(&format!("ERR,{}\n", reason)),
+            }
+        } else if command == "VISITS" && args.len() == 1 {
+            explain::list(&mut out, "VISITS", &book.visits);
+        } else if command == "CYCLES" && args.len() == 1 {
+            explain::cycles(&book, &mut out);
+        } else if command == "DEPS" && args.len() == 2 {
+            explain::dependencies(&book, &args[1], &mut out);
         } else if (command == "DUMP" || command == "CSV") && args.len() == 2 {
             match ranges::parse(&args[1]) {
                 Some(rect) => export::rectangle(&book, rect, command == "DUMP", &mut out),
