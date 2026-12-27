@@ -1,0 +1,6 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0310"}
+trait Named { fn name(&self) -> i64; }
+struct Sq(i64);
+impl Named for Sq { fn name(&self) -> i64 { self.0 } }
+pub fn add<T: Named>(objects: &mut Vec<Box<dyn Named>>, value: T) { objects.push(Box::new(value)); }

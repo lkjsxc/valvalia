@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0310"}
+// A function item as a callable asks for the objects of its signature.
+trait Named { fn name(&self) -> i64; }
+fn sink(object: Box<dyn Named>) -> i64 { object.name() }
+pub fn summed<T: Named>(value: T) -> i64 {
+    let short: Vec<Box<dyn Named>> = vec![Box::new(value)];
+    short.into_iter().map(sink).sum()
+}

@@ -1,0 +1,30 @@
+// expect: value 3333
+// witness: {}
+// What a closure returns or stores does not have the lifetime of the objects that it
+// only reads or consumes.
+trait Named { fn name(&self) -> i64; }
+struct Square(i64);
+impl Named for Square { fn name(&self) -> i64 { self.0 } }
+fn read<T: Named>(value: T) -> Vec<Box<dyn Named>> {
+    let short: Vec<Box<dyn Named>> = vec![Box::new(value)];
+    (0usize..1).map(|at| -> Box<dyn Named> { Box::new(Square(short[at].name())) }).collect()
+}
+fn consumed<T: Named>(value: T) -> Vec<Box<dyn Named>> {
+    let short: Vec<Box<dyn Named>> = vec![Box::new(value)];
+    short.into_iter().map(|object| -> Box<dyn Named> { Box::new(Square(object.name())) }).collect()
+}
+fn stored<T: Named>(value: T) -> Vec<Box<dyn Named>> {
+    let short: Vec<Box<dyn Named>> = vec![Box::new(value)];
+    let mut long: Vec<Box<dyn Named>> = Vec::new();
+    (0usize..1).for_each(|at| long.push(Box::new(Square(short[at].name()))));
+    long
+}
+fn extended<T: Named + 'static>(value: T) -> Vec<Box<dyn Named>> {
+    let mut long: Vec<Box<dyn Named>> = Vec::new();
+    long.extend(vec![value].into_iter().map(|item| -> Box<dyn Named> { Box::new(item) }));
+    long
+}
+pub fn probe() -> i64 {
+    read(Square(3))[0].name() + consumed(Square(3))[0].name() * 10 + stored(Square(3))[0].name() * 100
+        + extended(Square(3))[0].name() * 1000
+}

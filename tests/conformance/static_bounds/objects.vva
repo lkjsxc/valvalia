@@ -1,0 +1,27 @@
+// expect: value 9135
+// witness: {}
+// The lifetime of an object that stays in its function is inferred.
+trait Named { fn name(&self) -> i64; }
+struct Square(i64);
+impl Named for Square { fn name(&self) -> i64 { self.0 } }
+fn see(object: &dyn Named) -> i64 { object.name() }
+fn same<A>(value: A) -> A { value }
+fn local<T: Named>(value: T) -> i64 {
+    let object: Box<dyn Named> = Box::new(value);
+    see(&*same(object))
+}
+fn beside<T: Named>(value: T) -> Vec<Box<dyn Named>> {
+    let mut short: Vec<Box<dyn Named>> = Vec::new();
+    let mut long: Vec<Box<dyn Named>> = Vec::new();
+    short.push(Box::new(value));
+    long.push(Box::new(Square(short[0].name() + 1)));
+    long
+}
+fn called<T: Named>(value: T) -> i64 {
+    let later: Box<dyn Fn() -> i64> = Box::new(move || value.name());
+    later()
+}
+fn kept<T: Named + 'static>(value: T) -> Box<dyn Named> { Box::new(value) }
+pub fn probe() -> i64 {
+    local(Square(5)) + beside(Square(2))[0].name() * 10 + called(Square(1)) * 100 + kept(Square(9)).name() * 1000
+}

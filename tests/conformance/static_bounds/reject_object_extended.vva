@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {"rustAccept":false,"rustCode":"E0310"}
+// The items of an iterator enter the vector that they extend.
+trait Named { fn name(&self) -> i64; }
+pub fn extended<T: Named>(value: T) -> Vec<Box<dyn Named>> {
+    let mut out: Vec<Box<dyn Named>> = Vec::new();
+    out.extend(vec![value].into_iter().map(|item| -> Box<dyn Named> { Box::new(item) }));
+    out
+}

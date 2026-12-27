@@ -65,6 +65,7 @@ mod static_lifetimes;
 mod static_range;
 mod promotion;
 mod static_values;
+mod object_lifetimes;
 mod spec_discharge;
 mod projection_labels;
 mod store_flow;
@@ -3193,6 +3194,7 @@ impl Builder<'_, '_> {
                         let outer_start = std::mem::replace(&mut self.initializer_start, before);
                         self.enclosing.push((outer_start, outer_extended));
                         self.pattern_initializer(pattern, value, expected, ty, span.line)?;
+                        if let Some(ty) = ty { self.note_alias(pattern, ty); }
                         if extends { self.cleanup_unextended(before, span.line); }
                         else { self.cleanup_temporaries(before, span.line); }
                         self.lasting = outer;
@@ -3215,7 +3217,10 @@ impl Builder<'_, '_> {
                             };
                             let local = self.local(t, &name, mutable);
                             self.bindings.push((name, local));
-                            if let Some(ty) = ty { self.annotation_uninitialized(ty, local)?; }
+                            if let Some(ty) = ty {
+                                self.annotation_uninitialized(ty, local)?;
+                                self.note_alias(pattern, ty);
+                            }
                         } else {
                             return Err(err(span, "E_UNSUPPORTED", "uninitialized destructuring"));
                         }

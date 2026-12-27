@@ -89,7 +89,15 @@ impl Compiler<'_> {
                 display.push(')');
                 display
             }
-            _ => self.types[ty].name.clone(),
+            _ => {
+                let name = &self.types[ty].name;
+                // A type parameter of a definition under check: `$rigid:T:7184`.
+                match (name.as_str().strip_prefix("$rigid:"), name.rfind(':')) {
+                    (Some(rest), _) if rest.starts_with("$impl:") => "this impl Trait".to_string(),
+                    (Some(_), Some(end)) if end > 7usize => name[7usize..end].to_string(),
+                    _ => name.clone(),
+                }
+            }
         }
     }
 }
