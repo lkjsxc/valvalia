@@ -1,0 +1,55 @@
+use crate::code::Value;
+use crate::error::{Fault, Site};
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Handle {
+    pub index: usize,
+}
+
+pub enum Object {
+    Cell(Value),
+    Closure(usize, Vec<Handle>),
+}
+
+pub struct Heap {
+    slots: Vec<Object>,
+}
+
+pub fn empty() -> Heap {
+    Heap { slots: Vec::new() }
+}
+
+impl Heap {
+    pub fn allocate(&mut self, obj: Object) -> Handle {
+        let index = self.slots.len();
+        self.slots.push(obj);
+        Handle { index }
+    }
+
+    pub fn get(&self, h: Handle, at: Site) -> Result<&Object, Fault> {
+        if h.index >= self.slots.len() {
+            return Err(at.error("stale handle"));
+        }
+        Ok(&self.slots[h.index])
+    }
+
+    pub fn read(&self, h: Handle, at: Site) -> Result<Value, Fault> {
+        match self.get(h, at)? {
+            Object::Cell(v) => Ok(*v),
+            _ => Err(at.error("expected cell")),
+        }
+    }
+
+    pub fn write(&mut self, h: Handle, v: Value, at: Site) -> Result<(), Fault> {
+        self.read(h, at)?;
+        self.slots[h.index] = Object::Cell(v);
+        Ok(())
+    }
+
+    pub fn capture(&self, h: Handle, i: usize, at: Site) -> Result<Handle, Fault> {
+        match self.get(h, at)? {
+            Object::Closure(_, cells) => Ok(cells[i]),
+            _ => Err(at.error("expected closure")),
+        }
+    }
+}

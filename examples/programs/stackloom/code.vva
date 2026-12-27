@@ -1,11 +1,12 @@
 use crate::error::Site;
+use crate::heap::Handle;
 
 #[derive(Clone, Copy)]
 pub enum Value {
     Number(i64),
     Bool(bool),
     Nil,
-    Function(usize),
+    Ref(Handle),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -31,6 +32,9 @@ pub enum Op {
     Store(usize),
     Local(usize),
     Put(usize),
+    Capture(usize),
+    Assign(usize),
+    Closure(usize),
     Call(usize),
     Return,
     Neg,
@@ -48,7 +52,14 @@ pub struct Instruction {
     pub at: Site,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Source {
+    Parent(usize),
+    Outer(usize),
+}
+
 pub struct Function {
+    pub captures: Vec<Source>,
     pub name: usize,
     pub entry: usize,
     pub arity: usize,

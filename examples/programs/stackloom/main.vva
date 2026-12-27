@@ -3,6 +3,7 @@ mod scan;
 mod code;
 mod compile;
 mod machine;
+mod heap;
 
 fn run(source: &str) -> Result<String, error::Fault> {
     let program = compile::compile(source)?;

@@ -1,5 +1,5 @@
 use crate::scan::{scanner, Kind, Scanner, Token};
-use crate::code::{Binary, Function, Instruction, Op, Program, Value};
+use crate::code::{Binary, Function, Instruction, Op, Program, Source, Value};
 use crate::error::{Fault, Site};
 
 struct Compiler<'a> {
@@ -83,6 +83,35 @@ impl<'a> Compiler<'a> {
         None
     }
 
+    // Forward an outer binding through each intermediate function. Two
+    // references in the same function use one index in its environment.
+    fn resolve(&mut self, level: usize, name: usize) -> Option<usize> {
+        if level == 0 {
+            return None;
+        }
+        let parent = self.scopes[level - 1];
+        let mut found = None;
+        for i in 0..self.program.functions[parent].locals.len() {
+            if self.program.functions[parent].locals[i] == name {
+                found = Some(i);
+                break;
+            }
+        }
+        let source = match found {
+            Some(slot) => Source::Parent(slot),
+            None => Source::Outer(self.resolve(level - 1, name)?),
+        };
+        let id = self.scopes[level];
+        let captures = &mut self.program.functions[id].captures;
+        for i in 0..captures.len() {
+            if captures[i] == source {
+                return Some(i);
+            }
+        }
+        captures.push(source);
+        Some(captures.len() - 1)
+    }
+
     fn variable(&mut self, name: usize, define: bool, write: bool) -> Op {
         if let Some(slot) = self.local(name) {
             return if write { Op::Put(slot) } else { Op::Local(slot) };
@@ -94,6 +123,12 @@ impl<'a> Compiler<'a> {
                 return Op::Put(locals.len() - 1);
             }
             return Op::Define(name);
+        }
+        let depth = self.scopes.len();
+        if depth > 1 {
+            if let Some(i) = self.resolve(depth - 1, name) {
+                return if write { Op::Assign(i) } else { Op::Capture(i) };
+            }
         }
         if write { Op::Store(name) } else { Op::Load(name) }
     }
@@ -118,7 +153,7 @@ impl<'a> Compiler<'a> {
         let id = self.program.functions.len();
         let entry = self.program.code.len();
         self.program.functions.push(Function {
-            name, entry, arity: params.len(), locals: params,
+            name, entry, arity: params.len(), locals: params, captures: Vec::new(),
         });
         self.scopes.push(id);
         self.block()?;
@@ -126,7 +161,7 @@ impl<'a> Compiler<'a> {
         self.emit(at, Op::Return);
         self.scopes.pop();
         self.patch(skip);
-        self.emit(at, Op::Literal(Value::Function(id)));
+        self.emit(at, Op::Closure(id));
         self.emit(at, bind);
         Ok(())
     }

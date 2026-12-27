@@ -1,11 +1,12 @@
-use crate::code::{Binary, Op, Program, Value};
+use crate::code::{Binary, Op, Program, Source, Value};
+use crate::heap::{empty, Handle, Heap, Object};
 use crate::error::{Fault, Site};
 
 pub fn render(value: Value) -> String {
     match value {
         Value::Number(n) => n.to_string(),
         Value::Bool(b) => b.to_string(),
-        Value::Function(_) => "<fn>".to_string(),
+        Value::Ref(_) => "<fn>".to_string(),
         Value::Nil => "nil".to_string(),
     }
 }
@@ -29,7 +30,7 @@ fn equal(a: Value, b: Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => x == y,
         (Value::Bool(x), Value::Bool(y)) => x == y,
-        (Value::Function(x), Value::Function(y)) => x == y,
+        (Value::Ref(x), Value::Ref(y)) => x == y,
         (Value::Nil, Value::Nil) => true,
         _ => false,
     }
@@ -66,12 +67,21 @@ fn apply(op: Binary, a: Value, b: Value, at: Site) -> Result<Value, Fault> {
 #[derive(Clone, Copy)]
 struct Frame {
     function: usize,
+    closure: Handle,
+    open_base: usize,
     base: usize,
     resume: usize,
     site: Site,
 }
 
+struct Open {
+    index: usize,
+    cell: Handle,
+}
+
 struct Machine {
+    heap: Heap,
+    open: Vec<Open>,
     frames: Vec<Frame>,
     stack: Vec<Value>,
     globals: Vec<Option<Value>>,
@@ -81,6 +91,8 @@ struct Machine {
 
 pub fn execute(p: &Program) -> Result<String, Fault> {
     let mut vm = Machine {
+        heap: empty(),
+        open: Vec::new(),
         frames: Vec::new(),
         stack: Vec::new(),
         globals: vec![None; p.names.len()],
@@ -96,10 +108,55 @@ impl Machine {
         self.stack.pop().unwrap()
     }
 
+    fn cell(&self, index: usize) -> Option<Handle> {
+        let start = self.frames.last().unwrap().open_base;
+        for i in start..self.open.len() {
+            if self.open[i].index == index {
+                return Some(self.open[i].cell);
+            }
+        }
+        None
+    }
+
+    fn capture(&mut self, slot: usize) -> Handle {
+        let index = self.frames.last().unwrap().base + slot;
+        if let Some(h) = self.cell(index) {
+            return h;
+        }
+        // The open-cell list owns the binding until the frame returns.
+        let h = self.heap.allocate(Object::Cell(self.stack[index]));
+        self.stack[index] = Value::Nil;
+        self.open.push(Open { index, cell: h });
+        h
+    }
+
+    fn outer(&self, i: usize, at: Site) -> Result<Handle, Fault> {
+        let h = self.frames.last().unwrap().closure;
+        self.heap.capture(h, i, at)
+    }
+
+    fn closure(&mut self, p: &Program, id: usize, at: Site) -> Result<(), Fault> {
+        let mut cells = Vec::new();
+        for source in &p.functions[id].captures {
+            let h = match source {
+                Source::Parent(i) => self.capture(*i),
+                Source::Outer(i) => self.outer(*i, at)?,
+            };
+            cells.push(h);
+        }
+        let h = self.heap.allocate(Object::Closure(id, cells));
+        self.stack.push(Value::Ref(h));
+        Ok(())
+    }
+
     fn call(&mut self, p: &Program, argc: usize, at: Site) -> Result<(), Fault> {
         let base = self.stack.len() - argc;
-        let id = match self.stack[base - 1] {
-            Value::Function(id) => id,
+        let closure = match self.stack[base - 1] {
+            Value::Ref(h) => h,
+            _ => return Err(at.error("not callable")),
+        };
+        let id = match self.heap.get(closure, at)? {
+            Object::Closure(id, _) => *id,
             _ => return Err(at.error("not callable")),
         };
         let f = &p.functions[id];
@@ -109,7 +166,10 @@ impl Machine {
         if self.frames.len() >= 4096 {
             return Err(at.error("frame limit"));
         }
-        self.frames.push(Frame { function: id, base, resume: self.pc, site: at });
+        self.frames.push(Frame {
+            function: id, closure, open_base: self.open.len(),
+            base, resume: self.pc, site: at,
+        });
         for _ in argc..f.locals.len() {
             self.stack.push(Value::Nil);
         }
@@ -139,23 +199,40 @@ impl Machine {
                     let v = self.pop();
                     self.globals[i] = Some(v);
                 }
+                Op::Closure(id) => self.closure(p, id, at)?,
+                Op::Capture(i) => {
+                    let h = self.outer(i, at)?;
+                    self.stack.push(self.heap.read(h, at)?);
+                }
+                Op::Assign(i) => {
+                    let h = self.outer(i, at)?;
+                    let v = self.pop();
+                    self.heap.write(h, v, at)?;
+                }
                 Op::Call(n) => self.call(p, n, at)?,
                 Op::Return => {
                     let result = self.pop();
                     let frame = self.frames.pop().unwrap();
+                    self.open.truncate(frame.open_base);
                     self.stack.truncate(frame.base - 1);
                     self.stack.push(result);
                     self.pc = frame.resume;
                 }
                 Op::Local(i) => {
                     let index = self.frames.last().unwrap().base + i;
-                    let v = self.stack[index];
+                    let v = match self.cell(index) {
+                        Some(h) => self.heap.read(h, at)?,
+                        None => self.stack[index],
+                    };
                     self.stack.push(v);
                 }
                 Op::Put(i) => {
                     let index = self.frames.last().unwrap().base + i;
                     let v = self.pop();
-                    self.stack[index] = v;
+                    match self.cell(index) {
+                        Some(h) => self.heap.write(h, v, at)?,
+                        None => self.stack[index] = v,
+                    }
                 }
                 Op::Neg => {
                     let n = apply(Binary::Sub, Value::Number(0), self.pop(), at)?;
