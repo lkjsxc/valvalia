@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 25
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 25
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 26
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 26
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -516,3 +516,11 @@ For example, after [review.txt](review.txt), send `do 1 1 undo` then
 `offer review.json 1 2 1`. Supply the saved bytes as `review.json` under
 the read grant to a session at that same base and version. Run
 `lsp review.json` to apply both changes. A second attempt is stale.
+
+## Bounding transaction plans
+
+`multi` and `wrap` check each document key before reading its edit count
+or expanding any replacement. A repeated valid key reports `duplicate`
+immediately, even if its group is incomplete. At most one plan per open
+document is retained. The common publication check also enforces distinct
+destinations for the paired, search and LSP commands.

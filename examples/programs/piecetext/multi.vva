@@ -39,9 +39,15 @@ fn endpoint(doc: &Document, w: &[&str], i: usize) -> Result<usize, Fault> {
     Ok(positions::offset(doc.history.text(), &doc.store, number(w, i)?, number(w, i + 1)?)?)
 }
 
-fn plan(space: &Space, w: &[&str], cursor: &mut usize, wrap: &Option<Wrapper>) -> Result<Plan, Fault> {
+fn plan(space: &Space, w: &[&str], cursor: &mut usize, wrap: &Option<Wrapper>,
+        prior: &[Plan]) -> Result<Plan, Fault> {
     let slot = space.slot(number(w, *cursor)?, number(w, *cursor + 1)?)?;
     let doc = &space.docs[slot];
+    // A short repeated key must not expand the same wrapper many times.
+    // At most one plan per open document can be retained by this parser.
+    if prior.iter().any(|p| p.slot == slot) {
+        return Err(Fault { reason: "duplicate", at: doc.id });
+    }
     let count = number(w, *cursor + 2)?;
     if count == 0 || count > 64 { return Err(syntax(*cursor + 2)); }
     *cursor += 3;
@@ -89,7 +95,10 @@ pub fn execute(space: &mut Space, w: &[&str]) -> Result<String, Fault> {
         Some(wrapper(w)?)
     } else { None };
     let mut plans: Vec<Plan> = Vec::new();
-    while cursor < w.len() { plans.push(plan(space, w, &mut cursor, &wrap)?); }
+    while cursor < w.len() {
+        let next = plan(space, w, &mut cursor, &wrap, &plans)?;
+        plans.push(next);
+    }
     if plans.is_empty() { return Err(syntax(cursor)); }
     publish(space, plans)
 }

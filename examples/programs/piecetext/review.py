@@ -785,3 +785,26 @@ def offer(suite, tree):
             assert (out / name).exists() == (count == 64)
             if count == 64:
                 assert len(json.loads((out / name).read_bytes())["documentChanges"][0]["edits"]) == 64
+
+
+def bounded_plans(suite, tree):
+    f = Family(tree, {name: "a" for name in "abcd"})
+    for name in f.files:
+        f.open(name)
+    # If the second or fifth repeated key reached the range parser,
+    # the missing count would give a syntax error instead.
+    groups = [f"{i} 0 1 0 0 0 1" for i in (4, 3, 2, 1)]
+    wrap = "wrap x5b x5d " + " ".join(groups)
+    f.check(wrap + " 3 0", "wrap duplicate 3", True)
+    f.check("multi " + groups[0] + " x41 4 0", "multi duplicate 4", True)
+    f.check("wrap x5b x5d " + " ".join([groups[0]]*128) + " invalid", "wrap duplicate 4", True)
+    for i, doc in f.docs.items():
+        f.check(f"do {i} 0 storage", "0 0 1 1 1")
+    for i, doc in f.docs.items():
+        doc.batch([(0, 1, "[a]")])
+        f.version[i] += 1
+    f.check(wrap, 12)
+    for i in (1, 2, 3, 4):
+        f.docs[i].travel()
+        f.update(i)
+    f.run(suite)
