@@ -1,0 +1,9 @@
+// expect: reject E_BORROW
+// witness: {}
+struct S<'a> { n: &'a str }
+fn name<'a>(s: &S<'a>) -> &'static str { s.n }
+pub fn probe() -> usize {
+    let text = String::from("abc");
+    let row = S { n: text.as_str() };
+    name(&row).len()
+}
