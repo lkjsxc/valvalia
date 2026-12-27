@@ -2002,10 +2002,29 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 37
 
 
+    def stage38(self):
+        src, model = self.pack({"a": b"head"})
+        src, model = self.edit(src, model, "write a 512 41424344454647", "snapshot long",
+                               "truncate a 516", "snapshot short")
+        self.invoke(src, "reshape a 517 770 8 long short", b"error reshape 517 0\n")
+        dest = self.invoke(src, "reshape a 514 770 8 long short", b"ok 3\n", True)
+        model.edit(["truncate a 514", "truncate a 770"])
+        model.version, model.capacity = 2, 8
+        self.verify_roots(dest, model)
+        for label, length in (("long", 519), ("short", 516), ("live", 770)):
+            data = model.roots[label].data[1]
+            assert len(data) == length
+            self.invoke(dest, f"tree {label}", f"tree 1\na {length}\n".encode() + data)
+            self.invoke(dest, f"at {label} get a {length} 1",
+                        f"error range {length} 0\n".encode())
+        assert model.live.data[1][512:] == b"AB" + bytes(256)
+        self.completed = 38
+
+
 # Each legacy ID is its checkpoint and original result ordinal. A batch
 # contributes one result per query. Freeze the three cross-stage probes.
 COUNTS = (0, 14, 13, 20, 60, 33, 23, 38, 34, 57, 40, 20, 20, 18, 43,
-          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10, 17, 7, 12, 13)
+          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10, 17, 7, 12, 13, 14)
 LAST = len(COUNTS) - 1
 SAMPLE = {1: "1.pack", 9: "1.get-z-255-2", 10: "1.range-256"}
 

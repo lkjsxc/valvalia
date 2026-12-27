@@ -201,6 +201,12 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     if words[0] == "tree" && words.len() == 2 {
         return revision::tree(&image.catalog, &store, words[1]);
     }
+    if words[0] == "reshape" && words.len() >= 5 {
+        let bytes = compact::reshape(&mut image.catalog, &mut store, &words[1..])?;
+        update::verify(&bytes)?;
+        publish::write(dest, &bytes)?;
+        return Ok(format!("ok {}\n", image.catalog.generation + 1).into_bytes());
+    }
     if words[0] == "compact" {
         let bytes = compact::encode(&image.catalog, &store, &words[1..])?;
         update::verify(&bytes)?;
