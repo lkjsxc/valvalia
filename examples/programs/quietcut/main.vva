@@ -1,0 +1,58 @@
+use std::antivalue::{Draft, Le};
+
+fn quiet(pcm: &[u8], at: usize) -> bool {
+    let sample = i16::from_le_bytes([pcm[at], pcm[at + 1]]) as i32;
+    sample.abs() <= 256
+}
+
+fn trim(pcm: &[u8]) -> &[u8] {
+    let mut start = 0usize;
+    let mut end = pcm.len();
+    while start < end && quiet(pcm, start) { start += 2; }
+    while start < end && quiet(pcm, end - 2) { end -= 2; }
+    &pcm[start..end]
+}
+
+fn wav(pcm: &[u8]) -> Vec<u8> {
+    let mut file = Draft::new();
+    file.write(b"RIFF");
+    let (riff_len, riff_hole) = file.later::<Le<u32>>();
+    file.place(riff_len);
+    let riff_start = file.len();
+    file.write(b"WAVEfmt ");
+    file.put(Le(16u32));    // format chunk size
+    file.put(Le(1u16));     // PCM
+    file.put(Le(1u16));     // mono
+    file.put(Le(8000u32));  // frames per second
+    file.put(Le(16000u32)); // bytes per second
+    file.put(Le(2u16));     // bytes per frame
+    file.put(Le(16u16));    // bits per sample
+    file.write(b"data");
+    let (data_len, data_hole) = file.later::<Le<u32>>();
+    file.place(data_len);
+    let data_start = file.len();
+    file.write(pcm);
+    let end = file.len();
+    data_hole.fill(&mut file, Le((end - data_start) as u32));
+    riff_hole.fill(&mut file, Le((end - riff_start) as u32));
+    file.finish().unwrap()
+}
+
+pub fn main(mut input: Stdin, mut out: Stdout, mut status: ExitStatus) {
+    // One extra byte distinguishes an exact second from a longer stream.
+    let mut pcm = [0u8; 16001];
+    let mut used = 0usize;
+    while used < pcm.len() {
+        match input.read(&mut pcm[used..]) {
+            Ok(0) => break,
+            Ok(n) => used += n,
+            Err(_) => { status.set_status(1); return; }
+        }
+    }
+    if used == pcm.len() || used % 2 != 0 {
+        status.set_status(2);
+        return;
+    }
+    let bytes = wav(trim(&pcm[..used]));
+    out.write(bytes.as_slice());
+}
