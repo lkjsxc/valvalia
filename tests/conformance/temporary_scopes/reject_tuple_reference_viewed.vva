@@ -1,0 +1,16 @@
+// expect: reject E_BORROW 14
+// witness: {"rustAccept":false,"rustCode":"E0506"}
+// The tuple is not named again, but x still points into its reference p.1.
+use std::cell::Cell;
+struct Log<'a>(&'a Cell<u64>);
+impl Drop for Log<'_> { fn drop(&mut self) { self.0.set(self.0.get() + 1u64); } }
+pub fn probe() -> u64 {
+    let log = Cell::new(0u64);
+    let mut k = 3u64;
+    let v = &k;
+    let p = (Log(&log), &v);
+    let x = &p.1;
+    // The write comes before the last use of x.
+    k = 4u64;
+    ***x
+}

@@ -327,6 +327,62 @@ impl Builder<'_, '_> {
         common.map(|through| (flow.target.local, through))
     }
 
+    /// What each of these tuples can point into through the fields that are not
+    /// listed with it, over the whole body. A tuple made or moved whole and a
+    /// write to a listed field are followed by field. Any other write counts whole.
+    pub(super) fn kept_dependencies(&self, references: &BTreeMap<usize, Vec<usize>>) -> Dependencies {
+        let mut kept: Dependencies = BTreeMap::new();
+        for (local, _) in references { kept.insert(*local, BTreeSet::new()); }
+        let mut moves = Vec::new();
+        for instruction in &self.function.body {
+            let mut whole = None;
+            match &instruction.op {
+                ir::Op::Struct { dst, fields } => {
+                    if let Some(listed) = references.get(dst) {
+                        let all = kept.get_mut(dst).unwrap();
+                        for (index, field) in fields.iter().enumerate() {
+                            if listed.contains(&index) { continue; }
+                            for local in self.value_dependencies(&ir::Place::local(*field)) { all.insert(local); }
+                        }
+                        continue;
+                    }
+                }
+                ir::Op::Read { dst, place, .. } if place.projections.is_empty() => whole = Some((*dst, place.local)),
+                ir::Op::Assign { place, src } if place.projections.is_empty() => whole = Some((place.local, *src)),
+                _ => {}
+            }
+            if let Some((target, source)) = whole {
+                if references.contains_key(&target) && references.contains_key(&source) {
+                    moves.push((target, source));
+                    continue;
+                }
+            }
+            for flow in self.flows(&instruction.op) {
+                let (targets, found) = self.resolve_flow(&flow);
+                for target in &targets {
+                    let Some(listed) = references.get(target) else { continue; };
+                    if flow.target.local == *target {
+                        if let Some(ir::Projection::Field(field)) = flow.target.projections.first() {
+                            if listed.contains(field) { continue; }
+                        }
+                    }
+                    let all = kept.get_mut(target).unwrap();
+                    for local in &found { all.insert(*local); }
+                }
+            }
+        }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (target, source) in &moves {
+                let from = kept.get(source).unwrap().clone();
+                let all = kept.get_mut(target).unwrap();
+                for local in from { changed |= all.insert(local); }
+            }
+        }
+        kept
+    }
+
     /// Record a flow beside what is known, and say whether it added anything.
     pub(super) fn add_flow(&mut self, flow: &Flow) -> bool {
         let (targets, found) = self.resolve_flow(flow);
