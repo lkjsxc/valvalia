@@ -1,0 +1,15 @@
+// expect: reject E_BORROW 13
+// witness: {"rustAccept":false,"rustCode":"E0506"}
+// The reference p.1 has ended, but the destructor in p.0 still reads k through v.
+struct Reads<'a>(&'a &'a u64);
+impl Drop for Reads<'_> { fn drop(&mut self) { assert!(**self.0 < 9u64); } }
+pub fn probe() -> u64 {
+    let mut k = 3u64;
+    let n = 4u64;
+    let v = &k;
+    let p = (Reads(&v), &n);
+    let read = *p.1;
+    // The write comes before the end of the scope, where p is dropped.
+    k = read;
+    read
+}

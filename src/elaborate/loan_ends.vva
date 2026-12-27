@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 const WHOLE: u8 = 1u8;
 /// A closure, struct or tuple that also owns values whose drop shows: only the references in its fields end early.
 const CAPTURES: u8 = 2u8;
+/// A tuple of that kind where another field keeps a view. Its drop is a use, as for a value that is not silent.
+/// Its reference fields have an index of their own after the locals, which ends them.
+const KEEPS: u8 = 3u8;
 
 /// Locals that an operation reads, borrows, writes through or consumes.
 fn mentions(op: &Op, out: &mut Vec<usize>) {
@@ -258,6 +261,8 @@ fn depth(op: &Op) -> usize {
 struct Finder<'a> {
     body: &'a [ir::Instruction],
     kinds: &'a [u8],
+    /// The index for the reference fields of each tuple that keeps a view.
+    parts: &'a BTreeMap<usize, usize>,
     tracked: &'a Facts,
     pairs: Vec<usize>,
     needs: Needs<'a>,
@@ -305,14 +310,21 @@ impl Finder<'_> {
         let mut pending = live_indices(&kept, 0usize);
         while let Some(local) = pending.pop() {
             let Some(parents) = self.needs.parents.get(&local) else { continue; };
-            let known = narrowed.get(&local);
+            let known = narrowed.get(&self.whole(local));
             for parent in parents {
-                if kept.at(*parent) || known.is_some_and(|known: &BTreeSet<usize>| !known.contains(parent)) { continue; }
+                let whole = self.whole(*parent);
+                if kept.at(*parent) || known.is_some_and(|known: &BTreeSet<usize>| !known.contains(&whole)) { continue; }
                 kept.set(*parent, true);
                 pending.push(*parent);
             }
         }
         kept
+    }
+    /// The local that an index stands for.
+    fn whole(&self, index: usize) -> usize {
+        if index < self.kinds.len() - self.parts.len() { return index; }
+        for (local, part) in self.parts { if *part == index { return *local; } }
+        index
     }
     /// A view that each arm borrowed through one reference descends from one
     /// loan. If that reference ended in each arm, the joined view would name
@@ -422,7 +434,10 @@ impl Finder<'_> {
         Vec::new()
     }
     fn add(&mut self, locals: &[usize], fresh: &mut Vec<usize>) {
-        for local in locals { if self.tracked.at(*local) { self.needs.add(*local, fresh); } }
+        for local in locals {
+            if self.tracked.at(*local) { self.needs.add(*local, fresh); }
+            if let Some(part) = self.parts.get(local) { self.needs.add(*part, fresh); }
+        }
     }
     fn operation(&mut self, at: usize, dying: &mut Vec<usize>) {
         let op = &self.body[at].op;
@@ -432,25 +447,34 @@ impl Finder<'_> {
             _ => false,
         };
         // The scope's own drop of a silent local is optional, so it is no use.
-        if !whole_drop(op).is_some_and(|local| self.kinds[local] != 0u8) {
-            let mut uses = Vec::new();
-            mentions(op, &mut uses);
-            self.add(&uses, dying);
+        // That of a tuple which keeps a view uses that view, not its references.
+        match whole_drop(op) {
+            Some(local) if self.kinds[local] == KEEPS => self.needs.add(local, dying),
+            Some(local) if self.kinds[local] != 0u8 => {}
+            _ => {
+                let mut uses = Vec::new();
+                mentions(op, &mut uses);
+                self.add(&uses, dying);
+            }
         }
         if let Some(local) = defined(op) {
             if self.tracked.at(local) {
                 if self.needs.count[local] == 0usize { dying.push(local); }
                 self.needs.remove(local);
             }
+            if let Some(part) = self.parts.get(&local) {
+                if self.needs.count[*part] == 0usize { dying.push(*part); }
+                self.needs.remove(*part);
+            }
         }
     }
 }
 
-fn find_ends(body: &[ir::Instruction], kinds: &[u8], tracked: &Facts,
+fn find_ends(body: &[ir::Instruction], kinds: &[u8], parts: &BTreeMap<usize, usize>, tracked: &Facts,
     parents: &BTreeMap<usize, Vec<usize>>, meets: &Meets, checks: &BTreeMap<usize, Vec<usize>>) -> Ends {
     let needs = Needs { parents, live: Facts::new(kinds.len()), needed: Facts::new(kinds.len()), count: vec![0usize; kinds.len()] };
     let ends = Ends { after: vec![Vec::new(); body.len()], before: vec![Vec::new(); body.len()], heads: BTreeMap::new() };
-    let mut finder = Finder { body, kinds, tracked, pairs: pairs(body), needs, meets, edges: BTreeMap::new(), quiet: BTreeSet::new(), regions: Vec::new(), ends, traps: false };
+    let mut finder = Finder { body, kinds, parts, tracked, pairs: pairs(body), needs, meets, edges: BTreeMap::new(), quiet: BTreeSet::new(), regions: Vec::new(), ends, traps: false };
     let mut next = body.len();
     while next > 0usize {
         let at = next - 1usize;
@@ -498,7 +522,8 @@ pub(super) struct Moved { pub(super) points: Vec<usize>, pub(super) operations: 
 struct Placer<'a> {
     kinds: &'a [u8],
     parents: &'a BTreeMap<usize, Vec<usize>>,
-    captures: &'a BTreeMap<usize, Vec<usize>>,
+    /// The local and its fields that each index of kind CAPTURES ends.
+    captures: &'a BTreeMap<usize, (usize, Vec<usize>)>,
     ends: &'a Ends,
     /// What each loop body can empty: not certain to be held at its start.
     emptied: BTreeMap<usize, Vec<usize>>,
@@ -519,10 +544,15 @@ impl Placer<'_> {
         }
         None
     }
+    /// The local that holds what this index ends.
+    fn holder(&self, index: usize) -> usize {
+        self.captures.get(&index).map_or(index, |capture: &(usize, Vec<usize>)| capture.0)
+    }
     fn end(&mut self, locals: &[usize], at: &ir::Instruction) {
         let mut waiting = Vec::new();
         for local in locals {
-            let held = self.state.as_ref().is_some_and(|held: &Held| held.some.at(*local));
+            let holder = self.holder(*local);
+            let held = self.state.as_ref().is_some_and(|held: &Held| held.some.at(holder));
             if held && self.kinds[*local] != 0u8 && !waiting.contains(local) { waiting.push(*local); }
         }
         // Locals that point into each other have no order and stay until their
@@ -533,16 +563,17 @@ impl Placer<'_> {
         }
     }
     fn end_one(&mut self, local: usize, at: &ir::Instruction) {
-        let certain = self.state.as_ref().is_some_and(|held: &Held| held.every.at(local));
+        let holder = self.holder(local);
+        let certain = self.state.as_ref().is_some_and(|held: &Held| held.every.at(holder));
         if self.kinds[local] == WHOLE {
             let place = ir::Place::local(local);
             self.push(if certain { Op::Drop { place } } else { Op::DropIf { place } }, at);
             if let Some(held) = &mut self.state { held.set(local, false); }
-        } else if certain {
+        } else if certain && self.kinds[local] == CAPTURES {
             // The owned fields keep their place in the scope's drop order.
-            let fields = self.captures.get(&local).unwrap().clone();
+            let fields = self.captures.get(&local).unwrap().1.clone();
             for field in fields {
-                self.push(Op::DropIf { place: ir::Place { local, projections: vec![ir::Projection::Field(field)] } }, at);
+                self.push(Op::DropIf { place: ir::Place { local: holder, projections: vec![ir::Projection::Field(field)] } }, at);
             }
         }
     }
@@ -680,6 +711,14 @@ impl Builder<'_, '_> {
         }
         references
     }
+    /// Whether a field beside these references holds a view as well.
+    fn keeps_view(&self, ty: usize, references: &[usize]) -> bool {
+        let ir::TypeKind::Struct { fields, .. } = &self.compiler.types[ty].kind else { return false; };
+        for (index, field) in fields.iter().enumerate() {
+            if !references.contains(&index) && self.compiler.has_view(field.ty) { return true; }
+        }
+        false
+    }
     /// Finish a lowered body: decide where each silent holder ends.
     pub(super) fn end_loans(&mut self) -> Result<()> {
         array_drop_order::refuse_optional_drop(self.compiler, self.function)?;
@@ -690,7 +729,8 @@ impl Builder<'_, '_> {
         }
         let mut known: BTreeMap<usize, u8> = BTreeMap::new();
         let mut kinds = vec![0u8; count];
-        let mut captures: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut captures: BTreeMap<usize, (usize, Vec<usize>)> = BTreeMap::new();
+        let mut parts: BTreeMap<usize, usize> = BTreeMap::new();
         let mut any = false;
         for local in 0usize..count {
             // A parameter's own referent has no other name here, so its loan
@@ -707,20 +747,31 @@ impl Builder<'_, '_> {
                     kind
                 }
             };
-            if kind == CAPTURES { captures.insert(local, self.reference_fields(ty)); }
-            any |= kind != 0u8;
             kinds[local] = kind;
+            if kind == CAPTURES {
+                let fields = self.reference_fields(ty);
+                let mut index = local;
+                if self.keeps_view(ty, &fields) {
+                    index = kinds.len();
+                    kinds.push(CAPTURES);
+                    kinds[local] = KEEPS;
+                    parts.insert(local, index);
+                }
+                captures.insert(index, (local, fields));
+            }
+            any |= kind != 0u8;
         }
         if !any { return Ok(()); }
-        let (parents, written) = self.storage_parents(&kinds);
-        let mut tracked = Facts::new(count);
-        for local in 0usize..count {
+        let (mut parents, written) = self.storage_parents(&kinds);
+        self.part_parents(&kinds, &parts, &captures, &mut parents);
+        let mut tracked = Facts::new(kinds.len());
+        for local in 0usize..kinds.len() {
             if kinds[local] != 0u8 || parents.contains_key(&local) { tracked.set(local, true); }
         }
         let checks = self.scoped_body.checked_locals();
         let body = std::mem::replace(&mut self.function.body, Vec::new());
         let meets = self.meets(&body, &kinds, &written);
-        let ends = find_ends(&body, &kinds, &tracked, &parents, &meets, &checks);
+        let ends = find_ends(&body, &kinds, &parts, &tracked, &parents, &meets, &checks);
         let placer = Placer { kinds: &kinds, parents: &parents, captures: &captures, ends: &ends,
             emptied: BTreeMap::new(), state: None, frames: Vec::new(), body: Vec::new() };
         let (body, moved) = place_ends(body, self.function.params, placer);
@@ -797,6 +848,31 @@ impl Builder<'_, '_> {
         }
         self.narrowed = BTreeMap::new();
         meets
+    }
+
+    /// Give the reference fields of each tuple that keeps a view all that the
+    /// tuple can point into, and leave the tuple what its other fields can.
+    /// What points into the tuple may need either.
+    fn part_parents(&self, kinds: &[u8], parts: &BTreeMap<usize, usize>,
+        captures: &BTreeMap<usize, (usize, Vec<usize>)>, parents: &mut BTreeMap<usize, Vec<usize>>) {
+        if parts.is_empty() { return; }
+        let mut references = BTreeMap::new();
+        for (local, part) in parts { references.insert(*local, captures.get(part).unwrap().1.clone()); }
+        for (local, kept) in self.kept_dependencies(&references) {
+            let mut silent = Vec::new();
+            for parent in &kept { if kinds[*parent] != 0u8 && *parent != local { silent.push(*parent); } }
+            let all = parents.remove(&local);
+            if !silent.is_empty() { parents.insert(local, silent); }
+            if let Some(all) = all { parents.insert(*parts.get(&local).unwrap(), all); }
+        }
+        let mut holders = Vec::new();
+        for (local, _) in parents.iter() { holders.push(*local); }
+        for local in &holders {
+            let all = parents.get_mut(local).unwrap();
+            let mut more = Vec::new();
+            for parent in all.iter() { if let Some(part) = parts.get(parent) { more.push(*part); } }
+            all.extend_from_slice(&more);
+        }
     }
 
     /// Which silent locals each local can point into, over the whole body. An
