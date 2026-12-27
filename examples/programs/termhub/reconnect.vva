@@ -1,3 +1,4 @@
+use super::sinks::Records;
 use super::session::{self, Link};
 use super::queue::Output;
 
@@ -30,7 +31,7 @@ pub fn resolve(links: &[Link], value: usize) -> Option<usize> {
 }
 
 pub fn start(name: &str, link: &mut Link, output: &mut Output, generation: usize,
-             size: &[u8], out: &mut Stdout) {
+             size: &[u8], out: &mut Records) {
     *link = session::link(generation);
     out.write(format!("open {} {}\n", name, generation).as_bytes());
     if !size.is_empty() { output.setup(size); }

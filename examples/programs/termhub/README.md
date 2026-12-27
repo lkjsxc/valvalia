@@ -17,11 +17,11 @@ two recorded streams. It prints JSON lines with binary fields in hex.
 ```sh
 p=examples/programs/termhub
 nice -n 19 ionice -c 3 python3 -B "$p/demo.py" native
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 5
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 5
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 6
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 6
 ```
 
-[The check](check.py) accepts a cumulative stage from 1 to 5.
+[The check](check.py) accepts a cumulative stage from 1 to 6.
 
 1. Split every boundary of a short frame and a multi-packet UTF-8 frame.
    Compare bytes and counts against independent Python reassembly. Test
@@ -49,6 +49,9 @@ nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 5
 5. Register eight scripted peers. Retire alpha, reassign its socket to beta
    and reject a slot-only watch mutation. The borrowed [subscriber](fixtures/subscriber.vva)
    uses the product [lookup](readers.vva) in both arena twins.
+
+6. Compare the exact prefix delivered before a blocked observer disconnects
+   and the other reader's complete frames, receipts and exit.
 
 For a live controller, create a private directory, bind a control listener
 and arrange viewer sockets there before issuing open commands. All absolute
@@ -185,3 +188,18 @@ come from Scroll Find at `0a0e15ee3`. Both are valvalia examples under
 the repository [license](../../../LICENSE) and [notice](../../../NOTICE).
 The PTY check exports the original pinned examples with their own license
 files intact. No upstream download, Rust oracle or new child host is needed.
+
+## Independent readers
+
+Use [channels.vva](channels.vva) with the same root, control, ready and clock
+grants, replacing `--grant out` with `--grant "reply=unix:$reply" --grant
+"observer=unix:$observer"`. Bind both private listeners first. Only control
+accepts commands. Each output sends nonempty turns as u32 length followed by
+the original machine records. A turn can include several records. Accumulate
+through the command's done record. The [check](sink_check.py) decodes both.
+
+Each nonblocking reader can queue 262144 unsent bytes including prefixes.
+A write turn advances by at most 4096 bytes. Overflow or write failure closes
+that reader. Treat EOF as a disconnect, discard a partial final turn and
+assume unobserved dispositions are unknown. After control EOF the hub spends
+at most two seconds draining queued replies.

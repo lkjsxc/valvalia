@@ -1,3 +1,4 @@
+use super::sinks::Records;
 // The control stream has its own framing, independent of viewer packets.
 pub const LIMIT: usize = 16384;
 
@@ -40,7 +41,7 @@ impl Input {
     }
 }
 
-pub fn blob(out: &mut Stdout, header: &str, bytes: &[u8]) {
+pub fn blob(out: &mut Records, header: &str, bytes: &[u8]) {
     out.write(format!("{} {}\n", header, bytes.len()).as_bytes());
     out.write(bytes);
 }

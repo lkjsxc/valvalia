@@ -28,7 +28,7 @@ def compile_ir(source, label):
     if not ir.exists():
         with tempfile.TemporaryDirectory(dir=TARGET) as d:
             tmp = Path(d) / 'emit.vvair'
-            sp.run([COMPILER, 'ir', source, '-o', tmp], check=True, timeout=45)
+            sp.run([COMPILER, 'ir', source, '-o', tmp], check=True, timeout=120)
             tmp.rename(ir)
     return ir
 
@@ -678,7 +678,7 @@ def borrowed(engine):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('engine', choices=['interpreter', 'native'])
-    parser.add_argument('--through', required=True, type=int, choices=range(1, 6))
+    parser.add_argument('--through', required=True, type=int, choices=range(1, 7))
     args = parser.parse_args()
     completed = 0
     try:
@@ -712,6 +712,10 @@ def main():
         if args.through >= 5:
             borrowed(args.engine)
             registry(args.engine, ir)
+            completed += 1
+        if args.through >= 6:
+            from sink_check import separate
+            separate(args.engine)
             completed += 1
     except Exception as exc:
         print(args.engine, 'expected', args.through, 'completed', completed,

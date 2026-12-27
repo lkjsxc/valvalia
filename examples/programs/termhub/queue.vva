@@ -1,3 +1,4 @@
+use super::sinks::Records;
 use super::receipts::{self, Ledger, Receipt, Outcome};
 use super::membership::{Book, Key};
 use super::session::Link;
@@ -49,7 +50,7 @@ pub fn deferred() -> Deferred {
 
 impl Deferred {
     pub fn accept(&mut self, book: &Book, links: &[Link], kind: u32, data: &[u8],
-                  out: &mut Stdout) -> Option<()> {
+                  out: &mut Records) -> Option<()> {
         let key = book.current?;
         let session = book.session(key);
         let link = &links[session.slot];
@@ -68,7 +69,7 @@ impl Deferred {
 
     // Only events that have yet to enter any transport can be withdrawn.
     pub fn cancel(&mut self, id: usize, book: &Book, outputs: &mut [Output],
-                  out: &mut Stdout) -> Option<()> {
+                  out: &mut Records) -> Option<()> {
         for i in 0..self.pending.len() {
             if self.pending.items[i].id == id {
                 let event = self.pending.items.remove(i);
@@ -80,7 +81,7 @@ impl Deferred {
         None
     }
 
-    pub fn retire(&mut self, book: &Book, slot: usize, output: &mut Output, out: &mut Stdout) {
+    pub fn retire(&mut self, book: &Book, slot: usize, output: &mut Output, out: &mut Records) {
         let mut i = 0;
         while i < self.pending.len() {
             if self.pending.items[i].key == book.key(slot) {
@@ -92,14 +93,14 @@ impl Deferred {
         }
     }
 
-    pub fn shutdown(&mut self, book: &Book, outputs: &mut [Output], out: &mut Stdout) {
+    pub fn shutdown(&mut self, book: &Book, outputs: &mut [Output], out: &mut Records) {
         while let Some(event) = self.pending.pop() {
             let s = book.session(event.key);
             outputs[s.slot].cancel(&s.name, event, Outcome::Shutdown, out);
         }
     }
 
-    pub fn inspect(&self, book: &Book, key: Key, out: &mut Stdout) {
+    pub fn inspect(&self, book: &Book, key: Key, out: &mut Records) {
         let s = book.session(key);
         for e in &self.pending.items {
             if e.key == key {
@@ -109,7 +110,7 @@ impl Deferred {
         }
     }
 
-    pub fn flush(&mut self, book: &Book, links: &[Link], outputs: &mut [Output], out: &mut Stdout) {
+    pub fn flush(&mut self, book: &Book, links: &[Link], outputs: &mut [Output], out: &mut Records) {
         while let Some(event) = self.pending.pop() {
             let s = book.session(event.key);
             let link = &links[s.slot];
@@ -151,7 +152,7 @@ impl Output {
         self.push(0, packet::encode(packet::RESIZE, size));
     }
 
-    pub fn inspect(&self, name: &str, generation: usize, out: &mut Stdout) {
+    pub fn inspect(&self, name: &str, generation: usize, out: &mut Records) {
         for w in &self.writes.items {
             out.write(format!("writing {} {} {} {} {}\n", name, generation, w.id,
                 w.offset, w.bytes.len()).as_bytes());
@@ -159,14 +160,14 @@ impl Output {
         self.ledger.inspect(name, out);
     }
 
-    fn cancel(&mut self, name: &str, e: Event, outcome: Outcome, out: &mut Stdout) {
+    fn cancel(&mut self, name: &str, e: Event, outcome: Outcome, out: &mut Records) {
         let receipt = Receipt {
             id: e.id, generation: e.generation, length: e.bytes.len(), sent: 0, outcome,
         };
         self.ledger.record(name, receipt, out);
     }
 
-    pub fn committed(&mut self, name: &str, generation: usize, write: &Write, out: &mut Stdout) {
+    pub fn committed(&mut self, name: &str, generation: usize, write: &Write, out: &mut Records) {
         let receipt = Receipt {
             id: write.id, generation, length: write.bytes.len(),
             sent: write.bytes.len(), outcome: Outcome::Committed,
@@ -174,7 +175,7 @@ impl Output {
         self.ledger.record(name, receipt, out);
     }
 
-    fn dropped(&mut self, name: &str, generation: usize, write: &Write, out: &mut Stdout) {
+    fn dropped(&mut self, name: &str, generation: usize, write: &Write, out: &mut Records) {
         let receipt = Receipt {
             id: write.id, generation, length: write.bytes.len(),
             sent: write.offset, outcome: Outcome::Dropped,
@@ -182,14 +183,14 @@ impl Output {
         self.ledger.record(name, receipt, out);
     }
 
-    pub fn drop_pending(&mut self, name: &str, generation: usize, out: &mut Stdout) {
+    pub fn drop_pending(&mut self, name: &str, generation: usize, out: &mut Records) {
         while let Some(write) = self.writes.pop() {
             self.dropped(name, generation, &write, out);
         }
     }
 
     // Do not splice an acknowledgement into the middle of another packet.
-    pub fn acknowledge(&mut self, name: &str, generation: usize, code: u32, out: &mut Stdout) {
+    pub fn acknowledge(&mut self, name: &str, generation: usize, code: u32, out: &mut Records) {
         let mut first = self.writes.pop();
         if let Some(ref w) = first {
             if w.offset == 0 {
@@ -202,7 +203,7 @@ impl Output {
         self.push(0, packet::encode(packet::EXIT, &code.to_le_bytes()));
     }
 
-    pub fn simulate(&mut self, name: &str, generation: usize, out: &mut Stdout) {
+    pub fn simulate(&mut self, name: &str, generation: usize, out: &mut Records) {
         while let Some(write) = self.writes.pop() {
             wire::blob(out, &format!("tx {} {}", name, generation), &write.bytes);
             self.committed(name, generation, &write, out);

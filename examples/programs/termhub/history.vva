@@ -1,3 +1,4 @@
+use super::sinks::Records;
 use super::progress;
 use super::{index, decode};
 use super::frame::Snapshot;
@@ -22,7 +23,7 @@ pub fn empty() -> History {
 }
 
 impl Entry {
-    pub fn emit(&self, name: &str, out: &mut Stdout) {
+    pub fn emit(&self, name: &str, out: &mut Records) {
         let label = format!("frame {} {} {} {}", name, self.generation, self.seq, self.frame.consumed);
         wire::blob(out, &label, self.frame.text.as_bytes());
     }
@@ -39,7 +40,7 @@ impl History {
         self.entries.push(Entry { seq: self.count, generation, frame, cells });
     }
 
-    pub fn show(&self, name: &str, seq: usize, out: &mut Stdout) {
+    pub fn show(&self, name: &str, seq: usize, out: &mut Records) {
         for entry in &self.entries {
             if entry.seq == seq {
                 entry.emit(name, out);
@@ -58,7 +59,7 @@ impl History {
         None
     }
 
-    pub fn inventory(&self, name: &str, out: &mut Stdout) {
+    pub fn inventory(&self, name: &str, out: &mut Records) {
         for e in &self.entries {
             out.write(format!("retained {} {} {} {} {} ", name,
                 e.generation, e.seq, e.frame.consumed, e.frame.text.len()).as_bytes());

@@ -1,3 +1,4 @@
+use super::sinks::Records;
 use std::arena::{Arena, Handle};
 use super::script;
 use super::selection::Select;
@@ -86,7 +87,7 @@ impl Book {
         None
     }
 
-    pub fn retire(&mut self, slot: usize, out: &mut Stdout) {
+    pub fn retire(&mut self, slot: usize, out: &mut Records) {
         let key = self.key(slot);
         for group in &mut self.groups {
             for j in 0..group.members.len() {
@@ -145,7 +146,7 @@ impl Book {
         None
     }
 
-    pub fn list(&self, label: &str, out: &mut Stdout) -> Option<()> {
+    pub fn list(&self, label: &str, out: &mut Records) -> Option<()> {
         let group = self.group(label)?;
         for &key in &group.members {
             let s = self.session(key);
@@ -154,7 +155,7 @@ impl Book {
         Some(())
     }
 
-    pub fn focus(&mut self, key: Key, out: &mut Stdout) {
+    pub fn focus(&mut self, key: Key, out: &mut Records) {
         if self.current != Some(key) {
             self.previous = self.current;
             self.current = Some(key);
@@ -162,7 +163,7 @@ impl Book {
         out.write(format!("focus {}\n", self.session(key).name).as_bytes());
     }
 
-    pub fn back(&mut self, out: &mut Stdout) -> Option<()> {
+    pub fn back(&mut self, out: &mut Records) -> Option<()> {
         let key = self.previous?;
         self.focus(key, out);
         Some(())

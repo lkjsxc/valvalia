@@ -25,71 +25,10 @@ mod dispatch;
 mod transport;
 mod scheduler;
 
-fn serve(root: &mut Directory, control: &mut File, ready: &mut Readiness,
-         clock: &mut Clock, out: &mut Stdout, service: &mut scheduler::Scheduler) {
-    let mut input = wire::input();
-    let mut block = [0u8; 4096];
-    let mut pos = 0usize;
-    let mut n = 0usize;
-    loop {
-        let now = clock.nanoseconds().unwrap();
-        let deadline = if pos < n || service.draining() { now }
-            else { now.saturating_add(60000000000usize) };
-        let batch = match ready.wait(clock, deadline) {
-            Ok(batch) => batch,
-            Err(e) => {
-                out.write(format!("control wait {}\n", e).as_bytes());
-                return;
-            }
-        };
-        let readable = service.events(&batch, ready, out);
-        if pos == n {
-            if !readable { continue; }
-            pos = 0;
-            n = match control.read(&mut block) {
-                Ok(0) => {
-                    if input.pending() > 0 {
-                        out.write(format!("control tail {}\n", input.pending()).as_bytes());
-                    }
-                    return;
-                }
-                Ok(n) => n,
-                Err(11) => continue,
-                Err(e) => {
-                    out.write(format!("control read {}\n", e).as_bytes());
-                    return;
-                }
-            };
-        }
+mod sinks;
+mod driver;
 
-        // One command per turn, even if several arrived in one read.
-        match input.take(&block[..n], &mut pos) {
-            Ok(Some(record)) => {
-                match script::parse(&record) {
-                    Ok(c) => {
-                        if service.execute(root, ready, &c, out).is_none() {
-                            out.write(b"reject\n");
-                        }
-                    }
-                    Err(e) => out.write(format!("syntax {:?} {}\n", e.fault, e.at).as_bytes()),
-                }
-                out.write(b"done\n");
-            }
-            Ok(None) => {}
-            Err(len) => {
-                out.write(format!("control length {}\n", len).as_bytes());
-                return;
-            }
-        }
-    }
-}
-
-pub fn main(mut root: Directory, mut control: File, mut ready: Readiness,
-            mut clock: Clock, mut out: Stdout) {
-    let mut service = scheduler::scheduler();
-    control.set_nonblocking(true).unwrap();
-    ready.watch_file(&mut control, 0usize, 1u8).unwrap();
-    serve(&mut root, &mut control, &mut ready, &mut clock, &mut out, &mut service);
-    ready.unwatch_file(&mut control).unwrap();
-    service.shutdown(&mut ready, &mut out);
+pub fn main(root: Directory, control: File, ready: Readiness,
+            clock: Clock, out: Stdout) {
+    driver::run(root, control, ready, clock, sinks::console(out));
 }

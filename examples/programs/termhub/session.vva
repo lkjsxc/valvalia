@@ -1,3 +1,4 @@
+use super::sinks::Records;
 use super::watch::Watches;
 use super::{frame, packet, wire, membership, subscription};
 use super::history::History;
@@ -16,7 +17,7 @@ impl From<frame::Error> for Failure {
 }
 
 impl Failure {
-    pub fn report(&self, name: &str, out: &mut Stdout) {
+    pub fn report(&self, name: &str, out: &mut Records) {
         match self {
             Failure::Packet(e) => out.write(format!("fault {} packet {:?} {}\n", name, e.fault, e.at).as_bytes()),
             Failure::Frame(e) => out.write(format!("fault {} frame {:?} {}\n", name, e.fault, e.at).as_bytes()),
@@ -49,13 +50,13 @@ impl Link {
         self.active && !self.closing && !self.detaching && self.status.is_none()
     }
 
-    pub fn inspect(&self, name: &str, history: &History, out: &mut Stdout) {
+    pub fn inspect(&self, name: &str, history: &History, out: &mut Records) {
         out.write(format!("state {} {} {} {} {} {} {} {:?}\n", name, self.generation,
             self.active, history.count, history.total, self.packets.buffered(),
             self.frames.buffered(), self.status).as_bytes());
     }
 
-    pub fn finish(&mut self, name: &str, out: &mut Stdout) {
+    pub fn finish(&mut self, name: &str, out: &mut Records) {
         self.active = false;
         let p = self.packets.buffered();
         let f = self.frames.buffered();
@@ -68,7 +69,7 @@ impl Link {
     pub fn feed(&mut self, book: &membership::Book, key: membership::Key,
                 rules: &subscription::Subscriptions, watches: &mut Watches,
                 bytes: &[u8], history: &mut History,
-                out: &mut Stdout) -> Result<(), Failure> {
+                out: &mut Records) -> Result<(), Failure> {
         let name = book.session(key).name.as_str();
         let mut pos = 0usize;
         while pos < bytes.len() {

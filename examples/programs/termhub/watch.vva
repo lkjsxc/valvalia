@@ -1,3 +1,4 @@
+use super::sinks::Records;
 // A one-shot condition can be armed before a command is flushed. The
 // input side never waits for completion, so unrelated work can continue.
 use super::history::Entry;
@@ -60,7 +61,7 @@ impl Watch {
     }
 
     fn complete(&mut self, book: &Book, key: Key, generation: usize,
-                seq: usize, out: &mut Stdout) -> bool {
+                seq: usize, out: &mut Records) -> bool {
         for target in &mut self.targets {
             if target.slot == book.session(key).slot && !target.observed {
                 if target.key != key {
@@ -121,7 +122,7 @@ impl Watches {
         None
     }
 
-    pub fn command(&mut self, c: &Command, book: &Book, out: &mut Stdout) -> Option<()> {
+    pub fn command(&mut self, c: &Command, book: &Book, out: &mut Records) -> Option<()> {
         if c.verb == "watch" && c.args.len() == 3 {
             let label = c.args[0];
             let watch = prepare(book, c, book.group(label)?)?;
@@ -151,7 +152,7 @@ impl Watches {
         None
     }
 
-    pub fn frame(&mut self, book: &Book, key: Key, entry: &Entry, out: &mut Stdout) {
+    pub fn frame(&mut self, book: &Book, key: Key, entry: &Entry, out: &mut Records) {
         let mut i = 0usize;
         while i < self.active.len() {
             let w = &mut self.active[i];
@@ -165,7 +166,7 @@ impl Watches {
     }
 
     pub fn exit(&mut self, book: &Book, key: Key, generation: usize,
-                seq: usize, out: &mut Stdout) {
+                seq: usize, out: &mut Records) {
         let mut i = 0usize;
         while i < self.active.len() {
             let w = &mut self.active[i];

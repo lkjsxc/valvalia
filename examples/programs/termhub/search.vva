@@ -1,3 +1,4 @@
+use super::sinks::Records;
 use super::history::{History, Entry};
 use super::membership::{Book, Group};
 use super::hits::{self, Hit, Position, Page};
@@ -42,7 +43,7 @@ struct Matches<'a> {
 }
 
 impl<'a> Matches<'a> {
-    fn scan(&mut self, book: &Book, source: &Source<'a>, pattern: &Pattern, out: &mut Stdout) {
+    fn scan(&mut self, book: &Book, source: &Source<'a>, pattern: &Pattern, out: &mut Records) {
         let entry = source.entry;
         let slot = source.slot;
         let index = match &entry.cells {
@@ -71,7 +72,7 @@ impl<'a> Matches<'a> {
 }
 
 impl<'a> Query<'a> {
-    fn search(&self, book: &Book, skip: usize, out: &mut Stdout) -> Matches<'a> {
+    fn search(&self, book: &Book, skip: usize, out: &mut Records) -> Matches<'a> {
         let mut found = Matches { hits: Vec::new(), skip, total: 0, invalid: 0 };
         for member in &self.members {
             for source in member { found.scan(book, source, &self.pattern, out); }
@@ -81,7 +82,7 @@ impl<'a> Query<'a> {
 }
 
 pub fn run(book: &Book, logs: &[History], page: &mut Page, label: &str, bytes: &[u8],
-           latest: bool, skip: usize, out: &mut Stdout) -> Option<()> {
+           latest: bool, skip: usize, out: &mut Records) -> Option<()> {
     let group = book.group(label)?;
     let pattern = literal::compile(bytes)?;
     let found = {
@@ -141,7 +142,7 @@ impl Barrier {
 }
 
 pub fn forward(book: &Book, logs: &[History], links: &[Link], queue: &mut Deferred,
-               label: &str, bytes: &[u8], out: &mut Stdout) -> Option<()> {
+               label: &str, bytes: &[u8], out: &mut Records) -> Option<()> {
     let group = book.group(label)?;
     if group.members.len() != 2 { return None; }
     let a = book.session(group.members[0]).slot;

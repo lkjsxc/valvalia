@@ -1,0 +1,34 @@
+mod readers;
+mod wire;
+mod packet;
+mod frame;
+mod history;
+mod progress;
+mod watch;
+mod cells;
+mod index;
+mod decode;
+mod literal;
+mod hits;
+mod search;
+mod session;
+mod script;
+mod syntax;
+mod membership;
+mod selection;
+mod subscription;
+mod queue;
+mod receipts;
+mod reconnect;
+mod dispatch;
+
+mod transport;
+mod scheduler;
+
+mod sinks;
+mod driver;
+
+pub fn main(root: Directory, control: File, ready: Readiness,
+            clock: Clock, reply: File, observer: File) {
+    driver::run(root, control, ready, clock, sinks::pair(reply, observer));
+}
