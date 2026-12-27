@@ -8,8 +8,8 @@ They export Build Mill at
 including both licenses, into a temporary directory under target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 21
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 21
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 22
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 22
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -454,3 +454,24 @@ leader responses during a batch and at the last byte after compaction.
 Readers keep the previous pair until complete publication. A jump to a
 higher receipt number cannot prove ancestry of discarded intermediate
 records. Keep the one-writer, trusted-stream assumption.
+
+## RESP relay
+
+[Pipeline](pipeline.vva) reads 1..8 uppercase SET, GET, DEL or INCR
+arrays (8192 bytes total) on stdin, forwards them on one exact Connector
+and writes scalar replies verbatim. Use the default writer quotas.
+The exchange deadline is 15 seconds. A failure can follow committed
+operations, so never retry ordinary increments blindly.
+
+```sh
+printf '*2\r\n$3\r\nGET\r\n$1\r\nx\r\n' | \
+  nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/pipeline.vva \
+    --engine native --grant input --grant out --grant status --grant clock --grant ready \
+    --grant "peer=127.0.0.1:$PORT"
+```
+
+[Peer checks](peers.py) use an independent Python byte model and socket.
+When redis-server is installed they also use an isolated Unix socket
+with TCP and persistence disabled. Compare canonical decimal inputs,
+binary values and UTF-8 keys containing NUL and CRLF. Each peer's
+overflow error has its own spelling.

@@ -4,7 +4,7 @@ use crate::failure::{Failure, invalid, io};
 use crate::resp;
 
 pub struct Link {
-    socket: File,
+    pub socket: File,
     until: usize,
 }
 
@@ -18,7 +18,7 @@ pub fn connect(
 }
 
 impl Link {
-    fn wait(&mut self, ready: &mut Readiness, clock: &mut Clock, at: usize) -> Result<(), Failure> {
+    pub fn wait(&mut self, ready: &mut Readiness, clock: &mut Clock, at: usize) -> Result<(), Failure> {
         loop {
             if io(clock.nanoseconds(), "clock", at)? >= self.until {
                 return Err(invalid("timeout", at));
@@ -39,18 +39,7 @@ impl Link {
         let mut bytes = b"*3\r\n$3\r\nSET\r\n".to_vec();
         resp::bulk(&mut bytes, key);
         resp::bulk(&mut bytes, value);
-        io(ready.watch_file(&mut self.socket, 1, 2u8), "send-watch", 0)?;
-        let mut sent = 0usize;
-        while sent < bytes.len() {
-            self.wait(ready, clock, sent)?;
-            match self.socket.write(&bytes[sent..]) {
-                Ok(0) => return Err(invalid("closed", sent)),
-                Ok(n) => sent += n,
-                Err(4i64) | Err(11i64) => {}
-                Err(errno) => return Err(Failure { op: "send", errno, at: sent }),
-            }
-        }
-        io(ready.watch_file(&mut self.socket, 1, 1u8), "reply-watch", 0)?;
+        self.send(&bytes, ready, clock)?;
         let mut ack = [0u8; 5];
         let mut at = 0usize;
         while at < ack.len() {
@@ -63,6 +52,24 @@ impl Link {
             }
             if &ack[..at] != &b"+OK\r\n"[..at] { return Err(invalid("ack", at)); }
         }
+        Ok(())
+    }
+
+    pub fn send(
+        &mut self, bytes: &[u8], ready: &mut Readiness, clock: &mut Clock,
+    ) -> Result<(), Failure> {
+        io(ready.watch_file(&mut self.socket, 1, 2u8), "send-watch", 0)?;
+        let mut sent = 0usize;
+        while sent < bytes.len() {
+            self.wait(ready, clock, sent)?;
+            match self.socket.write(&bytes[sent..]) {
+                Ok(0) => return Err(invalid("closed", sent)),
+                Ok(n) => sent += n,
+                Err(4i64) | Err(11i64) => {}
+                Err(errno) => return Err(Failure { op: "send", errno, at: sent }),
+            }
+        }
+        io(ready.watch_file(&mut self.socket, 1, 1u8), "reply-watch", 0)?;
         Ok(())
     }
 }

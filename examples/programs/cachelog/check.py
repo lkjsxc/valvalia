@@ -826,6 +826,11 @@ def rejoin(suite):
     exercise(suite)
 
 
+def peers(suite):
+    from peers import peers as exercise
+    exercise(suite)
+
+
 STAGES = [
     local, durable, checkpoints, catchup, traffic, retries, rotations,
     continuous, cuts, mill, atomic, subscriptions,
@@ -838,6 +843,7 @@ STAGES = [
     fencing,
     persistence,
     rejoin,
+    peers,
 ]
 
 
