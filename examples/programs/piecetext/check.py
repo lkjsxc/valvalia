@@ -691,6 +691,7 @@ CASES = [
     "continuation.conversion",
     "continuation.alternatives",
     "continuation.sealed",
+    "continuation.contracts",
 ]
 SAMPLE = ("read.mixed", "read.empty", "read.bad")
 

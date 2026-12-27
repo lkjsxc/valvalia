@@ -275,3 +275,34 @@ def sealed(suite, tree):
     f.check("window 1 1 0 0 2", "window stale 0", True)
     f.check("window 1 1 1 0 2", "2 x6362")
     f.run(suite)
+
+
+def contracts(suite, tree):
+    from check import invoke
+    with tempfile.TemporaryDirectory(dir=suite.root) as folder:
+        root = Path(folder)
+        width = root / "width.vva"
+        source = (HERE / width.name).read_text()
+        width.write_text(source)
+        main = root / "main.vva"
+        twin = """mod width;
+pub fn main() {
+    assert_eq!(width::width(4, 4), 0usize);
+}
+"""
+        main.write_text(twin)
+        invoke("run", emit(root), "--engine", suite.engine)
+        main.write_text(twin.replace("4, 4", "4, 3"))
+        diagnostic = invoke("check", main, success=False)
+        assert "main.vva:3:16: E_CONTRACT cannot prove precondition of `width::width`: arg0 <= arg1" in diagnostic, diagnostic
+        assert "width.vva:1:1" in diagnostic
+        main.write_text(twin)
+        width.write_text(source.replace("{ end - start }", "{ end - start + 1 }"))
+        trap = invoke("run", emit(root), "--engine", suite.engine, success=False)
+        assert "width.vva:2:" in trap and "R0010 postcondition failed" in trap, trap
+    f = Family(tree, {"a": "abcde"})
+    f.open("a")
+    f.check("window 1 0 0 4 4", "0 x")
+    f.check("window 1 0 0 4 3", "window order 3", True)
+    f.check("window 1 0 0 1 4", "3 x626364")
+    f.run(suite)

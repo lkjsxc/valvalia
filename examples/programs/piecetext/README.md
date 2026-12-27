@@ -8,8 +8,8 @@ mkdir -p target
 out=$(mktemp -d target/piece.XXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter \
   --grant source="$p/fixtures" --grant dest="$out" --grant threads=1 --grant input --grant out <"$p/demo.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 36
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 36
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 37
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 37
 ```
 
 The first stdin line names a regular UTF-8 file in the read directory. Keep the
@@ -562,3 +562,7 @@ grants 1 and 2 and samples its own native child's tasks on Linux.
 retained revision and requires that revision still to be current. It
 returns width and hex bytes. The seal protects even public fields against
 construction or retargeting outside declared members.
+
+A reversed window returns `order END` before calling [width](width.vva).
+The checker requires ordered offsets and enforces the exact difference
+on return. Checkpoint 37 tests a reversed call and a wrong returned width.

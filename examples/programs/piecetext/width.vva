@@ -1,0 +1,3 @@
+#[requires(start <= end)]
+#[ensures(result == end - start)]
+pub fn width(start: usize, end: usize) -> usize { end - start }

@@ -241,7 +241,7 @@ impl Document {
             else { return Err(Fault { reason: "order", at: end }); };
         let Some((a, b)) = span.at(self.history.current)
             else { return Err(Fault { reason: "stale", at: rev }); };
-        let mut reply = format!("{} x", b - a);
+        let mut reply = format!("{} x", crate::width::width(a, b));
         for part in views::project(self, a, b) { protocol::hex(&mut reply, part); }
         Ok(reply)
     }
