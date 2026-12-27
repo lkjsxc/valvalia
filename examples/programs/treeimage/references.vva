@@ -45,4 +45,14 @@ impl<T: PartialEq> References<T> {
         }
         released
     }
+
+    pub fn retire_all<R: Reachable<Id = T>>(&mut self, roots: &[&R]) -> Vec<T> {
+        let mut released = Vec::new();
+        for &root in roots {
+            for id in self.retire(root) {
+                released.push(id);
+            }
+        }
+        released
+    }
 }

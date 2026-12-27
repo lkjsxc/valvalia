@@ -21,6 +21,11 @@ IMAGE = "tree.img"
 BLOCK = 256
 HOLE = 65535
 COMPILER = os.environ["VALVALIA_COMPILER"]
+SCALE = int(os.environ.get("VALVALIA_TREEIMAGE_TIMEOUT_SCALE", "1"))
+if SCALE < 1:
+    raise ValueError("VALVALIA_TREEIMAGE_TIMEOUT_SCALE must be a positive integer")
+COMMAND_SECONDS = 90 * SCALE
+WRITER_SECONDS = 120 * SCALE
 
 
 def digest(data):
@@ -41,7 +46,7 @@ def checked_ir(source):
     if not ir.exists():
         with tempfile.TemporaryDirectory(dir=TARGET) as work:
             tmp = Path(work) / "app.vvair"
-            subprocess.run([COMPILER, "ir", source, "-o", tmp], check=True, timeout=90)
+            subprocess.run([COMPILER, "ir", source, "-o", tmp], check=True, timeout=COMMAND_SECONDS)
             tmp.replace(ir)
     return ir
 
@@ -264,7 +269,7 @@ class Suite:
                 executable = self.work / (self.ir.stem + str(self.width) + ".elf")
                 subprocess.run([COMPILER, "build", self.ir, "-o", executable,
                                 "--grant", "source=env:TREE_SOURCE", "--grant", "dest=env:TREE_DEST",
-                                "--grant", "input", "--grant", "out", "--grant", f"workers={self.width}"], check=True, timeout=90)
+                                "--grant", "input", "--grant", "out", "--grant", f"workers={self.width}"], check=True, timeout=COMMAND_SECONDS)
                 self.executables[key] = executable
             argv = [self.executables[key]]
         else:
@@ -279,7 +284,7 @@ class Suite:
         argv = self.command(src, dest)
         result = subprocess.run(
             argv, env=dict(os.environ, TREE_SOURCE=str(src), TREE_DEST=str(dest)),
-            input=(command + "\n").encode(), stdout=subprocess.PIPE, check=True, timeout=90)
+            input=(command + "\n").encode(), stdout=subprocess.PIPE, check=True, timeout=COMMAND_SECONDS)
         assert before == {p: p.read_bytes() for p in src.rglob("*") if p.is_file()}
         if publish:
             assert list(dest.iterdir()) == [dest / IMAGE], (command[:90], result.stdout[:120])
@@ -402,12 +407,12 @@ class Suite:
     def brand(self):
         src = HERE / "fixtures/brand.vva"
         subprocess.run([COMPILER, "run", checked_ir(src), "--engine", self.engine],
-                       check=True, timeout=90)
+                       check=True, timeout=COMMAND_SECONDS)
         self.results += 1
         wrong = self.work / "foreign.vva"
         wrong.write_text(src.read_text().replace(
             "finish(&mut packet, length)", "finish(&mut other, length)"))
-        result = subprocess.run([COMPILER, "check", wrong], capture_output=True, timeout=90)
+        result = subprocess.run([COMPILER, "check", wrong], capture_output=True, timeout=COMMAND_SECONDS)
         report = result.stderr + result.stdout
         assert result.returncode != 0 and b":11:5: E_BRAND foreign arena handle" in report, report
         print(self.engine, report.splitlines()[0].decode(), flush=True)
@@ -587,7 +592,7 @@ class Suite:
         assert generic.read_bytes() != local.read_bytes()
         for case in (generic, local):
             subprocess.run([COMPILER, "run", checked_ir(case), "--engine", self.engine],
-                           check=True, timeout=90)
+                           check=True, timeout=COMMAND_SECONDS)
             self.results += 1
         payload = b"A" * 65280 + b"Z" * 256
         base, initial = self.pack({"a": payload}, 2)
@@ -800,7 +805,7 @@ fn pause(dest: &mut Directory, name: &str) {
             try:
                 p.stdin.write((op + "\n").encode())
                 p.stdin.close()
-                deadline = time.monotonic() + 120
+                deadline = time.monotonic() + WRITER_SECONDS
                 while not marker.exists():
                     assert time.monotonic() < deadline, ("missing boundary", index)
                     if p.poll() is not None:
@@ -820,11 +825,11 @@ fn pause(dest: &mut Directory, name: &str) {
         source = HERE / "fixtures/decision.vva"
         assert checked_ir(source) != checked_ir(HERE / "fixtures/borrow.vva")
         subprocess.run([COMPILER, "run", checked_ir(source), "--engine", self.engine],
-                       check=True, timeout=90)
+                       check=True, timeout=COMMAND_SECONDS)
         self.results += 1
         wrong = self.work / "abandon.vva"
         wrong.write_text(source.read_text().replace("        p.cancel();", "        // abandoned"))
-        result = subprocess.run([COMPILER, "check", wrong], capture_output=True, timeout=90)
+        result = subprocess.run([COMPILER, "check", wrong], capture_output=True, timeout=COMMAND_SECONDS)
         report = result.stderr + result.stdout
         assert result.returncode and b":10:9: E_OBLIGATION cannot drop p" in report, report
         print(self.engine, report.splitlines()[0].decode(), flush=True)
@@ -844,7 +849,7 @@ fn pause(dest: &mut Directory, name: &str) {
 
         def update(folder, request, expected):
             with self.writer(src, folder) as p:
-                actual, _ = p.communicate((request + "\n").encode(), timeout=120)
+                actual, _ = p.communicate((request + "\n").encode(), timeout=WRITER_SECONDS)
                 assert p.returncode == 0 and actual == expected, actual
                 self.results += 1
 
@@ -897,7 +902,7 @@ fn pause(dest: &mut Directory, name: &str) {
                 proc.stdin.write(f"update 1\nwrite a 0 {byte}\n".encode())
                 proc.stdin.close()
             for proc in (a, b):
-                assert proc.wait(timeout=120) == 0
+                assert proc.wait(timeout=WRITER_SECONDS) == 0
             replies = [a.stdout.read(), b.stdout.read()]
             assert sorted(replies) == [b"error stale 2 0\n", b"ok 2\n"]
         winner = replies.index(b"ok 2\n")
@@ -993,7 +998,7 @@ fn pause(dest: &mut Directory, name: &str) {
             result = subprocess.run(
                 [COMPILER, "run", program, "--engine", self.engine, "--grant", f"source={source}",
                  "--grant", f"store={store}", "--grant", "input", "--grant", "out"],
-                input=request, capture_output=True, check=True, timeout=120)
+                input=request, capture_output=True, check=True, timeout=WRITER_SECONDS)
             assert result.stdout == expected, (request[:80], result.stdout[:80])
             self.results += 1
             return result.stdout
@@ -1059,7 +1064,7 @@ fn pause(dest: &mut Directory, name: &str) {
 
         def do(op, expected):
             with self.writer(src, store) as p:
-                answer, _ = p.communicate((op + "\n").encode(), timeout=120)
+                answer, _ = p.communicate((op + "\n").encode(), timeout=WRITER_SECONDS)
                 assert p.returncode == 0 and answer == expected, answer
                 self.results += 1
 
@@ -1100,7 +1105,7 @@ fn pause(dest: &mut Directory, name: &str) {
 
     def request(self, src, dest, op, expected):
         with self.writer(src, dest) as p:
-            reply, _ = p.communicate((op + "\n").encode(), timeout=120)
+            reply, _ = p.communicate((op + "\n").encode(), timeout=WRITER_SECONDS)
             assert p.returncode == 0 and reply == expected, (op, reply[:100], expected)
             self.results += 1
 
@@ -1121,7 +1126,7 @@ fn pause(dest: &mut Directory, name: &str) {
                 transport.seek(0)
                 result = subprocess.run(self.command(src, dest), stdin=transport,
                                         env=dict(os.environ, TREE_SOURCE=str(src), TREE_DEST=str(dest)),
-                                        capture_output=True, check=True, timeout=90)
+                                        capture_output=True, check=True, timeout=COMMAND_SECONDS)
                 assert result.stdout == reply, (result.stdout, result.stderr)
             if reply.startswith(b"error"):
                 assert not list(dest.iterdir())
@@ -1151,10 +1156,10 @@ fn pause(dest: &mut Directory, name: &str) {
     def stage14(self):
         source = HERE / "fixtures/settle.vva"
         subprocess.run([COMPILER, "run", checked_ir(source), "--engine", self.engine],
-                       check=True, timeout=90)
+                       check=True, timeout=COMMAND_SECONDS)
         bad = self.folder() / "unsettled.vva"
         bad.write_text(source.read_text().replace("        p.cancel();", "        // abandoned"))
-        trial = subprocess.run([COMPILER, "check", bad], capture_output=True, timeout=90)
+        trial = subprocess.run([COMPILER, "check", bad], capture_output=True, timeout=COMMAND_SECONDS)
         diagnostic = trial.stdout + trial.stderr
         assert trial.returncode and b":10:9: E_OBLIGATION cannot drop p" in diagnostic, diagnostic
         print(self.engine, diagnostic.splitlines()[0].decode(), flush=True)
@@ -1215,7 +1220,7 @@ fn pause(dest: &mut Directory, name: &str) {
 
     def stage15(self):
         subprocess.run([COMPILER, "run", checked_ir(HERE / "fixtures/family.vva"),
-                        "--engine", self.engine], check=True, timeout=90)
+                        "--engine", self.engine], check=True, timeout=COMMAND_SECONDS)
         self.results += 1
         src, base = self.pack({"a": b"abc"})
         src, base = self.compact(src, base, 8, [])
@@ -1291,13 +1296,13 @@ fn pause(dest: &mut Directory, name: &str) {
                 self.ir = original
                 reader.stdin.write(b"at discard get a\n")
                 reader.stdin.close()
-                deadline = time.monotonic() + 120
+                deadline = time.monotonic() + WRITER_SECONDS
                 while not (gate / "reached").exists():
                     assert time.monotonic() < deadline and reader.poll() is None
                     time.sleep(.02)
                 self.request(begin, src, "update 4 retain 8 0 pin", b"ok 5\n")
                 fcntl.flock(handle, fcntl.LOCK_UN)
-                assert reader.wait(timeout=120) == 0 and reader.stdout.read() == b"B"
+                assert reader.wait(timeout=WRITER_SECONDS) == 0 and reader.stdout.read() == b"B"
                 self.results += 1
         assert (src / IMAGE).read_bytes() == (reference / IMAGE).read_bytes()
         self.verify_roots(src, selected)
@@ -1366,7 +1371,7 @@ fn pause(dest: &mut Directory, name: &str) {
                 p.stdin.write(f"guarded 2\n{edit}\n".encode())
                 p.stdin.close()
             for p in (first, second):
-                assert p.wait(timeout=120) == 0
+                assert p.wait(timeout=WRITER_SECONDS) == 0
             replies = [first.stdout.read(), second.stdout.read()]
         assert sorted(replies) == [b"error refresh 3 0\n", b"ok 3\n"]
         self.results += 2
@@ -1760,7 +1765,7 @@ fn pause(dest: &mut Directory, name: &str) {
         assert (root / library.name).read_bytes() == library.read_bytes()
         peer_run = subprocess.run([COMPILER, "run", checked_ir(root / "peer.vva"),
                                    "--engine", self.engine, "--grant", "out"],
-                                  check=True, capture_output=True, timeout=120)
+                                  check=True, capture_output=True, timeout=WRITER_SECONDS)
         assert peer_run.stdout == b"2 1 0\n1 0 0\n0 0 0\n", peer_run.stdout
         self.results += 1
 
@@ -1871,7 +1876,7 @@ fn pause(dest: &mut Directory, name: &str) {
         change = "scan(table, pool, witness, 1, right)"
         assert bad.read_text().count(change) == 1
         bad.write_text(bad.read_text().replace(change, change.replace("right", "left")))
-        reject = subprocess.run([COMPILER, "check", bad], capture_output=True, timeout=90)
+        reject = subprocess.run([COMPILER, "check", bad], capture_output=True, timeout=COMMAND_SECONDS)
         diagnostic = reject.stdout + reject.stderr
         print(self.engine, diagnostic[:450], flush=True)
         line = bad.read_text().split("scan(table, pool, witness, 1, left)")[0].count("\n") + 1
@@ -1884,7 +1889,7 @@ fn pause(dest: &mut Directory, name: &str) {
             if self.engine == "native":
                 binary = self.work / f"scan-{width}"
                 subprocess.run([COMPILER, "build", program, "-o", binary, *grants],
-                               check=True, timeout=90)
+                               check=True, timeout=COMMAND_SECONDS)
                 command = [binary]
             else:
                 command = [COMPILER, "run", program, "--engine", "interpreter", *grants]
@@ -1900,7 +1905,7 @@ fn pause(dest: &mut Directory, name: &str) {
                 with subprocess.Popen(command, stdout=subprocess.PIPE) as child:
                     try:
                         if self.engine == "native":
-                            deadline = time.monotonic() + 90
+                            deadline = time.monotonic() + COMMAND_SECONDS
                             tasks = Path(f"/proc/{child.pid}/task")
                             while child.poll() is None:
                                 assert time.monotonic() < deadline
@@ -1908,7 +1913,7 @@ fn pause(dest: &mut Directory, name: &str) {
                                     peak = max(peak, len(os.listdir(tasks)))
                                 except FileNotFoundError:
                                     break
-                        answer, _ = child.communicate(timeout=90)
+                        answer, _ = child.communicate(timeout=COMMAND_SECONDS)
                     finally:
                         if child.poll() is None:
                             child.kill()
@@ -1948,7 +1953,7 @@ fn pause(dest: &mut Directory, name: &str) {
             line = source[:source.index(marker)].count("\n") + 1
             publisher.write_text(source.replace(marker, "        " + mistake + "\n" + marker))
             trial = subprocess.run([COMPILER, "check", scratch / "main.vva"],
-                                   capture_output=True, timeout=90)
+                                   capture_output=True, timeout=COMMAND_SECONDS)
             report = trial.stdout + trial.stderr
             print(self.engine, report[:350], flush=True)
             assert trial.returncode and f"update.vva:{line}:".encode() in report
@@ -1981,7 +1986,7 @@ fn pause(dest: &mut Directory, name: &str) {
             (scratch / "capacity.vva").write_text(body)
             command = ([COMPILER, "check", entry] if case == "static" else
                        [COMPILER, "run", checked_ir(entry), "--engine", self.engine])
-            run = subprocess.run(command, capture_output=True, timeout=90)
+            run = subprocess.run(command, capture_output=True, timeout=COMMAND_SECONDS)
             report = run.stdout + run.stderr
             print(self.engine, case, report[:450], flush=True)
             if case == "pass":
@@ -2071,10 +2076,28 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 39
 
 
+    def stage40(self):
+        src, model = self.pack({"a": b"shared", "b": b"pair", "c": b"only"})
+        src, model = self.edit(src, model, "snapshot first", "unlink c", "snapshot second",
+                               "unlink b", "snapshot third")
+        self.invoke(src, "release first first", b"error duplicate-root 1 0\n")
+        self.invoke(src, "release first live", b"error live-root 0 0\n")
+        self.invoke(src, "release second absent", b"error unknown-root 0 0\n")
+        for labels in ("first second", "second first", "first third", "third second first"):
+            after = deepcopy(model)
+            after.edit(["drop " + label for label in labels.split()])
+            freed = sorted(set(model.owners()) - set(after.owners()))
+            expected = b"".join(struct.pack("<H", slot) for slot in freed)
+            self.invoke(src, "release " + labels, expected)
+        src, model = self.edit(src, model, "drop second", "drop first")
+        self.verify_roots(src, model)
+        self.completed = 40
+
+
 # Each legacy ID is its checkpoint and original result ordinal. A batch
 # contributes one result per query. Freeze the three cross-stage probes.
 COUNTS = (0, 14, 13, 20, 60, 33, 23, 38, 34, 57, 40, 20, 20, 18, 43,
-          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10, 17, 7, 12, 13, 14, 39)
+          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10, 17, 7, 12, 13, 14, 39, 13)
 LAST = len(COUNTS) - 1
 SAMPLE = {1: "1.pack", 9: "1.get-z-255-2", 10: "1.range-256"}
 
