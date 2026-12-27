@@ -218,7 +218,7 @@ count covers pool input buffers only. The test changes the data predicate
 for physical slot 255 in a scratch reader and requires 00 instead of 5a
 at offset 65,280 with unchanged slot 254 and hole responses.
 
-The [borrow fixture](fixtures/borrow.vva) isolates the generic iterator used
+The [borrow fixture](fixtures/borrow.vva) isolates the earlier generic iterator
 for sparse files. The test runs it with both a helper and local construction.
 The ranges remain usable after the iterator is dropped. Mutation follows
 the final use of the borrowed data.
@@ -581,6 +581,14 @@ policy in order. PIN is a generation. Each row gives pin, root label
 and generation. Live always survives. A saved root survives if pinned
 or no older than AGE generations. A removed pin has no effect.
 
+## Extent copy
+
+`copy LABEL PATH N` drains a borrowed page cursor in groups of
+1–8 extents. Each record has a little-endian u16 slot (65535 for
+a hole), a little-endian u16 length and exactly that many bytes.
+The cursor is in memory and the reply is buffered. Reads resume
+between groups within one request.
+
 ## Check
 
 Use Linux with flock and memfd on a different device from the checkout,
@@ -590,13 +598,13 @@ and the entire physical pool
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 32.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 33.
 Use `--stage N` for one checkpoint plus three fixed stage 1 probes
 (`1.pack`, `1.get-z-255-2`, `1.range-256`). Stage 27 checks the complete
 inventory and deliberately omits a refusal to test accounting.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 32
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 33
 done
 ```

@@ -149,6 +149,10 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
     }
     validation::check(&image.catalog, &store)?;
     validation::free_slots(&image.catalog, &store)?;
+    if words[0] == "copy" && words.len() == 4 {
+        let root = snapshots::select(&image.catalog, words[1])?;
+        return sparse::copy(root, &store, words[2], export::number(words[3])?);
+    }
     if words[0] == "compare" && words.len() == 6 {
         return compare::ranges(&image.catalog, &store, &words[1..]);
     }

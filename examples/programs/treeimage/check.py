@@ -1814,10 +1814,27 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 32
 
 
+    def stage33(self):
+        src, model = self.pack({"a": b"abcdef"})
+        src, model = self.edit(src, model, "truncate a 517", "snapshot old",
+                               "write a 515 7879")
+        for label in ("old", "live"):
+            root = model.roots[label]
+            expected = bytearray()
+            for i, slot in enumerate(root.pages[1]):
+                data = root.data[1][i*BLOCK:(i+1)*BLOCK]
+                expected += struct.pack("<HH", slot, len(data)) + data
+            self.invoke(src, f"copy {label} a 1", bytes(expected))
+            self.invoke(src, f"copy {label} a 2", bytes(expected))
+        self.invoke(src, "copy live a 0", b"error chunk 0 0\n")
+        self.verify_roots(src, model)
+        self.completed = 33
+
+
 # Each legacy ID is its checkpoint and original result ordinal. A batch
 # contributes one result per query. Freeze the three cross-stage probes.
 COUNTS = (0, 14, 13, 20, 60, 33, 23, 38, 34, 57, 40, 20, 20, 18, 43,
-          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26)
+          15, 18, 25, 17, 27, 22, 78, 8, 49, 30, 54, 15, 3, 22, 26, 6, 12, 26, 10)
 LAST = len(COUNTS) - 1
 SAMPLE = {1: "1.pack", 9: "1.get-z-255-2", 10: "1.range-256"}
 

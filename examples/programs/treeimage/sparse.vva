@@ -37,7 +37,6 @@ impl<'a> Iterator for Pages<'a> {
     }
 }
 
-
 // Batch up to eight spans at a time. Both nested collections and their
 // flattened consumer borrow the original pool, staged buffers or zero page.
 #[authority()]
@@ -66,4 +65,42 @@ pub fn range<'a>(root: &Root, store: &'a Store<'a>, path: &str,
         groups.push(group);
     }
     Ok(groups)
+}
+
+// Borrow only the pool. Resolve the path and copy the compact slot map
+// before returning, so the cursor never lends the directory itself.
+fn whole<'a>(store: &'a Store<'a>, file: &crate::inodes::Inode) -> Pages<'a> {
+    Pages { store, slots: file.map.clone(), first: 0, cursor: 0, end: file.length }
+}
+
+struct CopyCursor<'a> {
+    pages: Pages<'a>,
+    bytes: Vec<u8>,
+}
+
+impl<'a> CopyCursor<'a> {
+    fn advance(&mut self, limit: usize) -> bool {
+        for _ in 0..limit {
+            match self.pages.next() {
+                None => return false,
+                Some(part) => {
+                    self.bytes.extend_from_slice(&part.physical.to_le_bytes());
+                    self.bytes.extend_from_slice(&(part.bytes.len() as u16).to_le_bytes());
+                    self.bytes.extend_from_slice(part.bytes);
+                }
+            }
+        }
+        true
+    }
+}
+
+pub fn copy<'a>(root: &Root, store: &'a Store<'a>, path: &str,
+                limit: usize) -> Result<Vec<u8>, Error> {
+    if limit == 0 || limit > 8 {
+        return Err(error("chunk", limit));
+    }
+    let index = root.file_index(path)?;
+    let mut cursor = CopyCursor { pages: whole(store, &root.files[index]), bytes: Vec::new() };
+    while cursor.advance(limit) {}
+    Ok(cursor.bytes)
 }
