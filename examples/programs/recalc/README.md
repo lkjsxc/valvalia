@@ -17,8 +17,8 @@ mkdir -p target
 state=$(mktemp -d target/recalc-demo.XXXXXXXX)
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine interpreter --grant input --grant out --grant root="$state" < "$p/demo.txt"
 "$VALVALIA_COMPILER" run "$p/main.vva" --engine native --grant input --grant out --grant root="$state" < "$p/fixtures/revise.txt"
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 10
-nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 10
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" interpreter --through 11
+nice -n 19 ionice -c 3 python3 -B "$p/check.py" native --through 11
 ```
 
 ## Records and cells
@@ -237,3 +237,13 @@ LICENSE and NOTICE under target, runs split-scan using grants input, out,
 tables pointing at the actual export parent and threads=1 then threads=2.
 SQLite consumes separately constructed rows. Delivery raises the bolt
 subtotal from 5 to 12, leaving nuts at 5.
+
+## Exact lookup
+
+`=LOOKUP(C1,A1:B128,FIRST)` builds an exact i64 index over the left
+column of a two-column rectangle of up to 128 rows. FIRST and LAST
+break ties in sheet order. UNIQUE returns #DUP on multiple hits. A
+missing key gives #MISSING. Blank keys are skipped, text keys give
+#TYPE, and error keys give #DEP. The matching right-hand cell uses
+ordinary numeric reference rules. All keys and possible result cells
+contribute to DEPS, USERS and PATH. The index lives for one evaluation.

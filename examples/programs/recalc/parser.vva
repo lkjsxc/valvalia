@@ -93,6 +93,34 @@ impl<'t, 'a> Parser<'t, 'a> {
         Ok(())
     }
 
+    fn lookup(&mut self, depth: usize) -> Result<(), ParseError> {
+        self.expect("(")?;
+        self.expr(1, depth + 1)?;
+        self.expect(",")?;
+        let a = self.take()?;
+        self.expect(":")?;
+        let b = self.take()?;
+        self.expect(",")?;
+        let policy = self.take()?;
+        let mode = match policy.text {
+            "FIRST" => crate::index::Policy::First,
+            "LAST" => crate::index::Policy::Last,
+            "UNIQUE" => crate::index::Policy::Unique,
+            _ => return Err(invalid(policy.at)),
+        };
+        self.expect(")")?;
+        if a.text == "#REF!" || b.text == "#REF!" {
+            self.code.push(Op::BrokenLookup);
+            return Ok(());
+        }
+        let first = reference(self.labels, a.text, self.page).ok_or(invalid(a.at))?;
+        let last = reference(self.labels, b.text, crate::address::sheet(first.id)).ok_or(invalid(b.at))?;
+        let rect = between(first.id, last.id).ok_or(invalid(b.at))?;
+        if rect.width != 2 || rect.height > 128 { return Err(invalid(b.at)); }
+        self.code.push(Op::Lookup(rect, mode));
+        Ok(())
+    }
+
     fn conditional(&mut self, fallback: bool, depth: usize) -> Result<(), ParseError> {
         self.expect("(")?;
         self.expr(1, depth + 1)?;
@@ -138,6 +166,7 @@ impl<'t, 'a> Parser<'t, 'a> {
             "SUM" => self.fold(Aggregate::Sum)?,
             "MIN" => self.fold(Aggregate::Min)?,
             "MAX" => self.fold(Aggregate::Max)?,
+            "LOOKUP" => self.lookup(depth)?,
             "IF" => self.conditional(false, depth)?,
             "IFERROR" => self.conditional(true, depth)?,
             "CLAMP" => {

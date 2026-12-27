@@ -1,5 +1,6 @@
 //! One input stream holds a sequence of framed requests.
 mod address;
+mod index;
 mod audit;
 mod snapshot;
 mod names;

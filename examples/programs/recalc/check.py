@@ -881,10 +881,41 @@ def tenth():
            "OK,0\nERR,CELL,A1\nERR,SHAPE\nERR,SHAPE\nERR,SCHEMA\n")
 
 
+def eleventh():
+    items = [[3, 7], [1, 2], [3, 9]]
+    keys = ["FIRST", "LAST", "UNIQUE"]
+    formulas = [f"=LOOKUP(C1,A1:B3,{key})" for key in keys]
+    data = line("IMPORT", 3) + line(*items[0], 3, *formulas) + line(*items[1]) + line(*items[2])
+    expected = "OK,0\n"
+    needle = 3
+    for i, edit in enumerate([None, ("B3", 8), ("C1", 1), ("C1", 9), ("A3", 9)]):
+        if edit:
+            cell, n = edit
+            data += line("SET", i-1, cell, n)
+            expected += line("OK", i)
+            if cell == "C1":
+                needle = n
+            else:
+                y, x = pos(cell)
+                items[y][x] = n
+            data += line("VISITS")
+            expected += line("VISITS", *sorted([cell, "D1", "E1", "F1"], key=pos))
+        found = [n for k, n in items if k == needle]
+        output = ["#MISSING"] * 3 if not found else [
+            found[0], found[-1], found[0] if len(found) == 1 else "#DUP"]
+        data += "CSV,D1:F1\nDEPS,F1\nUSERS,B3\nPATH,D1,B3\nVERIFY\n"
+        expected += line(*output) + ("DEPS,A1,B1,C1,A2,B2,A3,B3\nUSERS,D1,E1,F1\n"
+                                     "PATH,D1,B3\n") + line("OK", i)
+    yield data, expected
+    yield ('IMPORT,1\n1,4,"=LOOKUP(1,A1:B128,FIRST)"\nCSV,C1\n'
+           'SET,0,C1,"=LOOKUP(1,A1:B129,FIRST)"\nCSV,C1\n',
+           "OK,0\n4\nERR,PARSE,C1,13\n4\n")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("engine", choices=("interpreter", "native"))
-    cli.add_argument("--through", type=int, choices=range(1, 11), required=True)
+    cli.add_argument("--through", type=int, choices=range(1, 12), required=True)
     args = cli.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
     ir = emit(HERE, "recalc")
@@ -930,6 +961,10 @@ def main():
     if args.through >= 10:
         peer_export(ir, args.engine)
         for case in tenth():
+            count += compare(ir, args.engine, [case])
+            cases.append(case)
+    if args.through >= 11:
+        for case in eleventh():
             count += compare(ir, args.engine, [case])
             cases.append(case)
     brand(args.engine)

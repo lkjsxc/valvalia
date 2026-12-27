@@ -1,0 +1,42 @@
+//! Rebuild a bounded numeric index for one LOOKUP. Store source addresses
+//! so duplicate policy never depends on hash iteration order.
+use std::collections::HashMap;
+use crate::expression::Value;
+use crate::ranges::Rect;
+use crate::reader::{Reader, fetch};
+
+#[derive(Clone, Copy)]
+pub enum Policy { First, Last, Unique }
+
+#[derive(Clone, Copy)]
+struct Hit {
+    first: usize,
+    last: usize,
+}
+
+pub fn lookup<R: Reader<Value>>(source: &R, needle: Value, rect: Rect, policy: Policy) -> Value {
+    let Value::Number(key) = needle else { return needle };
+    let mut index: HashMap<i64, Hit> = HashMap::new();
+    for row in 0..rect.height {
+        let id = rect.member(row * 2);
+        let value: Value = fetch(source, id);
+        let n = match value {
+            Value::Number(n) => n,
+            Value::Empty => continue,
+            Value::Text => return Value::Type,
+            _ => return Value::Dependency,
+        };
+        if let Some(hit) = index.get_mut(&n) {
+            hit.last = id;
+        } else {
+            index.insert(n, Hit { first: id, last: id });
+        }
+    }
+    let Some(hit) = index.get(&key) else { return Value::Missing };
+    let matched = match policy {
+        Policy::Unique if hit.first != hit.last => return Value::Duplicate,
+        Policy::Last => hit.last,
+        _ => hit.first,
+    };
+    crate::evaluate::operand(source, matched + 1)
+}

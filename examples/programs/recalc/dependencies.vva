@@ -12,7 +12,7 @@ pub fn precedents(expr: &Expression) -> Vec<usize> {
                     result.push(id);
                 }
             }
-            Op::Fold(_, rect) => {
+            Op::Fold(_, rect) | Op::Lookup(rect, _) => {
                 let end = rect.len();
                 for i in 0..end {
                     let id = rect.member(i);

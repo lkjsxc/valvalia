@@ -17,6 +17,8 @@ pub fn displayed(book: &Book, id: usize, value: Value) -> String {
         Value::Overflow => String::from("#OVERFLOW"),
         Value::Cycle => String::from("#CYCLE"),
         Value::Dependency => String::from("#DEP"),
+        Value::Missing => String::from("#MISSING"),
+        Value::Duplicate => String::from("#DUP"),
         Value::Reference => String::from("#REF"),
     }
 }
