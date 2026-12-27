@@ -90,10 +90,13 @@ fn execute(source: &mut ReadDirectory, dest: &mut Directory, text: &str) -> Resu
         publish::save(dest, &catalog, &store)?;
         return Ok(b"ok 1\n".to_vec());
     }
-    if (words[0] == "pack" || words[0] == "pack2") && words.len() == 1 {
+    if (words[0] == "pack" || words[0] == "pack2" || words[0] == "pack3") && words.len() == 1 {
         let mut catalog = inodes::empty();
         if words[0] == "pack2" {
             catalog.widen();
+        } else if words[0] == "pack3" {
+            catalog.version = 3;
+            catalog.bits.resize(inodes::POOL / 8, 0u8);
         }
         let mut store = blocks::open(&[]);
         import::pack(source, &mut catalog, &mut store)?;

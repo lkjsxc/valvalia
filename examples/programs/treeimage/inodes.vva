@@ -2,7 +2,9 @@
 use crate::error::{Error, error};
 
 pub const BLOCK: usize = 256;
-pub const POOL: usize = 320;
+pub const WIDE: usize = 320;
+pub const POOL: usize = 384;
+pub const PER_MAP: usize = BLOCK / 2;
 pub const HOLE: u16 = 65535;
 pub const LIMIT: usize = BLOCK * POOL;
 pub const FILES: usize = 32;
@@ -55,7 +57,7 @@ pub fn empty() -> Catalog {
 }
 
 pub fn limit(version: usize) -> usize {
-    if version == 1 { 32768 } else { LIMIT }
+    if version == 1 { 32768 } else if version == 2 { WIDE * BLOCK } else { LIMIT }
 }
 
 impl Catalog {
@@ -65,7 +67,7 @@ impl Catalog {
 
     pub fn widen(&mut self) {
         self.version = 2;
-        self.bits.resize(POOL / 8, 0u8);
+        self.bits.resize(WIDE / 8, 0u8);
     }
 }
 

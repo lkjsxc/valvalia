@@ -1,7 +1,7 @@
 # Tree Image
 
 Tree Image stores named trees in a shared pool of 256-byte pages. Version 1
-has 128 slots. Version 2 has 8–320. For imports and exclusive exports, use
+has 128 slots. Version 2 has 8–320 and version 3 has 8–384. For imports and exclusive exports, use
 disjoint directories, a stable source and an empty private destination.
 Start in the repository root with
 `VALVALIA_COMPILER` set to a valvalia binary. Run the shell blocks below
@@ -28,7 +28,7 @@ The source grant is a ReadDirectory. The destination is a Directory.
 Use `pack` for v1 or `pack2` for v2. Both read names in ASCII order,
 depth first, allocating one inode per regular file. Empty directories survive.
 The maximum is four components, 32 files, 96 entries including directories,
-and 32,768 bytes per v1 file or 81,920 per v2 file. Each component is 1–63
+and 32,768 bytes per v1 file, 81,920 per v2 file or 98,304 per v3 file. Each component is 1–63
 printable ASCII bytes excluding spaces, slash and the names `.` and `..`. File contents are arbitrary.
 The directory listing primitive materializes each directory before the
 entry cap can be checked. Use small source directories. Import discards host
@@ -436,6 +436,19 @@ contains slot, inode, logical page, reference count and whole-page checksum.
 widths 1 and 2 including a resealed cross-partition alias. Each arm returns
 one bounded table. There is no worker-to-worker traffic or overlap claim.
 
+## Paged maps
+
+`pack3` creates 384 slots and supports files of 98,304 bytes, including
+sparse files in smaller compacted pools. V3 keeps the v2 layout with a
+four-byte MAP3 marker before the capacity word. Each inode's u16 map is
+stored in 256-byte pages of 128 entries, padded with 65535. The count is
+the number of logical entries. Empty maps take no pages. The decoder
+reads one map page at a time into an owned map with at most 384 entries.
+Both readers require canonical padding. The writer checks the full padded
+metadata cost against 131,072 before encoding. V3 compaction preserves
+the version. Older limits, 320-page scrub steps and v2 tar imports remain
+unchanged.
+
 ## Check
 
 Use Python with tarfile extraction filters, Git with the pinned peer object
@@ -443,10 +456,10 @@ and a host with flock. The [driver](check.py) compares decoded records and the e
 with a separate model of paths, file bytes and saved roots. It caches freshly
 emitted valvalia IR under `target/treeimage` by compiler, entry path and source digest.
 Ordinary commands have a 90-second test deadline. Writer and peer tests
-allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 18.
+allow 120 seconds. Run one engine at a time. Use `--through N` to stop at any checkpoint from 1 to 19.
 
 ```sh
 for engine in interpreter native; do
-    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 18
+    nice -n 19 ionice -c 3 python3 -B examples/programs/treeimage/check.py "$engine" --through 19
 done
 ```

@@ -1,6 +1,6 @@
 // Strict ustar interchange. All fields and offsets are bytes.
 use crate::error::{Error, error};
-use crate::inodes::{Catalog, Root, LIMIT, ENTRIES};
+use crate::inodes::{Catalog, Root, ENTRIES};
 use crate::blocks::Store;
 use crate::{directory, pages, sparse, ownership, snapshots};
 
@@ -74,7 +74,7 @@ fn member(h: &[u8], at: usize) -> Result<Member, Error> {
         return Err(error("tar-type", at + 156));
     }
     let size = octal(&h[124..136], at + 124)?;
-    if size > LIMIT || (kind != b'0' && size != 0) {
+    if size > crate::inodes::limit(2) || (kind != b'0' && size != 0) {
         return Err(error("tar-size", at + 124));
     }
     let mut name = string(&h[..100], at)?;

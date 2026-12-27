@@ -158,7 +158,7 @@ pub fn run(dest: &mut Directory, word: &str) -> Result<Vec<u8>, Error> {
         return Ok(b"reset\n".to_vec());
     }
     let pages = crate::export::number(word)?;
-    if pages == 0 || pages > crate::inodes::POOL {
+    if pages == 0 || pages > crate::inodes::WIDE {
         return Err(error("scrub-limit", pages));
     }
     let result = step(dest, pages);

@@ -36,15 +36,23 @@ fn root(c: &mut Cursor, version: usize) -> Result<Root, Error> {
         if length > crate::inodes::limit(version) || size > POOL || size != blocks(length) {
             return Err(error("length", offset + 4));
         }
-        let raw = c.vector(size * version)?;
         let mut map = Vec::new();
-        if version == 1 {
-            for b in raw {
-                map.push(if b == 255 { HOLE } else { b as u16 });
-            }
-        } else {
-            for j in 0..size {
-                map.push(u16::from_le_bytes([raw[2*j], raw[2*j+1]]));
+        while map.len() < size {
+            let bytes = if version == 3 { BLOCK } else { size * version };
+            let raw = c.vector(bytes)?;
+            if version == 1 {
+                for b in raw {
+                    map.push(if b == 255 { HOLE } else { b as u16 });
+                }
+            } else {
+                for j in 0..bytes / 2 {
+                    let id = u16::from_le_bytes([raw[2*j], raw[2*j+1]]);
+                    if map.len() < size {
+                        map.push(id);
+                    } else if id != HOLE {
+                        return Err(error("map-padding", c.at - bytes + j * 2));
+                    }
+                }
             }
         }
         files.push(Inode { id, length, links, map, offset });
@@ -59,7 +67,8 @@ pub fn prefix(bytes: &[u8]) -> Result<Image, Error> {
     }
     let mut head = Cursor { bytes, at: 4 };
     let version = head.word()?;
-    if version != 1 && version != 2 {
+    if version != 1 && version != 2 &&
+        (version != 3 || bytes.len() < HEADER + 4 || &bytes[HEADER..HEADER+4] != b"MAP3") {
         return Err(error("version", 4));
     }
     let generation = head.word()?;
@@ -79,8 +88,12 @@ pub fn prefix(bytes: &[u8]) -> Result<Image, Error> {
     copy[24..28].fill(0);
     let intact = checksum(&copy) as usize == digest;
     let mut c = Cursor { bytes: &bytes[..data], at: HEADER };
+    if version == 3 {
+        c.word()?;
+    }
+    let max_slots = if version == 3 { POOL } else { crate::inodes::WIDE };
     let slots = if version == 1 { 128 } else { c.word()? };
-    if slots == 0 || slots > POOL || slots % 8 != 0 {
+    if slots == 0 || slots > max_slots || slots % 8 != 0 {
         return Err(error("pool", HEADER));
     }
     let bits = c.vector(slots / 8)?;

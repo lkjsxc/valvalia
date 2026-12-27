@@ -57,7 +57,7 @@ class Root:
 class Model:
     def __init__(self, tree, version=1):
         self.version = version
-        self.capacity = 128 if version == 1 else 320
+        self.capacity = {1: 128, 2: 320, 3: 384}[version]
         self.next_id = 1
         self.roots = {"live": Root()}
         self.generation = 1
@@ -168,7 +168,9 @@ class Wire:
         assert digest(raw[:24] + bytes(4) + raw[28:self.base]) == meta
         assert digest(raw[self.base:]) == data
         self.at = 32
-        if version == 2:
+        if version == 3:
+            assert self.word() == int.from_bytes(b"MAP3", "little")
+        if version >= 2:
             assert self.word() == model.capacity
         end = self.at + model.capacity // 8
         assert int.from_bytes(raw[self.at:end], "little") == sum(1 << n for n in model.owners())
@@ -212,7 +214,11 @@ class Wire:
                     slots = [HOLE if b == 255 else b for b in raw[self.at:self.at+n]]
                 else:
                     slots = list(struct.unpack_from(f"<{n}H", raw, self.at))
-                self.at += n * version
+                self.at += n * min(version, 2)
+                if version == 3:
+                    unused = (-2*n) % BLOCK
+                    assert raw[self.at:self.at+unused] == b"\xff" * unused
+                    self.at += unused
                 assert slots == root.pages[inode], (slots, root.pages[inode])
                 for j, slot in enumerate(slots):
                     chunk = root.data[inode][256*j:256*j+256].ljust(256, b"\0")
@@ -293,7 +299,7 @@ class Suite:
             else:
                 (src / name).write_bytes(data)
         model = Model(tree, version)
-        dest = self.invoke(src, "pack" if version == 1 else "pack2", b"ok 1\n", True)
+        dest = self.invoke(src, "pack" if version == 1 else f"pack{version}", b"ok 1\n", True)
         Wire((dest / IMAGE).read_bytes(), model)
         return dest, model
 
@@ -896,7 +902,7 @@ fn pause(dest: &mut Directory, name: &str) {
 
     def compact(self, src, model, capacity, labels):
         target = deepcopy(model)
-        target.version, target.capacity = 2, capacity
+        target.version, target.capacity = max(model.version, 2), capacity
         target.generation += 1
         target.live.generation = target.generation
         target.roots = {label: target.roots[label] for label in ["live", *labels]}
@@ -1307,10 +1313,38 @@ fn pause(dest: &mut Directory, name: &str) {
         self.completed = 18
 
 
+    def stage19(self):
+        sparse, initial = self.pack({"a": b"a"}, 3)
+        sparse, model = self.edit(sparse, initial, "write a 81920 42", "truncate a 98303",
+                                  "snapshot first", "write a 98303 43")
+        self.verify_roots(sparse, model)
+        self.invoke(sparse, "edit\ntruncate a 98305", b"error range 98305 2\n")
+        self.invoke(sparse, "scan", b"scan 2 2 2 2 5 3\n")
+        small, short = self.compact(sparse, model, 8, ["first"])
+        self.verify_roots(small, short)
+        self.invoke(sparse, "compact 385", b"error capacity 385 0\n")
+        self.invoke(sparse, "compact 383", b"error capacity 383 0\n")
+        # Each individual file fits v2. Together they require 383 pages.
+        base, state = self.pack({"a": bytes(320*256), "b": bytes(63*256)}, 3)
+        wire = Wire((base / IMAGE).read_bytes(), state)
+        pad = wire.inodes["live", 2] + 16 + 63*2
+        for at, value, reason in [(pad, b"\xff\0", f"map-padding {pad}"),
+                                  (36, 392, "pool 32"), (12, 131073, "size 12")]:
+            bad = self.damage(wire, at, value)
+            for op in ("check", "scan"):
+                self.invoke(bad, op, f"error {reason} 0\n".encode())
+        full, total = self.edit(base, state, "write b 16128 ff")
+        assert len(total.owners()) == 384
+        self.invoke(full, "edit\ncreate c\nwrite c 0 aa", b"error space 384 3\n")
+        self.invoke(full, "get b 16128 1", b"\xff")
+        self.invoke(full, "scan", b"scan 2 1 2 2 384 384\n")
+        self.completed = 19
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("engine", choices=["interpreter", "native"])
-    parser.add_argument("--through", type=int, choices=range(1, 19), required=True)
+    parser.add_argument("--through", type=int, choices=range(1, 20), required=True)
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as work:

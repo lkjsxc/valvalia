@@ -66,12 +66,43 @@ fn root_record(out: &mut Draft, root: &Root, version: usize) {
                 out.put(Le(slot));
             }
         }
+        if version == 3 {
+            for _ in f.map.len()..padded(f.map.len()) {
+                out.put(Le(HOLE));
+            }
+        }
     }
+}
+
+fn padded(count: usize) -> usize {
+    let per = crate::inodes::PER_MAP;
+    (count + per - 1) / per * per
+}
+
+// Catalog tables and component lengths are bounded independently. Check
+// the cost of complete map pages before allocating the serialized image.
+fn metadata_size(catalog: &Catalog) -> usize {
+    let mut size = catalog.bits.len() + 4 * (catalog.version - 1);
+    for root in &catalog.roots {
+        size += 16 + root.label.len();
+        for entry in &root.entries {
+            size += 12 + entry.name.len();
+        }
+        for file in &root.files {
+            size += 16 + if catalog.version == 3 {
+                padded(file.map.len()) * 2
+            } else { file.map.len() * catalog.version };
+        }
+    }
+    size
 }
 
 fn metadata(out: &mut Draft, size: Hole<Le<u32>>, catalog: &Catalog) {
     let start = out.len();
-    if catalog.version == 2 {
+    if catalog.version == 3 {
+        out.write(b"MAP3");
+    }
+    if catalog.version >= 2 {
         word(out, catalog.slots());
     }
     out.write(&catalog.bits);
@@ -86,6 +117,9 @@ fn metadata(out: &mut Draft, size: Hole<Le<u32>>, catalog: &Catalog) {
 // The payload includes the zero-filled unallocated slots.
 #[authority()]
 pub fn encode(catalog: &Catalog, store: &Store) -> Result<Vec<u8>, Error> {
+    if metadata_size(catalog) > metadata_limit(catalog.version) {
+        return Err(crate::error::error("size", 12));
+    }
     let owners = ownership::collect(catalog)?;
     let mut pool = Vec::with_capacity(catalog.slots() * BLOCK);
     for i in 0..catalog.slots() {

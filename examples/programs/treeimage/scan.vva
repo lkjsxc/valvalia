@@ -33,7 +33,8 @@ fn header(bytes: &[u8]) -> Result<Header, Error> {
         return Err(error("magic", 0));
     }
     let version = c.word()?;
-    if version != 1 && version != 2 {
+    if version != 1 && version != 2 &&
+        (version != 3 || bytes.len() < HEADER + 4 || &bytes[HEADER..HEADER+4] != b"MAP3") {
         return Err(error("version", 4));
     }
     let generation = c.word()?;
@@ -55,8 +56,12 @@ fn header(bytes: &[u8]) -> Result<Header, Error> {
     }
     let metadata = c.word()?;
     let data = c.word()?;
+    if version == 3 {
+        c.word()?;
+    }
+    let max_slots = if version == 3 { POOL } else { crate::inodes::WIDE };
     let slots = if version == 1 { 128 } else { c.word()? };
-    if slots == 0 || slots > POOL || slots % 8 != 0 {
+    if slots == 0 || slots > max_slots || slots % 8 != 0 {
         return Err(error("pool", HEADER));
     }
     let bitmap = c.at;
@@ -106,8 +111,17 @@ impl<'a> Walk<'a> {
         writeln!(self.log, "inode {at} {id} {length} {links} {} {}",
                  binding.total, binding.first).unwrap();
         let position = c.at;
-        let width = self.head.version;
-        let raw = c.vector(pages * width)?;
+        let width = self.head.version.min(2);
+        let used = pages * width;
+        let bytes = if self.head.version == 3 {
+            (used + BLOCK - 1) / BLOCK * BLOCK
+        } else { used };
+        let raw = c.vector(bytes)?;
+        for j in used..bytes {
+            if raw[j] != 255 {
+                return Err(error("map-padding", position + j - j % 2));
+            }
+        }
         let mut slots = Vec::new();
         for j in 0..pages {
             let low = raw[j * width] as u16;

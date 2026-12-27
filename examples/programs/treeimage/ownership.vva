@@ -51,7 +51,7 @@ pub fn collect(catalog: &Catalog) -> Result<Owners, Error> {
                     continue;
                 }
                 let p = slot as usize;
-                let at = file.offset + 16 + page * catalog.version;
+                let at = file.offset + 16 + page * catalog.version.min(2);
                 if p >= catalog.slots() {
                     return Err(error("pointer", at));
                 }

@@ -21,7 +21,7 @@ pub fn retained(catalog: &Catalog, labels: &[&str]) -> Result<Catalog, Error> {
     roots[0].generation += 1;
     Ok(Catalog {
         generation: catalog.generation + 1,
-        version: 2,
+        version: catalog.version.max(2),
         next_id: catalog.next_id,
         roots,
         bits: catalog.bits.clone(),
@@ -45,7 +45,8 @@ pub fn encode(catalog: &Catalog, source: &Store, args: &[&str]) -> Result<Vec<u8
         return Err(error("syntax", 0));
     }
     let capacity = crate::export::number(args[0])?;
-    if capacity == 0 || capacity > POOL || capacity % 8 != 0 {
+    let limit = if catalog.version == 3 { POOL } else { crate::inodes::WIDE };
+    if capacity == 0 || capacity > limit || capacity % 8 != 0 {
         return Err(error("capacity", capacity));
     }
     let mut result = retained(catalog, &args[1..])?;

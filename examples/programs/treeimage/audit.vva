@@ -69,7 +69,7 @@ pub fn run(catalog: &Catalog, pool: &[u8], parallel: bool) -> Result<Vec<u8>, Er
     let slots = catalog.slots();
     let split = catalog.roots.len() / 2;
     let roots = &catalog.roots;
-    let width = catalog.version;
+    let width = catalog.version.min(2);
     let records = if parallel {
         let (left, right) = par {
             part(&roots[..split], slots, width),

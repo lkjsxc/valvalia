@@ -83,4 +83,8 @@ test "$(echo scrub 6 | treeimage "$work/src" "$work/packed")" = "complete 3 2 8 
 mkdir "$work/offline"
 test "$( { printf 'offline\n'; cat "$work/packed/tree.img"; } | treeimage "$work/src" "$work/offline")" = "ok 3"
 cmp "$work/packed/tree.img" "$work/offline/tree.img"
+mkdir "$work/larger"
+test "$(echo pack3 | treeimage "$work/src" "$work/larger")" = "ok 1"
+test "$(printf 'update 1\nwrite a 98303 21\n' | treeimage "$work/src" "$work/larger")" = "ok 2"
+test "$(echo get a 98303 1 | treeimage "$work/larger" "$work/out")" = "!"
 printf "%s\n" "$work"
