@@ -1,0 +1,12 @@
+// expect: reject E_BORROW
+// witness: {"rustCode":"E0597"}
+// The array is a temporary that only its elements fill.
+fn read<'a>(text: &'a str) -> usize {
+    let local = String::from("local");
+    let part = local.as_str();
+    let rows =
+        &[part];
+    let kept: Vec<&[&'a str; 1]> = vec![rows];
+    kept[0][0].len() + text.len()
+}
+pub fn probe() -> usize { read("oak") }

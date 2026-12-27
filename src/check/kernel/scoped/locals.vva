@@ -66,7 +66,8 @@ fn storage(state: &State, place: &Place, line: usize) -> Result<Vec<Origin>, Dia
 /// A bounded result can reach any matching shared descriptor. Check all
 /// classes that the ordinary read or write can reach. They are insufficient
 /// if a read can cross another stored reference or a write can cross an
-/// exclusive one. Declaring a region still requires exact storage.
+/// exclusive one. A region behind an exclusive reference still requires exact
+/// storage, as it is declared there and not only demanded.
 fn descriptor_storage(
     state: &State, types: &[Type], function: &Function, place: &Place, write: bool, line: usize,
 ) -> Result<Vec<Origin>, Diagnostic> {
@@ -89,6 +90,20 @@ fn record_write(
         }
     }
     Ok(())
+}
+/// The class that holds the loans of this storage. `v[0]` and `v[i]` are one:
+/// every element of a sequence has the regions that its type names once.
+fn node_class(types: &[Type], function: &Function, node: &Origin) -> Origin {
+    match classes::cut_address(types, function, node) {
+        Some(class) => class,
+        None => node.clone(),
+    }
+}
+fn place_class(types: &[Type], function: &Function, place: &Place) -> Place {
+    match class_path(types, function.locals[place.local].ty, &place.projections) {
+        Some(projections) => Place { local: place.local, projections },
+        None => place.clone(),
+    }
 }
 fn holds_view(types: &[Type], function: &Function, local: usize) -> bool {
     is_view(types, function.locals[local].ty)
@@ -278,14 +293,20 @@ impl Observation {
         projections.extend_from_slice(&node.projections);
         Some(Place { local, projections })
     }
-    fn seed(&mut self, state: &State, annotation: &Annotation) -> Result<(), Diagnostic> {
+    fn seed(
+        &mut self, state: &State, types: &[Type], function: &Function, annotation: &Annotation,
+    ) -> Result<(), Diagnostic> {
         self.views.demand(
             annotation.place.clone(),
             annotation.region.clone(),
             annotation.created,
         );
         if annotation.invariant { self.views.fix(annotation.place.clone(), annotation.region.clone()); }
-        let nodes = match storage(state, &annotation.place, annotation.created.0) {
+        // A demand on every view that can be the declared one only restricts.
+        let line = annotation.created.0;
+        let found = if annotation.invariant { storage(state, &annotation.place, line) }
+            else { descriptor_storage(state, types, function, &annotation.place, false, line) };
+        let nodes = match found {
             Ok(nodes) => nodes,
             Err(problem) => {
                 // The routes hold the region of a view behind an exclusive one.
@@ -410,7 +431,7 @@ impl Observation {
         let annotations = self.annotations.checkpoints.get(&index).cloned();
         if let Some(annotations) = annotations {
             for annotation in annotations {
-                self.seed(state, &annotation)?;
+                self.seed(state, &program.types, function, &annotation)?;
             }
         }
         let instruction = &function.body[index];
@@ -439,7 +460,7 @@ impl Observation {
                             &requirement.projections,
                         ),
                     };
-                    self.seed(state, &annotation)?;
+                    self.seed(state, types, function, &annotation)?;
                 }
             }
         }
@@ -447,6 +468,8 @@ impl Observation {
             for result in self.results.clone() {
                 self.seed(
                     state,
+                    types,
+                    function,
                     &Annotation {
                         place: Place {
                             local: src,
@@ -499,6 +522,11 @@ impl Observation {
                         line,
                     )?;
                 }
+                Some(*dst)
+            }
+            Op::Array { dst, elements } => {
+                let to = Place { local: *dst, projections: vec![Projection::Each] };
+                for value in elements { self.transfer(state, types, function, &Place::local(*value), &to, line)?; }
                 Some(*dst)
             }
             Op::Call {
@@ -710,7 +738,7 @@ impl Observation {
         }
         Ok(())
     }
-    fn after(&mut self, state: &State) -> Result<(), Diagnostic> {
+    fn after(&mut self, state: &State, types: &[Type], function: &Function) -> Result<(), Diagnostic> {
         let mut roots: BTreeSet<usize> = BTreeSet::new();
         for place in &self.changed {
             roots.insert(place.local);
@@ -720,12 +748,35 @@ impl Observation {
             if let Some(annotations) = annotations {
                 for annotation in annotations {
                     if state.live.at(annotation.place.local) {
-                        self.seed(state, &annotation)?;
+                        self.seed(state, types, function, &annotation)?;
                     }
                 }
             }
         }
         Ok(())
+    }
+    /// Name every node by its class. An annotation can name one element, while
+    /// the loans of all elements have one holder.
+    fn class_nodes(&mut self, types: &[Type], function: &Function) {
+        for (node, regions) in std::mem::take(&mut self.demands) {
+            let known = get_or_default(&mut self.demands, node_class(types, function, &node));
+            for (region, site) in regions { get_or_insert(known, region, site); }
+        }
+        for (node, regions) in std::mem::take(&mut self.declared) {
+            let known = get_or_default(&mut self.declared, node_class(types, function, &node));
+            for region in regions { known.insert(region); }
+        }
+        for (node, regions) in std::mem::take(&mut self.invariant) {
+            let known = get_or_default(&mut self.invariant, node_class(types, function, &node));
+            for region in regions { known.insert(region); }
+        }
+        for (node, sources) in std::mem::take(&mut self.edges) {
+            let known = get_or_default(&mut self.edges, node_class(types, function, &node));
+            for source in sources { known.insert(node_class(types, function, &source)); }
+        }
+        for (node, line) in std::mem::take(&mut self.blocked) {
+            self.blocked.insert(node_class(types, function, &node), line);
+        }
     }
     pub(in super::super) fn finish(
         mut self,
@@ -734,6 +785,7 @@ impl Observation {
         function: &Function,
     ) -> Result<Requirements, Diagnostic> {
         std::mem::take(&mut self.views).check(scope, types, function, false)?;
+        self.class_nodes(types, function);
         let mut pending: Vec<(Origin, Region, (usize, usize))> = Vec::new();
         for (node, regions) in &self.demands {
             for (region, site) in regions {
@@ -824,8 +876,9 @@ fn parameter_place(function: &Function, types: &[Type], node: &Origin) -> Option
             }
             projections.extend_from_slice(&node.projections);
             let place = Place { local, projections };
+            // The view may lie in a class, which no instruction names as a place.
             if matches!(
-                types[place_type(types, function, &place)?].kind,
+                types[classes::place_type(types, function, &place)?].kind,
                 TypeKind::Ref { .. }
             ) {
                 Some(place)
@@ -841,6 +894,8 @@ struct RetentionContext<'a> {
     inputs: &'a InputRegions,
     instruction: usize,
     entry: bool,
+    // The regions that a recursive type puts into the class of this input.
+    mixed: Option<&'a BTreeSet<Region>>,
 }
 
 impl Requirements {
@@ -918,7 +973,9 @@ impl Requirements {
         }
         let mut retained = Retained::default();
         for requirement in requirements {
-            if !loan.sources.iter().all(|source| {
+            let mixed = context.mixed.is_some_and(|regions|
+                regions.iter().any(|region| context.scope.outlives(region, &requirement.region)));
+            if !mixed && !loan.sources.iter().all(|source| {
                 context
                     .inputs
                     .proves(source, &requirement.region, context.scope)
@@ -982,6 +1039,10 @@ impl Requirements {
                     continue;
                 };
                 let value = carried_provenance(state, types, function, &place, &place, 1)?;
+                // A type that returns to itself with its lifetimes exchanged has
+                // one class for all of them. The loans of an input there have no
+                // order, so each region that its type names is one of them.
+                let input = InputLeaf { index: place.local, projections: place_class(types, function, &place).projections };
                 for loan in value.loans {
                     let holders = stored_holders(state, &place);
                     self.retain(
@@ -990,6 +1051,7 @@ impl Requirements {
                             inputs,
                             instruction: 0,
                             entry: true,
+                            mixed: scope.mixed.get(&input),
                         },
                         state,
                         loan,
@@ -1006,17 +1068,21 @@ impl Requirements {
         scope: &Scope,
         inputs: &InputRegions,
         state: &mut State,
+        types: &[Type],
+        function: &Function,
         changed: &[Place],
         index: usize,
     ) -> Result<(), Diagnostic> {
         let mut loans: BTreeMap<Place, Loan> = BTreeMap::new();
         for place in changed {
+            let place = place_class(types, function, place);
             let Some(paths) = self.values.get(&Root::Local(place.local)) else {
                 continue;
             };
             for holder in state.loans.for_holder(place.local) {
                 let loan = state.loans.get(&holder).unwrap();
-                if within(&loan.holder, place) && paths.contains_key(&loan.holder.projections) {
+                let class = place_class(types, function, &loan.holder);
+                if within(&class, &place) && paths.contains_key(&class.projections) {
                     loans.insert(loan.holder.clone(), loan.clone());
                 }
             }
@@ -1026,7 +1092,7 @@ impl Requirements {
                 .values
                 .get(&Root::Local(holder.local))
                 .expect("declared local requirements")
-                .get(&holder.projections)
+                .get(&place_class(types, function, &holder).projections)
                 .expect("declared projection requirements");
             self.retain(
                 &RetentionContext {
@@ -1034,6 +1100,7 @@ impl Requirements {
                     inputs,
                     instruction: index,
                     entry: false,
+                    mixed: None,
                 },
                 state,
                 loan,
@@ -1096,6 +1163,7 @@ impl LocalPass<'_> {
                     | Op::Borrow { dst, .. }
                     | Op::SliceBorrow { dst, .. }
                     | Op::ViewRange { dst, .. }
+                    | Op::Array { dst, .. }
                     | Op::Struct { dst, .. }
                     | Op::Variant { dst, .. }
                     | Op::Call { dst, .. }
@@ -1133,14 +1201,16 @@ impl LocalPass<'_> {
         scope: Option<&Scope>,
         inputs: &InputRegions,
         state: &mut State,
+        types: &[Type],
+        function: &Function,
         index: usize,
     ) -> Result<(), Diagnostic> {
         match self {
-            Self::Observe(observation) => observation.after(state),
+            Self::Observe(observation) => observation.after(state, types, function),
             Self::Verify {
                 requirements,
                 changed,
-            } => requirements.after(scope.unwrap(), inputs, state, changed, index),
+            } => requirements.after(scope.unwrap(), inputs, state, types, function, changed, index),
         }
     }
 }
