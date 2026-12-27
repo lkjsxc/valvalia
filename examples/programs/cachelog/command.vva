@@ -18,6 +18,7 @@ pub enum Command<'a> {
     Import,
     Status,
     Changes(u64),
+    Pull(u64, u64),
     Invalid,
 }
 
@@ -37,6 +38,18 @@ fn validate<'a>(parts: &[&'a [u8]]) -> Command<'a> {
             "CHECKPOINT" => Command::Checkpoint,
             "IMPORT" => Command::Import,
             "STATUS" => Command::Status,
+            _ => Command::Invalid,
+        };
+    }
+    if parts.len() == 3 && name == "PULL1" {
+        if parts[1].len() != 8 || parts[2].len() != 8 {
+            return Command::Invalid;
+        }
+        let mut key_at = 0usize;
+        let mut id_at = 0usize;
+        return match (crate::binary::wide(parts[1], &mut key_at),
+                      crate::binary::wide(parts[2], &mut id_at)) {
+            (Ok(stream), Ok(id)) => Command::Pull(stream, id),
             _ => Command::Invalid,
         };
     }
@@ -61,11 +74,11 @@ fn validate<'a>(parts: &[&'a [u8]]) -> Command<'a> {
     Command::Write(Change { kind, key, value: b"" })
 }
 
-pub trait Visitor {
-    fn visit(&mut self, command: Command, out: &mut Vec<u8>) -> bool;
+pub trait Visitor<'a> {
+    fn visit(&mut self, command: Command<'a>, out: &mut Vec<u8>) -> bool;
 }
 
-pub fn dispatch<V: Visitor>(batch: &Batch, visitor: &mut V, out: &mut Vec<u8>) -> bool {
+pub fn dispatch<'a, V: Visitor<'a>>(batch: &Batch<'a>, visitor: &mut V, out: &mut Vec<u8>) -> bool {
     for command in batch.requests.iter().map(|parts| validate(parts)) {
         if visitor.visit(command, out) { return true; }
     }

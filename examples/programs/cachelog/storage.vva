@@ -12,6 +12,7 @@ pub struct Storage {
     pub base: u64,
     pub snapshot: Vec<u8>,
     pub stream: u64,
+    pub replica: bool,
     pub end: usize,
     pub uncertain: bool,
 }
@@ -30,22 +31,18 @@ pub fn read(file: &mut File, limit: usize) -> Result<Vec<u8>, Failure> {
 }
 
 impl Storage {
-    pub fn open(mut root: Directory) -> Result<Storage, Failure> {
+    pub fn open(root: Directory) -> Result<Storage, Failure> {
+        Storage::attach(root, false)
+    }
+
+    pub fn attach(mut root: Directory, replica: bool) -> Result<Storage, Failure> {
         let mut lock = io(root.open_append("lock"), "lock-open", 0)?;
         io(lock.lock_exclusive(), "lock", 0)?;
-        let stream = match crate::files::load(&mut root, "stream", 8)? {
-            Some(bytes) => {
-                let mut at = 0usize;
-                let id = crate::binary::wide(&bytes, &mut at)?;
-                if id == 0 { return Err(invalid("stream", 0)); }
-                id
-            }
-            None => 0,
-        };
+        let stream = crate::identity::configure(&mut root, replica)?;
         let log = io(root.open_append("tail"), "tail-open", 0)?;
         io(root.sync(), "directory-sync", 0)?;
         Ok(Storage {
-            stream, base: 0, snapshot: Vec::new(),
+            stream, replica, base: 0, snapshot: Vec::new(),
             root, log, lock, records: Vec::new(), last: 0, end: 0, uncertain: false,
         })
     }

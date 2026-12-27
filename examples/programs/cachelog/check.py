@@ -1,6 +1,7 @@
 """Independent wire and storage oracles for Cache Log. Run from the repo root."""
 import argparse
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import select
@@ -121,7 +122,7 @@ class Suite:
     def fresh(self):
         return Path(tempfile.mkdtemp(dir=self.work))
 
-    def variant(self, name, module, before, after):
+    def variant(self, name, module, before, after, entry="main.vva"):
         directory = self.work / name
         directory.mkdir()
         for path in HERE.glob("*.vva"):
@@ -130,20 +131,27 @@ class Suite:
         text = path.read_text()
         same(text.count(before), 1)
         path.write_text(text.replace(before, after))
-        return self.emit(directory / "main.vva", name)
+        return self.emit(directory / entry, name)
 
-    def service_command(self, root, ir=None):
-        return self.command(ir or self.writer) + [
+    def service_command(self, root, ir=None, peer=None):
+        cmd = self.command(ir or self.writer) + [
             "--grant", "listener=127.0.0.1:0", "--grant", "clock", "--grant", "ready",
             "--grant", "out", "--grant", f"store={root}"]
 
-    def refused(self, root, reason):
-        line = run(*self.service_command(root))
+        if peer is not None:
+            cmd.extend(["--grant", f"peer=127.0.0.1:{peer}"])
+        return cmd
+
+    def follow(self, root, port, ir=None):
+        return self.server(root, ir or self.follower, port)
+
+    def refused(self, root, reason, ir=None, peer=None):
+        line = run(*self.service_command(root, ir, peer))
         same(line.split()[:2], [b"REFUSED", reason.encode()])
 
     @contextlib.contextmanager
-    def server(self, root, ir=None):
-        cmd = self.service_command(root, ir)
+    def server(self, root, ir=None, peer=None):
+        cmd = self.service_command(root, ir, peer)
         with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
             try:
                 if not select.select([proc.stdout], [], [], TIMEOUT)[0]:
@@ -444,7 +452,207 @@ def checkpoints(suite):
     suite.passed("atomic CCM import, order, missing, empty, raw bytes, pinned recapture")
 
 
-STAGES = [local, durable, checkpoints]
+STREAM = 0x1234_5678_90AB_CDEF
+
+
+def u64(value):
+    return struct.pack(">Q", value)
+
+
+def replicated(suite):
+    root = suite.fresh()
+    (root / "stream").write_bytes(u64(STREAM))
+    return root
+
+
+def envelope(through, records=(), image=b"", stream=STREAM, version=1):
+    header = b"CLP" + bytes([version]) + struct.pack(
+        ">QQII", stream, through, len(image), len(records))
+    return seal(header + image + b"".join(records))
+
+
+def replica_bytes(rows, cursor, recent):
+    image = snapshot(rows, cursor, STREAM)
+    return seal(b"CLF\x01" + struct.pack(">IB", len(image), len(recent))
+                + image + b"".join(recent))
+
+
+def follower_reads(c, cursor, rows):
+    status(c, cursor, cursor)
+    inspect_rows(c, rows)
+    for args in [(b"SET", b"n", b"1"), (b"INCR", b"n"), (b"DEL", b"n"),
+                 (b"CHECKPOINT",), (b"IMPORT",), (b"PULL1", u64(STREAM), u64(0))]:
+        c.ask(b"-ERR readonly\r\n", *args)
+    inspect_rows(c, rows)
+    status(c, cursor, cursor)
+
+
+def live(suite):
+    leader = replicated(suite)
+    follower = replicated(suite)
+    first = frame(1, 1, b"n", b"7")
+    second = frame(2, 3, b"n")
+    third = frame(3, 1, b"e", b"")
+    fourth = frame(4, 2, b"n")
+    binary = b"\x00\r\n\xff" * 1024
+    fifth = frame(5, 1, b"z", binary)
+    states = parse_log(first + second + third + fourth + fifth)
+    with suite.server(leader) as port, client(port) as writer:
+        writer.ask(OK, b"SET", b"n", b"7")
+        writer.ask(b":8\r\n", b"INCR", b"n")
+        writer.ask(bulk(envelope(2, [first, second])), b"PULL1", u64(STREAM), u64(0))
+        writer.ask(b"-ERR stream\r\n", b"PULL1", u64(1), u64(0))
+        writer.ask(b"-ERR cursor\r\n", b"PULL1", u64(STREAM), u64(3))
+        with suite.follow(follower, port) as replica_port, client(replica_port) as c:
+            follower_reads(c, 2, states[2])
+            writer.ask(OK, b"SET", b"e", b"")
+            c.get(b"e", None)
+        same((follower / "replica").read_bytes(),
+             replica_bytes(states[2], 2, [first, second]))
+        with suite.follow(follower, port) as replica_port, client(replica_port) as c:
+            follower_reads(c, 3, states[3])
+        same((follower / "replica").read_bytes(),
+             replica_bytes(states[3], 3, [first, second, third]))
+        writer.ask(b":1\r\n", b"DEL", b"n")
+        writer.ask(OK, b"CHECKPOINT")
+        writer.ask(OK, b"SET", b"z", binary)
+        image = snapshot(states[4], 4, STREAM)
+        writer.ask(bulk(envelope(5, [fifth], image)), b"PULL1", u64(STREAM), u64(3))
+        writer.ask(bulk(envelope(5, [fifth])), b"PULL1", u64(STREAM), u64(4))
+    # The listener address changes. Reconnect by stream and the persisted ID.
+    with suite.server(leader) as port:
+        for _ in range(2):
+            with suite.follow(follower, port) as replica_port, client(replica_port) as c:
+                follower_reads(c, 5, {**states[5], b"n": None})
+            same((follower / "replica").read_bytes(), replica_bytes(states[5], 5, [fifth]))
+        suite.refused(follower, "identity")
+        (follower / "stream").write_bytes(u64(22))
+        suite.refused(follower, "identity", suite.follower, port)
+        (follower / "stream").write_bytes(u64(STREAM))
+        (follower / "replica").write_bytes(b"CLF\x01" + bytes(24))
+        suite.refused(follower, "replica-checksum", suite.follower, port)
+    suite.passed("live finite pulls, read-only restart, compaction, reconnect and root binding")
+
+
+def answer(listener, cursor, reply):
+    with listener.accept()[0] as sock:
+        sock.settimeout(TIMEOUT)
+        with sock.makefile("rb") as stream:
+            same(stream.readline(16), b"*3\r\n")
+            same([read_resp(stream) for _ in range(3)],
+                 [bulk(b"PULL1"), bulk(u64(STREAM)), bulk(u64(cursor))])
+            # Exercise short header, body and trailer transfers without
+            # assuming that send and receive boundaries coincide.
+            for start, stop in [(0, 1), (1, 4), (4, 13), (13, -1), (-1, None)]:
+                piece = reply[start:stop]
+                if piece:
+                    sock.sendall(piece)
+                    time.sleep(.003)
+
+
+@contextlib.contextmanager
+def scripted(cursor, reply):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(TIMEOUT)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            task = executor.submit(answer, listener, cursor, reply)
+            try:
+                yield listener.getsockname()[1]
+            finally:
+                task.result(timeout=TIMEOUT)
+
+
+def reject_batch(suite, root, cursor, reply, reason):
+    before = (root / "replica").read_bytes()
+    with scripted(cursor, reply) as port:
+        suite.refused(root, reason, suite.follower, port)
+    same((root / "replica").read_bytes(), before)
+
+
+def scripted_cases(suite):
+    root = replicated(suite)
+    first = frame(1, 1, b"n", b"7")
+    second = frame(2, 3, b"n")
+    third = frame(3, 1, b"x", b"ok")
+    fourth = frame(4, 3, b"n")
+    with scripted(0, bulk(envelope(2, [first, second]))) as port:
+        with suite.follow(root, port) as rp, client(rp) as c:
+            follower_reads(c, 2, {b"n": b"8"})
+    original = replica_bytes({b"n": b"8"}, 2, [first, second])
+    same((root / "replica").read_bytes(), original)
+    for reply, reason in [
+        (b"", "short-reply"),
+        (bulk(envelope(3, [third]))[:-8], "short-reply"),
+        (bulk(envelope(4, [fourth])), "gap"),
+        (bulk(envelope(4, [third, frame(5, 3, b"n")])), "gap"),
+        (bulk(envelope(3, [third], stream=1)), "stream"),
+        (bulk(envelope(2, [second], version=2)), "version"),
+        (bulk(envelope(2, [frame(2, 1, b"n", b"8")])), "divergent"),
+        (bulk(envelope(1)), "rollback"),
+        (bulk(envelope(4, [third])), "incomplete"),
+        (bulk(envelope(3, [third[:-1]])), "short-frame"),
+        (bulk(envelope(3, [third + b"!"])), "trailing-frames"),
+        (bulk(envelope(3, image=snapshot({}, 3, 1))), "stream"),
+        (bulk(envelope(3, image=snapshot({}, 2, STREAM))), "snapshot-id"),
+        (bulk(envelope(3, [third])[:-1] + b"\x00\x01"), "envelope-checksum"),
+    ]:
+        reject_batch(suite, root, 2, reply, reason)
+    with scripted(2, bulk(envelope(3, [first, second, third]))) as port:
+        with suite.follow(root, port) as rp, client(rp) as c:
+            follower_reads(c, 3, {b"n": b"8", b"x": b"ok"})
+    same((root / "replica").read_bytes(),
+         replica_bytes({b"n": b"8", b"x": b"ok"}, 3, [first, second, third]))
+    suite.passed("dropped replies, splits, gap, stream, version, divergent duplicates and retry")
+    records = [frame(n, 3, b"n") for n in range(4, 39)]
+    with scripted(3, bulk(envelope(38, records))) as port:
+        with suite.follow(root, port) as rp, client(rp) as c:
+            follower_reads(c, 38, {b"n": b"43", b"x": b"ok"})
+    same((root / "replica").read_bytes(),
+         replica_bytes({b"n": b"43", b"x": b"ok"}, 38, records[-32:]))
+    reject_batch(suite, root, 38, bulk(envelope(38, [frame(7, 2, b"x")])), "divergent")
+    suite.passed("retained window and oldest retained duplicate")
+
+
+def duplicate_fixture(suite, ir):
+    root = replicated(suite)
+    first = frame(1, 1, b"n", b"7")
+    second = frame(2, 3, b"n")
+    with scripted(0, bulk(envelope(2, [first, second]))) as port:
+        with suite.follow(root, port, ir) as rp, client(rp) as c:
+            follower_reads(c, 2, {b"n": b"8"})
+    with scripted(2, bulk(envelope(2, [second]))) as port:
+        with suite.follow(root, port, ir) as rp, client(rp) as c:
+            status(c, 2, 2)
+            c.send(b"GET", b"n")
+            actual = read_resp(c.reader)
+    same(actual, bulk(b"8"))
+    with scripted(2, bulk(envelope(2))) as port:
+        with suite.follow(root, port, ir) as rp, client(rp) as c:
+            follower_reads(c, 2, {b"n": b"8"})
+    same((root / "replica").read_bytes(), replica_bytes({b"n": b"8"}, 2, [first, second]))
+
+
+def catchup(suite):
+    suite.follower = suite.emit(HERE / "follower.vva", "follower")
+    live(suite)
+    scripted_cases(suite)
+    duplicate_fixture(suite, suite.follower)
+    suite.passed("duplicate ID 2 keeps n=8 at cursor 2, including reopen")
+    mutant = suite.variant("reapply", "catchup.vva",
+                           "// Duplicate IDs leave both the state and cursor untouched.",
+                           "apply_change(state, &frame, at)?;", entry="follower.vva")
+    try:
+        duplicate_fixture(suite, mutant)
+    except AssertionError as error:
+        same(str(error), f"expected {bulk(b'8')!r}, got {bulk(b'9')!r}")
+        suite.passed(f"mutant at cursor 2 rejected for {error}")
+    else:
+        raise AssertionError("duplicate mutant survived")
+
+
+STAGES = [local, durable, checkpoints, catchup]
 
 
 def main():

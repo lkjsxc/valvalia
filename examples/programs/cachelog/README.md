@@ -6,8 +6,8 @@ The [checks](check.py) need Python 3, Git, tar, and Cache Carry at
 client and its license under a temporary directory in target.
 
 ```sh
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 3
-nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 3
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py interpreter --through 4
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/check.py native --through 4
 mkdir -p target
 root=$(mktemp -d target/cachelog.XXXXXXXX)
 nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
@@ -83,3 +83,90 @@ after the original key and value slices have been released and overwritten.
   permits zero. The file must end exactly and fit in 133,253 bytes.
   A later IMPORT refuses an occupied instance. The pinned client can also
   restore named keys over RESP.
+
+## Pull replication
+
+For a complete disposable run including the pinned client, two writer
+lifetimes and two follower lifetimes, use the [demo](demo.py).
+
+```sh
+nice -n 19 ionice -c 3 python3 -B examples/programs/cachelog/demo.py native
+```
+
+To keep two roots, choose a fresh nonzero eight-byte stream ID once, before
+opening either directory. The local-only writer above defaults to stream zero
+and rejects pulls. The example uses Python to provision two private roots.
+Keep the same roots and stream for later restarts.
+
+```sh
+mkdir -p target
+pair=$(mktemp -d target/cachelog-pair.XXXXXXXX)
+mkdir "$pair/leader" "$pair/follower"
+python3 - "$pair" <<'PY'
+from pathlib import Path
+import secrets, sys
+stream = (secrets.randbelow(2**64 - 1) + 1).to_bytes(8, "big")
+for role in ("leader", "follower"):
+    (Path(sys.argv[1]) / role / "stream").write_bytes(stream)
+PY
+echo "$pair"
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/main.vva \
+  --engine native --grant listener=127.0.0.1:0 --grant clock --grant ready \
+  --grant out --grant "store=$pair/leader"
+```
+
+In another shell at the repository root, set `pair` to the printed directory
+and `PORT` to the announced writer port. Start the [follower](follower.vva).
+It alone has a Connector grant. Relaunch after STOP to pull again, setting
+PORT to the current leader port if the leader restarted.
+
+```sh
+nice -n 19 ionice -c 3 "$VALVALIA_COMPILER" run examples/programs/cachelog/follower.vva \
+  --engine native --grant listener=127.0.0.1:0 --grant clock --grant ready \
+  --grant out --grant "store=$pair/follower" --grant "peer=127.0.0.1:$PORT"
+```
+
+The [exchange](transfer.vva) has one 15-second deadline from connect through
+the last reply byte. The follower makes one request, publishes a validated
+candidate and announces its own port. GET, STATUS and STOP work there. All
+client mutations return `-ERR readonly`. STATUS treats the follower's latest
+publication as a checkpoint. A failed pull refuses startup. A retry starts
+from the last published file. A directory sync error after rename can leave
+the new file visible. The role and stream are fixed by `identity` at first
+open. The operator must keep one writer per unique stream and keep the
+files together. No election, automatic failover, expiry, pub/sub or Redis
+replication compatibility.
+
+### Wire and follower file
+
+[Protocol](replication.vva) integers are big-endian. PULL1 is a RESP array
+of three bulk strings containing the command, u64 stream and u64 last ID.
+A cursor above the writer's last ID or the wrong stream returns an error.
+Success is one bulk string, at most 1,203,897 bytes, with these fields.
+
+| Bytes | Field |
+| --- | --- |
+| 4 | `43 4c 50 01` |
+| 8 each | stream, final ID |
+| 4 each | snapshot byte count, journal frame count |
+| variable | snapshot when the cursor predates the checkpoint |
+| variable | contiguous frames after the cursor or included snapshot |
+| 4 | FNV-1a-32 over the preceding reply payload |
+
+The [candidate](catchup.vva) must end at the advertised ID. A full snapshot
+must advance the cursor. An incremental response can redeliver a contiguous
+prefix. Already committed IDs are skipped, and divergent bytes for a retained
+ID refuse the batch. [Follower storage](replica.vva) retains up to the last
+32 applied frames since the latest full snapshot. Older duplicates have no
+byte comparison. The `replica` file stores `43 4c 46 01`, u32 snapshot size,
+u8 history count, the current snapshot including cursor, recent frames and
+a final FNV-1a-32. It uses the same sync and rename protocol as a checkpoint.
+The file is bounded by 267,110 bytes.
+
+The checks use independent RESP and journal parsers and compare exact snapshot,
+batch and replica bytes. They split replies, drop transfers and reject a bad
+version even on a duplicate. In a scratch follower the duplicate branch
+applies ID 2 again after SET n 7 and INCR n. The unchanged test requires 8
+at cursor 2 and detects 9 with the same cursor. The compiler's obligation
+check only guarantees settlement of the reserved fields. Replay needs its
+own sequence and state checks.

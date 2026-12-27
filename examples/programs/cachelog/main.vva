@@ -9,6 +9,8 @@ mod checkpoint;
 mod manifest;
 mod files;
 mod inspect;
+mod identity;
+mod replication;
 mod source;
 mod resp;
 mod command;

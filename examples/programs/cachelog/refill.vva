@@ -3,6 +3,8 @@ mod checkpoint;
 mod manifest;
 mod files;
 mod inspect;
+mod identity;
+mod replication;
 mod source;
 mod failure;
 mod binary;
@@ -23,8 +25,8 @@ struct Capture {
     record: Option<Record>,
 }
 
-impl Visitor for Capture {
-    fn visit(&mut self, command: Command, out: &mut Vec<u8>) -> bool {
+impl<'a> Visitor<'a> for Capture {
+    fn visit(&mut self, command: Command<'a>, out: &mut Vec<u8>) -> bool {
         match command {
             Command::Write(change) => {
                 if self.record.is_none() {
