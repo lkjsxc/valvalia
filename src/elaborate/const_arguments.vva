@@ -363,6 +363,7 @@ impl Compiler<'_> {
         }
         let mut c = Compiler::new_with_capture(self.source, false)?;
         c.evaluating = self.evaluating.clone();
+        c.discriminants = self.discriminants.clone();
         c.evaluating.push(index);
         let mut sub = BTreeMap::new();
         let declaration = &self.source.functions[index];
@@ -749,6 +750,15 @@ impl Compiler<'_> {
     }
 }
 
+// The source enum and variant indices survive clones of the const arena.
+// The synthetic entry function index changes on each nested evaluation.
+#[derive(Clone)]
+pub(super) struct DiscriminantFrame {
+    pub(super) owner: usize,
+    first: usize,
+    values: Vec<(u64, u64)>,
+}
+
 // Numeric discriminants are a property of the declaration. IR tags stay dense
 // variant indices so matches, field projections and layouts are unchanged.
 impl Compiler<'_> {
@@ -760,6 +770,13 @@ impl Compiler<'_> {
         let a::Item::Enum(index) = self.source.declarations[declaration].item else {
             return Err(err(span, "E_TYPE", "expected an enum"));
         };
+        self.enum_numbers(index, None)
+    }
+
+    // A cast of a known sibling depends only on its nearest explicit
+    // predecessor and the following implicit increments. The outer walk
+    // still checks every variant for overflow and duplicate numbers.
+    pub(super) fn enum_numbers(&self, index: usize, selected: Option<usize>) -> Result<(usize, Vec<(u64, u64)>)> {
         let definition = &self.source.enums[index];
         let mut repr = *self.type_names.get(&"isize".to_string()).unwrap();
         for attribute in &definition.attrs {
@@ -775,14 +792,32 @@ impl Compiler<'_> {
         let maximum = if magnitude_bits == 128 { (!0u64, !0u64) } else if magnitude_bits >= 64 {
             ((1u64 << (magnitude_bits - 64)) - 1, !0u64)
         } else { (0u64, (1u64 << magnitude_bits) - 1) };
+        let mut first = 0usize;
+        let mut end = definition.variants.len();
+        if let Some(tag) = selected {
+            for frame in &self.discriminants {
+                if frame.owner == index && tag >= frame.first && tag - frame.first < frame.values.len() {
+                    return Ok((repr, vec![frame.values[tag - frame.first]]));
+                }
+            }
+            first = tag;
+            while first > 0 && definition.variants[first].discriminant.is_none() { first -= 1; }
+            end = tag + 1;
+        }
         let mut previous = (0u64, 0u64);
-        let mut values = Vec::new();
+        let mut frame = DiscriminantFrame { owner: index, first, values: Vec::new() };
         let mut seen: std::collections::BTreeSet<(u64, u64)> = std::collections::BTreeSet::new();
         let explicit = definition.variants.iter().any(|v| v.discriminant.is_some());
-        for variant in &definition.variants {
+        for tag in first..end {
+            let variant = &definition.variants[tag];
             let value = if let Some(id) = variant.discriminant {
-                self.discriminant_expression(id, repr, &definition.module)?
-            } else if values.is_empty() {
+                for active in &self.discriminants {
+                    if active.owner == index && tag == active.first + active.values.len() {
+                        return Err(err(variant.span, "E_CONST_EVAL", "cycle in enum discriminants"));
+                    }
+                }
+                self.discriminant_expression(id, repr, &frame)?
+            } else if frame.values.is_empty() {
                 (0u64, 0u64)
             } else if previous == maximum {
                 return Err(err(variant.span, "E_CONST_EVAL", "enum discriminant exceeds its representation"));
@@ -793,13 +828,13 @@ impl Compiler<'_> {
             if explicit && !seen.insert(value) {
                 return Err(err(variant.span, "E_CONST_EVAL", "duplicate enum discriminant"));
             }
-            values.push(value);
+            frame.values.push(value);
             previous = value;
         }
-        Ok((repr, values))
+        Ok((repr, frame.values))
     }
 
-    fn discriminant_expression(&self, id: a::ExprId, repr: usize, module: &str) -> Result<(u64, u64)> {
+    fn discriminant_expression(&self, id: a::ExprId, repr: usize, frame: &DiscriminantFrame) -> Result<(u64, u64)> {
         let node = &self.source.exprs[id];
         let (operand, negative) = match &node.kind {
             a::Expr::Unary { op, value } if op == "-" => (*value, true),
@@ -821,10 +856,13 @@ impl Compiler<'_> {
             higher_ranked: None, lending_input: None, trait_region: None });
         let index = program.functions.len();
         expression_entry(&mut program, index, a::Constant { name: "$discriminant".to_string(),
-            ty, value: id, module: module.to_string(), owner: None, image_storage: false,
+            ty, value: id, module: self.source.enums[frame.owner].module.clone(),
+            owner: None, image_storage: false,
             public: a::Visibility::Private, span: node.span });
         let mut compiler = Compiler::new_with_capture(&program, false)?;
         compiler.evaluating = self.evaluating.clone();
+        compiler.discriminants = self.discriminants.clone();
+        compiler.discriminants.push(frame.clone());
         let mut parts = compiler.interpret(index, &[0usize; 0], node.span, Purpose::Constant)?;
         match parts.pop() {
             Some(crate::interpreter::Scalar::WideInt { low, high, .. }) => Ok((high, low)),

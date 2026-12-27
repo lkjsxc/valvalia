@@ -140,7 +140,11 @@ lowering: [ordinary IR arithmetic and shifts](ir.md#operations) remain checked.
 
 An enum without fields casts to an integer type, `Level::Low as i32`. The number is the
 declared one, with `repr` as its type or isize, then converted like any other integer
-([case](../tests/conformance/enum_casts/written_numbers.vva)). An enum with a field or with
+([case](../tests/conformance/enum_casts/written_numbers.vva)). A discriminant may cast a
+[sibling variant](../tests/conformance/enum_casts/sibling.vva), including through a
+[named constant](../tests/conformance/enum_casts/constant.vva).
+[A cycle](../tests/conformance/enum_casts/reject_cycle.vva) gives `E_CONST_EVAL`.
+An enum with a field or with
 a Drop implementation has no such cast ([refusal](../tests/conformance/enum_casts/reject_fields.vva)).
 
 Numeric casts between wide and existing integers preserve the source sign when
