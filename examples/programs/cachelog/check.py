@@ -897,6 +897,11 @@ def shared(suite):
     exercise(suite)
 
 
+def watchers(suite):
+    from watchers import watchers as exercise
+    exercise(suite)
+
+
 SAMPLE = {"2.length", "2.unsettled", "6.packet"}
 CASES = [
     "carry pipeline capacity framing",  # 1
@@ -930,6 +935,7 @@ CASES = [
     "inspect stale",  # 29
     "binary",  # 30
     "batches pages",  # 31
+    "closure",  # 32
 ]
 
 
@@ -986,6 +992,7 @@ STAGES = [
     stalled,
     adapters,
     shared,
+    watchers,
 ]
 
 

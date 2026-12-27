@@ -1,36 +1,15 @@
 //! A filter owns its prefixes after the command buffer is released.
 use crate::journal::{self, Action, Record, Slice};
 
-pub struct Filter {
-    matches: Box<dyn Fn(&[u8]) -> bool>,
-}
-
-pub fn prefixes(parts: &[&[u8]]) -> Option<Filter> {
-    if parts.is_empty() || parts.len() > 4 { return None; }
-    let mut selected = Vec::new();
-    for &prefix in parts {
-        if prefix.is_empty() || prefix.len() > 64 { return None; }
-        selected.push(prefix.to_vec());
-    }
-    Some(Filter {
-        matches: Box::new(move |key: &[u8]| {
-            for prefix in &selected {
-                if key.starts_with(prefix) { return true; }
-            }
-            false
-        }),
-    })
-}
-
-impl Filter {
-    pub fn includes(&self, record: &Record) -> Option<bool> {
+impl crate::watcher::Watcher {
+    pub fn includes(&self, stream: u64, record: &Record) -> Option<bool> {
         let source = Slice { data: &record.bytes };
         let frame = journal::decode(&source, 0).ok()??;
         match frame.action {
-            Action::Plain(change) => Some((self.matches)(change.key)),
+            Action::Plain(change) => Some((self.matches)(stream, change.key)),
             Action::Once(request) => {
                 for change in &request.changes {
-                    if (self.matches)(&change.key) { return Some(true); }
+                    if (self.matches)(stream, &change.key) { return Some(true); }
                 }
                 Some(false)
             }

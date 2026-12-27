@@ -598,3 +598,8 @@ history handler on an archive with one evicted view and one live view.
 Both entries use identical [ReceiptSet](receipt_set.vva) bytes.
 Pin stream, filter and paging policy for each set. Different page starts
 can end at the same cursor with different bytes, which this set rejects.
+
+WATCH stores a [returned closure](watcher.vva) over the original stream
+and owned prefixes. A later stream with identical IDs cannot match the old
+predicate. Empty keys remain invalid. Checkpoint 32 exercises both stored
+predicates and real subscriptions including deletion.
