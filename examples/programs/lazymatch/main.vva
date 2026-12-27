@@ -1,3 +1,4 @@
+mod error;
 mod grep;
 mod replace;
 mod matcher;
@@ -11,11 +12,10 @@ mod nfa;
 mod simulation;
 
 fn execute(mode: &[u8], pattern: &[u8], text: &[u8]) -> String {
-    let tree = match parser::parse(pattern) {
-        Ok(tree) => tree,
-        Err(e) => return format!("error {} {}", e.at, e.reason),
+    let program = match error::compile(pattern) {
+        Ok(program) => program,
+        Err(e) => return e.message(),
     };
-    let program = nfa::compile(tree);
     if mode == b"dfa" || mode == b"dfa-long" || mode == b"reuse-dfa" {
         return probe(&program, dfa::Lazy { limit: 8 }, mode, text);
     }
@@ -89,7 +89,7 @@ pub fn main(mut args: Arguments, mut out: Stdout, mut files: ReadDirectory) {
     if argv.is_empty() || argv[0] != b"--table" {
         match grep::command(&argv, &mut files) {
             Ok(bytes) => out.write(&bytes),
-            Err(reason) => out.write(format!("{}\n", reason).as_bytes()),
+            Err(reason) => out.write(format!("{}\n", reason.message()).as_bytes()),
         }
         return;
     }

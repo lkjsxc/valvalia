@@ -54,12 +54,10 @@ def cases(stage):
         for text in texts:
             yield ["bool", pattern, text], str(bool(re.search(pattern.encode(), text.encode()))).lower()
 
-
     if stage >= 2:
         for p, t in SPANS:
             yield ["span", p, t], span(re.search(p, t))
             yield ["long", p, t], span(longest(p, t))
-
 
     if stage >= 3:
         for p, t in SPANS + [
@@ -72,11 +70,9 @@ def cases(stage):
             groups = [m[0], *m.groups()] if m else []
             yield ["groups", p, t], span(m) + "".join("|" + ("~" if x is None else x) for x in groups)
 
-
     if stage >= 4:
         for p, t in SPANS + [("[a-z]+", "a123bcd  xx"), ("a*", "aaba"), ("..", "abcde")]:
             yield ["find", p, t], "".join("|" + m[0] for m in re.finditer(p, t) if m[0])
-
 
     if stage >= 5:
         pairs = [("(a|b)*abbbb", "ababbbb")]
@@ -86,25 +82,31 @@ def cases(stage):
             yield ["dfa-long", p, t], span(longest(p, t))
             yield ["long", p, t], span(longest(p, t))
 
-
     if stage >= 6:
         for p, t in [("a{20}z", "a" * 20 + "z"), ("(a|b)*ab{10}", "abab" + "b"*13)]:
             yield ["flush", p, t], "true " + str(bool(re.search(p, t))).lower()
             for mode in ("dfa-long", "long"):
                 yield [mode, p, t], span(longest(p, t))
 
-
     if stage >= 7:
         for p, t in [("a+", "baaa"), ("(a|b)*abbbb", "ababbbb")]:
             for mode in ("reuse-dfa", "reuse-sim"):
                 yield [mode, p, t], str(bool(re.search(p, "another input"))).lower() + "|" + longest(p, t)[0]
-
 
     if stage >= 8:
         for p, t in [("([a-z]+)([0-9]+)", "aa12 bb34"), ("(ab)(c)?", "ab abc!"),
                      ("(x)(y)", "abc"), ("(a*)(b?)", "aab"), ("(a+?)(a)", "aaaa")]:
             yield ["sub=$2:$$$1/$0", p, t], re.sub(p, r"\2:$\1/\g<0>", t)
             yield ["wrap=[ok=", p, t], re.sub(p, lambda m: "[ok=" + m[0] + "]", t)
+
+    if stage >= 10:
+        faults = (HERE / "fixtures/errors.tsv").read_text().splitlines()
+        if len(faults) != 20:
+            raise ValueError("expected twenty bad patterns")
+        for row in faults:
+            pattern, at, reason = row.split("\t")
+            for mode in ("bool", "dfa"):
+                yield [mode, pattern, ""], f"error {at} {reason}"
 
 
 def grep_cases():

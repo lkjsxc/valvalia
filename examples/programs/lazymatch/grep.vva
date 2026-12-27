@@ -1,7 +1,7 @@
 //! Search UTF-8 paths below a read-only grant. Lines and matches are bytes.
 use crate::matcher::{self, Matcher};
-use crate::nfa::{self, Program};
-use crate::{parser, dfa, simulation};
+use crate::nfa::Program;
+use crate::{error, dfa, simulation};
 
 pub struct Options {
     pub number: bool,
@@ -110,11 +110,10 @@ pub fn scan<M: Matcher>(p: &Program, engine: M, flags: &Options, path: &str, tex
     output
 }
 
-pub fn command(args: &[Vec<u8>], files: &mut ReadDirectory) -> Result<Vec<u8>, String> {
+pub fn command(args: &[Vec<u8>], files: &mut ReadDirectory) -> Result<Vec<u8>, error::Error> {
     let flags = options(args)?;
     let pattern = &args[flags.pattern];
-    let tree = parser::parse(pattern).map_err(|e| format!("error {} {}", e.at, e.reason))?;
-    let p = nfa::compile(tree);
+    let p = error::compile(pattern)?;
     let paths = &args[flags.pattern + 1..];
     let mut output = Vec::new();
     for bytes in paths {
